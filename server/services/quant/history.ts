@@ -381,10 +381,18 @@ export function acquireMarketHistory(knowledge: CashKnowledge, target: CashOppor
    * calibrate-the-probability-for-v-from-its-market): an industry-less opening
    * once asked research about bids "made in EXPLICIT_PAID_REQUEST".
    */
-  const market = statedMarket(target) ?? 'this market';
+  /*
+   * An opening that states no market has no record to look up, so it raises no
+   * gap: a need asked about "this market" could never be answered and would sit
+   * open forever (reviewer finding repair-open-forever-refusal). What is missing
+   * is still listed in `researchNeeds`, so the probability stays uncalibrated
+   * rather than looking settled.
+   */
+  const stated = statedMarket(target);
+  const market = stated ?? 'this market';
   const gap = (kind: HistoryKind, need: string): void => {
     history.researchNeeds.push(need);
-    history.gaps.push({ kind, question: historyQuestion(kind, market) });
+    if (stated) history.gaps.push({ kind, question: historyQuestion(kind, stated) });
   };
   if (!history.winRate) {
     gap('BID_WIN', `bid/win history for ${market}: how many bids or offers were made and how many were won`);

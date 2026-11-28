@@ -1530,7 +1530,21 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
   }
   const asked = opportunity ? marketHistoryAsk(opportunity, need) : null;
   if (opportunity && !asked) {
-    return { kind: 'REFUSED', needId: need.id, reason: 'its question has no answer to find: the opening states no market to read a bid/win record from' };
+    /*
+     * Nothing can ever answer it, so it is withdrawn rather than refused on
+     * every tick and left open with no route to settle it (reviewer finding
+     * repair-open-forever-refusal). Withdrawing says the need no longer
+     * applies, not that it was met: the probability stays uncalibrated, and
+     * if the opening later states a market a new occurrence is raised.
+     */
+    const reason = 'its question has no answer to find: the opening states no market to read a bid/win record from';
+    await closeNeed({
+      needId: need.id,
+      to: 'WITHDRAWN',
+      resolution: `Withdrawn by Brain: ${reason}. A market-history need is raised again when the opening states a market.`,
+      actorUserId: BRAIN,
+    });
+    return { kind: 'REFUSED', needId: need.id, reason: `${reason}; withdrawn` };
   }
   const ask = acquisitionAsk(asked ? { ...need, ...asked } : need, route);
   const candidate = await createCandidate({

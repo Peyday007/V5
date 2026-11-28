@@ -13,6 +13,7 @@ import { freshProject, teardown } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { capture } from '../server/services/cash/opportunities.ts';
+import { raiseNeed } from '../server/services/cash/needs.ts';
 import { getNeed, getOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
 import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 import { forgetKnowledge, loadCashKnowledge } from '../server/services/quant/knowledge.ts';
@@ -195,9 +196,44 @@ describe('a market-history need raised through requestMarketHistory names the st
   it('raises nothing, and launches nothing, for an opening that states no market', async () => {
     const opening = await open('A paid request');
     const history = acquireMarketHistory(await loadCashKnowledge(projectId), opening);
+    // No gap is raised, but what is missing is still listed: the probability stays uncalibrated.
+    expect(history.gaps).toEqual([]);
+    expect(history.winRate).toBeNull();
+    expect(history.researchNeeds.join(' | ')).toMatch(/bid\/win history/);
     const sent = await requestMarketHistory({ projectId, actorRef: userId, opportunity: opening, history });
     expect(sent.requested).toEqual([]);
-    expect(sent.refused.map((r) => r.kind).sort()).toEqual(history.gaps.map((g) => g.kind).sort());
     expect((await listNeeds({ projectId })).filter((n) => n.requestKey?.startsWith(`market-history:${opening.id}:`))).toEqual([]);
+
+    // A caller holding gaps read before the fix still raises nothing.
+    const stale = { ...history, gaps: [{ kind: 'BID_WIN' as const, question: historyQuestion('BID_WIN', 'this market') }] };
+    const again = await requestMarketHistory({ projectId, actorRef: userId, opportunity: opening, history: stale });
+    expect(again.requested).toEqual([]);
+    expect(again.refused.map((r) => r.kind)).toEqual(['BID_WIN']);
+    expect((await listNeeds({ projectId })).filter((n) => n.requestKey?.startsWith(`market-history:${opening.id}:`))).toEqual([]);
+  });
+
+  it('withdraws an open need whose opening states no market, instead of refusing it on every tick', async () => {
+    const opening = await open('A paid request');
+    // A need raised before the fix, about the mechanism code: the recorded failure class.
+    const raised = await raiseNeed({
+      projectId,
+      opportunityId: opening.id,
+      actorRef: userId,
+      blockedAction: `Calibrate the probability for "${opening.title}" from its market's historical record`,
+      whyItMatters: 'A probability computed from a sample nobody measured is a calculation with invented inputs.',
+      recommendedPath: RECORDED_QUESTION,
+      setupEffort: 'One bounded look at published or recorded sources.',
+      nextStep: RECORDED_QUESTION,
+      completionCondition: COMPLETION,
+      requestKey: `market-history:${opening.id}:BID_WIN`,
+    });
+    if (!raised.ok) throw new Error(raised.reason);
+    const first = await startNeedWork(raised.value, 'RESEARCH');
+    expect(first.kind).toBe('REFUSED');
+    const after = (await getNeed(raised.value.id))!;
+    expect(after.state).toBe('WITHDRAWN');
+    expect(after.candidateId ?? null).toBeNull();
+    // It leaves the open review, so the next hand-off skips it rather than failing again.
+    expect((await listNeeds({ projectId, states: ['OPEN'] })).map((n) => n.id)).not.toContain(raised.value.id);
   });
 });
