@@ -35,7 +35,7 @@ import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
-import { evidenceCard } from '../cash/card.ts';
+import { PAYER_ASK, UNPUBLISHED_APPROVER_TASK } from '../cash/card.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -57,13 +57,13 @@ export const REASK_AFTER_MS = 24 * 60 * 60 * 1000;
 /** …and at most this many times in all, so a question nobody can answer stops. */
 export const MAX_ASKINGS = 3;
 
-/** The payer question: the published paying party and how it pays, never an unpublished internal approver. */
-export const PAYER_ASK =
-  'Name who pays for exactly this: the organisation published as paying for it — the buyer itself, or for a sponsored award ' +
-  'the sponsoring body, a challenge partner or a contracted prize or payout administrator — and the published mechanism by ' +
-  'which it pays (an award, an invoice, a platform payout, a contract, and the funding source when stated), with a source and ' +
-  'date for each. A named internal official or office who approves the payment is not required: it is rarely published, and ' +
-  'its absence is no reason to leave the payer unanswered. A buyer only described as "businesses" or "companies" is not a payer.';
+/**
+ * The payer question: the published paying party and how it pays, never an
+ * unpublished internal approver. Defined once, beside the card's payer field
+ * (card.ts), so the card pass and this pass ask the same question for the same
+ * `question:<id>:payer` key.
+ */
+export { PAYER_ASK };
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
@@ -381,7 +381,7 @@ export async function researchGoalPaths(input: {
          * running on it, without waiting for it to fail and without spending
          * this question's askings.
          */
-        if (field === 'payer' && asksUnpublishedApprover(stale.nextStep, opportunity)) {
+        if (field === 'payer' && asksUnpublishedApprover(stale.nextStep)) {
           if (await missionRunning(stale.candidateId)) {
             actedHere = true;
             note(`${one.title.slice(0, 60)} ${field}: approver question being researched; superseded when it ends`);
@@ -491,13 +491,13 @@ export function differentMethod(ask: string, asking: number, previous: string, f
 
 /**
  * Does an open payer question ask for the person or role who approves the
- * payment — the card pass's payer task (card.ts), which nobody publishes?
- * Brain wrote that step, so it is recognised by constructing the card's task
- * again and comparing, never by reading the prose for meaning.
+ * payment — the card pass's former payer task, which nobody publishes? The card
+ * now asks `PAYER_ASK` itself, but needs it raised before still carry the old
+ * step. Brain wrote that step, so it is recognised by comparing with the exact
+ * text it wrote, never by reading the prose for meaning.
  */
-function asksUnpublishedApprover(nextStep: string | null, opportunity: Parameters<typeof evidenceCard>[0]): boolean {
-  const task = evidenceCard(opportunity).fields.find((one) => one.key === 'payer')?.task;
-  return !!task && !!nextStep && nextStep.trim().startsWith(task);
+function asksUnpublishedApprover(nextStep: string | null): boolean {
+  return !!nextStep && nextStep.trim().startsWith(UNPUBLISHED_APPROVER_TASK);
 }
 
 /** True while a research mission is actually running on the question. */
