@@ -205,6 +205,21 @@ function lineageOfFact(fact: CashCardFact, knowledge: CashKnowledge): string {
   return `fact:${fact.id}`;
 }
 
+/**
+ * The market an opening itself states, or null when it states none: its
+ * industry, else the "Market: X." lead its title or buying signal carries.
+ */
+export function statedMarket(opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>): string | null {
+  const industry = opportunity.industry?.trim();
+  if (industry) return industry;
+  for (const text of [opportunity.title, opportunity.buyingSignal]) {
+    const lead = /^\s*Market:\s*([^.]{2,160}?)\.(?:\s|$)/i.exec(text ?? '');
+    const market = lead?.[1]?.trim();
+    if (market) return market;
+  }
+  return null;
+}
+
 /** Whether evidence about `other` may describe `target`'s market at all, and whether only broadly. */
 function relation(target: CashOpportunity, other: CashOpportunity): 'SAME' | 'BROAD' {
   if (other.mechanism !== target.mechanism) return 'BROAD';
@@ -338,7 +353,12 @@ export function acquireMarketHistory(knowledge: CashKnowledge, target: CashOppor
   if (spreads.length > 0) history.spreadBand = { low: Math.min(...spreads), high: Math.max(...spreads), observations: spreads.length };
   history.sources = [...new Set([...history.bidWin, ...history.transactions, ...history.prices, ...history.spreads].map((one) => one.lineage))].sort();
 
-  const market = [target.industry, target.mechanism].filter(Boolean).join(' / ') || 'this market';
+  /*
+   * The market the opening states, never its mechanism code (ORIGINATED:UNMET_NEED:
+   * calibrate-the-probability-for-v-from-its-market): an industry-less opening
+   * once asked research about bids "made in EXPLICIT_PAID_REQUEST".
+   */
+  const market = statedMarket(target) ?? 'this market';
   const gap = (kind: HistoryKind, need: string, question: string): void => {
     history.researchNeeds.push(need);
     history.gaps.push({ kind, question });
@@ -385,6 +405,15 @@ export async function requestMarketHistory(input: {
   const requested: RequestedHistory[] = [];
   const refused: Array<{ kind: HistoryKind; reason: string }> = [];
   const label = opportunity.title || opportunity.id;
+  /*
+   * An opening that states no market has no record to look up: every gap
+   * would ask research about "this market" — or, before, about its mechanism
+   * code — which no source answers. Nothing is raised and nothing launched.
+   */
+  if (!statedMarket(opportunity)) {
+    for (const gap of history.gaps) refused.push({ kind: gap.kind, reason: 'the opening states no market to read its history from' });
+    return { requested, refused };
+  }
   for (const gap of history.gaps) {
     const raised = await raiseNeed({
       projectId,

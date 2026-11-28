@@ -136,6 +136,7 @@ import { closesWithin, closingInstant, describeNotWorthResearching, notWorthRese
 import { orderFieldsByCost } from './infoValue.ts';
 import { recordQuestionsSkipped } from './screenMetrics.ts';
 import type { CashNeed, CashOpportunity } from '../../domain/types.ts';
+import { statedMarket } from '../quant/history.ts';
 
 /*
  * The decision pass re-screens every opening under every live goal, about two
@@ -1358,20 +1359,7 @@ export function dependentQuestion(
 /** The request-key prefix `requestMarketHistory` raises its needs under. */
 export const MARKET_HISTORY_KEY = 'market-history:';
 
-/**
- * The market an opening itself states, or null when it states none: its
- * industry, else the "Market: X." lead its title or buying signal carries.
- */
-export function statedMarket(opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>): string | null {
-  const industry = opportunity.industry?.trim();
-  if (industry) return industry;
-  for (const text of [opportunity.title, opportunity.buyingSignal]) {
-    const lead = /^\s*Market:\s*([^.]{2,160}?)\.(?:\s|$)/i.exec(text ?? '');
-    const market = lead?.[1]?.trim();
-    if (market) return market;
-  }
-  return null;
-}
+export { statedMarket };
 
 /**
  * A market-history need's question, asked about the opening's market.

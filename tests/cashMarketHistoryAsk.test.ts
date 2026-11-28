@@ -8,9 +8,22 @@
  * source answers. The ask must name the market the opening states, and an
  * opening that states none must not be launched at all.
  */
-import { describe, expect, it } from 'vitest';
-import { acquisitionAsk, marketHistoryAsk, statedMarket } from '../server/services/cash/operate.ts';
-import type { CashMechanism } from '../server/domain/types.ts';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { freshProject, teardown } from './helpers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { capture } from '../server/services/cash/opportunities.ts';
+import { getNeed, getOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
+import { forgetKnowledge, loadCashKnowledge } from '../server/services/quant/knowledge.ts';
+import { acquireMarketHistory, requestMarketHistory } from '../server/services/quant/history.ts';
+import { acquisitionAsk, marketHistoryAsk, startNeedWork, statedMarket } from '../server/services/cash/operate.ts';
+import type { CashMechanism, CashOpportunity } from '../server/domain/types.ts';
+
+/** Retire an idea so the need has to be given new work. */
+const rejectCandidate = async (candidateId: string): Promise<void> => {
+  await transitionCandidate({ candidateId, from: 'CAPTURED', to: 'REJECTED' });
+};
 
 const RECORDED_QUESTION =
   'How many bids, tenders, quotes or offers were made in EXPLICIT_PAID_REQUEST, and how many of them were won? ' +
@@ -75,5 +88,78 @@ describe('a market-history need is asked about the opening\'s market', () => {
     const other = need('question:opp_1:payer', 'Name the person who approves payment in EXPLICIT_PAID_REQUEST.');
     expect(marketHistoryAsk(farmVitality, other)).toEqual({ nextStep: other.nextStep, recommendedPath: other.recommendedPath });
     expect(marketHistoryAsk({ ...farmVitality, title: 'No market' }, need(null))).toEqual({ nextStep: RECORDED_QUESTION, recommendedPath: RECORDED_QUESTION });
+  });
+});
+
+/*
+ * Through the real entry points, against a real database: the need
+ * `requestMarketHistory` stores, the idea it captures, and the idea
+ * `startNeedWork` launches all name the market the opening states.
+ */
+describe('a market-history need raised through requestMarketHistory names the stated market', () => {
+  let projectId = '';
+  let userId = '';
+
+  beforeEach(async () => {
+    forgetKnowledge();
+    projectId = (await freshProject()).project.id;
+    const user = await createUser({
+      email: `market-ask-${Math.random().toString(36).slice(2, 10)}@example.test`,
+      displayName: 'The owner',
+      password: 'correct horse battery staple',
+    });
+    userId = user.id;
+    const activated = await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize additional usable cash over the next few weeks.' });
+    expect(activated.ok).toBe(true);
+  });
+
+  afterAll(async () => {
+    await teardown();
+  });
+
+  const open = async (title: string): Promise<CashOpportunity> => {
+    const captured = await capture({ projectId, actorRef: userId, ownerUserId: userId, title, mechanism: 'EXPLICIT_PAID_REQUEST', currency: 'USD' });
+    if (!captured.ok) throw new Error(captured.reason);
+    return (await getOpportunity(captured.value.id))!;
+  };
+
+  it('stores a need and an idea about Pennsylvania, never the mechanism enum', async () => {
+    const opening = await open(farmVitality.title);
+    expect(opening.industry ?? null).toBeNull();
+    const history = acquireMarketHistory(await loadCashKnowledge(projectId), opening);
+    expect(history.gaps.map((g) => g.kind)).toContain('BID_WIN');
+
+    const sent = await requestMarketHistory({ projectId, actorRef: userId, opportunity: opening, history });
+    expect(sent.refused).toEqual([]);
+    const needs = (await listNeeds({ projectId })).filter((n) => n.requestKey?.startsWith(`market-history:${opening.id}:`));
+    expect(needs.length).toBe(history.gaps.length);
+    for (const one of needs) {
+      expect(one.nextStep).toContain('Pennsylvania');
+      expect(one.nextStep).not.toContain('EXPLICIT_PAID_REQUEST');
+      expect(one.recommendedPath).not.toContain('EXPLICIT_PAID_REQUEST');
+      const idea = await getCandidate(one.candidateId!);
+      expect(idea?.statement).toContain('Pennsylvania');
+      expect(idea?.statement).not.toContain('EXPLICIT_PAID_REQUEST');
+    }
+    const bidWin = needs.find((n) => n.requestKey === `market-history:${opening.id}:BID_WIN`)!;
+    expect(bidWin.nextStep).toContain('were made in Pennsylvania,');
+
+    // The launch path asks the same: the idea startNeedWork captures names the market too.
+    await rejectCandidate(bidWin.candidateId!);
+    const started = await startNeedWork((await getNeed(bidWin.id))!, 'RESEARCH');
+    expect(started.kind).toBe('ALLOCATED');
+    if (started.kind !== 'ALLOCATED') return;
+    const launched = await getCandidate(started.candidateId);
+    expect(launched?.statement).toContain('Pennsylvania');
+    expect(launched?.statement).not.toContain('EXPLICIT_PAID_REQUEST');
+  });
+
+  it('raises nothing, and launches nothing, for an opening that states no market', async () => {
+    const opening = await open('A paid request');
+    const history = acquireMarketHistory(await loadCashKnowledge(projectId), opening);
+    const sent = await requestMarketHistory({ projectId, actorRef: userId, opportunity: opening, history });
+    expect(sent.requested).toEqual([]);
+    expect(sent.refused.map((r) => r.kind).sort()).toEqual(history.gaps.map((g) => g.kind).sort());
+    expect((await listNeeds({ projectId })).filter((n) => n.requestKey?.startsWith(`market-history:${opening.id}:`))).toEqual([]);
   });
 });
