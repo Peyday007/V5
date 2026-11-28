@@ -1355,6 +1355,50 @@ export function dependentQuestion(
   ).trim();
 }
 
+/** The request-key prefix `requestMarketHistory` raises its needs under. */
+export const MARKET_HISTORY_KEY = 'market-history:';
+
+/**
+ * The market an opening itself states, or null when it states none: its
+ * industry, else the "Market: X." lead its title or buying signal carries.
+ */
+export function statedMarket(opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>): string | null {
+  const industry = opportunity.industry?.trim();
+  if (industry) return industry;
+  for (const text of [opportunity.title, opportunity.buyingSignal]) {
+    const lead = /^\s*Market:\s*([^.]{2,160}?)\.(?:\s|$)/i.exec(text ?? '');
+    const market = lead?.[1]?.trim();
+    if (market) return market;
+  }
+  return null;
+}
+
+/**
+ * A market-history need's question, asked about the opening's market.
+ *
+ * Production, 2026-11 (ORIGINATED:UNMET_NEED:calibrate-the-probability-for-v-
+ * from-its-market): `requestMarketHistory` names the market as
+ * `[industry, mechanism].join(' / ')`, so an opening with no industry asked
+ * research "How many bids … were made in EXPLICIT_PAID_REQUEST" — an enum, not
+ * a market — and four openings' needs were launched at a question no source
+ * answers. The label is replaced by the market the opening itself states. When
+ * it states none there is nothing to look up, so null: the launch is refused
+ * and the need stays open, nothing settled. Any other need, and every
+ * completion condition, passes through untouched.
+ */
+export function marketHistoryAsk(
+  opportunity: Pick<CashOpportunity, 'industry' | 'mechanism' | 'title' | 'buyingSignal'>,
+  need: Pick<CashNeed, 'requestKey' | 'nextStep' | 'recommendedPath'>,
+): { nextStep: string; recommendedPath: string } | null {
+  const unchanged = { nextStep: need.nextStep, recommendedPath: need.recommendedPath };
+  if (!need.requestKey?.startsWith(MARKET_HISTORY_KEY)) return unchanged;
+  const market = statedMarket(opportunity);
+  if (!market) return null;
+  const label = [opportunity.industry, opportunity.mechanism].filter(Boolean).join(' / ') || 'this market';
+  const rewrite = (text: string): string => text.split(label).join(market);
+  return { nextStep: rewrite(need.nextStep), recommendedPath: rewrite(need.recommendedPath) };
+}
+
 /**
  * Turn the questions among the open needs into real work.
  *
@@ -1495,7 +1539,11 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
     const unanswerable = await needQuestionUnanswerable(need.projectId, opportunity, need);
     if (unanswerable) return { kind: 'REFUSED', needId: need.id, reason: `its question has no answer to find: ${unanswerable}` };
   }
-  const ask = acquisitionAsk(need, route);
+  const asked = opportunity ? marketHistoryAsk(opportunity, need) : null;
+  if (opportunity && !asked) {
+    return { kind: 'REFUSED', needId: need.id, reason: 'its question has no answer to find: the opening states no market to read a bid/win record from' };
+  }
+  const ask = acquisitionAsk(asked ? { ...need, ...asked } : need, route);
   const candidate = await createCandidate({
     projectId: need.projectId,
     visibility: 'SHARED',
