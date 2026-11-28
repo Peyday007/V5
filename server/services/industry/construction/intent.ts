@@ -739,7 +739,7 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
   const moneyPhrases: { role: TokenRole; re: RegExp }[] = [
     { role: 'BEFORE_PROOF', re: new RegExp(String.raw`(?:\b(?:${spend}|using|use|with)\s+)?(?:${LIMIT}\s+)?${MP}\s+(?:(?:of\s+)?(?:capital|cash|money)\s+)?before\s+(?:the\s+)?(?:first|any|a)\s+(?:sale|payment|customer|dollar|revenue|proof|order)s?\b`, 'gi') },
     // "Maximum cumulative spending before proof of demand: $300" — a labelled limit, the figure after the label (owner, 2026-11-26).
-    { role: 'BEFORE_PROOF', re: new RegExp(String.raw`\b(?:${LIMIT}\s+)?(?:(?:cumulative|total)\s+)?(?:spending|spend|capital|cash|money)\s+before\s+(?:the\s+)?proof(?:\s+of\s+demand)?\s*(?::|-|–|is|of)?\s*(?:${LIMIT}\s+)?${MP}`, 'gi') },
+    { role: 'BEFORE_PROOF', re: new RegExp(String.raw`\b(?:${LIMIT}\s+)?(?:(?:cumulative|total)\s+)?(?:spending|spend|capital|cash|money)\s+before\s+(?:the\s+)?(?:paid\s+)?proof(?:\s+of\s+demand)?\s*(?::|-|–|is|of)?\s*(?:${LIMIT}\s+)?${MP}`, 'gi') },
     // "Maximum total spending: $2,000" — the overall ceiling written as a labelled limit.
     { role: 'CAPITAL', re: new RegExp(String.raw`\b(?:${LIMIT}\s+)?(?:(?:total|overall|cumulative)\s+)?(?:spending|spend)(?:\s+(?:cap|ceiling|limit))?\s*(?::|-|–|is|of)\s*(?:${LIMIT}\s+)?${MP}`, 'gi') },
     { role: 'PER_WEEK', re: new RegExp(String.raw`\b${spend}\s+(?:${LIMIT}\s+)?${MP}\s+(?:(?:of\s+)?(?:capital|cash|money)\s+)?(?:per|a|each|every)\s+week\b`, 'gi') },

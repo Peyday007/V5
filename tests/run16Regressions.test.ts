@@ -34,3 +34,16 @@ describe('production app journey (2026-11-28, 09:29Z): a cash outflow names its 
     expect(shapeProblems(plan as never)).toEqual([]);
   });
 });
+
+describe('owner goal 2026-11-28 20:16Z: "spending before paid proof of demand: $300" is the before-proof limit', () => {
+  const words = 'Collect $10,000 in customer payments within 30 days. Maximum TOTAL spending: $1,000, including payment-processing fees and expenses paid from customer proceeds. Maximum cumulative spending before paid proof of demand: $300. No physical work or routine selling and fulfillment assigned to me.';
+  it('reads the owner’s words: $10,000 collected, $1,000 total, $300 before paid proof, nothing unread', () => {
+    const r = readObjective(words, new Date('2026-11-28')) as unknown as { metric: string; amount: number; capitalCeiling: number; beforeProof: number; unread: string[] };
+    expect(r).toMatchObject({ metric: 'COLLECTED_CASH', amount: 10000, capitalCeiling: 1000, beforeProof: 300 });
+    expect(r.unread).toEqual([]);
+  });
+  it('control: the unpaid phrasing still reads the same limit', () => {
+    const r = readObjective('Collect $10,000 within 30 days. Maximum spending before proof of demand: $300.', new Date('2026-11-28')) as unknown as { beforeProof: number };
+    expect(r.beforeProof).toBe(300);
+  });
+});
