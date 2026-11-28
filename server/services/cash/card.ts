@@ -104,6 +104,51 @@ function money(cents: number | null, currency: string): string | null {
   })}`;
 }
 
+/**
+ * The payer question, shared by the card's payer field and the goal path pass
+ * (goals/pathResearch.ts REACHABLE_BUYER), which both raise `question:<id>:payer`.
+ *
+ * ORIGINATED:UNMET_NEED:field-payer (220 openings, 2026-11): this field's task
+ * was "Name the person or role who can approve payment" — an internal fact
+ * nobody publishes (a federal prize's payer is the sponsoring agency, 15 U.S.C.
+ * 3719(b); its notice need name no approving official, 3719(f); the disbursing
+ * staff are internal, GSA Prize and Challenge Toolkit 2026 §4.2), so every
+ * asking the card pass raised ended unanswered. Two producers holding two
+ * questions for one key is how the card kept raising the unanswerable one after
+ * the path pass was corrected. The bar is unchanged: a payer is still a named
+ * organisation, never "businesses".
+ */
+export const PAYER_ASK =
+  'Name who pays for exactly this: the organisation published as paying for it — the buyer itself, or for a sponsored award ' +
+  'the sponsoring body, a challenge partner or a contracted prize or payout administrator — and the published mechanism by ' +
+  'which it pays (an award, an invoice, a platform payout, a contract, and the funding source when stated), with a source and ' +
+  'date for each. A named internal official or office who approves the payment is not required: it is rarely published, and ' +
+  'its absence is no reason to leave the payer unanswered. A buyer only described as "businesses" or "companies" is not a payer.';
+
+/**
+ * The payer task this card used to raise. Needs raised before the change still
+ * carry it as their step; the path pass recognises them by this exact text and
+ * supersedes them with `PAYER_ASK`. Nothing raises it any more.
+ */
+export const UNPUBLISHED_APPROVER_TASK = 'Name the person or role who can approve payment.';
+
+/**
+ * Tasks a card field no longer asks, by field. A need still open with one of
+ * these as its step was raised before the field's question changed; the card
+ * pass (operate.ts `reconcileDiscoverableGaps`) withdraws it and raises the
+ * field's current task, since raising the same key again would otherwise
+ * return the stale row unchanged and keep the unanswerable question open.
+ */
+export const RETIRED_TASKS: Readonly<Record<string, readonly string[]>> = {
+  payer: [UNPUBLISHED_APPROVER_TASK],
+};
+
+/** Does an open need's step ask a question this card field no longer asks? */
+export function asksRetiredTask(fieldKey: string, nextStep: string | null | undefined): boolean {
+  const step = (nextStep ?? '').trim();
+  return step !== '' && (RETIRED_TASKS[fieldKey] ?? []).some((task) => step.startsWith(task));
+}
+
 function text(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim();
   return trimmed === '' ? null : trimmed;
@@ -122,7 +167,7 @@ export function evidenceCard(opportunity: CashOpportunity): EvidenceCard {
       key: 'payer',
       label: 'Payer',
       value: text(opportunity.payer),
-      task: 'Name the person or role who can approve payment.',
+      task: PAYER_ASK,
       loadBearing: true,
       owner: 'BRAIN_RESEARCH',
     },

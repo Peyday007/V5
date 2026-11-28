@@ -87,7 +87,7 @@ import {
   type CapabilityReading,
 } from './capabilities.ts';
 import { cardFact, cardFactsFor } from '../../repos/cashCardFacts.ts';
-import { evidenceCard } from './card.ts';
+import { asksRetiredTask, evidenceCard } from './card.ts';
 import { cashEngineCard, NEED_RESEARCHABLE_ENGINE_FIELDS } from './engineCard.ts';
 import { CAPTURE_INPUTS, cashTier } from './tier.ts';
 import { questionKey } from './conditions.ts';
@@ -855,6 +855,29 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
     for (const field of orderFieldsByCost(asking)) {
       if (!field.loadBearing || field.owner !== 'BRAIN_RESEARCH' || field.value !== null) continue;
       const key = questionKey(opportunity.id, field.key);
+      /*
+       * ORIGINATED:UNMET_NEED:field-payer (220 openings, 2026-11): the card's
+       * payer task asked for "the person or role who can approve payment" — an
+       * internal fact nobody publishes — and raising the same key again returns
+       * the open row unchanged, so the needs already raised kept that question
+       * for ever after the card's task changed. One whose step is a task the
+       * field no longer asks (`RETIRED_TASKS`) is withdrawn — nothing was
+       * established — and the field's current task raised in its place, unless
+       * research is running on it now; then it is replaced once that ends.
+       */
+      const stale = openByKey.get(key);
+      if (stale && asksRetiredTask(field.key, stale.nextStep) && !(await researchRunning(stale.candidateId))) {
+        const closed = await closeNeed({
+          needId: stale.id,
+          to: 'WITHDRAWN',
+          resolution: 'It asked a question this card no longer asks, whose answer is not published; asked again with the card\'s current question.',
+          actorUserId: BRAIN,
+        });
+        if (closed.ok) {
+          keys.delete(key);
+          openByKey.delete(key);
+        }
+      }
       if (keys.has(key)) continue;
       const raised = await raiseNeed({
         projectId,
@@ -1429,6 +1452,14 @@ export type NeedWork =
   | { kind: 'ALLOCATED'; needId: string; candidateId: string; reused: boolean }
   | { kind: 'DIVE'; needId: string; opportunityId: string }
   | { kind: 'REFUSED'; needId: string; reason: string };
+
+/** True while a research mission is actually running on an idea. */
+async function researchRunning(candidateId: string | null): Promise<boolean> {
+  if (!candidateId) return false;
+  const mission = await latestMissionForCandidate(candidateId);
+  if (!mission) return false;
+  return mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'DONE' && mission.state !== 'NEEDS_HUMAN';
+}
 
 /** Whether an idea still holds, or can still be given, a worker. */
 async function ideaAlive(candidateId: string): Promise<boolean> {
