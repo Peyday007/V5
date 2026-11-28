@@ -132,6 +132,23 @@ export const PAYER_ASK =
  */
 export const UNPUBLISHED_APPROVER_TASK = 'Name the person or role who can approve payment.';
 
+/**
+ * Tasks a card field no longer asks, by field. A need still open with one of
+ * these as its step was raised before the field's question changed; the card
+ * pass (operate.ts `reconcileDiscoverableGaps`) withdraws it and raises the
+ * field's current task, since raising the same key again would otherwise
+ * return the stale row unchanged and keep the unanswerable question open.
+ */
+export const RETIRED_TASKS: Readonly<Record<string, readonly string[]>> = {
+  payer: [UNPUBLISHED_APPROVER_TASK],
+};
+
+/** Does an open need's step ask a question this card field no longer asks? */
+export function asksRetiredTask(fieldKey: string, nextStep: string | null | undefined): boolean {
+  const step = (nextStep ?? '').trim();
+  return step !== '' && (RETIRED_TASKS[fieldKey] ?? []).some((task) => step.startsWith(task));
+}
+
 function text(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim();
   return trimmed === '' ? null : trimmed;
