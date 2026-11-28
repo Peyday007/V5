@@ -20,7 +20,9 @@ import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
 import { differentMethod, PAYER_ASK, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
 import { reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
-import { evidenceCard, PAYER_ASK as CARD_PAYER_ASK, UNPUBLISHED_APPROVER_TASK } from '../server/services/cash/card.ts';
+import { asksRetiredTask, evidenceCard, PAYER_ASK as CARD_PAYER_ASK, UNPUBLISHED_APPROVER_TASK } from '../server/services/cash/card.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { launchMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { questionKey } from '../server/services/cash/conditions.ts';
 import { getOpportunity } from '../server/repos/cashPortfolio.ts';
@@ -166,5 +168,115 @@ describe('field-payer: the payer question asks for the published paying party', 
     expect(differentMethod('Find the price.', 2, 'none', 'revenueRange')).toMatch(/Use other kinds of source/);
     expect(differentMethod('Find the price.', 3, 'none', 'revenueRange')).toMatch(/closest comparable published cases/);
     expect(differentMethod('Find the price.', 2, 'none')).toMatch(/Use other kinds of source/);
+  });
+});
+
+/** A payer need as the card pass raised it before the change: its step is the retired approver task. */
+async function retiredPayerNeed(id: string, candidateId: string | null = null): Promise<string> {
+  const raised = await raiseNeed({
+    projectId,
+    opportunityId: id,
+    actorRef: 'BRAIN',
+    blockedAction: 'Payer for "Paid task: federal government-sponsored prize/challenge competitions"',
+    whyItMatters: 'This card cannot be tested without it.',
+    recommendedPath: UNPUBLISHED_APPROVER_TASK,
+    setupEffort: 'One bounded look.',
+    nextStep: UNPUBLISHED_APPROVER_TASK,
+    completionCondition: 'The payer is recorded on this card.',
+    requestKey: questionKey(id, 'payer'),
+    candidateId,
+  });
+  expect(raised.ok).toBe(true);
+  const open = (await listNeeds({ projectId, states: ['OPEN'] })).filter((one) => one.requestKey === questionKey(id, 'payer'));
+  expect(open).toHaveLength(1);
+  expect(open[0]!.nextStep).toBe(UNPUBLISHED_APPROVER_TASK);
+  return open[0]!.id;
+}
+
+/** An idea with a research mission running on it now; returns the candidate and a way to end the mission. */
+async function runningResearch(): Promise<{ candidateId: string; end: () => Promise<void> }> {
+  const candidate = await createCandidate({ title: 'payer research', statement: `payer-${Math.random()}`, projectId });
+  const { mission } = await launchMission({
+    projectId,
+    visibility: 'SHARED',
+    objective: 'Find the payer',
+    whyNow: 'the card needs it',
+    idempotencyKey: `payer-running-${candidate.id}`,
+    candidateId: candidate.id,
+  });
+  await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+  return {
+    candidateId: candidate.id,
+    end: async () => {
+      await transitionMission({ missionId: mission.id, from: 'RUNNING', to: 'FAILED', terminalReason: 'no published approver found' });
+    },
+  };
+}
+
+async function openPayer(id: string) {
+  return (await listNeeds({ projectId, states: ['OPEN'] })).filter((one) => one.requestKey === questionKey(id, 'payer'));
+}
+
+describe('field-payer: the card pass replaces payer needs it raised with the retired approver task', () => {
+  it('recognises the retired task only on the field that retired it', () => {
+    expect(asksRetiredTask('payer', UNPUBLISHED_APPROVER_TASK)).toBe(true);
+    expect(asksRetiredTask('payer', `  ${UNPUBLISHED_APPROVER_TASK} An earlier attempt ended without an answer.`)).toBe(true);
+    expect(asksRetiredTask('payer', PAYER_ASK)).toBe(false);
+    expect(asksRetiredTask('payer', null)).toBe(false);
+    expect(asksRetiredTask('price', UNPUBLISHED_APPROVER_TASK)).toBe(false);
+  });
+
+  it('withdraws a stale approver need through reconcileDiscoverableGaps and raises the published-payer question in its place', async () => {
+    const id = await opening('Paid task: federal government-sponsored prize/challenge competitions listed on Challenge.gov that request a specific deliverable');
+    const staleId = await retiredPayerNeed(id);
+    // The card pass alone — the producer of the 220 recorded needs — not the goal path pass.
+    await reconcileDiscoverableGaps(projectId);
+    const open = await openPayer(id);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(staleId);
+    expect(open[0]!.blockedAction).toMatch(/^Payer for "/);
+    expect(open[0]!.nextStep).toBe(PAYER_ASK);
+    expect(open[0]!.nextStep ?? '').not.toContain('approve payment.');
+    expect(open[0]!.nextStep ?? '').toMatch(/only described as "businesses" or "companies" is not a payer/);
+    const withdrawn = (await listNeeds({ projectId, states: ['WITHDRAWN'] })).find((one) => one.id === staleId);
+    expect(withdrawn).toBeDefined();
+    expect(withdrawn!.resolution ?? '').toMatch(/no longer asks/);
+    // Nothing was established, so it is never RESOLVED.
+    expect((await listNeeds({ projectId, states: ['RESOLVED'] })).some((one) => one.id === staleId)).toBe(false);
+    // A second pass finds the current question and leaves it alone.
+    await reconcileDiscoverableGaps(projectId);
+    expect((await openPayer(id)).map((one) => one.id)).toEqual([open[0]!.id]);
+  });
+
+  it('the card pass leaves a stale approver need alone while research runs on it, and replaces it once that research ends', async () => {
+    const id = await opening('Paid task: federal prize competition requesting a deliverable');
+    const research = await runningResearch();
+    const staleId = await retiredPayerNeed(id, research.candidateId);
+    await reconcileDiscoverableGaps(projectId);
+    let open = await openPayer(id);
+    expect(open.map((one) => one.id)).toEqual([staleId]);
+    expect(open[0]!.nextStep).toBe(UNPUBLISHED_APPROVER_TASK);
+    await research.end();
+    await reconcileDiscoverableGaps(projectId);
+    open = await openPayer(id);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(staleId);
+    expect(open[0]!.nextStep).toBe(PAYER_ASK);
+  });
+
+  it('the goal path pass also defers a stale approver need while research runs on it, and replaces it once that research ends', async () => {
+    const id = await opening('Paid task: federal prize competition requesting a deliverable');
+    const research = await runningResearch();
+    const staleId = await retiredPayerNeed(id, research.candidateId);
+    await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false });
+    let open = await openPayer(id);
+    expect(open.map((one) => one.id)).toEqual([staleId]);
+    expect(open[0]!.nextStep).toBe(UNPUBLISHED_APPROVER_TASK);
+    await research.end();
+    await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false });
+    open = await openPayer(id);
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(staleId);
+    expect(open[0]!.nextStep ?? '').toContain(PAYER_ASK);
   });
 });
