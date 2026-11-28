@@ -136,7 +136,7 @@ import { closesWithin, closingInstant, describeNotWorthResearching, notWorthRese
 import { orderFieldsByCost } from './infoValue.ts';
 import { recordQuestionsSkipped } from './screenMetrics.ts';
 import type { CashNeed, CashOpportunity } from '../../domain/types.ts';
-import { statedMarket } from '../quant/history.ts';
+import { historyKindOf, historyQuestion, statedMarket } from '../quant/history.ts';
 
 /*
  * The decision pass re-screens every opening under every live goal, about two
@@ -1365,26 +1365,27 @@ export { statedMarket };
  * A market-history need's question, asked about the opening's market.
  *
  * Production, 2026-11 (ORIGINATED:UNMET_NEED:calibrate-the-probability-for-v-
- * from-its-market): `requestMarketHistory` names the market as
- * `[industry, mechanism].join(' / ')`, so an opening with no industry asked
- * research "How many bids … were made in EXPLICIT_PAID_REQUEST" — an enum, not
- * a market — and four openings' needs were launched at a question no source
- * answers. The label is replaced by the market the opening itself states. When
- * it states none there is nothing to look up, so null: the launch is refused
- * and the need stays open, nothing settled. Any other need, and every
+ * from-its-market): needs raised before the producer named the stated market
+ * asked research "How many bids … were made in EXPLICIT_PAID_REQUEST" — an
+ * enum, not a market. The ask is rebuilt from the need's own kind (its request
+ * key) and the market the opening states, through the same `historyQuestion`
+ * that raises the gap: nothing in the stored prose is searched or substituted.
+ * When the opening states no market there is nothing to look up, so null: the
+ * launch is refused and the need stays open. Any other need, and every
  * completion condition, passes through untouched.
  */
 export function marketHistoryAsk(
-  opportunity: Pick<CashOpportunity, 'industry' | 'mechanism' | 'title' | 'buyingSignal'>,
+  opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>,
   need: Pick<CashNeed, 'requestKey' | 'nextStep' | 'recommendedPath'>,
 ): { nextStep: string; recommendedPath: string } | null {
   const unchanged = { nextStep: need.nextStep, recommendedPath: need.recommendedPath };
   if (!need.requestKey?.startsWith(MARKET_HISTORY_KEY)) return unchanged;
   const market = statedMarket(opportunity);
   if (!market) return null;
-  const label = [opportunity.industry, opportunity.mechanism].filter(Boolean).join(' / ') || 'this market';
-  const rewrite = (text: string): string => text.split(label).join(market);
-  return { nextStep: rewrite(need.nextStep), recommendedPath: rewrite(need.recommendedPath) };
+  const kind = historyKindOf(need.requestKey);
+  if (!kind) return unchanged;
+  const question = historyQuestion(kind, market);
+  return { nextStep: question, recommendedPath: question };
 }
 
 /**

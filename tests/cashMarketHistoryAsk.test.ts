@@ -16,7 +16,7 @@ import { capture } from '../server/services/cash/opportunities.ts';
 import { getNeed, getOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
 import { getCandidate, transitionCandidate } from '../server/repos/russellCandidates.ts';
 import { forgetKnowledge, loadCashKnowledge } from '../server/services/quant/knowledge.ts';
-import { acquireMarketHistory, requestMarketHistory } from '../server/services/quant/history.ts';
+import { acquireMarketHistory, historyQuestion, requestMarketHistory } from '../server/services/quant/history.ts';
 import { acquisitionAsk, marketHistoryAsk, startNeedWork, statedMarket } from '../server/services/cash/operate.ts';
 import type { CashMechanism, CashOpportunity } from '../server/domain/types.ts';
 
@@ -76,7 +76,9 @@ describe('a market-history need is asked about the opening\'s market', () => {
   it('replaces the "industry / mechanism" label when the opening has an industry', () => {
     const opening = { ...farmVitality, industry: 'Agricultural grants' };
     const asked = marketHistoryAsk(opening, need('market-history:opp_1:TRANSACTIONS', 'How many transactions does Agricultural grants / EXPLICIT_PAID_REQUEST actually make?'));
-    expect(asked!.nextStep).toBe('How many transactions does Agricultural grants actually make?');
+    expect(asked!.nextStep).toBe(historyQuestion('TRANSACTIONS', 'Agricultural grants'));
+    expect(asked!.nextStep).toContain('does Agricultural grants actually make');
+    expect(asked!.nextStep).not.toContain('EXPLICIT_PAID_REQUEST');
   });
 
   it('refuses to launch when the opening states no market', () => {
@@ -88,6 +90,42 @@ describe('a market-history need is asked about the opening\'s market', () => {
     const other = need('question:opp_1:payer', 'Name the person who approves payment in EXPLICIT_PAID_REQUEST.');
     expect(marketHistoryAsk(farmVitality, other)).toEqual({ nextStep: other.nextStep, recommendedPath: other.recommendedPath });
     expect(marketHistoryAsk({ ...farmVitality, title: 'No market' }, need(null))).toEqual({ nextStep: RECORDED_QUESTION, recommendedPath: RECORDED_QUESTION });
+  });
+});
+
+/*
+ * Reviewer finding (repair-string-rewrite-fragile): the ask used to be made by
+ * substituting a re-derived "industry / mechanism" label inside stored prose,
+ * so any drift in either owner's wording silently stopped the rewrite, and the
+ * fallback "this market" was replaced wherever it appeared. The ask is now
+ * rebuilt from the need's kind through the producer's own `historyQuestion`.
+ */
+describe('a market-history ask is rebuilt by the producer, never substituted into prose', () => {
+  it('names the stated market even when the stored wording has drifted from the producer', () => {
+    const drifted = need('market-history:opp_1:BID_WIN', 'Count the tenders EXPLICIT_PAID_REQUEST put out, and the ones it won.');
+    const asked = marketHistoryAsk(farmVitality, drifted)!;
+    expect(asked.nextStep).toBe(historyQuestion('BID_WIN', 'Pennsylvania'));
+    expect(asked.recommendedPath).toBe(asked.nextStep);
+    expect(asked.nextStep).not.toContain('EXPLICIT_PAID_REQUEST');
+  });
+
+  it('never rewrites "this market" inside prose it did not produce', () => {
+    const stored = need('market-history:opp_1:PRICES', 'What prices were paid in this market? Compare this market with the region.');
+    const asked = marketHistoryAsk(farmVitality, stored)!;
+    expect(asked.nextStep).toBe(historyQuestion('PRICES', 'Pennsylvania'));
+    expect(asked.nextStep).not.toContain('this market');
+  });
+
+  it('asks exactly what the producer raises for the same opening', () => {
+    for (const kind of ['BID_WIN', 'TRANSACTIONS', 'PRICES'] as const) {
+      const asked = marketHistoryAsk(farmVitality, need(`market-history:opp_1:${kind}`))!;
+      expect(asked.nextStep).toBe(historyQuestion(kind, 'Pennsylvania'));
+    }
+  });
+
+  it('leaves a market-history need whose key names no kind as it was', () => {
+    const odd = need('market-history:opp_1', 'Something else entirely.');
+    expect(marketHistoryAsk(farmVitality, odd)).toEqual({ nextStep: odd.nextStep, recommendedPath: odd.recommendedPath });
   });
 });
 

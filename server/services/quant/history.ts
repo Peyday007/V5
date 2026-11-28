@@ -220,6 +220,29 @@ export function statedMarket(opportunity: Pick<CashOpportunity, 'industry' | 'ti
   return null;
 }
 
+/**
+ * The question research is asked for one missing kind of market record, about
+ * one market. The single owner of that wording: the gap `acquireMarketHistory`
+ * raises and the ask `marketHistoryAsk` launches are both built here, so they
+ * cannot drift apart.
+ */
+export function historyQuestion(kind: HistoryKind, market: string): string {
+  switch (kind) {
+    case 'BID_WIN':
+      return `How many bids, tenders, quotes or offers were made in ${market}, and how many of them were won? State both counts (e.g. "won 14 of 60 bids") and the source.`;
+    case 'TRANSACTIONS':
+      return `How many transactions, contracts or orders does ${market} actually make in a stated period? Give the count, the period and the source.`;
+    case 'PRICES':
+      return `What prices were actually paid in ${market} (not asking or list prices), and what spread, margin or markup sits between buyer and supplier? Give the figures and the source.`;
+  }
+}
+
+/** The kind a market-history need's request key names, or null when it names none. */
+export function historyKindOf(requestKey: string | null | undefined): HistoryKind | null {
+  const kind = /^market-history:.+:(BID_WIN|TRANSACTIONS|PRICES)$/.exec(requestKey ?? '')?.[1];
+  return (kind as HistoryKind | undefined) ?? null;
+}
+
 /** Whether evidence about `other` may describe `target`'s market at all, and whether only broadly. */
 function relation(target: CashOpportunity, other: CashOpportunity): 'SAME' | 'BROAD' {
   if (other.mechanism !== target.mechanism) return 'BROAD';
@@ -359,21 +382,18 @@ export function acquireMarketHistory(knowledge: CashKnowledge, target: CashOppor
    * once asked research about bids "made in EXPLICIT_PAID_REQUEST".
    */
   const market = statedMarket(target) ?? 'this market';
-  const gap = (kind: HistoryKind, need: string, question: string): void => {
+  const gap = (kind: HistoryKind, need: string): void => {
     history.researchNeeds.push(need);
-    history.gaps.push({ kind, question });
+    history.gaps.push({ kind, question: historyQuestion(kind, market) });
   };
   if (!history.winRate) {
-    gap('BID_WIN', `bid/win history for ${market}: how many bids or offers were made and how many were won`,
-      `How many bids, tenders, quotes or offers were made in ${market}, and how many of them were won? State both counts (e.g. "won 14 of 60 bids") and the source.`);
+    gap('BID_WIN', `bid/win history for ${market}: how many bids or offers were made and how many were won`);
   }
   if (history.marketTransactions === null) {
-    gap('TRANSACTIONS', `transaction counts for ${market}: how many deals the market actually makes in a period`,
-      `How many transactions, contracts or orders does ${market} actually make in a stated period? Give the count, the period and the source.`);
+    gap('TRANSACTIONS', `transaction counts for ${market}: how many deals the market actually makes in a period`);
   }
   if (!history.priceBand && !history.spreadBand) {
-    gap('PRICES', `actual prices paid and spreads in ${market}, not asking prices`,
-      `What prices were actually paid in ${market} (not asking or list prices), and what spread, margin or markup sits between buyer and supplier? Give the figures and the source.`);
+    gap('PRICES', `actual prices paid and spreads in ${market}, not asking prices`);
   }
   return history;
 }
