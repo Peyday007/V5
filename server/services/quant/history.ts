@@ -205,6 +205,44 @@ function lineageOfFact(fact: CashCardFact, knowledge: CashKnowledge): string {
   return `fact:${fact.id}`;
 }
 
+/**
+ * The market an opening itself states, or null when it states none: its
+ * industry, else the "Market: X." lead its title or buying signal carries.
+ */
+export function statedMarket(opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>): string | null {
+  const industry = opportunity.industry?.trim();
+  if (industry) return industry;
+  for (const text of [opportunity.title, opportunity.buyingSignal]) {
+    const lead = /^\s*Market:\s*([^.]{2,160}?)\.(?:\s|$)/i.exec(text ?? '');
+    const market = lead?.[1]?.trim();
+    if (market) return market;
+  }
+  return null;
+}
+
+/**
+ * The question research is asked for one missing kind of market record, about
+ * one market. The single owner of that wording: the gap `acquireMarketHistory`
+ * raises and the ask `marketHistoryAsk` launches are both built here, so they
+ * cannot drift apart.
+ */
+export function historyQuestion(kind: HistoryKind, market: string): string {
+  switch (kind) {
+    case 'BID_WIN':
+      return `How many bids, tenders, quotes or offers were made in ${market}, and how many of them were won? State both counts (e.g. "won 14 of 60 bids") and the source.`;
+    case 'TRANSACTIONS':
+      return `How many transactions, contracts or orders does ${market} actually make in a stated period? Give the count, the period and the source.`;
+    case 'PRICES':
+      return `What prices were actually paid in ${market} (not asking or list prices), and what spread, margin or markup sits between buyer and supplier? Give the figures and the source.`;
+  }
+}
+
+/** The kind a market-history need's request key names, or null when it names none. */
+export function historyKindOf(requestKey: string | null | undefined): HistoryKind | null {
+  const kind = /^market-history:.+:(BID_WIN|TRANSACTIONS|PRICES)$/.exec(requestKey ?? '')?.[1];
+  return (kind as HistoryKind | undefined) ?? null;
+}
+
 /** Whether evidence about `other` may describe `target`'s market at all, and whether only broadly. */
 function relation(target: CashOpportunity, other: CashOpportunity): 'SAME' | 'BROAD' {
   if (other.mechanism !== target.mechanism) return 'BROAD';
@@ -338,22 +376,32 @@ export function acquireMarketHistory(knowledge: CashKnowledge, target: CashOppor
   if (spreads.length > 0) history.spreadBand = { low: Math.min(...spreads), high: Math.max(...spreads), observations: spreads.length };
   history.sources = [...new Set([...history.bidWin, ...history.transactions, ...history.prices, ...history.spreads].map((one) => one.lineage))].sort();
 
-  const market = [target.industry, target.mechanism].filter(Boolean).join(' / ') || 'this market';
-  const gap = (kind: HistoryKind, need: string, question: string): void => {
+  /*
+   * The market the opening states, never its mechanism code (ORIGINATED:UNMET_NEED:
+   * calibrate-the-probability-for-v-from-its-market): an industry-less opening
+   * once asked research about bids "made in EXPLICIT_PAID_REQUEST".
+   */
+  /*
+   * An opening that states no market has no record to look up, so it raises no
+   * gap: a need asked about "this market" could never be answered and would sit
+   * open forever (reviewer finding repair-open-forever-refusal). What is missing
+   * is still listed in `researchNeeds`, so the probability stays uncalibrated
+   * rather than looking settled.
+   */
+  const stated = statedMarket(target);
+  const market = stated ?? 'this market';
+  const gap = (kind: HistoryKind, need: string): void => {
     history.researchNeeds.push(need);
-    history.gaps.push({ kind, question });
+    if (stated) history.gaps.push({ kind, question: historyQuestion(kind, stated) });
   };
   if (!history.winRate) {
-    gap('BID_WIN', `bid/win history for ${market}: how many bids or offers were made and how many were won`,
-      `How many bids, tenders, quotes or offers were made in ${market}, and how many of them were won? State both counts (e.g. "won 14 of 60 bids") and the source.`);
+    gap('BID_WIN', `bid/win history for ${market}: how many bids or offers were made and how many were won`);
   }
   if (history.marketTransactions === null) {
-    gap('TRANSACTIONS', `transaction counts for ${market}: how many deals the market actually makes in a period`,
-      `How many transactions, contracts or orders does ${market} actually make in a stated period? Give the count, the period and the source.`);
+    gap('TRANSACTIONS', `transaction counts for ${market}: how many deals the market actually makes in a period`);
   }
   if (!history.priceBand && !history.spreadBand) {
-    gap('PRICES', `actual prices paid and spreads in ${market}, not asking prices`,
-      `What prices were actually paid in ${market} (not asking or list prices), and what spread, margin or markup sits between buyer and supplier? Give the figures and the source.`);
+    gap('PRICES', `actual prices paid and spreads in ${market}, not asking prices`);
   }
   return history;
 }
@@ -385,7 +433,25 @@ export async function requestMarketHistory(input: {
   const requested: RequestedHistory[] = [];
   const refused: Array<{ kind: HistoryKind; reason: string }> = [];
   const label = opportunity.title || opportunity.id;
-  for (const gap of history.gaps) {
+  /*
+   * An opening that states no market has no record to look up: every gap
+   * would ask research about "this market" — or, before, about its mechanism
+   * code — which no source answers. Nothing is raised and nothing launched.
+   */
+  const market = statedMarket(opportunity);
+  if (!market) {
+    for (const gap of history.gaps) refused.push({ kind: gap.kind, reason: 'the opening states no market to read its history from' });
+    return { requested, refused };
+  }
+  /*
+   * The question stored on the need and launched as the idea is built here,
+   * from the opening's own stated market, never taken from the caller's gap:
+   * a history read before the fix (or built by hand) still carries a label
+   * such as "in EXPLICIT_PAID_REQUEST" in `gap.question`, and this is the
+   * first and usually the only launch of a market-history need.
+   */
+  for (const stale of history.gaps) {
+    const gap = { ...stale, question: historyQuestion(stale.kind, market) };
     const raised = await raiseNeed({
       projectId,
       opportunityId: opportunity.id,
