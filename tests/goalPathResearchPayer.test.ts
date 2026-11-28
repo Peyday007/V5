@@ -20,7 +20,9 @@ import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
 import { differentMethod, PAYER_ASK, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
 import { reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
-import { evidenceCard } from '../server/services/cash/card.ts';
+import { evidenceCard, PAYER_ASK as CARD_PAYER_ASK, UNPUBLISHED_APPROVER_TASK } from '../server/services/cash/card.ts';
+import { raiseNeed } from '../server/services/cash/needs.ts';
+import { questionKey } from '../server/services/cash/conditions.ts';
 import { getOpportunity } from '../server/repos/cashPortfolio.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
@@ -87,22 +89,51 @@ describe('field-payer: the payer question asks for the published paying party', 
     expect(step).toMatch(/source and date/);
   });
 
-  it('reproduces the recorded need: the card pass raises "Payer for …" asking for an approver, and the path pass replaces it with the published payer', async () => {
+  it('reproduces the recorded need: the card pass itself raises "Payer for …" with the published-payer question, one question for one key', async () => {
     const id = await opening('Paid task: federal government-sponsored prize/challenge competitions listed on Challenge.gov that request a specific deliverable');
-    const approver = evidenceCard((await getOpportunity(id))!).fields.find((one) => one.key === 'payer')!.task;
-    expect(approver).toBe('Name the person or role who can approve payment.');
+    // One question, defined once: the card's payer task and the path pass's REACHABLE_BUYER ask are the same text.
+    expect(CARD_PAYER_ASK).toBe(PAYER_ASK);
+    const task = evidenceCard((await getOpportunity(id))!).fields.find((one) => one.key === 'payer')!.task;
+    expect(task).toBe(PAYER_ASK);
     // The real card pass, the producer of the 220 recorded needs.
     await reconcileDiscoverableGaps(projectId);
     const recorded = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === `question:${id}:payer`);
     expect(recorded).toBeDefined();
     expect(recorded!.blockedAction).toMatch(/^Payer for "/);
-    expect(recorded!.nextStep).toBe(approver);
+    // Before the change this was "Name the person or role who can approve payment." — an answer nobody publishes.
+    expect(recorded!.nextStep ?? '').not.toContain('approve payment.');
+    expect(recorded!.nextStep ?? '').toContain(PAYER_ASK);
+    expect(recorded!.nextStep ?? '').toMatch(/organisation published as paying/);
+    expect(recorded!.nextStep ?? '').toMatch(/only described as "businesses" or "companies" is not a payer/);
+    // The path pass finds nothing to correct: the card's question is its own, so it is left alone.
+    await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false });
+    const open = (await listNeeds({ projectId, states: ['OPEN'] })).filter((one) => one.requestKey === `question:${id}:payer`);
+    expect(open.map((one) => one.id)).toEqual([recorded!.id]);
+  });
+
+  it('a payer need raised before the change, asking for an approver, is still superseded with the published payer', async () => {
+    const id = await opening('Paid task: federal government-sponsored prize/challenge competitions listed on Challenge.gov that request a specific deliverable');
+    await raiseNeed({
+      projectId,
+      opportunityId: id,
+      actorRef: 'BRAIN',
+      blockedAction: 'Payer for "Paid task: federal government-sponsored prize/challenge competitions"',
+      whyItMatters: 'This card cannot be tested without it.',
+      recommendedPath: UNPUBLISHED_APPROVER_TASK,
+      setupEffort: 'research',
+      nextStep: UNPUBLISHED_APPROVER_TASK,
+      completionCondition: 'The payer field is answered from a published source.',
+      requestKey: questionKey(id, 'payer'),
+    });
+    const recorded = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === `question:${id}:payer`);
+    expect(recorded).toBeDefined();
+    expect(recorded!.nextStep).toBe(UNPUBLISHED_APPROVER_TASK);
     // No research has run on it, so it is superseded now — not after it fails a day later.
     await researchGoalPaths({ reading: reading(id), projectId, now, dryRun: false });
     const open = (await listNeeds({ projectId, states: ['OPEN'] })).filter((one) => one.requestKey === `question:${id}:payer`);
     expect(open).toHaveLength(1);
     expect(open[0]!.id).not.toBe(recorded!.id);
-    expect(open[0]!.nextStep ?? '').not.toContain('approve payment');
+    expect(open[0]!.nextStep ?? '').not.toContain('approve payment.');
     expect(open[0]!.nextStep ?? '').toContain(PAYER_ASK);
     const withdrawn = (await listNeeds({ projectId, states: ['WITHDRAWN'] })).find((one) => one.id === recorded!.id);
     expect(withdrawn?.resolution ?? '').toMatch(/not published/);
