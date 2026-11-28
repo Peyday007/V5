@@ -32,13 +32,17 @@ import {
   contractDigest,
   contractMismatches,
   cashTrace,
+  financialQualification,
   revisionDigest,
   REVISION_SCHEMA,
   wageWording,
   type BrainFacts,
   type CardFacts,
+  type FinancialAcceptance,
+  type FinancialQualification,
   type ReviewCondition,
   type CheckProblem,
+  type CashTrace,
   type ContractTerms,
   type GoalContract,
   type PlanRevision,
@@ -315,6 +319,12 @@ export interface BrainRunSummary {
   verdict: string | null;
   summary: string | null;
   acceptance: string | null;
+  /**
+   * Brain's financial acceptance in full (`judgeAcceptance`): its probability and the openings it accepted, so a
+   * published revision is judged on exactly what Brain accepted and not on the status word alone. Absent on runs
+   * recorded before 2026-11-28; such a run qualifies nothing.
+   */
+  financial?: FinancialAcceptance | null;
   considered: string[];
   integrity: { rule: string; detail: string }[];
   steps: { label: string; owner: string; cost: number | null }[];
@@ -425,6 +435,14 @@ async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('
     verdict: reading.verdict,
     summary: reading.summary,
     acceptance: reading.acceptance?.status ?? null,
+    financial: reading.acceptance
+      ? {
+          status: reading.acceptance.status,
+          required: reading.acceptance.required,
+          probability: reading.acceptance.probability ? { value: reading.acceptance.probability.value, lowerBound: reading.acceptance.probability.lowerBound, basis: reading.acceptance.probability.basis, sample: reading.acceptance.probability.sample } : null,
+          acceptedIds: reading.acceptance.accepted ? [...reading.acceptance.accepted.opportunityIds] : null,
+        }
+      : null,
     considered: (reading.strategies ?? []).flatMap((s) => s.opportunityIds ?? []).filter((v, i, a) => a.indexOf(v) === i),
     integrity: (reading.integrity ?? []).map((v) => ({ rule: String(v.rule), detail: String(v.detail) })),
     steps: (reading.steps ?? []).map((s) => ({ label: s.label, owner: s.owner, cost: s.cost })),
@@ -1164,9 +1182,9 @@ async function conditionsOn(goalId: string, revisionId: string): Promise<ReviewC
 export async function planningState(goalId: string) {
   const contract = await currentContract(goalId);
   const revs = await revisions(goalId);
-  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: unknown; brain: BrainRunSummary });
+  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary });
   const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...(e.detail['review'] as PlanReview), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
-  const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis });
+  const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
@@ -1184,6 +1202,18 @@ export async function planningState(goalId: string) {
     reviews,
     // A final built on a superseded revision, an old contract or a basis that has since changed is history, not the plan.
     final: current_ ? final : null,
+    /*
+     * Whether the published plan meets the owner's financial goal (§95's 90% on a defensible probability, judged on the
+     * exact revision when it was published). False for any experiment, any stale plan and any plan published before the
+     * requirement was recorded: an unknown is never read as qualifying (invariant 39).
+     */
+    satisfiesGoal: !!(current_ && final?.qualification?.qualifies),
+    goalStatus: !current_ || !final
+      ? 'NO_PUBLISHED_PLAN'
+      : final.qualification?.qualifies
+        ? 'QUALIFYING_PLAN'
+        : 'EXPERIMENT_NOT_QUALIFYING',
+    qualificationReasons: current_ && final ? (final.qualification?.reasons ?? ['published before the financial requirement was recorded; not judged']) : [],
     staleFinal: final && !current_ ? final : null,
     staleBecause: final && !current_ ? (changed.length ? changed : ['the published revision is no longer the current revision or its contract was superseded']) : [],
   };
@@ -1262,9 +1292,21 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   const brainRun = state.currentCheck!.brain;
   const weighed = [...rev.strategy.opportunityIds, ...(brainRun?.openings ?? []).map((o) => o.opportunityId), ...(brainRun?.excluded ?? []).map((x) => x.opportunityId)];
   const basis = await planBasis(input.goalId, weighed);
-  const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, at: new Date().toISOString() };
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `Published plan ${rev.revisionId} (${rev.stance})`, detail, actorRef: actorOf(input.actor) });
-  return { published: true as const, final: detail };
+  /*
+   * The owner's financial-success requirement (2026-11-28): checked and independently reviewed is not "meets the goal".
+   * A revision is delivered as the goal's plan only when Brain's own acceptance, recorded with this revision's check,
+   * gives a defensible probability of at least RECOMMENDATION_POLICY.requiredProbability for exactly these openings.
+   * Anything else is still stored and published — an experiment, a conditional test or a finding — but is labelled as
+   * not qualifying, so nothing presents it as the finished plan.
+   */
+  const { RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
+  const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: RECOMMENDATION_POLICY.requiredProbability });
+  const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, qualification, at: new Date().toISOString() };
+  const summary = qualification.qualifies
+    ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
+    : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary, detail, actorRef: actorOf(input.actor) });
+  return { published: true as const, qualifies: qualification.qualifies, final: detail };
 }
 
 /** The independent review of the goal's published (or current) revision, for the readiness owner. */

@@ -354,7 +354,7 @@ const reviewTool: McpTool = {
 const finalizeTool: McpTool = {
   name: 'brain_planning_finalize',
   title: 'Planning: publish the plan',
-  description: 'Publish the current revision as the goal’s one plan. Refused, with every blocker, unless it passes every check and an independent review of that exact digest passed.',
+  description: 'Publish the current revision. Refused, with every blocker, unless it passes every check and an independent review of that exact digest passed. Publishing is not meeting the goal: the result says `qualifies` true only when Brain’s own financial acceptance, recorded with this revision’s check, gives a defensible probability (ledger, all-evidence portfolio lower bound or Brain’s measured record) of at least 90% of reaching the target within every limit, for exactly this revision’s openings, with no test still deciding it and no step resting on an UNKNOWN or ASSUMED quantity. Otherwise it is published as an experiment that does NOT satisfy the goal, and must be reported to the owner as such. The revision’s own `reach` is never read.',
   inputSchema: { type: 'object', properties: { goal_id: { type: 'string' }, revision_id: { type: 'string' }, ...SESSION }, required: ['goal_id', 'revision_id', 'session_id'], additionalProperties: false },
   annotations: { title: 'Planning: finalize', ...MUTATING, idempotentHint: true },
   run: async (args, { principal }) => {
