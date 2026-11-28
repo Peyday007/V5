@@ -231,6 +231,13 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     await svc.recordReview({ goalId, revisionId: r.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'recomputed and consistent', findings: [] });
     const f = await svc.finalizePlan({ goalId, revisionId: r.revision.revisionId, actor: AUTHOR });
     expect(f.published).toBe(true);
+    // Checked and reviewed is not "meets the goal" (owner, 2026-11-28): the session's own sources and stated
+    // disagreements are not Brain's financial acceptance, so it is published as an experiment, never the goal's plan.
+    expect(f.published && f.qualifies).toBe(false);
+    const state = await svc.planningState(goalId);
+    expect(state.satisfiesGoal).toBe(false);
+    expect(state.goalStatus).toBe('EXPERIMENT_NOT_QUALIFYING');
+    expect(state.qualificationReasons.some((x) => /financial acceptance is|Brain accepted a different plan/.test(x))).toBe(true);
   }, 240_000);
 
   it('a reviewer’s condition is refused without its record, and once recorded it is answered against the records', async () => {
@@ -405,6 +412,33 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     const cond = await svc.submitRevision({ revision: { ...base, stance: 'CONDITIONAL', quantities: [base.quantities[0]!, base.quantities[1]!, unknown], chain: [{ opportunityId: opp, missing: ['CONVERSION'] }], members: [{ opportunityId: opp, deals: 4, price: 750, directCost: 100, capital: 0, settlesDay: 7 }], resolves: ['CONVERSION'], disagreements, validation: { ...base.validation!, decides: ['CONVERSION'], threshold: { paid: 2, of: 200, reach: 400 } } }, actor: AUTHOR, today: '2026-11-26' });
     expect(cond.problems).toEqual([]);
   }, 120_000);
+
+  it('owner requirement 2026-11-28: a checked and independently reviewed experiment is published but refused as satisfying the goal while its financial probability is unknown', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const base = revision(goalId, digest, opp);
+    const unknown = { name: 'buyer conversion per 100 emails', status: 'UNKNOWN' as const, value: null, unit: 'orders', sources: [], needs: 'a 200-email live test' };
+    const probe = await svc.submitRevision({ revision: { ...base, stance: 'CONDITIONAL', quantities: [base.quantities[0]!, base.quantities[1]!, unknown], chain: [{ opportunityId: opp, missing: ['CONVERSION'] }], members: [{ opportunityId: opp, deals: 4, price: 750, directCost: 100, capital: 0, settlesDay: 7 }], resolves: ['CONVERSION'], validation: { ...base.validation!, decides: ['CONVERSION'], threshold: { paid: 2, of: 200, reach: 400 } } }, actor: AUTHOR, today: '2026-11-26' });
+    const links = probe.brain.openings.find((o) => o.opportunityId === opp)?.links ?? [];
+    const disagreements = links.filter((l) => !l.ok && l.link !== 'CONVERSION').map((l) => ({ opportunityId: opp, link: l.link, reason: 'established by the session sources s1–s2' }))
+      .concat(links.some((l) => l.link === 'CONVERSION' && l.ok) ? [{ opportunityId: opp, link: 'CONVERSION', reason: 'the 200-email rate is untested for this list' }] : []);
+    const exp = await svc.submitRevision({ revision: { ...base, stance: 'CONDITIONAL', quantities: [base.quantities[0]!, base.quantities[1]!, unknown], chain: [{ opportunityId: opp, missing: ['CONVERSION'] }], members: [{ opportunityId: opp, deals: 4, price: 750, directCost: 100, capital: 0, settlesDay: 7 }], resolves: ['CONVERSION'], disagreements, validation: { ...base.validation!, decides: ['CONVERSION'], threshold: { paid: 2, of: 200, reach: 400 } } }, actor: AUTHOR, today: '2026-11-26' });
+    expect(exp.problems).toEqual([]);
+    // Brain's planner gives no defensible probability for this goal: the conversion is unmeasured.
+    expect(exp.brain.financial?.status).not.toBe('ACCEPTED');
+    await svc.recordReview({ goalId, revisionId: exp.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'a sound conditional test', findings: [] });
+    const f = await svc.finalizePlan({ goalId, revisionId: exp.revision.revisionId, actor: AUTHOR });
+    // Stored and published, so the experiment is not lost — but never as the plan that meets the goal.
+    expect(f.published).toBe(true);
+    expect(f.published && f.qualifies).toBe(false);
+    const reasons = f.published ? f.final.qualification.reasons : [];
+    expect(reasons.some((x) => /CONDITIONAL: an experiment/.test(x))).toBe(true);
+    expect(reasons.some((x) => /a test still decides/.test(x))).toBe(true);
+    expect(reasons.some((x) => /financial acceptance is/.test(x))).toBe(true);
+    const state = await svc.planningState(goalId);
+    expect(state.final?.revisionId).toBe(exp.revision.revisionId);
+    expect(state.satisfiesGoal).toBe(false);
+    expect(state.goalStatus).toBe('EXPERIMENT_NOT_QUALIFYING');
+  }, 180_000);
 
   it('control 3: evidence about another buyer population is refused for this buyer’s demand', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');

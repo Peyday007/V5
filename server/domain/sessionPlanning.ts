@@ -967,3 +967,86 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
 export function certifiable(problems: readonly CheckProblem[]): boolean {
   return problems.length === 0;
 }
+
+// ----------------------------------------------------------------------------- financial qualification
+
+/**
+ * Brain's own financial acceptance (`judgeAcceptance`, §95) as the planner run behind a revision's check read it:
+ * ACCEPTED only on a defensible probability — the ledger, an all-evidence portfolio's lower bound, or this Brain's
+ * measured record — of collecting the target within the goal's limits. Null on a run recorded before it was kept.
+ */
+export interface FinancialAcceptance {
+  status: string;
+  required: number;
+  probability: { value: number; lowerBound: number; basis: string; sample: number } | null;
+  /** The openings the accepted plan executes; null when nothing is accepted. */
+  acceptedIds: string[] | null;
+}
+
+/** Whether a revision may be delivered as satisfying the owner's financial goal, and every reason it may not. */
+export interface FinancialQualification {
+  qualifies: boolean;
+  required: number;
+  probability: FinancialAcceptance['probability'];
+  reasons: string[];
+}
+
+/** The only bases that are a probability: never a model's stated "90%", a calibration flag or simulated coverage. */
+export const QUALIFYING_BASES = ['TARGET_MET', 'EVIDENCED_PORTFOLIO', 'MEASURED_RECORD'] as const;
+
+/**
+ * The owner's financial-success requirement (2026-11-28, RECOMMENDATION_POLICY.requiredProbability), applied to the
+ * EXACT revision being published. Pure.
+ *
+ * A revision qualifies only when, together:
+ * - it is the revision its recorded check judged (same digest), with no check problems, its cash collecting the target
+ *   inside the window and every limit the checks enforce;
+ * - it claims to be executable — a CONDITIONAL test or a NO_PLAN is an experiment or a finding, never the goal's plan —
+ *   and no test still decides whether it goes on;
+ * - every link of the chain for the openings it executes is established, and no step rests on a quantity that is
+ *   UNKNOWN or ASSUMED (an assumed conversion rate is not evidence);
+ * - the Brain planner run recorded with that check ACCEPTED a plan executing exactly these openings, on a qualifying
+ *   basis, with a lower bound at or above the required probability. An acceptance of another strategy, of an earlier
+ *   reading or of a lower bar does not count.
+ *
+ * The revision's own `reach` (its stated probability and calibration flag) is never read.
+ */
+export function financialQualification(input: {
+  revision: PlanRevisionInput & { digest: string };
+  check: { digest: string; problems: readonly unknown[]; trace: Pick<CashTrace, 'collectedInWindowCents'> | null; brain: { completed: boolean; error: string | null; financial?: FinancialAcceptance | null } | null } | null;
+  targetCents: number;
+  required: number;
+}): FinancialQualification {
+  const { revision: r, check } = input;
+  const reasons: string[] = [];
+  const financial = check?.brain?.financial ?? null;
+  const required = Math.max(input.required, financial?.required ?? 0);
+  const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  if (!check || check.digest !== r.digest) reasons.push('no check of this exact revision');
+  else {
+    if (check.problems.length > 0) reasons.push(`its check found ${check.problems.length} problem(s)`);
+    if (!check.trace || check.trace.collectedInWindowCents < input.targetCents) reasons.push(`its cash collects ${(check.trace?.collectedInWindowCents ?? 0) / 100} in the window, under the ${input.targetCents / 100} target`);
+  }
+  if (r.stance !== 'EXECUTABLE') reasons.push(`it is ${r.stance}: an experiment or a finding, not a plan that meets the goal`);
+  if ((r.validation?.decides ?? []).length > 0) reasons.push(`a test still decides whether it goes on (${r.validation!.decides!.join(', ')})`);
+  const own = new Set(r.strategy.opportunityIds);
+  const broken = (r.chain ?? []).filter((c) => own.has(c.opportunityId) && c.missing.length > 0);
+  if (broken.length > 0) reasons.push(`its chain is incomplete: ${broken.map((c) => `${c.opportunityId} lacks ${c.missing.join(', ')}`).join('; ')}`);
+  const cited = new Set((r.steps ?? []).flatMap((s) => s.evidence ?? []));
+  const unsupported = (r.quantities ?? []).filter((q) => (q.status === 'UNKNOWN' || q.status === 'ASSUMED') && cited.has(q.name));
+  if (unsupported.length > 0) reasons.push(`its steps rest on ${unsupported.map((q) => `${q.name} (${q.status})`).join(', ')}`);
+  if (!check?.brain || !check.brain.completed || check.brain.error) reasons.push("Brain's planner did not complete a reading for this check");
+  else if (!financial) reasons.push("the planner run behind this check recorded no financial acceptance");
+  else if (financial.status !== 'ACCEPTED' || !financial.probability) reasons.push(`Brain's financial acceptance is ${financial.status}: no defensible probability of reaching the target`);
+  else {
+    const p = financial.probability;
+    if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) reasons.push(`the probability's basis ${p.basis} is not evidence of reaching the target`);
+    if (p.lowerBound < required) reasons.push(`the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)}`);
+    if (p.basis !== 'TARGET_MET') {
+      const accepted = new Set(financial.acceptedIds ?? []);
+      const same = accepted.size > 0 && accepted.size === own.size && [...own].every((id) => accepted.has(id));
+      if (!same) reasons.push(`Brain accepted a different plan (${[...accepted].join(', ') || 'none'}), not this revision's openings (${[...own].join(', ') || 'none'})`);
+    }
+  }
+  return { qualifies: reasons.length === 0, required, probability: financial?.probability ?? null, reasons };
+}
