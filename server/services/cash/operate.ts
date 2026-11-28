@@ -136,6 +136,7 @@ import { closesWithin, closingInstant, describeNotWorthResearching, notWorthRese
 import { orderFieldsByCost } from './infoValue.ts';
 import { recordQuestionsSkipped } from './screenMetrics.ts';
 import type { CashNeed, CashOpportunity } from '../../domain/types.ts';
+import { historyKindOf, historyQuestion, statedMarket } from '../quant/history.ts';
 
 /*
  * The decision pass re-screens every opening under every live goal, about two
@@ -1355,6 +1356,38 @@ export function dependentQuestion(
   ).trim();
 }
 
+/** The request-key prefix `requestMarketHistory` raises its needs under. */
+export const MARKET_HISTORY_KEY = 'market-history:';
+
+export { statedMarket };
+
+/**
+ * A market-history need's question, asked about the opening's market.
+ *
+ * Production, 2026-11 (ORIGINATED:UNMET_NEED:calibrate-the-probability-for-v-
+ * from-its-market): needs raised before the producer named the stated market
+ * asked research "How many bids … were made in EXPLICIT_PAID_REQUEST" — an
+ * enum, not a market. The ask is rebuilt from the need's own kind (its request
+ * key) and the market the opening states, through the same `historyQuestion`
+ * that raises the gap: nothing in the stored prose is searched or substituted.
+ * When the opening states no market there is nothing to look up, so null: the
+ * launch is refused and the need stays open. Any other need, and every
+ * completion condition, passes through untouched.
+ */
+export function marketHistoryAsk(
+  opportunity: Pick<CashOpportunity, 'industry' | 'title' | 'buyingSignal'>,
+  need: Pick<CashNeed, 'requestKey' | 'nextStep' | 'recommendedPath'>,
+): { nextStep: string; recommendedPath: string } | null {
+  const unchanged = { nextStep: need.nextStep, recommendedPath: need.recommendedPath };
+  if (!need.requestKey?.startsWith(MARKET_HISTORY_KEY)) return unchanged;
+  const market = statedMarket(opportunity);
+  if (!market) return null;
+  const kind = historyKindOf(need.requestKey);
+  if (!kind) return unchanged;
+  const question = historyQuestion(kind, market);
+  return { nextStep: question, recommendedPath: question };
+}
+
 /**
  * Turn the questions among the open needs into real work.
  *
@@ -1495,7 +1528,25 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
     const unanswerable = await needQuestionUnanswerable(need.projectId, opportunity, need);
     if (unanswerable) return { kind: 'REFUSED', needId: need.id, reason: `its question has no answer to find: ${unanswerable}` };
   }
-  const ask = acquisitionAsk(need, route);
+  const asked = opportunity ? marketHistoryAsk(opportunity, need) : null;
+  if (opportunity && !asked) {
+    /*
+     * Nothing can ever answer it, so it is withdrawn rather than refused on
+     * every tick and left open with no route to settle it (reviewer finding
+     * repair-open-forever-refusal). Withdrawing says the need no longer
+     * applies, not that it was met: the probability stays uncalibrated, and
+     * if the opening later states a market a new occurrence is raised.
+     */
+    const reason = 'its question has no answer to find: the opening states no market to read a bid/win record from';
+    await closeNeed({
+      needId: need.id,
+      to: 'WITHDRAWN',
+      resolution: `Withdrawn by Brain: ${reason}. A market-history need is raised again when the opening states a market.`,
+      actorUserId: BRAIN,
+    });
+    return { kind: 'REFUSED', needId: need.id, reason: `${reason}; withdrawn` };
+  }
+  const ask = acquisitionAsk(asked ? { ...need, ...asked } : need, route);
   const candidate = await createCandidate({
     projectId: need.projectId,
     visibility: 'SHARED',
