@@ -438,11 +438,20 @@ export async function requestMarketHistory(input: {
    * would ask research about "this market" — or, before, about its mechanism
    * code — which no source answers. Nothing is raised and nothing launched.
    */
-  if (!statedMarket(opportunity)) {
+  const market = statedMarket(opportunity);
+  if (!market) {
     for (const gap of history.gaps) refused.push({ kind: gap.kind, reason: 'the opening states no market to read its history from' });
     return { requested, refused };
   }
-  for (const gap of history.gaps) {
+  /*
+   * The question stored on the need and launched as the idea is built here,
+   * from the opening's own stated market, never taken from the caller's gap:
+   * a history read before the fix (or built by hand) still carries a label
+   * such as "in EXPLICIT_PAID_REQUEST" in `gap.question`, and this is the
+   * first and usually the only launch of a market-history need.
+   */
+  for (const stale of history.gaps) {
+    const gap = { ...stale, question: historyQuestion(stale.kind, market) };
     const raised = await raiseNeed({
       projectId,
       opportunityId: opportunity.id,
