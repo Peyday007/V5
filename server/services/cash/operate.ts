@@ -460,104 +460,13 @@ export async function withdrawResearchNotWorthIt(projectId: string): Promise<str
   return out;
 }
 
-/**
- * Why a signal's payer question has no answer that could pay Brain, or null.
- *
- * Production, 2026-11 (ORIGINATED:UNMET_NEED:payer-for-v): five SIGNAL openings
- * each held an open "Payer for …" need, and the self-model grouped them as one
- * missing resource. They were five unanswerable questions: a stock-image
- * subscription price and a broker's registration fee are what a supplier
- * charges *its* customers, and a TCGPlayer or StubHub quote is a resale
- * market's price — none names anybody who would approve paying Brain, so
- * "Name the person or role who can approve payment" has no answer research can
- * find. Only the payer question is withheld; the opening's other capture
- * questions are still asked, and a fact that itself names a payer — a bounty,
- * a reward, "X is the payer" — keeps its question.
- *
- * Read from the opening's own sentence and never written anywhere: this decides
- * which question is worth a research slot, and it establishes nothing (§8).
- */
-const NAMES_A_PAYER =
-  /\b(is the payer|pays? (?:out|for|a|an|the|up to|researchers|contributors|creators|freelancers)|bount(?:y|ies)|reward(?:s|ed)?|commission(?:s|ed)?|hiring|hires|seeking|request for proposals?|rfp|contract award|grant)\b/i;
-const RESALE_MARKET =
-  /\b(tcgplayer|stubhub|vivid ?seats|seatgeek|ebay|stockx|goat|grailed|poshmark|mercari|ticketmaster resale)\b/i;
-const RESALE_QUOTE = /\b(traded at|resale|market price|current market|listed (?:resale|at)|last sold|sold for|tracked sale)\b/i;
 /*
- * Somebody in the sentence spends money, so a payer exists and is worth naming.
- *
- * Review round 1 (F1): the first SUPPLIER_PRICE matched a bare billing cadence
- * ("per month", "/month"), so "Acme Dental pays $4,000 per month to an outside
- * agency" or "the City of Austin budgets $12,000 per month for translation"
- * read as a supplier's price list and lost the one question that could move
- * them. A cadence says how often money moves, not which way, so it is no
- * evidence on its own; a buyer-side spend verb wins over everything below.
- */
-const BUYER_SPEND =
-  /\b(pays?|paid|paying|spends?|spent|spending|budgets?|budgeted|allocates?|allocated|outsources?|outsourced|retains?|retained|contracts? with|procures?|procured|purchases?|purchased|buys|bought)\b/i;
-/*
- * A supplier's own price to its own customers: the sentence has to say it is
- * the seller's subscription, registration or membership terms, or that the
- * seller charges its customers. A cadence alone never qualifies.
- */
-const SUPPLIER_PRICE =
-  /\b(subscription price|subscription (?:plan|tier)|registration (?:fee|terms)|annual (?:registration|membership)|membership fee|charges (?:buyers|customers|members|users|subscribers))\b/i;
-
-export function payerQuestionUnanswerable(opportunity: Pick<CashOpportunity, 'title' | 'payer'>): string | null {
-  if (opportunity.payer !== null) return null;
-  const text = opportunity.title;
-  if (NAMES_A_PAYER.test(text) || BUYER_SPEND.test(text)) return null;
-  if (RESALE_MARKET.test(text) && RESALE_QUOTE.test(text)) {
-    return "it is a resale market's price quote, which names no party that would pay Brain";
-  }
-  if (SUPPLIER_PRICE.test(text)) {
-    return 'it is a price a supplier charges its own customers, which names no party that would pay Brain';
-  }
-  return null;
-}
-
-/**
- * The payer an opening's own source sentence names outright, or null.
- *
- * Review round 1 (F2): the GitHub bounty's accepted claim says "GitHub is the
- * payer", yet the opening was created with payer null — discovery writes a
- * payer only from a buyer *population* (`joinRouteEvidence`, which refuses one
- * organisation), so the one answerable "Payer for …" question waited on a
- * research slot to rediscover a sentence Brain already held. Only the explicit
- * forms are read ("X is the payer", "the payer is X"); anything looser is left
- * to research, because a payer guessed from grammar is a wrong load-bearing
- * field. Pure.
+ * A party's name as the channel reader reads it — up to six capitalised words —
+ * and the words that are never one. Case-sensitive on purpose: the capital is a
+ * real requirement.
  */
 const NAME = String.raw`([A-Z][\w&.'-]*(?:\s+(?:of\s+|the\s+|&\s+)?[A-Z][\w&.'-]*){0,5})`;
-const STATED_PAYER = [
-  new RegExp(String.raw`(?:^|[.;:]\s+)(?:The\s+)?${NAME}\s+is\s+the\s+payer\b`),
-  new RegExp(String.raw`\b[Tt]he\s+payer\s+is\s+${NAME}`),
-];
 const NOT_A_NAME = /^(?:who|what|which|whoever|it|this|that|there|nobody|no one|someone|somebody|unknown)$/i;
-export function statedPayer(text: string | null | undefined): string | null {
-  for (const pattern of STATED_PAYER) {
-    const name = pattern.exec(text ?? '')?.[1]?.trim().replace(/[.'’-]+$/, '');
-    if (name && !NOT_A_NAME.test(name)) return name;
-  }
-  return null;
-}
-
-/**
- * Write the payer an opening's accepted source claim states outright, through
- * the same evidence write every research answer uses (`writeEvidenceAnswer`:
- * card fact with the claim it rests on, event, `mayReplace`). Returns the
- * opening as it now reads, unchanged when nothing was written.
- */
-async function fillStatedPayer(opportunity: CashOpportunity): Promise<CashOpportunity> {
-  if (opportunity.payer !== null || !opportunity.sourceClaimId) return opportunity;
-  const claim = await getClaim(opportunity.sourceClaimId);
-  // Only a claim the gate accepted, with the source it rests on, is evidence:
-  // a rejected or unsourced sentence never becomes a load-bearing field.
-  if (!claim || !claim.accepted || !claim.sourceUrl) return opportunity;
-  const payer = statedPayer(claim.claim);
-  if (!payer) return opportunity;
-  const written = await writeEvidenceAnswer({ opportunity, field: 'payer', claim: { ...claim, claim: payer }, needId: null });
-  return written ? ((await getOpportunity(opportunity.id)) ?? opportunity) : opportunity;
-}
 
 /**
  * The channel an opening's own source sentence names outright, or null.
@@ -571,7 +480,7 @@ async function fillStatedPayer(opportunity: CashOpportunity): Promise<CashOpport
  * anything looser is left to research, because a channel guessed from grammar
  * is a wrong load-bearing field. Pure.
  *
- * Review round 1 (F1): the pattern is case-sensitive, like `STATED_PAYER`, so
+ * Review round 1 (F1): the pattern is case-sensitive, so
  * NAME's capital letter is a real requirement — compiled with 'i' it read
  * "the web form" or "some random forum" as the party. Only the verbs are
  * spelled for a sentence-initial capital. A capitalised word that is a date,
@@ -594,7 +503,7 @@ export function statedChannel(text: string | null | undefined): string | null {
 
 /**
  * Write the channel an opening's accepted source claim states outright, through
- * the same evidence write `fillStatedPayer` uses. Unchanged when nothing was
+ * the same evidence write every research answer uses (`writeEvidenceAnswer`). Unchanged when nothing was
  * written — an unaccepted or unsourced claim never becomes a load-bearing field.
  */
 async function fillStatedChannel(opportunity: CashOpportunity): Promise<CashOpportunity> {
@@ -675,54 +584,10 @@ async function settleOperatePermissionNeeds(open: readonly CashNeed[]): Promise<
   }
 }
 
-/**
- * The card questions a signal's own fact rules out, keyed by field, with why.
- *
- * ORIGINATED:UNMET_NEED:access-for-v: withholding only the payer left the
- * access question asked of the same openings — "establish a channel that
- * actually reaches them" when the fact names nobody to reach. A resale quote
- * or a supplier's own price names no party that would pay Brain, so there is
- * no "them" and neither question has an answer research can find. The rule is
- * the one `payerQuestionUnanswerable` already states; this only says which
- * fields it covers.
- */
-export const NO_PAYER_FIELDS = Object.freeze(['payer', 'access'] as const);
-export function signalQuestionsUnanswerable(
-  opportunity: Pick<CashOpportunity, 'title' | 'payer'>,
-): { fields: readonly string[]; why: string } | null {
-  const noPayer = payerQuestionUnanswerable(opportunity);
-  return noPayer ? { fields: NO_PAYER_FIELDS, why: noPayer } : null;
-}
-
-/**
- * Whether an open question need asks something its opening's own fact rules
- * out, read the way the raising pass reads it (a SIGNAL opening only). Used at
- * the launch, so a need raised before the rule existed is not turned into work.
- */
-async function needQuestionUnanswerable(
-  projectId: string,
-  opportunity: CashOpportunity,
-  need: Pick<CashNeed, 'requestKey'>,
-): Promise<string | null> {
-  const ruled = signalQuestionsUnanswerable(opportunity);
-  if (!ruled || !need.requestKey) return null;
-  const field = ruled.fields.find((one) => questionKey(opportunity.id, one) === need.requestKey);
-  if (!field) return null;
-  const engine = cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) });
-  const reading = cashTier({
-    opportunity,
-    card: engine,
-    readiness: evidenceCard(opportunity).readiness,
-    policy: await executionPolicyForProject(projectId),
-  });
-  return reading.tier === 'SIGNAL' ? ruled.why : null;
-}
-
 export async function reconcileDiscoverableGaps(projectId: string): Promise<DiscoverableGap[]> {
   const out: DiscoverableGap[] = [];
   const open = await listNeeds({ projectId, states: ['OPEN'] });
   const keys = new Set(open.map((one) => one.requestKey).filter((one): one is string => !!one));
-  const openByKey = new Map(open.filter((one) => !!one.requestKey).map((one) => [one.requestKey!, one]));
   await settleOperatePermissionNeeds(open);
 
   for (const listed of await listOpportunities({
@@ -735,12 +600,11 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
     // again on its own (`duplicates.ts`).
     if (listed.duplicateOfId) continue;
     /*
-     * A payer the opening's own accepted source states outright is written
-     * before any question is weighed (`fillStatedPayer`), so the card reads it
-     * and no "Payer for …" need is raised to rediscover it — and one already
-     * open is settled by the filled-gap pass below, as any filled field is.
+     * A channel the opening's own accepted source states outright is written
+     * before any question is weighed (`fillStatedChannel`), so the card reads it
+     * and no "Access for …" need is raised to rediscover it.
      */
-    const opportunity = await fillStatedChannel(await fillStatedPayer(listed));
+    const opportunity = await fillStatedChannel(listed);
     /*
      * Only for something Brain has a reason to spend on.
      *
@@ -817,40 +681,10 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
      * many: it left the payer unasked, which is the single question that could
      * have moved the piece.
      */
-    let asking =
+    const asking =
       reading.tier === 'SIGNAL'
         ? card.fields.filter((one) => (CAPTURE_INPUTS as readonly string[]).includes(one.key))
         : card.fields;
-    /*
-     * And a signal is not asked for a payer its own fact rules out
-     * (`payerQuestionUnanswerable`). The skip is recorded, and a payer question
-     * already open on it is withdrawn — nothing was established, so never
-     * resolved — which frees the research slot it held.
-     */
-    const noPayer = reading.tier === 'SIGNAL' ? signalQuestionsUnanswerable(opportunity) : null;
-    if (noPayer) {
-      asking = asking.filter((one) => !noPayer.fields.includes(one.key));
-      const skipped = card.fields
-        .filter((one) => noPayer.fields.includes(one.key) && one.value === null)
-        .map((one) => one.key);
-      await recordQuestionsSkipped({
-        projectId,
-        opportunityId: opportunity.id,
-        fields: skipped,
-        why: `No payer to look up, and nobody to reach: ${noPayer.why}.`,
-      });
-      for (const field of noPayer.fields) {
-        const stale = openByKey.get(questionKey(opportunity.id, field));
-        if (!stale) continue;
-        const closed = await closeNeed({
-          needId: stale.id,
-          to: 'WITHDRAWN',
-          resolution: `Not researched: ${noPayer.why}. Nothing was established, so this is withdrawn rather than resolved.`,
-          actorUserId: BRAIN,
-        });
-        if (closed.ok) openByKey.delete(stale.requestKey!);
-      }
-    }
 
     for (const field of orderFieldsByCost(asking)) {
       if (!field.loadBearing || field.owner !== 'BRAIN_RESEARCH' || field.value !== null) continue;
@@ -1395,8 +1229,6 @@ export async function startDependentWork(projectId: string): Promise<DependentWo
     if (cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) }).disqualifiedBy) {
       continue;
     }
-    // A question the opening's own fact rules out is never launched (access-for-v).
-    if (await needQuestionUnanswerable(projectId, opportunity, need)) continue;
     const candidate = await createCandidate({
       projectId,
       visibility: 'SHARED',
@@ -1492,8 +1324,6 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
     if (cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) }).disqualifiedBy) {
       return { kind: 'REFUSED', needId: need.id, reason: 'its opening is ruled out by its own card' };
     }
-    const unanswerable = await needQuestionUnanswerable(need.projectId, opportunity, need);
-    if (unanswerable) return { kind: 'REFUSED', needId: need.id, reason: `its question has no answer to find: ${unanswerable}` };
   }
   const ask = acquisitionAsk(need, route);
   const candidate = await createCandidate({

@@ -1,15 +1,14 @@
 /**
- * ORIGINATED:UNMET_NEED:access-for-v — a signal is not asked for a channel to a
- * party its own fact says does not exist, and a channel its source states is
- * read rather than researched again.
+ * ORIGINATED:UNMET_NEED:access-for-v — a channel an opening's source states is
+ * read rather than researched again, and a stated platform channel needs a
+ * person to grant operating it.
  *
- * Production held five open "Access for …" needs, grouped by the self-model as
- * one missing resource. Three (a TCGPlayer and a StubHub resale quote, a
- * broker's registration fee) are the classes `payerQuestionUnanswerable`
- * already rules out: nobody in them would pay Brain, so there is nobody to
- * establish a channel to. The GitHub bounty's own accepted claim names its
- * channel ("run through HackerOne (hackerone.com/github)"). The Safe Music
- * contract opening names a buyer and keeps its question.
+ * The GitHub bounty's own accepted claim names its channel ("run through
+ * HackerOne (hackerone.com/github)"). The rule that withheld the access
+ * question from signals with no payer was built on `payerQuestionUnanswerable`
+ * and went with it when the payer-for-v change (6e96597) was reverted
+ * (Failures that required owner intervention regressed): every signal is asked
+ * for access again, as before.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -27,7 +26,6 @@ import { questionKey } from '../server/services/cash/conditions.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
 import {
   reconcileDiscoverableGaps,
-  signalQuestionsUnanswerable,
   channelHost,
   operateKey,
   startNeedWork,
@@ -127,34 +125,28 @@ async function harvestedFrom(opportunityId: string, text: string, opts: { accept
   return claimId;
 }
 
-describe('the recorded failure class: access asked of a signal with nobody to reach', () => {
-  it('raises no access need on the resale quotes and the registration fee, and records the skip with why', async () => {
+describe('after the payer-for-v revert, every signal is asked for access again', () => {
+  it('raises an access question on the resale quotes and the registration fee, and records no skip', async () => {
     const ids = [(await signal(TCG)).id, (await signal(STUBHUB)).id, (await signal(COPART)).id];
     const gaps = await reconcileDiscoverableGaps(projectId);
     for (const id of ids) {
-      expect(gaps.filter((one) => one.opportunityId === id && one.field === 'access')).toEqual([]);
-      expect((await listNeeds({ projectId, states: ['OPEN'] })).some((one) => one.requestKey === questionKey(id, 'access'))).toBe(false);
+      expect(gaps.filter((one) => one.opportunityId === id && one.field === 'access')).toHaveLength(1);
+      expect((await listNeeds({ projectId, states: ['OPEN'] })).some((one) => one.requestKey === questionKey(id, 'access'))).toBe(true);
     }
     const skipped = await cashEventsOfKindInProject(projectId, QUESTION_SKIPPED_EVENT);
-    for (const id of ids) {
-      const access = skipped.filter((event) => event.opportunityId === id && (event.detail as { field: string }).field === 'access');
-      expect(access).toHaveLength(1);
-      expect((access[0]!.detail as { why: string }).why).toMatch(/names no party that would pay Brain/);
-    }
+    expect(skipped.filter((event) => ids.includes(event.opportunityId ?? '') && (event.detail as { field: string }).field === 'access')).toEqual([]);
   });
 
-  it('withdraws an access need already open on one, resolves nothing, and refuses to launch it', async () => {
+  it('leaves an access need already open on one open, and does not refuse to launch it', async () => {
     const tcg = await signal(TCG);
     const { key, need } = await openAccessNeed(tcg.id, tcg.title);
 
-    const refused = await startNeedWork(need, 'RESEARCH');
-    expect(refused.kind).toBe('REFUSED');
+    const started = await startNeedWork(need, 'RESEARCH');
+    expect(started.kind).not.toBe('REFUSED');
 
     await reconcileDiscoverableGaps(projectId);
-    const withdrawn = await listNeeds({ projectId, states: ['WITHDRAWN'] });
-    expect(withdrawn.map((one) => one.requestKey)).toEqual([key]);
-    expect(withdrawn[0]!.resolution).toContain('Nothing was established');
-    expect(await listNeeds({ projectId, states: ['RESOLVED'] })).toEqual([]);
+    expect(await listNeeds({ projectId, states: ['WITHDRAWN'] })).toEqual([]);
+    expect((await listNeeds({ projectId, states: ['OPEN'] })).some((one) => one.requestKey === key)).toBe(true);
   });
 });
 
@@ -162,7 +154,6 @@ describe('openings that name a payer or a buyer keep their access question', () 
   it('still asks the Safe Music contract opening and the bounty (without a source claim) for access', async () => {
     const safe = await signal(SAFE_MUSIC);
     const github = await signal(GITHUB);
-    expect(signalQuestionsUnanswerable({ title: SAFE_MUSIC, payer: null })).toBeNull();
     const gaps = await reconcileDiscoverableGaps(projectId);
     expect(gaps.filter((one) => one.field === 'access').map((one) => one.opportunityId).sort()).toEqual([safe.id, github.id].sort());
     const skipped = await cashEventsOfKindInProject(projectId, QUESTION_SKIPPED_EVENT);
