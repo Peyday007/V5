@@ -460,6 +460,48 @@ export async function withdrawResearchNotWorthIt(projectId: string): Promise<str
   return out;
 }
 
+/**
+ * Why a signal's own fact leaves nobody to reach, or null.
+ *
+ * ORIGINATED:UNMET_NEED:access-for-v: production held "Access for …" needs on
+ * openings whose fact names no party that would pay Brain — a TCGPlayer or
+ * StubHub resale quote, a broker's own registration fee. "Establish a channel
+ * that actually reaches them" has no "them" there, so research can find no
+ * answer. A fact that names a payer or a buyer-side spend keeps its question.
+ *
+ * This classifier first arrived with the payer-for-v change (6e96597), which
+ * withheld the *payer* question with it. That change was reverted (failures
+ * that required owner intervention regressed), so the payer question is
+ * asked of every signal again. Only the access rule, a separate improvement
+ * built afterwards, still reads it. Read from the opening's own sentence and
+ * never written anywhere: it decides which question is worth a research slot,
+ * and it establishes nothing (§8).
+ */
+const NAMES_A_PAYER =
+  /\b(is the payer|pays? (?:out|for|a|an|the|up to|researchers|contributors|creators|freelancers)|bount(?:y|ies)|reward(?:s|ed)?|commission(?:s|ed)?|hiring|hires|seeking|request for proposals?|rfp|contract award|grant)\b/i;
+const RESALE_MARKET =
+  /\b(tcgplayer|stubhub|vivid ?seats|seatgeek|ebay|stockx|goat|grailed|poshmark|mercari|ticketmaster resale)\b/i;
+const RESALE_QUOTE = /\b(traded at|resale|market price|current market|listed (?:resale|at)|last sold|sold for|tracked sale)\b/i;
+/* Somebody in the sentence spends money, so there is a party to reach. A billing cadence alone is no evidence. */
+const BUYER_SPEND =
+  /\b(pays?|paid|paying|spends?|spent|spending|budgets?|budgeted|allocates?|allocated|outsources?|outsourced|retains?|retained|contracts? with|procures?|procured|purchases?|purchased|buys|bought)\b/i;
+/* A supplier's own price to its own customers; a cadence alone never qualifies. */
+const SUPPLIER_PRICE =
+  /\b(subscription price|subscription (?:plan|tier)|registration (?:fee|terms)|annual (?:registration|membership)|membership fee|charges (?:buyers|customers|members|users|subscribers))\b/i;
+
+export function noPartyToReach(opportunity: Pick<CashOpportunity, 'title' | 'payer'>): string | null {
+  if (opportunity.payer !== null) return null;
+  const text = opportunity.title;
+  if (NAMES_A_PAYER.test(text) || BUYER_SPEND.test(text)) return null;
+  if (RESALE_MARKET.test(text) && RESALE_QUOTE.test(text)) {
+    return "it is a resale market's price quote, which names no party that would pay Brain";
+  }
+  if (SUPPLIER_PRICE.test(text)) {
+    return 'it is a price a supplier charges its own customers, which names no party that would pay Brain';
+  }
+  return null;
+}
+
 /*
  * A party's name as the channel reader reads it — up to six capitalised words —
  * and the words that are never one. Case-sensitive on purpose: the capital is a
@@ -584,10 +626,48 @@ async function settleOperatePermissionNeeds(open: readonly CashNeed[]): Promise<
   }
 }
 
+/**
+ * The card questions a signal's own fact rules out, keyed by field, with why.
+ * Only access: the payer question is asked of every signal since the
+ * payer-for-v revert.
+ */
+export const NO_PARTY_FIELDS = Object.freeze(['access'] as const);
+export function signalQuestionsUnanswerable(
+  opportunity: Pick<CashOpportunity, 'title' | 'payer'>,
+): { fields: readonly string[]; why: string } | null {
+  const why = noPartyToReach(opportunity);
+  return why ? { fields: NO_PARTY_FIELDS, why } : null;
+}
+
+/**
+ * Whether an open question need asks something its opening's own fact rules
+ * out, read the way the raising pass reads it (a SIGNAL opening only). Used at
+ * the launch, so a need raised before the rule existed is not turned into work.
+ */
+async function needQuestionUnanswerable(
+  projectId: string,
+  opportunity: CashOpportunity,
+  need: Pick<CashNeed, 'requestKey'>,
+): Promise<string | null> {
+  const ruled = signalQuestionsUnanswerable(opportunity);
+  if (!ruled || !need.requestKey) return null;
+  const field = ruled.fields.find((one) => questionKey(opportunity.id, one) === need.requestKey);
+  if (!field) return null;
+  const engine = cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) });
+  const reading = cashTier({
+    opportunity,
+    card: engine,
+    readiness: evidenceCard(opportunity).readiness,
+    policy: await executionPolicyForProject(projectId),
+  });
+  return reading.tier === 'SIGNAL' ? ruled.why : null;
+}
+
 export async function reconcileDiscoverableGaps(projectId: string): Promise<DiscoverableGap[]> {
   const out: DiscoverableGap[] = [];
   const open = await listNeeds({ projectId, states: ['OPEN'] });
   const keys = new Set(open.map((one) => one.requestKey).filter((one): one is string => !!one));
+  const openByKey = new Map(open.filter((one) => !!one.requestKey).map((one) => [one.requestKey!, one]));
   await settleOperatePermissionNeeds(open);
 
   for (const listed of await listOpportunities({
@@ -681,10 +761,41 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
      * many: it left the payer unasked, which is the single question that could
      * have moved the piece.
      */
-    const asking =
+    let asking =
       reading.tier === 'SIGNAL'
         ? card.fields.filter((one) => (CAPTURE_INPUTS as readonly string[]).includes(one.key))
         : card.fields;
+    /*
+     * And a signal is not asked for a channel to a party its own fact says does
+     * not exist (`signalQuestionsUnanswerable`, access only). The skip is
+     * recorded, and an access question already open on it is withdrawn.
+     * Nothing was established, so it is never resolved, and the research slot
+     * it held is freed.
+     */
+    const ruledOut = reading.tier === 'SIGNAL' ? signalQuestionsUnanswerable(opportunity) : null;
+    if (ruledOut) {
+      asking = asking.filter((one) => !ruledOut.fields.includes(one.key));
+      const skipped = card.fields
+        .filter((one) => ruledOut.fields.includes(one.key) && one.value === null)
+        .map((one) => one.key);
+      await recordQuestionsSkipped({
+        projectId,
+        opportunityId: opportunity.id,
+        fields: skipped,
+        why: `Nobody to reach: ${ruledOut.why}.`,
+      });
+      for (const field of ruledOut.fields) {
+        const stale = openByKey.get(questionKey(opportunity.id, field));
+        if (!stale) continue;
+        const closed = await closeNeed({
+          needId: stale.id,
+          to: 'WITHDRAWN',
+          resolution: `Not researched: ${ruledOut.why}. Nothing was established, so this is withdrawn rather than resolved.`,
+          actorUserId: BRAIN,
+        });
+        if (closed.ok) openByKey.delete(stale.requestKey!);
+      }
+    }
 
     for (const field of orderFieldsByCost(asking)) {
       if (!field.loadBearing || field.owner !== 'BRAIN_RESEARCH' || field.value !== null) continue;
@@ -1229,6 +1340,8 @@ export async function startDependentWork(projectId: string): Promise<DependentWo
     if (cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) }).disqualifiedBy) {
       continue;
     }
+    // A question the opening's own fact rules out is never launched (access-for-v).
+    if (await needQuestionUnanswerable(projectId, opportunity, need)) continue;
     const candidate = await createCandidate({
       projectId,
       visibility: 'SHARED',
@@ -1324,6 +1437,8 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
     if (cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) }).disqualifiedBy) {
       return { kind: 'REFUSED', needId: need.id, reason: 'its opening is ruled out by its own card' };
     }
+    const unanswerable = await needQuestionUnanswerable(need.projectId, opportunity, need);
+    if (unanswerable) return { kind: 'REFUSED', needId: need.id, reason: `its question has no answer to find: ${unanswerable}` };
   }
   const ask = acquisitionAsk(need, route);
   const candidate = await createCandidate({
