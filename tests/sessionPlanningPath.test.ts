@@ -347,6 +347,58 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect((await svc.planningState(goalId)).final?.revisionId).toBe(clean.revision.revisionId);
   }, 240_000);
 
+  it('a new quote before publication invalidates the earlier check instead of being blessed at finalize', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { cardFactsFor, recordCardFact } = await import('../server/repos/cashCardFacts.ts');
+    const base = revision(goalId, digest, opp);
+    const first = await svc.submitRevision({ revision: base, actor: AUTHOR, today: '2026-11-26' });
+    const disagreements = (first.brain.openings.find((o) => o.opportunityId === opp)?.links ?? []).filter((l) => !l.ok).map((l) => ({ opportunityId: opp, link: l.link, reason: 'established by the session sources s1–s3' }));
+    const clean = await svc.submitRevision({ revision: { ...base, disagreements }, actor: AUTHOR, today: '2026-11-26' });
+    expect(clean.problems).toEqual([]);
+    await svc.recordReview({ goalId, revisionId: clean.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'checked old quote', findings: [] });
+    const old = (await cardFactsFor(opp))[0]!;
+    await recordCardFact({ projectId: world.projectId, opportunityId: opp, field: old.field, kind: old.kind, value: `${old.value} revised quote`, decidedBy: 'BRAIN' });
+    try {
+      const final = await svc.finalizePlan({ goalId, revisionId: clean.revision.revisionId, actor: AUTHOR });
+      expect(final.published).toBe(false);
+      if (!final.published) expect(final.blockers.join(' ')).toMatch(/record of opening/);
+    } finally {
+      await recordCardFact({ projectId: world.projectId, opportunityId: opp, field: old.field, kind: old.kind, value: old.value, decidedBy: 'BRAIN' });
+    }
+  }, 240_000);
+
+  it('one reviewer cannot erase another reviewer’s outstanding objection with a PASS', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const current = (await svc.planningState(goalId)).current!;
+    const skeptic: PlanExecutor = { kind: 'MODEL', id: 'second-reviewer/session-one', model: 'm' };
+    await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer: skeptic, verdict: 'REVISE', reasons: 'delivery acceptance is not established', findings: ['delivery'] });
+    await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'math is consistent', findings: [] });
+    const held = await svc.finalizePlan({ goalId, revisionId: current.revisionId, actor: AUTHOR });
+    expect(held.published).toBe(false);
+    if (!held.published) expect(held.blockers.join(' ')).toMatch(/unresolved independent review by second-reviewer/);
+    expect((await svc.sessionReviewFor(goalId)).review?.verdict).toBe('REVISE');
+    // Only that principal's later review clears its own objection (session aliases do not count twice).
+    await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer: { ...skeptic, id: 'second-reviewer/session-two' }, verdict: 'PASS', reasons: 'verified delivery evidence', findings: [] });
+    expect((await svc.finalizePlan({ goalId, revisionId: current.revisionId, actor: AUTHOR })).published).toBe(true);
+    // Later dissent also makes an already published plan stale for readiness readers.
+    await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer: skeptic, verdict: 'REVISE', reasons: 'new delivery evidence contradicts it', findings: [] });
+    expect((await svc.planningState(goalId)).final).toBeNull();
+    await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer: skeptic, verdict: 'PASS', reasons: 'contradiction resolved against records', findings: [] });
+  }, 240_000);
+
+  it('a child revision must answer both reviewers, rather than only the last reviewer’s conditions', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const current = (await svc.planningState(goalId)).current!;
+    for (const [reviewer, field] of [[REVIEWER, 'contactSource'], [{ kind: 'MODEL', id: 'delivery-reviewer', model: 'm' }, 'deliveryAcceptance']] as const) {
+      await svc.recordReview({ goalId, revisionId: current.revisionId, reviewer, verdict: 'REVISE', reasons: `${field} is missing`, findings: [field], conditions: [{ opportunityId: opp, link: 'MARKET_VOLUME', basis: 'MISSING_PREREQUISITE', field, why: field }] });
+    }
+    const child = await svc.submitRevision({ revision: { ...revision(goalId, digest, opp), parentRevisionId: current.revisionId }, actor: AUTHOR, today: '2026-11-26' });
+    const unanswered = child.problems.filter((p) => p.code === 'REVIEW_CONDITION_UNANSWERED');
+    expect(unanswered).toHaveLength(2);
+    expect(unanswered.map((p) => p.detail).join(' ')).toMatch(/contactSource/);
+    expect(unanswered.map((p) => p.detail).join(' ')).toMatch(/deliveryAcceptance/);
+  }, 240_000);
+
   it('an opening Brain’s planner excluded is still the goal’s opening, so a disputed exclusion can be built on (run 8, ah-06)', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
