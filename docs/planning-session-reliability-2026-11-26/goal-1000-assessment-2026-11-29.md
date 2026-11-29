@@ -88,3 +88,61 @@ None has a measured conversion rate, so none can give Brain a defensible probabi
 4. **Lead-credit yield.** Measured when the list is built (spend).
 
 Until (1) is measured, Brain's acceptance stays CANDIDATE_ONLY. Publishing labels any revision EXPERIMENT_NOT_QUALIFYING.
+
+## Existing evidence: the owner's own Instantly workspace (read 2026-11-29)
+
+The owner declined the paid test (2026-11-29). The standard is unchanged.
+
+The connected Instantly workspace already holds measured cold-email results from this owner's own sending. I read them without sending anything and without changing anything.
+
+**Basis:** directly measured for this sender. The populations are local service businesses, contractors, nonprofits and households, which are comparable to the target buyers but not identical. The offers differed from the $999 assistant.
+
+| campaign | leads | emails sent | replies | marked "interested" | meeting / won |
+|---|---|---|---|---|---|
+| Venture Cleaning | 984 | 1,437 | 6 | 1 | 0 |
+| AI Dispatch (AI offer to service businesses; closest comparable) | 385 | 1,332 | 6 | 3 | 0 |
+| Neighbor Card · Camp Hill | 443 | 1,275 | 14 | 5 | 0 |
+| Local ad campaign | — | 1,138 | 5 | 1 | 0 |
+| Airyn Mailer | 210 | 202 | 1 | 0 | 0 |
+| Neighbor Card · personal | 18 | 47 | 0 | 0 | 0 |
+| **all leads in the workspace** | **2,321** | **5,431** | **32** | **10** | **0** |
+
+- No lead reached "meeting booked", "meeting completed" or "won".
+- Brain's goal records show no collected cash.
+
+**What that implies.** The target needs 11 payments at $999 from at most about 1,875 contacts in 30 days. The table gives the probability of at least 11, using a Jeffreys-prior beta-binomial predictive, at the measured rate:
+
+| rate used | P(≥ 11 paid of 1,875) |
+|---|---|
+| measured paid rate, whole workspace (0 of 2,321) | ≈ 0.00 |
+| measured paid rate, AI Dispatch (0 of 385) | 0.04 |
+| optimistic: every "interested" lead counted as a $999 sale (10 of 2,321) | 0.27 |
+| most optimistic: AI Dispatch "interested" counted as sales (3 of 385) | 0.71 |
+
+- Even the most optimistic reading stays below 0.9.
+- That reading is not real: "interested" is a reply tag, not a payment.
+- None of these figures includes deliverability loss, slow closes, refunds or build capacity. Each of those lowers the probability further.
+
+**Conclusion.** The existing evidence does not merely fail to establish 90%: it points the other way. A defensible 90% cannot be established from what is already known. The owner's own measured history for this channel makes the $10,000-in-30-days target improbable within these limits.
+
+**What the declined paid test could have established, and what it could not**
+
+It could establish:
+- the paid rate of the $999 offer among the first ~600 contacts;
+- whether buyers accept $999.
+
+It could not establish:
+- whether that rate holds across the remaining ~1,275 contacts, given domain fatigue and deliverability;
+- refunds;
+- delivery within capacity;
+- whether enough time remains: the test uses about 14 of the 30 days.
+
+It would only support 90% if about 8 or more of 600 paid. That is a 1.33% paid rate, against this workspace's measured 0 of 2,321 paid and 10 of 2,321 merely interested. The test is therefore not the step that would make the plan qualify; on the evidence, its most likely result is to confirm that the plan does not.
+
+**What could change the answer** (each one is the owner's decision; none is assumed here):
+- a smaller target;
+- a longer window;
+- a larger budget;
+- an existing customer base, or a channel with a measured paid rate this workspace does not have.
+
+**Result: No qualifying plan established.** Whether to change the goal is the owner's decision.
