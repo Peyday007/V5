@@ -633,13 +633,33 @@ const completeTool: McpTool = {
      * when you are out of budget, and it costs the packet nothing.
      */
     // A plan review is done when this worker's review of that revision is recorded, not when it says so.
-    if (item.workType === 'PLAN_REVIEW') {
+    if (item.workType === 'PLAN_REVIEW' && (item.payload as { stop?: unknown }).stop === true) {
+      // A stop challenge is done when this worker's verdict on that proposed stop is recorded.
+      const { stopReviewRecordedBy } = await import('../services/planning/sessionPlanning.ts');
+      const p = item.payload as { goalId?: string; stopKey?: string };
+      if (!p.goalId || !p.stopKey || !(await stopReviewRecordedBy(p.goalId, p.stopKey, workerId))) {
+        throw conflictError(
+          'This PLAN_REVIEW item challenges a proposed stop and no verdict on that stop by you is recorded. Record ' +
+            'brain_planning_review with stop_key first, or call brain_release_work to hand it back.',
+        );
+      }
+    } else if (item.workType === 'PLAN_REVIEW') {
       const { reviewRecordedBy } = await import('../services/planning/sessionPlanning.ts');
       const p = item.payload as { goalId?: string; revisionId?: string };
       if (!p.goalId || !p.revisionId || !(await reviewRecordedBy(p.goalId, p.revisionId, workerId))) {
         throw conflictError(
           'This is a PLAN_REVIEW item and no review of its revision by you is recorded, so completing it would end the ' +
             'review without doing it. Record brain_planning_review first, or call brain_release_work to hand it back.',
+        );
+      }
+    }
+    if (item.workType === 'PLAN_CONTINUE') {
+      const { continuationRecordedBy } = await import('../services/planning/sessionPlanning.ts');
+      const p = item.payload as { goalId?: string };
+      if (!p.goalId || !(await continuationRecordedBy(p.goalId, item.createdAt, workerId))) {
+        throw conflictError(
+          'This is a PLAN_CONTINUE item and no planning work on its goal by you is recorded since it was queued. Submit ' +
+            'the revision (or research) that addresses its actions first, or call brain_release_work to hand it back.',
         );
       }
     }

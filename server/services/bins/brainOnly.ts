@@ -88,7 +88,7 @@ export async function workItemPurposeAdmits(
    * a second session the owner must open — 2026-11-27, journey 1: "brain-only mode: Claude routines take only
    * Brain-improvement work". Any other goal's planning item is held back like any other non-Brain work.
    */
-  if ((item.work_type === 'PLAN_REVIEW' || item.work_type === 'PLAN_VERIFY') && !item.bin_id && !item.orchestration_id) {
+  if ((item.work_type === 'PLAN_REVIEW' || item.work_type === 'PLAN_VERIFY' || item.work_type === 'PLAN_CONTINUE') && !item.bin_id && !item.orchestration_id) {
     const payload = (typeof item.payload === 'string' ? JSON.parse(item.payload) : item.payload) as { goalId?: unknown } | null;
     const goalId = typeof payload?.goalId === 'string' ? payload.goalId : null;
     if (goalId) {

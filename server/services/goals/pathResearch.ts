@@ -429,7 +429,7 @@ export function differentMethod(ask: string, asking: number, previous: string): 
 }
 
 /** True while a question is waiting to be asked or its research is still under way. */
-async function researchAlive(candidateId: string | null): Promise<boolean> {
+export async function researchAlive(candidateId: string | null): Promise<boolean> {
   if (!candidateId) return true;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return false;

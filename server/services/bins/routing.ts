@@ -387,7 +387,7 @@ export function decideBinRouting(input: {
  */
 export function familyOfWorkType(workType: string): WorkloadFamily {
   // An independent review of a plan, or verification of its research, is research surfaces' work (as RESEARCH_AUDIT is).
-  if (workType.startsWith('RESEARCH') || workType.startsWith('RUSSELL') || workType === 'PLAN_REVIEW' || workType === 'PLAN_VERIFY') return 'RESEARCH';
+  if (workType.startsWith('RESEARCH') || workType.startsWith('RUSSELL') || workType === 'PLAN_REVIEW' || workType === 'PLAN_VERIFY' || workType === 'PLAN_CONTINUE') return 'RESEARCH';
   return 'GENERAL';
 }
 
