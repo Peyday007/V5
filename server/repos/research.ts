@@ -384,6 +384,12 @@ export async function getOrchestration(id: string): Promise<ResearchOrchestratio
   return row ? mapOrchestration(row) : null;
 }
 
+/** Many packets by id, keyed — `getOrchestration` for each. An id with no row is absent. */
+export async function getOrchestrations(ids: readonly string[]): Promise<Map<string, ResearchOrchestration>> {
+  const rows = await rowsByIds<ResearchOrchestrationRow>('research_orchestrations', [...new Set(ids)]);
+  return new Map(rows.map((row) => [row.id, mapOrchestration(row)]));
+}
+
 export async function listOrchestrationsByLayer(layerId: string): Promise<ResearchOrchestration[]> {
   return (await getDb().all<ResearchOrchestrationRow>(
       'SELECT * FROM research_orchestrations WHERE layer_id = ? ORDER BY created_at DESC',

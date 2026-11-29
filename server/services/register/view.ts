@@ -36,7 +36,7 @@ import type {
 } from '../../domain/register.ts';
 import { PURPOSE_LABELS, STATE_RANK } from '../../domain/register.ts';
 import { listAllLiveLinks, listWorkstreams } from '../../repos/register.ts';
-import { contributesState, readLink, type LinkReading } from './resolve.ts';
+import { contributesState, readLinks, type LinkReading } from './resolve.ts';
 import { unfiledWork, type UnfiledItem } from './unfiled.ts';
 
 export interface WorkstreamView {
@@ -268,8 +268,7 @@ export async function viewOf(
   workstream: Workstream,
   links: WorkstreamLink[],
 ): Promise<WorkstreamView> {
-  const readings: LinkReading[] = [];
-  for (const link of links) readings.push(await readLink(link));
+  const readings = await readLinks(links);
 
   const stateful = readings.filter((reading, index) => {
     const link = links[index];

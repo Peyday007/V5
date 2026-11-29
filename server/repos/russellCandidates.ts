@@ -142,6 +142,21 @@ export async function getCandidate(id: string): Promise<RussellCandidate | null>
   return rows[0] ? mapCandidate(rows[0]) : null;
 }
 
+/** Many ideas by id, keyed, in bounded batches — `getCandidate` for each. An id with no row is absent. */
+export async function getCandidates(ids: readonly string[]): Promise<Map<string, RussellCandidate>> {
+  const out = new Map<string, RussellCandidate>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const slice = unique.slice(i, i + 200);
+    const rows = await getDb().all<RussellCandidateRow>(
+      `SELECT * FROM russell_candidates WHERE id IN (${slice.map(() => '?').join(',')})`,
+      slice,
+    );
+    for (const row of rows) out.set(row.id, mapCandidate(row));
+  }
+  return out;
+}
+
 /** The state of each named idea, keyed. An id with no row is simply absent. */
 export async function candidateStates(
   ids: readonly string[],
