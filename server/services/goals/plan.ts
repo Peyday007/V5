@@ -79,6 +79,7 @@ import { composeBuyerMessage } from '../cash/outreach.ts';
 import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
+import type { QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
@@ -762,17 +763,8 @@ export interface InfeasibleConclusion {
   heldMarkets?: boolean;
 }
 
-export interface InferredInput {
-  opportunityId: string;
+export interface InferredInput extends QuantitativeInference {
   title: string;
-  field: 'daysToCash' | 'directCosts' | 'requiredCapital' | 'close';
-  tier: EvidenceTier;
-  /** True when the estimate may be read as a distribution; false means bounds only. */
-  justified: boolean;
-  p10: number;
-  p50: number;
-  p90: number;
-  observations: number;
 }
 
 export interface ResearchPriority {
@@ -4777,8 +4769,8 @@ const CONDITION_FIELD: Record<string, string> = {
   daysToCash: 'timeToFirstCash',
   capital: 'requiredCapital',
 };
-/** Conditions only selling measures. */
-const LEARNED_BY_SELLING = /^(reply|close|respond|outreach-capacity)/;
+/** Conditions also observable during execution; comparable evidence can be researched first. */
+const LEARNABLE_IN_EXECUTION = /^(reply|close|respond|outreach-capacity)/;
 
 /** The researchable condition a binding factor names; VOLUME and CAPITAL are not research questions. */
 const BINDING_CONDITION: Partial<Record<Factor, string>> = {
@@ -4833,7 +4825,7 @@ export function planResearchPriority(input: {
   const binding = r.diagnosis.find((d) => d.liftReach > 0 && BINDING_CONDITION[d.factor] !== undefined);
   if (binding && r.diagnosis[0] === binding) {
     const condition = BINDING_CONDITION[binding.factor]!;
-    add(`plan:${condition}`, null, null, Math.max(gap, binding.liftReach), LEARNED_BY_SELLING.test(condition), `it binds the plan: ${binding.moved} lifts reach by ${pctOf(binding.liftReach)}`);
+    add(`plan:${condition}`, null, null, Math.max(gap, binding.liftReach), LEARNABLE_IN_EXECUTION.test(condition), `it binds the plan: ${binding.moved} lifts reach by ${pctOf(binding.liftReach)}`);
   }
   const sweep = r.exploration?.sweep ?? null;
   const split = (condition: string) => {
@@ -4848,18 +4840,18 @@ export function planResearchPriority(input: {
       s.opportunityId,
       s.opportunityId ? (CONDITION_FIELD[s.field] ?? null) : null,
       gap / Math.max(1, req.needed ?? 20),
-      LEARNED_BY_SELLING.test(s.field),
+      LEARNABLE_IN_EXECUTION.test(s.field),
       req.needed === null ? `no multiple of ${req.condition} up to ×20 carries the plan alone` : `the plan needs ${req.condition} at ×${req.needed.toFixed(2)} of today's middle estimate, and evidence reaches ×${req.evidencedTop.toFixed(2)}`,
     );
   }
   for (const one of sweep?.sensitive ?? []) {
     const s = split(one.condition);
-    add(`plan:${one.condition}`, s.opportunityId, s.opportunityId ? (CONDITION_FIELD[s.field] ?? null) : null, one.swing / Math.max(1, input.remaining), LEARNED_BY_SELLING.test(s.field), `its range swings the plan's mean by ${moneyOf(one.swing)}`);
+    add(`plan:${one.condition}`, s.opportunityId, s.opportunityId ? (CONDITION_FIELD[s.field] ?? null) : null, one.swing / Math.max(1, input.remaining), LEARNABLE_IN_EXECUTION.test(s.field), `its range swings the plan's mean by ${moneyOf(one.swing)}`);
   }
   if (adopted) {
     const assumed = plan.changes.filter((c) => c.basis !== 'MEASURED' && !c.label.startsWith('test:'));
     const lift = Math.max(0.01, plan.reach - r.baseline.reach);
-    for (const c of assumed) add(`plan:change:${c.dimension}:${c.label}`, null, null, lift / assumed.length, true, `the plan rests on "${c.label}" (${c.basis.toLowerCase()}), which only executing it measures`);
+    for (const c of assumed) add(`plan:change:${c.dimension}:${c.label}`, null, null, lift / assumed.length, true, `the plan rests on "${c.label}" (${c.basis.toLowerCase()}), which needs support from comparable evidence, component reconstruction or execution measurements`);
   }
   const keep = new Set(input.adoptedIds);
   const legacy = adopted ? input.legacy.filter((one) => one.opportunityId === null || keep.has(one.opportunityId)) : input.legacy;
@@ -5225,14 +5217,14 @@ function ladderOf(considered: ConsideredOpening[]): Record<ValidationStage, numb
   return out;
 }
 
-function inferredInputs(considered: ModelledOpportunity[]): InferredInput[] {
+export function inferredInputs(considered: ModelledOpportunity[]): InferredInput[] {
   const out: InferredInput[] = [];
-  const fields: Array<[InferredInput['field'], keyof ModelledOpportunity]> = [['daysToCash', 'daysToCash'], ['directCosts', 'directCost'], ['requiredCapital', 'capital'], ['close', 'close']];
+  const fields: Array<[InferredInput['field'], keyof ModelledOpportunity]> = [['daysToCash', 'daysToCash'], ['directCosts', 'directCost'], ['requiredCapital', 'capital'], ['close', 'close'], ['respond', 'respond']];
   for (const one of considered) {
     for (const [field, key] of fields) {
       const input = one[key] as ModelledOpportunity['price'];
       if (!input.inferred) continue;
-      out.push({ opportunityId: one.opportunity.id, title: one.opportunity.title, field, tier: input.inferred.tier, justified: input.inferred.justified, p10: input.inferred.p10, p50: input.inferred.p50, p90: input.inferred.p90, observations: input.inferred.observations });
+      out.push({ opportunityId: one.opportunity.id, title: one.opportunity.title, field, tier: input.inferred.tier, justified: input.inferred.justified, p10: input.inferred.p10, p50: input.inferred.p50, p90: input.inferred.p90, observations: input.inferred.observations, unit: field === 'directCosts' || field === 'requiredCapital' ? one.opportunity.currency : input.inferred.unit, sources: input.inferred.sources, trace: input.inferred.trace });
     }
   }
   return out;

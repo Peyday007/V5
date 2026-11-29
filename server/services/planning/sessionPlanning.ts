@@ -23,6 +23,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
+import type { CommitteeReading } from '../goals/committee.ts';
 import { cardFactsFor } from '../../repos/cashCardFacts.ts';
 import { getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
@@ -37,6 +38,7 @@ import {
   REVISION_SCHEMA,
   wageWording,
   type BrainFacts,
+  type QuantitativeInference,
   type CardFacts,
   type FinancialAcceptance,
   type FinancialQualification,
@@ -258,7 +260,7 @@ async function planningContextFull(goalId: string) {
     // What Brain's latest planner run read: each opening it weighed, what it set aside, the scope.
     brain: (() => {
       const run = lastRun;
-      return run ? { at: run.at, completed: run.completed, verdict: run.verdict, summary: run.summary, openings: run.openings ?? [], excluded: run.excluded ?? [], scope: run.scope ?? null, nextTest: run.nextTest } : null;
+      return run ? { at: run.at, completed: run.completed, verdict: run.verdict, summary: run.summary, openings: run.openings ?? [], excluded: run.excluded ?? [], scope: run.scope ?? null, nextTest: run.nextTest, inferred: run.inferred ?? [], committee: run.committee ?? null } : null;
     })(),
     questions: await openQuestions(goalId),
     // The openings a revision must account for in `chain` or `excluded` (OPENING_UNACCOUNTED).
@@ -325,6 +327,10 @@ export interface BrainRunSummary {
    * recorded before 2026-11-28; such a run qualifies nothing.
    */
   financial?: FinancialAcceptance | null;
+  /** Existing engine results, with sources and reasoning retained for the author and reviewer. */
+  inferred?: (QuantitativeInference & { title: string })[];
+  /** Existing six-role review, including whether model specialists ran or are pending. */
+  committee?: CommitteeReading | null;
   considered: string[];
   integrity: { rule: string; detail: string }[];
   steps: { label: string; owner: string; cost: number | null }[];
@@ -443,6 +449,8 @@ async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('
           acceptedIds: reading.acceptance.accepted ? [...reading.acceptance.accepted.opportunityIds] : null,
         }
       : null,
+    inferred: reading.inferred ?? [],
+    committee: reading.committee ?? null,
     considered: (reading.strategies ?? []).flatMap((s) => s.opportunityIds ?? []).filter((v, i, a) => a.indexOf(v) === i),
     integrity: (reading.integrity ?? []).map((v) => ({ rule: String(v.rule), detail: String(v.detail) })),
     steps: (reading.steps ?? []).map((s) => ({ label: s.label, owner: s.owner, cost: s.cost })),
@@ -999,6 +1007,14 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     if (fresh.running) throw new PlanningRefusal(`${fresh.error}; then submit this revision again (nothing was recorded)`, 'planning:revision');
     brainRun = fresh;
   }
+  // An author may select an engine result without retyping its number. Only an explicit
+  // ESTIMATE reference opts in; supplied figures are checked, never silently corrected.
+  const calculated = brainRun.inferred ?? [];
+  r.quantities = r.quantities.map((q) => {
+    if (q.status !== 'ESTIMATE' || !q.inference || q.value !== null) return q;
+    const inferred = calculated.find((x) => x.opportunityId === q.inference!.opportunityId && x.field === q.inference!.field);
+    return inferred?.justified ? { ...q, value: inferred.p50, unit: q.unit || inferred.unit || '' } : q;
+  });
   const admitted = await admittedIds(goalId);
   const fulfilment = await fulfilmentOf(r.strategy.opportunityIds);
   r.steps = await withExecutors(r.steps, r.strategy.opportunityIds, fulfilment);
@@ -1006,7 +1022,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
   const facts = await cardFactsOf(weighed);
   const reviewConditions = r.parentRevisionId ? await conditionsOn(goalId, r.parentRevisionId) : [];
-  const brain: BrainFacts = { admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
+  const brain: BrainFacts = { inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
   const today = input.today ?? new Date().toISOString().slice(0, 10);
   const problems: CheckProblem[] = [
     ...missing.map((k) => ({ code: 'INCOMPLETE_OUTPUT' as const, detail: `the submission has no "${k}"`, at: k })),
@@ -1069,7 +1085,10 @@ async function reviewBin(input: { goalId: string; projectId: string; title: stri
 }
 
 const REVIEW_INSTRUCTIONS =
-        'Independent review of one plan revision. Read brain_planning_state and brain_planning_context for goalId; judge the revision ' +
+        'Independent review of one plan revision. Read the existing six-role findings in brain.committee, including specialist status; do not claim a model reviewed it when specialists did not run. Examine evidence and forecasting, buyer behavior, delivery and cash, and alternative explanations. ' +
+        'Use brain.inferred to inspect the quantitative engine’s sources and transfer reasoning; own-offer sales are not universally required. ' +
+        'Do not treat unanswered contacts as refusals, instructions as measured capability, or sales-only odds as whole-plan success. ' +
+        'Substantiate objections too; do not invent conditions simply to disagree. Read brain_planning_state and brain_planning_context for goalId; judge the revision ' +
         'this item names (revisionId — not whichever is current) skeptically from the evidence, recomputing the arithmetic for every opening it weighs (deals at the evidenced price ' +
         'against the target, capital per cycle against the limits, when the cash settles against the window) and checking that any ' +
         'test does not take buyers’ orders before the opening’s fulfilment is shown possible, and that passing it at its threshold carries ' +

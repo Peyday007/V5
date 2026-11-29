@@ -735,10 +735,10 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   if (structural) parts.push(`For the openings as held, even every estimate at its favourable end reaches ${pct(headroom.reach)}: better estimates or more capacity cannot close the gap.`);
   else if (binding) parts.push(`${binding.factor} binds (moving it alone lifts reach by ${pct(binding.liftReach)}).`);
   if (best !== baseline && best.reach > baseline.reach + MATERIAL_REACH) {
-    parts.push(`Changing ${changedDims.join(', ')} reaches ${pct(best.reach)} of the worlds tested, resting on ${assumed.length} assumption(s) that only selling can measure.`);
+    parts.push(`Changing ${changedDims.join(', ')} reaches ${pct(best.reach)} of the worlds tested, resting on ${assumed.length} assumption(s) needing comparable evidence, component reconstruction or execution measurements.`);
   } else parts.push('No change tried improves the plan materially.');
   if (best.reach < input.required || best.basis !== 'PROBABILITY' || assumed.length > 0) {
-    parts.push(structural ? 'A defensible plan needs openings with larger or faster demand, or a channel where buyers already ask, and the assumptions measured by selling.' : 'A defensible plan needs those assumptions measured by selling.');
+    parts.push(structural ? 'A defensible plan needs openings with larger or faster demand, or a channel where buyers already ask, and evidence supporting its assumptions.' : 'A defensible plan needs those assumptions supported by justified comparable evidence, component reconstruction or execution measurements.');
   }
   const limitation = best.reach >= input.required && best.basis === 'PROBABILITY' && assumed.length === 0 ? null : parts.join(' ');
   const ticket = Math.max(250, Math.round(limits.remaining / 20 / 50) * 50);

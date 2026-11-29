@@ -15,13 +15,15 @@
  *   - an unknown stays unknown (null) — never 0, 0.5 or 1 — and a plan resting on one is at most
  *     CONDITIONAL;
  *   - a simulated reach is never presented as a known chance unless calibrated;
- *   - evidence about one buyer population is not transferred to another;
+ *   - evidence about another buyer population needs a justified reconstruction from Brain's quantitative engine;
  *   - a truncated or failed result, or an unavailable reviewer, never certifies anything.
  *
  * Pure: no database, no model call, no clock (callers pass dates).
  */
 import { createHash } from 'node:crypto';
 import type { PlanExecutor } from './planReady.ts';
+import type { EvidenceTier } from './quant.ts';
+import type { SourceRef } from './scenario.ts';
 
 export type { PlanExecutor } from './planReady.ts';
 
@@ -180,6 +182,25 @@ export interface CashEntryInput {
   stepId?: string | null;
 }
 
+/** A reference to Brain's result, never a session-supplied probability or justification flag. */
+export interface InferenceReference {
+  opportunityId: string;
+  field: 'daysToCash' | 'directCosts' | 'requiredCapital' | 'close' | 'respond';
+}
+
+/** Server-owned inference carried from the quantitative engine to the app and its checker. */
+export interface QuantitativeInference extends InferenceReference {
+  tier: EvidenceTier;
+  justified: boolean;
+  p10: number;
+  p50: number;
+  p90: number;
+  observations: number;
+  unit?: string;
+  sources?: SourceRef[];
+  trace?: string[];
+}
+
 export interface QuantityInput {
   name: string;
   status: EvidenceStatus;
@@ -190,6 +211,8 @@ export interface QuantityInput {
   sources: string[];
   /** What would establish it: the research question or live test. */
   needs: string | null;
+  /** For an ESTIMATE: the current Brain-run result whose median and unit this quantity uses. */
+  inference?: InferenceReference;
 }
 
 export interface SourceInput {
@@ -312,7 +335,7 @@ export const REVISION_SCHEMA = {
     proofDay: num,
     quantities: {
       type: 'array',
-      items: { type: 'object', required: ['name', 'status', 'sources'], properties: { name: { type: 'string' }, status: { type: 'string', enum: ['EVIDENCED', 'ESTIMATE', 'ASSUMED', 'UNKNOWN'] }, value: num, unit: { type: 'string' }, sources: { type: 'array', items: { type: 'string' } }, needs: { type: ['string', 'null'] } } },
+      items: { type: 'object', required: ['name', 'status', 'sources'], properties: { name: { type: 'string' }, status: { type: 'string', enum: ['EVIDENCED', 'ESTIMATE', 'ASSUMED', 'UNKNOWN'] }, value: num, unit: { type: 'string' }, sources: { type: 'array', items: { type: 'string' } }, needs: { type: ['string', 'null'] }, inference: { type: 'object', required: ['opportunityId', 'field'], description: 'Reference a justified result in brain.inferred; use its p50 and unit, keep status ESTIMATE. Set value null to let Brain fill its own median. The server verifies the result; do not supply justification flags.', properties: { opportunityId: { type: 'string' }, field: { type: 'string', enum: ['daysToCash', 'directCosts', 'requiredCapital', 'close', 'respond'] } } } } },
     },
     sources: {
       type: 'array',
@@ -434,6 +457,7 @@ export type CheckCode =
   | 'TARGET_NOT_CARRIED'
   | 'UNKNOWN_FILLED'
   | 'UNKNOWN_IN_EXECUTABLE'
+  | 'QUANT_INFERENCE_INVALID'
   | 'EVIDENCE_TRANSFER'
   | 'STALE_SOURCE'
   | 'SOURCE_UNREFERENCED'
@@ -471,6 +495,8 @@ export interface CheckProblem {
 
 /** What Brain's own machinery returned for this goal (the service fills it from `readGoalPlan` and plan integrity). */
 export interface BrainFacts {
+  /** Current server-owned quantitative results; absent on old runs, never supplied by the author. */
+  inferred?: QuantitativeInference[];
   /** Opening ids the goal holds (admitted routes and filed openings). */
   admittedOpportunityIds: string[];
   /** Plan-integrity violations Brain's planner reported on its reading. */
@@ -944,6 +970,18 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   // Unknowns, evidence relevance, dates and calibration.
   const sources = new Map(r.sources.map((s) => [s.id, s]));
   for (const q of r.quantities) {
+    const inference = q.inference ? (brain?.inferred ?? []).find((x) => x.opportunityId === q.inference!.opportunityId && x.field === q.inference!.field) : undefined;
+    // A different population may inform an estimate only through the engine's own current result.
+    // A name, a source URL or an author-supplied 'justified' flag cannot manufacture a transfer.
+    const verifiedInference = !!inference && !!brain && brain.completed && !brain.error &&
+      brain.admittedOpportunityIds.includes(inference.opportunityId) && r.strategy.opportunityIds.includes(inference.opportunityId) &&
+      inference.justified && ['DIRECT', 'COMPARABLE', 'COMPONENT'].includes(inference.tier) &&
+      (inference.sources?.length ?? 0) > 0 && (inference.trace?.length ?? 0) > 0 &&
+      q.status === 'ESTIMATE' && q.unit === inference.unit && q.value !== null &&
+      [q.value, inference.p10, inference.p50, inference.p90].every(Number.isFinite) &&
+      inference.p10 <= inference.p50 && inference.p50 <= inference.p90 &&
+      Math.abs(q.value - inference.p50) <= 1e-9 * Math.max(1, Math.abs(inference.p50));
+    if (q.inference && !verifiedInference) add('QUANT_INFERENCE_INVALID', `"${q.name}" must reference a justified current Brain inference for this opening, keep status ESTIMATE, and use its p50 and unit; bounds, missing provenance, another value or a failed planner run cannot establish it`, q.name);
     if (q.status === 'UNKNOWN' && q.value !== null) add('UNKNOWN_FILLED', `"${q.name}" is UNKNOWN but carries the figure ${q.value}; an unknown is null`, q.name);
     if (q.status !== 'UNKNOWN' && q.value !== null && !Number.isFinite(q.value)) add('UNKNOWN_FILLED', `"${q.name}" has a non-finite value`, q.name);
     if (q.status === 'UNKNOWN' && !(q.needs ?? '').trim()) add('UNKNOWN_FILLED', `"${q.name}" is unknown and names no research or test that would establish it`, q.name);
@@ -952,8 +990,8 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
     for (const sid of q.sources) {
       const s = sources.get(sid);
       if (!s) { add('SOURCE_UNREFERENCED', `"${q.name}" cites source ${sid}, which the revision does not list`, q.name); continue; }
-      if (!s.matchesBuyer && /demand|conversion|buyer|order|close|reply|uptake/i.test(q.name)) {
-        add('EVIDENCE_TRANSFER', `"${q.name}" rests on ${s.id}, which measures ${s.population}, not this plan's buyer; refuse the transfer or mark the quantity UNKNOWN`, q.name);
+      if (!s.matchesBuyer && /demand|conversion|buyer|order|close|reply|uptake/i.test(q.name) && !verifiedInference) {
+        add('EVIDENCE_TRANSFER', `"${q.name}" rests on ${s.id}, which measures ${s.population}, not this plan's buyer; use a justified Brain quantitative reconstruction referenced in inference, or mark the quantity UNKNOWN; this does not require our own sales`, q.name);
       }
       // An old source may be historical context; presented as current evidence it is stale.
       if (q.status === 'EVIDENCED' && s.dated && Date.parse(s.dated) < Date.parse(today) - 3 * 365 * 86_400_000) add('STALE_SOURCE', `${s.id} is dated ${s.dated}, over three years old; restate it as historical context or find current evidence`, s.id);
@@ -1022,6 +1060,7 @@ export function financialQualification(input: {
   const financial = check?.brain?.financial ?? null;
   const required = Math.max(input.required, financial?.required ?? 0);
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  if (!Number.isFinite(required) || required < 0 || required > 1) reasons.push('the required probability is invalid');
   if (!check || check.digest !== r.digest) reasons.push('no check of this exact revision');
   else {
     if (check.problems.length > 0) reasons.push(`its check found ${check.problems.length} problem(s)`);
@@ -1033,13 +1072,14 @@ export function financialQualification(input: {
   const broken = (r.chain ?? []).filter((c) => own.has(c.opportunityId) && c.missing.length > 0);
   if (broken.length > 0) reasons.push(`its chain is incomplete: ${broken.map((c) => `${c.opportunityId} lacks ${c.missing.join(', ')}`).join('; ')}`);
   const cited = new Set((r.steps ?? []).flatMap((s) => s.evidence ?? []));
-  const unsupported = (r.quantities ?? []).filter((q) => (q.status === 'UNKNOWN' || q.status === 'ASSUMED') && cited.has(q.name));
+  const unsupported = (r.quantities ?? []).filter((q) => cited.has(q.name) && (q.status === 'UNKNOWN' || q.status === 'ASSUMED' || (q.status === 'ESTIMATE' && !q.inference && q.sources.length === 0)));
   if (unsupported.length > 0) reasons.push(`its steps rest on ${unsupported.map((q) => `${q.name} (${q.status})`).join(', ')}`);
   if (!check?.brain || !check.brain.completed || check.brain.error) reasons.push("Brain's planner did not complete a reading for this check");
   else if (!financial) reasons.push("the planner run behind this check recorded no financial acceptance");
   else if (financial.status !== 'ACCEPTED' || !financial.probability) reasons.push(`Brain's financial acceptance is ${financial.status}: no defensible probability of reaching the target`);
   else {
     const p = financial.probability;
+    if (![p.value, p.lowerBound, p.sample].every(Number.isFinite) || p.lowerBound < 0 || p.value > 1 || p.lowerBound > p.value || p.sample < 1) reasons.push('the probability has invalid bounds or sample size');
     if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) reasons.push(`the probability's basis ${p.basis} is not evidence of reaching the target`);
     if (p.lowerBound < required) reasons.push(`the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)}`);
     if (p.basis !== 'TARGET_MET') {
