@@ -39,6 +39,8 @@ import {
   sameTerms,
   wordMismatches,
   financialQualification,
+  digestOf,
+  planningContinuationOf,
   revisionDigest,
   REVISION_SCHEMA,
   wageWording,
@@ -50,6 +52,8 @@ import {
   type ReviewCondition,
   type CheckProblem,
   type CashTrace,
+  type ContinuationFacts,
+  type PlanningContinuation,
   type ContractTerms,
   type GoalContract,
   type PlanRevision,
@@ -71,6 +75,10 @@ export const PLANNING_EVENTS = {
   review: 'PLANNING_REVIEW',
   final: 'PLANNING_FINAL',
   research: 'PLANNING_RESEARCH',
+  /** What the goal's continuation queued, and each change of its state (`continuePlanning`). */
+  continuation: 'PLANNING_CONTINUATION',
+  /** An independent reviewer's challenge of a proposed stop (`recordStopReview`). */
+  stopReview: 'PLANNING_STOP_REVIEW',
 } as const;
 
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
@@ -934,6 +942,8 @@ export async function verifyResearch(input: {
     rerun: { completed: rerun.completed, verdict: rerun.verdict, at: rerun.at },
   };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research for ${field} on ${opportunityId} ${answered ? 'ACCEPTED by the evidence gate' : 'not accepted'}; planner rerun`, detail, actorRef: actorOf(input.verifier) });
+  // New evidence resumes whatever waited on it.
+  await continuePlanning(input.goalId).catch(() => null);
   return detail;
 }
 
@@ -1064,6 +1074,8 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     ...(input.revision.execution ? { execution: input.revision.execution } : {}),
     validation: input.revision.validation ?? null,
     noPlan: input.revision.noPlan ?? null,
+    // What the owner is asked to grant travels with the revision, so its check runs and a continuation can wait on it.
+    ...(input.revision.ownerAction ? { ownerAction: input.revision.ownerAction } : {}),
     reach: input.revision.reach ?? null,
     answers: input.revision.answers ?? [],
     // The structured judgement a grader reads: carried exactly as sent, absent when not sent.
@@ -1168,7 +1180,7 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
  * the owner's §118 exception exactly when the goal is owner-directed, and the principal whose work it judges, who is
  * never handed it. A worker that claims the item directly (`brain_claim_work`) still may: the bin only adds a door.
  */
-async function reviewBin(input: { goalId: string; projectId: string; title: string; instructions: string; independentOf: string }): Promise<string> {
+async function reviewBin(input: { goalId: string; projectId: string; title: string; instructions: string; independentOf: string | null; rationale?: string; outputs?: string[]; authorizedActions?: string[]; prohibitedActions?: string[] }): Promise<string> {
   const { createBin } = await import('../../repos/bins.ts');
   const bin = await createBin({
     projectId: input.projectId,
@@ -1176,19 +1188,19 @@ async function reviewBin(input: { goalId: string; projectId: string; title: stri
     kind: 'PLAN_REVIEW',
     title: input.title,
     objective: input.instructions,
-    rationale: 'Independent review on the app-session planning path: the author may not certify its own plan.',
+    rationale: input.rationale ?? 'Independent review on the app-session planning path: the author may not certify its own plan.',
     manifest: {
       objective: input.instructions,
       why: 'A plan is published only after a reviewer other than its author passes the exact revision Brain checked.',
-      independentOf: [input.independentOf],
+      independentOf: input.independentOf ? [input.independentOf] : [],
       lineage: { projectId: input.projectId, layerId: null, goal: null, orchestrationId: null },
       units: [],
       acceptableSources: ['brain_planning_state and brain_planning_context for the goal', 'the public sources the revision and its research cite'],
       excludedSources: ['anything the author says about its own plan outside the recorded revision'],
       evidence: ['the review (or verification) recorded by this worker against the exact revision (or research answer) named'],
-      outputs: ['one brain_planning_review or brain_planning_verify_research record'],
-      authorizedActions: ['claim the bin\'s one item with brain_bin_next_item', 'read the goal\'s planning state and context', 'open the cited sources', 'record the review or verification', 'complete the item and the bin'],
-      prohibitedActions: ['changing the plan, the goal or its terms', 'spending, contacting anyone, or any external effect', 'reviewing work this worker wrote'],
+      outputs: input.outputs ?? ['one brain_planning_review or brain_planning_verify_research record'],
+      authorizedActions: input.authorizedActions ?? ['claim the bin\'s one item with brain_bin_next_item', 'read the goal\'s planning state and context', 'open the cited sources', 'record the review or verification', 'complete the item and the bin'],
+      prohibitedActions: input.prohibitedActions ?? ['changing the plan, the goal or its terms', 'spending, contacting anyone, or any external effect', 'reviewing work this worker wrote'],
       budgetUnits: 1,
       retry: { maxAttempts: 6, backoffSeconds: 60 },
       stoppingConditions: ['the item is complete'],
@@ -1301,6 +1313,8 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   if (wrong.length) throw new PlanningRefusal(`each proposed condition must identify its evidence or a missing prerequisite: ${wrong.join('; ')}`, 'planning:review');
   const review: PlanReview = { revisionId: rev.revisionId, revisionDigest: rev.digest, author: rev.author, reviewer: input.reviewer, verdict: input.verdict, reasons: input.reasons, findings: input.findings, resolution: input.resolution ?? null, at: new Date().toISOString() };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.review, summary: `Review of ${rev.revisionId} by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}`, detail: { review, conditions, independent: !sameExecutor(rev.author, input.reviewer) }, actorRef: actorOf(input.reviewer) });
+  // A completed review is not the end of the goal's planning: what it leaves is queued (`continuePlanning`).
+  await continuePlanning(input.goalId).catch(() => null);
   return { review, conditions, independent: !sameExecutor(rev.author, input.reviewer) };
 }
 
@@ -1492,7 +1506,12 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
     : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary, detail, actorRef: actorOf(input.actor) });
-  return { published: true as const, qualifies: qualification.qualifies, final: detail };
+  /*
+   * Publication is a point in the work, never its end (owner's brief, 2026-11-29): neither a published experiment nor a
+   * qualifying plan completes the goal's search here. What is still useful is queued, and the result says what it is.
+   */
+  const next = await continuePlanning(input.goalId).catch(() => null);
+  return { published: true as const, qualifies: qualification.qualifies, final: detail, continuation: next?.continuation ?? null };
 }
 
 /** The independent review of the goal's published (or current) revision, for the readiness owner. */
@@ -1509,4 +1528,285 @@ export async function linkOpening(input: { goalId: string; opportunityId: string
   await liveGoal(input.goalId);
   if (!(await getOpportunity(input.opportunityId))) throw new PlanningRefusal(`no opening ${input.opportunityId}`, 'goal:read');
   await linkWorkstream({ workstreamId: input.goalId, kind: 'OPPORTUNITY', ref: input.opportunityId, relation: 'SOURCE', label: 'session-linked opening', detail: { origin: 'SESSION_PLANNING', why: input.why }, recordedBy: 'BRAIN', recordedByUserId: null });
+}
+
+// -------------------------------------------------------------------------------- continuation
+
+/*
+ * After a NO_PLAN finding, a completed review or a published experiment the goal's planning work is inspected, never
+ * ended (owner's brief, 2026-11-29). `planningContinuation` reads what is left (`planningContinuationOf`: openings no
+ * revision weighed or rejected, parked questions, pending reviews and verifications, authority the finding waits on, a
+ * stale plan) and `continuePlanning` queues it through the owners that already run it: a question through the research
+ * owner (`startNeedWork`, the standing grant decides), the session's own work as one goal-scoped item on the work queue
+ * (PLAN_CONTINUE, in the same one-item bin a review rides), and a proposed stop as a PLAN_REVIEW item an independent
+ * reviewer must answer before the stop is final. Every queued action is recorded with what it should resolve, so an
+ * action that ran on unchanged inputs and resolved nothing is exhausted, never queued again.
+ */
+
+/** The queue's work type for the planning work a continuation leaves for a session: one item per set of actions. */
+export const PLAN_CONTINUE_WORK = 'PLAN_CONTINUE';
+/** The actions a planning session performs (by a revision, a route or research it records); the rest have their own owners. */
+const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION']);
+/** The commercial action each owner-only request waits on (`COMMERCIAL_ACTIONS`); null when no authority row can grant it. */
+const AUTHORITY_ACTION: Record<string, string | null> = { AUTHORIZE_CONTACT: 'CONTACT_BUYER', AUTHORIZE_SPEND: 'SPEND_FROM_ALLOWANCE', PAID_TEST: 'RUN_PAID_TEST', CREDENTIAL: null, CHANGE_GOAL: null };
+
+const CONTINUE_INSTRUCTIONS =
+  'Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` ' +
+  'lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or ' +
+  'strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route ' +
+  '(brain_planning_admit_routes) or state why it is not pursued; revise on an authority now granted; re-plan a stale plan. Submit the ' +
+  'revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or ' +
+  'change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.';
+
+const STOP_REVIEW_INSTRUCTIONS =
+  'Challenge a proposed stop of a goal\'s planning. Read brain_planning_state for goalId: `continuation` names the stop (stopKey) and ' +
+  'every action it judged exhausted, with why. Look for what would still be useful — a promising opening nobody weighed, a question ' +
+  'that can be asked a different way, a calculation not run, an authority already granted — and record brain_planning_review with ' +
+  'stop_key and verdict PASS (nothing useful is left) or REVISE (name what is, with its evidence); then brain_complete_work. The ' +
+  'author of the revision may not review its stop: release the item if that is you.';
+
+interface PlanningItem { id: string; workType: string; state: string; correlation: string | null; payload: Record<string, unknown>; createdAt: string }
+
+async function planningItems(goalId: string, projectId: string): Promise<PlanningItem[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ id: string; work_type: string; state: string; correlation_id: string | null; payload: unknown; created_at: string }>(
+    `SELECT id, work_type, state, correlation_id, payload, created_at FROM work_items WHERE project_id = ? AND work_type IN (?, ?, ?)`,
+    [projectId, PLAN_REVIEW_WORK, PLAN_VERIFY_WORK, PLAN_CONTINUE_WORK],
+  );
+  return rows
+    .map((r) => ({ id: r.id, workType: r.work_type, state: r.state, correlation: r.correlation_id, payload: (typeof r.payload === 'string' ? JSON.parse(r.payload || '{}') : (r.payload ?? {})) as Record<string, unknown>, createdAt: r.created_at }))
+    .filter((r) => r.payload['goalId'] === goalId);
+}
+
+const isOpen = (i: PlanningItem) => i.state === 'QUEUED' || i.state === 'LEASED';
+const stopCorrelation = (goalId: string, stopKey: string, round: number) => `plan-stop:${goalId}:${stopKey}:${round}`;
+
+/** Each earlier queued action and its outcome, read from the goal's own continuation record and the queue's rows. */
+function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): ContinuationFacts['attempts'] {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const out: ContinuationFacts['attempts'] = [];
+  for (const d of records) {
+    if (d['phase'] !== 'QUEUED') continue;
+    const item = typeof d['itemId'] === 'string' ? byId.get(d['itemId']) : undefined;
+    // A superseded (cancelled) item ran nothing, so it is no attempt.
+    if (item && item.state !== 'CANCELLED') {
+      for (const a of (d['actions'] as { key: string }[] | undefined) ?? []) out.push({ key: a.key, ref: item.id, terminal: !isOpen(item), outcome: `item ${item.state.toLowerCase()}` });
+    }
+    for (const r of (d['research'] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[] | undefined) ?? []) {
+      out.push({ key: r.key, ref: r.candidateId ?? r.needId, terminal: r.outcome === 'REFUSED', outcome: r.outcome === 'REFUSED' ? `refused by the research owner: ${r.reason ?? 'no reason given'}` : r.outcome === 'DIVE' ? "the opening's deep dive owns it" : 'research allocated' });
+    }
+  }
+  return out;
+}
+
+/** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
+export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
+  const goal = await liveGoal(goalId);
+  const projectId = goal.target?.projectId ?? goal.projectId ?? null;
+  const state = await planningState(goalId);
+  const current = state.current;
+  const items = projectId ? await planningItems(goalId, projectId) : [];
+  const open = items.filter(isOpen);
+  const authorPrincipal = current ? principalOf(current.author.id) : null;
+  const reviewed = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal);
+  const judged = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict !== 'UNAVAILABLE' && principalOf(r.reviewer.id) !== authorPrincipal);
+  const reviewPending = !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
+  const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
+  const stopPoint = state.final
+    ? state.satisfiesGoal ? 'a published plan that meets the goal' : `a published ${state.final.plan.stance} revision that does not satisfy the goal (an experiment)`
+    : stalePublished ? 'a published plan that has gone stale'
+      : current?.stance === 'NO_PLAN' ? 'a NO_PLAN finding'
+        : reviewed ? 'a completed independent review'
+          : reviewPending ? 'a revision awaiting its independent review'
+            : null;
+  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
+  const weighed = new Set(current ? [...current.strategy.opportunityIds, ...(current.chain ?? []).map((c) => c.opportunityId)] : []);
+  const setAside = new Map((current?.excluded ?? []).map((x) => [x.opportunityId, x.why]));
+  const openings: ContinuationFacts['openings'] = [];
+  for (const id of await accountForIds(goalId)) {
+    const o = await getOpportunity(id).catch(() => null);
+    if (!o) continue;
+    openings.push({ opportunityId: id, title: o.title, weighed: weighed.has(id), excludedWhy: setAside.get(id) ?? null, ruledOutBy: ruledOut.get(id) ?? null, fingerprint: fingerprint(await openingRecord(id)) });
+  }
+  const { getNeed } = await import('../../repos/cashPortfolio.ts');
+  const { researchAlive, MAX_ASKINGS } = await import('../goals/pathResearch.ts');
+  const questions: ContinuationFacts['questions'] = [];
+  for (const q of await openQuestions(goalId)) {
+    const need = await getNeed(q.needId);
+    questions.push({ needId: q.needId, opportunityId: q.opportunityId, field: q.field, parked: q.parked, researchAlive: q.parked ? false : await researchAlive(need?.candidateId ?? null), occurrence: need?.occurrence ?? 1, maxAskings: MAX_ASKINGS });
+  }
+  const pending: ContinuationFacts['pending'] = [];
+  for (const i of open) {
+    if (i.workType === PLAN_VERIFY_WORK) pending.push({ itemId: i.id, workType: i.workType, subject: String(i.payload['needId'] ?? ''), stop: false });
+    else if (i.workType === PLAN_REVIEW_WORK && i.payload['stop'] === true) pending.push({ itemId: i.id, workType: i.workType, subject: `${String(i.payload['stopKey'])}:${Number(i.payload['round'] ?? 0)}`, stop: true });
+    // A review that has landed (any independent verdict on the revision) no longer waits, whatever its item's state.
+    else if (i.workType === PLAN_REVIEW_WORK && current && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
+  }
+  let authority: ContinuationFacts['authority'] = null;
+  if (current && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
+    const kind = current.ownerAction?.kind ?? 'UNNAMED';
+    const action = AUTHORITY_ACTION[kind] ?? null;
+    const gap = current.ownerAction?.gap ?? current.noPlan?.decisiveGap ?? 'the authority the finding names';
+    let granted = false;
+    if (action && projectId) {
+      const { BRAIN_PRINCIPAL, actionContext, checkCommercialAuthority } = await import('../cash/authority.ts');
+      granted = (await checkCommercialAuthority({ projectId, action, ...actionContext({ principal: BRAIN_PRINCIPAL }) }, { record: false }).catch(() => ({ ok: false }))).ok;
+    } else if (kind === 'CHANGE_GOAL' && state.currentCheck?.basis) {
+      granted = (await basisChanges(goalId, state.currentCheck.basis)).some((c) => /objective|stored terms/.test(c));
+    }
+    authority = { kind, gap, action, granted };
+  }
+  const records = (await events(goalId, PLANNING_EVENTS.continuation)).map((e) => e.detail);
+  const stopReviews = (await events(goalId, PLANNING_EVENTS.stopReview)).map((e) => e.detail as unknown as ContinuationFacts['stopReviews'][number]);
+  const facts: ContinuationFacts = {
+    stopPoint,
+    revisionId: current?.revisionId ?? null,
+    openings,
+    alternatives: (current?.alternatives ?? []).map((a) => ({ title: a.title, why: a.why ?? '' })),
+    questions,
+    pending,
+    authority,
+    stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
+    attempts: attemptsOf(records, items),
+    stopReviews,
+  };
+  return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
+}
+
+/**
+ * Queue what the continuation leaves, through the owners that run it, and record it. Idempotent: an action already
+ * queued is not queued again, an item whose actions were resolved elsewhere is cancelled as moot, and a stop
+ * challenge is asked once per proposed stop and round. Nothing is queued while a session is still constructing
+ * (no stop point yet): that work is the session's in hand.
+ */
+export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] } }> {
+  const c = await planningContinuation(goalId);
+  const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
+  const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
+  if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
+  const projectId = c.projectId;
+  const items = await planningItems(goalId, projectId);
+  const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');
+
+  // Research through the research owner: the need gets its idea, and the standing grant decides whether it runs.
+  const { getNeed } = await import('../../repos/cashPortfolio.ts');
+  const { startNeedWork } = await import('../cash/operate.ts');
+  for (const a of c.actions.filter((x) => x.kind === 'RESEARCH_QUESTION' && x.state === 'READY')) {
+    const need = await getNeed(a.subject);
+    if (!need) continue;
+    const r = await startNeedWork(need, 'RESEARCH');
+    queued.research.push({ key: a.key, needId: need.id, outcome: r.kind, ...(r.kind === 'REFUSED' ? { reason: r.reason } : {}), ...(r.kind === 'ALLOCATED' ? { candidateId: r.candidateId } : {}) });
+  }
+
+  // The session's own work: one item per set of ready actions, keyed by them.
+  const work = c.actions.filter((a) => a.state === 'READY' && SESSION_ACTIONS.has(a.kind));
+  let itemRecord: Record<string, unknown> | null = null;
+  if (work.length) {
+    const correlation = `plan-continue:${goalId}:${digestOf(work.map((a) => a.key).sort()).slice(0, 16)}`;
+    const existing = items.find((i) => i.correlation === correlation);
+    if (existing) queued.item = { id: existing.id, created: false };
+    else {
+      const actions = work.map((a) => ({ key: a.key, kind: a.kind, subject: a.subject, resolves: a.resolves }));
+      const binId = await reviewBin({
+        goalId, projectId, title: `Continue planning: ${work.length} action(s) on goal ${goalId}`, instructions: CONTINUE_INSTRUCTIONS, independentOf: null,
+        rationale: 'A finding, a review or a publication is a point in the work, never its end: the work it leaves is queued here.',
+        outputs: ['one brain_planning_submit_revision (or a route or research record) that addresses the listed actions'],
+        authorizedActions: ["claim the bin's one item with brain_bin_next_item", "read the goal's planning state and context", 'admit routes, run Brain\'s planner, submit research and a revision for this goal', 'complete the item and the bin'],
+        prohibitedActions: ["changing the goal or its terms", 'spending, contacting anyone, or any external effect', 'reviewing or certifying the plan'],
+      });
+      const item = await enqueueWork({ projectId, binId, workType: PLAN_CONTINUE_WORK, payload: { goalId, revisionId: c.facts.revisionId, actions, instructions: CONTINUE_INSTRUCTIONS }, requiredScopes: ['project:read', 'queue:complete'], correlationId: correlation, createdByType: 'SYSTEM', createdById: 'session-planning' });
+      queued.item = { id: item.id, created: true };
+      itemRecord = { itemId: item.id, actions };
+    }
+  }
+  // A waiting item whose actions were all resolved by other work is moot (the author revised, an opening was rejected).
+  const stillQueued = new Set(c.actions.filter((a) => a.state === 'IN_PROGRESS').map((a) => a.dependency?.ref));
+  for (const i of items.filter((x) => x.workType === PLAN_CONTINUE_WORK && x.state === 'QUEUED' && x.id !== queued.item?.id && !stillQueued.has(x.id))) {
+    await cancelWork(i.id, 'its planning actions were resolved by other work');
+    queued.cancelled.push(i.id);
+  }
+
+  // A proposed stop is challenged by an independent reviewer before it is final; a stop no longer proposed is moot.
+  const round = `${c.stopKey}:${c.stopRound}`;
+  for (const i of items.filter((x) => x.workType === PLAN_REVIEW_WORK && x.payload['stop'] === true && x.state === 'QUEUED')) {
+    if (c.status === 'STOP_PROPOSED' && `${String(i.payload['stopKey'])}:${Number(i.payload['round'] ?? 0)}` === round) continue;
+    await cancelWork(i.id, `the proposed stop is moot: ${c.reason.slice(0, 200)}`);
+    queued.cancelled.push(i.id);
+  }
+  const waitingStop = c.status === 'STOP_PROPOSED' ? c.actions.find((a) => a.kind === 'CHALLENGE_STOP' && a.state === 'WAITING') : undefined;
+  if (waitingStop?.dependency) queued.stopItem = { id: waitingStop.dependency.ref, created: false };
+  if (c.status === 'STOP_PROPOSED' && c.stopKey && c.actions.some((a) => a.kind === 'CHALLENGE_STOP' && a.state === 'READY')) {
+    const correlation = stopCorrelation(goalId, c.stopKey, c.stopRound);
+    const existing = items.find((i) => i.correlation === correlation);
+    if (existing) queued.stopItem = { id: existing.id, created: false };
+    else {
+      const author = c.authorPrincipal ?? 'unknown';
+      const binId = await reviewBin({ goalId, projectId, title: `Challenge the proposed stop of goal ${goalId} (round ${c.stopRound + 1})`, instructions: STOP_REVIEW_INSTRUCTIONS, independentOf: author, outputs: ['one brain_planning_review with stop_key'] });
+      const exhausted = c.actions.filter((a) => a.state === 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, subject: a.subject, why: a.why }));
+      const item = await enqueueWork({ projectId, binId, workType: PLAN_REVIEW_WORK, payload: { goalId, revisionId: c.facts.revisionId, stop: true, stopKey: c.stopKey, round: c.stopRound, authorPrincipal: author, exhausted, instructions: STOP_REVIEW_INSTRUCTIONS }, requiredScopes: ['project:read', 'queue:complete'], correlationId: correlation, createdByType: 'SYSTEM', createdById: 'session-planning' });
+      queued.stopItem = { id: item.id, created: true };
+    }
+  }
+
+  const fresh = queued.research.length > 0 || queued.item?.created || queued.stopItem?.created || queued.cancelled.length > 0;
+  if (queued.research.length || itemRecord) {
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.continuation, summary: `Planning continues after ${c.facts.stopPoint}: ${work.length} session action(s), ${queued.research.length} question(s) sent to research`, detail: { phase: 'QUEUED', ...(itemRecord ?? {}), research: queued.research }, actorRef: 'brain:session-planning' });
+  }
+  const after = fresh ? await planningContinuation(goalId) : c;
+  // Each change of state is recorded with the unfinished work and the condition that resumes it.
+  const lastState = (await events(goalId, PLANNING_EVENTS.continuation)).filter((e) => e.detail['phase'] === 'STATE').pop()?.detail;
+  const stateDetail = { phase: 'STATE', status: after.status, reason: after.reason, stopKey: after.stopKey, resumeWhen: after.resumeWhen, unfinished: after.actions.filter((a) => a.state !== 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, state: a.state, resolves: a.resolves, dependency: a.dependency ?? null })), exhausted: after.actions.filter((a) => a.state === 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, why: a.why })) };
+  if (!lastState || lastState['status'] !== after.status || lastState['stopKey'] !== after.stopKey || JSON.stringify(lastState['resumeWhen']) !== JSON.stringify(after.resumeWhen)) {
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.continuation, summary: `Planning ${after.status}: ${after.reason}`.slice(0, 400), detail: stateDetail, actorRef: 'brain:session-planning' });
+  }
+  return { continuation: strip(after), queued };
+}
+
+/**
+ * An independent reviewer's verdict on a proposed stop. Only the stop currently proposed can be judged; the author of
+ * the revision is recorded and never certifies (like `recordReview`).
+ */
+export async function recordStopReview(input: { goalId: string; stopKey: string; reviewer: PlanExecutor; verdict: 'PASS' | 'REVISE'; reasons: string; findings?: string[] }) {
+  const c = await planningContinuation(input.goalId);
+  if (c.status !== 'STOP_PROPOSED' || c.stopKey !== input.stopKey) throw new PlanningRefusal(`no stop ${input.stopKey} is proposed for this goal (its planning is ${c.status}${c.stopKey ? `, proposed stop ${c.stopKey}` : ''})`, 'planning:review');
+  if (!input.reviewer.id.trim()) throw new PlanningRefusal('the reviewer must be explicitly identified', 'planning:review');
+  if (!input.reasons.trim()) throw new PlanningRefusal('a verdict must carry its reasons', 'planning:review');
+  if (input.verdict !== 'PASS' && input.verdict !== 'REVISE') throw new PlanningRefusal('a stop review is PASS or REVISE', 'planning:review');
+  const independent = principalOf(input.reviewer.id) !== c.authorPrincipal;
+  const detail = { stopKey: input.stopKey, round: c.stopRound, verdict: input.verdict, reviewer: input.reviewer.id, reviewerKind: input.reviewer.kind, reasons: input.reasons, findings: input.findings ?? [], independent, revisionId: c.facts.revisionId };
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.stopReview, summary: `Stop ${input.stopKey} reviewed by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}${independent ? '' : ' (the author: not independent, certifies nothing)'}`, detail, actorRef: actorOf(input.reviewer) });
+  const next = await continuePlanning(input.goalId);
+  return { ...detail, continuation: next.continuation };
+}
+
+/** Whether `principalId` holds a live lease on a stop-review item of this goal and is not the author it judges. */
+export async function leasedStopReviewFor(principalId: string, goalId: string, now: string = new Date().toISOString()): Promise<boolean> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ payload: string }>(
+    `SELECT payload FROM work_items WHERE work_type = ? AND correlation_id LIKE ? AND state = 'LEASED' AND worker_id = ? AND lease_expires_at > ?`,
+    [PLAN_REVIEW_WORK, `plan-stop:${goalId}:%`, principalId, now],
+  );
+  return rows.some((row) => ((typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload) as { authorPrincipal?: string }).authorPrincipal !== principalId);
+}
+
+/** Whether a review of the stop `stopKey` by `principalId` is recorded: what completing its stop-review item requires. */
+export async function stopReviewRecordedBy(goalId: string, stopKey: string, principalId: string): Promise<boolean> {
+  return (await events(goalId, PLANNING_EVENTS.stopReview)).some((e) => e.detail['stopKey'] === stopKey && principalOf(String(e.detail['reviewer'] ?? '')) === principalId);
+}
+
+/** Whether `principalId` holds a live lease on a PLAN_CONTINUE item of this goal: the queue's grant to do that goal's planning work. */
+export async function leasedContinuationFor(principalId: string, goalId: string, now: string = new Date().toISOString()): Promise<boolean> {
+  const { getDb } = await import('../../db/database.ts');
+  const row = await getDb().get<{ id: string }>(
+    `SELECT id FROM work_items WHERE work_type = ? AND correlation_id LIKE ? AND state = 'LEASED' AND worker_id = ? AND lease_expires_at > ?`,
+    [PLAN_CONTINUE_WORK, `plan-continue:${goalId}:%`, principalId, now],
+  );
+  return !!row;
+}
+
+/** Whether `principalId` recorded planning work on this goal (a revision, or research) since `since`: what completing a PLAN_CONTINUE item requires. */
+export async function continuationRecordedBy(goalId: string, since: string, principalId: string): Promise<boolean> {
+  if ((await revisions(goalId)).some((r) => r.createdAt >= since && principalOf(r.author.id) === principalId)) return true;
+  return (await events(goalId, PLANNING_EVENTS.research)).some((e) => e.createdAt >= since && ['SUBMITTED', 'UNANSWERED'].includes(String(e.detail['phase'])) && principalOf(String((e.detail['executor'] as PlanExecutor | undefined)?.id ?? '')) === principalId);
 }

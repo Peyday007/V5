@@ -21,6 +21,18 @@ async function goalProject(goalId: string): Promise<string> {
   return goal.projectId;
 }
 
+/**
+ * Planning WRITE on one goal: operator authority on its project, or the queue's grant — a live lease on that goal's
+ * PLAN_CONTINUE item (the planning work a continuation queued), which authorizes this goal's planning writes and
+ * nothing else (like a PLAN_REVIEW lease authorizes one review).
+ */
+async function authorizePlanningWrite(principal: Principal, projectId: string, goalId: string): Promise<void> {
+  if (decideProjectAccess(principal, projectId, 'WRITE', 'operator:act').allowed) return;
+  await authorize(principal, projectId, 'WRITE', 'queue:complete');
+  const { leasedContinuationFor } = await import('../services/planning/sessionPlanning.ts');
+  if (!(await leasedContinuationFor(principal.id, goalId))) throw notFoundError();
+}
+
 /** The session executor: the connected principal plus the app session it speaks for. */
 function sessionExecutor(principal: Principal, args: Record<string, unknown>): PlanExecutor {
   const session = requiredString(args, 'session_id');
@@ -116,7 +128,7 @@ const routesTool: McpTool = {
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
-    await authorize(principal, projectId, 'WRITE', 'operator:act');
+    await authorizePlanningWrite(principal, projectId, goalId);
     if (!Array.isArray(args['routes'])) throw invalidInput('routes must be an array.');
     const { admitRoutes } = await import('../services/planning/sessionPlanning.ts');
     return { projectId, value: await guarded(() => admitRoutes({ goalId, routes: args['routes'] as unknown[], actor: sessionExecutor(principal, args) })) };
@@ -132,7 +144,7 @@ const brainTool: McpTool = {
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
-    await authorize(principal, projectId, 'WRITE', 'operator:act');
+    await authorizePlanningWrite(principal, projectId, goalId);
     const { runBrain, fitContext } = await import('../services/planning/sessionPlanning.ts');
     // Its reading is fitted like the context (production, 2026-11-28, Cash Mode 1: a finished run's reading of ~25
     // openings with their records came back "too large to return"); the full reading stays recorded for the checks.
@@ -172,7 +184,7 @@ const researchTool: McpTool = {
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
-    await authorize(principal, projectId, 'WRITE', 'operator:act');
+    await authorizePlanningWrite(principal, projectId, goalId);
     const { answerResearch } = await import('../services/planning/sessionPlanning.ts');
     const claims = Array.isArray(args['claims']) ? (args['claims'] as Record<string, unknown>[]).map(claimArg) : [];
     return { projectId, value: await guarded(() => answerResearch({ goalId, needId: requiredString(args, 'need_id'), actor: sessionExecutor(principal, args), method: requiredString(args, 'method'), claims, unanswered: args['unanswered'] === true })) };
@@ -287,7 +299,7 @@ const revisionTool: McpTool = {
     const revision = objectArg(args, 'revision');
     const goalId = String(revision['goalId'] ?? '');
     const projectId = await goalProject(goalId);
-    await authorize(principal, projectId, 'WRITE', 'operator:act');
+    await authorizePlanningWrite(principal, projectId, goalId);
     const { submitRevision } = await import('../services/planning/sessionPlanning.ts');
     return { projectId, value: await guarded(() => submitRevision({ revision: revision as never, actor: sessionExecutor(principal, args) })) };
   },
@@ -305,6 +317,7 @@ const reviewTool: McpTool = {
       goal_id: { type: 'string' }, revision_id: { type: 'string' },
       reviewer_kind: { type: 'string', enum: ['APP_SESSION', 'OPERATOR', 'MODEL', 'PERSON'] }, reviewer_id: { type: 'string' }, reviewer_model: { type: 'string' },
       verdict: { type: 'string', enum: ['PASS', 'REVISE', 'UNAVAILABLE'] }, reasons: { type: 'string' }, findings: { type: 'array', items: { type: 'string' } }, resolution: { type: 'string' },
+      stop_key: { type: 'string', description: 'A stop-review item only: the proposed stop (brain_planning_state continuation.stopKey) this verdict judges. PASS: nothing useful is left; REVISE: name what is.' },
       conditions: {
         type: 'array',
         description:
@@ -325,7 +338,25 @@ const reviewTool: McpTool = {
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
-    const { recordReview, leasedReviewFor } = await import('../services/planning/sessionPlanning.ts');
+    const { recordReview, leasedReviewFor, recordStopReview, leasedStopReviewFor } = await import('../services/planning/sessionPlanning.ts');
+    const stopKey = optionalString(args, 'stop_key');
+    if (stopKey) {
+      // A proposed stop is challenged under the same authority: operator, or a live lease on this goal's stop-review item.
+      if (!decideProjectAccess(principal, projectId, 'WRITE', 'operator:act').allowed) {
+        await authorize(principal, projectId, 'WRITE', 'queue:complete');
+        if (!(await leasedStopReviewFor(principal.id, goalId))) throw notFoundError();
+      }
+      return {
+        projectId,
+        value: await guarded(() => recordStopReview({
+          goalId, stopKey,
+          reviewer: { kind: requiredString(args, 'reviewer_kind') as PlanExecutor['kind'], id: `${principal.id}/${requiredString(args, 'reviewer_id')}`, model: optionalString(args, 'reviewer_model') },
+          verdict: requiredString(args, 'verdict') as 'PASS' | 'REVISE',
+          reasons: optionalString(args, 'reasons') ?? '',
+          findings: Array.isArray(args['findings']) ? (args['findings'] as unknown[]).map(String) : [],
+        })),
+      };
+    }
     // Operator authority on the project, or the queue's grant: a live lease on this exact revision's PLAN_REVIEW item,
     // held by a worker that is not its author. The lease authorizes this one review and nothing else.
     if (!decideProjectAccess(principal, projectId, 'WRITE', 'operator:act').allowed) {
@@ -369,15 +400,17 @@ const finalizeTool: McpTool = {
 const stateTool: McpTool = {
   name: 'brain_planning_state',
   title: 'Planning: the saved planning state',
-  description: 'Replay the goal’s saved planning record: contract, revisions, the current revision and its check, reviews, and the published plan — or, when the owner’s objective, the goal’s terms or a weighed opening’s record changed after publication, the stale one with `staleBecause` saying what changed, so the session plans the world as it now stands.',
+  description: 'Replay the goal’s saved planning record: contract, revisions, the current revision and its check, reviews, and the published plan — or, when the owner’s objective, the goal’s terms or a weighed opening’s record changed after publication, the stale one with `staleBecause` saying what changed, so the session plans the world as it now stands. `continuation` says what is still useful (status ACTIVE, WAITING, BLOCKED, STOP_PROPOSED or STOPPED, each action with what it resolves and any dependency): a NO_PLAN finding, a review or a published experiment is not the end of the work, and a stop is final only once an independent reviewer upheld it.',
   inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
   annotations: { title: 'Planning: state', ...READ_ONLY },
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
-    const { planningState } = await import('../services/planning/sessionPlanning.ts');
-    return { projectId, value: (await planningState(goalId)) as unknown as Record<string, unknown> };
+    const { planningState, planningContinuation } = await import('../services/planning/sessionPlanning.ts');
+    // What the goal's planning still has to do: a finding, a review or a publication is never read as the end of it.
+    const continuation = await planningContinuation(goalId).then(({ facts: _f, projectId: _p, authorPrincipal: _a, ...rest }) => rest).catch(() => null);
+    return { projectId, value: { ...(await planningState(goalId)), continuation } as unknown as Record<string, unknown> };
   },
 };
 

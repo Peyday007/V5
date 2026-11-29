@@ -1519,3 +1519,178 @@ export function financialQualification(input: {
   for (const gap of forecastGrounds(financial)) blockers.push({ ...gap, detail: `the whole-plan forecast could not evaluate it: ${gap.detail}` });
   return { qualifies: blockers.length === 0, required, probability: financial?.probability ?? null, reasons: blockers.map((b) => b.detail), blockers, outcome: blockerOutcome(blockers), commercialFailure: claimsCommercialFailure(blockers) };
 }
+
+// ------------------------------------------------------------------------------- continuation
+
+/*
+ * What a planning goal still has to do after a NO_PLAN finding, a completed review or a published experiment (owner's
+ * brief, 2026-11-29: Brain stopped a goal's search on any of the three while promising openings sat unevaluated, open
+ * questions sat parked with no executor, and a pending review held everything else). The same rule as the goal's own
+ * `continuationOf` (plan.ts): a finding, a review or a publication is a point in the work, never its end. The search
+ * ends only when every useful next action is exhausted with a recorded reason and an independent reviewer has
+ * challenged that stop; it waits only when every remaining action names its dependency, authority or resource limit,
+ * and the condition that resumes it. Pure: the service gathers the facts and queues what this returns.
+ */
+export const CONTINUATION_ACTIONS = [
+  /** A promising opening (the goal's own, or one Brain's planner weighed) that no revision weighed or rejected with a reason. */
+  'EVALUATE_OPENING',
+  /** An alternative a revision named without saying why it was not pursued. */
+  'EVALUATE_ALTERNATIVE',
+  /** An open research question on a weighed opening. */
+  'RESEARCH_QUESTION',
+  /** Submitted research waiting for its independent verifier. */
+  'VERIFY_RESEARCH',
+  /** A revision waiting for its independent reviewer. */
+  'REVIEW_REVISION',
+  /** Something only the owner can grant (MISSING_AUTHORITY). */
+  'OWNER_AUTHORIZATION',
+  /** The authority a finding waited on now exists: revise on it. */
+  'REVISE_ON_AUTHORITY',
+  /** The published plan went stale (`staleBecause`): plan the world as it now stands. */
+  'REPLAN_STALE',
+  /** An independent reviewer objected to the proposed stop. */
+  'ANSWER_STOP_OBJECTION',
+  /** Nothing useful is left: an independent reviewer challenges the stop before it is final. */
+  'CHALLENGE_STOP',
+] as const;
+export type ContinuationActionKind = (typeof CONTINUATION_ACTIONS)[number];
+
+export type ContinuationActionState = 'READY' | 'IN_PROGRESS' | 'WAITING' | 'BLOCKED' | 'EXHAUSTED';
+
+/** What a held action waits on, and the condition that resumes it. */
+export interface ContinuationDependency {
+  kind: 'WORK_ITEM' | 'RESEARCH' | 'AUTHORITY' | 'RESOURCE';
+  ref: string;
+  resumeWhen: string;
+}
+
+export interface ContinuationAction {
+  /** The action's identity: its kind, subject and the inputs it acts on. The same key is the same approach. */
+  key: string;
+  kind: ContinuationActionKind;
+  /** The opening, need, revision or item it is about. */
+  subject: string;
+  /** What it should resolve. */
+  resolves: string;
+  state: ContinuationActionState;
+  why: string;
+  dependency?: ContinuationDependency;
+}
+
+/** One earlier attempt at an action: where it ran, whether it ended, and what it learned. */
+export interface ContinuationAttempt {
+  key: string;
+  ref: string;
+  terminal: boolean;
+  outcome: string;
+}
+
+export interface ContinuationFacts {
+  /** The point that proposes a stop (a NO_PLAN finding, a completed review, a published plan or experiment), or null. */
+  stopPoint: string | null;
+  revisionId: string | null;
+  openings: { opportunityId: string; title: string; weighed: boolean; excludedWhy: string | null; ruledOutBy: string | null; fingerprint: string }[];
+  alternatives: { title: string; why: string }[];
+  questions: { needId: string; opportunityId: string | null; field: string; parked: boolean; researchAlive: boolean; occurrence: number; maxAskings: number }[];
+  /** Open review and verification items; a stop-review item's subject is `<stopKey>:<round>`. */
+  pending: { itemId: string; workType: string; subject: string; stop: boolean }[];
+  authority: { kind: string; gap: string; action: string | null; granted: boolean } | null;
+  stale: { revisionId: string; because: string[] } | null;
+  attempts: ContinuationAttempt[];
+  stopReviews: { stopKey: string; verdict: 'PASS' | 'REVISE'; reviewer: string; reasons: string; independent: boolean }[];
+}
+
+export interface PlanningContinuation {
+  /**
+   * ACTIVE: useful work is ready or under way. WAITING / BLOCKED: every remaining action names a dependency (WAITING)
+   * or only authority or resource limits remain (BLOCKED), each with its resume condition. STOP_PROPOSED: nothing useful
+   * is left and the stop awaits an independent challenge. STOPPED: an independent reviewer upheld the stop.
+   */
+  status: 'ACTIVE' | 'WAITING' | 'BLOCKED' | 'STOP_PROPOSED' | 'STOPPED';
+  /** Whether the goal's planning work continues now (ACTIVE, or a stop still being challenged). */
+  continues: boolean;
+  reason: string;
+  actions: ContinuationAction[];
+  /** The conditions that resume a WAITING or BLOCKED search, one per held action. */
+  resumeWhen: string[];
+  /** The stop being proposed (its revision and the exhausted work), so a challenge binds exactly that stop. */
+  stopKey: string | null;
+  /** The challenge round: one more after each objection the work could not answer. */
+  stopRound: number;
+}
+
+/** The continuation of a planning goal. Pure. */
+export function planningContinuationOf(f: ContinuationFacts): PlanningContinuation {
+  const actions: ContinuationAction[] = [];
+  /*
+   * Loop prevention (§15, invariant 16): an action's key carries the inputs it acts on, so the same key is the same
+   * approach on the same evidence. One that already ran to its end and is still needed learned nothing; it is
+   * exhausted with that reason, never queued again. A changed input is a new key and a new attempt.
+   */
+  const settle = (a: Omit<ContinuationAction, 'state' | 'why'> & { why: string }): ContinuationAction => {
+    const tries = f.attempts.filter((t) => t.key === a.key);
+    const active = tries.find((t) => !t.terminal);
+    if (active) return { ...a, state: 'IN_PROGRESS', why: `${a.why}; queued as ${active.ref}`, dependency: { kind: 'WORK_ITEM', ref: active.ref, resumeWhen: `${active.ref} completes` } };
+    const ended = tries.find((t) => t.terminal);
+    if (ended) return { ...a, state: 'EXHAUSTED', why: `already attempted in ${ended.ref} (${ended.outcome}) on unchanged inputs and still unresolved; repeating it is not progress` };
+    return { ...a, state: 'READY' };
+  };
+  for (const o of f.openings) {
+    if (o.weighed || o.excludedWhy?.trim() || o.ruledOutBy?.trim()) continue;
+    actions.push(settle({ key: `evaluate:${o.opportunityId}:${o.fingerprint}`, kind: 'EVALUATE_OPENING', subject: o.opportunityId, resolves: `weigh "${o.title.slice(0, 120)}" in a revision, or reject it with an evidence-backed reason`, why: 'a promising opening no revision weighed or rejected with a reason' }));
+  }
+  for (const alt of f.alternatives) {
+    if (alt.why.trim()) continue;
+    const name = alt.title.trim().toLowerCase().replace(/\s+/g, ' ');
+    actions.push(settle({ key: `alternative:${name}`, kind: 'EVALUATE_ALTERNATIVE', subject: alt.title, resolves: `file "${alt.title.slice(0, 120)}" as a route and weigh it, or state why it is not pursued`, why: 'an alternative named without a reason it is not pursued' }));
+  }
+  for (const q of f.questions) {
+    const key = `research:${q.needId}:${q.occurrence}`;
+    const resolves = `establish ${q.field}${q.opportunityId ? ` on ${q.opportunityId}` : ''}`;
+    if (q.parked) actions.push(settle({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, why: 'an open question no research is running for' }));
+    else if (q.researchAlive) actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'IN_PROGRESS', why: 'its research is under way', dependency: { kind: 'RESEARCH', ref: q.needId, resumeWhen: `the research on ${q.needId} returns` } });
+    else if (q.occurrence < q.maxAskings) actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'WAITING', why: `its research ended without an answer (asking ${q.occurrence} of ${q.maxAskings})`, dependency: { kind: 'RESEARCH', ref: q.needId, resumeWhen: `path research asks ${q.needId} again a different way (asking ${q.occurrence + 1} of ${q.maxAskings}) once its re-ask delay has passed` } });
+    else actions.push({ key, kind: 'RESEARCH_QUESTION', subject: q.needId, resolves, state: 'EXHAUSTED', why: `asked ${q.occurrence} times, each a different way, without an answer` });
+  }
+  for (const p of f.pending.filter((one) => !one.stop)) {
+    const kind: ContinuationActionKind = p.workType === 'PLAN_VERIFY' ? 'VERIFY_RESEARCH' : 'REVIEW_REVISION';
+    actions.push({ key: `item:${p.itemId}`, kind, subject: p.subject, resolves: kind === 'VERIFY_RESEARCH' ? `an independent verdict on the research for ${p.subject}` : `an independent verdict on revision ${p.subject}`, state: 'WAITING', why: `waits for its independent ${kind === 'VERIFY_RESEARCH' ? 'verifier' : 'reviewer'}; it holds back nothing else`, dependency: { kind: 'WORK_ITEM', ref: p.itemId, resumeWhen: `${p.workType} item ${p.itemId} is completed` } });
+  }
+  if (f.authority) {
+    const a = f.authority;
+    const what = a.action ?? a.kind;
+    if (a.granted) actions.push(settle({ key: `authority:${a.kind}:${f.revisionId ?? ''}`, kind: 'REVISE_ON_AUTHORITY', subject: what, resolves: `revise the plan now that ${what} is granted (${a.gap.slice(0, 160)})`, why: `the authority the finding waited on (${what}) is now granted` }));
+    else actions.push({ key: `authority:${a.kind}:${f.revisionId ?? ''}`, kind: 'OWNER_AUTHORIZATION', subject: what, resolves: a.gap, state: 'BLOCKED', why: `only the owner can grant ${what}`, dependency: { kind: 'AUTHORITY', ref: what, resumeWhen: a.action ? `the owner grants ${a.action} for this project (${a.gap.slice(0, 160)})` : `the owner grants what the finding names: ${a.gap.slice(0, 200)}` } });
+  }
+  if (f.stale) actions.push(settle({ key: `replan:${f.stale.revisionId}:${digestOf(f.stale.because)}`, kind: 'REPLAN_STALE', subject: f.stale.revisionId, resolves: `plan the goal as it now stands: ${f.stale.because.join('; ').slice(0, 240)}`, why: 'the published plan is stale' }));
+
+  const live = actions.filter((a) => a.state === 'READY' || a.state === 'IN_PROGRESS');
+  const held = actions.filter((a) => a.state === 'WAITING' || a.state === 'BLOCKED');
+  const base = { stopKey: null, stopRound: 0 };
+  if (!f.revisionId) return { ...base, status: 'ACTIVE', continues: true, reason: 'no plan revision is recorded yet: the planning session is still constructing one', actions, resumeWhen: [] };
+  if (live.length) {
+    return { ...base, status: 'ACTIVE', continues: true, reason: `${live.length} useful action(s) remain${f.stopPoint ? ` after ${f.stopPoint}` : ''}: ${live.map((a) => a.kind.toLowerCase()).filter((v, i, all) => all.indexOf(v) === i).join(', ')}${held.length ? `; ${held.length} other(s) wait on a named dependency without holding them back` : ''}`, actions, resumeWhen: [] };
+  }
+  if (held.length) {
+    const status = held.some((a) => a.state === 'WAITING') ? 'WAITING' : 'BLOCKED';
+    return { ...base, status, continues: false, reason: `every remaining action waits on a named ${status === 'WAITING' ? 'dependency' : 'authority or resource limit'}: ${held.map((a) => `${a.kind} ${a.subject} (${a.dependency!.kind.toLowerCase()} ${a.dependency!.ref})`).join('; ')}`, actions, resumeWhen: held.map((a) => a.dependency!.resumeWhen) };
+  }
+  // Nothing useful is left. The stop is proposed for exactly this revision and this exhausted work.
+  const exhausted = actions.filter((a) => a.state === 'EXHAUSTED' && a.kind !== 'ANSWER_STOP_OBJECTION').map((a) => a.key).sort();
+  const stopKey = digestOf({ revisionId: f.revisionId, exhausted }).slice(0, 16);
+  const reviews = f.stopReviews.filter((r) => r.stopKey === stopKey && r.independent);
+  const objections = reviews.filter((r) => r.verdict === 'REVISE');
+  const last = reviews[reviews.length - 1] ?? null;
+  const stopRound = objections.length;
+  if (last?.verdict === 'PASS') {
+    return { status: 'STOPPED', continues: false, reason: `the stop after ${f.stopPoint ?? 'the latest revision'} was challenged and upheld by independent reviewer ${last.reviewer}: ${last.reasons.slice(0, 240)}`, actions, resumeWhen: ['new evidence, a new opening, a changed goal term or a granted authority changes what is useful'], stopKey, stopRound };
+  }
+  if (last?.verdict === 'REVISE') {
+    const objection = settle({ key: `objection:${stopKey}:${objections.length}`, kind: 'ANSWER_STOP_OBJECTION', subject: last.reviewer, resolves: last.reasons.slice(0, 240), why: `independent reviewer ${last.reviewer} objected to the stop` });
+    actions.push(objection);
+    if (objection.state !== 'EXHAUSTED') return { status: 'ACTIVE', continues: true, reason: `the proposed stop was challenged: ${last.reasons.slice(0, 240)}`, actions, resumeWhen: [], stopKey, stopRound };
+  }
+  const pendingStop = f.pending.find((p) => p.stop && p.subject === `${stopKey}:${stopRound}`);
+  actions.push({ key: `stop:${stopKey}:${stopRound}`, kind: 'CHALLENGE_STOP', subject: f.revisionId, resolves: 'an independent reviewer confirms nothing useful is left, or names what is', state: pendingStop ? 'WAITING' : 'READY', why: `nothing useful is left after ${f.stopPoint ?? 'the latest revision'}: ${exhausted.length} action(s) exhausted with their reasons`, ...(pendingStop ? { dependency: { kind: 'WORK_ITEM' as const, ref: pendingStop.itemId, resumeWhen: `stop-review item ${pendingStop.itemId} is completed` } } : {}) });
+  return { status: 'STOP_PROPOSED', continues: true, reason: `nothing useful is left after ${f.stopPoint ?? 'the latest revision'}; the stop is final only once an independent reviewer has challenged it`, actions, resumeWhen: [], stopKey, stopRound };
+}

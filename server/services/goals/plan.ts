@@ -6800,6 +6800,30 @@ async function recordFloorWidening(goalId: string, why: string, more: { asked: n
   });
 }
 
+/** How often the goal tick re-reads a planning session's continuation (`continuePlanning`). */
+export const PLANNING_CONTINUATION_MS = 5 * 60 * 1000;
+const lastContinuation = new Map<string, number>();
+
+/**
+ * The app-session planning path's continuation for one goal (sessionPlanning.ts `continuePlanning`): after a NO_PLAN
+ * finding, a completed review or a published experiment, the work it leaves is queued through the research owner and
+ * the work queue, a WAITING or BLOCKED search resumes the pass its condition clears (an authority granted, a review
+ * landed, new evidence), and a stop waits for its independent challenge. Only goals a planning session contracted;
+ * a failure here is logged and never thrown into the pass.
+ */
+async function continueSessionPlanning(goalId: string, now: Date): Promise<void> {
+  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return;
+  lastContinuation.set(goalId, now.getTime());
+  const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
+  if (!planned) return;
+  try {
+    const { continuePlanning } = await import('../planning/sessionPlanning.ts');
+    await continuePlanning(goalId);
+  } catch (error) {
+    console.warn(`goal ${goalId}: planning continuation failed: ${String((error as Error)?.message ?? error)}`);
+  }
+}
+
 export async function advanceGoalPlans(
   now: Date = new Date(),
   /**
@@ -6851,6 +6875,9 @@ export async function advanceGoalPlans(
     // re-read, no search round, no construction (an operator PAUSE must stop
     // the planning and discovery spend, not only the queue's priority).
     if (pausedAt) continue;
+    // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
+    // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
+    if (options.maxReads === undefined && !(dueAt !== null && Date.parse(dueAt) <= now.getTime())) await continueSessionPlanning(id, now);
     /*
      * A goal with no route and a last route ask that yielded none is asked
      * again on any pass, whatever this pass reads or widens. The ask was armed
