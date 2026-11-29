@@ -49,6 +49,15 @@ export const EXCLUSION_CLASSES = {
     triggers: /\b(?:domain(?:[- ]name)?s? ?(?:speculation|flipping|flips?|investing|investments?|resale|trading)|high[- ]priced domains?)\b/i,
     matches: /\b(?:afternic|sedo|dan\.com|namejet|godaddy auctions?|appraise\.net|domain[- ]name aftermarket|domain aftermarket|domain (?:name )?(?:for sale|appraisal|brokerage|broker|resale|flip(?:ping)?)|[a-z0-9-]+\.(?:com|net|org|io|ai|co) (?:is )?(?:listed|for sale|valued|appraised))\b/i,
   },
+  /*
+   * Added 2026-11-29: the owner's $10,000 goal says "no Upwork or public freelance bidding". It is a channel the goal
+   * may not sell through, not an industry: the same service sold to the same buyers another way is untouched.
+   */
+  FREELANCE_BIDDING: {
+    label: 'Upwork and public freelance-marketplace bidding',
+    triggers: /\b(?:upwork|fiverr|freelancer\.com|peopleperhour|public freelance(?: marketplace)? bid(?:ding|s)?|freelance (?:marketplace )?bidding|bidding on freelance (?:jobs|platforms|marketplaces))\b/i,
+    matches: /\b(?:upwork|fiverr|freelancer\.com|peopleperhour|guru\.com|toptal|bid(?:ding)? on (?:public )?(?:freelance|upwork) (?:jobs|posts|projects)|freelance (?:marketplace|platform) (?:bids?|bidding|proposals?)|public freelance bid(?:ding|s)?)\b/i,
+  },
 } as const satisfies Record<string, { label: string; triggers: RegExp; matches: RegExp }>;
 export type ExclusionClass = keyof typeof EXCLUSION_CLASSES;
 export const EXCLUSION_KEYS = Object.keys(EXCLUSION_CLASSES) as ExclusionClass[];

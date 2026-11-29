@@ -15,10 +15,12 @@ try {
   /* not permitted here; the evaluation still runs */
 }
 
-parentPort!.on('message', async (message: { id: number; kind?: 'evaluate' | 'sweep' | 'construct'; input?: Parameters<typeof evaluateGoalPortfolio>[0]; job?: SweepJob | ConstructionJob }) => {
+parentPort!.on('message', async (message: { id: number; kind?: 'evaluate' | 'sweep' | 'construct' | 'revision'; input?: Parameters<typeof evaluateGoalPortfolio>[0]; job?: SweepJob | ConstructionJob | Parameters<typeof import('../../planning/revisionForecast.ts')['evaluateRevision']>[0] }) => {
   try {
     // The variable sweep (§102) and the construction pass (§109) run here, off the server's loop; an evaluation is the one engine.
-    const result =
+    const result = message.kind === 'revision'
+      ? (await import('../../planning/revisionForecast.ts')).evaluateRevision(message.job as Parameters<typeof import('../../planning/revisionForecast.ts')['evaluateRevision']>[0])
+      :
       message.kind === 'sweep'
         ? await sweepFor(message.job as SweepJob)
         : message.kind === 'construct'

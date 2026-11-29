@@ -28,11 +28,16 @@ import { cardFactsFor } from '../../repos/cashCardFacts.ts';
 import { getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import {
+  checkProblem,
   checkRevision,
   conditionProblems,
+  contractChanges,
   contractDigest,
   contractMismatches,
   cashTrace,
+  grounded,
+  sameTerms,
+  wordMismatches,
   financialQualification,
   revisionDigest,
   REVISION_SCHEMA,
@@ -52,6 +57,7 @@ import {
   type PlanStepInput,
   type StepExecutorRecord,
   type StoredGoalTerms,
+  type WordReading,
 } from '../../domain/sessionPlanning.ts';
 import { sameExecutor, type PlanExecutor, type PlanReview } from '../../domain/planReady.ts';
 
@@ -94,6 +100,10 @@ async function liveGoal(goalId: string) {
 export async function storedTerms(goalId: string, now: Date = new Date()): Promise<StoredGoalTerms & { proven: boolean; projectId: string | null }> {
   const goal = await liveGoal(goalId);
   const t = await readTarget(goal, now);
+  const { goalExclusions } = await import('../cash/exclusions.ts');
+  const { readOwnerPhysicalWork } = await import('../industry/construction/intent.ts');
+  const { requiredProbabilityFor } = await import('../goals/plan.ts');
+  const words = [goal.title, goal.intent, goal.outcome ?? ''].join('\n');
   return {
     targetCents: t?.targetCents ?? null,
     currency: t?.currency ?? null,
@@ -101,9 +111,58 @@ export async function storedTerms(goalId: string, now: Date = new Date()): Promi
     capitalCeilingCents: t?.capitalCeilingCents ?? null,
     capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? null,
     hoursCeiling: t?.hoursCeiling ?? null,
+    exclusions: await goalExclusions(goal).catch(() => []),
+    ownerPhysicalWork: readOwnerPhysicalWork(words),
+    requiredProbability: await requiredProbabilityFor(goalId, null, now),
     proven: t?.proven ?? false,
     projectId: t?.projectId ?? goal.projectId ?? null,
   };
+}
+
+/**
+ * The terms the owner's words state, read by Brain's own readers (`readObjective`, `readOwnerPhysicalWork`,
+ * `exclusionsIn`), so two wordings of one meaning give one reading. Only what the words state is returned.
+ */
+export async function readContractTerms(words: string, now: Date = new Date()): Promise<WordReading> {
+  const { readObjective, readOwnerPhysicalWork } = await import('../industry/construction/intent.ts');
+  const { exclusionsIn } = await import('../cash/exclusions.ts');
+  const o = readObjective(words, now);
+  const cents = (x: number | null) => (x === null ? null : Math.round(x * 100));
+  const physical = readOwnerPhysicalWork(words);
+  return {
+    ...(o.amount !== null ? { targetCents: cents(o.amount)! } : {}),
+    ...(o.currency ? { currency: o.currency } : {}),
+    ...(o.windowDays !== null ? { windowDays: o.windowDays } : {}),
+    ...(o.capitalCeiling !== null ? { totalSpendCapCents: cents(o.capitalCeiling) } : {}),
+    ...(o.beforeProof !== null ? { preProofSpendCapCents: cents(o.beforeProof) } : {}),
+    ...(o.hoursPerWeek !== null ? { ownerHoursPerWeek: o.hoursPerWeek } : {}),
+    ...(physical !== 'UNSTATED' ? { ownerPhysicalWork: physical } : {}),
+    exclusions: exclusionsIn(words),
+  };
+}
+
+/** Openings and steps of a revision that fall in the contract's exclusions, read by the exclusion owner (`excludedBy`). */
+async function ownerExclusionsOf(exclusions: readonly string[], r: PlanRevisionInput): Promise<Pick<BrainFacts, 'ownerExcluded' | 'excludedSteps'>> {
+  if (!exclusions.length) return {};
+  const { excludedBy } = await import('../cash/exclusions.ts');
+  const ownerExcluded: Record<string, string> = {};
+  for (const id of r.strategy.opportunityIds) {
+    const o = await getOpportunity(id).catch(() => null);
+    const text = o ? [o.title, o.payer, o.offerScope, o.reachableChannel, o.buyingSignal, o.fulfillmentOwner].filter(Boolean).join(' ') : '';
+    const hit = excludedBy(text, exclusions);
+    if (hit) ownerExcluded[id] = hit;
+  }
+  const excludedSteps: Record<string, string> = {};
+  for (const step of r.steps) {
+    const hit = excludedBy(`${step.label} ${step.performer ?? ''}`, exclusions);
+    if (hit) excludedSteps[step.id] = hit;
+  }
+  return { ownerExcluded, excludedSteps };
+}
+
+/** The research needs this goal's sessions have researched (submitted or answered): what an owner action names as tried. */
+async function researchedNeeds(goalId: string): Promise<string[]> {
+  return [...new Set((await events(goalId, PLANNING_EVENTS.research)).map((e) => String(e.detail['needId'] ?? '')).filter(Boolean))];
 }
 
 // ------------------------------------------------------------------------------------ contract
@@ -131,13 +190,23 @@ export async function establishContract(input: {
   if (!input.words.trim()) throw new PlanningRefusal('the owner’s words are required verbatim', 'planning:contract');
   const stored = await storedTerms(input.goalId);
   const explanations = input.explanations ?? {};
-  const problems = contractMismatches(input.terms, stored, explanations);
+  // The terms must agree with the stored goal and with what the owner's own words state (equivalent words, equal terms).
+  const problems = [...contractMismatches(input.terms, stored, explanations), ...wordMismatches(input.terms, await readContractTerms(input.words), explanations)];
   if (problems.length) throw new PlanningRefusal(`the contract does not match the goal: ${problems.join('; ')}`, 'planning:contract');
   const digest = contractDigest({ goalId: input.goalId, words: input.words, terms: input.terms });
   const prior = await currentContract(input.goalId);
   if (prior && prior.digest === digest) return { contract: prior, changed: false, invalidated: [] };
-  const contract: GoalContract = { goalId: input.goalId, words: input.words, source: input.source, terms: input.terms, explanations, version: (prior?.version ?? 0) + 1, digest };
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
+  // The same meaning in other words is a restatement: recorded, but no new version and no revision invalidated.
+  if (prior && sameTerms(prior.terms, input.terms) && prior.goalId === input.goalId) {
+    await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${prior.version} restated in other words; terms unchanged`, detail: { contract: prior, previous: prior.digest, restated: { words: input.words, source: input.source } }, actorRef: actorOf(input.actor) });
+    return { contract: prior, changed: false, invalidated: [] };
+  }
+  // A meaning changes only explicitly: with the owner's words unchanged, every changed term carries its explanation.
+  const changes = prior ? contractChanges(prior.terms, input.terms, explanations) : [];
+  const silent = prior && prior.words.trim() === input.words.trim() ? changes.filter((c) => !c.why) : [];
+  if (silent.length) throw new PlanningRefusal(`the owner's words are unchanged, so a changed meaning needs its explanation: ${silent.map((c) => `${c.term} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')}`, 'planning:contract');
+  const contract: GoalContract = { goalId: input.goalId, words: input.words, source: input.source, terms: input.terms, explanations, version: (prior?.version ?? 0) + 1, digest, ...(prior ? { changes } : {}) };
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
   const invalidated: string[] = [];
   if (prior) {
     for (const rev of await revisions(input.goalId)) {
@@ -327,11 +396,9 @@ export interface BrainRunSummary {
    * recorded before 2026-11-28; such a run qualifies nothing.
    */
   financial?: FinancialAcceptance | null;
-  /**
-   * On a revision's check only: the goal-level planner's acceptance, kept for the reader beside `financial`, which is
-   * then the whole-plan forecast of that revision. It never qualifies a revision.
-   */
+  /** Original goal-level result retained only to recover a saved pending check after restart. */
   goalFinancial?: FinancialAcceptance | null;
+  revisionEvaluation?: import('./revisionForecast.ts').RevisionEvaluation;
   /** Existing engine results, with sources and reasoning retained for the author and reviewer. */
   inferred?: (QuantitativeInference & { title: string })[];
   /** Existing six-role review, including whether model specialists ran or are pending. */
@@ -572,7 +639,7 @@ const OPERATION_OF: Record<string, string> = { REACH: 'REACH_BUYERS', OFFER: 'SE
  * also carries the deliverable capability the opening requires. The session's own `executor`, if
  * it sent one, is replaced: a capability is read, never asserted.
  */
-async function withExecutors(steps: PlanStepInput[], members: readonly string[], fulfilment: NonNullable<BrainFacts['fulfilment']>): Promise<PlanStepInput[]> {
+async function withExecutors(steps: PlanStepInput[], members: readonly string[], fulfilment: NonNullable<BrainFacts['fulfilment']>, execution?: PlanRevisionInput['execution']): Promise<PlanStepInput[]> {
   const { readCapabilityInventory, stepExecutor } = await import('../goals/stepExecutor.ts');
   const inventory = await readCapabilityInventory();
   return steps.map((s) => {
@@ -586,7 +653,8 @@ async function withExecutors(steps: PlanStepInput[], members: readonly string[],
     }, inventory);
     const capabilities: { id: string; state: string }[] = e.capabilities.map((c) => ({ id: c.id, state: c.state }));
     if (s.kind === 'DELIVER' && performer === 'BRAIN') {
-      for (const id of members) {
+      const stepMembers = execution?.legs.filter((l) => l.stepIds.includes(s.id)).map((l) => l.opportunityId) ?? members;
+      for (const id of stepMembers) {
         const f = fulfilment[id];
         if (f?.capability && !capabilities.some((c) => c.id === f.capability)) capabilities.push({ id: f.capability, state: f.capabilityState ?? 'NOT_DECLARED' });
       }
@@ -972,7 +1040,8 @@ function schemaProblems(v: unknown, schema: Schema, path: string, top = false, r
  * planner run (run now when none followed the last contribution), recorded, and its concrete
  * problems returned for the next revision.
  */
-export async function submitRevision(input: { revision: Partial<PlanRevisionInput>; actor: PlanExecutor; today?: string }) {
+export async function submitRevision(input: { revision: Partial<PlanRevisionInput>; actor: PlanExecutor; today?: string; budgetMs?: number }) {
+  const began = Date.now();
   const goalId = String(input.revision.goalId ?? '');
   await liveGoal(goalId);
   const contract = await currentContract(goalId);
@@ -992,6 +1061,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     proofDay: input.revision.proofDay ?? null,
     quantities: input.revision.quantities ?? [],
     sources: input.revision.sources ?? [],
+    ...(input.revision.execution ? { execution: input.revision.execution } : {}),
     validation: input.revision.validation ?? null,
     noPlan: input.revision.noPlan ?? null,
     reach: input.revision.reach ?? null,
@@ -1023,62 +1093,72 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const admitted = await admittedIds(goalId);
   const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
   const basis = await planBasis(goalId, [...weighed, ...(r.excluded ?? []).map((o) => o.opportunityId)]);
+  if (r.execution?.legs.length) {
+    const goal = await liveGoal(goalId);
+    const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
+    basis.quantProjectId = (goal.target?.projectId ?? goal.projectId)!;
+    basis.quantEvidence = await revisionEvidenceFingerprint(basis.quantProjectId);
+  }
   const fulfilment = await fulfilmentOf(r.strategy.opportunityIds);
-  r.steps = await withExecutors(r.steps, r.strategy.opportunityIds, fulfilment);
+  r.steps = await withExecutors(r.steps, r.strategy.opportunityIds, fulfilment, r.execution);
   const links = Object.fromEntries((brainRun.openings ?? []).filter((o) => o.links?.length).map((o) => [o.opportunityId, o.links]));
   const facts = await cardFactsOf(weighed);
   const reviewConditions = r.parentRevisionId ? await conditionsOn(goalId, r.parentRevisionId) : [];
-  const brain: BrainFacts = { inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
+  const owner = await ownerExclusionsOf(contract.terms.exclusions, r);
+  const brain: BrainFacts = { ...owner, research: await researchedNeeds(goalId), inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
   const today = input.today ?? new Date().toISOString().slice(0, 10);
   const problems: CheckProblem[] = [
-    ...missing.map((k) => ({ code: 'INCOMPLETE_OUTPUT' as const, detail: `the submission has no "${k}"`, at: k })),
+    ...missing.map((k) => checkProblem('INCOMPLETE_OUTPUT', `the submission has no "${k}"`, k)),
     ...checkRevision(contract, r, brain, today),
   ];
   const digest = revisionDigest(r);
-  // An asynchronous record read must not bless evidence changed while checks were running.
-  for (const detail of await basisChanges(goalId, basis)) problems.push({ code: 'BASIS_CHANGED_DURING_CHECK', detail, at: null });
-  /*
-   * The whole-plan forecast of THIS revision (the final-plan handoff, 2026-11-29): the planner run above searched the
-   * goal, not this execution schedule, so its acceptance is never this revision's. The revision's own structured inputs
-   * are evaluated by the same model composition, quant engine and acceptance rule (`forecastRevision`), and that
-   * evaluation — its acceptance, its binding to this digest and contract, and every input it could not represent or
-   * evidence — is the financial acceptance the check records. The goal-level one is kept beside it, labelled.
-   */
-  const forecast = await revisionFinancial(goalId, { ...r, digest }, contract, brainRun);
-  const checkedBrain: BrainRunSummary = { ...brainRun, financial: forecast, goalFinancial: brainRun.financial ?? null };
   const revision: PlanRevision = { ...r, revisionId: `rev_${digest.slice(0, 12)}_${randomBytes(3).toString('hex')}`, digest, author: input.actor, createdAt: new Date().toISOString() };
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision }, actorRef: actorOf(input.actor) });
   const trace = cashTrace(r, contract.terms);
-  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: checkedBrain, basis }, actorRef: 'brain:session-planning' });
-  // A clean revision is dealt for independent review through Brain's own work queue, so no person shuttles it
-  // between sessions: any connected worker other than the author claims it, and its lease is its authority to review.
-  const reviewItem = problems.length === 0 ? await requestReview(goalId, revision) : null;
-  return { revision, problems, trace, brain: checkedBrain, reviewItem };
+  const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? 0.9, probability: null, acceptedIds: null } };
+  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Revision ${revision.revisionId} saved; forecast pending`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: pending, basis }, actorRef: 'brain:session-planning' });
+  const done = completeRevisionCheck({ revision, contract, problems, trace, brainRun, basis });
+  const budget = Math.max(0, Math.min(input.budgetMs ?? BRAIN_CALL_BUDGET_MS, BRAIN_CALL_BUDGET_MS) - (Date.now() - began));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([done, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budget); })]);
+    return result ? { revision, trace, ...result, running: false } : { revision, problems, trace, brain: pending, reviewItem: null, running: true };
+  } finally { if (timer) clearTimeout(timer); }
 }
 
-/** A whole-plan evaluation that has not answered by now is recorded as a gap, never waited on past the caller. */
-export const REVISION_FORECAST_TIMEOUT_MS = 120_000;
 
-/**
- * The financial acceptance a revision's check records: Brain's whole-plan forecast of the revision itself
- * (`forecastRevision`), for an executable revision; a conditional test or a no-plan finding is not forecast as a plan
- * that meets the goal, and says so. A failed evaluation is recorded as a gap, never as an acceptance.
- */
-async function revisionFinancial(goalId: string, r: PlanRevisionInput & { digest: string }, contract: GoalContract, brainRun: BrainRunSummary): Promise<FinancialAcceptance> {
-  const { RECOMMENDATION_POLICY, forecastRevision } = await import('../goals/plan.ts');
-  const required = RECOMMENDATION_POLICY.requiredProbability;
-  const none = (gap: string): FinancialAcceptance => ({ status: 'NOT_EVALUATED', required, probability: null, acceptedIds: null, revisionForecast: null, gaps: [gap], applied: [] });
-  if (r.stance !== 'EXECUTABLE') return none(`a ${r.stance} revision is an experiment or a finding, so it is not forecast as a whole plan that meets the goal`);
-  if (r.strategy.opportunityIds.length === 0) return none('the revision executes no opening');
-  try {
-    const read = await Promise.race([
-      forecastRevision({ goalId, revision: r, contract, considered: (brainRun.openings ?? []).map((o) => ({ opportunityId: o.opportunityId, missing: o.missing })) }),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no answer within ${Math.round(REVISION_FORECAST_TIMEOUT_MS / 1000)} s; submit the revision again to re-evaluate it`)), REVISION_FORECAST_TIMEOUT_MS).unref?.()),
-    ]);
-    return read.financial;
-  } catch (err) {
-    return none(`the whole-plan evaluation failed: ${err instanceof Error ? err.message : String(err)}`);
-  }
+/** Work is already saved before this runs; a tool timeout never loses the revision. */
+const activeRevisionForecasts = new Map<string, Promise<{ problems: CheckProblem[]; brain: BrainRunSummary; reviewItem: { id: string; created: boolean } | null }>>();
+function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalContract; problems: CheckProblem[]; trace: CashTrace; brainRun: BrainRunSummary; basis: PlanBasis }) {
+  const key = input.revision.revisionId;
+  const held = activeRevisionForecasts.get(key);
+  if (held) return held;
+  const run = (async () => {
+    const { revision, contract, trace, basis } = input;
+    const { revisionId: _id, digest, author: _author, createdAt: _created, ...r } = revision;
+    const problems = [...input.problems];
+    let brainRun = input.brainRun.financial?.status === 'EVALUATION_PENDING' ? { ...input.brainRun, financial: input.brainRun.goalFinancial ?? null } : input.brainRun;
+    const { forecastRevision, RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
+    try {
+      const evaluated = await forecastRevision({ goalId: r.goalId, revision: { ...r, digest }, contract, considered: (brainRun.openings ?? []).map((o) => ({ opportunityId: o.opportunityId, missing: o.missing })) });
+      brainRun = { ...brainRun, goalFinancial: brainRun.goalFinancial ?? brainRun.financial, financial: evaluated.financial, ...(evaluated.execution ? { revisionEvaluation: evaluated.execution, committee: evaluated.execution.committee ?? brainRun.committee } : {}) };
+    } catch (error) {
+      const gap = error instanceof Error ? error.message : String(error);
+      // A failed evaluation is the software's state: it qualifies nothing and says nothing about the business.
+      const grounds = [grounded('SOFTWARE_LIMITATION', `the whole-plan evaluation failed: ${gap}`)];
+      const financial: FinancialAcceptance = { status: 'EVALUATION_FAILED', required: RECOMMENDATION_POLICY.requiredProbability, probability: null, acceptedIds: null, revisionForecast: null, gaps: grounds.map((g) => g.detail), grounds };
+      brainRun = { ...brainRun, financial, revisionEvaluation: { financial, gaps: grounds.map((g) => g.detail), grounds, modelIdentity: 'failed', legs: [] } };
+    }
+    if (r.contractDigest !== contract.digest) problems.push(checkProblem('STALE_CONTRACT', 'the contract changed while the forecast was pending'));
+    for (const detail of await basisChanges(r.goalId, basis)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
+    await recordWorkstreamEvent({ workstreamId: r.goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun, basis }, actorRef: 'brain:session-planning' });
+    const latest = (await revisions(r.goalId)).pop();
+    const reviewItem = problems.length === 0 && latest?.revisionId === revision.revisionId ? await requestReview(r.goalId, revision) : null;
+    return { problems, brain: brainRun, reviewItem };
+  })().finally(() => activeRevisionForecasts.delete(key));
+  activeRevisionForecasts.set(key, run);
+  void run.catch(() => undefined); // A restarted/closed database leaves the durable pending record recoverable.
+  return run;
 }
 
 /**
@@ -1261,18 +1341,27 @@ export async function planningState(goalId: string) {
   const current = revs[revs.length - 1] ?? null;
   const currentCheck = current ? (checks.filter((c) => c.revisionId === current.revisionId).pop() ?? null) : null;
   const final = finals[finals.length - 1] ?? null;
+  if (current && currentCheck?.brain?.financial?.status === 'EVALUATION_PENDING' && currentCheck.basis && contract) {
+    // On a process restart the in-memory task is gone; the next state/context read resumes
+    // the same saved revision instead of generating another revision or asking the owner.
+    void completeRevisionCheck({ revision: current, contract, problems: currentCheck.problems, trace: currentCheck.trace ?? cashTrace(current, contract.terms), brainRun: currentCheck.brain, basis: currentCheck.basis }).catch(() => undefined);
+  }
   // A published plan rests on the goal's words and terms and on the records of the openings it weighed; once any of
   // them changes, the plan is history until a session plans the world as it now stands (acceptance run 2026-11-27:
   // an objective narrowed to one industry, a cut capital limit and new contradicting evidence each left the old plan
   // reported as current, so no session knew to re-plan).
   const changed = final?.basis ? await basisChanges(goalId, final.basis) : [];
   if (final) {
+    if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
+      const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
+      if (fingerprint(live.map((s) => s.executor)) !== fingerprint(final.plan.steps.map((s) => s.executor))) changed.push('execution capability changed since publication');
+    }
     const dissent = activeIndependentReviews(reviews.filter((r) => r.revisionId === final.revisionId && r.revisionDigest === final.digest), final.plan.author).filter((r) => r.verdict === 'REVISE');
     if (dissent.length) changed.push('an independent reviewer has an unresolved objection to the published revision');
     // Do not perpetuate a historical qualification that used only matching opening IDs.
     if (contract && current && final.revisionId === current.revisionId) {
-      const { RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
-      final.qualification = financialQualification({ revision: current, check: currentCheck, targetCents: contract.terms.targetCents, required: RECOMMENDATION_POLICY.requiredProbability });
+      const { requiredProbabilityFor } = await import('../goals/plan.ts');
+      final.qualification = financialQualification({ revision: current, check: currentCheck, targetCents: contract.terms.targetCents, required: await requiredProbabilityFor(goalId, contract) });
     }
   }
   const current_ = final && current && final.revisionId === current.revisionId && contract && final.contractDigest === contract.digest && changed.length === 0;
@@ -1329,13 +1418,14 @@ async function discoveredIds(goalId: string, ids: readonly string[]): Promise<st
 }
 
 /** What a published plan rests on, fingerprinted: the goal's words, its stored terms, and each weighed opening's record. */
-interface PlanBasis { intent: string; terms: string; openings: Record<string, string> }
+interface PlanBasis { intent: string; terms: string; openings: Record<string, string>; quantProjectId?: string; quantEvidence?: string }
 
 const fingerprint = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
 
 async function planBasis(goalId: string, opportunityIds: readonly string[]): Promise<PlanBasis> {
   const goal = await liveGoal(goalId);
-  const { proven: _proven, projectId: _project, ...terms } = await storedTerms(goalId);
+  // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
+  const { proven: _proven, projectId: _project, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
   const openings: Record<string, string> = {};
   for (const id of [...new Set(opportunityIds)].sort()) openings[id] = fingerprint(await openingRecord(id));
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings };
@@ -1349,6 +1439,10 @@ async function basisChanges(goalId: string, basis: PlanBasis): Promise<string[]>
   if (now.intent !== basis.intent) out.push("the owner's objective changed since publication");
   if (now.terms !== basis.terms) out.push("the goal's stored terms (target, window, capital or hours) changed since publication");
   for (const [id, fp] of Object.entries(basis.openings)) if (now.openings[id] !== fp) out.push(`the record of opening ${id} (its card, facts or agreements) changed since publication`);
+  if (basis.quantProjectId && basis.quantEvidence) {
+    const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
+    if (await revisionEvidenceFingerprint(basis.quantProjectId) !== basis.quantEvidence) out.push('the quantitative evidence or source validity changed since the exact-plan forecast');
+  }
   return out;
 }
 
@@ -1366,6 +1460,10 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     if (state.currentCheck.digest !== rev?.digest || state.currentCheck.contractDigest !== state.contract?.digest) blockers.push('the check does not bind this exact revision and current contract');
     if (!state.currentCheck.basis) blockers.push('the check predates evidence snapshots; resubmit for a current check');
     else blockers.push(...await basisChanges(input.goalId, state.currentCheck.basis));
+    if (rev && state.currentCheck.brain?.financial?.status === 'ACCEPTED' && state.currentCheck.brain.financial.revisionForecast) {
+      const live = await withExecutors(rev.steps, rev.strategy.opportunityIds, await fulfilmentOf(rev.strategy.opportunityIds), rev.execution);
+      if (fingerprint(live.map((s) => s.executor)) !== fingerprint(rev.steps.map((s) => s.executor))) blockers.push('execution capability changed since the exact-plan forecast; resubmit for a current check');
+    }
   }
   const active = rev ? activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author) : [];
   for (const dissent of active.filter((r) => r.verdict === 'REVISE')) blockers.push(`unresolved independent review by ${principalOf(dissent.reviewer.id)}: ${dissent.reasons.slice(0, 240)}`);
@@ -1387,8 +1485,8 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
    * Anything else is still stored and published — an experiment, a conditional test or a finding — but is labelled as
    * not qualifying, so nothing presents it as the finished plan.
    */
-  const { RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
-  const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: RECOMMENDATION_POLICY.requiredProbability });
+  const { requiredProbabilityFor } = await import('../goals/plan.ts');
+  const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await requiredProbabilityFor(input.goalId, state.contract) });
   const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, qualification, at: new Date().toISOString() };
   const summary = qualification.qualifies
     ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`

@@ -208,6 +208,12 @@ export interface Reconstruction {
   volumePlans: VolumePlan[];
   /** What still binds the strongest plan, and what would have to be true to reach the requirement. */
   limitation: string | null;
+  /**
+   * The limitation's ground and scope. It is always about the openings held (`HELD_OPENINGS`), never the goal: other
+   * openings are not ruled out by these. Structural — every estimate at its favourable end still short — is adverse
+   * evidence about those openings; otherwise the plan rests on assumptions and the gap is missing evidence.
+   */
+  limitationBasis?: { basis: 'ADVERSE_EVIDENCE' | 'MISSING_EVIDENCE'; scope: 'HELD_OPENINGS'; openings: string[] } | null;
   /** Separates what is measured from what is assumed, and says what the reach is. */
   confidence: { basis: 'PROBABILITY' | 'COVERAGE'; measured: string[]; assumed: string[]; statement: string };
   /** What the next discovery round is asked for, from the binding constraint. */
@@ -763,6 +769,7 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     requiredReply,
     volumePlans,
     limitation,
+    limitationBasis: limitation === null ? null : { basis: structural ? 'ADVERSE_EVIDENCE' : 'MISSING_EVIDENCE', scope: 'HELD_OPENINGS', openings: input.openings.map((o) => o.opportunity.id) },
     confidence: { basis: best.basis, measured, assumed: [...assumed, ...unestablished], statement: statement0 + confidenceStatement.value },
     searchBrief: [
       exploration?.asks.length ? `${searchBrief} Directions Brain explored need answers to: ${exploration.asks.slice(0, 3).join(' ')}`.trim() : searchBrief,

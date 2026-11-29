@@ -738,8 +738,12 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
   const spend = String.raw`(?:spend|spending|invest|investing|risk|risking|tie up|tying up|commit|committing|put in|putting in)`;
   const moneyPhrases: { role: TokenRole; re: RegExp }[] = [
     { role: 'BEFORE_PROOF', re: new RegExp(String.raw`(?:\b(?:${spend}|using|use|with)\s+)?(?:${LIMIT}\s+)?${MP}\s+(?:(?:of\s+)?(?:capital|cash|money)\s+)?before\s+(?:the\s+)?(?:first|any|a)\s+(?:sale|payment|customer|dollar|revenue|proof|order)s?\b`, 'gi') },
+    // "$300 before paid proof", "$300 before proof of demand": the owner's proof condition named without an article (2026-11-29).
+    { role: 'BEFORE_PROOF', re: new RegExp(String.raw`(?:\b(?:${spend}|using|use|with)\s+)?(?:${LIMIT}\s+)?${MP}\s+(?:(?:of\s+)?(?:capital|cash|money|spend(?:ing)?)\s+)?before\s+(?:paid\s+)?proof(?:\s+of\s+demand)?\b`, 'gi') },
     // "Maximum cumulative spending before proof of demand: $300" — a labelled limit, the figure after the label (owner, 2026-11-26).
     { role: 'BEFORE_PROOF', re: new RegExp(String.raw`\b(?:${LIMIT}\s+)?(?:(?:cumulative|total)\s+)?(?:spending|spend|capital|cash|money)\s+before\s+(?:the\s+)?(?:paid\s+)?proof(?:\s+of\s+demand)?\s*(?::|-|–|is|of)?\s*(?:${LIMIT}\s+)?${MP}`, 'gi') },
+    // "$1,000 total, fees included", "$1,000 all-in", "$1,000 in total spending": the overall ceiling written after its figure (2026-11-29).
+    { role: 'CAPITAL', re: new RegExp(String.raw`(?<!\b(?:collect(?:s|ed|ing)?|earn(?:s|ed|ing)?|make|makes|making|generat(?:e|es|ing)|bring(?:s|ing)? in|reach(?:es|ing)?|hit|hits|net|nets|gross|grosses|target(?:ing)?|goal(?: of)?|revenue(?: of)?|sales(?: of)?|income(?: of)?)\s+(?:(?:at least|about|over|around|roughly|approximately)\s+)?)(?:${LIMIT}\s+)?${MP}\s+(?:in\s+)?(?:total|all[- ]in|overall)\b(?:\s+(?:spend(?:ing)?|budget|costs?|outlay))?(?!\s+(?:in\s+|of\s+)?(?:customer\s+|collected\s+|settled\s+)?(?:revenue|sales|cash|payments|income|profit|receipts|collections))`, 'gi') },
     // "Maximum total spending: $2,000" — the overall ceiling written as a labelled limit.
     { role: 'CAPITAL', re: new RegExp(String.raw`\b(?:${LIMIT}\s+)?(?:(?:total|overall|cumulative)\s+)?(?:spending|spend)(?:\s+(?:cap|ceiling|limit))?\s*(?::|-|–|is|of)\s*(?:${LIMIT}\s+)?${MP}`, 'gi') },
     { role: 'PER_WEEK', re: new RegExp(String.raw`\b${spend}\s+(?:${LIMIT}\s+)?${MP}\s+(?:(?:of\s+)?(?:capital|cash|money)\s+)?(?:per|a|each|every)\s+week\b`, 'gi') },
@@ -945,6 +949,16 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
     amountSpan: amountToken ? { start: amountToken.start, end: amountToken.end } : null,
     madeSpans: tokens.filter((t) => t.role === 'MADE').map((t) => ({ start: t.start, end: t.end })),
   };
+}
+
+/**
+ * Whether the owner's words forbid them physical work: "no owner physical work", "the owner does no physical work",
+ * "without any physical work by me", "I won't do physical work". Two wordings of one rule read the same; a mention
+ * that does not negate it is UNSTATED, never ALLOWED (invariant 39).
+ */
+export function readOwnerPhysicalWork(text: string): 'FORBIDDEN' | 'UNSTATED' {
+  const forbidden = /\b(?:no\s+(?:owner\s+|personal\s+)?physical\s+(?:work|labou?r|delivery)|(?:owner|I|we)\s+(?:does|do|will|would|can|shall)\s+(?:no|not\s+do\s+(?:any\s+)?)\s*physical\s+(?:work|labou?r)|without\s+(?:any\s+)?(?:owner\s+|my\s+|our\s+)?physical\s+(?:work|labou?r)|(?:won't|will not|can't|cannot|don't|do not)\s+(?:do\s+)?(?:any\s+)?physical\s+(?:work|labou?r)|physical\s+(?:work|labou?r)\s+(?:by\s+(?:the\s+)?owner\s+)?(?:is\s+)?(?:forbidden|not allowed|excluded|ruled out))\b/i;
+  return forbidden.test(text) ? 'FORBIDDEN' : 'UNSTATED';
 }
 
 const TIME_OF_WEEK = String.raw`(?:weekends?|evenings?|nights?|mornings?|afternoons?|saturdays?|sundays?|weekdays?)`;

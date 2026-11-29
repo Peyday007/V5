@@ -56,6 +56,10 @@ import { parseBlockerKey } from '../../domain/types.ts';
 
 /** The opportunity quantities this adapter can infer, and how each is measured. */
 export const CASH_QUANTITIES = {
+  executionDelivery: { label: 'Orders delivered and accepted on time', unit: 'share', kind: 'RATE', fields: ['executionDelivery'], material: ['mechanism', 'industry', 'priceBand', 'deliveryMethod', 'executionWindowDays'], freshDays: 365 },
+  executionPayment: { label: 'Orders whose payment settles on time', unit: 'share', kind: 'RATE', fields: ['executionPayment'], material: ['mechanism', 'priceBand', 'paymentTerms', 'executionWindowDays'], freshDays: 365 },
+  executionRefund: { label: 'Orders without refund during the observation window', unit: 'share', kind: 'RATE', fields: ['executionRefund'], material: ['mechanism', 'industry', 'priceBand', 'deliveryMethod', 'paymentTerms', 'executionRefundDays'], freshDays: 365 },
+  executionSuccess: { label: 'Orders delivered, accepted and settled without refund within the stated window', unit: 'share', kind: 'RATE', fields: ['executionSuccess'], material: ['mechanism', 'industry', 'priceBand', 'deliveryMethod', 'paymentTerms', 'executionWindowDays', 'executionRefundDays'], freshDays: 365 },
   daysToCash: { label: 'Days from start to usable cash', unit: 'days', kind: 'POSITIVE', fields: ['timeToFirstCash'], material: ['mechanism'], freshDays: 365 },
   costShare: { label: 'Direct cost as a share of the price', unit: 'share', kind: 'RATE', fields: ['directCosts'], material: ['mechanism'], freshDays: 365 },
   capitalShare: { label: 'Money tied up as a share of the price', unit: 'share', kind: 'RATE', fields: ['requiredCapital', 'exposure'], material: ['mechanism'], freshDays: 365 },
@@ -93,7 +97,7 @@ export type CashQuantity = keyof typeof CASH_QUANTITIES;
  * them is evidence about this target's own population, read as its own rather
  * than as a comparable. Never set for a found opening.
  */
-export type InferenceTarget = CashOpportunity & { sameBuyer?: readonly string[] };
+export type InferenceTarget = CashOpportunity & { sameBuyer?: readonly string[]; executionWindowDays?: number; executionRefundDays?: number };
 
 /**
  * The context an observation on `opportunity` carries for `target`. On an
@@ -174,8 +178,9 @@ export interface CashKnowledge {
 
 const cache = new Map<string, { at: number; value: CashKnowledge }>();
 
-export function forgetKnowledge(): void {
-  cache.clear();
+export function forgetKnowledge(projectId?: string): void {
+  if (projectId) cache.delete(projectId);
+  else cache.clear();
 }
 
 /** How many projects' knowledge is held, for a test of the bound. */
@@ -948,6 +953,10 @@ export function contextOf(opportunity: CashOpportunity): Record<string, string> 
   };
 }
 
+function executionContext(opportunity: InferenceTarget, quantity: CashQuantity): Record<string, string> {
+  return { ...contextOf(opportunity), deliveryMethod: opportunity.deliveryMethod ?? 'unstated', paymentTerms: opportunity.paymentTerms ?? 'unstated', ...(quantity !== 'executionRefund' && opportunity.executionWindowDays !== undefined ? { executionWindowDays: String(opportunity.executionWindowDays) } : {}), ...((quantity === 'executionRefund' || quantity === 'executionSuccess') && opportunity.executionRefundDays !== undefined ? { executionRefundDays: String(opportunity.executionRefundDays) } : {}) };
+}
+
 /** Days a published path to cash states: one figure, or a range "14–30 days". */
 export function readDayRange(text: string): { low: number; high: number } | null {
   const match = /(\d{1,4})(?:\s*(?:-|–|to)\s*(\d{1,4}))?\s*(business day|day|week|month)s?\b/i.exec(text);
@@ -989,6 +998,16 @@ const toInt = (text: string) => Number.parseInt(text.replace(/,/g, ''), 10);
  * with no stated sample stays unsized: `pool.ts` reads its width as spread
  * between populations, never as precision.
  */
+/**
+ * A sentence that counts the people who did NOT reply or buy (2026-11-29: "300 of 400 emails got no reply" was read as
+ * a 75% reply rate). Its figure is the complement of the rate, and an unanswered message is neither a reply nor a
+ * refusal, so the sentence is not read as either rate.
+ */
+const NEGATED_RATE: Record<'respond' | 'close', RegExp> = {
+  respond: /\b(?:no[- ](?:reply|replies|response|responses|answer)|unanswered|did(?: not|n't) (?:reply|respond|answer)|never (?:replied|responded|answered)|without (?:a )?(?:reply|response)|not respond(?:ed|ing)?|ghosted)\b/i,
+  close: /\b(?:did(?: not|n't) (?:buy|purchase|convert|sign|close)|never (?:bought|converted|signed|closed)|no (?:sales?|purchases?|orders?) (?:from|out of|among)|declined|unanswered|no[- ](?:reply|replies|response))\b/i,
+};
+
 export function readRate(text: string, kind: 'respond' | 'close'): Observation['value'] | null {
   const words = RATE_WORDS[kind];
   const other = RATE_WORDS[kind === 'respond' ? 'close' : 'respond'];
@@ -996,6 +1015,7 @@ export function readRate(text: string, kind: 'respond' | 'close'): Observation['
   const counts: Array<{ successes: number; trials: number }> = [];
   for (const sentence of text.split(/(?<=[.;!?])\s+|\n+/)) {
     if (!words.test(sentence)) continue;
+    if (NEGATED_RATE[kind].test(sentence)) continue;
     // A sentence naming both rates: each figure belongs to whichever rate's words stand nearest it.
     const both = other.test(sentence);
     const distance = (re: RegExp, at: number, end: number) =>
@@ -1098,6 +1118,8 @@ interface FactObservation {
   opportunity: CashOpportunity;
   obs: Omit<Observation, 'context' | 'broad'>;
   funnelStage?: string;
+  executionWindowDays?: string;
+  executionRefundDays?: string;
 }
 
 /**
@@ -1125,7 +1147,21 @@ export function factObservations(knowledge: CashKnowledge, quantity: CashQuantit
     const opportunity = knowledge.opportunities.get(fact.opportunityId);
     if (!opportunity || opportunity.duplicateOfId) continue;
     let value: Observation['value'] | null = null;
-    if (quantity === 'respond' || quantity === 'close') {
+    let executionWindowDays: string | undefined;
+    let executionRefundDays: string | undefined;
+    if (quantity.startsWith('execution')) {
+      try {
+        const v = JSON.parse(fact.value);
+        const definition = quantity === 'executionSuccess' ? 'DELIVERED_ACCEPTED_SETTLED_NO_REFUND' : quantity === 'executionDelivery' ? 'DELIVERED_ACCEPTED_ON_TIME' : quantity === 'executionPayment' ? 'SETTLED_ON_TIME' : 'NO_REFUND';
+        const timing = quantity === 'executionRefund' || (Number.isSafeInteger(v.withinDays) && v.withinDays > 0);
+        const refunds = (quantity !== 'executionSuccess' && quantity !== 'executionRefund') || (Number.isSafeInteger(v.refundDays) && v.refundDays > 0 && (quantity !== 'executionSuccess' || v.refundDays >= v.withinDays));
+        if (v.definition === definition && v.unit === 'ORDER' && Number.isSafeInteger(v.successes) && Number.isSafeInteger(v.trials) && v.trials > 0 && v.successes >= 0 && v.successes <= v.trials && timing && refunds) {
+          value = { kind: 'COUNT', successes: v.successes, trials: v.trials };
+          executionWindowDays = v.withinDays !== undefined ? String(v.withinDays) : undefined;
+          executionRefundDays = v.refundDays !== undefined ? String(v.refundDays) : undefined;
+        }
+      } catch { /* Not a sized, defined operational outcome. */ }
+    } else if (quantity === 'respond' || quantity === 'close') {
       value = readRate(fact.value, quantity);
     } else if (quantity === 'daysToCash') {
       const days = readDayRange(fact.value);
@@ -1152,11 +1188,15 @@ export function factObservations(knowledge: CashKnowledge, quantity: CashQuantit
     if (value.kind === 'POINT' && !value.exact && value.sampleSize === undefined && src?.sampleSize && src.sampleSize > 0) {
       value = { ...value, sampleSize: src.sampleSize };
     }
+    // This selection correction is for published demand/marketing rates. Operational
+    // outcome counts retain their own sampling error and transfer discounts.
     const rate = quantity === 'respond' || quantity === 'close';
     const cites = rate ? citedStudyOf(fact.value) : null;
     out.push({
       opportunity,
       ...(quantity === 'close' ? { funnelStage: funnelStageOf(fact.value) } : {}),
+      ...(executionWindowDays ? { executionWindowDays } : {}),
+      ...(executionRefundDays ? { executionRefundDays } : {}),
       obs: {
         id: `fact:${fact.id}`,
         value,
@@ -1227,8 +1267,8 @@ export function observationsFor(knowledge: CashKnowledge, quantity: CashQuantity
     const { opportunity } = base;
     // A market's size is about that market: another buyer's volume is not even a bound on this one's.
     if (quantity === 'dealsPerMonth' && opportunity.id !== target.id && !same.has(opportunity.id)) continue;
-    const context = contextFor(opportunity, target, same);
-    out.push({ ...base.obs, context: base.funnelStage ? { ...context, funnelStage: base.funnelStage } : context, broad: opportunity.mechanism !== target.mechanism });
+    const context = quantity.startsWith('execution') ? executionContext(opportunity, quantity) : contextFor(opportunity, target, same);
+    out.push({ ...base.obs, context: { ...context, ...(base.funnelStage ? { funnelStage: base.funnelStage } : {}), ...(base.executionWindowDays ? { executionWindowDays: base.executionWindowDays } : {}), ...(base.executionRefundDays ? { executionRefundDays: base.executionRefundDays } : {}) }, broad: opportunity.mechanism !== target.mechanism });
   }
   return out;
 }
@@ -1244,7 +1284,7 @@ export function nodeFor(knowledge: CashKnowledge, quantity: CashQuantity, target
     min: 0,
     max: spec.kind === 'RATE' ? 1 : 3650,
     // A close rate is the share of interested buyers who agree: lead-to-close.
-    context: quantity === 'close' ? { ...contextOf(target), funnelStage: 'LEAD_TO_CLOSE' } : contextOf(target),
+    context: quantity === 'close' ? { ...contextOf(target), funnelStage: 'LEAD_TO_CLOSE' } : quantity.startsWith('execution') ? executionContext(target, quantity) : contextOf(target),
     material: [...spec.material],
     freshDays: spec.freshDays,
     observations: observationsFor(knowledge, quantity, target),
@@ -1262,7 +1302,7 @@ export function inferCashQuantity(knowledge: CashKnowledge, quantity: CashQuanti
   // holds evidence of its own is read from an index, so a target whose answer
   // is already known builds no observations at all (W2c).
   const own = holdsOwnEvidence(knowledge, quantity, target);
-  const { opportunity: _id, ...shared } = contextOf(target);
+  const { opportunity: _id, ...shared } = quantity.startsWith('execution') ? executionContext(target, quantity) : contextOf(target);
   /*
    * A target that is no opening (a constructed arrangement) is "own" only
    * through its buyers' openings (`sameBuyer`): the answer is the same for

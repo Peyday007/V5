@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
 import type { PlanExecutor } from '../server/domain/planReady.ts';
 
@@ -115,6 +115,14 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     const c = await svc.establishContract({ goalId, words: 'Collect $3,000…', source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-11-26' }, terms: terms() as never, actor: AUTHOR });
     expect(c.contract.version).toBe(1);
     digest = c.contract.digest;
+    // Interpretation (2026-11-29): the same meaning in other words is a restatement — no new version, nothing invalidated.
+    const restated = await svc.establishContract({ goalId, words: 'Collect $3,000 in customer payments within 30 days, $500 total, $200 before paid proof.', source: { kind: 'OWNER_MESSAGE', ref: 't-restated', at: '2026-11-26' }, terms: terms() as never, actor: AUTHOR });
+    expect(restated).toMatchObject({ changed: false, invalidated: [] });
+    expect(restated.contract.digest).toBe(digest);
+    // The same words cannot silently carry another meaning, and terms the words contradict are refused.
+    await expect(svc.establishContract({ goalId, words: 'Collect $3,000…', source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-11-26' }, terms: terms({ exposureCapCents: 30_000 }) as never, actor: AUTHOR })).rejects.toThrow(/changed meaning needs its explanation: exposureCapCents/);
+    await expect(svc.establishContract({ goalId, words: 'Collect $3,000 in customer payments within 30 days, $400 total.', source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-11-26' }, terms: terms() as never, actor: AUTHOR })).rejects.toThrow(/owner's words state 40000/);
+    expect((await svc.currentContract(goalId))?.version).toBe(1);
   }, 60_000);
 
   it('admits the session route through the route proposer’s parser and writer as a hypothesis', async () => {
@@ -573,6 +581,61 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(state.final).toBeNull();
     expect(state.staleFinal?.revisionId).toBe(first.revision.revisionId);
   }, 120_000);
+
+  it('forecasts, independently reviews and publishes the actual revision; changed execution is really re-evaluated', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { fixture } = await import('./fixtures/revisionForecast.ts');
+    const loader = await import('../server/services/planning/revisionModel.ts');
+    const executors = await import('../server/services/goals/stepExecutor.ts');
+    const originalInventory = executors.readCapabilityInventory;
+    const f = fixture();
+    f.model.legs[0]!.model.opportunity.id = opp;
+    f.model.legs[0]!.model.price.value = f.model.legs[0]!.model.price.low = f.model.legs[0]!.model.price.high = 750;
+    f.model.legs[0]!.model.directCost.value = f.model.legs[0]!.model.directCost.low = f.model.legs[0]!.model.directCost.high = 100;
+    f.model.legs[0]!.capacity!.orders = 4;
+    f.model.legs[0]!.fixedCosts!.costCents = 1000;
+    const load = vi.spyOn(loader, 'loadRevisionModel').mockResolvedValue(f.model);
+    // Controlled connected-adapter fixture. The forecast itself is NOT mocked: it
+    // runs demandWorlds, parameter reconstruction, cost/date checks and the real gate.
+    const inventory = vi.spyOn(executors, 'readCapabilityInventory').mockImplementation(async () => {
+      const read = await originalInventory();
+      for (const entry of Object.values(read.entries)) entry.state = 'PRESENT';
+      return read;
+    });
+    try {
+      const base = revision(goalId, digest, opp);
+      const execution = { ...f.r, goalId, contractDigest: digest, strategy: base.strategy, sources: base.sources, quantities: base.quantities, excluded: base.excluded, chain: [{ opportunityId: opp, missing: [] }], execution: { legs: [{ ...f.r.execution!.legs[0]!, opportunityId: opp, maxOrders: 4, priceCents: 75_000, targetCents: 300_000 }] }, steps: f.r.steps.map((s) => ({ ...s, evidence: [s.kind === 'DELIVER' ? 's2' : s.kind === 'REACH' ? 's3' : 's1'], performer: s.kind === 'DELIVER' ? 'A quoted bookkeeping contractor' : s.performer, costCents: s.kind === 'REACH' ? 1000 : s.kind === 'COLLECT' ? 9000 : 40_000 })), cash: f.r.cash.map((c) => ({ ...c, amountCents: c.kind === 'RECEIPT' ? 300_000 : c.kind === 'FEE' ? 9000 : c.stepId === 'reach' ? 1000 : 40_000 })) };
+      const first = await svc.submitRevision({ revision: execution, actor: AUTHOR, today: '2026-11-26' });
+      const disagreements = (first.brain.openings.find((o) => o.opportunityId === opp)?.links ?? []).filter((l) => !l.ok).map((l) => ({ opportunityId: opp, link: l.link, reason: 'controlled evidence fixture, checked against s1–s3' }));
+      const ready = await svc.submitRevision({ revision: { ...execution, disagreements }, actor: AUTHOR, today: '2026-11-26' });
+      expect(ready.problems).toEqual([]);
+      expect(ready.brain.revisionEvaluation?.gaps).toEqual([]);
+      expect(ready.brain.financial?.revisionForecast?.revisionDigest).toBe(ready.revision.digest);
+      await svc.recordReview({ goalId, revisionId: ready.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'recomputed exact execution and provenance in controlled fixture', findings: [] });
+      const final = await svc.finalizePlan({ goalId, revisionId: ready.revision.revisionId, actor: AUTHOR });
+      expect(final.published && final.qualifies).toBe(true);
+      expect((await svc.planningState(goalId)).satisfiesGoal).toBe(true);
+      const changed = await svc.submitRevision({ revision: { ...execution, disagreements, execution: { legs: [{ ...execution.execution.legs[0]!, contactsPerDay: 1 }] } }, actor: AUTHOR, today: '2026-11-26' });
+      expect(changed.brain.financial?.status).toBe('CANDIDATE_ONLY');
+      expect(changed.brain.revisionEvaluation?.legs[0]?.salesLowerBound).toBeLessThan(0.9);
+      expect((await svc.planningState(goalId)).satisfiesGoal).toBe(false);
+      const forecasting = await import('../server/services/planning/revisionForecast.ts');
+      const original = forecasting.forecastExecutionRevision;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const delayed = vi.spyOn(forecasting, 'forecastExecutionRevision').mockImplementation(async (args) => { await held; return original(args); });
+      try {
+        const saved = await svc.submitRevision({ revision: { ...execution, disagreements }, actor: AUTHOR, today: '2026-11-26', budgetMs: 0 });
+        expect(saved.running).toBe(true);
+        expect((await svc.planningState(goalId)).current?.revisionId).toBe(saved.revision.revisionId);
+        expect((await svc.planningState(goalId)).currentCheck?.brain.financial?.status).toBe('EVALUATION_PENDING');
+        release();
+        await expect.poll(async () => (await svc.planningState(goalId)).currentCheck?.brain.financial?.status, { timeout: 10_000, interval: 20 }).toBe('ACCEPTED');
+        // The same durable revision was completed, rather than silently creating another one.
+        expect((await svc.planningState(goalId)).current?.revisionId).toBe(saved.revision.revisionId);
+      } finally { release(); delayed.mockRestore(); }
+    } finally { load.mockRestore(); inventory.mockRestore(); }
+  }, 240_000);
 
   it('control 6: a changed target invalidates the old plan and its revisions', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');

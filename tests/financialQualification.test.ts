@@ -115,6 +115,14 @@ describe('a revision satisfies the goal only on Brain’s defensible ≥90% acce
     expect(judge(r).qualifies).toBe(true);
   });
 
+  it('a forecast cannot qualify unread execution capabilities, while drafting remains possible', () => {
+    const r = rev();
+    r.steps[0]!.executor = { operation: 'SEND_OFFER', performedBy: 'BRAIN', provider: null, routine: true, capabilities: [{ id: 'SEND_EMAIL', state: 'UNREAD' }] };
+    expect(judge(r).reasons.join(' ')).toMatch(/execution capability is still unread/);
+    r.steps[0]!.executor!.capabilities[0]!.state = 'PRESENT';
+    expect(judge(r).qualifies).toBe(true);
+  });
+
   it('non-finite, impossible or reversed probability bounds and empty samples never qualify', () => {
     for (const probability of [
       { value: 0.95, lowerBound: Number.NaN, sample: 20 },

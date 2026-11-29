@@ -659,7 +659,8 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
      * share, never on the whole category (mv-04, 2026-11-27). Before, the 36
      * sales one new listing needed were checked against all 191 of the
      * category's monthly orders. Selling more than the average share is a pace
-     * this listing's own sales measure, not something the category total says.
+     * other evidence must show (this listing's sales or a justified comparable seller's
+     * share), not something the category total says.
      */
     const sellers = slowest.units === null && slowest.at !== undefined ? sharedAmong(text, slowest.at) : null;
     if (sellers !== null) {
@@ -670,7 +671,7 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
         buyers: null,
         everyDays: null,
         counted: 'ORDERS',
-        basis: `about ${monthly} orders a month are stated across ${sellers.n} ${sellers.word}, so one seller's average share is ${deals} in ${window} days; selling more than that is a pace this listing's own sales must measure`,
+        basis: `about ${monthly} orders a month are stated across ${sellers.n} ${sellers.word}, so one seller's average share is ${deals} in ${window} days; selling more than that needs evidence beyond the category average — this listing's measured sales, or a justified comparable seller's share`,
       };
     }
     const deals = Math.floor(slowest.perDay * window);

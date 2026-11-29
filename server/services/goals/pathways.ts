@@ -180,7 +180,7 @@ export function requiredStructures(input: {
       reason = `${money(perDay.middle)} prospects a day at the middle of the conversion bounds, inside the ${capacity} a day the shared outreach can reach`;
     } else if (perDay.best <= capacity) {
       verdict = 'ONLY_AT_BEST_CONVERSION';
-      reason = `only if conversion is near its best: ${money(perDay.best)} prospects a day at the best bounds, ${money(perDay.middle)} at the middle, against ${capacity} a day — conversion is the decisive unknown, and only selling measures it`;
+      reason = `only if conversion is near its best: ${money(perDay.best)} prospects a day at the best bounds, ${money(perDay.middle)} at the middle, against ${capacity} a day — conversion is the decisive unknown; use justified comparable/component evidence or direct measurement`;
     } else {
       verdict = 'NEEDS_INBOUND_CHANNEL';
       reason = `${money(perDay.best)} prospects a day even at the best conversion, more than the ${capacity} outreach can reach: buyers must come to it (a marketplace listing, a storefront, a partner's list, search)`;
