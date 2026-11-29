@@ -89,60 +89,120 @@ None has a measured conversion rate, so none can give Brain a defensible probabi
 
 Until (1) is measured, Brain's acceptance stays CANDIDATE_ONLY. Publishing labels any revision EXPERIMENT_NOT_QUALIFYING.
 
-## Existing evidence: the owner's own Instantly workspace (read 2026-11-29)
+## Correction (2026-11-29, later the same day)
 
-The owner declined the paid test (2026-11-29). The standard is unchanged.
+The previous version of this section read "0 wins of 2,321 leads" as a conversion rate and concluded that it ruled the target out. That was wrong.
 
-The connected Instantly workspace already holds measured cold-email results from this owner's own sending. I read them without sending anything and without changing anything.
+The campaigns tested different offers, the real buying signals were never followed up, and sales were not tracked. A zero obtained that way says nothing about any route's conversion rate, so it is withdrawn as evidence against this goal. The audit follows.
 
-**Basis:** directly measured for this sender. The populations are local service businesses, contractors, nonprofits and households, which are comparable to the target buyers but not identical. The offers differed from the $999 assistant.
+## Audit of the workspace's past campaigns (read-only; nothing sent)
 
-| campaign | leads | emails sent | replies | marked "interested" | meeting / won |
-|---|---|---|---|---|---|
-| Venture Cleaning | 984 | 1,437 | 6 | 1 | 0 |
-| AI Dispatch (AI offer to service businesses; closest comparable) | 385 | 1,332 | 6 | 3 | 0 |
-| Neighbor Card · Camp Hill | 443 | 1,275 | 14 | 5 | 0 |
-| Local ad campaign | — | 1,138 | 5 | 1 | 0 |
-| Airyn Mailer | 210 | 202 | 1 | 0 | 0 |
-| Neighbor Card · personal | 18 | 47 | 0 | 0 | 0 |
-| **all leads in the workspace** | **2,321** | **5,431** | **32** | **10** | **0** |
+**What was actually tested.** Six campaigns, five different offers:
 
-- No lead reached "meeting booked", "meeting completed" or "won".
-- Brain's goal records show no collected cash.
+| campaign | dates | offer |
+|---|---|---|
+| Venture Cleaning | Apr–May 2026 | commercial cleaning for offices, Michigan |
+| Local ad campaign | Apr 2026 | local ads; the campaign record could not be re-read |
+| Airyn Mailer | Apr 2026 | a $500 ad spot in a 5,000-home Detroit mailer |
+| AI Dispatch | Aug 2026 | a missed-call / after-hours analysis for trades |
+| Neighbor Card · Camp Hill (two variants) | Nov 2026 | a $295 category spot on a 9×12 USPS postcard to 4,944 homes, mailed Jan 4 |
 
-**What that implies.** The target needs 11 payments at $999 from at most about 1,875 contacts in 30 days. The table gives the probability of at least 11, using a Jeffreys-prior beta-binomial predictive, at the measured rate:
+None of them tested the $999 chat assistant, and none tested a Brain-delivered digital product.
 
-| rate used | P(≥ 11 paid of 1,875) |
-|---|---|
-| measured paid rate, whole workspace (0 of 2,321) | ≈ 0.00 |
-| measured paid rate, AI Dispatch (0 of 385) | 0.04 |
-| optimistic: every "interested" lead counted as a $999 sale (10 of 2,321) | 0.27 |
-| most optimistic: AI Dispatch "interested" counted as sales (3 of 385) | 0.71 |
+**Were "interested" replies followed up?** Observed, from each thread:
+- Five of the ten "interested" tags are automatic replies: a contact-form acknowledgement, "forwarded to the team", support desks, and a cake-shop bot. They are not buyers.
+- Neighbor Card, Interior Furniture Resources asked "Send me a sample of what this looks like" on Nov 12. No reply was sent.
+- Neighbor Card, Compass Health Coaching asked "Could you please send an example of the card?" on Nov 23. No reply was sent.
+- Neighbor Card, Gameday Men's Health said "You can call to discuss" on Nov 16. One automated question was sent, he answered "Quality leads that can convert into business", and nothing followed. No call happened.
+- Neighbor Card, Simply Yoga said "Not our demographic; if you do just Carlisle we may be interested." That is a qualified no.
+- Venture Cleaning, a real-estate office asked for a quote on 5,000 sq ft, twice a week, on May 7. A preliminary estimate was sent on May 8. The record ends there.
 
-- Even the most optimistic reading stays below 0.9.
-- That reading is not real: "interested" is a reply tag, not a payment.
-- None of these figures includes deliverability loss, slow closes, refunds or build capacity. Each of those lowers the probability further.
+**Were sales tracked?** No.
+- No lead was ever given the status "meeting booked", "meeting completed" or "won".
+- No order form or payment link appears in any thread.
+- Brain's goal records hold no collected cash.
 
-**Conclusion.** The existing evidence does not merely fail to establish 90%: it points the other way. A defensible 90% cannot be established from what is already known. The owner's own measured history for this channel makes the $10,000-in-30-days target improbable within these limits.
+**Conclusion (from the audit):** the workspace measured reply and interest rates for five different offers. It never measured a paid conversion rate, because no offer was carried through to a sale or a refusal. The useful observed facts are these:
+- genuine buying signals exist: 3 real sample or call requests from 443 Neighbor Card leads (0.7%), and 1 quote request from 984 cleaning leads;
+- the existing process dropped every one of them.
 
-**What the declined paid test could have established, and what it could not**
+## Bounded comparison of materially different routes
 
-It could establish:
-- the paid rate of the $999 offer among the first ~600 contacts;
-- whether buyers accept $999.
+**Fixed constraints (the owner's, unchanged):**
+- $10,000 of customer payments collected within 30 days;
+- at most $1,000 of total spending, including fees and anything paid from proceeds;
+- at most $300 spent before proof;
+- no physical, routine selling or fulfilment work by the owner;
+- a 90% defensible probability.
 
-It could not establish:
-- whether that rate holds across the remaining ~1,275 contacts, given domain fatigue and deliverability;
-- refunds;
-- delivery within capacity;
-- whether enough time remains: the test uses about 14 of the 30 days.
+**One structural fact decides several routes.** Any cost of delivering what is sold counts toward the $1,000 even when customers' money pays for it. A route can therefore qualify only if its delivery cost, acquisition cost and fees together fit in $1,000. Resale, brokerage and printed mail fail that whatever the demand.
 
-It would only support 90% if about 8 or more of 600 paid. That is a 1.33% paid rate, against this workspace's measured 0 of 2,321 paid and 10 of 2,321 merely interested. The test is therefore not the step that would make the plan qualify; on the evidence, its most likely result is to confirm that the plan does not.
+Below, **O** = observed, **M** = model or assumption, **C** = conclusion.
 
-**What could change the answer** (each one is the owner's decision; none is assumed here):
-- a smaller target;
-- a longer window;
-- a larger budget;
-- an existing customer base, or a channel with a measured paid rate this workspace does not have.
+### R1. Neighbor Card: shared postcard ad spots (existing channel, real interest)
 
-**Result: No qualifying plan established.** Whether to change the goal is the owner's decision.
+- **O:** 3 genuine sample or call requests from 443 leads.
+- **O:** $295 per spot; the route is 4,944 homes.
+- **O (published, read 2026-11-29):** EDDM Retail postage is $0.260 per piece from July 12, 2026 (mailpro.org, 4over4.com, citing USPS Notice 123).
+- **O (vendor estimate):** printing 5,000 cards at 6.25×9 costs about $700–900. A 9×12 card costs more (printingforless.com).
+- **C:** one drop costs $1,285 in postage plus roughly $700 or more in printing, about $2,000 in total. That exceeds the $1,000 cap before a single sale.
+- **C:** $10,000 needs 34 spots at $295, which is more than one card holds, so more than one drop.
+- **C: fails the spending cap structurally.** The demand evidence is real but cannot be used inside these limits.
+
+### R2. Commercial-cleaning brokerage (real quote request)
+
+- **O:** one genuine quote request (5,000 sq ft, twice weekly).
+- **M:** the subcontractor's labour is paid out of the client's payment.
+- **C:** to collect $10,000 the subcontractors must be paid most of it, which far exceeds $1,000. Contracts also bill monthly, so only one month falls inside the 30 days.
+- **C: fails the spending cap structurally.**
+
+### R3. Marketplace work against posted jobs (existing demand, established channel)
+
+- **O:** buyers post jobs with budgets, and the platform holds escrow. That is existing demand and a working payment channel.
+- **O (secondary sources, 2026):** Upwork's freelancer fee is variable, 0–15% per contract, set when the offer is made (elevatepay.co, upwork.com/resources). Upwork's own fee page was not read directly.
+- **C:** at 10% the fee on $10,000 is $1,000, the whole cap. The route fits only if the contracts carry fees of about 6% or less, which cannot be known before the offers are made.
+- **M / unknown:** the win rate and time to first contract for a new profile.
+- **Existing record (§76):** Brain's freelance-marketplace operation was retired.
+- **Owner work:** the account must be in the owner's name, which is a one-time setup.
+- **C: does not qualify.** Decisive gaps: the fee rate for this account and the win rate. Neither can be read from existing evidence.
+
+### R4. Brain-delivered digital service, low price (Brain's current planner leader: Notion customization at $400)
+
+- **O:** Brain can produce the deliverable. Direct delivery cost is about $0 apart from tooling.
+- **M:** Brain's volume card says "100,000,000 reachable buyers". That is a placeholder, not a measured market.
+- **M:** the price is inferred from 4 observations ("bounds only").
+- **O:** no sale or offer has ever been made.
+- **C:** $10,000 needs 25 sales. Brain's planner rates this route at 84% *coverage*, not probability, and marks it CANDIDATE_ONLY.
+- **C: does not qualify.** Decisive gap: the paid rate for this offer in any channel.
+
+### R5. Brain-delivered work at a higher price (1–4 buyers at $2,500–$10,000)
+
+- **M:** fewer sales would be needed, and payment-processing fees shrink. Card payments cost about 2.9% + 30¢; ACH bank debit is 0.8% capped at $5 per payment (Stripe's published rate, not re-read this session).
+- **O:** no opening is on file with an evidenced buyer at that price. A B2B purchase that size normally takes longer than 30 days, which is an assumption, not measured here.
+- **C: does not qualify.** Decisive gap: whether any buyer exists who pays that much quickly.
+
+### R6. Finishing the dropped warm leads (existing demand, $0 cost)
+
+- **O:** 3–4 genuine open buying signals: two sample requests, one call request, one cleaning quote.
+- **C:** the most it could yield is about 3 × $295 plus one cleaning contract, far below $10,000, and the larger part is delivered under routes that fail the cap.
+- **C:** worth doing for evidence, but it cannot carry the goal.
+- It also needs buyer contact, which is not authorized now.
+
+### R7. AI chat assistant
+
+Treated as not qualifying (owner's instruction, 2026-11-29). It is not used as evidence for or against any other route.
+
+## Result of the comparison
+
+**No qualifying plan established.**
+- Three routes with real demand (R1, R2, R6) fail on cost or scale.
+- Two routes that fit the cost limits (R4, R5) have no measured demand.
+- The route with established existing demand and a working channel (R3) has a fee that may consume the cap, and an unknown win rate.
+
+No route has a measured paid rate for its own offer in its own channel, so none can give a defensible 90%. That is a gap in evidence, not proof that every route fails.
+
+**The strongest candidates, and the evidence that would decide each:**
+1. **R3, marketplace work.** The fee rate this account would be charged on contracts of the target size, and a win rate on posted jobs. A public reading of the job feed can measure the volume and budgets of matching jobs without spending or contacting anyone. It cannot measure the win rate.
+2. **R4/R5, Brain-delivered digital work.** The paid rate for one concrete offer, and whether a buyer exists at $2,500 or more. This can be measured only by offering it, which needs buyer contact.
+3. **R1, the Neighbor Card.** Demand is evidenced but the cost structure exceeds the cap. It is decided by the cost, not by more evidence.
+
