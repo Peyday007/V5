@@ -82,6 +82,9 @@ const factOf = (f: { status: string; value: unknown; low: unknown; high: unknown
 export function specialistPrompt(role: CommitteeRole, input: CommitteeInput): string {
   const ev = input.evidence;
   const facts = {
+    metric: ev.metric,
+    revisionDigest: ev.revisionDigest,
+    executionPlanForInspection: ev.execution,
     objective: ev.objective,
     remaining: ev.remaining,
     daysLeft: ev.daysLeft,

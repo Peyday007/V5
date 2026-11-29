@@ -2978,7 +2978,7 @@ export function arrangementOutOfScope(
   return null;
 }
 
-export async function composeGoalModel(input: { goal: Workstream; target: TargetReading; now?: Date; arrangements?: readonly ConstructedArrangement[]; delivers?: readonly string[] }): Promise<GoalModel> {
+export async function composeGoalModel(input: { goal: Workstream; target: TargetReading; now?: Date; arrangements?: readonly ConstructedArrangement[]; delivers?: readonly string[]; onlyOpportunityIds?: readonly string[]; evaluatePortfolio?: boolean }): Promise<GoalModel> {
   const { goal, target } = input;
   const excluded: GoalModel['excluded'] = [];
   const candidates: ModelledOpportunity[] = [];
@@ -3007,7 +3007,7 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
   trace(`shared frontier: ${tiers.size} opening(s)`);
   const tierOf = new Map([...tiers].map(([id, one]) => [id, one.tier as string]));
   const listed = await listOpportunities({ projectId: target.projectId });
-  const live = listed.filter((one) => LIVE.has(one.state) && !one.duplicateOfId && one.currency === target.currency);
+  const live = listed.filter((one) => LIVE.has(one.state) && !one.duplicateOfId && one.currency === target.currency && (!input.onlyOpportunityIds || input.onlyOpportunityIds.includes(one.id)));
   /*
    * An opening stopped while this goal ran (archived — a buyer withdrew, a person
    * stopped it — or declined) is no longer planned, but the reading still says
@@ -3192,6 +3192,11 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
    */
   let portfolio: GoalPortfolio | null = null;
   let portfolioInput: Parameters<typeof evaluateGoalPortfolio>[0] | null = null;
+  // A submitted revision evaluates its fixed execution plan, not the optimizer's best plan.
+  if (input.evaluatePortfolio === false) return {
+    definition: { title: goal.title, currency: target.currency, horizon: 'revision execution', variables: [], lines: [], strategies: [] },
+    included: candidates, considered: candidates, excluded, estimates, portfolio: null, refusal: null,
+  };
   if (candidates.length + estimates.length > 0) {
     /*
      * The accepted, sourced answers to this goal's restructuring questions

@@ -120,10 +120,8 @@ export interface PlanReview {
  * sessions behind one credential are one executor.
  */
 export function sameExecutor(a: PlanExecutor, b: PlanExecutor): boolean {
-  if (a.id === b.id) return true;
-  const principal = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('/')) : null);
-  const pa = principal(a.id);
-  return pa !== null && pa === principal(b.id);
+  const principal = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('/')) : id);
+  return principal(a.id) === principal(b.id);
 }
 
 /** Why a review does not certify the plan revision it is read against; null when it does. */

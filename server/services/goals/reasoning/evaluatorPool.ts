@@ -38,6 +38,7 @@
  */
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
+import type { evaluateRevision, RevisionEvaluation } from '../../planning/revisionForecast.ts';
 import { evaluateGoalPortfolio, type GoalPortfolio } from '../portfolio.ts';
 import type { SweepJob } from '../reconstruction.ts';
 import type { ConstructedArrangement, ConstructionJob } from '../../cash/construct.ts';
@@ -68,6 +69,7 @@ export interface Evaluator {
   /** Threads evaluating at once; 1 when inline. */
   readonly threads: number;
   evaluate(input: PortfolioInput): Promise<GoalPortfolio>;
+  revision?(input: Parameters<typeof evaluateRevision>[0]): Promise<RevisionEvaluation>;
   /** The variable sweep (§102), on a thread when the pool has one: it runs for up to a minute and must not hold the server's loop. */
   sweep(job: SweepJob): Promise<VariableSweep>;
   /**
@@ -114,6 +116,10 @@ export function inlineEvaluator(): Evaluator {
     threads: 1,
     evaluate(input) {
       return onItsOwnTurn(() => evaluateGoalPortfolio(input));
+    },
+    revision: async (input) => {
+      const { evaluateRevision } = await import('../../planning/revisionForecast.ts');
+      return onItsOwnTurn(() => evaluateRevision(input));
     },
     async sweep(job) {
       const { sweepFor } = await import('../reconstruction.ts');
@@ -259,6 +265,7 @@ export function openEvaluator(threads = threadsAvailable(), options: { evaluatio
         }
       }
     },
+    revision: (job) => onThread<RevisionEvaluation>({ kind: 'revision', job }, evaluationTimeoutMs, (error) => Promise.reject(error)),
     // A sweep is never run inline: it holds a loop for up to a minute. A failed one is no sweep, and the plan reads without it.
     sweep: (job) => onThread<VariableSweep>({ kind: 'sweep', job }, (job.maxMs ?? DEFAULT_SWEEP_MS) + 120_000, (error) => Promise.reject(new Error(`variable sweep abandoned: ${error.message}`))),
     // A failed construction is composed inline, handing the loop back every 25 ms (§109): its result is the plan's arrangements.
@@ -293,6 +300,7 @@ export function sharedEvaluator(): Evaluator {
   return {
     threads: s.evaluator.threads,
     evaluate: (input) => s.evaluator.evaluate(input),
+    revision: (job) => s.evaluator.revision ? s.evaluator.revision(job) : inlineEvaluator().revision!(job),
     sweep: (job) => s.evaluator.sweep(job),
     construct: (job) => (s.evaluator.construct ? s.evaluator.construct(job) : inlineEvaluator().construct!(job)),
     async close() {

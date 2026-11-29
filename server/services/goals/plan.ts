@@ -1,3 +1,4 @@
+import type { GoalContract } from '../../domain/sessionPlanning.ts';
 /**
  * Whether Brain may recommend a plan for a goal — an evidence gate, not an
  * adjective.
@@ -79,7 +80,7 @@ import { composeBuyerMessage } from '../cash/outreach.ts';
 import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
-import type { ContractTerms, FinancialAcceptance, PlanRevisionInput, QuantitativeInference } from '../../domain/sessionPlanning.ts';
+import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
@@ -2045,7 +2046,7 @@ export function assuranceSample(assurance: GoalPortfolio['assurance']): number {
  */
 /** A plan read is one read: project-wide lists are fetched once inside it (repos/readScope.ts). */
 /** The permissions and providers a sale needs that this project does not yet have: each blocks only its own action. */
-async function missingPermissions(projectId: string): Promise<string[]> {
+export async function missingPermissions(projectId: string): Promise<string[]> {
   const out: string[] = [];
   for (const action of ['CONTACT_BUYER', 'QUOTE_AND_INVOICE', 'ACCEPT_PAYMENT']) {
     if (!(await planAuthority(projectId, action)).ok) out.push(action);
@@ -3497,22 +3498,19 @@ export interface RevisionForecastReading {
   financial: FinancialAcceptance;
   acceptance: PlanAcceptance | null;
   portfolio: GoalPortfolio | null;
+  execution?: import('../planning/revisionForecast.ts').RevisionEvaluation;
 }
 
 /**
- * Brain's whole-plan forecast of one exact revision under one exact contract (owner, 2026-11-28; the final-plan
- * handoff): the goal's model is composed as the plan read composes it (`composeGoalModel`), the revision's structured
- * inputs are applied to exactly its strategy's openings (`revisionPortfolioInput`), the quant engine evaluates them
- * (`evaluateGoalPortfolio`, on the shared pool), and the owner's acceptance rule judges the result (`judgeAcceptance`).
- *
- * `revisionForecast` is set only when that evaluation, with no gap, ACCEPTED exactly the revision's openings: it is
- * never the goal-level search's acceptance with a digest added. This Brain's record of other plans
- * (MEASURED_RECORD) is not a forecast of this revision, so it is not consulted.
+ * Existing owner for the exact-revision forecast. Ledger target and confidence remain
+ * server-owned here; the execution adapter reuses the quant sampler and shared evaluator
+ * pool, then adds sourced operating risks and the exact-input committee. A search result
+ * or the structured mapper alone never qualifies a revision.
  */
 export function forecastRevision(input: {
   goalId: string;
-  revision: RevisionPlanInputs & { digest: string };
-  contract: { digest: string; terms: RevisionPlanTerms };
+  revision: PlanRevisionInput & { digest: string };
+  contract: GoalContract;
   /** Brain's planner's judgement of each opening's chain links (the check's planner run). */
   considered: ReadonlyArray<{ opportunityId: string; missing: readonly string[] }>;
   now?: Date;
@@ -3520,11 +3518,24 @@ export function forecastRevision(input: {
   return withReadScope(() => forecastRevisionUnscoped(input));
 }
 
+/**
+ * The probability a revision must reach to qualify: the highest of Brain's standing requirement, the goal's own
+ * configured confidence and the contract's. The one reading every qualification path uses, so it never drifts.
+ */
+export async function requiredProbabilityFor(goalId: string, contract: Pick<GoalContract, 'terms'> | null, now: Date = new Date()): Promise<number> {
+  const required = RECOMMENDATION_POLICY.requiredProbability;
+  const goal = await getWorkstream(goalId);
+  const target = goal ? await readTarget(goal, now).catch(() => null) : null;
+  const configured = goal && target ? goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, required).requiredConfidence.value : null;
+  return requiredProbabilityOf(required, configured, contract?.terms.requiredProbability);
+}
+
 async function forecastRevisionUnscoped(input: Parameters<typeof forecastRevision>[0]): Promise<RevisionForecastReading> {
   const now = input.now ?? new Date();
   const required = RECOMMENDATION_POLICY.requiredProbability;
+  // A goal or target Brain cannot read is the software's state, never a finding about the plan.
   const unevaluated = (gaps: string[], applied: string[] = [], status = 'NOT_EVALUATED'): RevisionForecastReading => ({
-    financial: { status, required, probability: null, acceptedIds: null, revisionForecast: null, gaps, applied },
+    financial: { status, required, probability: null, acceptedIds: null, revisionForecast: null, gaps, grounds: gaps.map((g) => grounded('SOFTWARE_LIMITATION', g)), applied },
     acceptance: null,
     portfolio: null,
   });
@@ -3533,57 +3544,23 @@ async function forecastRevisionUnscoped(input: Parameters<typeof forecastRevisio
   const target = await readTarget(goal, now);
   if (!target) return unevaluated(['the goal has no target Brain can read']);
   const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, required);
-  const bar = Math.max(required, objective.requiredConfidence.value);
+  // The highest configured requirement: Brain's standing one, the goal's own words, and the contract's.
+  const bar = requiredProbabilityOf(required, objective.requiredConfidence.value, input.contract.terms.requiredProbability);
   if (target.achieved) {
     // The ledger already holds the target: that is TARGET_MET, read from money received, not a forecast.
     const met = judgeAcceptance({ achieved: true, chosen: null, portfolio: null, measuredChance: null, considered: [], objective });
     return { financial: { status: met.status, required: met.required, probability: met.probability ? { value: met.probability.value, lowerBound: met.probability.lowerBound, basis: met.probability.basis, sample: met.probability.sample } : null, acceptedIds: [], revisionForecast: null, gaps: [], applied: ['the ledger holds the target'] }, acceptance: met, portfolio: null };
   }
-  const ids = input.revision.strategy.opportunityIds;
-  const arrangements = ids.some(isArrangementId) ? await goalArrangements(goal, target, now).catch(() => [] as ConstructedArrangement[]) : [];
-  const delivers = (await executionFrame(target.projectId, target.currency))?.delivers ?? [];
-  const model = await composeGoalModel({ goal, target, now, arrangements, delivers });
-  if (!model.portfolioInput) return unevaluated([`Brain's model of this goal evaluates nothing: ${model.refusal ?? 'no opening could be modelled'}`]);
-  const collected = Math.max(0, (target.targetCents - target.remainingCents) / 100);
-  const mapped = revisionPortfolioInput(model.portfolioInput, input.revision, input.contract.terms, { collected });
-  if (!mapped.input) return unevaluated(mapped.gaps, mapped.applied);
-  const portfolio = await heldEvaluation(mapped.input, async (one) => {
-    const evaluator = sharedEvaluator();
-    try {
-      return await evaluator.evaluate(one);
-    } finally {
-      await evaluator.close();
-    }
-  });
-  const considered = input.considered.map((c) => ({ opportunityId: c.opportunityId, missing: c.missing.filter((l): l is ChainLink => (CHAIN_LINKS as readonly string[]).includes(l)) }));
-  const acceptance = judgeAcceptance({ achieved: false, chosen: null, portfolio, measuredChance: null, considered, required: bar });
-  const gaps = [...mapped.gaps];
-  const acceptedIds = acceptance.accepted ? [...new Set(acceptance.accepted.opportunityIds)] : null;
-  const own = new Set(ids);
-  if (acceptance.status === 'ACCEPTED' && (!acceptedIds || acceptedIds.length !== own.size || !acceptedIds.every((id) => own.has(id)))) {
-    gaps.push(`the engine's best combination executes ${(acceptedIds ?? []).join(', ') || 'nothing'}, not every opening the revision executes`);
-  }
-  for (const d of portfolio.demand) if (d.refused || d.heldOut) gaps.push(`${d.opportunityId}: ${d.refused ?? d.heldOut}`);
-  // What holds the engine's claim when it is not 90% (its statistics, or the review its challenge requires), in its own words.
-  if (acceptance.status !== 'ACCEPTED' && portfolio.assurance && !portfolio.assurance.claimsAtLeast90 && portfolio.assurance.reason) gaps.push(`engine assurance: ${portfolio.assurance.reason.slice(0, 500)}`);
-  const accepted = acceptance.status === 'ACCEPTED' && gaps.length === 0 && !!acceptance.probability;
-  const engine = { worlds: portfolio.worlds, basis: portfolio.basis, reach: portfolio.best?.reach ?? null, members: [...new Set(portfolio.best?.members.map((m) => m.opportunityId) ?? [])] };
-  return {
-    financial: {
-      // An acceptance with a gap beside it is not an acceptance of this revision: its status says so.
-      status: acceptance.status === 'ACCEPTED' && !accepted ? 'INCOMPLETE' : acceptance.status,
-      required: acceptance.required,
-      probability: accepted && acceptance.probability ? { value: acceptance.probability.value, lowerBound: acceptance.probability.lowerBound, basis: acceptance.probability.basis, sample: acceptance.probability.sample } : null,
-      acceptedIds: accepted ? acceptedIds : null,
-      revisionForecast: accepted ? { revisionDigest: input.revision.digest, contractDigest: input.contract.digest, scope: 'WHOLE_PLAN', inputsKey: evaluationKey(mapped.input), engine } : null,
-      // The engine's own shortfall on the evaluated combination (the first one judgeAcceptance names; the measured
-      // record, never consulted for a revision, is not one).
-      gaps: [...gaps, ...(acceptance.status !== 'ACCEPTED' ? acceptance.shortfalls.slice(0, 1).map((s) => `engine: ${s}`) : [])],
-      applied: mapped.applied,
-    },
-    acceptance,
-    portfolio,
+  const { forecastExecutionRevision } = await import('../planning/revisionForecast.ts');
+  const execution = await forecastExecutionRevision({ revision: input.revision, digest: input.revision.digest, contract: input.contract, required: bar });
+  const financial: FinancialAcceptance = {
+    ...execution.financial,
+    gaps: execution.gaps,
+    ...(execution.grounds ? { grounds: execution.grounds } : {}),
+    applied: execution.legs.map((leg) => `${leg.opportunityId}: sales lower bound ${leg.salesLowerBound}; operational failure upper bound ${leg.operationalFailureBound}; complete-plan contribution ${leg.lowerBound}`),
+    revisionForecast: execution.financial.status === 'ACCEPTED' && execution.financial.revisionForecast ? { ...execution.financial.revisionForecast, inputsKey: execution.modelIdentity } : null,
   };
+  return { financial, execution, acceptance: null, portfolio: null };
 }
 
 /** How long a goal's exploration is reused while its inputs are unchanged (§101); after it, the library and the model get another turn. */

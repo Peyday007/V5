@@ -204,6 +204,12 @@ export interface CommitteeReading {
   blocks: boolean;
   /** The one thing that stops it, in a sentence; null when it passes. */
   blocker: string | null;
+  /**
+   * What grounds the blocker: a defect citing a record is ADVERSE_EVIDENCE (its `evidenceRef` in `blockerEvidence`);
+   * a role that could not settle a fact, or a defect citing nothing, is MISSING_EVIDENCE. Null when it passes.
+   */
+  blockerBasis?: 'ADVERSE_EVIDENCE' | 'MISSING_EVIDENCE' | null;
+  blockerEvidence?: string[];
   investigations: CommitteeInvestigation[];
   /** Milliseconds the review took on this read (set by the caller that timed it). */
   reviewMs?: number;
@@ -232,6 +238,11 @@ export interface CommitteeLeg {
 export interface CommitteeInput {
   /** What every role reads: the objective and the original evidence. */
   evidence: {
+    revisionDigest?: string;
+    forecastEvidenceIdentity?: string;
+    execution?: unknown;
+    /** Exact-revision adapters retain the owner's gross-receipts versus net target. Legacy callers default to net. */
+    metric?: 'GROSS_RECEIPTS' | 'NET_CASH';
     goalId: string;
     objective: string;
     remaining: number;
@@ -553,7 +564,7 @@ function investor(input: CommitteeInput): Bench {
 }
 
 /** The most the legs' original evidence supports, at its favourable end: evidenced price × evidenced deals − cost. Pure. */
-export function evidencedReach(legs: readonly CommitteeLeg[]): { total: number; byLeg: Array<{ opportunityId: string; deals: number; net: number; amount: number }> } {
+export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_RECEIPTS' | 'NET_CASH' = 'NET_CASH'): { total: number; byLeg: Array<{ opportunityId: string; deals: number; net: number; amount: number }> } {
   const byLeg = legs
     .filter((l) => l.pathway)
     .map((leg) => {
@@ -563,7 +574,7 @@ export function evidencedReach(legs: readonly CommitteeLeg[]): { total: number; 
       const costLow = num(p.fulfilmentCost.low) ?? num(p.fulfilmentCost.value) ?? 0;
       // One deal needs its buyer; a second needs evidence of the volume (§116).
       const deals = EVIDENCED(p.volume) && !has(leg, 'ONE_PAYER_REPEATS') ? Math.max(1, num(p.volume.high) ?? num(p.volume.value) ?? 1) : EVIDENCED(p.buyer) ? 1 : 0;
-      const net = Math.max(0, priceHigh - costLow);
+      const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
       return { opportunityId: leg.opportunityId, deals, net, amount: deals * net };
     });
   return { total: byLeg.reduce((s, x) => s + x.amount, 0), byLeg };
@@ -574,7 +585,7 @@ function quant(input: CommitteeInput): Bench {
   const { remaining, currency } = input.evidence;
   const c = input.claims;
   // 1. Reconstruct from the original evidence and set it against what the reading presents.
-  const rebuilt = evidencedReach(input.evidence.legs);
+  const rebuilt = evidencedReach(input.evidence.legs, input.evidence.metric);
   const presented = Math.max(c.presentedHigh ?? 0, c.settledP50 ?? 0);
   const claimsReach = (c.reach ?? 0) > 0 || presented >= remaining - 1e-6;
   b.cite(`reconstructed from evidence: ${rebuilt.byLeg.filter((x) => x.amount > 0).map((x) => `${x.opportunityId} ${x.deals}×${Math.round(x.net)}`).join(' + ') || 'nothing'} = ${money(rebuilt.total, currency)} against ${money(remaining, currency)} remaining`);
@@ -633,7 +644,7 @@ function ownerProxy(input: CommitteeInput): Bench {
   if (counted.length > 0 && counted.every((l) => l.pathway!.origin === 'CONSTRUCTED'))
     b.fail({ claim: 'the plan rests on its counted legs', evidenceRef: counted.map((l) => `${l.opportunityId}#origin: constructed`).join('; ').slice(0, 300), why: 'every counted leg is a constructed design with no buyer found: speculation, not strong commercial evidence', critical: false, opportunityId: null, fact: 'mechanism' });
   // The goal reached at all, on what the evidence supports.
-  const rebuilt = evidencedReach(counted);
+  const rebuilt = evidencedReach(counted, input.evidence.metric);
   if (input.evidence.remaining > 0 && counted.length > 0 && rebuilt.total < input.evidence.remaining - 1e-6)
     b.fail({ claim: input.evidence.objective, evidenceRef: `reconstruction of the counted legs: ${money(rebuilt.total, input.evidence.currency)}`, why: `on proven facts alone (a proven price × a proven deal count − cost) the counted legs' evidence supports ${money(rebuilt.total, input.evidence.currency)} of the ${money(input.evidence.remaining, input.evidence.currency)} the goal needs; the simulation's larger figures rest on assumed prices and volumes`, critical: false, opportunityId: null, fact: 'reach' });
   else if (counted.length > 0) b.cite(`the counted legs' evidence supports ${money(rebuilt.total, input.evidence.currency)} of ${money(input.evidence.remaining, input.evidence.currency)}`);
@@ -713,7 +724,9 @@ export function reviewPlan(input: CommitteeInput, context: Omit<CommitteeContext
       ? { state: 'BOUND', reviewedAt: review.reviewedAt, models: [...new Set(review.findings.map((f) => f.model).filter((m): m is string => !!m))] }
       : { state: 'PENDING', reviewedAt: null, models: [] };
   const answered = roles.reduce((s, r) => s + r.settled.length, 0);
-  return { tier: input.tier, reviewed: input.evidence.legs.map((l) => l.opportunityId), roles, verdict, criticalDefects, blocks, blocker, investigations, fingerprint, specialists, answered };
+  const cites = first ? first.d.evidenceRef.trim() : '';
+  const blockerBasis = first ? (cites ? 'ADVERSE_EVIDENCE' as const : 'MISSING_EVIDENCE' as const) : blocker ? 'MISSING_EVIDENCE' as const : null;
+  return { tier: input.tier, reviewed: input.evidence.legs.map((l) => l.opportunityId), roles, verdict, criticalDefects, blocks, blocker, blockerBasis, blockerEvidence: blockerBasis === 'ADVERSE_EVIDENCE' ? [cites.slice(0, 300)] : [], investigations, fingerprint, specialists, answered };
 }
 
 /**

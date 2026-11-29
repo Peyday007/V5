@@ -1,0 +1,107 @@
+import { digestOf, grounded, type PlanRevisionInput, type GoalContract, type GroundedGap } from '../../domain/sessionPlanning.ts';
+import type { RevisionModel, RevisionModelLeg, ExecutionCapacity, PaymentFees } from './revisionForecast.ts';
+import { inferCashQuantity, nodeFor, type CashKnowledge, type InferenceTarget } from '../quant/knowledge.ts';
+import { reconstruct } from '../quant/reconstruct.ts';
+const integer = (n: number, low = 0) => Number.isSafeInteger(n) && n >= low;
+
+/** Existing component reconstruction, with a lower confidence envelope valid for any dependence. */
+export function operationalEstimate(knowledge: CashKnowledge, target: InferenceTarget) {
+  const joint = inferCashQuantity(knowledge, 'executionSuccess', target);
+  if (joint?.distributionJustified && !joint.contested) return joint;
+  const children = ['executionDelivery', 'executionPayment', 'executionRefund'] as const;
+  const nodes = children.map((q) => nodeFor(knowledge, q, target));
+  const root = { ...nodeFor(knowledge, 'executionSuccess', target), observations: [], formula: `max(0, ${nodes.map((n) => n.key).join(' + ')} - 2)` };
+  const read = reconstruct({ nodes: [...nodes, root] }, root.key);
+  const estimate = read.estimates[root.key]!;
+  const parts = nodes.map((n) => read.estimates[n.key]!);
+  if (!estimate.distributionJustified || parts.some((p) => !p.distributionJustified || p.contested || !p.samples.length)) return joint;
+  const sorted = parts.map((p) => [...p.samples].sort((a, b) => a - b));
+  const samples = Array.from({ length: 1001 }, (_, i) => {
+    const tail = (i + 0.5) / 1001 / parts.length;
+    return Math.max(0, sorted.reduce((s, xs) => s + xs[Math.max(0, Math.floor((xs.length - 1) * tail))]!, 0) - (parts.length - 1));
+  });
+  const at = (q: number) => samples[Math.floor((samples.length - 1) * q)]!;
+  const logits = samples.map((p) => Math.log(Math.max(1e-9, p) / Math.max(1e-9, 1 - p)));
+  const mean = logits.reduce((a, b) => a + b, 0) / logits.length;
+  return { ...estimate, label: 'Conservative lower envelope of delivery, settlement and no-refund success', mean, sd: Math.sqrt(logits.reduce((s, x) => s + (x - mean) ** 2, 0) / logits.length), samples, p05: at(.05), p10: at(.1), p50: at(.5), p90: at(.9), p95: at(.95), trace: [...estimate.trace, 'Operational components use a Bonferroni/union lower envelope: p(component failure) is not multiplied, and independence is not assumed. Quantiles describe lower bounds, not an invented joint success distribution.'] };
+}
+
+/** Only server-owned EVIDENCE rows with a source and current validity produce operational bounds. */
+export async function loadRevisionModel(revision: PlanRevisionInput, contract: GoalContract): Promise<RevisionModel> {
+  const { getWorkstream } = await import('../../repos/register.ts');
+  const { readTarget } = await import('../goals/target.ts');
+  const { composeGoalModel } = await import('../cash/goalScenario.ts');
+  const { loadCashKnowledge, forgetKnowledge } = await import('../quant/knowledge.ts');
+  const goal = await getWorkstream(revision.goalId);
+  const target = goal ? await readTarget(goal) : null;
+  if (!goal || !target) { const g = grounded('SOFTWARE_LIMITATION', 'the goal or target could not be read'); return { legs: [], contactsPerDay: null, identity: 'unavailable', gaps: [g.detail], grounds: [g] }; }
+  const ids = revision.strategy.opportunityIds;
+  forgetKnowledge(target.projectId);
+  const arrangements = ids.some((id) => id.startsWith('arr_')) ? await (await import('../goals/plan.ts')).goalArrangements(goal, target, new Date()) : [];
+  const model = await composeGoalModel({ goal, target, arrangements, onlyOpportunityIds: ids, evaluatePortfolio: false });
+  const knowledge = await loadCashKnowledge(target.projectId);
+  const profileClaims = await claimStates([...knowledge.sources.keys()]);
+  const acceptedProfiles = new Set(profileClaims.filter((x) => Number(x.accepted) === 1 && Number(x.sourced) === 1).map((x) => x.id));
+  const validSource = (claimId: string | null) => {
+    const s = claimId ? knowledge.sources.get(claimId) : null;
+    return !!(claimId && acceptedProfiles.has(claimId) && s?.sourceUrl && s.sourceDate && Number.isFinite(Date.parse(s.sourceDate)) && Date.parse(s.sourceDate) <= Date.now() && Date.now() - Date.parse(s.sourceDate) <= 365 * 86_400_000 && !s.invalidationMetAt && (!s.validUntil || (Number.isFinite(Date.parse(s.validUntil)) && Date.parse(s.validUntil) >= Date.now())));
+  };
+  const operationalKnowledge = { ...knowledge, facts: knowledge.facts.filter((f) => !['executionSuccess', 'executionDelivery', 'executionPayment', 'executionRefund'].includes(f.field) || validSource(f.claimId)), estimates: new Map() };
+  const { instantlyCapacity, instantlyMeasuredRates } = await import('../cash/providers/instantly.ts');
+  const [measured, rates] = await Promise.all([instantlyCapacity().catch(() => null), instantlyMeasuredRates().catch(() => null)]);
+  const { measuredReplyInterval, withMeasuredReply } = await import('../goals/portfolio.ts');
+  const { assessOutreachRecord } = await import('../goals/evidenceAuthority.ts');
+  const interval = rates ? measuredReplyInterval(rates) : null;
+  const authority = rates ? assessOutreachRecord({ ...rates, bounced: rates.bounced ?? 0, campaigns: rates.campaigns ?? [] }).authority : null;
+  const grounds: GroundedGap[] = [];
+  const gap = (one: GroundedGap) => grounds.push(one);
+  const json = <T>(id: string, field: string, valid: (v: any) => boolean): T | null => {
+    const f = knowledge.facts.find((x) => x.opportunityId === id && x.field === field && x.kind === 'EVIDENCE');
+    if (!f || !validSource(f.claimId)) return null;
+    try { const v = JSON.parse(f.value); return valid(v) ? v as T : null; } catch { return null; }
+  };
+  const legs = ids.flatMap((id): RevisionModelLeg[] => {
+    let one = [...model.considered, ...(model.estimates ?? [])].find((x) => x.opportunity.id === id);
+    if (!one) { gap(grounded('SOFTWARE_LIMITATION', `${id}: the server could not compose this opening`)); return []; }
+    for (const field of ['price', 'capital', 'hours', 'daysToCash', 'directCost', 'volume', 'respond', 'close'] as const) {
+      const claims = [one[field].source, ...(one[field].inferred?.sources ?? [])].filter((s) => s?.kind === 'CLAIM');
+      if (claims.some((s) => !acceptedProfiles.has(s!.ref))) gap(grounded('MISSING_EVIDENCE', `${id}: ${field} rests on a withdrawn or unverified source claim`));
+    }
+    if (rates && interval && (authority === 'TRANSFERABLE' || authority === 'COMPARABLE')) one = withMeasuredReply(one, { ...rates, ...interval, bounced: rates.bounced ?? 0 }, authority === 'TRANSFERABLE' ? 'BINDS' : 'FLOOR_OF_RANGE');
+    const l = revision.execution?.legs.find((x) => x.opportunityId === id);
+    return [{ model: one,
+      capacity: json<ExecutionCapacity>(id, 'deliveryCapacity', (v) => integer(v.orders, 1) && integer(v.withinDays) && Number.isFinite(v.ownerHoursPerOrder) && v.ownerHoursPerOrder >= 0 && integer(v.recurringCostAfterWindowCents) && ['OWNER', 'CLIENT', 'NONE'].includes(v.recurringPayer)),
+      fees: json<PaymentFees>(id, 'paymentFees', (v) => integer(v.basisPoints) && v.basisPoints <= 10_000 && integer(v.fixedCents)),
+      fixedCosts: json(id, 'executionFixedCosts', (v) => integer(v.costCents) && integer(v.maxContacts, 1) && integer(v.windowDays, 1)),
+      executionSuccess: l ? operationalEstimate(operationalKnowledge, { ...one.opportunity, executionWindowDays: Math.max(l.deliveryDay, l.settlesDay) - l.lastContactDay, executionRefundDays: contract.terms.windowDays ?? undefined }) : null,
+      sources: knowledge.facts.filter((f) => f.opportunityId === id && f.kind === 'EVIDENCE').map((f) => f.claimId ?? f.id),
+    }];
+  });
+  const { statedContactsPerDay } = await import('../goals/portfolio.ts');
+  const stated = statedContactsPerDay(target.resources);
+  const { missingPermissions } = await import('../goals/plan.ts');
+  const permissionsMissing = await missingPermissions(target.projectId);
+  return { legs, permissionsMissing, daysAvailable: target.daysLeft, contactsPerDay: stated ?? measured?.perDay ?? null, gaps: grounds.map((g) => g.detail), grounds, identity: digestOf({ goal: goal.intent, contract: contract.digest, facts: knowledge.watermark, sources: [...knowledge.sources].sort(([a], [b]) => a.localeCompare(b)), claimStates: [...profileClaims].sort((a, b) => a.id.localeCompare(b.id)), models: legs.map((l) => ({ model: l.model, capacity: l.capacity, fees: l.fees, success: l.executionSuccess?.used })) }) };
+}
+
+/** Snapshot dependencies in batches, including comparables and claim validity, not just selected cards. */
+export async function revisionEvidenceFingerprint(projectId: string): Promise<string> {
+  const { cardFactsForProject } = await import('../../repos/cashCardFacts.ts');
+  const { claimSources } = await import('../../repos/research.ts');
+  const facts = (await cardFactsForProject(projectId)).filter((f) => f.kind === 'EVIDENCE').sort((a, b) => a.id.localeCompare(b.id));
+  const sources = await claimSources(facts.flatMap((f) => f.claimId ? [f.claimId] : []));
+  const claims = await claimStates([...sources.keys()]);
+  return digestOf({ facts, sources: [...sources].sort(([a], [b]) => a.localeCompare(b)), validity: [...sources].sort(([a], [b]) => a.localeCompare(b)).map(([id, s]) => [id, !!(s.sourceDate && Number.isFinite(Date.parse(s.sourceDate)) && Date.parse(s.sourceDate) <= Date.now() && Date.now() - Date.parse(s.sourceDate) <= 365 * 86_400_000 && !s.invalidationMetAt && (!s.validUntil || Date.parse(s.validUntil) >= Date.now()))]), claims: claims.sort((a, b) => a.id.localeCompare(b.id)) });
+}
+
+async function claimStates(ids: string[]): Promise<{ id: string; accepted: number; sourced: number }[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const unique = [...new Set(ids)];
+  const rows: { id: string; accepted: number; sourced: number }[] = [];
+  for (let at = 0; at < unique.length; at += 200) {
+    const batch = unique.slice(at, at + 200);
+    rows.push(...await getDb().all<{ id: string; accepted: number; sourced: number }>(`SELECT id, accepted, sourced FROM research_claims WHERE id IN (${batch.map(() => '?').join(',')})`, batch));
+  }
+  return rows;
+}
+

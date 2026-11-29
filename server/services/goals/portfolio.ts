@@ -97,6 +97,8 @@ export const CONTACTS_PER_DAY_BOUNDS = { low: 10, high: 60 } as const;
  * from the database; each is set only by an operator in `reconstruction.ts`.
  */
 export type PlannedOpening = ModelledOpportunity & {
+  /** Exact revision's scheduled contacting days; distinct from payment delay. */
+  fixedContactDays?: number;
   /**
    * The most deals the goal's stake can carry (`stakeCycles`): the lots the
    * capital ceiling holds at once, times the cycles its days to cash fit in
@@ -731,7 +733,7 @@ export function statedContactsPerDay(resources: string | null): number | null {
   return n > 0 ? n : null;
 }
 
-interface Worlds {
+export interface Worlds {
   cash: number[];
   /** A deposit's part of the cash, at its own day; absent without a deposit. */
   early?: { cash: number[]; days: number[] };
@@ -778,7 +780,7 @@ export function measuredReplyInterval(rates: { sent: number; replies: number; op
  * per-contact agreement measurement that already contains replying, so it is
  * not a reply rate and is left alone.
  */
-function withMeasuredReply<T extends ModelledOpportunity>(one: T, rates: Pick<MeasuredRatesReading, 'low' | 'high' | 'sent' | 'replies' | 'opportunities' | 'bounced'>, mode: 'BINDS' | 'FLOOR_OF_RANGE' = 'BINDS'): T {
+export function withMeasuredReply<T extends ModelledOpportunity>(one: T, rates: Pick<MeasuredRatesReading, 'low' | 'high' | 'sent' | 'replies' | 'opportunities' | 'bounced'>, mode: 'BINDS' | 'FLOOR_OF_RANGE' = 'BINDS'): T {
   if (!one.repeatable || one.agreedValue > 0 || one.channel) return one;
   const own = one.respond;
   if (own.value === 1 && own.provenance === 'HISTORICAL') return one;
@@ -872,7 +874,7 @@ const drawn = (x: ModelInput) => [x.value, x.low, x.high, x.distribution ?? null
  */
 export function demandWorlds(one: PlannedOpening, share: number, daysLeft: number, contactsPerDay: ModelInput, worlds: number, seed: number): Worlds {
   const key = JSON.stringify([
-    one.index, one.repeatable, one.agreedValue, one.deposit ?? null, one.opportunity.paymentTerms ?? null, one.stakeDeals ?? null,
+    one.index, one.repeatable, one.agreedValue, one.deposit ?? null, one.opportunity.paymentTerms ?? null, one.stakeDeals ?? null, one.fixedContactDays ?? null,
     drawn(one.price), drawn(one.daysToCash), drawn(one.respond), drawn(one.close), drawn(one.directCost), drawn(one.volume),
     share, daysLeft, drawn(contactsPerDay), worlds, seed,
   ]);
@@ -942,7 +944,7 @@ function drawDemandWorlds(one: PlannedOpening, share: number, daysLeft: number, 
       balanceDeals = deals;
     } else {
       // Only prospects contacted early enough for their cash to settle in time count.
-      const sellingDays = Math.max(0, daysLeft - days);
+      const sellingDays = one.fixedContactDays ?? Math.max(0, daysLeft - days);
       // With a deposit, a sale made later still pays its deposit in time; its balance does not.
       earlyDays = deposit ? Math.min(days, deposit.days) : 0;
       const depositDays = deposit ? Math.max(0, daysLeft - earlyDays) : sellingDays;
@@ -959,7 +961,9 @@ function drawDemandWorlds(one: PlannedOpening, share: number, daysLeft: number, 
        * contacts counts fewer replies from the same uniforms.
        */
       const stream = (lane: number) => makeRng((seed ^ 0x5bd1e995) >>> 0, ((countBase + i) * 2 + lane) >>> 0);
-      interested = poisson(contacted * respond, stream(0));
+      // A fixed execution schedule names a finite set of distinct prospects.
+      // Unlike the legacy Poisson search approximation, it cannot create more replies than contacts.
+      interested = one.fixedContactDays !== undefined ? binomial(contacted, respond, stream(0)) : poisson(contacted * respond, stream(0));
       const won = binomial(interested, close, stream(1));
       deals = Math.min(won, volume, one.stakeDeals ?? Number.POSITIVE_INFINITY);
       balanceDeals = deposit ? (depositDays > 0 ? (deals * sellingDays) / depositDays : 0) : deals;
@@ -1875,7 +1879,7 @@ function withHistoryClose<T extends ModelledOpportunity>(one: T, history: Market
 }
 
 /** How one activity of the portfolio is built from its opening, so it can be rebuilt under fixed parameters. */
-interface Recipe {
+export interface Recipe {
   one: PlannedOpening;
   share: number;
   key: string;
@@ -1889,12 +1893,19 @@ interface Recipe {
   history: MarketHistory | null;
   unverifiable: string[];
   needs: string[];
+  /** Apply the exact execution plan's fees, deadlines and spending policy in every outer/inner world. */
+  transform?: (worlds: Worlds) => Worlds;
   /** Its direct cost is the lot its stake buys, so later turns are paid from earlier ones (`stakeCycles`). */
   stakeCycled?: boolean;
 }
 
 /** The portfolio activity for one opening at one share, from its demand worlds. */
-function activityOf(r: Recipe, w: Worlds, withReach: (reach: ModelInput) => Worlds): Activity {
+export function activityOf(r: Recipe, w: Worlds, withReach: (reach: ModelInput) => Worlds): Activity {
+  if (r.transform) {
+    w = r.transform(w);
+    const raw = withReach;
+    withReach = (reach) => r.transform!(raw(reach));
+  }
   const { one, share, key, keys, capacityGate, ownGate } = r;
   const samples = (x: Worlds) => ({ cash: x.cash, days: x.days, spend: x.spend, deals: x.deals, ...(x.early ? { early: x.early } : {}) });
   const zero = w.cash.map(() => 0);

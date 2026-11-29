@@ -1,4 +1,5 @@
 /**
+ * Regression coverage for the structured revision mapper and the formerly incomplete approval fixture.
  * The whole-plan forecast of an exact session revision (docs/planning-final-plan-handoff.md, "Required integration
  * evidence"): `submitRevision` evaluates the revision's own structured inputs with Brain's model composition, quant
  * engine and acceptance rule (`forecastRevision`), and only that evaluation can bind `revisionForecast`.
@@ -11,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { financialQualification, type ContractTerms, type PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
+import { type ContractTerms, type PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
 import { revisionPortfolioInput } from '../server/services/goals/plan.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 import type { PlanExecutor } from '../server/domain/planReady.ts';
@@ -102,32 +103,26 @@ const memberOf = (over: Record<string, unknown>) => [{ ...supported().members![0
 describe('the whole-plan forecast of the exact submitted revision', () => {
   let baseline: Awaited<ReturnType<typeof import('../server/services/planning/sessionPlanning.ts')['submitRevision']>>;
 
-  it('(a) positive service-path control: a supported revision, evaluated on its own inputs by the existing engine, binds the forecast, passes review and qualifies', async () => {
+  it('does not qualify the former positive fixture: it omits the exact execution schedule and operational evidence', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     baseline = await svc.submitRevision({ revision: supported(), actor: AUTHOR, today: '2026-11-29' });
     expect(baseline.problems).toEqual([]);
-    const f = baseline.brain.financial!;
-    expect(f.gaps).toEqual([]);
-    expect(f.status).toBe('ACCEPTED');
-    expect(f.probability?.basis).toBe('EVIDENCED_PORTFOLIO');
-    expect(f.probability!.lowerBound).toBeGreaterThanOrEqual(0.9);
-    expect(f.acceptedIds).toEqual([opp]);
-    expect(f.revisionForecast).toMatchObject({ revisionDigest: baseline.revision.digest, contractDigest, scope: 'WHOLE_PLAN', engine: { basis: 'PROBABILITY', members: [opp] } });
-    expect(f.revisionForecast?.inputsKey).toMatch(/^[0-9a-f]{64}$/);
-    // The evaluation read the revision's own inputs, each named.
-    expect(f.applied!.join(' | ')).toMatch(/price evaluated at the revision's 600/);
-    expect(f.applied!.join(' | ')).toMatch(/outreach: 400 contacts over 29 days/);
-    // The goal-level search is kept beside it, labelled, and never qualifies the revision.
-    expect(baseline.brain.goalFinancial?.revisionForecast ?? null).toBeNull();
-    await svc.recordReview({ goalId, revisionId: baseline.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'recomputed the forecast inputs against the card', findings: [] });
+    expect(baseline.brain.financial?.status).toBe('CANDIDATE_ONLY');
+    expect(baseline.brain.financial?.gaps?.join(' ')).toMatch(/execution.legs is missing/);
+    expect(baseline.brain.financial?.revisionForecast).toBeNull();
+    await svc.recordReview({ goalId, revisionId: baseline.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'structural checks pass; operational inputs remain unestablished', findings: [] });
     const final = await svc.finalizePlan({ goalId, revisionId: baseline.revision.revisionId, actor: AUTHOR });
-    expect(final.published).toBe(true);
-    if (final.published) expect(final.final.qualification.reasons).toEqual([]);
-    expect(final.published && final.qualifies).toBe(true);
-    const state = await svc.planningState(goalId);
-    expect(state.satisfiesGoal).toBe(true);
+    expect(final.published && final.qualifies).toBe(false);
+    expect((await svc.planningState(goalId)).satisfiesGoal).toBe(false);
   }, 240_000);
 
+  // Keep the previous mapper's mutation coverage. A structured mapper alone no longer
+  // establishes complete execution; the positive integration control is in sessionPlanningPath.
+  const mappingBase = () => {
+    const fixed = (value: number): ModelInput => ({ value, low: value, high: value, provenance: 'EVIDENCE', source: null, note: 'card' });
+    const one = { opportunity: { id: opp }, repeatable: true, agreedValue: 0, price: fixed(600), directCost: fixed(0), capital: fixed(0), daysToCash: fixed(5), hours: fixed(0), volume: fixed(400), respond: fixed(1), close: fixed(.1) } as ModelledOpportunity;
+    return { openings: [one], remaining: 3000, daysLeft: 30, capitalCeiling: 500, beforeProof: 200, perWeek: null, resources: '40 emails a day', hours: null, knowledge: null };
+  };
   /*
    * (b) Each input changed independently: the prior approval does not carry to the changed revision (its binding names
    * the old digest), and the re-evaluation reads the new figure — recorded in `applied` or as a gap — rather than only
@@ -182,52 +177,18 @@ describe('the whole-plan forecast of the exact submitted revision', () => {
   ];
 
   for (const m of mutations) {
-    it(`(b) ${m.name}: the old approval does not qualify the changed revision, and its re-evaluation reads the new input`, async () => {
-      const svc = await import('../server/services/planning/sessionPlanning.ts');
-      const changed = await svc.submitRevision({ revision: supported(m.over()), actor: AUTHOR, today: '2026-11-29' });
-      expect(changed.revision.digest).not.toBe(baseline.revision.digest);
-      // The prior financial approval, carried onto the changed revision, does not qualify it.
-      const borrowed = financialQualification({ revision: changed.revision, check: { digest: changed.revision.digest, problems: [], trace: { collectedInWindowCents: 1_000_000 }, brain: baseline.brain }, targetCents: TERMS.targetCents, required: 0.9 });
-      expect(borrowed.qualifies).toBe(false);
-      expect(borrowed.reasons.join(' ')).toMatch(/did not evaluate this exact revision/);
-      // The re-evaluation is of the new input.
-      const f = changed.brain.financial!;
-      expect([...(f.applied ?? []), ...(f.gaps ?? [])].join(' | ')).toMatch(m.reads);
-      if (f.revisionForecast) {
-        expect(f.revisionForecast.revisionDigest).toBe(changed.revision.digest);
-        expect(f.revisionForecast.inputsKey).not.toBe(baseline.brain.financial!.revisionForecast!.inputsKey);
-      }
-      // Within the caps: the check finds nothing, so what refuses it is the evaluation itself (or a gap it names).
-      expect(changed.problems).toEqual([]);
-      const own = financialQualification({ revision: changed.revision, check: { digest: changed.revision.digest, problems: changed.problems, trace: changed.trace, brain: changed.brain }, targetCents: TERMS.targetCents, required: 0.9 });
-      expect(own.qualifies).toBe(m.qualifies);
-      // The published plan is no longer the current revision.
-      expect((await svc.planningState(goalId)).satisfiesGoal).toBe(false);
-    }, 240_000);
+    it(`mapper preserves the previous input coverage: ${m.name}`, () => {
+      const mapped = revisionPortfolioInput(mappingBase(), supported(m.over()), TERMS, { collected: 0 });
+      expect([...mapped.applied, ...mapped.gaps].join(' | ')).toMatch(m.reads);
+    });
   }
 
-  it('(b) a cheaper price inside the evidence is re-evaluated on the new figure and binds only the new digest', async () => {
-    const svc = await import('../server/services/planning/sessionPlanning.ts');
-    const cheaper = await svc.submitRevision({ revision: supported({ members: memberOf({ price: 500, deals: 6 }), cash: [{ day: 5, kind: 'RECEIPT', amountCents: 300_000, label: 'six prepaid orders', settlesDay: 7 }] }), actor: AUTHOR, today: '2026-11-29' });
-    const f = cheaper.brain.financial!;
-    expect(f.applied!.join(' | ')).toMatch(/price evaluated at the revision's 500/);
-    expect(f.revisionForecast?.revisionDigest).toBe(cheaper.revision.digest);
-    expect(f.revisionForecast?.inputsKey).not.toBe(baseline.brain.financial!.revisionForecast!.inputsKey);
-  }, 240_000);
-
-  it('(b) a changed contract: the old approval is stale, and re-evaluation reads the new contract’s target', async () => {
-    const svc = await import('../server/services/planning/sessionPlanning.ts');
-    const next = await svc.establishContract({ goalId, words: 'Collect $3,000… and the owner now also wants $9,000', source: { kind: 'OWNER_MESSAGE', ref: 't2', at: '2026-11-29' }, terms: { ...TERMS, targetCents: 900_000 }, explanations: { targetCents: 'the owner raised the target in a later message; the record will follow' }, actor: AUTHOR });
-    expect(next.changed).toBe(true);
-    const old = await svc.planningState(goalId);
-    expect(old.satisfiesGoal).toBe(false);
-    const borrowed = financialQualification({ revision: { ...baseline.revision, contractDigest: next.contract.digest }, check: { digest: baseline.revision.digest, problems: [], trace: { collectedInWindowCents: 1_000_000 }, brain: baseline.brain }, targetCents: 900_000, required: 0.9 });
-    expect(borrowed.qualifies).toBe(false);
-    const r = await svc.submitRevision({ revision: supported({ contractDigest: next.contract.digest, members: memberOf({ deals: 15 }), cash: [{ day: 5, kind: 'RECEIPT', amountCents: 900_000, label: 'fifteen prepaid orders', settlesDay: 7 }] }), actor: AUTHOR, today: '2026-11-29' });
-    const f = r.brain.financial!;
-    expect(f.applied!.join(' | ')).toMatch(/contract: 9000 still to collect/);
-    if (f.revisionForecast) expect(f.revisionForecast.contractDigest).toBe(next.contract.digest);
-  }, 240_000);
+  it('maps a changed price and contract without granting execution approval', () => {
+    const price = revisionPortfolioInput(mappingBase(), supported({ members: memberOf({ price: 500, deals: 6 }) }), TERMS, { collected: 0 });
+    expect(price.applied.join(' | ')).toMatch(/price evaluated at the revision's 500/);
+    const target = revisionPortfolioInput(mappingBase(), supported(), { ...TERMS, targetCents: 900_000 }, { collected: 0 });
+    expect(target.applied.join(' | ')).toMatch(/contract: 9000 still to collect/);
+  });
 });
 
 describe('revisionPortfolioInput: each structured input is applied or named as a gap (pure)', () => {

@@ -39,6 +39,74 @@ export function digestOf(value: unknown): string {
   return createHash('sha256').update(canonical(value)).digest('hex').slice(0, 24);
 }
 
+// ------------------------------------------------------------------------------- grounded blockers
+
+/**
+ * Why something blocks a plan (owner's brief, 2026-11-29: Brain turned missing evidence and its own software limits
+ * into claims that a business cannot work). Every material blocker — a check problem, a qualification reason, a
+ * forecast gap, a committee defect, a planner shortfall — carries exactly one:
+ * - OWNER_CONSTRAINT: arithmetic against a limit the owner set (spend, pre-proof, exposure, window, hours, exclusion);
+ * - ADVERSE_EVIDENCE: a cited record shows the link fails (it names that record);
+ * - MISSING_EVIDENCE: an estimate is unjustified or data is absent — an unknown, never proof of failure;
+ * - SOFTWARE_LIMITATION: a calculation or shape Brain's adapter does not support — a model-support limit, never
+ *   evidence about the business;
+ * - MISSING_AUTHORITY: something only the owner can grant (contact, spend, a credential).
+ */
+export const BLOCKER_BASES = ['OWNER_CONSTRAINT', 'ADVERSE_EVIDENCE', 'MISSING_EVIDENCE', 'SOFTWARE_LIMITATION', 'MISSING_AUTHORITY'] as const;
+export type BlockerBasis = (typeof BLOCKER_BASES)[number];
+
+/** What each basis is answered with. Only a missing authority is the owner's to act on. */
+export const BASIS_RESPONSE = {
+  OWNER_CONSTRAINT: 'REVISE_WITHIN_CONSTRAINTS',
+  ADVERSE_EVIDENCE: 'REVISE_OR_REBUT_EVIDENCE',
+  MISSING_EVIDENCE: 'RESEARCH_OR_INFER',
+  SOFTWARE_LIMITATION: 'EXTEND_MODEL',
+  MISSING_AUTHORITY: 'OWNER_AUTHORIZATION',
+} as const satisfies Record<BlockerBasis, string>;
+export type BlockerResponse = (typeof BASIS_RESPONSE)[BlockerBasis];
+
+/** One blocker with its basis: the existing gap/reason text plus the ground it stands on. */
+export interface GroundedGap {
+  basis: BlockerBasis;
+  response: BlockerResponse;
+  detail: string;
+  /** ADVERSE_EVIDENCE: the records it cites (source ids, card fields, claim or URL refs). */
+  evidence?: string[];
+}
+
+export const SOFTWARE_LIMIT_NOTE = "a model-support limit of Brain's adapter, not evidence that the business fails";
+export const MISSING_EVIDENCE_NOTE = 'unknown until evidenced, not proof of failure';
+
+/**
+ * A blocker with its ground. An adverse-evidence blocker that cites nothing is not adverse evidence: it is a missing
+ * piece of evidence, and is recorded as one. A software limitation always says it is one.
+ */
+export function grounded(basis: BlockerBasis, detail: string, evidence: readonly string[] = []): GroundedGap {
+  const cited = evidence.filter((e) => typeof e === 'string' && e.trim().length > 0);
+  const b: BlockerBasis = basis === 'ADVERSE_EVIDENCE' && cited.length === 0 ? 'MISSING_EVIDENCE' : basis;
+  const text = b === 'SOFTWARE_LIMITATION' && !detail.includes(SOFTWARE_LIMIT_NOTE) ? `${detail} (${SOFTWARE_LIMIT_NOTE})` : detail;
+  return { basis: b, response: BASIS_RESPONSE[b], detail: text, ...(b === 'ADVERSE_EVIDENCE' ? { evidence: cited } : {}) };
+}
+
+/**
+ * Whether a blocker list is a commercial finding against the plan: only cited adverse evidence is. An owner's limit
+ * says the plan breaks a term, a missing piece says it is unknown, and a software limit says nothing about the business.
+ */
+export function claimsCommercialFailure(gaps: readonly Pick<GroundedGap, 'basis'>[]): boolean {
+  return gaps.some((g) => g.basis === 'ADVERSE_EVIDENCE');
+}
+
+/** The single outcome a blocker list calls for, in order of who must act: authority first, never instead of research. */
+export function blockerOutcome(gaps: readonly Pick<GroundedGap, 'basis'>[]): 'QUALIFIES' | 'RESEARCH_OR_INFER' | 'EXTEND_MODEL' | 'REVISE_PLAN' | 'OWNER_AUTHORIZATION' {
+  if (gaps.length === 0) return 'QUALIFIES';
+  const has = (b: BlockerBasis) => gaps.some((g) => g.basis === b);
+  // Research, inference and engineering are Brain's own work: the owner is asked only when nothing else blocks.
+  if (has('MISSING_EVIDENCE')) return 'RESEARCH_OR_INFER';
+  if (has('SOFTWARE_LIMITATION')) return 'EXTEND_MODEL';
+  if (has('ADVERSE_EVIDENCE') || has('OWNER_CONSTRAINT')) return 'REVISE_PLAN';
+  return 'OWNER_AUTHORIZATION';
+}
+
 // ------------------------------------------------------------------------------- goal contract
 
 /** What the session interpreted from the owner's words. Every money figure is in cents; null = the owner set none. */
@@ -63,6 +131,20 @@ export interface ContractTerms {
   exclusions: string[];
   /** Sources the owner said are not evidence (e.g. his own campaign history as demand evidence). */
   evidenceExclusions: string[];
+  /**
+   * A financial-success requirement the owner configured above Brain's standing one (e.g. "95% sure"); absent or
+   * null = the standing requirement. Qualification reads the higher of the two, never the lower.
+   */
+  requiredProbability?: number | null;
+}
+
+/** One term a new contract version changed, recorded with it: a meaning changes only explicitly. */
+export interface ContractChange {
+  term: keyof ContractTerms;
+  from: unknown;
+  to: unknown;
+  /** The explanation given for it, or null when the owner's words themselves changed. */
+  why: string | null;
 }
 
 export interface GoalContract {
@@ -75,6 +157,8 @@ export interface GoalContract {
   explanations: Partial<Record<keyof ContractTerms, string>>;
   version: number;
   digest: string;
+  /** What this version changed against the previous one (absent on the first, and on contracts recorded before it was kept). */
+  changes?: ContractChange[];
 }
 
 /** What the stored goal record says, read through Brain's target reader (no re-parsing of words here). */
@@ -85,6 +169,44 @@ export interface StoredGoalTerms {
   capitalCeilingCents: number | null;
   capitalBeforeProofCents: number | null;
   hoursCeiling: number | null;
+  /** The owner's exclusion classes the goal's own words carry (`goalExclusions`); a contract may add, never drop one. */
+  exclusions?: string[];
+  /** Whether the goal's words forbid the owner physical work (`readOwnerPhysicalWork`). */
+  ownerPhysicalWork?: ContractTerms['ownerPhysicalWork'];
+  /** The higher of Brain's standing requirement and any the goal configures. */
+  requiredProbability?: number | null;
+}
+
+/**
+ * The terms the owner's words state, read by Brain's own reader (`industry/construction/intent.ts`), so equivalent
+ * wording yields equal terms whoever restates it. A null is a term the words do not state, never a zero.
+ */
+export type WordReading = Partial<Pick<ContractTerms, 'targetCents' | 'currency' | 'windowDays' | 'totalSpendCapCents' | 'preProofSpendCapCents' | 'ownerHoursPerWeek' | 'ownerPhysicalWork' | 'exclusions'>>;
+
+/** Where the session's terms disagree with what the owner's words state and no explanation says why. */
+export function wordMismatches(terms: ContractTerms, read: WordReading, explanations: GoalContract['explanations']): string[] {
+  const out: string[] = [];
+  const explained = (k: keyof ContractTerms) => !!(explanations[k] ?? '').trim();
+  for (const k of ['targetCents', 'currency', 'windowDays', 'totalSpendCapCents', 'preProofSpendCapCents', 'ownerHoursPerWeek'] as const) {
+    const said = read[k];
+    if (said === undefined || said === null || said === terms[k] || explained(k)) continue;
+    out.push(`${k}: the owner's words state ${said}, the contract says ${terms[k] ?? 'none'}; use the stated figure or explain the difference`);
+  }
+  if (read.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== 'FORBIDDEN' && !explained('ownerPhysicalWork')) out.push(`ownerPhysicalWork: the owner's words forbid owner physical work, the contract says ${terms.ownerPhysicalWork}`);
+  for (const x of read.exclusions ?? []) if (!terms.exclusions.includes(x) && !explained('exclusions')) out.push(`exclusions: the owner's words exclude ${x}, and the contract drops it`);
+  return out;
+}
+
+/** The terms that differ between two contract versions. */
+export function contractChanges(prior: ContractTerms, next: ContractTerms, explanations: GoalContract['explanations'] = {}): ContractChange[] {
+  const keys = [...new Set([...Object.keys(prior), ...Object.keys(next)])] as (keyof ContractTerms)[];
+  return keys.filter((k) => canonical(prior[k] ?? null) !== canonical(next[k] ?? null)).map((k) => ({ term: k, from: prior[k] ?? null, to: next[k] ?? null, why: (explanations[k] ?? '').trim() || null }));
+}
+
+/** Whether two term sets mean the same: equal after canonical ordering of lists. */
+export function sameTerms(a: ContractTerms, b: ContractTerms): boolean {
+  const norm = (t: ContractTerms) => ({ ...t, exclusions: [...t.exclusions].sort(), evidenceExclusions: [...t.evidenceExclusions].sort(), requiredProbability: t.requiredProbability ?? null });
+  return canonical(norm(a)) === canonical(norm(b));
 }
 
 export function contractDigest(c: Pick<GoalContract, 'goalId' | 'words' | 'terms'>): string {
@@ -120,7 +242,22 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
   if (terms.totalSpendCapCents !== null && terms.preProofSpendCapCents !== null && terms.preProofSpendCapCents > terms.totalSpendCapCents) {
     out.push('the pre-proof cap exceeds the total-spend cap; the pre-proof allowance is part of the total');
   }
+  // The owner's exclusions and physical-work limit are kept, never dropped by a restatement.
+  for (const x of stored.exclusions ?? []) {
+    if (!terms.exclusions.includes(x) && !(explanations.exclusions ?? '').trim()) out.push(`exclusions: the stored goal excludes ${x}; the contract must keep it`);
+  }
+  if (stored.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== 'FORBIDDEN' && !(explanations.ownerPhysicalWork ?? '').trim()) out.push(`ownerPhysicalWork: the stored goal forbids owner physical work; the contract says ${terms.ownerPhysicalWork}`);
+  // A requirement is raised, never lowered: the higher configured probability stands.
+  const req = terms.requiredProbability;
+  if (req !== undefined && req !== null && (!Number.isFinite(req) || req < 0 || req > 1)) out.push('requiredProbability: must be between 0 and 1, or null');
+  else if (req != null && stored.requiredProbability != null && req < stored.requiredProbability - 1e-12) out.push(`requiredProbability: the contract's ${req} is below the goal's configured ${stored.requiredProbability}; a requirement is never lowered`);
   return out;
+}
+
+/** The probability a qualifying plan must reach: the highest of every configured requirement. */
+export function requiredProbabilityOf(...configured: (number | null | undefined)[]): number {
+  const valid = configured.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1);
+  return valid.length ? Math.max(...valid) : Number.NaN;
 }
 
 // ------------------------------------------------------------------------------- plan revision
@@ -227,6 +364,37 @@ export interface SourceInput {
   matchesBuyer: boolean;
   /** The opening the source is about, when it is about one (its provenance for an opening the session discovered). */
   opportunityId?: string;
+  /**
+   * The funnel stage the figure counts (`FUNNEL_STAGES`); absent, it is read from `claim`. A reply is not a purchase,
+   * and an unanswered message is not a refusal.
+   */
+  stage?: FunnelStage;
+}
+
+export const FUNNEL_STAGES = ['CONTACTED', 'NO_REPLY', 'OPENED', 'REPLIED', 'MEETING', 'ORDERED', 'PAID'] as const;
+export type FunnelStage = (typeof FUNNEL_STAGES)[number];
+
+/** The stage a source's own words say it counts, or null when they name none. */
+export function funnelStageOfClaim(text: string): FunnelStage | null {
+  if (/\b(?:no[- ](?:reply|replies|response|answer)|unanswered|did(?: not|n't) (?:reply|respond|answer)|never (?:replied|responded|answered)|without (?:a )?(?:reply|response)|silen(?:t|ce)|ghosted)\b/i.test(text)) return 'NO_REPLY';
+  if (/\b(?:paid|purchas(?:e|ed|es|ing)|bought|order(?:s|ed)?|signed|closed|won|deals?|sales?|customers? (?:who )?(?:paid|bought))\b/i.test(text)) return /\bpaid\b|\bsettled\b/i.test(text) ? 'PAID' : 'ORDERED';
+  if (/\b(?:meetings?|calls? booked|demos? booked|booked (?:a )?(?:call|meeting|demo))\b/i.test(text)) return 'MEETING';
+  if (/\b(?:repl(?:y|ies|ied)|respon(?:se|ses|ded|d)|interested)\b/i.test(text)) return 'REPLIED';
+  if (/\bopen(?:s|ed| rate)?\b/i.test(text)) return 'OPENED';
+  return null;
+}
+
+/** What an owner action asks of the owner, and what Brain tried before asking. */
+export interface OwnerActionRequest {
+  kind: 'CHANGE_GOAL' | 'PAID_TEST' | 'AUTHORIZE_CONTACT' | 'AUTHORIZE_SPEND' | 'CREDENTIAL';
+  /** The gap the action answers. */
+  gap: string;
+  /**
+   * What authorized research and justified inference already tried on that gap: research need ids this goal asked
+   * (`brain.research`) and engine reads `opportunityId:field` (`brain.inferred`). Required for every kind but an
+   * authority only the owner holds, so an owner is asked only once Brain's own work cannot resolve it.
+   */
+  attempted: { research: string[]; inference: string[] };
 }
 
 export interface PlanRevisionInput {
@@ -242,6 +410,8 @@ export interface PlanRevisionInput {
   proofDay: number | null;
   quantities: QuantityInput[];
   sources: SourceInput[];
+  /** Fixed execution schedule evaluated by Brain, not an author-supplied success probability. */
+  execution?: { legs: ExecutionLeg[] };
   /**
    * A conditional plan's live test. `decides` names the chain link(s) whose measurement decides whether the plan goes
    * on — the decisive missing evidence of COMPLETION-SPEC §2(B) — each one the test measures (in `resolves`).
@@ -256,7 +426,13 @@ export interface PlanRevisionInput {
     threshold?: { paid: number; of: number; reach: number };
   } | null;
   /** decisiveLinks: the chain links the decisive gap is about (structured, so the gap, the chain and `resolves` can be checked to agree). */
-  noPlan: { decisiveGap: string; resolution: string; decisiveLinks?: string[] } | null;
+  /**
+   * `basis` grounds the finding (`BLOCKER_BASES`; absent, OWNER_CONSTRAINT with constraints, else MISSING_EVIDENCE);
+   * `evidence` cites the records an ADVERSE_EVIDENCE finding rests on (source ids or card fact fields).
+   */
+  noPlan: { decisiveGap: string; resolution: string; decisiveLinks?: string[]; basis?: BlockerBasis; evidence?: string[] } | null;
+  /** An outcome that needs the owner (a goal change, a paid test, an authorization), with what Brain tried first. */
+  ownerAction?: OwnerActionRequest | null;
   /** A simulated chance of reaching the target, and whether it is calibrated against resolved outcomes. */
   reach: { value: number; calibrated: boolean; presentedAs: 'PROBABILITY' | 'COVERAGE' } | null;
   /**
@@ -300,6 +476,21 @@ export interface PlanRevisionInput {
   truncated?: boolean;
 }
 
+export interface ExecutionLeg {
+  opportunityId: string;
+  stepIds: string[];
+  startDay: number;
+  lastContactDay: number;
+  contactsPerDay: number;
+  maxOrders: number;
+  priceCents: number;
+  /** Portion of the goal this leg must collect; all legs together must carry the target. */
+  targetCents: number;
+  /** Latest day delivery is completed, and cash is in the bank, respectively. */
+  deliveryDay: number;
+  settlesDay: number;
+}
+
 /** The chain links a cash plan rests on (the planner's `CHAIN_LINKS`). */
 export const CHAIN_LINKS = ['REACHABLE_BUYER', 'CURRENT_DEMAND', 'OFFER_AND_PRICE', 'CONVERSION', 'MARKET_VOLUME', 'FULFILMENT', 'ECONOMICS', 'SETTLES_IN_TIME'] as const;
 const LINKS = { type: 'array', items: { type: 'string', enum: [...CHAIN_LINKS] } } as const;
@@ -310,6 +501,7 @@ export const REVISION_SCHEMA = {
   description: 'One plan revision for the goal. Read brain_planning_context first: it names the contract digest and every opening id to account for.',
   required: ['goalId', 'contractDigest', 'stance', 'strategy', 'chain'],
   properties: {
+    execution: { type: 'object', required: ['legs'], properties: { legs: { type: 'array', items: { type: 'object', required: ['opportunityId', 'stepIds', 'startDay', 'lastContactDay', 'contactsPerDay', 'maxOrders', 'priceCents', 'targetCents', 'deliveryDay', 'settlesDay'], properties: { opportunityId: { type: 'string' }, stepIds: { type: 'array', items: { type: 'string' } }, startDay: { type: 'number' }, lastContactDay: { type: 'number' }, contactsPerDay: { type: 'number' }, maxOrders: { type: 'number' }, priceCents: { type: 'number' }, targetCents: { type: 'number' }, deliveryDay: { type: 'number' }, settlesDay: { type: 'number' } } } } } },
     goalId: { type: 'string' },
     contractDigest: { type: 'string', description: 'The current contract digest from brain_planning_context.' },
     parentRevisionId: { type: ['string', 'null'], description: 'The revision this one revises (after a REVISE review), else null.' },
@@ -330,11 +522,11 @@ export const REVISION_SCHEMA = {
     },
     steps: {
       type: 'array',
-      items: { type: 'object', required: ['id', 'kind', 'evidence'], properties: { evidence: { type: 'array', items: { type: 'string' }, description: 'The quantity names or source ids the step rests on.' }, ownerHours: num, id: { type: 'string' }, kind: { type: 'string', enum: ['REACH', 'OFFER', 'SELL', 'ORDER', 'DELIVER', 'COLLECT', 'RESEARCH', 'TEST', 'OTHER'] }, label: { type: 'string' }, performer: { type: ['string', 'null'] }, costCents: num, day: num, dependsOn: { type: ['string', 'null'] } } },
+      items: { type: 'object', required: ['id', 'kind', 'evidence'], properties: { evidence: { type: 'array', items: { type: 'string' }, description: 'The quantity names or source ids the step rests on.' }, ownerHours: num, priceCents: num, id: { type: 'string' }, kind: { type: 'string', enum: ['REACH', 'OFFER', 'SELL', 'ORDER', 'DELIVER', 'COLLECT', 'RESEARCH', 'TEST', 'OTHER'] }, label: { type: 'string' }, performer: { type: ['string', 'null'] }, costCents: num, day: num, dependsOn: { type: ['string', 'null'] } } },
     },
     cash: {
       type: 'array',
-      items: { type: 'object', required: ['day', 'kind', 'amountCents'], properties: { day: { type: 'number' }, kind: { type: 'string', enum: ['SPEND', 'FEE', 'COMMIT', 'RELEASE', 'RECEIPT', 'REFUND', 'FUNDING'] }, amountCents: { type: 'number' }, label: { type: 'string' }, stepId: { type: ['string', 'null'], description: 'the id of the step whose cost or obligation this outflow pays; every SPEND, FEE and COMMIT names one' } } },
+      items: { type: 'object', required: ['day', 'kind', 'amountCents'], properties: { day: { type: 'number' }, kind: { type: 'string', enum: ['SPEND', 'FEE', 'COMMIT', 'RELEASE', 'RECEIPT', 'REFUND', 'FUNDING'] }, amountCents: { type: 'number' }, settlesDay: num, label: { type: 'string' }, stepId: { type: ['string', 'null'], description: 'the id of the step whose cost or obligation this outflow pays; every SPEND, FEE and COMMIT names one' } } },
     },
     proofDay: num,
     quantities: {
@@ -343,7 +535,7 @@ export const REVISION_SCHEMA = {
     },
     sources: {
       type: 'array',
-      items: { type: 'object', required: ['id', 'url'], properties: { id: { type: 'string' }, url: { type: 'string' }, dated: { type: ['string', 'null'] }, claim: { type: 'string' }, population: { type: 'string' }, matchesBuyer: { type: 'boolean' }, opportunityId: { type: ['string', 'null'] } } },
+      items: { type: 'object', required: ['id', 'url'], properties: { id: { type: 'string' }, url: { type: 'string' }, dated: { type: ['string', 'null'] }, claim: { type: 'string' }, population: { type: 'string' }, matchesBuyer: { type: 'boolean' }, opportunityId: { type: ['string', 'null'] }, stage: { type: 'string', enum: [...FUNNEL_STAGES], description: 'The funnel stage the figure counts: a reply is not a purchase, an unanswered message is not a refusal.' } } },
     },
     validation: {
       type: ['object', 'null'], required: ['proof', 'stop'],
@@ -352,7 +544,8 @@ export const REVISION_SCHEMA = {
         threshold: { type: 'object', required: ['paid', 'of', 'reach'], properties: { paid: { type: 'number' }, of: { type: 'number' }, reach: { type: 'number' } } },
       },
     },
-    noPlan: { type: ['object', 'null'], required: ['decisiveGap', 'resolution'], properties: { decisiveGap: { type: 'string' }, resolution: { type: 'string' }, decisiveLinks: LINKS } },
+    noPlan: { type: ['object', 'null'], required: ['decisiveGap', 'resolution'], properties: { decisiveGap: { type: 'string' }, resolution: { type: 'string' }, decisiveLinks: LINKS, basis: { type: 'string', enum: [...BLOCKER_BASES], description: 'What grounds the finding: missing evidence and a software limit are never proof the business fails.' }, evidence: { type: 'array', items: { type: 'string' }, description: 'ADVERSE_EVIDENCE: the source ids or card fact fields it cites.' } } },
+    ownerAction: { type: ['object', 'null'], required: ['kind', 'gap', 'attempted'], description: 'Only when the owner must act; name the research needs and engine reads already tried.', properties: { kind: { type: 'string', enum: ['CHANGE_GOAL', 'PAID_TEST', 'AUTHORIZE_CONTACT', 'AUTHORIZE_SPEND', 'CREDENTIAL'] }, gap: { type: 'string' }, attempted: { type: 'object', required: ['research', 'inference'], properties: { research: { type: 'array', items: { type: 'string' } }, inference: { type: 'array', items: { type: 'string' } } } } } },
     reach: { type: ['object', 'null'], properties: { value: { type: 'number' }, calibrated: { type: 'boolean' }, presentedAs: { type: 'string', enum: ['PROBABILITY', 'COVERAGE'] } } },
     resolves: LINKS,
     answers: { type: 'array', items: { type: 'object', properties: { finding: { type: 'string' }, resolution: { type: 'string' }, condition: { type: 'number' }, decision: { type: 'string', enum: ['ACCEPTED', 'REBUTTED'] }, records: { type: 'array', items: { type: 'string' } } } } },
@@ -489,14 +682,87 @@ export type CheckCode =
   | 'PROOF_INSUFFICIENT'
   | 'REJECTED_EVIDENCE_USED'
   | 'WAGE_AS_PRICE'
-  | 'BRAIN_CHECK_FAILED';
+  | 'BRAIN_CHECK_FAILED'
+  | 'OWNER_EXCLUSION'
+  | 'FUNNEL_STAGE_MISMATCH'
+  | 'FAILURE_UNGROUNDED'
+  | 'OWNER_ACTION_UNGROUNDED';
 
 export interface CheckProblem {
   code: CheckCode;
   detail: string;
   /** The step, quantity, source or day the problem is about, so the author can revise exactly that. */
   at: string | null;
+  /** What grounds it (`BLOCKER_BASES`). Read through `problemBasis` so a check recorded before it was kept still has one. */
+  basis: BlockerBasis;
 }
+
+/**
+ * Each check's default ground. A problem whose ground depends on its case (an owner-physical-work step, an evidenced
+ * reviewer condition) states its own when it is raised.
+ */
+export const CHECK_BASIS: Record<CheckCode, BlockerBasis> = {
+  STALE_CONTRACT: 'OWNER_CONSTRAINT',
+  BASIS_CHANGED_DURING_CHECK: 'MISSING_EVIDENCE',
+  INCOMPLETE_OUTPUT: 'MISSING_EVIDENCE',
+  CHAIN_STEP_MISSING: 'MISSING_EVIDENCE',
+  STEP_FIELD_ABSENT: 'MISSING_EVIDENCE',
+  TOTAL_SPEND_OVER: 'OWNER_CONSTRAINT',
+  PRE_PROOF_SPEND_OVER: 'OWNER_CONSTRAINT',
+  EXPOSURE_OVER: 'OWNER_CONSTRAINT',
+  CASH_SHORTFALL: 'OWNER_CONSTRAINT',
+  COLLECTION_AFTER_DEADLINE: 'OWNER_CONSTRAINT',
+  TARGET_NOT_CARRIED: 'OWNER_CONSTRAINT',
+  UNKNOWN_FILLED: 'MISSING_EVIDENCE',
+  UNKNOWN_IN_EXECUTABLE: 'MISSING_EVIDENCE',
+  QUANT_INFERENCE_INVALID: 'MISSING_EVIDENCE',
+  EVIDENCE_TRANSFER: 'MISSING_EVIDENCE',
+  STALE_SOURCE: 'MISSING_EVIDENCE',
+  SOURCE_UNREFERENCED: 'MISSING_EVIDENCE',
+  REACH_UNCALIBRATED: 'MISSING_EVIDENCE',
+  NO_PLAN_UNJUSTIFIED: 'MISSING_EVIDENCE',
+  CONDITIONAL_WITHOUT_VALIDATION: 'MISSING_EVIDENCE',
+  OPPORTUNITY_NOT_ADMITTED: 'MISSING_EVIDENCE',
+  STEP_COST_UNRECONCILED: 'MISSING_EVIDENCE',
+  CASH_UNLINKED: 'MISSING_EVIDENCE',
+  OWNER_HOURS_OVER: 'OWNER_CONSTRAINT',
+  PERFORMER_MISMATCH: 'ADVERSE_EVIDENCE',
+  FULFILMENT_UNESTABLISHED: 'MISSING_EVIDENCE',
+  CAPABILITY_NOT_HELD: 'SOFTWARE_LIMITATION',
+  CAPABILITY_UNREAD: 'MISSING_EVIDENCE',
+  CHAIN_DISAGREEMENT_UNSTATED: 'MISSING_EVIDENCE',
+  RESOLUTION_UNNAMED: 'MISSING_EVIDENCE',
+  CONSTRAINT_FROM_MISSING_EVIDENCE: 'MISSING_EVIDENCE',
+  REVIEW_CONDITION_UNANSWERED: 'MISSING_EVIDENCE',
+  EXCLUSION_DISPUTE_UNSTATED: 'ADVERSE_EVIDENCE',
+  CONDITIONAL_DECISIVE_UNNAMED: 'MISSING_EVIDENCE',
+  DISCOVERY_UNSOURCED: 'MISSING_EVIDENCE',
+  OPENING_UNACCOUNTED: 'MISSING_EVIDENCE',
+  ARITHMETIC_UNSTATED: 'MISSING_EVIDENCE',
+  PROOF_INSUFFICIENT: 'MISSING_EVIDENCE',
+  REJECTED_EVIDENCE_USED: 'MISSING_EVIDENCE',
+  WAGE_AS_PRICE: 'ADVERSE_EVIDENCE',
+  BRAIN_CHECK_FAILED: 'SOFTWARE_LIMITATION',
+  OWNER_EXCLUSION: 'OWNER_CONSTRAINT',
+  FUNNEL_STAGE_MISMATCH: 'MISSING_EVIDENCE',
+  FAILURE_UNGROUNDED: 'MISSING_EVIDENCE',
+  OWNER_ACTION_UNGROUNDED: 'MISSING_EVIDENCE',
+};
+
+/** A check problem with its ground: the code's default unless the case states its own. */
+export function checkProblem(code: CheckCode, detail: string, at: string | null = null, basis: BlockerBasis = CHECK_BASIS[code]): CheckProblem {
+  return { code, detail, at, basis };
+}
+
+/** A recorded problem's ground (a check stored before grounds were kept takes its code's default). */
+export function problemBasis(p: Pick<CheckProblem, 'code'> & { basis?: BlockerBasis }): BlockerBasis {
+  return p.basis ?? CHECK_BASIS[p.code] ?? 'MISSING_EVIDENCE';
+}
+
+/** Owner-facing wording that a business, route or goal fails: allowed only on cited adverse evidence or the owner's limits. */
+const FAILURE_WORDS = /\b(?:cannot work|can't work|will not work|won't work|(?:is |are )?not viable|unviable|impossible|no (?:market|demand)|nobody (?:will )?(?:buy|pay)s?|will not sell|won't sell|cannot (?:succeed|sell)|does not work|doesn't work|(?:business|route|plan|idea|goal) fails)\b/i;
+/** Wording that turns the openings weighed into the whole goal. */
+const GOAL_FAILURE_WORDS = /\b(?:(?:the )?(?:goal|target) (?:is |was )?(?:unreachable|unattainable|not achievable|cannot be (?:reached|met|achieved|hit))|no (?:route|plan|business|opening) (?:can|could) (?:reach|meet|carry))\b/i;
 
 /** What Brain's own machinery returned for this goal (the service fills it from `readGoalPlan` and plan integrity). */
 export interface BrainFacts {
@@ -529,6 +795,11 @@ export interface BrainFacts {
   wagePriced?: string[];
   /** The openings a revision must account for (the goal's own and those weighed); absent, every admitted one. */
   accountFor?: string[];
+  /** Openings and steps whose own text falls in an exclusion the contract carries (`excludedBy`), with the exclusion. */
+  ownerExcluded?: Record<string, string>;
+  excludedSteps?: Record<string, string>;
+  /** Research needs this goal's sessions have already researched or submitted (`PLANNING_RESEARCH`), by need id. */
+  research?: string[];
 }
 
 /** Whether a card's revenue text describes hourly pay for labour (a wage) rather than a price for an offer. */
@@ -618,7 +889,7 @@ const CHAIN: { need: StepKind[]; label: string }[] = [
 /** Every problem with a revision against its contract. An empty list is a revision that passes Brain's checks. */
 export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brain: BrainFacts | null, today: string): CheckProblem[] {
   const p: CheckProblem[] = [];
-  const add = (code: CheckCode, detail: string, at: string | null = null) => p.push({ code, detail, at });
+  const add = (code: CheckCode, detail: string, at: string | null = null, basis?: BlockerBasis) => p.push(checkProblem(code, detail, at, basis));
   const t = contract.terms;
   if (r.truncated) add('INCOMPLETE_OUTPUT', 'the submission arrived truncated; nothing in it is checked or certified', null);
   if (r.contractDigest !== contract.digest) add('STALE_CONTRACT', `the revision was built on contract ${r.contractDigest}; the current contract is ${contract.digest} (v${contract.version}). Rebuild it on the current objective.`);
@@ -705,15 +976,17 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   (brain?.reviewConditions ?? []).forEach((k, i) => {
     const a = r.answers.find((x) => x.condition === i);
     const at = `reviewer condition ${i} (${k.link} on ${k.opportunityId}: ${k.why})`;
+    // The reviewer's own ground: a cited card fact is adverse evidence, a missing prerequisite is missing evidence.
+    const ground: BlockerBasis = k.basis === 'EVIDENCE' ? 'ADVERSE_EVIDENCE' : 'MISSING_EVIDENCE';
     if (!a || (a.decision !== 'ACCEPTED' && a.decision !== 'REBUTTED')) {
-      add('REVIEW_CONDITION_UNANSWERED', `${at} has no answer with a decision; answer it with \`condition: ${i}\`, \`decision\` ACCEPTED or REBUTTED, and the \`records\` you checked it against`, k.opportunityId);
+      add('REVIEW_CONDITION_UNANSWERED', `${at} has no answer with a decision; answer it with \`condition: ${i}\`, \`decision\` ACCEPTED or REBUTTED, and the \`records\` you checked it against`, k.opportunityId, ground);
       return;
     }
     const known = new Set((brain?.facts?.[k.opportunityId] ?? []).map((f) => f.field));
-    if (!(a.records ?? []).some((x) => known.has(x) || x === `brain:${k.link}`)) add('REVIEW_CONDITION_UNANSWERED', `${at} is ${a.decision.toLowerCase()} without a record it was checked against: name a card fact field of ${k.opportunityId} (${[...known].join(', ') || 'none'}) or brain:${k.link}`, k.opportunityId);
+    if (!(a.records ?? []).some((x) => known.has(x) || x === `brain:${k.link}`)) add('REVIEW_CONDITION_UNANSWERED', `${at} is ${a.decision.toLowerCase()} without a record it was checked against: name a card fact field of ${k.opportunityId} (${[...known].join(', ') || 'none'}) or brain:${k.link}`, k.opportunityId, ground);
     const marked = (r.chain ?? []).find((c) => c.opportunityId === k.opportunityId)?.missing.includes(k.link) ?? false;
-    if (a.decision === 'ACCEPTED' && !marked) add('REVIEW_CONDITION_UNANSWERED', `${at} is accepted, but the chain does not mark ${k.link} missing on ${k.opportunityId}`, k.opportunityId);
-    if (a.decision === 'REBUTTED' && marked) add('REVIEW_CONDITION_UNANSWERED', `${at} is rebutted, but the chain still marks ${k.link} missing on ${k.opportunityId}`, k.opportunityId);
+    if (a.decision === 'ACCEPTED' && !marked) add('REVIEW_CONDITION_UNANSWERED', `${at} is accepted, but the chain does not mark ${k.link} missing on ${k.opportunityId}`, k.opportunityId, ground);
+    if (a.decision === 'REBUTTED' && marked) add('REVIEW_CONDITION_UNANSWERED', `${at} is rebutted, but the chain still marks ${k.link} missing on ${k.opportunityId}`, k.opportunityId, ground);
   });
 
   if (r.stance === 'CONDITIONAL') {
@@ -824,7 +1097,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
       if (s.evidence.length === 0) add('STEP_FIELD_ABSENT', 'the step names no evidence or quantity it rests on', s.id);
       if (s.costCents === null && r.stance === 'EXECUTABLE') add('UNKNOWN_IN_EXECUTABLE', 'the step cost is unknown; a plan resting on an unknown cost is CONDITIONAL, not EXECUTABLE', s.id);
       if (s.costCents !== null && (!Number.isFinite(s.costCents) || s.costCents < 0)) add('STEP_FIELD_ABSENT', 'the step cost must be a non-negative number or null (unknown)', s.id);
-      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && /deliver|install|drop|ship|visit|drive|on[- ]site/i.test(`${s.label} ${s.kind}`)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id);
+      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && /deliver|install|drop|ship|visit|drive|on[- ]site/i.test(`${s.label} ${s.kind}`)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id, 'OWNER_CONSTRAINT');
     }
     if (r.stance === 'CONDITIONAL' && (!r.validation || !r.validation.proof.trim() || r.validation.stop.length === 0)) add('CONDITIONAL_WITHOUT_VALIDATION', 'a conditional plan must state the proof condition it tests and when it stops');
     /*
@@ -939,12 +1212,14 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   if (r.stance !== 'NO_PLAN') {
     const performerClass = (p: string | null) => (p === null ? null : p === 'BRAIN' ? 'BRAIN' : p === 'OWNER' ? 'OWNER' : 'PROVIDER');
     for (const s of r.steps.filter((one) => one.kind === 'DELIVER')) {
-      for (const id of r.strategy.opportunityIds) {
+      const members = r.execution?.legs.filter((l) => l.stepIds.includes(s.id)).map((l) => l.opportunityId) ?? r.strategy.opportunityIds;
+      for (const id of members) {
         const f = brain?.fulfilment?.[id];
         if (!f) continue;
         if (f.by === 'NOBODY') { add('FULFILMENT_UNESTABLISHED', `nobody is established to fulfil ${id}; a plan cannot deliver it`, s.id); continue; }
         const mine = performerClass(s.performer);
         if (mine !== f.by) add('PERFORMER_MISMATCH', `${id} is fulfilled by ${f.by === 'PROVIDER' ? `the provider ${f.name}` : f.by.toLowerCase()} on its own record; this step gives it to ${mine === 'PROVIDER' ? s.performer : (mine ?? 'nobody').toLowerCase()}`, s.id);
+        else if (mine === 'PROVIDER' && f.name && s.performer?.trim().toLowerCase() !== f.name.trim().toLowerCase()) add('PERFORMER_MISMATCH', `${id} is established for provider ${f.name}, not ${s.performer}`, s.id);
       }
     }
     // Capabilities as Brain reads them: a missing record is never a pass.
@@ -1003,6 +1278,90 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
     }
   }
   if (r.reach && r.reach.presentedAs === 'PROBABILITY' && !r.reach.calibrated) add('REACH_UNCALIBRATED', `a simulated reach of ${r.reach.value} is presented as a probability without calibration against resolved outcomes; present it as coverage of stated ranges`);
+
+  // The owner's exclusions bind: an opening or step whose own text falls in one is not built on.
+  if (r.stance !== 'NO_PLAN') {
+    for (const id of r.strategy.opportunityIds) {
+      const x = brain?.ownerExcluded?.[id];
+      if (x) add('OWNER_EXCLUSION', `${id} falls in the owner's exclusion "${x}"; set it aside (\`excluded\`) or build on an opening outside it`, id);
+    }
+    for (const s of r.steps) {
+      const x = brain?.excludedSteps?.[s.id];
+      if (x) add('OWNER_EXCLUSION', `step ${s.id} ("${s.label}") uses the owner's exclusion "${x}"; reach buyers another way`, s.id);
+    }
+  }
+
+  /*
+   * The funnel stage is material: a reply rate is not a purchase rate, and an unanswered message is not a refusal.
+   * A quantity of purchases resting only on sources that count replies, opens or contacts — or a quantity of refusals
+   * counting unanswered messages — is not evidenced by them. The engine's own reference (`inference`) is exempt: the
+   * quant engine already keeps a close rate's stage material (`knowledge.ts`, funnelStage).
+   */
+  {
+    const PRE_PURCHASE = new Set<FunnelStage>(['CONTACTED', 'NO_REPLY', 'OPENED', 'REPLIED', 'MEETING']);
+    const stageOf = (s: SourceInput) => s.stage ?? funnelStageOfClaim(`${s.claim ?? ''}`);
+    for (const q of r.quantities) {
+      if (q.inference) continue;
+      const cited = q.sources.map((id) => sources.get(id)).filter((s): s is SourceInput => !!s);
+      const stages = cited.map(stageOf);
+      const purchase = /\b(?:close|clos(?:e|ing) rate|conversion|convert|purchase|buy|order rate|orders? per|win rate|sales? rate|paid)\b/i.test(q.name) && !/\b(?:repl(?:y|ies)|respon|open)\b/i.test(q.name);
+      const refusal = /\b(?:refus|declin|reject|lost|no[- ]sale)\w*/i.test(q.name);
+      if (purchase && stages.length && stages.every((st) => st !== null && PRE_PURCHASE.has(st))) {
+        add('FUNNEL_STAGE_MISMATCH', `"${q.name}" is a purchase rate, but ${cited.map((s) => `${s.id} counts ${stageOf(s)!.toLowerCase().replace('_', ' ')}`).join(', ')}: a reply or meeting is not a purchase. Cite a purchase measurement, reference a justified Brain inference, or keep each funnel stage as its own quantity`, q.name);
+      }
+      if (refusal && stages.some((st) => st === 'NO_REPLY')) {
+        add('FUNNEL_STAGE_MISMATCH', `"${q.name}" counts refusals from unanswered messages (${cited.filter((s) => stageOf(s) === 'NO_REPLY').map((s) => s.id).join(', ')}): no reply is not a refusal; count only stated declines, and leave the unanswered as not yet decided`, q.name);
+      }
+    }
+  }
+
+  /*
+   * A no-plan finding states its ground. Missing evidence and a software limit are never presented as proof that a
+   * business fails, an adverse-evidence finding cites the records it rests on, and the openings weighed are not the
+   * goal's whole space: only the owner's own limits (a constraint on established figures) speak for the goal.
+   */
+  if (r.stance === 'NO_PLAN' && r.noPlan) {
+    const hasConstraint = (r.constraints ?? []).length > 0;
+    const basis: BlockerBasis = r.noPlan.basis ?? (hasConstraint ? 'OWNER_CONSTRAINT' : 'MISSING_EVIDENCE');
+    const text = `${r.noPlan.decisiveGap} ${r.noPlan.resolution}`;
+    if (!(BLOCKER_BASES as readonly string[]).includes(basis)) add('INCOMPLETE_OUTPUT', `noPlan.basis "${basis}" is not one of ${BLOCKER_BASES.join(', ')}`, null);
+    if (basis === 'ADVERSE_EVIDENCE') {
+      const ids = new Set(r.sources.map((s) => s.id));
+      const fields = new Set(Object.values(brain?.facts ?? {}).flatMap((fs) => fs.filter((f) => f.kind === 'EVIDENCE').map((f) => f.field)));
+      const cited = (r.noPlan.evidence ?? []).filter((e) => ids.has(e) || fields.has(e));
+      if (!cited.length) add('FAILURE_UNGROUNDED', 'a no-plan finding on ADVERSE_EVIDENCE cites the records that show it (noPlan.evidence: source ids in `sources` or EVIDENCE card fields); without them it is missing evidence, not adverse evidence', null);
+    }
+    if ((basis === 'MISSING_EVIDENCE' || basis === 'SOFTWARE_LIMITATION') && FAILURE_WORDS.test(text)) {
+      add('FAILURE_UNGROUNDED', basis === 'SOFTWARE_LIMITATION'
+        ? `the finding rests on a software limitation, which is ${SOFTWARE_LIMIT_NOTE}: say which calculation or shape Brain does not support, not that the business fails`
+        : `the finding rests on missing evidence, which is ${MISSING_EVIDENCE_NOTE}: say what is unknown and what research or inference would establish it, not that the business fails`, null);
+    }
+    if (basis !== 'OWNER_CONSTRAINT' && GOAL_FAILURE_WORDS.test(text)) {
+      add('FAILURE_UNGROUNDED', 'the finding is about the openings weighed, not the goal: no route\'s failure, missing evidence or software limit says the goal cannot be reached. Say which openings fail and why, and what Brain searches or researches next', null);
+    }
+  }
+
+  /*
+   * The owner is asked to act — change the goal, fund a paid test, authorize spending — only once authorized research
+   * and justified inference are shown not to resolve the gap: the record names what was tried, and a justified engine
+   * result already on file means the gap is Brain's to close, not the owner's. An authority only the owner holds
+   * (contact, a credential) needs no research first.
+   */
+  if (r.ownerAction) {
+    const a = r.ownerAction;
+    const authority = a.kind === 'AUTHORIZE_CONTACT' || a.kind === 'CREDENTIAL';
+    if (!a.gap?.trim()) add('OWNER_ACTION_UNGROUNDED', 'name the gap the owner action answers (ownerAction.gap)', null);
+    if (!authority) {
+      const research = a.attempted?.research ?? [];
+      const inference = a.attempted?.inference ?? [];
+      const known = new Set(brain?.research ?? []);
+      const reads = new Map((brain?.inferred ?? []).map((x) => [`${x.opportunityId}:${x.field}`, x]));
+      if (!research.length || (brain?.research && research.some((id) => !known.has(id)))) add('OWNER_ACTION_UNGROUNDED', `before asking the owner to ${a.kind.toLowerCase().replace('_', ' ')}, show the authorized research already tried on it: name the research need ids this goal researched (${[...known].join(', ') || 'none yet — research it first'})`, null);
+      if (!inference.length || (brain?.inferred && inference.some((k) => !reads.has(k)))) add('OWNER_ACTION_UNGROUNDED', `before asking the owner to ${a.kind.toLowerCase().replace('_', ' ')}, show the inference Brain's engine attempted: name its reads as opportunityId:field (${[...reads.keys()].join(', ') || 'none yet — run Brain'})`, null);
+      const resolvable = inference.filter((k) => reads.get(k)?.justified && ['DIRECT', 'COMPARABLE', 'COMPONENT'].includes(reads.get(k)!.tier));
+      if (resolvable.length) add('OWNER_ACTION_UNGROUNDED', `Brain's engine already holds a justified estimate for ${resolvable.join(', ')}: use it in the calculation before asking the owner to act on that gap`, null);
+    }
+  }
   return p;
 }
 
@@ -1035,6 +1394,8 @@ export interface FinancialAcceptance {
    * each one is a reason the revision does not qualify, never silently dropped.
    */
   gaps?: string[];
+  /** The same gaps with their grounds (`grounded`), one per gap, in order. Absent on a forecast recorded before it was kept. */
+  grounds?: GroundedGap[];
   /** How the evaluation read the revision's structured inputs, for the reviewer: one line per input. */
   applied?: string[];
 }
@@ -1057,7 +1418,21 @@ export interface FinancialQualification {
   qualifies: boolean;
   required: number;
   probability: FinancialAcceptance['probability'];
+  /** Every reason, as text (the `detail` of each blocker, in order). */
   reasons: string[];
+  /** Every reason with its ground; `reasons` is their text. */
+  blockers: GroundedGap[];
+  /** What the blockers call for (`blockerOutcome`): research and engineering come before the owner. */
+  outcome: ReturnType<typeof blockerOutcome>;
+  /** Whether any blocker says the business fails (cited adverse evidence or the owner's own limits); never from a software or evidence gap. */
+  commercialFailure: boolean;
+}
+
+/** A forecast's gaps with their grounds: the recorded grounds when they match, else each gap as missing evidence (an old record). */
+export function forecastGrounds(f: { gaps?: readonly string[]; grounds?: readonly GroundedGap[] } | null | undefined): GroundedGap[] {
+  const gaps = f?.gaps ?? [];
+  const grounds = f?.grounds ?? [];
+  return gaps.map((g, i) => (grounds[i]?.detail === g ? grounds[i]! : grounds.find((x) => x.detail === g) ?? grounded('MISSING_EVIDENCE', g)));
 }
 
 /** The only bases that are a probability: never a model's stated "90%", a calibration flag or simulated coverage. */
@@ -1082,48 +1457,65 @@ export const QUALIFYING_BASES = ['TARGET_MET', 'EVIDENCED_PORTFOLIO', 'MEASURED_
  */
 export function financialQualification(input: {
   revision: PlanRevisionInput & { digest: string };
-  check: { digest: string; problems: readonly unknown[]; trace: Pick<CashTrace, 'collectedInWindowCents'> | null; brain: { completed: boolean; error: string | null; financial?: FinancialAcceptance | null } | null } | null;
+  check: { digest: string; problems: readonly unknown[]; trace: Pick<CashTrace, 'collectedInWindowCents'> | null; brain: { completed: boolean; error: string | null; financial?: FinancialAcceptance | null; revisionEvaluation?: { gaps: readonly string[]; grounds?: readonly GroundedGap[] } } | null } | null;
   targetCents: number;
+  /** The highest configured requirement (`requiredProbabilityOf`); the contract's own and the forecast's are read too. */
   required: number;
 }): FinancialQualification {
   const { revision: r, check } = input;
-  const reasons: string[] = [];
+  const blockers: GroundedGap[] = [];
+  const block = (basis: BlockerBasis, detail: string, evidence: readonly string[] = []) => blockers.push(grounded(basis, detail, evidence));
   const financial = check?.brain?.financial ?? null;
   const required = Math.max(input.required, financial?.required ?? 0);
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
-  if (!Number.isFinite(required) || required < 0 || required > 1) reasons.push('the required probability is invalid');
-  if (!check || check.digest !== r.digest) reasons.push('no check of this exact revision');
+  if (!Number.isFinite(required) || required < 0 || required > 1) block('SOFTWARE_LIMITATION', 'the required probability is invalid');
+  if (!check || check.digest !== r.digest) block('MISSING_EVIDENCE', 'no check of this exact revision');
   else {
-    if (check.problems.length > 0) reasons.push(`its check found ${check.problems.length} problem(s)`);
-    if (!check.trace || check.trace.collectedInWindowCents < input.targetCents) reasons.push(`its cash collects ${(check.trace?.collectedInWindowCents ?? 0) / 100} in the window, under the ${input.targetCents / 100} target`);
+    if (check.problems.length > 0) {
+      const problems = check.problems as readonly (Pick<CheckProblem, 'code'> & { basis?: BlockerBasis })[];
+      const byBasis = new Map<BlockerBasis, string[]>();
+      for (const one of problems) byBasis.set(problemBasis(one), [...(byBasis.get(problemBasis(one)) ?? []), one.code]);
+      for (const [basis, codes] of byBasis) block(basis, `its check found ${check.problems.length} problem(s)${byBasis.size > 1 || basis !== 'MISSING_EVIDENCE' ? ` (${basis}: ${[...new Set(codes)].join(', ')})` : ''}`, basis === 'ADVERSE_EVIDENCE' ? codes.map((c) => `check:${c}`) : []);
+    }
+    if (!check.trace || check.trace.collectedInWindowCents < input.targetCents) block('OWNER_CONSTRAINT', `its cash collects ${(check.trace?.collectedInWindowCents ?? 0) / 100} in the window, under the ${input.targetCents / 100} target`);
   }
-  if (r.stance !== 'EXECUTABLE') reasons.push(`it is ${r.stance}: an experiment or a finding, not a plan that meets the goal`);
-  if ((r.validation?.decides ?? []).length > 0) reasons.push(`a test still decides whether it goes on (${r.validation!.decides!.join(', ')})`);
+  if (r.stance !== 'EXECUTABLE') block('MISSING_EVIDENCE', `it is ${r.stance}: an experiment or a finding, not a plan that meets the goal`);
+  if ((r.validation?.decides ?? []).length > 0) block('MISSING_EVIDENCE', `a test still decides whether it goes on (${r.validation!.decides!.join(', ')})`);
   const own = new Set(r.strategy.opportunityIds);
   const broken = (r.chain ?? []).filter((c) => own.has(c.opportunityId) && c.missing.length > 0);
-  if (broken.length > 0) reasons.push(`its chain is incomplete: ${broken.map((c) => `${c.opportunityId} lacks ${c.missing.join(', ')}`).join('; ')}`);
+  if (broken.length > 0) block('MISSING_EVIDENCE', `its chain is incomplete: ${broken.map((c) => `${c.opportunityId} lacks ${c.missing.join(', ')}`).join('; ')}`);
   const cited = new Set((r.steps ?? []).flatMap((s) => s.evidence ?? []));
   const unsupported = (r.quantities ?? []).filter((q) => cited.has(q.name) && (q.status === 'UNKNOWN' || q.status === 'ASSUMED' || (q.status === 'ESTIMATE' && !q.inference && q.sources.length === 0)));
-  if (unsupported.length > 0) reasons.push(`its steps rest on ${unsupported.map((q) => `${q.name} (${q.status})`).join(', ')}`);
-  if (!check?.brain || !check.brain.completed || check.brain.error) reasons.push("Brain's planner did not complete a reading for this check");
-  else if (!financial) reasons.push("the planner run behind this check recorded no financial acceptance");
-  else if (financial.status !== 'ACCEPTED' || !financial.probability) reasons.push(`Brain's financial acceptance is ${financial.status}: no defensible probability of reaching the target`);
+  if (unsupported.length > 0) block('MISSING_EVIDENCE', `its steps rest on ${unsupported.map((q) => `${q.name} (${q.status})`).join(', ')}`);
+  // Drafts and research may proceed while a connection is being read, but an unread
+  // executor is not evidence that a financially qualifying plan can execute.
+  const unread = (r.steps ?? []).filter((s) => s.performer === 'BRAIN').flatMap((s) => (s.executor?.capabilities ?? []).filter((c) => c.state === 'UNREAD').map((c) => `${s.id}: ${c.id}`));
+  if (unread.length) block('MISSING_EVIDENCE', `execution capability is still unread (${unread.join(', ')}); read it before claiming the plan meets the goal`);
+  // A connection only the owner can make (a credential, an authorization) is the owner's to grant, never a commercial verdict.
+  const unconnected = (r.steps ?? []).filter((s) => s.performer === 'BRAIN').flatMap((s) => (s.executor?.capabilities ?? []).filter((c) => c.state === 'NOT_CONNECTED').map((c) => `${s.id}: ${c.id}`));
+  if (unconnected.length) block('MISSING_AUTHORITY', `execution needs a connection the owner has not granted (${unconnected.join(', ')}); the plan's numbers stand, its execution waits on that authorization`);
+  if (!check?.brain || !check.brain.completed || check.brain.error) block('SOFTWARE_LIMITATION', "Brain's planner did not complete a reading for this check");
+  else if (!financial) block('SOFTWARE_LIMITATION', 'the planner run behind this check recorded no financial acceptance');
+  else if (financial.status !== 'ACCEPTED' || !financial.probability) {
+    block('MISSING_EVIDENCE', `Brain's financial acceptance is ${financial.status}: no defensible probability of reaching the target`);
+    blockers.push(...forecastGrounds(check.brain.revisionEvaluation));
+  }
   else {
     const p = financial.probability;
-    if (![p.value, p.lowerBound, p.sample].every(Number.isFinite) || p.lowerBound < 0 || p.value > 1 || p.lowerBound > p.value || p.sample < 1) reasons.push('the probability has invalid bounds or sample size');
-    if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) reasons.push(`the probability's basis ${p.basis} is not evidence of reaching the target`);
-    if (p.lowerBound < required) reasons.push(`the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)}`);
+    if (![p.value, p.lowerBound, p.sample].every(Number.isFinite) || p.lowerBound < 0 || p.value > 1 || p.lowerBound > p.value || p.sample < 1) block('SOFTWARE_LIMITATION', 'the probability has invalid bounds or sample size');
+    if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) block('MISSING_EVIDENCE', `the probability's basis ${p.basis} is not evidence of reaching the target`);
+    if (p.lowerBound < required) block('ADVERSE_EVIDENCE', `the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)} (a finding about this exact plan, not the goal)`, [financial.revisionForecast?.inputsKey ? `forecast:${financial.revisionForecast.inputsKey}` : `forecast:${p.basis}`]);
     if (p.basis !== 'TARGET_MET') {
       const bound = financial.revisionForecast;
       if (!bound || bound.revisionDigest !== r.digest || bound.contractDigest !== r.contractDigest || bound.scope !== 'WHOLE_PLAN') {
-        reasons.push('the financial forecast did not evaluate this exact revision and contract as a whole plan; matching opening IDs alone is insufficient');
+        block('MISSING_EVIDENCE', 'the financial forecast did not evaluate this exact revision and contract as a whole plan; matching opening IDs alone is insufficient');
       }
       const accepted = new Set(financial.acceptedIds ?? []);
       const same = accepted.size > 0 && accepted.size === own.size && [...own].every((id) => accepted.has(id));
-      if (!same) reasons.push(`Brain accepted a different plan (${[...accepted].join(', ') || 'none'}), not this revision's openings (${[...own].join(', ') || 'none'})`);
+      if (!same) block('MISSING_EVIDENCE', `Brain accepted a different plan (${[...accepted].join(', ') || 'none'}), not this revision's openings (${[...own].join(', ') || 'none'})`);
     }
   }
   // What the whole-plan evaluation could not represent or evidence is named, whatever its status (never silently dropped).
-  for (const gap of financial?.gaps ?? []) reasons.push(`the whole-plan forecast could not evaluate it: ${gap}`);
-  return { qualifies: reasons.length === 0, required, probability: financial?.probability ?? null, reasons };
+  for (const gap of forecastGrounds(financial)) blockers.push({ ...gap, detail: `the whole-plan forecast could not evaluate it: ${gap.detail}` });
+  return { qualifies: blockers.length === 0, required, probability: financial?.probability ?? null, reasons: blockers.map((b) => b.detail), blockers, outcome: blockerOutcome(blockers), commercialFailure: claimsCommercialFailure(blockers) };
 }
