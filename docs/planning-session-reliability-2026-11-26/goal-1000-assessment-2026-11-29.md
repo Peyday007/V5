@@ -206,3 +206,114 @@ No route has a measured paid rate for its own offer in its own channel, so none 
 2. **R4/R5, Brain-delivered digital work.** The paid rate for one concrete offer, and whether a buyer exists at $2,500 or more. This can be measured only by offering it, which needs buyer contact.
 3. **R1, the Neighbor Card.** Demand is evidenced but the cost structure exceeds the cap. It is decided by the cost, not by more evidence.
 
+
+## Round 2: proactive route search (2026-11-29)
+
+**Rules for this round:**
+- The owner excluded Upwork and publicly posted freelance jobs.
+- The goal and limits are unchanged.
+- No spending and no contact.
+
+### An existing resource that changes the reach
+
+**O:** the Instantly workspace has 13 active sending accounts with warm-up score 100:
+- ten allow 90 sends a day;
+- three allow 15 a day.
+
+**D:** that is about 945 sends a day, or about 28,000 in 30 days, at no extra cost beyond the existing subscription.
+
+The earlier plan bought new accounts and capped reach at 1,875 contacts, so that cap no longer binds.
+
+**Unknown:** whether the Instantly subscription renews inside the window. Growth is $47 a month (stripe-billed, read 2026-11-28).
+
+### Measured rates this workspace can reuse
+
+**O (all six campaigns):**
+- 32 replies from 5,431 emails, which is 0.59% per email.
+- About 4 of the 32 were genuine buying signals, the rest auto-replies or refusals: roughly 12.5% (n = 32, so wide).
+
+**C (comparable, not this offer):**
+- Instantly's 2026 benchmark: 3.43% average reply rate.
+- Belkins 2026: 0.45% reply rate.
+- Sales.co: 14.1% of replies positive.
+- Abstrakt: 7 deals from 58 cleaning appointments (12%).
+
+None of these is a paid rate for any offer below.
+
+### Candidates researched
+
+| candidate | price · sales needed | demand evidence (O) | outcome at reused rates (D) | blocker → resolution tried |
+|---|---|---|---|---|
+| Grant-prospect report for small nonprofits | $249 · 41 | Instrumentl $299+/mo, 4,000+ users; Candid $1,199/yr; freelance research $100/h | 28,000 sends × 0.59% ≈ 165 replies → about 21 genuine. Needs 41 buyers, so **short even if every genuine reply buys** | Price too low for this reach. Raising the price runs into Instrumentl and Candid as substitutes. **Dropped** |
+| Bid digest for contractors | $49/mo · ~205 | ConstructConnect 95,000+ subscribers at $129+/mo | A subscription collects one month inside 30 days. Bid portals' terms forbid redistribution | Structural (timing + data licence). **Dropped** |
+| Accessibility audit, small local governments | $1,500 · 7 | Davenport RFP $50k–200k; College of Charleston about $99k award | DOJ moved small-entity compliance to **April 26, 2028** (interim final rule, Apr 20, 2026). SBA asked for exemptions. Invoices pay in 35–45 days | No urgency, and payment comes after day 30. **Dropped** |
+| Accessibility audit, small businesses in general | $1,500 · 7 | 5,114 ADA digital suits in 2025 (UsableNet), 64% against companies under $25M | The chance any one business is sued is very low. One anecdote: 200 emails, 3 replies, 0 willing to pay | Weak urgency → **re-targeted to businesses already sued** (below) |
+| Janitorial appointments, supplier pays | $200/appointment · 50 | Published prices $135–$500 per appointment; 67,799 janitorial employer establishments (Census 2023) | Observed 1 qualified request per 1,437 emails → about 19 appointments, or **about $3,900** | Needs 2.6× the observed yield. Prepay distrust (Trustpilot) means cash only after delivery. **Not sufficient alone** |
+
+### The strongest candidate, developed into a complete plan: a settlement-grade audit and remediation pack for businesses already sued over website accessibility
+
+**Why this buyer.** The demand is compelled, not optional:
+- **C:** ADA website settlements almost always require an audit and remediation within 90–180 days (accessible.org; settlement summaries, 2025–26).
+- **O:** 5,114 suits in 2025, about 426 a month. 64% were against companies under $25M, and 70% against e-commerce (UsableNet year-end 2025).
+- **D:** with a 90–180 day remediation window, about 1,300–2,500 businesses are inside one at any time.
+- **D:** defendants are named in public court dockets.
+
+**What is sold.** A fixed-price pack at $2,000, paid by card or ACH at order:
+- a full WCAG 2.1 AA audit of up to 15 templates;
+- a prioritised remediation plan;
+- the exact code fixes for the client's developer;
+- a re-test letter after the fixes.
+
+**O (vendor rate cards):** $1,250–$2,750 for a small-site audit (accessible.org, June 2026); $2,000–$8,000 for small-site remediation (testparty.ai). Both are sellers' figures.
+
+**Who does each step.**
+
+| step | who does it | how |
+|---|---|---|
+| Building the defendant list | Brain | from public dockets (CourtListener RECAP) plus each company's website contact |
+| Outreach and replies | Brain | through the existing Instantly accounts |
+| Checkout | Brain | Stripe payment link |
+| Audit | Brain | axe-core plus AI-written manual checks for keyboard, screen-reader order, forms and contrast |
+| Fixes and re-test | Brain | — |
+| Implementation | the client's developer | — |
+| Owner work | owner | none routine. A one-time Stripe account setup, already counted |
+
+**Numbers:**
+
+| quantity | value | basis | role |
+|---|---|---|---|
+| Price | $2,000 | assumption, inside the O vendor band | 5 sales = $10,000 |
+| Fees | ACH 0.8% capped at $5, or card 2.9% + 30¢ (about $58) per sale | O, stripe.com/pricing | at most about $300 |
+| Delivery cost | about $0 marginal: axe-core is free, and AI time is already paid for | D | — |
+| Docket and contact data | CourtListener is free with an account; PACER is $0.10 a page, capped at $3 per document | O | at most about $100 |
+| Total spend | at most about $400 | D | within $1,000 and $300 |
+| Reachable buyers | about 1,300–2,500 in their window | D | contacts in 3 emails ≈ 4,000–7,500 sends, within capacity |
+| Reply rate | 0.59% (this workspace) to 3.43% (Instantly average) | O / C | 24–260 replies |
+| Genuine positive share | 12.5% (workspace) to 14.1% (Sales.co) | O / C | 3–37 positives |
+| Close rate from positive | unknown; 12% is the comparable cleaning-appointment figure | C | 0.4–4.4 sales |
+| Payment timing | card or ACH at order, inside 30 days | D | — |
+| Refunds | unknown; offer a re-test guarantee, not a refund-on-lawsuit | M | — |
+
+**Result.**
+- At the reused rates, the expected outcome is 0.4–4.4 sales, or $800–$8,800. Even the optimistic comparable rates fall short of 5 sales.
+- A 90% probability is not supported.
+- The plan qualifies only if defendants buy at a rate well above every comparable figure, which the urgency makes possible but no source measures.
+
+**Risks found when challenging the plan:**
+- **Competition:** defence attorneys often bring their own vendors.
+- **Acceptability:** plaintiffs' counsel may reject an AI-produced audit with no named human expert. The FTC fined accessiBe $1M for claims that automation alone makes a site compliant (Apr 2025).
+- **Liability:** the plan must never claim compliance or certification.
+- **Spam complaints:** sued businesses may treat outreach as more predation, leading to complaints.
+
+### Why research cannot close the decisive gap
+
+The decisive quantity is the share of contacted buyers who pay for this offer from this seller. That is not a market statistic. It depends on this offer, price and seller, and no published source measures it for any candidate above. Public data can size the buyer pool, prices and urgency, and that work is done here. It cannot produce a purchase rate.
+
+**The exact unavailable actions:**
+1. **Contacting buyers.** For this plan, that means emailing about 300 recently sued defendants through the existing accounts ($0 additional spend) and recording each sale or refusal. It is the only way to measure the purchase rate. The owner has not authorized buyer contact.
+2. **Creating a free CourtListener API account.** This lets Brain list recent defendants and size the pool exactly. It costs nothing and contacts no buyer, but it is a sign-up and was not done without the owner's say-so.
+
+**Result: No qualifying plan established.**
+- The strongest complete plan is the settlement-grade audit pack above.
+- Its decisive gap is the defendants' purchase rate.
+- That gap can be closed only by action 1.
