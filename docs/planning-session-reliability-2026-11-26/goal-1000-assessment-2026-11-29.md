@@ -317,3 +317,47 @@ The decisive quantity is the share of contacted buyers who pay for this offer fr
 - The strongest complete plan is the settlement-grade audit pack above.
 - Its decisive gap is the defendants' purchase rate.
 - That gap can be closed only by action 1.
+
+## Round 3: why no plan can be accepted before a sale is measured, and the exact measurement that would qualify the strongest plan
+
+### What Brain's acceptance requires
+
+Brain's acceptance (`server/services/goals/plan.ts`, the owner's rule of 2026-11-09, enforced on publishing by PR #1381) accepts a plan on only three bases:
+1. **TARGET_MET:** the money is already collected.
+2. **EVIDENCED_PORTFOLIO:** every input of every leg rests on evidence or this Brain's own measurements, and the Wilson lower bound of reach is at least 90%.
+3. **MEASURED_RECORD:** Brain's own record of how its accepted plans ended. Fewer than 10 have finished, so this cannot be used.
+
+Every route found pays out only when buyers decide to buy, so each needs a purchase rate for *its own* offer from *this* seller:
+- This workspace has never measured one; its campaigns stopped before any sale or refusal.
+- Comparable published benchmarks measure replies or meetings for other sellers, not purchases.
+- Even if they counted, the conservative (workspace-measured) reply rate leaves every route short in expectation (rounds 1–2).
+
+The gap is therefore structural for this seller at this moment: research can size buyers, prices, urgency and costs, but cannot produce the purchase rate.
+
+### Exact measurement for the strongest plan (settlement-grade audit pack, round 2)
+
+**Design:** contact the first 300 recently sued defendants through the existing accounts. That is about 900 sends, 1–2 days of capacity, and $0 of extra spend. Each one ends as a sale (card or ACH at order) or a refusal.
+
+**D (Jeffreys beta-binomial predictive):** the chance of reaching the needed sales from the rest of the pool, given k sales among the first 300:
+
+| price · sales needed | pool | k = 0 | k = 1 | k = 2 | k = 3 |
+|---|---|---|---|---|---|
+| $2,000 · 5 | 1,300 | 0.11 | 0.53 | 0.86 | **0.98** |
+| $2,000 · 5 | 2,500 | 0.27 | 0.78 | **0.97** | 1.00 |
+| $3,000 · 4 | 1,300 | 0.16 | 0.64 | **0.93** | 0.99 |
+| $5,000 · 2 | 1,300 | 0.33 | 0.89 | — | — |
+
+**C:** three paid among the first 300 ($6,000 already collected) qualifies the $2,000 plan at 0.98 on the conservative pool. Those payments are revenue toward the goal, not spend.
+
+The figures leave out delivery capacity, refunds and late payment, which must each be held to their own stop rules:
+- deliver within 5 business days;
+- offer a re-test guarantee, not a refund;
+- take payment only at order.
+
+**Stop rule:** zero or one paid among the first 300 by day 10 means the plan cannot reach 90%. Stop and move the remaining capacity to the next route.
+
+### Blockers that only the owner can clear
+
+1. **Authorization to contact buyers:** the 300 defendants above, from the existing accounts, at $0 extra spend. Without it no plan's purchase rate can be measured, and Brain's acceptance cannot pass for any route.
+2. **Re-authorizing Brain's connector in this session:** it was refused at sign-in on 2026-11-29. Brain's checks, financial acceptance and fleet review of the exact final revision run through it.
+3. *(optional)* **A free CourtListener account,** to list defendants exactly. Its web search refused automated reads (HTTP 403), and its API requires an account.
