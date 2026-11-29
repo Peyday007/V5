@@ -327,6 +327,11 @@ export interface BrainRunSummary {
    * recorded before 2026-11-28; such a run qualifies nothing.
    */
   financial?: FinancialAcceptance | null;
+  /**
+   * On a revision's check only: the goal-level planner's acceptance, kept for the reader beside `financial`, which is
+   * then the whole-plan forecast of that revision. It never qualifies a revision.
+   */
+  goalFinancial?: FinancialAcceptance | null;
   /** Existing engine results, with sources and reasoning retained for the author and reviewer. */
   inferred?: (QuantitativeInference & { title: string })[];
   /** Existing six-role review, including whether model specialists ran or are pending. */
@@ -1016,10 +1021,11 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     return inferred?.justified ? { ...q, value: inferred.p50, unit: q.unit || inferred.unit || '' } : q;
   });
   const admitted = await admittedIds(goalId);
+  const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
+  const basis = await planBasis(goalId, [...weighed, ...(r.excluded ?? []).map((o) => o.opportunityId)]);
   const fulfilment = await fulfilmentOf(r.strategy.opportunityIds);
   r.steps = await withExecutors(r.steps, r.strategy.opportunityIds, fulfilment);
   const links = Object.fromEntries((brainRun.openings ?? []).filter((o) => o.links?.length).map((o) => [o.opportunityId, o.links]));
-  const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
   const facts = await cardFactsOf(weighed);
   const reviewConditions = r.parentRevisionId ? await conditionsOn(goalId, r.parentRevisionId) : [];
   const brain: BrainFacts = { inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
@@ -1029,14 +1035,50 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     ...checkRevision(contract, r, brain, today),
   ];
   const digest = revisionDigest(r);
+  // An asynchronous record read must not bless evidence changed while checks were running.
+  for (const detail of await basisChanges(goalId, basis)) problems.push({ code: 'BASIS_CHANGED_DURING_CHECK', detail, at: null });
+  /*
+   * The whole-plan forecast of THIS revision (the final-plan handoff, 2026-11-29): the planner run above searched the
+   * goal, not this execution schedule, so its acceptance is never this revision's. The revision's own structured inputs
+   * are evaluated by the same model composition, quant engine and acceptance rule (`forecastRevision`), and that
+   * evaluation — its acceptance, its binding to this digest and contract, and every input it could not represent or
+   * evidence — is the financial acceptance the check records. The goal-level one is kept beside it, labelled.
+   */
+  const forecast = await revisionFinancial(goalId, { ...r, digest }, contract, brainRun);
+  const checkedBrain: BrainRunSummary = { ...brainRun, financial: forecast, goalFinancial: brainRun.financial ?? null };
   const revision: PlanRevision = { ...r, revisionId: `rev_${digest.slice(0, 12)}_${randomBytes(3).toString('hex')}`, digest, author: input.actor, createdAt: new Date().toISOString() };
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision }, actorRef: actorOf(input.actor) });
   const trace = cashTrace(r, contract.terms);
-  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun }, actorRef: 'brain:session-planning' });
+  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: checkedBrain, basis }, actorRef: 'brain:session-planning' });
   // A clean revision is dealt for independent review through Brain's own work queue, so no person shuttles it
   // between sessions: any connected worker other than the author claims it, and its lease is its authority to review.
   const reviewItem = problems.length === 0 ? await requestReview(goalId, revision) : null;
-  return { revision, problems, trace, brain: brainRun, reviewItem };
+  return { revision, problems, trace, brain: checkedBrain, reviewItem };
+}
+
+/** A whole-plan evaluation that has not answered by now is recorded as a gap, never waited on past the caller. */
+export const REVISION_FORECAST_TIMEOUT_MS = 120_000;
+
+/**
+ * The financial acceptance a revision's check records: Brain's whole-plan forecast of the revision itself
+ * (`forecastRevision`), for an executable revision; a conditional test or a no-plan finding is not forecast as a plan
+ * that meets the goal, and says so. A failed evaluation is recorded as a gap, never as an acceptance.
+ */
+async function revisionFinancial(goalId: string, r: PlanRevisionInput & { digest: string }, contract: GoalContract, brainRun: BrainRunSummary): Promise<FinancialAcceptance> {
+  const { RECOMMENDATION_POLICY, forecastRevision } = await import('../goals/plan.ts');
+  const required = RECOMMENDATION_POLICY.requiredProbability;
+  const none = (gap: string): FinancialAcceptance => ({ status: 'NOT_EVALUATED', required, probability: null, acceptedIds: null, revisionForecast: null, gaps: [gap], applied: [] });
+  if (r.stance !== 'EXECUTABLE') return none(`a ${r.stance} revision is an experiment or a finding, so it is not forecast as a whole plan that meets the goal`);
+  if (r.strategy.opportunityIds.length === 0) return none('the revision executes no opening');
+  try {
+    const read = await Promise.race([
+      forecastRevision({ goalId, revision: r, contract, considered: (brainRun.openings ?? []).map((o) => ({ opportunityId: o.opportunityId, missing: o.missing })) }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`no answer within ${Math.round(REVISION_FORECAST_TIMEOUT_MS / 1000)} s; submit the revision again to re-evaluate it`)), REVISION_FORECAST_TIMEOUT_MS).unref?.()),
+    ]);
+    return read.financial;
+  } catch (err) {
+    return none(`the whole-plan evaluation failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }
 
 /**
@@ -1189,11 +1231,23 @@ async function cardFactsOf(ids: string[]): Promise<CardFacts> {
   return out;
 }
 
-/** The conditions the last REVISE review of a revision proposed. */
+/** Latest verdict per independent principal; another reviewer's PASS cannot erase dissent. */
+export function activeIndependentReviews(reviews: readonly PlanReview[], author: PlanExecutor): PlanReview[] {
+  const latest = new Map<string, PlanReview>();
+  for (const review of reviews) {
+    if (principalOf(review.reviewer.id) === principalOf(author.id)) continue;
+    latest.set(principalOf(review.reviewer.id), review);
+  }
+  return [...latest.values()];
+}
+
+/** All outstanding reviewers' conditions, in stable event order for revision.answers indexes. */
 async function conditionsOn(goalId: string, revisionId: string): Promise<ReviewCondition[]> {
-  const last = (await events(goalId, PLANNING_EVENTS.review)).filter((e) => (e.detail['review'] as PlanReview).revisionId === revisionId).pop();
-  if (!last || (last.detail['review'] as PlanReview).verdict !== 'REVISE') return [];
-  return (last.detail['conditions'] as ReviewCondition[] | undefined) ?? [];
+  const recorded = (await events(goalId, PLANNING_EVENTS.review)).filter((e) => (e.detail['review'] as PlanReview).revisionId === revisionId);
+  const rev = (await revisions(goalId)).find((r) => r.revisionId === revisionId);
+  if (!rev) return [];
+  const active = new Set(activeIndependentReviews(recorded.map((e) => e.detail['review'] as PlanReview), rev.author).filter((r) => r.verdict === 'REVISE'));
+  return recorded.filter((e) => active.has(e.detail['review'] as PlanReview)).flatMap((e) => (e.detail['conditions'] as ReviewCondition[] | undefined) ?? []);
 }
 
 // ------------------------------------------------------------------------------------- state
@@ -1201,7 +1255,7 @@ async function conditionsOn(goalId: string, revisionId: string): Promise<ReviewC
 export async function planningState(goalId: string) {
   const contract = await currentContract(goalId);
   const revs = await revisions(goalId);
-  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary });
+  const checks = (await events(goalId, PLANNING_EVENTS.check)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; problems: CheckProblem[]; trace: CashTrace | null; brain: BrainRunSummary; basis?: PlanBasis });
   const reviews = (await events(goalId, PLANNING_EVENTS.review)).map((e) => ({ ...(e.detail['review'] as PlanReview), conditions: (e.detail['conditions'] as ReviewCondition[] | undefined) ?? [] }));
   const finals = (await events(goalId, PLANNING_EVENTS.final)).map((e) => e.detail as { revisionId: string; digest: string; contractDigest: string; plan: PlanRevision; review: PlanReview; at: string; basis?: PlanBasis; qualification?: FinancialQualification });
   const current = revs[revs.length - 1] ?? null;
@@ -1212,6 +1266,15 @@ export async function planningState(goalId: string) {
   // an objective narrowed to one industry, a cut capital limit and new contradicting evidence each left the old plan
   // reported as current, so no session knew to re-plan).
   const changed = final?.basis ? await basisChanges(goalId, final.basis) : [];
+  if (final) {
+    const dissent = activeIndependentReviews(reviews.filter((r) => r.revisionId === final.revisionId && r.revisionDigest === final.digest), final.plan.author).filter((r) => r.verdict === 'REVISE');
+    if (dissent.length) changed.push('an independent reviewer has an unresolved objection to the published revision');
+    // Do not perpetuate a historical qualification that used only matching opening IDs.
+    if (contract && current && final.revisionId === current.revisionId) {
+      const { RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
+      final.qualification = financialQualification({ revision: current, check: currentCheck, targetCents: contract.terms.targetCents, required: RECOMMENDATION_POLICY.requiredProbability });
+    }
+  }
   const current_ = final && current && final.revisionId === current.revisionId && contract && final.contractDigest === contract.digest && changed.length === 0;
   return {
     contract,
@@ -1299,8 +1362,15 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   if (rev && state.contract && rev.contractDigest !== state.contract.digest) blockers.push('the revision was built on a superseded contract');
   if (!state.currentCheck) blockers.push('the revision has no recorded check');
   else if (state.currentCheck.problems.length) blockers.push(`the revision still has ${state.currentCheck.problems.length} check problem(s): ${state.currentCheck.problems.map((p) => p.code).join(', ')}`);
-  const review = rev ? state.reviews.filter((r) => r.revisionDigest === rev.digest).pop() ?? null : null;
-  if (!review) blockers.push('no review of this exact revision');
+  if (state.currentCheck) {
+    if (state.currentCheck.digest !== rev?.digest || state.currentCheck.contractDigest !== state.contract?.digest) blockers.push('the check does not bind this exact revision and current contract');
+    if (!state.currentCheck.basis) blockers.push('the check predates evidence snapshots; resubmit for a current check');
+    else blockers.push(...await basisChanges(input.goalId, state.currentCheck.basis));
+  }
+  const active = rev ? activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author) : [];
+  for (const dissent of active.filter((r) => r.verdict === 'REVISE')) blockers.push(`unresolved independent review by ${principalOf(dissent.reviewer.id)}: ${dissent.reasons.slice(0, 240)}`);
+  const review = active.filter((r) => r.verdict === 'PASS').pop() ?? null;
+  if (!review) blockers.push('no independent PASS review of this exact revision; an author review is not independent');
   else {
     const { reviewProblem } = await import('../../domain/planReady.ts');
     const why = reviewProblem(review, rev!.digest, null);
@@ -1308,9 +1378,8 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     if (review.verdict !== 'PASS') blockers.push(`the review verdict is ${review.verdict}`);
   }
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers };
-  const brainRun = state.currentCheck!.brain;
-  const weighed = [...rev.strategy.opportunityIds, ...(brainRun?.openings ?? []).map((o) => o.opportunityId), ...(brainRun?.excluded ?? []).map((x) => x.opportunityId)];
-  const basis = await planBasis(input.goalId, weighed);
+  // Publish against the evidence actually checked, never a newly blessed snapshot.
+  const basis = state.currentCheck!.basis!;
   /*
    * The owner's financial-success requirement (2026-11-28): checked and independently reviewed is not "meets the goal".
    * A revision is delivered as the goal's plan only when Brain's own acceptance, recorded with this revision's check,
@@ -1333,7 +1402,8 @@ export async function sessionReviewFor(goalId: string): Promise<{ review: PlanRe
   const state = await planningState(goalId).catch(() => null);
   if (!state?.current) return { review: null, planDigest: null };
   const rev = state.final?.plan ?? state.current;
-  return { review: state.reviews.filter((r) => r.revisionDigest === rev.digest).pop() ?? null, planDigest: rev.digest };
+  const active = activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author);
+  return { review: active.find((r) => r.verdict === 'REVISE') ?? active.filter((r) => r.verdict === 'PASS').pop() ?? active.pop() ?? null, planDigest: rev.digest };
 }
 
 /** Link an opening the session relies on (e.g. one filed by discovery) to the goal, so context and checks see it. */

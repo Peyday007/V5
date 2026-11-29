@@ -281,7 +281,11 @@ export interface PlanRevisionInput {
    * link it rests on is unestablished (price: OFFER_AND_PRICE, capital: ECONOMICS, settlesDay: SETTLES_IN_TIME): an
    * unknown stays unknown, and a known figure is never left out.
    */
-  members?: { opportunityId: string; deals: number | null; price: number | null; directCost: number | null; capital: number | null; settlesDay?: number | null; /** Owner hours the deals take in all, when the goal limits them. */ ownerHours?: number | null; /** The most deals the evidence supports from this payer population (1 for one organisation's single order); deals never exceed it. */ dealsMax?: number | null }[];
+  members?: { opportunityId: string; deals: number | null; price: number | null; directCost: number | null; capital: number | null; settlesDay?: number | null; /** Owner hours the deals take in all, when the goal limits them. */ ownerHours?: number | null; /** The most deals the evidence supports from this payer population (1 for one organisation's single order); deals never exceed it. */ dealsMax?: number | null;
+    /** The prospects the plan contacts for this member inside the window (its outreach volume); the whole-plan forecast spreads them over the selling days. */
+    contacts?: number | null;
+    /** The deliveries its performer can complete inside the window (supplier or Brain throughput); a forecast never counts more deals than this. */
+    capacity?: number | null }[];
   /** The chain links the plan's validation test or research measures (what would resolve the unknowns). */
   resolves?: string[];
   /** Where the session's chain judgement differs from Brain's planner (BrainFacts.links): the link and the evidence-based reason. */
@@ -322,7 +326,7 @@ export const REVISION_SCHEMA = {
     excluded: { type: 'array', items: { type: 'object', required: ['opportunityId', 'why'], properties: { opportunityId: { type: 'string' }, why: { type: 'string' } } } },
     members: {
       type: 'array',
-      items: { type: 'object', required: ['opportunityId'], properties: { opportunityId: { type: 'string' }, deals: num, price: num, directCost: num, capital: num, settlesDay: num, ownerHours: { type: ['number', 'null'], description: 'Owner hours the deals take in all; required when the goal limits owner hours.' }, dealsMax: { type: ['number', 'null'], description: 'The most deals the evidence supports from this payer population (1 for one organisation\'s single order).' } } },
+      items: { type: 'object', required: ['opportunityId'], properties: { opportunityId: { type: 'string' }, deals: num, price: num, directCost: num, capital: num, settlesDay: num, ownerHours: { type: ['number', 'null'], description: 'Owner hours the deals take in all; required when the goal limits owner hours.' }, dealsMax: { type: ['number', 'null'], description: 'The most deals the evidence supports from this payer population (1 for one organisation\'s single order).' }, contacts: { type: ['number', 'null'], description: 'Prospects contacted for this member inside the window: the outreach volume the whole-plan forecast evaluates.' }, capacity: { type: ['number', 'null'], description: 'Deliveries its performer can complete inside the window; required when a provider delivers.' } } },
     },
     steps: {
       type: 'array',
@@ -446,6 +450,7 @@ export function revisionDigest(r: PlanRevisionInput): string {
 
 export type CheckCode =
   | 'STALE_CONTRACT'
+  | 'BASIS_CHANGED_DURING_CHECK'
   | 'INCOMPLETE_OUTPUT'
   | 'CHAIN_STEP_MISSING'
   | 'STEP_FIELD_ABSENT'
@@ -1019,6 +1024,32 @@ export interface FinancialAcceptance {
   probability: { value: number; lowerBound: number; basis: string; sample: number } | null;
   /** The openings the accepted plan executes; null when nothing is accepted. */
   acceptedIds: string[] | null;
+  /**
+   * Set only by a server-side evaluator that forecast this exact revision and contract.
+   * A goal-level search result has no such binding. Copying its probability and adding
+   * this digest is not an evaluation and must never be used to populate this field.
+   */
+  revisionForecast?: RevisionForecastBinding | null;
+  /**
+   * What the server-side whole-plan evaluation of the revision could not represent or evidence (`forecastRevision`):
+   * each one is a reason the revision does not qualify, never silently dropped.
+   */
+  gaps?: string[];
+  /** How the evaluation read the revision's structured inputs, for the reviewer: one line per input. */
+  applied?: string[];
+}
+
+/**
+ * The binding a whole-plan evaluation of one exact revision under one exact contract leaves (`forecastRevision`), with
+ * the identity of what it evaluated: the digest of the engine's input and the engine's own reading of it.
+ */
+export interface RevisionForecastBinding {
+  revisionDigest: string;
+  contractDigest: string;
+  scope: 'WHOLE_PLAN';
+  /** The digest of the exact quant-engine input the revision was mapped to (`evaluationKey`). */
+  inputsKey?: string;
+  engine?: { worlds: number; basis: string; reach: number | null; members: string[] };
 }
 
 /** Whether a revision may be delivered as satisfying the owner's financial goal, and every reason it may not. */
@@ -1083,10 +1114,16 @@ export function financialQualification(input: {
     if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) reasons.push(`the probability's basis ${p.basis} is not evidence of reaching the target`);
     if (p.lowerBound < required) reasons.push(`the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)}`);
     if (p.basis !== 'TARGET_MET') {
+      const bound = financial.revisionForecast;
+      if (!bound || bound.revisionDigest !== r.digest || bound.contractDigest !== r.contractDigest || bound.scope !== 'WHOLE_PLAN') {
+        reasons.push('the financial forecast did not evaluate this exact revision and contract as a whole plan; matching opening IDs alone is insufficient');
+      }
       const accepted = new Set(financial.acceptedIds ?? []);
       const same = accepted.size > 0 && accepted.size === own.size && [...own].every((id) => accepted.has(id));
       if (!same) reasons.push(`Brain accepted a different plan (${[...accepted].join(', ') || 'none'}), not this revision's openings (${[...own].join(', ') || 'none'})`);
     }
   }
+  // What the whole-plan evaluation could not represent or evidence is named, whatever its status (never silently dropped).
+  for (const gap of financial?.gaps ?? []) reasons.push(`the whole-plan forecast could not evaluate it: ${gap}`);
   return { qualifies: reasons.length === 0, required, probability: financial?.probability ?? null, reasons };
 }

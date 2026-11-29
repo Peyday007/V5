@@ -6,7 +6,7 @@
  * tests/sessionPlanningPath.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { financialQualification, type FinancialAcceptance, type PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
+import { financialQualification, revisionDigest, type FinancialAcceptance, type PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
 import { RECOMMENDATION_POLICY } from '../server/services/goals/plan.ts';
 
 const OPP = 'cop_test_opening';
@@ -19,7 +19,8 @@ const rev = (over: Partial<PlanRevisionInput> = {}): PlanRevisionInput & { diges
   ...over, digest: 'd1',
 });
 const accepted = (over: Partial<FinancialAcceptance> = {}): FinancialAcceptance => ({
-  status: 'ACCEPTED', required: 0.9, probability: { value: 0.96, lowerBound: 0.92, basis: 'EVIDENCED_PORTFOLIO', sample: 40 }, acceptedIds: [OPP], ...over,
+  status: 'ACCEPTED', required: 0.9, probability: { value: 0.96, lowerBound: 0.92, basis: 'EVIDENCED_PORTFOLIO', sample: 40 }, acceptedIds: [OPP],
+  revisionForecast: { revisionDigest: 'd1', contractDigest: 'c', scope: 'WHOLE_PLAN' }, ...over,
 });
 type Check = { digest: string; problems: unknown[]; trace: { collectedInWindowCents: number } | null; brain: { completed: boolean; error: string | null; financial: FinancialAcceptance | null } | null };
 const check = (financial: FinancialAcceptance | null, over: Partial<Check> = {}): Check => ({
@@ -53,6 +54,37 @@ describe('a revision satisfies the goal only on Brain’s defensible ≥90% acce
     const q = judge(rev(), check(accepted({ acceptedIds: ['cop_another_opening'] })));
     expect(q.qualifies).toBe(false);
     expect(q.reasons.join(' ')).toMatch(/Brain accepted a different plan/);
+  });
+
+  it('matching opening IDs cannot transfer a goal-level forecast to an unevaluated revision', () => {
+    expect(judge(rev(), check(accepted({ revisionForecast: null }))).reasons.join(' ')).toMatch(/matching opening IDs alone is insufficient/);
+    const { revisionForecast: _bound, ...old } = accepted();
+    expect(judge(rev(), check(old)).qualifies).toBe(false);
+  });
+
+  it('a newly checked plan cannot borrow the old forecast after price, costs, outreach or timing changes', () => {
+    const original = rev();
+    const oldDigest = revisionDigest(original);
+    const financial = accepted({ revisionForecast: { revisionDigest: oldDigest, contractDigest: 'c', scope: 'WHOLE_PLAN' } });
+    for (const change of [
+      { steps: [{ ...original.steps[0]!, priceCents: 200_000 }] },
+      { steps: [{ ...original.steps[0]!, costCents: 20_000 }] },
+      { quantities: [...original.quantities, { name: 'contacts per day', status: 'EVIDENCED' as const, value: 50, unit: 'contacts/day', sources: ['s1'], needs: null }] },
+      { steps: [{ ...original.steps[0]!, day: 29 }] },
+      { cash: [{ day: 30, kind: 'RECEIPT' as const, amountCents: 1_000_000, label: 'payments', settlesDay: 35 }] },
+    ]) {
+      const edited = { ...original, ...change };
+      const digest = revisionDigest(edited);
+      const changed = { ...edited, digest };
+      expect(digest).not.toBe(oldDigest);
+      expect(judge(changed, check(financial, { digest })).qualifies).toBe(false);
+    }
+    expect(judge(rev({ contractDigest: 'new-contract' })).qualifies).toBe(false);
+  });
+
+  it('sales-only odds are not a whole-plan forecast, while the collected ledger needs no future forecast', () => {
+    expect(judge(rev(), check(accepted({ revisionForecast: { revisionDigest: 'd1', contractDigest: 'c', scope: 'SALES_ONLY' as never } }))).qualifies).toBe(false);
+    expect(judge(rev(), check(accepted({ revisionForecast: null, acceptedIds: [], probability: { value: 1, lowerBound: 1, basis: 'TARGET_MET', sample: 1 } }))).qualifies).toBe(true);
   });
 
   it('an acceptance recorded with an earlier revision’s check does not count', () => {

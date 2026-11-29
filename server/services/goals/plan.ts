@@ -79,7 +79,7 @@ import { composeBuyerMessage } from '../cash/outreach.ts';
 import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
-import type { QuantitativeInference } from '../../domain/sessionPlanning.ts';
+import type { ContractTerms, FinancialAcceptance, PlanRevisionInput, QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
@@ -105,7 +105,7 @@ import type { ScenarioResult } from '../../domain/scenario.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { decideResearch, type ResearchDecision } from '../quant/deadline.ts';
 import { goalExecutionPolicy, MAX_CONCURRENT_SALES, type GoalExecutionPolicy } from '../../domain/goalPolicy.ts';
-import { heldEvaluation, inputEvidence, type GoalPortfolio, type InputEvidence, type PortfolioCombination, type UnpricedPopulation } from './portfolio.ts';
+import { established, evaluationKey, heldEvaluation, inputEvidence, statedContactsPerDay, type evaluateGoalPortfolio, type PlannedOpening, type GoalPortfolio, type InputEvidence, type PortfolioCombination, type UnpricedPopulation } from './portfolio.ts';
 import { sendCommitteeNeeds, sendPlanQuestions, sendPortfolioNeeds } from './portfolioNeeds.ts';
 import { diagnoseGoalResearch, diagnosisInstructions, recentGoalRounds, type ResearchDiagnosis } from './researchYield.ts';
 import type { EvidenceTier } from '../../domain/quant.ts';
@@ -3254,6 +3254,336 @@ async function supportedDistribution(
     degraded.push(`supported-legs evaluation: ${errorText(error)} (no supported figure is stated)`);
     return null;
   }
+}
+
+// ------------------------------------------------------------------------- whole-plan forecast of one revision
+
+type PortfolioInput = Parameters<typeof evaluateGoalPortfolio>[0];
+
+/** The structured part of a session plan revision a whole-plan forecast reads. Its prose is never read for a number. */
+export type RevisionPlanInputs = Pick<PlanRevisionInput, 'strategy' | 'members' | 'cash' | 'steps'>;
+/** The contract terms the forecast is evaluated under. */
+export type RevisionPlanTerms = Pick<ContractTerms, 'targetCents' | 'windowDays' | 'totalSpendCapCents' | 'preProofSpendCapCents' | 'exposureCapCents' | 'ownerHoursPerWeek'>;
+
+/** The steps that sell: outreach starts at the first of them. */
+const SELLING_STEPS: ReadonlySet<string> = new Set(['REACH', 'OFFER', 'SELL']);
+
+/** The highest end of an input: its figure, else the top of its distribution or range. */
+function topOf(x: ModelInput): number | null {
+  if (x.value !== null) return x.value;
+  const d = x.distribution;
+  if (d?.kind === 'FIXED') return d.value;
+  if (d && (d.kind === 'RANGE' || d.kind === 'TRIANGULAR' || d.kind === 'NORMAL')) return d.max;
+  if (d?.kind === 'EMPIRICAL' && d.values.length > 0) return Math.max(...d.values);
+  return x.high ?? x.inferred?.p90 ?? null;
+}
+
+/** The lowest end of an input: its figure, else the bottom of its distribution or range. */
+function bottomOf(x: ModelInput): number | null {
+  if (x.value !== null) return x.value;
+  const d = x.distribution;
+  if (d?.kind === 'FIXED') return d.value;
+  if (d && (d.kind === 'RANGE' || d.kind === 'TRIANGULAR' || d.kind === 'NORMAL')) return d.min;
+  if (d?.kind === 'EMPIRICAL' && d.values.length > 0) return Math.min(...d.values);
+  return x.low ?? x.inferred?.p10 ?? null;
+}
+
+/** The revision's own figure as a fixed input, keeping what the model's input rests on (its provenance and source). */
+function fixedAt(x: ModelInput, value: number, note: string): ModelInput {
+  return { value, low: value, high: value, provenance: x.provenance, source: x.source, note };
+}
+
+/**
+ * A figure whose higher value is worse for the plan (a direct cost, the money tied up, the days to cash, owner hours):
+ * the revision's figure is evaluated when it is no better than everything the evidence allows (at or above the top of
+ * the model's input), so stating it can only make the forecast more cautious. A figure better than the evidence is a
+ * gap: the revision would be forecast on a cost, a delay or an outlay nobody established.
+ */
+function noBetterThanEvidence(x: ModelInput, stated: number, what: string, gaps: string[], applied: string[], requireEvidence = true): ModelInput {
+  if (requireEvidence && !established(x)) {
+    gaps.push(`${what}: Brain's model holds no evidence for it (${x.note || 'unestablished'}), so the revision's ${stated} cannot be evaluated as evidence`);
+    return x;
+  }
+  const top = topOf(x);
+  if (top !== null && stated + 1e-9 < top) {
+    gaps.push(`${what}: the revision states ${stated}, more favourable than the ${top} the evidence allows`);
+    return x;
+  }
+  applied.push(`${what}: evaluated at the revision's ${stated}${top !== null ? ` (the evidence allows at most ${top})` : ''}`);
+  return fixedAt(x, stated, `the revision's ${what}, at or above what the evidence holds`);
+}
+
+/**
+ * The revision's structured inputs mapped onto the quant engine's input for exactly its strategy's openings, under its
+ * contract (pure). Every material input either changes what is evaluated or is returned as a gap; none is dropped.
+ *
+ *   price            fixed at the revision's price when it is at or under the lowest price the evidence shows; above
+ *                    it, a gap (a higher price than buyers are shown to pay is not evidence of conversion at it)
+ *   directCost,      fixed at the revision's figure when it is at or above the evidence's top (`noBetterThanEvidence`)
+ *   capital, owner
+ *   hours
+ *   settlement and   days to cash, at least the days from the first selling step to the later of the first receipt's
+ *   delivery timing  settlement and the first delivery
+ *   schedule         the engine's window is the contract's window (or the goal's days left, if sooner) less the
+ *                    day selling starts
+ *   outreach volume  `members[].contacts` over the selling days, within the owner's stated sending capacity
+ *   delivery         the deals a member can count are capped at `capacity` and `dealsMax`; a provider's delivery
+ *   capacity         without a stated capacity, a delivery step nobody performs or whose capability is not present,
+ *                    or no delivery step at all, is a gap
+ *   costs and fees   every SPEND, FEE and REFUND in the cash schedule beyond the members' direct cost × deals is money
+ *                    committed (`committed.spend`), counted against the spending ceiling and the cash kept
+ *   contract         the target (less what is collected), the window, the total-spend and exposure caps (the tighter
+ *                    is the ceiling), the pre-proof cap and the owner's weekly hours
+ */
+export function revisionPortfolioInput(
+  base: PortfolioInput,
+  revision: RevisionPlanInputs,
+  terms: RevisionPlanTerms,
+  context: { collected: number },
+): { input: PortfolioInput | null; applied: string[]; gaps: string[] } {
+  const gaps: string[] = [];
+  const applied: string[] = [];
+  const ids = [...new Set(revision.strategy.opportunityIds)];
+  if (ids.length === 0) return { input: null, applied, gaps: ['the revision executes no opening'] };
+  const steps = revision.steps ?? [];
+  const cash = revision.cash ?? [];
+  const members = revision.members ?? [];
+
+  // The schedule: selling starts at the first selling step, inside the contract's window — or the goal's own days
+  // left, when its due date comes sooner (the earlier deadline binds).
+  const window = Math.min(terms.windowDays ?? base.daysLeft, base.daysLeft);
+  const selling = steps.filter((s) => SELLING_STEPS.has(s.kind));
+  if (selling.some((s) => s.day === null)) gaps.push(`selling step(s) ${selling.filter((s) => s.day === null).map((s) => s.id).join(', ')} have no day: the schedule cannot be evaluated`);
+  const start = Math.max(0, Math.min(...selling.map((s) => s.day ?? 0), window));
+  const sellingStart = selling.length > 0 ? start : 0;
+  const daysLeft = window - sellingStart;
+  if (daysLeft <= 0) gaps.push(`selling starts on day ${sellingStart}, at or after the end of the ${window}-day window`);
+  applied.push(`schedule: selling from day ${sellingStart} of the ${window}-day window, ${Math.max(0, daysLeft)} selling days evaluated`);
+
+  // Settlement and delivery timing: a deal's cycle runs until its cash settles and its work is delivered.
+  const receipts = cash.filter((e) => e.kind === 'RECEIPT');
+  const delivers = steps.filter((s) => s.kind === 'DELIVER');
+  if (receipts.length === 0) gaps.push('the cash schedule has no receipt: when customer cash settles is unstated');
+  const firstCash = receipts.length > 0 ? Math.min(...receipts.map((e) => e.settlesDay ?? e.day)) : null;
+  if (delivers.length === 0) gaps.push('the plan has no delivery step: who delivers, when and at what capacity is unstated');
+  if (delivers.some((s) => s.day === null)) gaps.push(`delivery step(s) ${delivers.filter((s) => s.day === null).map((s) => s.id).join(', ')} have no day`);
+  const firstDelivery = delivers.length > 0 && delivers.every((s) => s.day !== null) ? Math.min(...delivers.map((s) => s.day!)) : null;
+  const lateDelivery = delivers.filter((s) => s.day !== null && s.day > window);
+  if (lateDelivery.length) gaps.push(`delivery step(s) ${lateDelivery.map((s) => s.id).join(', ')} fall after the ${window}-day window`);
+  const lateCash = receipts.filter((e) => (e.settlesDay ?? e.day) > window);
+  if (lateCash.length) applied.push(`receipts settling after day ${window} are outside the window and count nothing`);
+  const cycle = firstCash === null ? null : Math.max(firstCash, firstDelivery ?? firstCash) - sellingStart;
+
+  // Delivery capacity: each delivery step's performer and capability, as Brain read them at submission.
+  const providerDelivers = delivers.some((s) => s.executor?.performedBy === 'PROVIDER' || (!s.executor && s.performer !== null && s.performer !== 'BRAIN' && s.performer !== 'OWNER'));
+  for (const s of delivers) {
+    if (!s.executor || s.executor.performedBy === 'NOT_ESTABLISHED') gaps.push(`delivery step ${s.id}: nobody established performs it`);
+    for (const c of s.executor?.capabilities ?? []) if (c.state !== 'PRESENT') gaps.push(`delivery step ${s.id}: its capability ${c.id} is ${c.state}, so delivering it is not established`);
+  }
+
+  // Outreach volume, within the sending capacity the owner stated.
+  const stated = statedContactsPerDay(base.resources);
+  const capacityPerDay = stated ?? (base.contactsPerDay && established(base.contactsPerDay) ? base.contactsPerDay.value : null);
+  let contacts = 0;
+  let outreachMembers = 0;
+
+  const openings: PlannedOpening[] = [];
+  let perDealSpend = 0;
+  for (const id of ids) {
+    const one = base.openings.find((o) => o.opportunity.id === id);
+    if (!one) {
+      gaps.push(`${id}: not among the openings Brain's model of this goal holds, so nothing about it can be evaluated`);
+      continue;
+    }
+    const m = members.find((x) => x.opportunityId === id);
+    if (!m) {
+      gaps.push(`${id}: the revision states no structured arithmetic for it (members: price, deals, direct cost, capital, settlement)`);
+      continue;
+    }
+    const name = `${id}`;
+    let next: PlannedOpening = { ...one };
+    // Price: never above what buyers are shown to pay.
+    if (m.price === null || !Number.isFinite(m.price)) gaps.push(`${name}: the revision states no price`);
+    else if (!established(one.price)) gaps.push(`${name}: price: Brain's model holds no evidence that buyers pay it (${one.price.note || 'unestablished'})`);
+    else {
+      const floor = bottomOf(one.price);
+      if (floor === null || m.price > floor + 1e-9) gaps.push(`${name}: price: the revision charges ${m.price}, above the ${floor ?? 'unknown'} the evidence shows buyers pay; conversion at that price is not evidenced`);
+      else {
+        next.price = fixedAt(one.price, m.price, "the revision's price, at or under what buyers are shown to pay");
+        applied.push(`${name}: price evaluated at the revision's ${m.price} (the evidence shows ${floor})`);
+      }
+    }
+    if (m.directCost === null || !Number.isFinite(m.directCost)) gaps.push(`${name}: the revision states no direct cost per deal`);
+    else {
+      next.directCost = noBetterThanEvidence(one.directCost, m.directCost, `${name}: direct cost per deal`, gaps, applied);
+      perDealSpend += m.directCost * Math.max(0, m.deals ?? 0);
+    }
+    if (m.capital === null || !Number.isFinite(m.capital)) gaps.push(`${name}: the revision states no capital one cycle ties up`);
+    else next.capital = noBetterThanEvidence(one.capital, m.capital, `${name}: money tied up`, gaps, applied);
+    if (m.deals === null || !Number.isFinite(m.deals) || m.deals <= 0) gaps.push(`${name}: the revision counts no deals`);
+    // Settlement and delivery timing.
+    if (m.settlesDay !== undefined && m.settlesDay !== null && m.settlesDay > window) gaps.push(`${name}: its cash settles on day ${m.settlesDay}, after the ${window}-day window`);
+    if (cycle !== null) next.daysToCash = noBetterThanEvidence(one.daysToCash, Math.max(0, cycle), `${name}: days from the first sale to settled cash and delivery`, gaps, applied);
+    // Owner hours, per deal, when the goal or contract limits them.
+    const limitsHours = terms.ownerHoursPerWeek !== null || (base.hours !== null && base.hours !== undefined);
+    if (m.ownerHours !== undefined && m.ownerHours !== null && m.deals) {
+      next.hours = noBetterThanEvidence(one.hours, m.ownerHours / m.deals, `${name}: owner hours per deal`, gaps, applied, false);
+    } else if (limitsHours) gaps.push(`${name}: the goal limits owner hours and the revision states none for it`);
+    // Deals the market and the performer can take.
+    const caps = [m.dealsMax, m.capacity].filter((x): x is number => x !== null && x !== undefined && Number.isFinite(x));
+    if (providerDelivers && (m.capacity === null || m.capacity === undefined)) gaps.push(`${name}: a provider delivers it and the revision states no delivery capacity (deliveries the provider can complete in the window)`);
+    const volumeTop = topOf(one.volume);
+    if (m.deals && volumeTop !== null && m.deals > volumeTop + 1e-9) gaps.push(`${name}: the revision counts ${m.deals} deals, more than the ${volumeTop} the market evidence holds`);
+    if (caps.length > 0) {
+      const cap = Math.min(...caps);
+      if (m.deals && m.deals > cap + 1e-9) gaps.push(`${name}: the revision counts ${m.deals} deals, more than its stated capacity of ${cap}`);
+      if (volumeTop === null || cap < volumeTop) {
+        const held = Math.min(cap, bottomOf(one.volume) ?? cap);
+        next.volume = fixedAt(one.volume, held, `capped at the revision's stated capacity of ${cap} deals`);
+        applied.push(`${name}: deals capped at ${held} (capacity ${cap})`);
+      }
+    }
+    // Outreach: only a repeatable play with no agreed money and no channel of its own sells through the shared outreach.
+    if (one.repeatable && one.agreedValue === 0 && !one.channel) {
+      outreachMembers += 1;
+      if (m.contacts === undefined || m.contacts === null || !Number.isFinite(m.contacts)) gaps.push(`${name}: the revision states no outreach volume (members.contacts) for it`);
+      else contacts += Math.max(0, m.contacts);
+    }
+    openings.push(next);
+  }
+  let contactsPerDay: ModelInput | undefined;
+  if (outreachMembers > 0 && daysLeft > 0) {
+    const perDay = contacts / daysLeft;
+    if (capacityPerDay === null) gaps.push(`outreach: the revision contacts ${contacts} prospects (${Math.round(perDay * 10) / 10} a day), and no sending capacity is evidenced: the goal states none`);
+    else if (perDay > capacityPerDay + 1e-9) gaps.push(`outreach: the revision contacts ${Math.round(perDay * 10) / 10} prospects a day, more than the ${capacityPerDay} a day the goal's stated sending capacity carries`);
+    else {
+      contactsPerDay = { value: perDay, low: perDay, high: perDay, provenance: 'EVIDENCE', source: { kind: 'PERSON', ref: 'goal resources' }, note: `the revision's ${contacts} contacts over ${daysLeft} selling days, within the stated ${capacityPerDay} a day` };
+      applied.push(`outreach: ${contacts} contacts over ${daysLeft} days = ${Math.round(perDay * 10) / 10} a day (capacity ${capacityPerDay})`);
+    }
+  }
+  // Costs and fees: everything the schedule pays beyond the members' direct costs is committed money.
+  const outflows = cash.filter((e) => e.kind === 'SPEND' || e.kind === 'FEE' || e.kind === 'REFUND').reduce((sum, e) => sum + e.amountCents, 0) / 100;
+  const fixedSpend = outflows - perDealSpend;
+  if (fixedSpend < -0.5) gaps.push(`costs: the cash schedule pays ${outflows}, less than the ${perDealSpend} the members' direct cost × deals require; costs are missing from the schedule`);
+  const committedSpend = Math.max(0, fixedSpend);
+  applied.push(`costs: ${outflows} paid in the schedule, ${perDealSpend} as direct cost × deals, ${committedSpend} committed beyond them`);
+  // The contract's limits.
+  const caps = [terms.totalSpendCapCents, terms.exposureCapCents].filter((x): x is number => x !== null);
+  const ceiling = caps.length > 0 ? Math.min(...caps) / 100 : base.capitalCeiling;
+  const hours = terms.ownerHoursPerWeek !== null ? Math.min((terms.ownerHoursPerWeek * window) / 7, base.hours ?? Number.POSITIVE_INFINITY) : (base.hours ?? null);
+  const remaining = Math.max(0, terms.targetCents / 100 - context.collected);
+  applied.push(`contract: ${remaining} still to collect, ceiling ${ceiling ?? 'none'}, before proof ${terms.preProofSpendCapCents === null ? (base.beforeProof ?? 'none') : terms.preProofSpendCapCents / 100}, owner hours ${hours ?? 'unlimited'}`);
+  if (openings.length === 0) return { input: null, applied, gaps };
+  const { reserve: _reserve, ...limits } = base;
+  return {
+    input: {
+      ...limits,
+      openings,
+      remaining,
+      daysLeft: Math.max(1, daysLeft),
+      capitalCeiling: ceiling,
+      beforeProof: terms.preProofSpendCapCents === null ? base.beforeProof : terms.preProofSpendCapCents / 100,
+      hours: hours === null || !Number.isFinite(hours) ? null : hours,
+      ...(contactsPerDay ? { contactsPerDay } : {}),
+      committed: { capital: base.committed?.capital ?? 0, spend: (base.committed?.spend ?? 0) + committedSpend },
+    },
+    applied,
+    gaps,
+  };
+}
+
+/** What evaluating one revision on its own inputs produced: the acceptance it earned and everything it could not evaluate. */
+export interface RevisionForecastReading {
+  financial: FinancialAcceptance;
+  acceptance: PlanAcceptance | null;
+  portfolio: GoalPortfolio | null;
+}
+
+/**
+ * Brain's whole-plan forecast of one exact revision under one exact contract (owner, 2026-11-28; the final-plan
+ * handoff): the goal's model is composed as the plan read composes it (`composeGoalModel`), the revision's structured
+ * inputs are applied to exactly its strategy's openings (`revisionPortfolioInput`), the quant engine evaluates them
+ * (`evaluateGoalPortfolio`, on the shared pool), and the owner's acceptance rule judges the result (`judgeAcceptance`).
+ *
+ * `revisionForecast` is set only when that evaluation, with no gap, ACCEPTED exactly the revision's openings: it is
+ * never the goal-level search's acceptance with a digest added. This Brain's record of other plans
+ * (MEASURED_RECORD) is not a forecast of this revision, so it is not consulted.
+ */
+export function forecastRevision(input: {
+  goalId: string;
+  revision: RevisionPlanInputs & { digest: string };
+  contract: { digest: string; terms: RevisionPlanTerms };
+  /** Brain's planner's judgement of each opening's chain links (the check's planner run). */
+  considered: ReadonlyArray<{ opportunityId: string; missing: readonly string[] }>;
+  now?: Date;
+}): Promise<RevisionForecastReading> {
+  return withReadScope(() => forecastRevisionUnscoped(input));
+}
+
+async function forecastRevisionUnscoped(input: Parameters<typeof forecastRevision>[0]): Promise<RevisionForecastReading> {
+  const now = input.now ?? new Date();
+  const required = RECOMMENDATION_POLICY.requiredProbability;
+  const unevaluated = (gaps: string[], applied: string[] = [], status = 'NOT_EVALUATED'): RevisionForecastReading => ({
+    financial: { status, required, probability: null, acceptedIds: null, revisionForecast: null, gaps, applied },
+    acceptance: null,
+    portfolio: null,
+  });
+  const goal = await getWorkstream(input.goalId);
+  if (!goal) return unevaluated([`no goal ${input.goalId}`]);
+  const target = await readTarget(goal, now);
+  if (!target) return unevaluated(['the goal has no target Brain can read']);
+  const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, required);
+  const bar = Math.max(required, objective.requiredConfidence.value);
+  if (target.achieved) {
+    // The ledger already holds the target: that is TARGET_MET, read from money received, not a forecast.
+    const met = judgeAcceptance({ achieved: true, chosen: null, portfolio: null, measuredChance: null, considered: [], objective });
+    return { financial: { status: met.status, required: met.required, probability: met.probability ? { value: met.probability.value, lowerBound: met.probability.lowerBound, basis: met.probability.basis, sample: met.probability.sample } : null, acceptedIds: [], revisionForecast: null, gaps: [], applied: ['the ledger holds the target'] }, acceptance: met, portfolio: null };
+  }
+  const ids = input.revision.strategy.opportunityIds;
+  const arrangements = ids.some(isArrangementId) ? await goalArrangements(goal, target, now).catch(() => [] as ConstructedArrangement[]) : [];
+  const delivers = (await executionFrame(target.projectId, target.currency))?.delivers ?? [];
+  const model = await composeGoalModel({ goal, target, now, arrangements, delivers });
+  if (!model.portfolioInput) return unevaluated([`Brain's model of this goal evaluates nothing: ${model.refusal ?? 'no opening could be modelled'}`]);
+  const collected = Math.max(0, (target.targetCents - target.remainingCents) / 100);
+  const mapped = revisionPortfolioInput(model.portfolioInput, input.revision, input.contract.terms, { collected });
+  if (!mapped.input) return unevaluated(mapped.gaps, mapped.applied);
+  const portfolio = await heldEvaluation(mapped.input, async (one) => {
+    const evaluator = sharedEvaluator();
+    try {
+      return await evaluator.evaluate(one);
+    } finally {
+      await evaluator.close();
+    }
+  });
+  const considered = input.considered.map((c) => ({ opportunityId: c.opportunityId, missing: c.missing.filter((l): l is ChainLink => (CHAIN_LINKS as readonly string[]).includes(l)) }));
+  const acceptance = judgeAcceptance({ achieved: false, chosen: null, portfolio, measuredChance: null, considered, required: bar });
+  const gaps = [...mapped.gaps];
+  const acceptedIds = acceptance.accepted ? [...new Set(acceptance.accepted.opportunityIds)] : null;
+  const own = new Set(ids);
+  if (acceptance.status === 'ACCEPTED' && (!acceptedIds || acceptedIds.length !== own.size || !acceptedIds.every((id) => own.has(id)))) {
+    gaps.push(`the engine's best combination executes ${(acceptedIds ?? []).join(', ') || 'nothing'}, not every opening the revision executes`);
+  }
+  for (const d of portfolio.demand) if (d.refused || d.heldOut) gaps.push(`${d.opportunityId}: ${d.refused ?? d.heldOut}`);
+  // What holds the engine's claim when it is not 90% (its statistics, or the review its challenge requires), in its own words.
+  if (acceptance.status !== 'ACCEPTED' && portfolio.assurance && !portfolio.assurance.claimsAtLeast90 && portfolio.assurance.reason) gaps.push(`engine assurance: ${portfolio.assurance.reason.slice(0, 500)}`);
+  const accepted = acceptance.status === 'ACCEPTED' && gaps.length === 0 && !!acceptance.probability;
+  const engine = { worlds: portfolio.worlds, basis: portfolio.basis, reach: portfolio.best?.reach ?? null, members: [...new Set(portfolio.best?.members.map((m) => m.opportunityId) ?? [])] };
+  return {
+    financial: {
+      // An acceptance with a gap beside it is not an acceptance of this revision: its status says so.
+      status: acceptance.status === 'ACCEPTED' && !accepted ? 'INCOMPLETE' : acceptance.status,
+      required: acceptance.required,
+      probability: accepted && acceptance.probability ? { value: acceptance.probability.value, lowerBound: acceptance.probability.lowerBound, basis: acceptance.probability.basis, sample: acceptance.probability.sample } : null,
+      acceptedIds: accepted ? acceptedIds : null,
+      revisionForecast: accepted ? { revisionDigest: input.revision.digest, contractDigest: input.contract.digest, scope: 'WHOLE_PLAN', inputsKey: evaluationKey(mapped.input), engine } : null,
+      // The engine's own shortfall on the evaluated combination (the first one judgeAcceptance names; the measured
+      // record, never consulted for a revision, is not one).
+      gaps: [...gaps, ...(acceptance.status !== 'ACCEPTED' ? acceptance.shortfalls.slice(0, 1).map((s) => `engine: ${s}`) : [])],
+      applied: mapped.applied,
+    },
+    acceptance,
+    portfolio,
+  };
 }
 
 /** How long a goal's exploration is reused while its inputs are unchanged (§101); after it, the library and the model get another turn. */
