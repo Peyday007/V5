@@ -140,7 +140,7 @@ export interface ModelInput {
    */
   distribution?: VariableSpec;
   /** `observations` counts studies; the evidence in events and populations is `InputSample` (Q2-2). */
-  inferred?: { tier: EvidenceTier; justified: boolean; p10: number; p50: number; p90: number; observations: number } & Partial<InputSample>;
+  inferred?: { tier: EvidenceTier; justified: boolean; p10: number; p50: number; p90: number; observations: number; unit?: string; sources?: SourceRef[]; trace?: string[] } & Partial<InputSample>;
   /**
    * A price that is a broker's or referrer's take of the buyer's price
    * (`commissionRevenue`): the share's range and whether anything filed
@@ -2332,7 +2332,7 @@ export function estimateInput(est: Estimate, scale = 1, what = ''): ModelInput {
     source: exported.sources[0] ?? null,
     note: `inferred${what}: ${exported.note}`,
     distribution: exported.spec,
-    inferred: { tier: est.tier, justified: exported.provenance === 'EVIDENCE', p10: scaled.p10, p50: scaled.p50, p90: scaled.p90, observations: est.used.length, ...inputSample(est) },
+    inferred: { tier: est.tier, justified: exported.provenance === 'EVIDENCE', p10: scaled.p10, p50: scaled.p50, p90: scaled.p90, observations: est.used.length, unit: scale === 1 ? est.unit : undefined, sources: est.sources, trace: est.trace, ...inputSample(est) },
   };
 }
 

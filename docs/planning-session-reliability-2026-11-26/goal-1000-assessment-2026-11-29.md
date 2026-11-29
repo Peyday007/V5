@@ -361,3 +361,22 @@ The figures leave out delivery capacity, refunds and late payment, which must ea
 1. **Authorization to contact buyers:** the 300 defendants above, from the existing accounts, at $0 extra spend. Without it no plan's purchase rate can be measured, and Brain's acceptance cannot pass for any route.
 2. **Re-authorizing Brain's connector in this session:** it was refused at sign-in on 2026-11-29. Brain's checks, financial acceptance and fleet review of the exact final revision run through it.
 3. *(optional)* **A free CourtListener account,** to list defendants exactly. Its web search refused automated reads (HTTP 403), and its API requires an account.
+
+## Correction: quantitative inference does not require this seller's own sales
+
+The statements above that every route needs a purchase rate measured on this
+seller's exact offer, and that public research therefore cannot qualify any
+route, overstate Brain's policy. The existing quantitative engine supports
+justified comparable-population evidence and reconstruction from evidenced
+components (`docs/QUANT.md`). Whether suitable evidence can be obtained is a
+research question; the absence of this seller's own sales does not answer it.
+
+The app must reference the engine's actual inference, including its sources,
+transfer reasoning, unit and uncertainty. It cannot create a probability by
+asserting that a benchmark transfers. Unsupported estimates remain unsupported.
+
+The round-three 0.98 figure is conditional on its sales model and explicitly
+omits delivery, refunds and payment risks. Instructions intended to manage those
+risks do not establish their probabilities, so that figure alone cannot qualify
+the complete financial outcome. No qualifying plan is established by this
+technical correction.

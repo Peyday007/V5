@@ -75,6 +75,25 @@ describe('a revision satisfies the goal only on Brain’s defensible ≥90% acce
     expect(judge(rev({ chain: [{ opportunityId: OPP, missing: ['CONVERSION'] }] })).reasons.join(' ')).toMatch(/chain is incomplete/);
   });
 
+  it('renaming an unsupported assumption ESTIMATE does not qualify it', () => {
+    const r = rev({ quantities: [{ name: 'conversion', status: 'ESTIMATE', value: 0.5, unit: 'share', sources: [], needs: 'research' }] });
+    expect(judge(r).reasons.join(' ')).toMatch(/conversion \(ESTIMATE\)/);
+    // A supported estimate still goes through the existing exact-revision checks and engine acceptance.
+    r.quantities[0]!.sources = ['s1'];
+    expect(judge(r).qualifies).toBe(true);
+  });
+
+  it('non-finite, impossible or reversed probability bounds and empty samples never qualify', () => {
+    for (const probability of [
+      { value: 0.95, lowerBound: Number.NaN, sample: 20 },
+      { value: Number.POSITIVE_INFINITY, lowerBound: 0.95, sample: 20 },
+      { value: 0.91, lowerBound: 0.95, sample: 20 },
+      { value: 1.1, lowerBound: 0.95, sample: 20 },
+      { value: 0.95, lowerBound: 0.92, sample: 0 },
+    ]) expect(judge(rev(), check(accepted({ probability: { ...probability, basis: 'EVIDENCED_PORTFOLIO' } }))).qualifies).toBe(false);
+    expect(judge(rev(), check(accepted({ required: Number.NaN }))).qualifies).toBe(false);
+  });
+
   it('costs and timing: cash short of the target in the window, or any check problem, refuse it', () => {
     expect(judge(rev(), check(accepted(), { trace: { collectedInWindowCents: 900_000 } })).reasons.join(' ')).toMatch(/under the 10000 target/);
     expect(judge(rev(), check(accepted(), { problems: [{ code: 'TOTAL_SPEND_OVER' }] })).reasons.join(' ')).toMatch(/1 problem/);

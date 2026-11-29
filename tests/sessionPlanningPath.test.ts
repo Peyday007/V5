@@ -137,6 +137,8 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const run = await svc.runBrain({ goalId, actor: AUTHOR });
     expect(run.completed).toBe(true);
+    expect(run.committee?.roles.map((r) => r.role)).toEqual(['SKEPTIC', 'INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY']);
+    expect((await svc.planningContext(goalId)).brain?.committee?.fingerprint).toBe(run.committee?.fingerprint);
     expect(run.openings.map((o) => o.opportunityId)).toContain(opp);
     const questions = (await svc.openQuestions(goalId)).filter((one) => one.opportunityId === opp);
     expect(questions.length).toBeGreaterThan(0);
@@ -549,6 +551,38 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(after.contract?.terms).toEqual(before.contract?.terms);
     expect(after.contract?.terms.preProofSpendCapCents).toBe(20_000);
   }, 60_000);
+
+  it('carries an engine reconstruction through stored app context and revision checks without trusting author flags', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { recordWorkstreamEvent, listWorkstreamEvents } = await import('../server/repos/register.ts');
+    const { reconstruct } = await import('../server/services/quant/reconstruct.ts');
+    const { estimateInput } = await import('../server/services/cash/goalScenario.ts');
+    const { inferredInputs } = await import('../server/services/goals/plan.ts');
+    const est = reconstruct({ nodes: [{ key: 'close', label: 'Interested buyers who agree', unit: 'share', kind: 'RATE', min: 0, max: 1,
+      context: { mechanism: 'service', population: 'target' }, material: ['mechanism'],
+      observations: ['a', 'b'].map((id) => ({ id, value: { kind: 'COUNT' as const, successes: 30, trials: 200 }, context: { mechanism: 'service', population: id }, lineage: [id], source: { kind: 'URL' as const, ref: `https://example.test/study-${id}` } })),
+    }] }, 'close').estimates.close!;
+    expect(est.distributionJustified).toBe(true);
+    const empty = { value: null, low: 0, high: 1, provenance: 'UNKNOWN', source: null, note: '' };
+    const inferred = inferredInputs([{ opportunity: { id: opp, title: 'Remote service' }, daysToCash: empty, directCost: empty, capital: empty, close: estimateInput(est), respond: empty } as never]);
+    const previous = (await listWorkstreamEvents(goalId)).filter((e) => e.kind === svc.PLANNING_EVENTS.brain).pop()!.detail['summary'] as import('../server/services/planning/sessionPlanning.ts').BrainRunSummary;
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.brain, summary: 'engine inference on record', detail: { summary: { ...previous, completed: true, error: null, inferred, at: new Date().toISOString() } }, actorRef: 'test' });
+    try {
+      expect((await svc.planningContext(goalId)).brain!.inferred).toEqual(inferred);
+      const r = revision(goalId, digest, opp);
+      r.quantities.push({ name: 'close', status: 'ESTIMATE', value: null, unit: 'share', sources: ['study'], needs: null, inference: { opportunityId: opp, field: 'close' } });
+      r.sources.push({ id: 'study', url: 'https://example.test/study-a', dated: '2026-11-01', claim: '30 agreements from 200 interested buyers', population: 'comparable businesses', matchesBuyer: false });
+      const accepted = await svc.submitRevision({ revision: r, actor: AUTHOR, today: '2026-11-29' });
+      expect(accepted.problems.filter((p) => p.code === 'EVIDENCE_TRANSFER' || p.code === 'QUANT_INFERENCE_INVALID')).toEqual([]);
+      expect(accepted.revision.quantities.at(-1)!.value).toBe(est.p50);
+      r.quantities.at(-1)!.value = 0.99;
+      const forged = await svc.submitRevision({ revision: r, actor: AUTHOR, today: '2026-11-29' });
+      expect(forged.problems.map((p) => p.code)).toContain('QUANT_INFERENCE_INVALID');
+    } finally {
+      await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.brain, summary: 'restore preceding planner reading', detail: { summary: previous }, actorRef: 'test' });
+    }
+  }, 60_000);
+
 });
 
 describe('the decision contract keeps unknowns unknown', () => {
