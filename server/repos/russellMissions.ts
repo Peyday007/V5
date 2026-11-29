@@ -193,6 +193,28 @@ export async function getMission(id: string): Promise<RussellMission | null> {
   return rows[0] ? mapMission(rows[0]) : null;
 }
 
+/**
+ * Many missions by id, keyed, in bounded batches — `getMission` for each.
+ *
+ * A goal read links hundreds of missions, and one statement each was a
+ * round trip each against the hosted database: the goals briefing ran ~10,000
+ * statements and timed out behind the verification's 240 s wait (2026-11-29).
+ * An id with no row is simply absent from the map.
+ */
+export async function getMissions(ids: readonly string[]): Promise<Map<string, RussellMission>> {
+  const out = new Map<string, RussellMission>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const slice = unique.slice(i, i + 200);
+    const rows = await getDb().all<RussellMissionRow>(
+      `SELECT * FROM russell_missions WHERE id IN (${slice.map(() => '?').join(',')})`,
+      slice,
+    );
+    for (const row of rows) out.set(row.id, mapMission(row));
+  }
+  return out;
+}
+
 export async function getMissionByOrchestration(
   orchestrationId: string,
 ): Promise<RussellMission | null> {
@@ -219,6 +241,30 @@ export async function latestMissionForCandidate(
     [candidateId],
   );
   return rows[0] ? mapMission(rows[0]) : null;
+}
+
+/**
+ * `latestMissionForCandidate` for many ideas at once, keyed by idea, in bounded
+ * batches. The same order — attempt, then insertion — so each idea's answer is
+ * the row the single read returns. An idea nothing launched is absent.
+ */
+export async function latestMissionsForCandidates(
+  candidateIds: readonly string[],
+): Promise<Map<string, RussellMission>> {
+  const out = new Map<string, RussellMission>();
+  const unique = [...new Set(candidateIds)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const slice = unique.slice(i, i + 200);
+    const rows = await getDb().all<RussellMissionRow>(
+      `SELECT * FROM russell_missions WHERE candidate_id IN (${slice.map(() => '?').join(',')})
+        ORDER BY attempt DESC, rowid DESC`,
+      slice,
+    );
+    for (const row of rows) {
+      if (row.candidate_id !== null && !out.has(row.candidate_id)) out.set(row.candidate_id, mapMission(row));
+    }
+  }
+  return out;
 }
 
 /** Every mission one idea has had, oldest attempt first. */
@@ -971,6 +1017,29 @@ export async function openRequestFor(missionId: string): Promise<RussellHumanReq
     [missionId],
   );
   return rows[0] ? mapRequest(rows[0]) : null;
+}
+
+/**
+ * `openRequestFor` for many missions at once, keyed by mission, in bounded
+ * batches, in the same order, so each mission's answer is the one the single
+ * read returns.
+ */
+export async function openRequestsFor(missionIds: readonly string[]): Promise<Map<string, RussellHumanRequest>> {
+  const out = new Map<string, RussellHumanRequest>();
+  const unique = [...new Set(missionIds)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const slice = unique.slice(i, i + 200);
+    const rows = await getDb().all<RussellHumanRequestRow>(
+      `SELECT * FROM russell_human_requests
+        WHERE mission_id IN (${slice.map(() => '?').join(',')}) AND state = 'OPEN'
+        ORDER BY created_at, rowid`,
+      slice,
+    );
+    for (const row of rows) {
+      if (row.mission_id !== null && !out.has(row.mission_id)) out.set(row.mission_id, mapRequest(row));
+    }
+  }
+  return out;
 }
 
 export interface AnswerOutcome {

@@ -22,11 +22,12 @@
  */
 import type { LinkKind, WorkstreamLink, WorkstreamState } from '../../domain/register.ts';
 import { getCampaign, getChangeRequest, listUnits } from '../../repos/factory.ts';
-import { getCandidate } from '../../repos/russellCandidates.ts';
-import { getMission } from '../../repos/russellMissions.ts';
+import { getCandidate, getCandidates } from '../../repos/russellCandidates.ts';
+import { getMission, getMissions } from '../../repos/russellMissions.ts';
 import { getConversation } from '../../repos/russellConversations.ts';
 import { getDocument } from '../../repos/documents.ts';
-import { getOrchestration } from '../../repos/research.ts';
+import { getOrchestration, getOrchestrations } from '../../repos/research.ts';
+import type { ResearchOrchestration, RussellCandidate, RussellMission } from '../../domain/types.ts';
 
 /**
  * What one link currently says.
@@ -189,8 +190,46 @@ async function readChangeRequest(link: WorkstreamLink): Promise<LinkReading> {
   };
 }
 
+/**
+ * Every link's reading, in the links' order — `readLink` for each, with the
+ * kinds a goal links by the hundred read in one statement per kind.
+ *
+ * A Cash Mode goal links hundreds of missions, ideas and packets, and one
+ * statement per link was one round trip per link against the hosted
+ * database: the goals briefing ran ~10,000 statements and the hosted
+ * verification's `GET /api/goals` waited 240 s and gave up (2026-11-29).
+ * Each reading is still built from its own row by the same function the single
+ * read uses, so the batch cannot say anything `readLink` would not.
+ */
+export async function readLinks(links: readonly WorkstreamLink[]): Promise<LinkReading[]> {
+  const refs = (kind: LinkKind) => links.filter((one) => one.kind === kind).map((one) => one.ref);
+  const missions = await getMissions(refs('MISSION'));
+  const candidates = await getCandidates(refs('CANDIDATE'));
+  const packets = await getOrchestrations(refs('PACKET'));
+  const readings: LinkReading[] = [];
+  for (const link of links) {
+    switch (link.kind) {
+      case 'MISSION':
+        readings.push(missionReading(link, missions.get(link.ref) ?? null));
+        break;
+      case 'CANDIDATE':
+        readings.push(candidateReading(link, candidates.get(link.ref) ?? null));
+        break;
+      case 'PACKET':
+        readings.push(packetReading(link, packets.get(link.ref) ?? null));
+        break;
+      default:
+        readings.push(await readLink(link));
+    }
+  }
+  return readings;
+}
+
 async function readMission(link: WorkstreamLink): Promise<LinkReading> {
-  const mission = await getMission(link.ref);
+  return missionReading(link, await getMission(link.ref));
+}
+
+function missionReading(link: WorkstreamLink, mission: RussellMission | null): LinkReading {
   if (!mission) return unreadable(link, 'the mission this points at is gone');
   const state: WorkstreamState =
     mission.state === 'NEEDS_HUMAN' || mission.state === 'FAILED'
@@ -214,7 +253,10 @@ async function readMission(link: WorkstreamLink): Promise<LinkReading> {
 }
 
 async function readCandidate(link: WorkstreamLink): Promise<LinkReading> {
-  const candidate = await getCandidate(link.ref);
+  return candidateReading(link, await getCandidate(link.ref));
+}
+
+function candidateReading(link: WorkstreamLink, candidate: RussellCandidate | null): LinkReading {
   if (!candidate) return unreadable(link, 'the idea this points at is gone');
   /*
    * An idea parked because its research round ended without a report is a
@@ -257,7 +299,10 @@ export function researchedWithoutReport(judgment: Record<string, unknown> | null
 }
 
 async function readPacket(link: WorkstreamLink): Promise<LinkReading> {
-  const packet = await getOrchestration(link.ref);
+  return packetReading(link, await getOrchestration(link.ref));
+}
+
+function packetReading(link: WorkstreamLink, packet: ResearchOrchestration | null): LinkReading {
   if (!packet) return unreadable(link, 'the research packet this points at is gone');
   const state: WorkstreamState =
     packet.status === 'NEEDS_HUMAN'

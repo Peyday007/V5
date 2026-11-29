@@ -48,7 +48,7 @@ import {
 } from '../../domain/goals.ts';
 import { listAllLiveLinks, listWorkstreams } from '../../repos/register.ts';
 import { binsFor, latestSnapshots } from '../../repos/goals.ts';
-import { getMission, latestMissionForCandidate, openRequestFor, getHumanRequest } from '../../repos/russellMissions.ts';
+import { getMissions, latestMissionsForCandidates, openRequestsFor, getHumanRequest } from '../../repos/russellMissions.ts';
 import { getCampaign, getCampaignByChangeRequest, getChangeRequest } from '../../repos/factory.ts';
 import { getProject } from '../../repos/projects.ts';
 import { getUser } from '../../repos/identity.ts';
@@ -287,6 +287,17 @@ async function resolveWork(
   const obligations: string[] = [];
   const seenRequests = new Set<string>();
 
+  /*
+   * The kinds a goal links by the hundred are read one statement per kind, not
+   * one per link: a Cash Mode goal's missions and ideas cost ~10,000 statements
+   * a briefing, one round trip each against the hosted database, and the
+   * hosted verification's 240 s wait ran out (2026-11-29). The order of
+   * `missionIds` — and so of decisions and evidence — is still the links' order.
+   */
+  const pursued = links.filter((one) => one.relation !== 'SOURCE' && one.relation !== 'DEPENDS_ON');
+  const latestByCandidate = await latestMissionsForCandidates(
+    pursued.filter((one) => one.kind === 'CANDIDATE').map((one) => one.ref),
+  );
   const missionIds = new Set<string>();
   for (const link of links) {
     if (link.relation === 'SOURCE' || link.relation === 'DEPENDS_ON') continue;
@@ -301,7 +312,7 @@ async function resolveWork(
         missionIds.add(link.ref);
         break;
       case 'CANDIDATE': {
-        const mission = await latestMissionForCandidate(link.ref);
+        const mission = latestByCandidate.get(link.ref);
         if (mission) missionIds.add(mission.id);
         break;
       }
@@ -353,8 +364,10 @@ async function resolveWork(
     }
   }
 
+  const missions = await getMissions([...missionIds]);
+  const openRequests = await openRequestsFor([...missions.keys()]);
   for (const missionId of missionIds) {
-    const mission = await getMission(missionId);
+    const mission = missions.get(missionId);
     if (!mission) continue;
     if (mission.binId) binIds.add(mission.binId);
     if (mission.orchestrationId) orchestrationIds.add(mission.orchestrationId);
@@ -366,7 +379,7 @@ async function resolveWork(
         evidence: `russell_missions.document_id${mission.auditId ? `, audited as ${mission.auditId}` : ''}`,
       });
     }
-    const request = await openRequestFor(mission.id);
+    const request = openRequests.get(mission.id) ?? null;
     // A PRIVATE request belongs to one person's thread and stays in their own
     // Needs You; a goal is read by everybody on its project.
     if (request && request.visibility === 'SHARED' && !seenRequests.has(request.id)) {
