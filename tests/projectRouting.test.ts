@@ -64,7 +64,7 @@ import {
   routeBin,
   waitsForOperator,
 } from '../server/services/dispatch/router.ts';
-import { dispatchTick } from '../server/services/dispatch/loop.ts';
+import { dispatchTick, SCOPE_DEFER_MS } from '../server/services/dispatch/loop.ts';
 import { findTool } from '../server/mcp/tools.ts';
 import type { Bin, BinManifest, Principal, WorkerScope } from '../server/domain/types.ts';
 
@@ -438,6 +438,18 @@ describe('a refusal nobody can act on yet', () => {
     const deferred = events.find((event) => event.eventType === 'DISPATCH_DEFERRED');
     expect(deferred?.outcome).toBe('NO_SURFACE_SERVES_THIS_PROJECT');
     expect(events.some((event) => event.eventType === 'DISPATCH_ABANDONED')).toBe(false);
+  });
+
+  it('waits on the re-arm rather than the clock, so an unservable bin is not re-asked every few minutes (2026-11-30)', async () => {
+    const account = await createAccount({ provider: 'anthropic', name: 'unbound-clock' });
+    await createRoutine({ accountId: account.id, routineRef: 'trig_unbound_clock', name: 'V-unbound-clock', tokenSecretName: 'PROJECT_ROUTING_SECRET' });
+    const bin = await readyBin(seeded);
+    await dispatchTick({ burst: 1, projectIds: [seeded] });
+    const [intent] = await listDispatchesForBin(bin.id);
+    expect(intent!.lastErrorKind).toBe('NO_SURFACE_SERVES_THIS_PROJECT');
+    // Its next ask is the backstop, hours away; a membership write wakes it sooner through the re-arm (next case).
+    expect(Date.parse(intent!.nextAttemptAt) - Date.now()).toBeGreaterThan(SCOPE_DEFER_MS - 60_000);
+    expect(SCOPE_DEFER_MS).toBeGreaterThanOrEqual(60 * 60_000);
   });
 
   it('is classified as an operator wait, so the re-arm can reach it', () => {
