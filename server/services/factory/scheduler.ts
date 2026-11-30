@@ -122,6 +122,9 @@ export interface SchedulerDecision {
  * surface converts throughput into refusals. Contention lowers it next, because
  * two lanes fighting over one surface is one lane plus waste. Only a campaign
  * that is merging cleanly and using everything it has is allowed to grow.
+ *
+ * `demand` and `availableSlots` are totals on the same footing as `current`:
+ * units queued plus lanes running, and free slots plus lanes running.
  */
 export function tuneLaneTarget(
   current: number,
@@ -183,14 +186,14 @@ export function tuneLaneTarget(
       return {
         target,
         reason:
-          `${demand} independent unit(s) waiting on ${availableSlots} free slot(s), no refusals ` +
+          `${demand} unit(s) queued or running on ${availableSlots} slot(s), no refusals ` +
           `and nothing measured yet: ${target} lane(s) at once rather than one per tick.`,
       };
     }
     return {
       target: clamp(current + 1),
       reason:
-        `${demand} independent unit(s) waiting on ${availableSlots} free slot(s) with no ` +
+        `${demand} unit(s) queued or running on ${availableSlots} slot(s) with no ` +
         'refusals: one more lane.',
     };
   }
@@ -339,11 +342,20 @@ export function decide(snapshot: SchedulerSnapshot): SchedulerDecision {
   const availableSlots = snapshot.slots.reduce((sum, slot) => sum + slot.freeSlots, 0);
   const ordered = orderCandidates(snapshot.candidates);
 
+  /*
+   * The tuner compares totals with the lane target, which counts running lanes
+   * too: queued work plus what is running is the demand, and free slots plus
+   * what is running is the capacity. Passing only the queue and the free slots
+   * compared a remainder with a total, so once the first wave filled the
+   * target, a second wave of independent units on free slots read as "demand
+   * 3, target 3" and waited a whole unit duration for the first to finish.
+   */
+  const lanesRunning = snapshot.live.length;
   const tuned = tuneLaneTarget(
     snapshot.laneTarget,
     snapshot.evidence,
-    ordered.length,
-    availableSlots,
+    ordered.length + lanesRunning,
+    availableSlots + lanesRunning,
   );
 
   if (availableSlots === 0) {
