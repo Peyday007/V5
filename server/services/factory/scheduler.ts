@@ -168,6 +168,25 @@ export function tuneLaneTarget(
     evidence.rateLimitedSessions === 0 &&
     current < MAX_LANE_TARGET
   ) {
+    /*
+     * Nothing measured yet: open to the independent demand at once.
+     *
+     * Development dominated cycle time because a wide plan started at
+     * INITIAL_LANE_TARGET and gained one lane per tick, so independent units the
+     * graph and the fleet could both hold sat queued for several ticks. With no
+     * first-pass rate there is no evidence for holding them back, and every
+     * lowering branch above still wins the moment evidence appears. Once a rate
+     * is measured, growth stays one lane at a time.
+     */
+    if (evidence.firstPassSuccessRate === null) {
+      const target = clamp(Math.min(demand, availableSlots));
+      return {
+        target,
+        reason:
+          `${demand} independent unit(s) waiting on ${availableSlots} free slot(s), no refusals ` +
+          `and nothing measured yet: ${target} lane(s) at once rather than one per tick.`,
+      };
+    }
     return {
       target: clamp(current + 1),
       reason:
