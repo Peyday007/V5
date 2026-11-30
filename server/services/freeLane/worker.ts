@@ -3135,10 +3135,21 @@ export interface TakeInput {
  */
 export function keepLeaseAlive(renew: () => Promise<unknown>, everyMs: number): () => void {
   let stopped = false;
-  let inFlight = false;
+  /*
+   * When the renewal now in flight started, or null. A beat is skipped only while the one before it is still
+   * younger than a beat: a renewal that has had a whole interval without an answer is a heartbeat that did not
+   * reach Brain, exactly like one that threw, and the next beat asks again. It used to be a plain flag, so one
+   * renewal that never settled — a connection acquired and never answered while Brain's pool was saturated, the
+   * window a GPU cold start sits in — silently suppressed every later beat, and the lease ran out under a job
+   * still working (LEASE_EXPIRED, then ATTEMPTS_EXHAUSTED on its last attempt). Overlapping renewals are safe:
+   * each is the queue's guarded UPDATE on this exact lease generation, and none can take the item back.
+   */
+  let inFlightSince: number | null = null;
   const timer = setInterval(() => {
-    if (stopped || inFlight) return;
-    inFlight = true;
+    if (stopped) return;
+    if (inFlightSince !== null && Date.now() - inFlightSince < Math.max(1, everyMs)) return;
+    const mine = Date.now();
+    inFlightSince = mine;
     renew()
       .catch((error) => {
         const message = String((error as Error)?.message ?? error).slice(0, 200);
@@ -3152,7 +3163,8 @@ export function keepLeaseAlive(renew: () => Promise<unknown>, everyMs: number): 
         console.warn('[free-lane] lease heartbeat refused:', message);
       })
       .finally(() => {
-        inFlight = false;
+        // Only the newest renewal clears the mark: a stale one settling late must not hide a younger one in flight.
+        if (inFlightSince === mine) inFlightSince = null;
       });
   }, Math.max(1, everyMs));
   timer.unref?.();

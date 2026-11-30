@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   classifyItemFailure,
+  keepLeaseAlive,
   MAX_REFUNDED_RELEASES,
   recordRouteOutcome,
   refundsFailure,
@@ -111,5 +112,69 @@ describe('the route breaker bounds a thrown provider outage', () => {
       for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) expect(recordRouteOutcome(ROUTE, { ok: false, why }, now + i)).toBe(true);
     }
     expect(routeHold(ROUTE, now + 10)).toBeNull();
+  });
+});
+
+/*
+ * Review R2: the LEASE_EXPIRED half of the recorded failure. The lease is renewed on a timer while the model
+ * call (a GPU cold start included) runs, so initialization itself does not stop renewals — but one renewal that
+ * never settled did: keepLeaseAlive skipped every later beat while a flag said one was in flight, so a heartbeat
+ * stuck on a saturated Brain let the lease run out under a job still working.
+ */
+describe('a lease is kept alive through a renewal that never answers', () => {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('keeps renewing while the model call is still initializing: the timer, not the call, drives the beats', async () => {
+    let beats = 0;
+    const stop = keepLeaseAlive(async () => {
+      beats += 1;
+    }, 5);
+    // A model call that takes many beats to answer (a cold start), awaited as answerItem would.
+    await wait(80);
+    stop();
+    expect(beats).toBeGreaterThan(3);
+  });
+
+  it('asks again after a whole beat without an answer, instead of waiting for ever on the first', async () => {
+    let beats = 0;
+    const stop = keepLeaseAlive(() => {
+      beats += 1;
+      // The first renewal never settles: a connection taken and never answered.
+      return beats === 1 ? new Promise<never>(() => undefined) : Promise.resolve();
+    }, 5);
+    await wait(80);
+    stop();
+    expect(beats).toBeGreaterThan(2);
+  });
+
+  it('still does not overlap a renewal that is merely slow, younger than a beat', async () => {
+    let beats = 0;
+    let inFlight = 0;
+    let most = 0;
+    const stop = keepLeaseAlive(async () => {
+      beats += 1;
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await wait(2);
+      inFlight -= 1;
+    }, 20);
+    await wait(130);
+    stop();
+    expect(beats).toBeGreaterThan(2);
+    expect(most).toBe(1);
+  });
+
+  it('stops at a refusal, and never renews after it is stopped, even with a hung renewal outstanding', async () => {
+    let beats = 0;
+    const stop = keepLeaseAlive(() => {
+      beats += 1;
+      if (beats === 1) return new Promise<never>(() => undefined);
+      return Promise.reject(new Error('This lease is no longer current.'));
+    }, 5);
+    await wait(80);
+    expect(beats).toBe(2);
+    stop();
+    await wait(30);
+    expect(beats).toBe(2);
   });
 });
