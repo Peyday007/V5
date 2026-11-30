@@ -119,7 +119,8 @@ export interface ResearchMeterInput {
   funnel: FunnelPassRecord[];
   readings: PlanReadingRecord[];
   outcomes: ScreeningOutcome[];
-  gpu: { status: string; usdPerHour: number | null; spentUsd24h: number | null; storageUsdPerMonth: number | null; source: string } | null;
+  /** Spend by its window (planning-system correction 2026-12-01): the calendar day (UTC) and the rolling 24 h are different readings. */
+  gpu: { status: string; usdPerHour: number | null; calendarDayUsd: number | null; rolling24h: { dollars: number; samples: number } | null; storageUsdPerMonth: number | null; source: string } | null;
   /** Research improvement candidates and their measured effect (improvement loop rows). */
   repairs: Array<{ key: string; state: string; metric: string; before: number | null; after: number | null }>;
 }
@@ -295,7 +296,7 @@ export function researchMeter(input: ResearchMeterInput) {
       medianQueueMinutes: measured(queueMedian, 'research_fragments queued_at → started_at', 'min'),
       repairs: measured(repairs, 'research_fragments with attempt > 1 or a repair reason'),
       gpu: input.gpu
-        ? { status: input.gpu.status, usdPerHour: measured(input.gpu.usdPerHour, input.gpu.source, 'USD/h'), spentUsd24h: measured(input.gpu.spentUsd24h, input.gpu.source, 'USD'), storageUsdPerMonth: measured(input.gpu.storageUsdPerMonth, 'runpod configuration', 'USD/month') }
+        ? { status: input.gpu.status, usdPerHour: measured(input.gpu.usdPerHour, input.gpu.source, 'USD/h'), calendarDayUtcUsd: measured(input.gpu.calendarDayUsd, `${input.gpu.source}: since 00:00 UTC`, 'USD'), rolling24hUsd: measured(input.gpu.rolling24h && input.gpu.rolling24h.samples > 0 ? input.gpu.rolling24h.dollars : null, 'RUNPOD_POD price samples, last 24 h', 'USD'), storageUsdPerMonth: measured(input.gpu.storageUsdPerMonth, 'runpod configuration', 'USD/month') }
         : null,
       subscription: 'a flat invoice, never divided per research item (planning meter rule)',
     },

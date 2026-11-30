@@ -271,7 +271,17 @@ export function planErrors(tasks: readonly PlanTask[]): string[] {
  * left. Priority is the longest remaining path to the end (critical first), so
  * the worker count is spent where it shortens completion.
  */
-export function schedule(tasks: readonly PlanTask[], workers: number, duration: (t: PlanTask) => number): Schedule {
+/**
+ * Separate worker pools (planning-system correction, 2026-12-01): a task runs only on its own pool's workers, so work on
+ * independent pools overlaps and work on one pool contends for it. `poolOf` names a task's pool; a pool absent from
+ * `pools` gets `workers`. Without `pools` every task shares the one pool of `workers`, as before.
+ */
+export interface SchedulePools {
+  pools: Readonly<Record<string, number>>;
+  poolOf: (t: PlanTask) => string;
+}
+
+export function schedule(tasks: readonly PlanTask[], workers: number, duration: (t: PlanTask) => number, poolsOpt?: SchedulePools): Schedule {
   const w = Math.max(1, Math.floor(workers));
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const dur = new Map(tasks.map((t) => [t.id, t.status === 'DONE' ? 0 : Math.max(0, duration(t))]));
@@ -289,7 +299,19 @@ export function schedule(tasks: readonly PlanTask[], workers: number, duration: 
   for (const t of tasks) tailOf(t.id);
 
   const finish = new Map<string, number>();
-  const workerFree = Array.from({ length: w }, () => 0);
+  // Workers per pool; worker numbers stay global so the critical-path walk can still compare them.
+  const poolKey = (t: PlanTask) => (poolsOpt ? poolsOpt.poolOf(t) : '');
+  const poolWorkers = new Map<string, number[]>();
+  let nextWorker = 0;
+  const workersOf = (pool: string): number[] => {
+    const known = poolWorkers.get(pool);
+    if (known) return known;
+    const n = Math.max(1, Math.floor(poolsOpt ? (poolsOpt.pools[pool] ?? w) : w));
+    const ids = Array.from({ length: n }, () => nextWorker++);
+    poolWorkers.set(pool, ids);
+    return ids;
+  };
+  const workerFree: number[] = [];
   const resourceFree = new Map<string, number>();
   const placed: ScheduledTask[] = [];
   const pending = new Set(tasks.map((t) => t.id));
@@ -312,7 +334,9 @@ export function schedule(tasks: readonly PlanTask[], workers: number, duration: 
     if (d === 0) {
       start = depsDone;
     } else {
-      worker = workerFree.indexOf(Math.min(...workerFree));
+      const mine = workersOf(poolKey(t));
+      for (const id of mine) workerFree[id] ??= 0;
+      worker = mine.reduce((best, id) => (workerFree[id]! < workerFree[best]! ? id : best), mine[0]!);
       start = Math.max(depsDone, workerFree[worker]!, t.resource ? resourceFree.get(t.resource) ?? 0 : 0);
       workerFree[worker] = start + d;
       if (t.resource) resourceFree.set(t.resource, start + d);
