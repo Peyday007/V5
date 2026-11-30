@@ -413,6 +413,26 @@ describe('the planning cycle on real Brain services', () => {
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
 
+  it('a pool reading that does not arrive names why capacity is UNKNOWN; a slow one is waited for when the caller allows', async () => {
+    const { poolsNow } = await import('../server/services/planning/planningMeter.ts');
+    const { forgetUtilization } = await import('../server/services/engineering/watchdog.ts');
+    forgetUtilization();
+    const failed = await poolsNow(1_000, () => Promise.reject(new Error('pool read refused')));
+    expect(failed.pools).toEqual({});
+    expect(failed.source).toMatch(/unavailable: the live read failed \(pool read refused\)/);
+    forgetUtilization();
+    const slow = () => new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 300)).then(() => [
+      { pool: 'ROUTINES', capacity: 3, running: 1, waiting: 4, idle: false, because: 't' },
+      { pool: 'FREE_LANE', capacity: 2, running: 0, waiting: 1, idle: false, because: 't' },
+    ] as never);
+    const timedOut = await poolsNow(10, slow);
+    expect(timedOut.source).toMatch(/did not finish within 0 s/);
+    forgetUtilization();
+    const waited = await poolsNow(5_000, slow);
+    expect(waited.pools).toEqual({ ROUTINES: { capacity: 3, running: 1, waiting: 4 }, FREE_LANE: { capacity: 2, running: 0, waiting: 1 } });
+    forgetUtilization();
+  });
+
   it('a second reviewer holding the review cannot read the first reviewer’s verdict until it records its own; findings are routed and reported', async () => {
     const { createGoal } = await import('../server/services/goals/decide.ts');
     const svc = await import('../server/services/planning/sessionPlanning.ts');

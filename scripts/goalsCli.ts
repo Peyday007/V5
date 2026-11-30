@@ -740,7 +740,8 @@ async function report(): Promise<void> {
   if (!goalId) fail('report needs a goal id.');
   const started = Date.now();
   const { planningReport } = await import('../server/services/planning/planningMeter.ts');
-  const r = await planningReport(goalId);
+  // A one-shot process holds no earlier pool reading: wait for a live one rather than report capacity UNKNOWN.
+  const r = await planningReport(goalId, new Date(), { poolReadBoundMs: 150_000 });
   console.log(`REPORT_JSON ${JSON.stringify(r)}`);
   const { getDb } = await import('../server/db/database.ts');
   const events = await getDb().all<{ kind: string; summary: string; created_at: string }>(
