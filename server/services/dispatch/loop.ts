@@ -127,8 +127,15 @@ export const OPERATOR_RESOLVED_KINDS: readonly string[] = [
   ...OPERATOR_RESOLVED_FIRE_FAILURES,
 ];
 
-/** Ten minutes, because the re-arm is what ends this wait rather than the clock. */
-const SCOPE_DEFER_MS = 10 * 60_000;
+/**
+ * Six hours, because the re-arm is what ends this wait rather than the clock: it asks `routeBin` again for every
+ * operator-held intent each tick and puts one back the moment a fleet or membership write makes it routable. The clock
+ * is only a backstop. Production, 2026-11-30 21:22-22:22Z: at ten minutes, the bins of thirty planning-evaluation
+ * projects no Routine's worker belongs to were re-asked 626 times in the hour (NO_SURFACE_SERVES_THIS_PROJECT) by a
+ * dispatcher a contended database held to about ten intents a minute — its whole throughput — while the goal project's
+ * 148 READY research bins fired two to seven times an hour.
+ */
+export const SCOPE_DEFER_MS = 6 * 60 * 60_000;
 
 /**
  * How long an intent whose bin has nothing claimable waits before it is asked
