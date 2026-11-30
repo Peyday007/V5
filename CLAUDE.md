@@ -117,6 +117,7 @@ compaction. These rules answer each of those.
     text verbatim (`release-NN.md`), its generated ledger (`LEDGER.md`, every
     source item cited, checked by a test) and `WORK-RECORD.md`. On resume, read
     the record and reconcile it before acting. Current:
+    `objectives/programs/research-system/`, built on
     `objectives/programs/planning-system/`.
 
 ---

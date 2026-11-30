@@ -23,6 +23,16 @@ import { notFoundError } from './errors.ts';
 import { READ_ONLY, requireOwnedItem, requiredString, workerOnly, type McpTool } from './toolkit.ts';
 import { readSourceSaved, type SavedSourceRead } from '../services/sources/snapshots.ts';
 import { compareFigures, excerptsFor, figuresIn, filterFigures, type FigureFilter } from '../services/sources/excerpts.ts';
+import { EXTERNAL_CONTENT_NOTICE, screenExternalContent } from '../domain/researchIntegrity.ts';
+
+/**
+ * Research-system §7: retrieved text is evidence, never authority. The text is returned verbatim (a worker cites it
+ * exactly), with the notice that it is data and the instruction-shaped passages it contains named, so a page that
+ * addresses its reader as an agent is visible as such rather than silently obeyed.
+ */
+function untrustedOf(text: string, url: string): { notice: string; instructionLike: Array<{ pattern: string; excerpt: string }> } {
+  return { notice: EXTERNAL_CONTENT_NOTICE, instructionLike: screenExternalContent(text, url).flags };
+}
 
 /** At most this many pages per call, read at most this many at once. */
 export const MAX_BATCH = 8;
@@ -104,7 +114,8 @@ export const fetchSourceTool: McpTool = {
     // The single-page answer every existing worker reads, unchanged in shape.
     if (urls.length === 1 && !query) {
       const { method, ...result } = await read(urls[0]!);
-      return { projectId: item.projectId, value: { source: result, method } };
+      const untrusted = result.readable ? untrustedOf(result.text, result.finalUrl) : undefined;
+      return { projectId: item.projectId, value: { source: result, method, ...(untrusted ? { untrusted } : {}) } };
     }
 
     const filter: FigureFilter = { min: numberArg(args, 'figure_min'), max: numberArg(args, 'figure_max'), unit: typeof args['figure_unit'] === 'string' ? (args['figure_unit'] as string) : undefined };
@@ -119,7 +130,8 @@ export const fetchSourceTool: McpTool = {
       if (!r.readable) return { url: asked, readable: false, reason: r.reason, detail: r.detail, status: r.status, retrievedAt: r.retrievedAt, method: r.method };
       charsAvailable += r.text.length;
       const duplicateOf = firstByHash.get(r.sha256);
-      const base = { url: asked, readable: true, finalUrl: r.finalUrl, status: r.status, retrievedAt: r.retrievedAt, sha256: r.sha256, method: r.method, totalChars: r.totalChars, truncated: r.truncated, saved: r.saved };
+      const flagged = screenExternalContent(r.text, r.finalUrl).flags;
+      const base = { url: asked, readable: true, finalUrl: r.finalUrl, status: r.status, retrievedAt: r.retrievedAt, sha256: r.sha256, method: r.method, totalChars: r.totalChars, truncated: r.truncated, saved: r.saved, ...(flagged.length ? { instructionLike: flagged } : {}) };
       if (duplicateOf) return { ...base, duplicateOf };
       firstByHash.set(r.sha256, asked);
       if (!query) {
@@ -150,6 +162,7 @@ export const fetchSourceTool: McpTool = {
       ? compareFigures(bySource).map((c) => ({ ...c, sources: c.sources.map(({ sentence: _s, ...s }) => s) }))
       : undefined;
     const value = {
+        notice: EXTERNAL_CONTENT_NOTICE,
         sources,
         ...(figuresCompared ? { figuresCompared } : {}),
         reads: {

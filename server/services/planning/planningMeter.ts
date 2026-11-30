@@ -111,7 +111,7 @@ async function forecastHistory(): Promise<MeterInput['history']> {
   return out;
 }
 
-async function gpuReading(): Promise<MeterInput['gpu']> {
+export async function gpuReading(): Promise<MeterInput['gpu']> {
   const { readGpuStatus } = await import('../cheap/gpuStatus.ts');
   const status = await readGpuStatus().catch(() => null);
   const { retainedStorageUsdPerMonth } = await import('../cheap/runpodRestore.ts');

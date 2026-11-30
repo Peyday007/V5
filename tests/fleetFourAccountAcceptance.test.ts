@@ -431,6 +431,19 @@ describe('four accounts at once', () => {
   it('fires each bin once, hands each bin to one session, and credits nobody else', async () => {
     const { dispatchTick } = await import('../server/services/dispatch/loop.ts');
     const { listDispatchesForBin } = await import('../server/repos/bins.ts');
+    /*
+     * The modules the tick's once-a-minute block imports lazily, loaded once and in order first, as they are in a
+     * running Brain. Two ticks racing a cold module graph deadlocked the test runner's loader (vite-node resolves
+     * concurrent dynamic imports through a shared cycle), which hung the race for ever on a fresh process — not a
+     * property of dispatch, which this case is about.
+     */
+    for (const load of [
+      () => import('../server/services/bins/brainOnly.ts'),
+      () => import('../server/services/freeLane/coverage.ts'),
+      () => import('../server/services/improvement/activation.ts'),
+      () => import('../server/services/dispatch/scaler.ts'),
+      () => import('../server/services/factory/program/unblock.ts'),
+    ]) await load();
     const people = await fourPeople();
     const bins: Bin[] = [];
     for (let i = 0; i < 8; i += 1) bins.push(await researchBin(`Concurrent question ${i}`));

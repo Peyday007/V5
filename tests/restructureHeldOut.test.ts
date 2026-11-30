@@ -111,7 +111,9 @@ describe('a held-out opening names its restructurings as decision-relevant resea
     const out = await sendPortfolioNeeds({ goalId: 'g1', projectId: 'p1', portfolio: { ...p, causal: null, assurance: null, marketHistory: [] }, unpriced: [] }, { sendNeeds });
     const restructure = calls.filter((c) => c.graphScope === `goal:g1:opening:${ID}`);
     expect(restructure).toHaveLength(RESTRUCTURE_ASKS_PER_READ);
-    expect(out.created).toBe(RESTRUCTURE_ASKS_PER_READ);
+    // Every restructuring ask was created; the plan's allocation questions (remainder, tranche bound) are sent beside them.
+    const allocation = calls.filter((c) => c.graphScope === 'goal:g1:allocation' || (c.graphScope.startsWith('goal:g1:opening:') && /scaling this opening/.test(c.needs[0]!.subject)));
+    expect(out.created).toBe(RESTRUCTURE_ASKS_PER_READ + allocation.length);
     for (const c of restructure) {
       expect(c.needs[0]!.route).toBe('RESEARCH');
       expect(c.needs[0]!.subject).not.toMatch(/\d/);

@@ -1,0 +1,5392 @@
+{
+ "source": {
+  "path": "objectives/programs/research-system/release-01.md",
+  "sha256": "817c1298091869952cd12232f5188e8d81fa2ef7128943717b83c5b9386c5396"
+ },
+ "requirements": [
+  {
+   "key": "RS-SCOPE-01",
+   "kind": "CAPABILITY",
+   "title": "Implement the research, discovery and opportunity-optimization system in Peyday007/V5, integrated with the planning system; no report substituted",
+   "subsystem": "scope",
+   "source": [
+    "S-0001",
+    "S-0002",
+    "S-0003"
+   ],
+   "quote": null,
+   "behavior": "Implement the research, discovery and opportunity-optimization system in Peyday007/V5, integrated with the planning system; no report substituted",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts — Code and tests on the canonical branch; the integration runs through the goal plan read and the planning MCP tools."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-scope-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts",
+   "note": "Code and tests on the canonical branch; the integration runs through the goal plan read and the planning MCP tools.",
+   "lines": "L1-L6"
+  },
+  {
+   "key": "RS-OBJ-01",
+   "kind": "CAPABILITY",
+   "title": "Efficient at discovering, investigating, verifying, quantifying and combining opportunities; maximise actionable value per research time, compute, capital and owner involvement",
+   "subsystem": "obj",
+   "source": [
+    "S-0004",
+    "S-0005",
+    "S-0006",
+    "S-0007",
+    "S-0008"
+   ],
+   "quote": null,
+   "behavior": "Efficient at discovering, investigating, verifying, quantifying and combining opportunities; maximise actionable value per research time, compute, capital and owner involvement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/quant/allocation.ts",
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts — Decision value per minute allocates research; allocation maximises pessimistic value per scarce resource; the report measures minutes and cost per useful discovery."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-01",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts",
+   "note": "Decision value per minute allocates research; allocation maximises pessimistic value per scarce resource; the report measures minutes and cost per useful discovery.",
+   "lines": "L8-L16"
+  },
+  {
+   "key": "RS-OBJ-02",
+   "kind": "CAPABILITY",
+   "title": "Discover opportunities across industries, countries, markets and monetization mechanisms",
+   "subsystem": "obj",
+   "source": [
+    "S-0009"
+   ],
+   "quote": null,
+   "behavior": "Discover opportunities across industries, countries, markets and monetization mechanisms",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/discovery.ts",
+     "server/domain/opportunityDiscovery.ts",
+     "server/services/knowledge/discovery.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/opportunityDiscovery.test.ts — §124 economy-index screening, cash discovery buckets (broad economy, open-world lenses), constructed rounds (§81/§82)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-02",
+     "statement": "npx vitest run tests/opportunityDiscovery.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/opportunityDiscovery.test.ts",
+   "note": "§124 economy-index screening, cash discovery buckets (broad economy, open-world lenses), constructed rounds (§81/§82).",
+   "lines": "L18-L18"
+  },
+  {
+   "key": "RS-OBJ-03",
+   "kind": "CAPABILITY",
+   "title": "Rapidly identify which discoveries deserve deeper investigation",
+   "subsystem": "obj",
+   "source": [
+    "S-0010"
+   ],
+   "quote": null,
+   "behavior": "Rapidly identify which discoveries deserve deeper investigation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\"",
+   "note": "",
+   "lines": "L19-L19"
+  },
+  {
+   "key": "RS-OBJ-04",
+   "kind": "CAPABILITY",
+   "title": "Avoid wasting expensive research on commercially irrelevant information",
+   "subsystem": "obj",
+   "source": [
+    "S-0011"
+   ],
+   "quote": null,
+   "behavior": "Avoid wasting expensive research on commercially irrelevant information",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/cash/worthResearching.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\" — notWorthResearching (existing) + the funnel: a question no answer can move is not asked."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\"",
+   "note": "notWorthResearching (existing) + the funnel: a question no answer can move is not asked.",
+   "lines": "L20-L20"
+  },
+  {
+   "key": "RS-OBJ-05",
+   "kind": "CAPABILITY",
+   "title": "Avoid systematically overlooking unconventional or uncertain opportunities",
+   "subsystem": "obj",
+   "source": [
+    "S-0012"
+   ],
+   "quote": null,
+   "behavior": "Avoid systematically overlooking unconventional or uncertain opportunities",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\" — Exploration reserve sized by measured unfamiliar yield; rejected/deferred openings audited each pass."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\"",
+   "note": "Exploration reserve sized by measured unfamiliar yield; rejected/deferred openings audited each pass.",
+   "lines": "L21-L21"
+  },
+  {
+   "key": "RS-OBJ-06",
+   "kind": "CAPABILITY",
+   "title": "Convert promising discoveries into evidence-backed commercial opportunity models",
+   "subsystem": "obj",
+   "source": [
+    "S-0013"
+   ],
+   "quote": null,
+   "behavior": "Convert promising discoveries into evidence-backed commercial opportunity models",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/opportunityModel.ts",
+     "server/services/cash/engineCard.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-06",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\"",
+   "note": "",
+   "lines": "L22-L22"
+  },
+  {
+   "key": "RS-OBJ-07",
+   "kind": "CAPABILITY",
+   "title": "Combine opportunities into optimized arrangements",
+   "subsystem": "obj",
+   "source": [
+    "S-0014"
+   ],
+   "quote": null,
+   "behavior": "Combine opportunities into optimized arrangements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/quant/portfolio.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-07",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\"",
+   "note": "",
+   "lines": "L23-L23"
+  },
+  {
+   "key": "RS-OBJ-08",
+   "kind": "CAPABILITY",
+   "title": "Supply the planning system with existing knowledge and newly requested research",
+   "subsystem": "obj",
+   "source": [
+    "S-0015"
+   ],
+   "quote": null,
+   "behavior": "Supply the planning system with existing knowledge and newly requested research",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/goals/portfolioNeeds.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-08",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\"",
+   "note": "",
+   "lines": "L24-L24"
+  },
+  {
+   "key": "RS-OBJ-09",
+   "kind": "CAPABILITY",
+   "title": "Continuously improve research capabilities",
+   "subsystem": "obj",
+   "source": [
+    "S-0016"
+   ],
+   "quote": null,
+   "behavior": "Continuously improve research capabilities",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/improvement.ts",
+     "server/services/improvement/scoreboard.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — RESEARCH_DEFECT_RATE and researchDefectWeaknesses feed the §87 loop."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-09",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "RESEARCH_DEFECT_RATE and researchDefectWeaknesses feed the §87 loop.",
+   "lines": "L25-L25"
+  },
+  {
+   "key": "RS-OBJ-10",
+   "kind": "CAPABILITY",
+   "title": "Make the entire operation transparent, measurable and inspectable",
+   "subsystem": "obj",
+   "source": [
+    "S-0017"
+   ],
+   "quote": null,
+   "behavior": "Make the entire operation transparent, measurable and inspectable",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — brain_research_report."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-10",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "brain_research_report.",
+   "lines": "L26-L26"
+  },
+  {
+   "key": "RS-OBJ-11",
+   "kind": "CAPABILITY",
+   "title": "Fast cash, efficient capital, minimal assets, physical involvement and maximal reuse of resources are optimization preferences, not exclusions",
+   "subsystem": "obj",
+   "source": [
+    "S-0018",
+    "S-0019"
+   ],
+   "quote": null,
+   "behavior": "Fast cash, efficient capital, minimal assets, physical involvement and maximal reuse of resources are optimization preferences, not exclusions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\" — Tie-breaks: fewer owner hours, earlier cash, less peak capital; nothing excluded by them."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-11",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\"",
+   "note": "Tie-breaks: fewer owner hours, earlier cash, less peak capital; nothing excluded by them.",
+   "lines": "L28-L30"
+  },
+  {
+   "key": "RS-OBJ-12",
+   "kind": "CAPABILITY",
+   "title": "Do not restrict discovery to familiar industries, countries, models or prior research",
+   "subsystem": "obj",
+   "source": [
+    "S-0020"
+   ],
+   "quote": null,
+   "behavior": "Do not restrict discovery to familiar industries, countries, models or prior research",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/cash/discovery.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\" — Invariant 48 (no industry excluded) plus the funnel’s exploration reserve."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-12",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\"",
+   "note": "Invariant 48 (no industry excluded) plus the funnel’s exploration reserve.",
+   "lines": "L32-L32"
+  },
+  {
+   "key": "RS-OBJ-13",
+   "kind": "CAPABILITY",
+   "title": "Do not invent revenue targets, spending limits or deadlines",
+   "subsystem": "obj",
+   "source": [
+    "S-0021"
+   ],
+   "quote": null,
+   "behavior": "Do not invent revenue targets, spending limits or deadlines",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-obj-13",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\"",
+   "note": "",
+   "lines": "L34-L34"
+  },
+  {
+   "key": "RS-PRES-01",
+   "kind": "CAPABILITY",
+   "title": "The assignment verbatim in a version-controlled document",
+   "subsystem": "pres",
+   "source": [
+    "S-0022",
+    "S-0023",
+    "S-0024",
+    "S-0025"
+   ],
+   "quote": null,
+   "behavior": "The assignment verbatim in a version-controlled document",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/release-01.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"verbatim\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-01",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"verbatim\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"verbatim\"",
+   "note": "",
+   "lines": "L36-L42"
+  },
+  {
+   "key": "RS-PRES-02",
+   "kind": "CAPABILITY",
+   "title": "A requirement-by-requirement implementation ledger",
+   "subsystem": "pres",
+   "source": [
+    "S-0026"
+   ],
+   "quote": null,
+   "behavior": "A requirement-by-requirement implementation ledger",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/LEDGER.md",
+     "scripts/program-map-research-system.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"omits nothing\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-02",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"omits nothing\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"omits nothing\"",
+   "note": "",
+   "lines": "L43-L43"
+  },
+  {
+   "key": "RS-PRES-03",
+   "kind": "CAPABILITY",
+   "title": "A resumable work record",
+   "subsystem": "pres",
+   "source": [
+    "S-0027"
+   ],
+   "quote": null,
+   "behavior": "A resumable work record",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"work record\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-03",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"work record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"work record\"",
+   "note": "",
+   "lines": "L44-L44"
+  },
+  {
+   "key": "RS-PRES-04",
+   "kind": "CAPABILITY",
+   "title": "Inspect the planning-system assignment and implementation; identify shared capabilities; preserve its requirements",
+   "subsystem": "pres",
+   "source": [
+    "S-0028",
+    "S-0029",
+    "S-0030"
+   ],
+   "quote": null,
+   "behavior": "Inspect the planning-system assignment and implementation; identify shared capabilities; preserve its requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/LEDGER.md",
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts — Planning ledger untouched and still validated; shared owners listed in the work record."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-04",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts",
+   "note": "Planning ledger untouched and still validated; shared owners listed in the work record.",
+   "lines": "L45-L47"
+  },
+  {
+   "key": "RS-PRES-05",
+   "kind": "CAPABILITY",
+   "title": "Record implementation evidence against each requirement",
+   "subsystem": "pres",
+   "source": [
+    "S-0031"
+   ],
+   "quote": null,
+   "behavior": "Record implementation evidence against each requirement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/LEDGER.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-05",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\"",
+   "note": "",
+   "lines": "L48-L48"
+  },
+  {
+   "key": "RS-PRES-06",
+   "kind": "CAPABILITY",
+   "title": "Restore the records after compaction, interruption or a new session; do not rely on conversational memory",
+   "subsystem": "pres",
+   "source": [
+    "S-0032",
+    "S-0033"
+   ],
+   "quote": null,
+   "behavior": "Restore the records after compaction, interruption or a new session; do not rely on conversational memory",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     ".claude/hooks/restore-objective.mjs",
+     "CLAUDE.md"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/restoreObjective.test.ts — CLAUDE.md points at objectives/programs/research-system/."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-06",
+     "statement": "npx vitest run tests/restoreObjective.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/restoreObjective.test.ts",
+   "note": "CLAUDE.md points at objectives/programs/research-system/.",
+   "lines": "L49-L51"
+  },
+  {
+   "key": "RS-PRES-07",
+   "kind": "CAPABILITY",
+   "title": "Map existing functionality first; extend owners rather than compete; research and planning interconnected",
+   "subsystem": "pres",
+   "source": [
+    "S-0034",
+    "S-0035",
+    "S-0036"
+   ],
+   "quote": null,
+   "behavior": "Map existing functionality first; extend owners rather than compete; research and planning interconnected",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md",
+     "server/services/goals/allocationReading.ts",
+     "server/services/goals/portfolioNeeds.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\" — No new table, queue, scheduler or report system: rows, the Russell tick, cash_needs, workstream events, planning tools."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-07",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\"",
+   "note": "No new table, queue, scheduler or report system: rows, the Russell tick, cash_needs, workstream events, planning tools.",
+   "lines": "L53-L57"
+  },
+  {
+   "key": "RS-PRES-08",
+   "kind": "CAPABILITY",
+   "title": "Use the established engineering foundations (superpowers, context7, crawl4ai, markitdown, the evaluation machinery)",
+   "subsystem": "pres",
+   "source": [
+    "S-0037",
+    "S-0038",
+    "S-0039",
+    "S-0040",
+    "S-0041",
+    "S-0042",
+    "S-0043"
+   ],
+   "quote": null,
+   "behavior": "Use the established engineering foundations (superpowers, context7, crawl4ai, markitdown, the evaluation machinery)",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — context7 consulted for OR-Tools and FastEmbed; the bench (§111 machinery) gained researchReliability; crawl4ai/markitdown not needed by these changes (see decisions)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-pres-08",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0042",
+     "question": "The source says \"where appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "context7 consulted for OR-Tools and FastEmbed; the bench (§111 machinery) gained researchReliability; crawl4ai/markitdown not needed by these changes (see decisions).",
+   "lines": "L59-L67"
+  },
+  {
+   "key": "RS-REPO-01",
+   "kind": "CAPABILITY",
+   "title": "Evaluate searxng, qdrant, fastembed, networkx, OR-Tools, crawl4ai, markitdown where they fill actual gaps",
+   "subsystem": "repo",
+   "source": [
+    "S-0044",
+    "S-0045",
+    "S-0046",
+    "S-0047",
+    "S-0048",
+    "S-0049",
+    "S-0050",
+    "S-0051",
+    "S-0052",
+    "S-0053",
+    "S-0054",
+    "S-0055",
+    "S-0056",
+    "S-0057",
+    "S-0058"
+   ],
+   "quote": null,
+   "behavior": "Evaluate searxng, qdrant, fastembed, networkx, OR-Tools, crawl4ai, markitdown where they fill actual gaps",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — Each evaluated against an actual gap; none installed — reasons in the work record."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-repo-01",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "Each evaluated against an actual gap; none installed — reasons in the work record.",
+   "lines": "L69-L109"
+  },
+  {
+   "key": "RS-REPO-02",
+   "kind": "CAPABILITY",
+   "title": "Use crawl4ai/markitdown for collecting and processing supported research materials",
+   "subsystem": "repo",
+   "source": [
+    "S-0059"
+   ],
+   "quote": null,
+   "behavior": "Use crawl4ai/markitdown for collecting and processing supported research materials",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/sources/fetchForWorker.ts",
+     "server/services/sources/snapshots.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sourceSnapshots.test.ts — Brain’s existing fetch + saved-snapshot store (§126) and document extraction already serve; no new collector."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-repo-02",
+     "statement": "npx vitest run tests/sourceSnapshots.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sourceSnapshots.test.ts",
+   "note": "Brain’s existing fetch + saved-snapshot store (§126) and document extraction already serve; no new collector.",
+   "lines": "L111-L111"
+  },
+  {
+   "key": "RS-REPO-03",
+   "kind": "CAPABILITY",
+   "title": "Reuse the planning system’s workflow, evaluation and observability infrastructure (Prefect, promptfoo, SigNoz)",
+   "subsystem": "repo",
+   "source": [
+    "S-0060",
+    "S-0061",
+    "S-0062",
+    "S-0063"
+   ],
+   "quote": null,
+   "behavior": "Reuse the planning system’s workflow, evaluation and observability infrastructure (Prefect, promptfoo, SigNoz)",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/researchReliability/index.ts",
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\" — Reused the Russell tick, the bench and the planning meter; none of the three installed (no consumer)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-repo-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "Reused the Russell tick, the bench and the planning meter; none of the three installed (no consumer).",
+   "lines": "L115-L121"
+  },
+  {
+   "key": "RS-REPO-04",
+   "kind": "CAPABILITY",
+   "title": "Evaluate vLLM against existing model serving and the selected RunPod model",
+   "subsystem": "repo",
+   "source": [
+    "S-0064",
+    "S-0065"
+   ],
+   "quote": null,
+   "behavior": "Evaluate vLLM against existing model serving and the selected RunPod model",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/runpodPod.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/runpodPod.test.ts — Every RunPod recipe is already a stock vLLM image."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-repo-04",
+     "statement": "npx vitest run tests/runpodPod.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodPod.test.ts",
+   "note": "Every RunPod recipe is already a stock vLLM image.",
+   "lines": "L125-L127"
+  },
+  {
+   "key": "RS-REPO-05",
+   "kind": "CAPABILITY",
+   "title": "Candidates not mandatory; verify docs/compatibility/licensing/maintenance; install nothing redundant; record what each requirement is satisfied by",
+   "subsystem": "repo",
+   "source": [
+    "S-0066",
+    "S-0067",
+    "S-0068",
+    "S-0069"
+   ],
+   "quote": null,
+   "behavior": "Candidates not mandatory; verify docs/compatibility/licensing/maintenance; install nothing redundant; record what each requirement is satisfied by",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/LEDGER.md",
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\" — Each requirement records SUFFICIENT (existing) / EXTENDED (custom) and its owner."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-repo-05",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"runnable evidence\"",
+   "note": "Each requirement records SUFFICIENT (existing) / EXTENDED (custom) and its owner.",
+   "lines": "L129-L135"
+  },
+  {
+   "key": "RS-KNOW-01",
+   "kind": "CAPABILITY",
+   "title": "An interconnected economic knowledge structure; money tree retained as organisation and visualisation",
+   "subsystem": "know",
+   "source": [
+    "S-0070",
+    "S-0071",
+    "S-0072",
+    "S-0073"
+   ],
+   "quote": null,
+   "behavior": "An interconnected economic knowledge structure; money tree retained as organisation and visualisation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/moneyTree.ts",
+     "server/services/industry/kernel.ts",
+     "server/repos/commercialKnowledge.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/moneyTree.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-know-01",
+     "statement": "npx vitest run tests/moneyTree.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/moneyTree.test.ts",
+   "note": "",
+   "lines": "L137-L143"
+  },
+  {
+   "key": "RS-KNOW-02",
+   "kind": "CAPABILITY",
+   "title": "Relationships among industries, markets, buyers, suppliers, products, problems, transaction and monetization mechanisms, channels, capacity, prices, restrictions, Brain capabilities and signals",
+   "subsystem": "know",
+   "source": [
+    "S-0074",
+    "S-0075",
+    "S-0076",
+    "S-0077",
+    "S-0078",
+    "S-0079",
+    "S-0080",
+    "S-0081",
+    "S-0082",
+    "S-0083",
+    "S-0084",
+    "S-0085",
+    "S-0086",
+    "S-0087",
+    "S-0088"
+   ],
+   "quote": null,
+   "behavior": "Relationships among industries, markets, buyers, suppliers, products, problems, transaction and monetization mechanisms, channels, capacity, prices, restrictions, Brain capabilities and signals",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/industry/kernel.ts",
+     "server/services/knowledge/pipeline.ts",
+     "server/services/cash/construct.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/industryKernel.test.ts — industry_nodes, knowledge_* tables, opportunity_constraints, capital_structures, construction graph."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-know-02",
+     "statement": "npx vitest run tests/industryKernel.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/industryKernel.test.ts",
+   "note": "industry_nodes, knowledge_* tables, opportunity_constraints, capital_structures, construction graph.",
+   "lines": "L145-L160"
+  },
+  {
+   "key": "RS-KNOW-03",
+   "kind": "CAPABILITY",
+   "title": "Knowledge reused across industries and arrangements; brokerage, referral … distribution and unfamiliar mechanisms",
+   "subsystem": "know",
+   "source": [
+    "S-0089",
+    "S-0090",
+    "S-0091",
+    "S-0092"
+   ],
+   "quote": null,
+   "behavior": "Knowledge reused across industries and arrangements; brokerage, referral … distribution and unfamiliar mechanisms",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/construct.ts",
+     "server/services/quant/mechanism.ts",
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\" — Arrangements composed by mechanism (§81/§82); the funnel values a question by the discoveries its answer is reused by and keeps every mechanism a duplicate named."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-know-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\"",
+   "note": "Arrangements composed by mechanism (§81/§82); the funnel values a question by the discoveries its answer is reused by and keeps every mechanism a duplicate named.",
+   "lines": "L162-L168"
+  },
+  {
+   "key": "RS-KNOW-04",
+   "kind": "CAPABILITY",
+   "title": "Retain valuable future opportunities without immediate expensive investigation; comprehensive knowledge is not a prerequisite",
+   "subsystem": "know",
+   "source": [
+    "S-0093",
+    "S-0094"
+   ],
+   "quote": null,
+   "behavior": "Retain valuable future opportunities without immediate expensive investigation; comprehensive knowledge is not a prerequisite",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\" — DEFER carries its reopen condition; the report never expresses coverage as a percentage."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-know-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\"",
+   "note": "DEFER carries its reopen condition; the report never expresses coverage as a percentage.",
+   "lines": "L170-L172"
+  },
+  {
+   "key": "RS-DISC-01",
+   "kind": "CAPABILITY",
+   "title": "A continuous discovery operation for buyers, purchases, unmet demand, supply, coordination problems, fragmentation, price differences, inefficiencies, time-sensitive needs, combinable assets, established transactions and newly accessible openings",
+   "subsystem": "disc",
+   "source": [
+    "S-0095",
+    "S-0096",
+    "S-0097",
+    "S-0098",
+    "S-0099",
+    "S-0100",
+    "S-0101",
+    "S-0102",
+    "S-0103",
+    "S-0104",
+    "S-0105",
+    "S-0106",
+    "S-0107",
+    "S-0108",
+    "S-0109",
+    "S-0110"
+   ],
+   "quote": null,
+   "behavior": "A continuous discovery operation for buyers, purchases, unmet demand, supply, coordination problems, fragmentation, price differences, inefficiencies, time-sensitive needs, combinable assets, established transactions and newly accessible openings",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/discovery.ts",
+     "server/domain/opportunitySignals.ts",
+     "server/services/cash/triggers.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/cashDiscovery.test.ts — Signal vocabulary + buckets + trigger buckets run on the cash tick."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-disc-01",
+     "statement": "npx vitest run tests/cashDiscovery.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/cashDiscovery.test.ts",
+   "note": "Signal vocabulary + buckets + trigger buckets run on the cash tick.",
+   "lines": "L174-L193"
+  },
+  {
+   "key": "RS-DISC-02",
+   "kind": "CAPABILITY",
+   "title": "Both discovery of existing opportunities and construction of new ones; not restricted to established businesses",
+   "subsystem": "disc",
+   "source": [
+    "S-0111",
+    "S-0112",
+    "S-0113",
+    "S-0114"
+   ],
+   "quote": null,
+   "behavior": "Both discovery of existing opportunities and construction of new ones; not restricted to established businesses",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/construct.ts",
+     "server/services/cash/discovery.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/constructedHarvest.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-disc-02",
+     "statement": "npx vitest run tests/constructedHarvest.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/constructedHarvest.test.ts",
+   "note": "",
+   "lines": "L195-L201"
+  },
+  {
+   "key": "RS-DISC-03",
+   "kind": "CAPABILITY",
+   "title": "Global and cross-border discovery; language, currency, payment, logistics, regulation and access where material",
+   "subsystem": "disc",
+   "source": [
+    "S-0115",
+    "S-0116"
+   ],
+   "quote": null,
+   "behavior": "Global and cross-border discovery; language, currency, payment, logistics, regulation and access where material",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/discovery.ts",
+     "server/services/industry/kernel.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/industryKernel.test.ts — Jurisdiction read from the record (invariant 34); the funnel carries markets per discovery."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-disc-03",
+     "statement": "npx vitest run tests/industryKernel.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/industryKernel.test.ts",
+   "note": "Jurisdiction read from the record (invariant 34); the funnel carries markets per discovery.",
+   "lines": "L203-L205"
+  },
+  {
+   "key": "RS-DISC-04",
+   "kind": "CAPABILITY",
+   "title": "Track source coverage, retrieval failures and limitations; access to results is not market knowledge",
+   "subsystem": "disc",
+   "source": [
+    "S-0117",
+    "S-0118"
+   ],
+   "quote": null,
+   "behavior": "Track source coverage, retrieval failures and limitations; access to results is not market knowledge",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts",
+     "server/repos/commercialKnowledge.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — Report coverage: failing sources, unretrieved claims by state, and the explicit caveat."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-disc-04",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "Report coverage: failing sources, unretrieved claims by state, and the explicit caveat.",
+   "lines": "L207-L209"
+  },
+  {
+   "key": "RS-FUN-01",
+   "kind": "CAPABILITY",
+   "title": "A multi-stage funnel: inexpensive broad screening, effort increasing as potential is supported",
+   "subsystem": "fun",
+   "source": [
+    "S-0119",
+    "S-0120",
+    "S-0121",
+    "S-0122",
+    "S-0123",
+    "S-0124"
+   ],
+   "quote": null,
+   "behavior": "A multi-stage funnel: inexpensive broad screening, effort increasing as potential is supported",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-01",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\"",
+   "note": "",
+   "lines": "L211-L221"
+  },
+  {
+   "key": "RS-FUN-02",
+   "kind": "CAPABILITY",
+   "title": "Process large volumes inexpensively; extract commercially relevant signals",
+   "subsystem": "fun",
+   "source": [
+    "S-0125",
+    "S-0126",
+    "S-0127"
+   ],
+   "quote": null,
+   "behavior": "Process large volumes inexpensively; extract commercially relevant signals",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/domain/opportunitySignals.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-02",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\"",
+   "note": "",
+   "lines": "L223-L226"
+  },
+  {
+   "key": "RS-FUN-03",
+   "kind": "CAPABILITY",
+   "title": "Recognise potential through multiple monetization mechanisms",
+   "subsystem": "fun",
+   "source": [
+    "S-0128"
+   ],
+   "quote": null,
+   "behavior": "Recognise potential through multiple monetization mechanisms",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/cash/monetization/commission.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\" — A discovery carries every mechanism; §49 commissioning keeps the rest."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\"",
+   "note": "A discovery carries every mechanism; §49 commissioning keeps the rest.",
+   "lines": "L227-L227"
+  },
+  {
+   "key": "RS-FUN-04",
+   "kind": "CAPABILITY",
+   "title": "Deduplicate equivalent or overlapping discoveries",
+   "subsystem": "fun",
+   "source": [
+    "S-0129"
+   ],
+   "quote": null,
+   "behavior": "Deduplicate equivalent or overlapping discoveries",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/cash/duplicates.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"deduplicates equivalent discoveries\"",
+   "note": "",
+   "lines": "L228-L228"
+  },
+  {
+   "key": "RS-FUN-05",
+   "kind": "CAPABILITY",
+   "title": "Rank by current objectives and available resources",
+   "subsystem": "fun",
+   "source": [
+    "S-0130"
+   ],
+   "quote": null,
+   "behavior": "Rank by current objectives and available resources",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential\" — The cut is the planning-slot-th pessimistic value among fitting discoveries."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential\"",
+   "note": "The cut is the planning-slot-th pessimistic value among fitting discoveries.",
+   "lines": "L229-L229"
+  },
+  {
+   "key": "RS-FUN-06",
+   "kind": "CAPABILITY",
+   "title": "Distinguish low potential from insufficient information",
+   "subsystem": "fun",
+   "source": [
+    "S-0131"
+   ],
+   "quote": null,
+   "behavior": "Distinguish low potential from insufficient information",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-06",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"separates low potential from insufficient information\"",
+   "note": "",
+   "lines": "L230-L230"
+  },
+  {
+   "key": "RS-FUN-07",
+   "kind": "CAPABILITY",
+   "title": "How much research each deserves; questions prioritised by expected decision value",
+   "subsystem": "fun",
+   "source": [
+    "S-0132",
+    "S-0133"
+   ],
+   "quote": null,
+   "behavior": "How much research each deserves; questions prioritised by expected decision value",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-07",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\"",
+   "note": "",
+   "lines": "L231-L232"
+  },
+  {
+   "key": "RS-FUN-08",
+   "kind": "CAPABILITY",
+   "title": "Defer what does not justify effort; reconsider deferred when conditions change",
+   "subsystem": "fun",
+   "source": [
+    "S-0134",
+    "S-0135"
+   ],
+   "quote": null,
+   "behavior": "Defer what does not justify effort; reconsider deferred when conditions change",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts",
+     "server/repos/cashReconsideration.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\" — Reopen goes through requestReconsideration (existing owner)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-08",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reconsiders deferred discoveries\"",
+   "note": "Reopen goes through requestReconsideration (existing owner).",
+   "lines": "L233-L234"
+  },
+  {
+   "key": "RS-FUN-09",
+   "kind": "CAPABILITY",
+   "title": "Retain exploration capacity for unfamiliar opportunities",
+   "subsystem": "fun",
+   "source": [
+    "S-0136"
+   ],
+   "quote": null,
+   "behavior": "Retain exploration capacity for unfamiliar opportunities",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-09",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\"",
+   "note": "",
+   "lines": "L235-L235"
+  },
+  {
+   "key": "RS-FUN-10",
+   "kind": "CAPABILITY",
+   "title": "Audit selected rejected or deprioritised opportunities",
+   "subsystem": "fun",
+   "source": [
+    "S-0137"
+   ],
+   "quote": null,
+   "behavior": "Audit selected rejected or deprioritised opportunities",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-10",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L236-L236"
+  },
+  {
+   "key": "RS-FUN-11",
+   "kind": "CAPABILITY",
+   "title": "No fixed percentages, quotas or unsupported thresholds; no elimination for not resembling past winners",
+   "subsystem": "fun",
+   "source": [
+    "S-0138",
+    "S-0139"
+   ],
+   "quote": null,
+   "behavior": "No fixed percentages, quotas or unsupported thresholds; no elimination for not resembling past winners",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\" — Cut read from the set; exploration from measured yield; familiarity never rejects."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-11",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"keeps exploration capacity\"",
+   "note": "Cut read from the set; exploration from measured yield; familiarity never rejects.",
+   "lines": "L238-L240"
+  },
+  {
+   "key": "RS-FUN-12",
+   "kind": "CAPABILITY",
+   "title": "Thousands of superficially promising signals do not consume equal expensive research",
+   "subsystem": "fun",
+   "source": [
+    "S-0140"
+   ],
+   "quote": null,
+   "behavior": "Thousands of superficially promising signals do not consume equal expensive research",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-12",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"does not let thousands of signals\"",
+   "note": "",
+   "lines": "L242-L242"
+  },
+  {
+   "key": "RS-FUN-13",
+   "kind": "CAPABILITY",
+   "title": "Effort reflects potential, resource fit, importance, cost and time, evidence quality, urgency, reuse and opportunity cost",
+   "subsystem": "fun",
+   "source": [
+    "S-0141",
+    "S-0142",
+    "S-0143",
+    "S-0144",
+    "S-0145",
+    "S-0146",
+    "S-0147",
+    "S-0148",
+    "S-0149"
+   ],
+   "quote": null,
+   "behavior": "Effort reflects potential, resource fit, importance, cost and time, evidence quality, urgency, reuse and opportunity cost",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\" — regret × (1+reuse) / cost; fit-only questions only when fit is in doubt; earliest deadline first; capacity funds the highest value per minute (opportunity cost)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-13",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"the research funnel\"",
+   "note": "regret × (1+reuse) / cost; fit-only questions only when fit is in doubt; earliest deadline first; capacity funds the highest value per minute (opportunity cost).",
+   "lines": "L244-L253"
+  },
+  {
+   "key": "RS-FUN-14",
+   "kind": "CAPABILITY",
+   "title": "Investigate the question most likely to change the decision; deepen only while information is worth it",
+   "subsystem": "fun",
+   "source": [
+    "S-0150",
+    "S-0151"
+   ],
+   "quote": null,
+   "behavior": "Investigate the question most likely to change the decision; deepen only while information is worth it",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-14",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"asks the question with the most decision value\"",
+   "note": "",
+   "lines": "L255-L257"
+  },
+  {
+   "key": "RS-FUN-15",
+   "kind": "CAPABILITY",
+   "title": "Use measured screening performance to improve allocation",
+   "subsystem": "fun",
+   "source": [
+    "S-0152"
+   ],
+   "quote": null,
+   "behavior": "Use measured screening performance to improve allocation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"measures screening performance per method\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-fun-15",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"measures screening performance per method\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"measures screening performance per method\"",
+   "note": "",
+   "lines": "L259-L259"
+  },
+  {
+   "key": "RS-INT-01",
+   "kind": "CAPABILITY",
+   "title": "An integrity layer between raw information and trusted knowledge; claims qualified individually",
+   "subsystem": "int",
+   "source": [
+    "S-0153",
+    "S-0154",
+    "S-0155",
+    "S-0156"
+   ],
+   "quote": null,
+   "behavior": "An integrity layer between raw information and trusted knowledge; claims qualified individually",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts",
+     "server/services/research/gate.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"research integrity\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-01",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"research integrity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"research integrity\"",
+   "note": "",
+   "lines": "L261-L267"
+  },
+  {
+   "key": "RS-INT-02",
+   "kind": "CAPABILITY",
+   "title": "Consequential claims retain source, passage, retrieval and publication dates, market and conditions, verification history, contradictions, uncertainty and dependent decisions",
+   "subsystem": "int",
+   "source": [
+    "S-0157",
+    "S-0158",
+    "S-0159",
+    "S-0160",
+    "S-0161",
+    "S-0162",
+    "S-0163",
+    "S-0164",
+    "S-0165",
+    "S-0166"
+   ],
+   "quote": null,
+   "behavior": "Consequential claims retain source, passage, retrieval and publication dates, market and conditions, verification history, contradictions, uncertainty and dependent decisions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/gate.ts",
+     "server/services/research/contradictions.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/gateLaneFit.test.ts — research_claims columns (source_url, evidence_excerpt, retrieved_at, source_date, geography/timeframe/population, contradiction_*, valid_until); dependents via conclusionsToReopen."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-02",
+     "statement": "npx vitest run tests/gateLaneFit.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/gateLaneFit.test.ts",
+   "note": "research_claims columns (source_url, evidence_excerpt, retrieved_at, source_date, geography/timeframe/population, contradiction_*, valid_until); dependents via conclusionsToReopen.",
+   "lines": "L269-L279"
+  },
+  {
+   "key": "RS-INT-03",
+   "kind": "CAPABILITY",
+   "title": "Distinguish observations, verified facts, calculations, inferences, estimates, assumptions, unknowns, discredited and outdated",
+   "subsystem": "int",
+   "source": [
+    "S-0167",
+    "S-0168",
+    "S-0169",
+    "S-0170",
+    "S-0171",
+    "S-0172",
+    "S-0173",
+    "S-0174",
+    "S-0175",
+    "S-0176"
+   ],
+   "quote": null,
+   "behavior": "Distinguish observations, verified facts, calculations, inferences, estimates, assumptions, unknowns, discredited and outdated",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\"",
+   "note": "",
+   "lines": "L281-L291"
+  },
+  {
+   "key": "RS-INT-04",
+   "kind": "CAPABILITY",
+   "title": "No unsupported conclusion enters trusted knowledge as fact",
+   "subsystem": "int",
+   "source": [
+    "S-0177"
+   ],
+   "quote": null,
+   "behavior": "No unsupported conclusion enters trusted knowledge as fact",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\"",
+   "note": "",
+   "lines": "L293-L293"
+  },
+  {
+   "key": "RS-INT-05",
+   "kind": "CAPABILITY",
+   "title": "Advertised price ≠ willingness to pay; interest ≠ transaction; statistic ≠ accessible demand; capability ≠ arrangement; model estimate ≠ observed",
+   "subsystem": "int",
+   "source": [
+    "S-0178",
+    "S-0179",
+    "S-0180",
+    "S-0181",
+    "S-0182",
+    "S-0183"
+   ],
+   "quote": null,
+   "behavior": "Advertised price ≠ willingness to pay; interest ≠ transaction; statistic ≠ accessible demand; capability ≠ arrangement; model estimate ≠ observed",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts",
+     "server/domain/opportunitySignals.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"refuses the five promotions\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"refuses the five promotions\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"refuses the five promotions\"",
+   "note": "",
+   "lines": "L295-L301"
+  },
+  {
+   "key": "RS-INT-06",
+   "kind": "CAPABILITY",
+   "title": "Verification scaled by consequence; independent review for consequential findings",
+   "subsystem": "int",
+   "source": [
+    "S-0184",
+    "S-0185",
+    "S-0186",
+    "S-0187",
+    "S-0188"
+   ],
+   "quote": null,
+   "behavior": "Verification scaled by consequence; independent review for consequential findings",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-06",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"scales verification with consequence\"",
+   "note": "",
+   "lines": "L303-L311"
+  },
+  {
+   "key": "RS-INT-07",
+   "kind": "CAPABILITY",
+   "title": "Identify conflicting, outdated, duplicated information; reopen affected conclusions",
+   "subsystem": "int",
+   "source": [
+    "S-0189",
+    "S-0190"
+   ],
+   "quote": null,
+   "behavior": "Identify conflicting, outdated, duplicated information; reopen affected conclusions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts",
+     "server/services/research/replan.ts",
+     "server/services/cash/reconsider.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reopens exactly the conclusions\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-07",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reopens exactly the conclusions\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reopens exactly the conclusions\"",
+   "note": "",
+   "lines": "L313-L315"
+  },
+  {
+   "key": "RS-INT-08",
+   "kind": "CAPABILITY",
+   "title": "Protect against malicious instructions in retrieved material; external content is evidence, not authority",
+   "subsystem": "int",
+   "source": [
+    "S-0191",
+    "S-0192"
+   ],
+   "quote": null,
+   "behavior": "Protect against malicious instructions in retrieved material; external content is evidence, not authority",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchIntegrity.ts",
+     "server/mcp/sourceTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"treats retrieved content as evidence\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-int-08",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"treats retrieved content as evidence\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"treats retrieved content as evidence\"",
+   "note": "",
+   "lines": "L317-L319"
+  },
+  {
+   "key": "RS-MOD-01",
+   "kind": "CAPABILITY",
+   "title": "A structured opportunity model of the nineteen dimensions, to the extent evidence supports",
+   "subsystem": "mod",
+   "source": [
+    "S-0193",
+    "S-0194",
+    "S-0195",
+    "S-0196",
+    "S-0197",
+    "S-0198",
+    "S-0199",
+    "S-0200",
+    "S-0201",
+    "S-0202",
+    "S-0203",
+    "S-0204",
+    "S-0205",
+    "S-0206",
+    "S-0207",
+    "S-0208",
+    "S-0209",
+    "S-0210",
+    "S-0211",
+    "S-0212",
+    "S-0213",
+    "S-0214",
+    "S-0215"
+   ],
+   "quote": null,
+   "behavior": "A structured opportunity model of the nineteen dimensions, to the extent evidence supports",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/opportunityModel.ts",
+     "server/services/cash/engineCard.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mod-01",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\"",
+   "note": "",
+   "lines": "L320-L346"
+  },
+  {
+   "key": "RS-MOD-02",
+   "kind": "CAPABILITY",
+   "title": "How an opportunity changes with resources: marginal returns, saturation, capacity limits, diminishing returns",
+   "subsystem": "mod",
+   "source": [
+    "S-0216",
+    "S-0217"
+   ],
+   "quote": null,
+   "behavior": "How an opportunity changes with resources: marginal returns, saturation, capacity limits, diminishing returns",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mod-02",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\"",
+   "note": "",
+   "lines": "L348-L350"
+  },
+  {
+   "key": "RS-MOD-03",
+   "kind": "CAPABILITY",
+   "title": "Quality is not binary; attractive at a limited scale ≠ attractive at the whole objective",
+   "subsystem": "mod",
+   "source": [
+    "S-0218",
+    "S-0219"
+   ],
+   "quote": null,
+   "behavior": "Quality is not binary; attractive at a limited scale ≠ attractive at the whole objective",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/domain/opportunityModel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mod-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\"",
+   "note": "",
+   "lines": "L352-L354"
+  },
+  {
+   "key": "RS-MOD-04",
+   "kind": "CAPABILITY",
+   "title": "No invented return curves; bounded scenarios and explicit uncertainty",
+   "subsystem": "mod",
+   "source": [
+    "S-0220",
+    "S-0221"
+   ],
+   "quote": null,
+   "behavior": "No invented return curves; bounded scenarios and explicit uncertainty",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/goals/allocationReading.ts",
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mod-04",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0221",
+     "question": "The source says \"where appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\"",
+   "note": "",
+   "lines": "L356-L358"
+  },
+  {
+   "key": "RS-MOD-05",
+   "kind": "CAPABILITY",
+   "title": "When evidence is insufficient, the most valuable next investigation or authorized test",
+   "subsystem": "mod",
+   "source": [
+    "S-0222"
+   ],
+   "quote": null,
+   "behavior": "When evidence is insufficient, the most valuable next investigation or authorized test",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/opportunityModel.ts",
+     "server/services/quant/allocation.ts",
+     "server/domain/researchFunnel.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mod-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reads the engine card, keeps estimates apart\"",
+   "note": "",
+   "lines": "L360-L360"
+  },
+  {
+   "key": "RS-PORT-01",
+   "kind": "CAPABILITY",
+   "title": "Portfolio optimization is a general Brain planning capability, not isolated in research",
+   "subsystem": "port",
+   "source": [
+    "S-0223",
+    "S-0224",
+    "S-0225",
+    "S-0226"
+   ],
+   "quote": null,
+   "behavior": "Portfolio optimization is a general Brain planning capability, not isolated in research",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/services/goals/portfolio.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\"",
+   "note": "",
+   "lines": "L362-L368"
+  },
+  {
+   "key": "RS-PORT-02",
+   "kind": "CAPABILITY",
+   "title": "Satisfy an objective through a combination where stronger; no assumption one opportunity must do it all; amounts from evidence",
+   "subsystem": "port",
+   "source": [
+    "S-0227",
+    "S-0228",
+    "S-0229",
+    "S-0230",
+    "S-0231",
+    "S-0232"
+   ],
+   "quote": null,
+   "behavior": "Satisfy an objective through a combination where stronger; no assumption one opportunity must do it all; amounts from evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-02",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\"",
+   "note": "",
+   "lines": "L370-L380"
+  },
+  {
+   "key": "RS-PORT-03",
+   "kind": "CAPABILITY",
+   "title": "Compare single and multi-opportunity arrangements",
+   "subsystem": "port",
+   "source": [
+    "S-0233"
+   ],
+   "quote": null,
+   "behavior": "Compare single and multi-opportunity arrangements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\"",
+   "note": "",
+   "lines": "L382-L382"
+  },
+  {
+   "key": "RS-PORT-04",
+   "kind": "CAPABILITY",
+   "title": "Attractive extent of each; allocate by marginal benefit; diminishing returns and capacity limits",
+   "subsystem": "port",
+   "source": [
+    "S-0234",
+    "S-0235",
+    "S-0236"
+   ],
+   "quote": null,
+   "behavior": "Attractive extent of each; allocate by marginal benefit; diminishing returns and capacity limits",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"stops an opportunity where its marginal return turns negative\"",
+   "note": "",
+   "lines": "L383-L385"
+  },
+  {
+   "key": "RS-PORT-05",
+   "kind": "CAPABILITY",
+   "title": "Combine across industries, countries and business models",
+   "subsystem": "port",
+   "source": [
+    "S-0237"
+   ],
+   "quote": null,
+   "behavior": "Combine across industries, countries and business models",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\"",
+   "note": "",
+   "lines": "L386-L386"
+  },
+  {
+   "key": "RS-PORT-06",
+   "kind": "CAPABILITY",
+   "title": "Shared channels, buyers, suppliers, overlapping demand, shared workers/tools/compute/delivery; no double-counting",
+   "subsystem": "port",
+   "source": [
+    "S-0238",
+    "S-0239",
+    "S-0240",
+    "S-0241"
+   ],
+   "quote": null,
+   "behavior": "Shared channels, buyers, suppliers, overlapping demand, shared workers/tools/compute/delivery; no double-counting",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\" — Buyer pools and shared resources counted once; exclusions for the same deal under two framings."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-06",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"combines opportunities when the combination is stronger\"",
+   "note": "Buyer pools and shared resources counted once; exclusions for the same deal under two framings.",
+   "lines": "L387-L390"
+  },
+  {
+   "key": "RS-PORT-07",
+   "kind": "CAPABILITY",
+   "title": "Identify beneficial synergies",
+   "subsystem": "port",
+   "source": [
+    "S-0242"
+   ],
+   "quote": null,
+   "behavior": "Identify beneficial synergies",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-07",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\"",
+   "note": "",
+   "lines": "L391-L391"
+  },
+  {
+   "key": "RS-PORT-08",
+   "kind": "CAPABILITY",
+   "title": "Cash timing and reinvestment; dependencies and sequencing",
+   "subsystem": "port",
+   "source": [
+    "S-0243",
+    "S-0244"
+   ],
+   "quote": null,
+   "behavior": "Cash timing and reinvestment; dependencies and sequencing",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"recycles capital\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-08",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"recycles capital\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"recycles capital\"",
+   "note": "",
+   "lines": "L392-L393"
+  },
+  {
+   "key": "RS-PORT-09",
+   "kind": "CAPABILITY",
+   "title": "Concentration and correlated failure; complete combined economics",
+   "subsystem": "port",
+   "source": [
+    "S-0245",
+    "S-0246"
+   ],
+   "quote": null,
+   "behavior": "Concentration and correlated failure; complete combined economics",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-09",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"credits a shared-channel synergy once\"",
+   "note": "",
+   "lines": "L394-L395"
+  },
+  {
+   "key": "RS-PORT-10",
+   "kind": "CAPABILITY",
+   "title": "Identify the unsatisfied remainder; automatically request research to satisfy it",
+   "subsystem": "port",
+   "source": [
+    "S-0247",
+    "S-0248"
+   ],
+   "quote": null,
+   "behavior": "Identify the unsatisfied remainder; automatically request research to satisfy it",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/portfolioNeeds.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-10",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\"",
+   "note": "",
+   "lines": "L396-L397"
+  },
+  {
+   "key": "RS-PORT-11",
+   "kind": "CAPABILITY",
+   "title": "Reallocate when an opportunity becomes less attractive or underperforms",
+   "subsystem": "port",
+   "source": [
+    "S-0249"
+   ],
+   "quote": null,
+   "behavior": "Reallocate when an opportunity becomes less attractive or underperforms",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"reallocates when an opportunity underperforms\" — Every plan read re-allocates over the current evidence (planDue on EVIDENCE)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-11",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"reallocates when an opportunity underperforms\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"reallocates when an opportunity underperforms\"",
+   "note": "Every plan read re-allocates over the current evidence (planDue on EVIDENCE).",
+   "lines": "L398-L398"
+  },
+  {
+   "key": "RS-PORT-12",
+   "kind": "CAPABILITY",
+   "title": "No forced diversification; partial opportunities kept; no forcing beyond attractive scale",
+   "subsystem": "port",
+   "source": [
+    "S-0250",
+    "S-0251",
+    "S-0252"
+   ],
+   "quote": null,
+   "behavior": "No forced diversification; partial opportunities kept; no forcing beyond attractive scale",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-12",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"prefers a single opportunity\"",
+   "note": "",
+   "lines": "L400-L404"
+  },
+  {
+   "key": "RS-PORT-13",
+   "kind": "CAPABILITY",
+   "title": "Mathematical optimization where inputs support it; commercial reasoning owns input validity",
+   "subsystem": "port",
+   "source": [
+    "S-0253",
+    "S-0254"
+   ],
+   "quote": null,
+   "behavior": "Mathematical optimization where inputs support it; commercial reasoning owns input validity",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\" — Exact branch and bound (greedy, labelled, beyond EXACT_LIMIT); inputs only from the plan’s evidenced openings; unbounded inputs leave an opening unmodelled."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-13",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"reads plan openings as bounded tranches\"",
+   "note": "Exact branch and bound (greedy, labelled, beyond EXACT_LIMIT); inputs only from the plan’s evidenced openings; unbounded inputs leave an opening unmodelled.",
+   "lines": "L406-L408"
+  },
+  {
+   "key": "RS-PORT-14",
+   "kind": "CAPABILITY",
+   "title": "Objectives without a monetary target; no placeholder revenue targets",
+   "subsystem": "port",
+   "source": [
+    "S-0255",
+    "S-0256",
+    "S-0257"
+   ],
+   "quote": null,
+   "behavior": "Objectives without a monetary target; no placeholder revenue targets",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-14",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"a goal with no target gets no remainder\"",
+   "note": "",
+   "lines": "L410-L414"
+  },
+  {
+   "key": "RS-PORT-15",
+   "kind": "CAPABILITY",
+   "title": "Integrated into the planning workflow, coordinator, candidate comparison, improvement and evaluation",
+   "subsystem": "port",
+   "source": [
+    "S-0258"
+   ],
+   "quote": null,
+   "behavior": "Integrated into the planning workflow, coordinator, candidate comparison, improvement and evaluation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/goals/portfolio.ts",
+     "server/services/goals/plan.ts",
+     "server/services/goals/portfolioNeeds.ts",
+     "bench/researchReliability/index.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\" — evaluateGoalPortfolio → stored on each plan reading → sendPortfolioNeeds; bench allocation cases."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-port-15",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\"",
+   "note": "evaluateGoalPortfolio → stored on each plan reading → sendPortfolioNeeds; bench allocation cases.",
+   "lines": "L416-L416"
+  },
+  {
+   "key": "RS-MODE-01",
+   "kind": "CAPABILITY",
+   "title": "Continuous economical background research: discovers, expands, screens, investigates selectively, maintains, accumulates, reconsiders",
+   "subsystem": "mode",
+   "source": [
+    "S-0259",
+    "S-0260",
+    "S-0261",
+    "S-0262",
+    "S-0263",
+    "S-0264",
+    "S-0265",
+    "S-0266",
+    "S-0267",
+    "S-0268",
+    "S-0269"
+   ],
+   "quote": null,
+   "behavior": "Continuous economical background research: discovers, expands, screens, investigates selectively, maintains, accumulates, reconsiders",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/services/russell/loop.ts",
+     "server/services/knowledge/pipeline.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — research-funnel Russell pass (hourly per goal, deferrable under pressure) beside the existing discovery and knowledge passes."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mode-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "research-funnel Russell pass (hourly per goal, deferrable under pressure) beside the existing discovery and knowledge passes.",
+   "lines": "L418-L434"
+  },
+  {
+   "key": "RS-MODE-02",
+   "kind": "CAPABILITY",
+   "title": "On-demand: planning identifies gaps, requests targeted research, retrieves existing research, refreshes, investigates, resolves dependencies, reconsiders arrangements",
+   "subsystem": "mode",
+   "source": [
+    "S-0270",
+    "S-0271",
+    "S-0272",
+    "S-0273",
+    "S-0274",
+    "S-0275",
+    "S-0276",
+    "S-0277"
+   ],
+   "quote": null,
+   "behavior": "On-demand: planning identifies gaps, requests targeted research, retrieves existing research, refreshes, investigates, resolves dependencies, reconsiders arrangements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/mcp/planningTools.ts",
+     "server/services/goals/portfolioNeeds.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts — brain_planning_research / continuation; plus the allocation remainder needs."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mode-02",
+     "statement": "npx vitest run tests/planningContinuation.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts",
+   "note": "brain_planning_research / continuation; plus the allocation remainder needs.",
+   "lines": "L438-L446"
+  },
+  {
+   "key": "RS-MODE-03",
+   "kind": "CAPABILITY",
+   "title": "Both modes use the same records; no reconstruction of applicable knowledge; history not permanently current",
+   "subsystem": "mode",
+   "source": [
+    "S-0278",
+    "S-0279",
+    "S-0280"
+   ],
+   "quote": null,
+   "behavior": "Both modes use the same records; no reconstruction of applicable knowledge; history not permanently current",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/domain/researchIntegrity.ts",
+     "server/services/research/coverageGate.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\" — Same cash_needs/claims/opportunities; OUTDATED status; coverage gate refuses already-answered research."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mode-03",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"distinguishes observed, verified, calculated\"",
+   "note": "Same cash_needs/claims/opportunities; OUTDATED status; coverage gate refuses already-answered research.",
+   "lines": "L448-L452"
+  },
+  {
+   "key": "RS-MODE-04",
+   "kind": "CAPABILITY",
+   "title": "Prioritise a substantial planning request; resume continuous discovery when capacity frees; share resources",
+   "subsystem": "mode",
+   "source": [
+    "S-0281",
+    "S-0282",
+    "S-0283"
+   ],
+   "quote": null,
+   "behavior": "Prioritise a substantial planning request; resume continuous discovery when capacity frees; share resources",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/freeLane/capacity.ts",
+     "server/services/goals/researchAllocation.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/freeLaneCapacity.test.ts — One controller (§86) and purpose shares; the funnel is deferrable optional work."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-mode-04",
+     "statement": "npx vitest run tests/freeLaneCapacity.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/freeLaneCapacity.test.ts",
+   "note": "One controller (§86) and purpose shares; the funnel is deferrable optional work.",
+   "lines": "L454-L458"
+  },
+  {
+   "key": "RS-R2P-01",
+   "kind": "CAPABILITY",
+   "title": "The connected workflow: discovery → screening → allocation → verification → investigation → models → portfolio → planning → review → improvement → repair → arrangement",
+   "subsystem": "r2p",
+   "source": [
+    "S-0284",
+    "S-0285",
+    "S-0286",
+    "S-0287"
+   ],
+   "quote": null,
+   "behavior": "The connected workflow: discovery → screening → allocation → verification → investigation → models → portfolio → planning → review → improvement → repair → arrangement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/services/goals/portfolioNeeds.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-r2p-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts",
+   "note": "",
+   "lines": "L460-L477"
+  },
+  {
+   "key": "RS-R2P-02",
+   "kind": "CAPABILITY",
+   "title": "Planning requests research at any stage; reviewers and improvers route gaps into investigation",
+   "subsystem": "r2p",
+   "source": [
+    "S-0288",
+    "S-0289"
+   ],
+   "quote": null,
+   "behavior": "Planning requests research at any stage; reviewers and improvers route gaps into investigation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\" — Planning-system return paths route a research finding to research."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-r2p-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\"",
+   "note": "Planning-system return paths route a research finding to research.",
+   "lines": "L479-L481"
+  },
+  {
+   "key": "RS-R2P-03",
+   "kind": "CAPABILITY",
+   "title": "Findings update evidence, models and plan conclusions; ranking changes reopen selection; stronger combinations reconsidered; no appended reports",
+   "subsystem": "r2p",
+   "source": [
+    "S-0290",
+    "S-0291",
+    "S-0292",
+    "S-0293"
+   ],
+   "quote": null,
+   "behavior": "Findings update evidence, models and plan conclusions; ranking changes reopen selection; stronger combinations reconsidered; no appended reports",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/goals/plan.ts",
+     "server/services/planning/revisionModel.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts — planDue(EVIDENCE) re-reads the plan, re-allocating; basisChanges → REPLAN_STALE."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-r2p-03",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts",
+   "note": "planDue(EVIDENCE) re-reads the plan, re-allocating; basisChanges → REPLAN_STALE.",
+   "lines": "L483-L489"
+  },
+  {
+   "key": "RS-R2P-04",
+   "kind": "CAPABILITY",
+   "title": "The coordinator keeps the original objective; research completion is not proof of executability",
+   "subsystem": "r2p",
+   "source": [
+    "S-0294",
+    "S-0295"
+   ],
+   "quote": null,
+   "behavior": "The coordinator keeps the original objective; research completion is not proof of executability",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-r2p-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts",
+   "note": "",
+   "lines": "L491-L493"
+  },
+  {
+   "key": "RS-EVAL-01",
+   "kind": "CAPABILITY",
+   "title": "Reuse the evaluation infrastructure; evaluate claims, qualification, unsupported entries, overlooked information, deprioritised opportunities, stale and contradictory evidence, duplicates, unnecessary investigation, ranking, modelling, portfolio, integration, usefulness",
+   "subsystem": "eval",
+   "source": [
+    "S-0296",
+    "S-0297",
+    "S-0298",
+    "S-0299",
+    "S-0300",
+    "S-0301",
+    "S-0302",
+    "S-0303",
+    "S-0304",
+    "S-0305",
+    "S-0306",
+    "S-0307",
+    "S-0308",
+    "S-0309",
+    "S-0310",
+    "S-0311",
+    "S-0312",
+    "S-0313"
+   ],
+   "quote": null,
+   "behavior": "Reuse the evaluation infrastructure; evaluate claims, qualification, unsupported entries, overlooked information, deprioritised opportunities, stale and contradictory evidence, duplicates, unnecessary investigation, ranking, modelling, portfolio, integration, usefulness",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/researchReliability/index.ts",
+     "server/domain/researchMeter.ts",
+     "server/services/improvement/scoreboard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\" — researchReliability suite + report integrity figures (unsupported, stale, contested) + RESEARCH_DEFECT_RATE (wasted, missed)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-eval-01",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "researchReliability suite + report integrity figures (unsupported, stale, contested) + RESEARCH_DEFECT_RATE (wasted, missed).",
+   "lines": "L495-L516"
+  },
+  {
+   "key": "RS-EVAL-02",
+   "kind": "CAPABILITY",
+   "title": "Audit screened-out/deferred; expose weaknesses in discovery, retrieval, classification, monetization recognition or allocation",
+   "subsystem": "eval",
+   "source": [
+    "S-0314",
+    "S-0315"
+   ],
+   "quote": null,
+   "behavior": "Audit screened-out/deferred; expose weaknesses in discovery, retrieval, classification, monetization recognition or allocation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/services/improvement/scoreboard.ts",
+     "server/domain/improvement.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-eval-02",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L518-L520"
+  },
+  {
+   "key": "RS-EVAL-03",
+   "kind": "CAPABILITY",
+   "title": "Learn from each run; the whole process; group failures by mechanism; repair mechanisms not records",
+   "subsystem": "eval",
+   "source": [
+    "S-0316",
+    "S-0317",
+    "S-0318",
+    "S-0319"
+   ],
+   "quote": null,
+   "behavior": "Learn from each run; the whole process; group failures by mechanism; repair mechanisms not records",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/scoreboard.ts",
+     "server/domain/improvement.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — MISSED:<rule> / WASTED:<method> mechanisms become one §87 weakness each."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-eval-03",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "MISSED:<rule> / WASTED:<method> mechanisms become one §87 weakness each.",
+   "lines": "L522-L528"
+  },
+  {
+   "key": "RS-EVAL-04",
+   "kind": "CAPABILITY",
+   "title": "Regression cases; unfamiliar markets; genuine improvement vs activity; more useful research with less work; corrections preserved",
+   "subsystem": "eval",
+   "source": [
+    "S-0320",
+    "S-0321",
+    "S-0322",
+    "S-0323"
+   ],
+   "quote": null,
+   "behavior": "Regression cases; unfamiliar markets; genuine improvement vs activity; more useful research with less work; corrections preserved",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/researchReliability/index.ts",
+     "bench/researchReliability/cases.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\" — Held-out accuracy and transfer gap are the measure; the READY-deferral defect found in development is a retained regression case."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-eval-04",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "Held-out accuracy and transfer gap are the measure; the READY-deferral defect found in development is a retained regression case.",
+   "lines": "L530-L536"
+  },
+  {
+   "key": "RS-GLASS-01",
+   "kind": "CAPABILITY",
+   "title": "Extend the glass-ball infrastructure; no separate observability system",
+   "subsystem": "glass",
+   "source": [
+    "S-0324",
+    "S-0325",
+    "S-0326",
+    "S-0327",
+    "S-0328"
+   ],
+   "quote": null,
+   "behavior": "Extend the glass-ball infrastructure; no separate observability system",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/domain/planningCycle.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"exposes the report as an MCP tool\" — Planning meter Figure kinds and GPU reading reused; a tool beside brain_planning_report."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-glass-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"exposes the report as an MCP tool\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"exposes the report as an MCP tool\"",
+   "note": "Planning meter Figure kinds and GPU reading reused; a tool beside brain_planning_report.",
+   "lines": "L538-L546"
+  },
+  {
+   "key": "RS-GLASS-02",
+   "kind": "CAPABILITY",
+   "title": "Record sources, retrieval, coverage, signals, discoveries, screening decisions and reasons, priorities, evidence, contradictions, models, combinations, optimization decisions, requests, results, failures and repairs, time, queueing, utilisation, costs, throughput",
+   "subsystem": "glass",
+   "source": [
+    "S-0329",
+    "S-0330",
+    "S-0331",
+    "S-0332",
+    "S-0333",
+    "S-0334",
+    "S-0335",
+    "S-0336",
+    "S-0337",
+    "S-0338",
+    "S-0339",
+    "S-0340",
+    "S-0341",
+    "S-0342",
+    "S-0343",
+    "S-0344",
+    "S-0345",
+    "S-0346",
+    "S-0347",
+    "S-0348",
+    "S-0349",
+    "S-0350"
+   ],
+   "quote": null,
+   "behavior": "Record sources, retrieval, coverage, signals, discoveries, screening decisions and reasons, priorities, evidence, contradictions, models, combinations, optimization decisions, requests, results, failures and repairs, time, queueing, utilisation, costs, throughput",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-glass-02",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L548-L570"
+  },
+  {
+   "key": "RS-GLASS-03",
+   "kind": "CAPABILITY",
+   "title": "Consistent identifiers source → claim → discovery → decision → investigation → opportunity → portfolio → plan → outcome",
+   "subsystem": "glass",
+   "source": [
+    "S-0351",
+    "S-0352"
+   ],
+   "quote": null,
+   "behavior": "Consistent identifiers source → claim → discovery → decision → investigation → opportunity → portfolio → plan → outcome",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-glass-03",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L572-L582"
+  },
+  {
+   "key": "RS-GLASS-04",
+   "kind": "CAPABILITY",
+   "title": "Observed / calculated / inferred / forecast / unknown kept distinct; every number traceable",
+   "subsystem": "glass",
+   "source": [
+    "S-0353",
+    "S-0354"
+   ],
+   "quote": null,
+   "behavior": "Observed / calculated / inferred / forecast / unknown kept distinct; every number traceable",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/domain/researchIntegrity.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-glass-04",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L584-L586"
+  },
+  {
+   "key": "RS-GLASS-05",
+   "kind": "CAPABILITY",
+   "title": "Directly queryable answers to the sixteen questions; no log reading by the owner",
+   "subsystem": "glass",
+   "source": [
+    "S-0355",
+    "S-0356",
+    "S-0357",
+    "S-0358",
+    "S-0359",
+    "S-0360",
+    "S-0361",
+    "S-0362",
+    "S-0363",
+    "S-0364",
+    "S-0365",
+    "S-0366",
+    "S-0367",
+    "S-0368",
+    "S-0369",
+    "S-0370",
+    "S-0371",
+    "S-0372"
+   ],
+   "quote": null,
+   "behavior": "Directly queryable answers to the sixteen questions; no log reading by the owner",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-glass-05",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0356",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0357",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0358",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0359",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0360",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0361",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0362",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0363",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0364",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0365",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0366",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0367",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0368",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0369",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0370",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0371",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L588-L607"
+  },
+  {
+   "key": "RS-TIME-01",
+   "kind": "CAPABILITY",
+   "title": "Measure time per useful discovery, cost per qualified opportunity, throughput, verification, screening efficiency, audits, reuse, repair overhead, queueing, utilisation, charges, improvement",
+   "subsystem": "time",
+   "source": [
+    "S-0373",
+    "S-0374",
+    "S-0375",
+    "S-0376",
+    "S-0377",
+    "S-0378",
+    "S-0379",
+    "S-0380",
+    "S-0381",
+    "S-0382",
+    "S-0383",
+    "S-0384",
+    "S-0385",
+    "S-0386",
+    "S-0387",
+    "S-0388"
+   ],
+   "quote": null,
+   "behavior": "Measure time per useful discovery, cost per qualified opportunity, throughput, verification, screening efficiency, audits, reuse, repair overhead, queueing, utilisation, charges, improvement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-time-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L609-L628"
+  },
+  {
+   "key": "RS-TIME-02",
+   "kind": "CAPABILITY",
+   "title": "The global economy is not a finite task with a completion percentage",
+   "subsystem": "time",
+   "source": [
+    "S-0389"
+   ],
+   "quote": null,
+   "behavior": "The global economy is not a finite task with a completion percentage",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-time-02",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L630-L630"
+  },
+  {
+   "key": "RS-TIME-03",
+   "kind": "CAPABILITY",
+   "title": "Progress tracked separately: assignments, qualification, objectives, coverage, reliability, usefulness, implementation",
+   "subsystem": "time",
+   "source": [
+    "S-0390",
+    "S-0391",
+    "S-0392",
+    "S-0393",
+    "S-0394",
+    "S-0395",
+    "S-0396",
+    "S-0397"
+   ],
+   "quote": null,
+   "behavior": "Progress tracked separately: assignments, qualification, objectives, coverage, reliability, usefulness, implementation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/domain/planningCycle.ts",
+     "objectives/programs/research-system/LEDGER.md"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\" — Objectives: brain_planning_report; implementation: this ledger."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-time-03",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "Objectives: brain_planning_report; implementation: this ledger.",
+   "lines": "L632-L640"
+  },
+  {
+   "key": "RS-TIME-04",
+   "kind": "CAPABILITY",
+   "title": "Completion forecasts for bounded work from observed performance; compute what-ifs; nothing invented; smallest calibration when unmeasured",
+   "subsystem": "time",
+   "source": [
+    "S-0398",
+    "S-0399",
+    "S-0400",
+    "S-0401",
+    "S-0402"
+   ],
+   "quote": null,
+   "behavior": "Completion forecasts for bounded work from observed performance; compute what-ifs; nothing invented; smallest calibration when unmeasured",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\" — forecastCompletion (planning) covers research work kinds; moreComputeOf is UNKNOWN until three fragments are measured."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-time-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\"",
+   "note": "forecastCompletion (planning) covers research work kinds; moreComputeOf is UNKNOWN until three fragments are measured.",
+   "lines": "L642-L650"
+  },
+  {
+   "key": "RS-GPU-01",
+   "kind": "CAPABILITY",
+   "title": "RunPod is the rented environment; inspect existing resources before replacements",
+   "subsystem": "gpu",
+   "source": [
+    "S-0403",
+    "S-0404",
+    "S-0405",
+    "S-0406"
+   ],
+   "quote": null,
+   "behavior": "RunPod is the rented environment; inspect existing resources before replacements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/gpuStatus.ts"
+    ],
+    "evidence": "SUFFICIENT (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — Read through brain_operator_capacity: standing continuous authorization $2.50/h, pod y7us619p8bi0to (A100) not running, GPU out of the lane."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-01",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "Read through brain_operator_capacity: standing continuous authorization $2.50/h, pod y7us619p8bi0to (A100) not running, GPU out of the lane.",
+   "lines": "L652-L658"
+  },
+  {
+   "key": "RS-GPU-02",
+   "kind": "CAPABILITY",
+   "title": "Most economical practical configuration; ~$0.50/h preference; dearer only when measured to pay",
+   "subsystem": "gpu",
+   "source": [
+    "S-0407",
+    "S-0408",
+    "S-0409",
+    "S-0410",
+    "S-0411"
+   ],
+   "quote": null,
+   "behavior": "Most economical practical configuration; ~$0.50/h preference; dearer only when measured to pay",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "scripts/runpod-bench.ts"
+    ],
+    "evidence": "SUFFICIENT (DEMONSTRATED_RUN): objectives/programs/research-system/WORK-RECORD.md — Bench run 46401467902: A40 ($0.59/h) not ready in 30 min, L40 out of stock, $0.28 spent; the authorized A100 recipe stays (the only one measured serving). runpod-diagnose 46409556355 follows."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-02",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0408",
+     "question": "The source says \"approximately\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0410",
+     "question": "The source says \"when justified\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DEMONSTRATED_RUN",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "Bench run 46401467902: A40 ($0.59/h) not ready in 30 min, L40 out of stock, $0.28 spent; the authorized A100 recipe stays (the only one measured serving). runpod-diagnose 46409556355 follows.",
+   "lines": "L660-L668"
+  },
+  {
+   "key": "RS-GPU-03",
+   "kind": "CAPABILITY",
+   "title": "Measure the combined workload, not one task",
+   "subsystem": "gpu",
+   "source": [
+    "S-0412",
+    "S-0413",
+    "S-0414",
+    "S-0415",
+    "S-0416",
+    "S-0417",
+    "S-0418",
+    "S-0419",
+    "S-0420",
+    "S-0421"
+   ],
+   "quote": null,
+   "behavior": "Measure the combined workload, not one task",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/operator/resources.ts",
+     "server/services/freeLane/capacity.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/gpuCapacity.test.ts — One lane controller across research, verification and planning; the bench runs seven Brain task kinds."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-03",
+     "statement": "npx vitest run tests/gpuCapacity.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/gpuCapacity.test.ts",
+   "note": "One lane controller across research, verification and planning; the bench runs seven Brain task kinds.",
+   "lines": "L670-L681"
+  },
+  {
+   "key": "RS-GPU-04",
+   "kind": "CAPABILITY",
+   "title": "CPU/deterministic/lightweight first, capable inference where needed, Opus via subscription, no mandatory paid API, scale up for big objectives",
+   "subsystem": "gpu",
+   "source": [
+    "S-0422",
+    "S-0423",
+    "S-0424",
+    "S-0425",
+    "S-0426"
+   ],
+   "quote": null,
+   "behavior": "CPU/deterministic/lightweight first, capable inference where needed, Opus via subscription, no mandatory paid API, scale up for big objectives",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/bins/routing.ts",
+     "server/services/cheap/runpod.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Funnel, integrity and allocation are deterministic code; nothing added calls a model."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0422",
+     "question": "The source says \"where appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "note": "Funnel, integrity and allocation are deterministic code; nothing added calls a model.",
+   "lines": "L683-L691"
+  },
+  {
+   "key": "RS-GPU-05",
+   "kind": "CAPABILITY",
+   "title": "Shared compute allocation, prioritisation, serving, authenticated connections, storage, checkpointing, recovery, health, telemetry, cost, idle management",
+   "subsystem": "gpu",
+   "source": [
+    "S-0427",
+    "S-0428",
+    "S-0429",
+    "S-0430",
+    "S-0431",
+    "S-0432",
+    "S-0433",
+    "S-0434",
+    "S-0435",
+    "S-0436",
+    "S-0437",
+    "S-0438"
+   ],
+   "quote": null,
+   "behavior": "Shared compute allocation, prioritisation, serving, authenticated connections, storage, checkpointing, recovery, health, telemetry, cost, idle management",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/gpuStatus.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/runpodPod.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-05",
+     "statement": "npx vitest run tests/runpodPod.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodPod.test.ts",
+   "note": "",
+   "lines": "L693-L705"
+  },
+  {
+   "key": "RS-GPU-06",
+   "kind": "CAPABILITY",
+   "title": "No GPU per role; charges kept apart; records and work survive a stopped pod",
+   "subsystem": "gpu",
+   "source": [
+    "S-0439",
+    "S-0440",
+    "S-0441"
+   ],
+   "quote": null,
+   "behavior": "No GPU per role; charges kept apart; records and work survive a stopped pod",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts",
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-06",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "note": "",
+   "lines": "L707-L711"
+  },
+  {
+   "key": "RS-GPU-07",
+   "kind": "CAPABILITY",
+   "title": "No paid provisioning without existing authorization; otherwise present configuration and action; continue independent work",
+   "subsystem": "gpu",
+   "source": [
+    "S-0442",
+    "S-0443",
+    "S-0444"
+   ],
+   "quote": null,
+   "behavior": "No paid provisioning without existing authorization; otherwise present configuration and action; continue independent work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — Only the bench under the standing §121 rate authorization (one temporary card ≤ $0.85/h)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-gpu-07",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "Only the bench under the standing §121 rate authorization (one temporary card ≤ $0.85/h).",
+   "lines": "L713-L717"
+  },
+  {
+   "key": "RS-CUSTOM-01",
+   "kind": "CAPABILITY",
+   "title": "Custom logic: discovery, signals, monetization, screening, allocation, qualification, integrity, relationships, modelling, portfolio integration, feedback, routing, measurement, evaluation, continuation",
+   "subsystem": "custom",
+   "source": [
+    "S-0445",
+    "S-0446",
+    "S-0447",
+    "S-0448",
+    "S-0449",
+    "S-0450",
+    "S-0451",
+    "S-0452",
+    "S-0453",
+    "S-0454",
+    "S-0455",
+    "S-0456",
+    "S-0457",
+    "S-0458",
+    "S-0459",
+    "S-0460",
+    "S-0461",
+    "S-0462",
+    "S-0463"
+   ],
+   "quote": null,
+   "behavior": "Custom logic: discovery, signals, monetization, screening, allocation, qualification, integrity, relationships, modelling, portfolio integration, feedback, routing, measurement, evaluation, continuation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/domain/researchIntegrity.ts",
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/domain/opportunityModel.ts",
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/improvement/scoreboard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-custom-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts",
+   "note": "",
+   "lines": "L719-L741"
+  },
+  {
+   "key": "RS-CUSTOM-02",
+   "kind": "CAPABILITY",
+   "title": "Installing repositories supplies none of it; reuse Brain; smallest coherent path; no unnecessary expansion",
+   "subsystem": "custom",
+   "source": [
+    "S-0464",
+    "S-0465",
+    "S-0466",
+    "S-0467"
+   ],
+   "quote": null,
+   "behavior": "Installing repositories supplies none of it; reuse Brain; smallest coherent path; no unnecessary expansion",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — No migration, no new service, no new table."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-custom-02",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "No migration, no new service, no new table.",
+   "lines": "L743-L749"
+  },
+  {
+   "key": "RS-ACC-01",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate the integrated workflow with representative assignments",
+   "subsystem": "acc",
+   "source": [
+    "S-0468",
+    "S-0469",
+    "S-0470",
+    "S-0471"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate the integrated workflow with representative assignments",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/researchOperation.ts",
+     "server/services/goals/allocationReading.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-01",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts",
+   "note": "",
+   "lines": "L751-L757"
+  },
+  {
+   "key": "RS-ACC-02",
+   "kind": "CAPABILITY",
+   "title": "Discover unfamiliar, broad without deep investigation, advance, preserve uncertain, reject unsupported, audit missed, investigate gaps",
+   "subsystem": "acc",
+   "source": [
+    "S-0472",
+    "S-0473",
+    "S-0474",
+    "S-0475",
+    "S-0476",
+    "S-0477",
+    "S-0478"
+   ],
+   "quote": null,
+   "behavior": "Discover unfamiliar, broad without deep investigation, advance, preserve uncertain, reject unsupported, audit missed, investigate gaps",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchFunnel.ts",
+     "server/domain/researchIntegrity.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-02",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0475",
+     "question": "The source says \"appropriately\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "",
+   "lines": "L759-L765"
+  },
+  {
+   "key": "RS-ACC-03",
+   "kind": "CAPABILITY",
+   "title": "Quantified models, capacity and diminishing returns, combine, single when better, remainder researched automatically, no double-counting, no-target objectives",
+   "subsystem": "acc",
+   "source": [
+    "S-0479",
+    "S-0480",
+    "S-0481",
+    "S-0482",
+    "S-0483",
+    "S-0484",
+    "S-0485",
+    "S-0486"
+   ],
+   "quote": null,
+   "behavior": "Quantified models, capacity and diminishing returns, combine, single when better, remainder researched automatically, no double-counting, no-target objectives",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/allocation.ts",
+     "server/services/goals/allocationReading.ts",
+     "server/services/goals/portfolioNeeds.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-03",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"marginal allocation inside the goal plan\"",
+   "note": "",
+   "lines": "L766-L773"
+  },
+  {
+   "key": "RS-ACC-04",
+   "kind": "CAPABILITY",
+   "title": "Reuse research, obtain new research, send findings into planning, reopen on evidence change",
+   "subsystem": "acc",
+   "source": [
+    "S-0487",
+    "S-0488",
+    "S-0489",
+    "S-0490"
+   ],
+   "quote": null,
+   "behavior": "Reuse research, obtain new research, send findings into planning, reopen on evidence change",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/goals/portfolioNeeds.ts",
+     "server/domain/researchIntegrity.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-04",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0487",
+     "question": "The source says \"appropriately\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"sends the uncovered remainder\"",
+   "note": "",
+   "lines": "L774-L777"
+  },
+  {
+   "key": "RS-ACC-05",
+   "kind": "CAPABILITY",
+   "title": "Detect and repair recurring research defects; improvements transfer to unfamiliar requests",
+   "subsystem": "acc",
+   "source": [
+    "S-0491",
+    "S-0492"
+   ],
+   "quote": null,
+   "behavior": "Detect and repair recurring research defects; improvements transfer to unfamiliar requests",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/scoreboard.ts",
+     "server/domain/improvement.ts",
+     "bench/researchReliability/index.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-05",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "",
+   "lines": "L778-L779"
+  },
+  {
+   "key": "RS-ACC-06",
+   "kind": "CAPABILITY",
+   "title": "Recover interrupted work",
+   "subsystem": "acc",
+   "source": [
+    "S-0493"
+   ],
+   "quote": null,
+   "behavior": "Recover interrupted work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/repos/workQueue.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts — Leases return unfinished work; funnel passes are derived from rows each time, so an interrupted pass is simply run again."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-06",
+     "statement": "npx vitest run tests/planningContinuation.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts",
+   "note": "Leases return unfinished work; funnel passes are derived from rows each time, so an interrupted pass is simply run again.",
+   "lines": "L780-L780"
+  },
+  {
+   "key": "RS-ACC-07",
+   "kind": "CAPABILITY",
+   "title": "Traceable reports; measure time, compute, cost, usefulness; supported forecasts when data suffices",
+   "subsystem": "acc",
+   "source": [
+    "S-0494",
+    "S-0495",
+    "S-0496"
+   ],
+   "quote": null,
+   "behavior": "Traceable reports; measure time, compute, cost, usefulness; supported forecasts when data suffices",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/researchMeter.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-07",
+     "statement": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemJourney.test.ts -t \"runs the funnel over a goal\"",
+   "note": "",
+   "lines": "L781-L783"
+  },
+  {
+   "key": "RS-ACC-08",
+   "kind": "CAPABILITY",
+   "title": "Valid and flawed cases; held-out unfamiliar cases; synthetic conditions are not commercial evidence",
+   "subsystem": "acc",
+   "source": [
+    "S-0497",
+    "S-0498",
+    "S-0499"
+   ],
+   "quote": null,
+   "behavior": "Valid and flawed cases; held-out unfamiliar cases; synthetic conditions are not commercial evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/researchReliability/index.ts",
+     "bench/researchReliability/cases.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-08",
+     "statement": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemCore.test.ts -t \"passes every case, with no transfer gap\"",
+   "note": "",
+   "lines": "L785-L789"
+  },
+  {
+   "key": "RS-ACC-09",
+   "kind": "CAPABILITY",
+   "title": "Usefulness of the whole operation measured; completion only on evidence the integrated workflow performs",
+   "subsystem": "acc",
+   "source": [
+    "S-0500",
+    "S-0501",
+    "S-0502"
+   ],
+   "quote": null,
+   "behavior": "Usefulness of the whole operation measured; completion only on evidence the integrated workflow performs",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/LEDGER.md",
+     "server/domain/researchMeter.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts — Production verification recorded in the work record after release."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-acc-09",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts",
+   "note": "Production verification recorded in the work record after release.",
+   "lines": "L791-L795"
+  },
+  {
+   "key": "RS-EXEC-01",
+   "kind": "CAPABILITY",
+   "title": "Preserve and map first; connect the cycle before volume; measure early; reuse evidence; avoid redundant research and repeated failed strategies",
+   "subsystem": "exec",
+   "source": [
+    "S-0503",
+    "S-0504",
+    "S-0505",
+    "S-0506",
+    "S-0507",
+    "S-0508",
+    "S-0509",
+    "S-0510",
+    "S-0511"
+   ],
+   "quote": null,
+   "behavior": "Preserve and map first; connect the cycle before volume; measure early; reuse evidence; avoid redundant research and repeated failed strategies",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-exec-01",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "",
+   "lines": "L797-L813"
+  },
+  {
+   "key": "RS-EXEC-02",
+   "kind": "CAPABILITY",
+   "title": "Do not stop at recommendations; do not wait idle; no new approval requirements",
+   "subsystem": "exec",
+   "source": [
+    "S-0512",
+    "S-0513",
+    "S-0514"
+   ],
+   "quote": null,
+   "behavior": "Do not stop at recommendations; do not wait idle; no new approval requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-exec-02",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "",
+   "lines": "L815-L819"
+  },
+  {
+   "key": "RS-EXEC-03",
+   "kind": "CAPABILITY",
+   "title": "Research ≠ proposed action ≠ authorized execution; no outreach, commitments, purchases or accounts",
+   "subsystem": "exec",
+   "source": [
+    "S-0515",
+    "S-0516",
+    "S-0517"
+   ],
+   "quote": null,
+   "behavior": "Research ≠ proposed action ≠ authorized execution; no outreach, commitments, purchases or accounts",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/research-system/WORK-RECORD.md — Nothing here sends, buys or commits; audits and reopenings only re-examine records."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-exec-03",
+     "statement": "objectives/programs/research-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/research-system/WORK-RECORD.md",
+   "note": "Nothing here sends, buys or commits; audits and reopenings only re-examine records.",
+   "lines": "L821-L825"
+  },
+  {
+   "key": "RS-EXEC-04",
+   "kind": "CAPABILITY",
+   "title": "Maintain ledger and record; the final report’s contents; one coordinated operation",
+   "subsystem": "exec",
+   "source": [
+    "S-0518",
+    "S-0519",
+    "S-0520",
+    "S-0521",
+    "S-0522",
+    "S-0523",
+    "S-0524",
+    "S-0525",
+    "S-0526",
+    "S-0527",
+    "S-0528",
+    "S-0529",
+    "S-0530",
+    "S-0531"
+   ],
+   "quote": null,
+   "behavior": "Maintain ledger and record; the final report’s contents; one coordinated operation",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment §2: extend existing owners)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/research-system/LEDGER.md",
+     "objectives/programs/research-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/researchSystemLedger.test.ts -t \"work record\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "rs.rs-exec-04",
+     "statement": "npx vitest run tests/researchSystemLedger.test.ts -t \"work record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/researchSystemLedger.test.ts -t \"work record\"",
+   "note": "",
+   "lines": "L827-L844"
+  }
+ ],
+ "context": []
+}

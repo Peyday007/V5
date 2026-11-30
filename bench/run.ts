@@ -10,9 +10,10 @@ import { feasibility } from './feasibility/index.ts';
 import { mootRequests } from './mootRequests/index.ts';
 import { planningReliability } from './planningReliability/index.ts';
 import { planSpeed } from './planSpeed/index.ts';
+import { researchReliability } from './researchReliability/index.ts';
 import type { BenchResult, Suite, SuiteOptions } from './types.ts';
 
-export const SUITES: Record<string, Suite> = { feasibility, planSpeed, mootRequests, planningReliability };
+export const SUITES: Record<string, Suite> = { feasibility, planSpeed, mootRequests, planningReliability, researchReliability };
 
 function git(args: string[]): string | null {
   try {

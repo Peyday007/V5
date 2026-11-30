@@ -1048,6 +1048,7 @@ export const DEFERRABLE_UNDER_PRESSURE: ReadonlySet<string> = new Set([
   'feeds',
   'improvement-loop',
   'historical-memory',
+  'research-funnel',
 ]);
 
 /** True, and recorded on the report, when optional work should wait. */
@@ -1633,6 +1634,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
 
     await runPass(report, 'goals', async () => {
       report.goals = await advanceGoals();
+    });
+
+    /*
+     * Continuous research allocation (research-system §6, §10): each live goal's discoveries through the funnel at
+     * most hourly — what to advance by decision value, what to defer and reopen, what to audit — recorded as
+     * RESEARCH_FUNNEL_PASS. Optional work: deferred under database pressure like the other passes.
+     */
+    await runPass(report, 'research-funnel', async () => {
+      const { researchFunnelTick } = await import('../research/researchOperation.ts');
+      await researchFunnelTick();
     });
 
     /*
