@@ -749,8 +749,52 @@ async function report(): Promise<void> {
     [goalId],
   );
   for (const e of events.reverse()) console.log(`  event       ${e.created_at} ${e.kind} ${e.summary.slice(0, 220)}`);
+  await outcomeInputs(goalId).catch((error: unknown) => console.log(`  outcome     unreadable: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   console.log(`  timing      report read in ${Date.now() - started} ms`);
   console.log('GOALS: OK');
+}
+
+/**
+ * What a plan for this goal still needs to qualify, and how fast this goal's research questions have been answered —
+ * the measured inputs of an outcome forecast (2026-12-01: the report could not say how long until a qualifying plan
+ * because neither the qualification gap nor the research answer rate was read). Read-only.
+ */
+async function outcomeInputs(goalId: string): Promise<void> {
+  const svc = await import('../server/services/planning/sessionPlanning.ts');
+  const state = await svc.planningState(goalId);
+  const t = state.contract?.terms;
+  console.log(`  outcome     terms target=${t?.targetCents ?? 'none'}c window=${t?.windowDays ?? 'none'}d status=${state.goalStatus}`);
+  for (const r of state.qualificationReasons.slice(0, 12)) console.log(`  outcome     not-qualifying ${String(r).slice(0, 240)}`);
+  const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+  const run = (await workstreamEventsOfKind(goalId, svc.PLANNING_EVENTS.brain, '1970-01-01T00:00:00.000Z', 1))[0];
+  const summary = run?.detail['summary'] as { verdict?: string | null; financial?: { status: string; required: number; probability: { value: number; lowerBound: number; sample: number } | null } | null } | undefined;
+  console.log(`  outcome     brain-run at=${run?.createdAt ?? 'none'} verdict=${summary?.verdict ?? 'none'} status=${summary?.financial?.status ?? 'none'} required=${summary?.financial?.required ?? 'none'} p=${summary?.financial?.probability?.value ?? 'none'} lower=${summary?.financial?.probability?.lowerBound ?? 'none'} sample=${summary?.financial?.probability?.sample ?? 'none'}`);
+  const goal = await (await import('../server/repos/register.ts')).getWorkstream(goalId);
+  const projectId = goal?.target?.projectId ?? goal?.projectId ?? null;
+  if (!projectId) return;
+  const ids = new Set(await svc.accountForIds(goalId));
+  if (state.current) for (const id of [...state.current.strategy.opportunityIds, ...(state.current.chain ?? []).map((c) => c.opportunityId)]) ids.add(id);
+  const { getDb } = await import('../server/db/database.ts');
+  const rows = (await getDb().all<{ opportunity_id: string | null; request_key: string | null; state: string; occurrence: number | string; created_at: string; resolved_at: string | null; candidate_id: string | null }>(
+    `SELECT opportunity_id, request_key, state, occurrence, created_at, resolved_at, candidate_id FROM cash_needs WHERE project_id = ? AND request_key LIKE 'question:%'`,
+    [projectId],
+  )).filter((n) => n.opportunity_id && ids.has(n.opportunity_id));
+  const now = Date.now();
+  const resolved = rows.filter((n) => n.state === 'RESOLVED' && n.resolved_at);
+  const within = (h: number) => resolved.filter((n) => now - Date.parse(n.resolved_at!) <= h * 3_600_000).length;
+  const created = (h: number) => rows.filter((n) => now - Date.parse(n.created_at) <= h * 3_600_000).length;
+  const minutes = resolved.map((n) => (Date.parse(n.resolved_at!) - Date.parse(n.created_at)) / 60_000).sort((a, b) => a - b);
+  const q = (f: number) => (minutes.length ? Math.round(minutes[Math.min(minutes.length - 1, Math.floor(f * minutes.length))]!) : null);
+  const byState: Record<string, number> = {};
+  for (const n of rows) byState[n.state] = (byState[n.state] ?? 0) + 1;
+  const firstAt = rows.map((n) => n.created_at).sort()[0] ?? null;
+  console.log(`  outcome     research questions=${rows.length} openings=${ids.size} byState=${JSON.stringify(byState)} first=${firstAt}`);
+  console.log(`  outcome     research resolved 24h=${within(24)} 72h=${within(72)} 7d=${within(168)} total=${resolved.length}; asked 24h=${created(24)} 72h=${created(72)}; open→resolved min p50=${q(0.5)} p90=${q(0.9)}`);
+  const missions = await getDb().all<{ state: string; n: number | string }>(
+    `SELECT m.state, COUNT(*) AS n FROM russell_missions m WHERE m.candidate_id IN (${rows.filter((r) => r.candidate_id).map(() => '?').join(',') || "''"}) GROUP BY m.state`,
+    rows.filter((r) => r.candidate_id).map((r) => r.candidate_id!),
+  );
+  console.log(`  outcome     research missions ${JSON.stringify(Object.fromEntries(missions.map((m) => [m.state, Number(m.n)])))}`);
 }
 
 async function plan(): Promise<void> {
