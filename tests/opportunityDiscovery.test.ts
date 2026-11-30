@@ -25,12 +25,18 @@ import { readTarget } from '../server/services/goals/target.ts';
 import { getWorkstream, listLinks } from '../server/repos/register.ts';
 import { routeRecordId } from '../server/domain/routeOrigin.ts';
 import { naicsBranches, qcewAnnualYear } from '../server/domain/naicsIndex.ts';
+import { PLANNING_EVENTS } from '../server/services/planning/sessionPlanning.ts';
+import { listOpportunities } from '../server/repos/cashPortfolio.ts';
 import {
   channelClassOf,
+  choosePromising,
   compatibility,
   distinctCandidates,
+  offerFamily,
   offerKey,
+  payerUnnamed,
   paymentOf,
+  sameFamily,
   screenCombinations,
   type BuyerPopulation,
   type DiscoveryConstraints,
@@ -156,6 +162,52 @@ describe('the rules discovery screens by', () => {
     // The demand link is the transfer's own tier; the decisive question is whichever link is weakest.
     expect(carriedOne.unknowns).toContain('demand (comparable)');
     expect(carriedOne.decisiveQuestion).toMatch(/reached through email/);
+  });
+});
+
+describe('novelty: familiar offers are not filed again', () => {
+  const compat = compatibility('238210', ['238220'])!;
+  const email = offer().channels;
+  const phone = [{ class: 'PHONE' as const, component: { kind: 'CHANNEL' as const, key: 'PHONE', label: 'phone calls', tier: 'ASSUMED' as const, uncertainty: 'proposal', sources: [] } }];
+
+  it('an offer family is what is sold, whoever buys it: the SCOUT opening filed from an offer is that offer', () => {
+    const source = offer({ offer: { ...offer().offer, label: 'HVAC AI chatbot resell' } });
+    const [c] = screenCombinations(buyer('238210', 80_000), source, compat, constraints, excluded, [], []).candidates;
+    expect(c!.offerFamily).toBe(offerFamily('HVAC AI chatbot resell'));
+    // Discovery files `offer.offer.label` as the new opening's offer scope: the same family for any buyer.
+    expect(sameFamily(offerFamily('HVAC AI chatbot resell'), c!.offerFamily)).toBe(true);
+    expect(sameFamily(offerFamily('AI chat assistant'), offerFamily('AI chat assistant setup'))).toBe(true);
+    expect(sameFamily(offerFamily('10-photo virtual staging'), offerFamily('HVAC AI chatbot resell'))).toBe(false);
+  });
+
+  it('a variant of a filed pairing holds its place: no second filing for the same buyer and offer on another channel', () => {
+    const filedOne = screenCombinations(buyer('238210', 80_000), offer({ channels: [...email, ...phone] }), compat, constraints, excluded, [], []).candidates;
+    expect(new Set(filedOne.map((c) => c.channel))).toEqual(new Set(['EMAIL', 'PHONE']));
+    const viaEmail = filedOne.find((c) => c.channel === 'EMAIL')!;
+    const chosen = choosePromising(filedOne, 3, new Set([viaEmail.signature]));
+    expect(chosen).toEqual([]);
+    expect(viaEmail.verdict).toBe('PROMISING');
+  });
+
+  it('a blocked family is never filed, and a novel family outranks one reopened by a changed record', () => {
+    const familiar = screenCombinations(buyer('238210', 80_000), offer(), compat, constraints, excluded, [], []).candidates;
+    const fresh = screenCombinations(buyer('238290', 80_000), offer({ openingId: 'cop_n', title: 'Permit filing packets', offer: { ...offer().offer, key: 'filing-packet-permit', label: 'permit filing packets', value: 10_000 }, priceCents: 10_000 }), compatibility('238290', ['238220'])!, constraints, excluded, [], []).candidates;
+    const blocked = new Map([[familiar[0]!.offerFamily, 'the plan weighed it in revision rev_x']]);
+    expect(choosePromising([...familiar, ...fresh], 3, new Set(), { blocked }).map((c) => c.offerOpeningId)).toEqual(['cop_n']);
+    // Reopened (new evidence since it was weighed): fileable, but only after the family never weighed.
+    const all = [...screenCombinations(buyer('238210', 80_000), offer(), compat, constraints, excluded, [], []).candidates, ...screenCombinations(buyer('238290', 80_000), offer({ openingId: 'cop_n', title: 'Permit filing packets', offer: { ...offer().offer, label: 'permit filing packets', value: 10_000 }, priceCents: 10_000 }), compatibility('238290', ['238220'])!, constraints, excluded, [], []).candidates];
+    expect(all.find((c) => c.offerOpeningId === 'cop_a')!.valueOfInformation).toBeGreaterThan(all.find((c) => c.offerOpeningId === 'cop_n')!.valueOfInformation);
+    expect(choosePromising(all, 1, new Set(), { blocked: new Map(), reopened: new Set([all[0]!.offerFamily]) }).map((c) => c.offerOpeningId)).toEqual(['cop_n']);
+  });
+
+  it('a placeholder that names no payer is rejected, never carried to a new buyer', () => {
+    const placeholder = offer({ title: 'UK MTD tax updates (buyer not yet named — Wikipedia/DashClicks)', payer: 'Sole traders (buyer not yet named)' });
+    expect(payerUnnamed(placeholder)).toMatch(/not yet named/);
+    expect(payerUnnamed(offer({ payer: 'TBD' }))).toMatch(/no payer is named/);
+    expect(payerUnnamed(offer())).toBeNull();
+    const screened = screenCombinations(buyer('238210', 80_000), placeholder, compat, constraints, excluded, [], []).candidates;
+    expect(screened.every((c) => c.verdict === 'REJECTED' && c.rejections.some((r) => r.reason === 'PAYER_NOT_NAMED'))).toBe(true);
+    expect(choosePromising(screened, 3, new Set())).toEqual([]);
   });
 });
 
@@ -387,3 +439,51 @@ describe('a discovery pass on a goal', () => {
     expect((await ask()).unexplored!.find((one) => one.naics === '111110')!.establishments).toBe(3200);
   });
 });
+
+describe('novelty across discovery passes', () => {
+  const discOpenings = async (goalId: string) => (await listOpportunities({ projectId })).filter((o) => o.externalRecordId?.startsWith(routeRecordId(goalId, 'disc-')));
+  async function hvacGoal(): Promise<{ goalId: string; hvac: string }> {
+    await censusFacts();
+    const [hvacPrice] = await claims(['HVAC contractors pay $500 for an AI chat assistant setup.']);
+    const hvac = await opening({ title: 'AI chat assistant for HVAC contractors', payer: 'HVAC contractors', offer: 'AI chat assistant setup', channel: 'cold email outreach', priceClaim: hvacPrice!, price: '$500', time: '7 days after delivery' });
+    const created = await createGoal({ projectId, objective: 'Collect 10000 dollars in customer payments within 30 days.', actorRef: 'test', userId: owner });
+    return { goalId: (created as { goal: { id: string } }).goal.id, hvac };
+  }
+  const pass = (goalId: string, at: string, promising = 3) => runGoalDiscovery(goalId, { now: new Date(at), promising, maxBranches: 4 }, { delivers: ['document'], transport });
+
+  it('one filing per offer family per goal: a later pass reuses it, files no second opening, and records novelty exhausted', async () => {
+    const { goalId } = await hvacGoal();
+    const first = await pass(goalId, '2026-11-29T12:00:00.000Z');
+    // HVAC and electricians are both fileable buyers; one offer family is filed once, not spread across them.
+    expect(first.promising.filter((p) => p.openingId)).toHaveLength(1);
+    expect(await discOpenings(goalId)).toHaveLength(1);
+    const filedId = first.promising[0]!.openingId!;
+
+    // The filed opening now feeds the branch alternatives (its supplier, its channel): variants of the same pairing appear, and reuse it.
+    const second = await pass(goalId, '2026-11-29T13:00:00.000Z');
+    expect(second.promising.map((p) => p.openingId)).toEqual([filedId]);
+    expect(await discOpenings(goalId)).toHaveLength(1);
+    expect(second.noveltyExhausted).toBe(true);
+    expect(second.noveltySkipped[0]).toMatchObject({ why: expect.stringMatching(/already filed it for this goal/) });
+    const record = await discoveryRecord(goalId) as Record<string, any>;
+    expect(record.novelty.exhausted).toBe(true);
+    expect((record.unresolvedQuestions as string[]).some((q) => /new to this goal/.test(q))).toBe(true);
+  });
+
+  it('an offer the plan already weighed or set aside is not filed as promising', async () => {
+    const { goalId, hvac } = await hvacGoal();
+    await recordWorkstreamEvent({
+      workstreamId: goalId,
+      kind: PLANNING_EVENTS.revision,
+      summary: 'revision',
+      actorRef: 'test',
+      detail: { revision: { revisionId: 'rev_t', createdAt: new Date().toISOString(), strategy: { title: '', opportunityIds: [], why: '' }, chain: [], excluded: [{ opportunityId: hvac, why: 'the owner ruled chat assistants not qualifying' }] } },
+    });
+    const one = await pass(goalId, '2026-11-29T12:00:00.000Z');
+    expect(one.promising).toEqual([]);
+    expect(await discOpenings(goalId)).toHaveLength(0);
+    expect(one.noveltyExhausted).toBe(true);
+    expect(one.noveltySkipped.map((x) => x.why).join(' ')).toMatch(/set it aside in revision rev_t: the owner ruled chat assistants/);
+  });
+});
+
