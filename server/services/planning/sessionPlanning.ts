@@ -299,8 +299,18 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   return { ...(out as T), compacted: notes };
 }
 
+/**
+ * The goal's context, fitted to one call, plus each opening's recorded fulfiller verbatim. The check compares a DELIVER
+ * step's performer with that name exactly (PERFORMER_MISMATCH), so shortening it made the name unquotable: on a large
+ * project every text field is cut to 60 characters and no revision could satisfy the check (production, 2026-11-30,
+ * starter goal wst_a5329340d2314da7b898: "established for provider Fulfilment platform and cost: HighLevel (GoHighLevel)
+ * publis… [82 more characters]"). The names sit outside the fitted body, and its budget shrinks by their size.
+ */
 export async function planningContext(goalId: string) {
-  return fitContext(await planningContextFull(goalId));
+  const full = await planningContextFull(goalId);
+  const fulfilers = await fulfilmentOf(full.mustAccount).catch(() => ({}));
+  const reserved = Buffer.byteLength(JSON.stringify(fulfilers), 'utf8');
+  return { ...fitContext(full, Math.max(64 * 1024, CONTEXT_BUDGET_BYTES - reserved)), fulfilers };
 }
 
 async function planningContextFull(goalId: string) {

@@ -99,7 +99,9 @@ const contextTool: McpTool = {
   title: 'Planning: the goal-scoped context',
   description:
     "The goal contract, the stored goal's terms, the goal-linked openings with their card facts, the exclusions, the " +
-    'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs.',
+    'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs. ' +
+    '`fulfilers` gives each opening to account for its recorded fulfiller, never shortened: a DELIVER step names a ' +
+    'provider exactly as it appears there.',
   inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
   annotations: { title: 'Planning: context', ...READ_ONLY },
   run: async (args, { principal }) => {
