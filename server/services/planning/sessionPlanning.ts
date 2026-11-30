@@ -1200,7 +1200,12 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   });
   const admitted = await admittedIds(goalId);
   const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
-  const basis = await planBasis(goalId, [...weighed, ...(r.excluded ?? []).map((o) => o.opportunityId)]);
+  // The basis is what the plan rests on: the openings it weighs. An excluded opening is set aside on the author's stated
+  // reasons, which the independent reviewer judged; research that keeps refining its card while the review runs does
+  // not change the plan, and fingerprinting it made publication race every background research pass (production,
+  // 2026-11-30: rev_801c2339b209_f5ba9a and rev_d97b0b3bc88d_9ef4e2 each held an independent PASS and were refused
+  // because excluded openings cop_257f…, cop_eb44…, cop_0aa7…, cop_6c67… and cop_7a94… gained research facts).
+  const basis = await planBasis(goalId, weighed);
   if (r.execution?.legs.length) {
     const goal = await liveGoal(goalId);
     const { revisionEvidenceFingerprint } = await import('./revisionModel.ts');
@@ -1257,6 +1262,9 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
       const financial: FinancialAcceptance = { status: 'EVALUATION_FAILED', required: RECOMMENDATION_POLICY.requiredProbability, probability: null, acceptedIds: null, revisionForecast: null, gaps: grounds.map((g) => g.detail), grounds };
       brainRun = { ...brainRun, financial, revisionEvaluation: { financial, gaps: grounds.map((g) => g.detail), grounds, modelIdentity: 'failed', legs: [] } };
     }
+    // The quantitative evidence is part of the basis only when it produced this revision's exact-plan forecast; a check
+    // with no forecast (a conditional test, CANDIDATE_ONLY) rests on no quantity it read, so its churn is not a change.
+    if (!brainRun.financial?.revisionForecast) { delete basis.quantProjectId; delete basis.quantEvidence; }
     if (r.contractDigest !== contract.digest) problems.push(checkProblem('STALE_CONTRACT', 'the contract changed while the forecast was pending'));
     for (const detail of await basisChanges(r.goalId, basis)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
     await recordWorkstreamEvent({ workstreamId: r.goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun, basis }, actorRef: 'brain:session-planning' });
