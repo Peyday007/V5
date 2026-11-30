@@ -395,6 +395,12 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     const fresh = await svc.planningState(goalId);
     expect(fresh.final?.revisionId).toBe(clean.revision.revisionId);
     expect(fresh.staleBecause).toEqual([]);
+    // Research refining an opening the plan excluded is not a change to the plan (production 2026-11-30: two reviewed
+    // starter-plan revisions were refused because background research kept adding facts to excluded openings).
+    const otherFact = (await cardFactsFor(otherOpp))[0];
+    if (otherFact) await recordCardFact({ projectId: world.projectId, opportunityId: otherOpp, field: otherFact.field, kind: otherFact.kind, value: `${otherFact.value} (refined by later research)`, decidedBy: 'BRAIN' });
+    else await recordCardFact({ projectId: world.projectId, opportunityId: otherOpp, field: 'notes', kind: 'RECOMMENDATION', value: 'refined by later research', decidedBy: 'BRAIN' });
+    expect((await svc.planningState(goalId)).staleBecause).toEqual([]);
     // The owner's words change outside the session (narrowed to one industry): the plan is history, and the state says why.
     const intent = (await getWorkstream(goalId))!.intent;
     await updateWorkstream(goalId, { intent: `${intent} Only in a single industry the owner names.` });
