@@ -147,6 +147,12 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(run.completed).toBe(true);
     expect(run.committee?.roles.map((r) => r.role)).toEqual(['SKEPTIC', 'INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY']);
     expect((await svc.planningContext(goalId)).brain?.committee?.fingerprint).toBe(run.committee?.fingerprint);
+    // The fulfiller a DELIVER step must quote verbatim is in the context unshortened (production, 2026-11-30).
+    const { getOpportunity } = await import('../server/repos/cashPortfolio.ts');
+    const { recordFulfiller } = await import('../server/services/goals/arrangementSteps.ts');
+    const recorded = recordFulfiller((await getOpportunity(opp))!);
+    const quoted = (await svc.planningContext(goalId)).fulfilers as Record<string, { by: string; name: string | null }>;
+    expect(quoted[opp]).toMatchObject({ by: recorded.by, name: recorded.by === 'PROVIDER' ? recorded.name : null });
     expect(run.openings.map((o) => o.opportunityId)).toContain(opp);
     const questions = (await svc.openQuestions(goalId)).filter((one) => one.opportunityId === opp);
     expect(questions.length).toBeGreaterThan(0);
