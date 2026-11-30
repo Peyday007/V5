@@ -69,7 +69,7 @@ describe('recipes, benchmark pods and the account (§108)', () => {
     }
   });
 
-  it('the 48 GB director recipe serves Qwen3-32B-AWQ with hermes tools, qwen3 reasoning, 64K by YaRN and FP8 KV on an A6000 or A40', async () => {
+  it('the 48 GB director recipe serves Qwen3-32B-AWQ with hermes tools, qwen3 reasoning, 64K by YaRN and a bf16 KV cache on an A6000 or A40 (Ampere has no fp8e4nv)', async () => {
     const { RECIPES, podSpec, ACTIVE_RECIPE } = await import('../server/services/cheap/runpodRestore.ts');
     const recipe = RECIPES['qwen3-32b-awq-48']!;
     expect(recipe).toMatchObject({ model: 'Qwen/Qwen3-32B-AWQ', minGpuGb: 48, gpus: ['NVIDIA RTX A6000', 'NVIDIA A40', 'NVIDIA L40', 'NVIDIA L40S', 'NVIDIA RTX 6000 Ada Generation'] });
@@ -77,7 +77,8 @@ describe('recipes, benchmark pods and the account (§108)', () => {
     expect(cmd[cmd.indexOf('--max-model-len') + 1]).toBe('65536');
     expect(cmd[cmd.indexOf('--tool-call-parser') + 1]).toBe('hermes');
     expect(cmd[cmd.indexOf('--reasoning-parser') + 1]).toBe('qwen3');
-    expect(cmd[cmd.indexOf('--kv-cache-dtype') + 1]).toBe('fp8');
+    // cheap-lane 46512048832: an FP8 KV cache on an A40 crash-looped on `fp8e4nv not supported in this architecture`.
+    expect(cmd).not.toContain('--kv-cache-dtype');
     expect(JSON.parse(cmd[cmd.indexOf('--rope-scaling') + 1]!)).toEqual({ rope_type: 'yarn', factor: 2.0, original_max_position_embeddings: 32768 });
     // A challenger only: production's recipe and the price defaults are unchanged.
     expect(ACTIVE_RECIPE).toBe('qwen3-4b-awq-tools');

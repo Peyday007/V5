@@ -67,6 +67,16 @@ const GPUS_24 = ['NVIDIA RTX A5000', 'NVIDIA GeForce RTX 3090', 'NVIDIA GeForce 
 const GPUS_20 = ['NVIDIA RTX A5000', 'NVIDIA RTX A4500', 'NVIDIA RTX 4000 Ada Generation', 'NVIDIA GeForce RTX 3090', 'NVIDIA GeForce RTX 3090 Ti'];
 /** 48 GB cards from cheapest measured community price (runpod-survey 43281884981, 2026-11-12). */
 const GPUS_48 = ['NVIDIA RTX A6000', 'NVIDIA A40', 'NVIDIA L40', 'NVIDIA L40S', 'NVIDIA RTX 6000 Ada Generation'];
+/**
+ * Ampere cards (compute capability 8.0/8.6) have no `fp8e4nv`: vLLM 0.11's Triton attention fails to compile an FP8
+ * KV cache there and the engine restarts in a loop — measured on an A40, cheap-lane 46512048832 (2026-11-30):
+ * `ValueError("type fp8e4nv not supported in this architecture")` during CUDA-graph capture, NOT READY after 40 min.
+ * A recipe that may land on one of these cards never asks for `--kv-cache-dtype fp8`.
+ */
+export const AMPERE_GPUS = new Set([
+  'NVIDIA RTX A4000', 'NVIDIA RTX A4500', 'NVIDIA RTX A5000', 'NVIDIA RTX A6000', 'NVIDIA A40',
+  'NVIDIA GeForce RTX 3090', 'NVIDIA GeForce RTX 3090 Ti', 'NVIDIA A100-SXM4-80GB', 'NVIDIA A100 80GB PCIe',
+]);
 /** 80 GB and up, fastest first: the H100s and H200 serve MXFP4 natively; the A100s are the stock fallback. */
 const GPUS_80 = ['NVIDIA H100 80GB HBM3', 'NVIDIA H100 NVL', 'NVIDIA H100 PCIe', 'NVIDIA H200', 'NVIDIA A100-SXM4-80GB', 'NVIDIA A100 80GB PCIe'];
 /**
@@ -138,7 +148,8 @@ export const RECIPES: Record<string, PodRecipe> = {
     key: 'qwen3-8b-awq-tools',
     model: 'Qwen/Qwen3-8B-AWQ',
     served: 'Qwen/Qwen3-8B-AWQ',
-    gpus: POD_GPUS,
+    // FP8 KV: Ada cards only (see AMPERE_GPUS).
+    gpus: POD_GPUS.filter((g) => !AMPERE_GPUS.has(g)),
     image: POD_IMAGE,
     cuda: ['12.4', '12.5', '12.6', '12.7', '12.8', '12.9', '13.0'],
     maxModelLen: 65536,
@@ -212,7 +223,9 @@ export const RECIPES: Record<string, PodRecipe> = {
     key: 'qwen3.8-27b-awq',
     model: 'cyankiwi/Qwen3.8-27B-AWQ-INT4',
     served: 'Qwen/Qwen3.8-27B',
-    gpus: GPUS_24,
+    // 21 GB of weights leave 64K only with an FP8 KV cache, which Ampere cannot run (AMPERE_GPUS; NOT READY after 50 min
+    // on an RTX A5000, cheap-lane 46494094269): the 24 GB Ada card.
+    gpus: ['NVIDIA GeForce RTX 4090'],
     image: IMAGE_2026,
     cuda: CUDA_129,
     maxModelLen: 65536,
@@ -366,14 +379,15 @@ export const RECIPES: Record<string, PodRecipe> = {
     cuda: CUDA_129,
     maxModelLen: 65536,
     args: [
-      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '8', '--kv-cache-dtype', 'fp8',
+      // bf16 KV (AMPERE_GPUS): ~22 GiB of KV on a 48 GB card holds ~89K tokens of Qwen3-32B, enough for 64K.
+      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '8',
       '--rope-scaling', '{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":32768}',
       '--enable-auto-tool-choice', '--tool-call-parser', 'hermes', '--reasoning-parser', 'qwen3',
     ],
     containerDiskInGb: 60,
     minGpuGb: 48,
     clouds: ['COMMUNITY', 'SECURE'],
-    note: 'dense 32B, AWQ ~19 GB on a 48 GB card (A6000/A40), 64K by YaRN with FP8 KV: the director-class operator model',
+    note: 'dense 32B, AWQ ~19 GB on a 48 GB card (A6000/A40), 64K by YaRN with a bf16 KV cache: the director-class operator model',
   },
   /*
    * The planning-system assignment's provisional preference (2026-11-30): ONE shared 48 GB card serving the routine
@@ -392,7 +406,8 @@ export const RECIPES: Record<string, PodRecipe> = {
     cuda: CUDA_129,
     maxModelLen: 65536,
     args: [
-      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '16', '--kv-cache-dtype', 'fp8',
+      // bf16 KV: the A40 is Ampere (AMPERE_GPUS). Measured 22.29 GiB of KV memory there ≈ 89K tokens of Qwen3-32B.
+      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '16',
       '--rope-scaling', '{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":32768}',
       '--enable-auto-tool-choice', '--tool-call-parser', 'hermes', '--reasoning-parser', 'qwen3',
     ],
