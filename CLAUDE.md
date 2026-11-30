@@ -304,7 +304,7 @@ There must be no workflow where the user has to remember "now go update the data
     time to revenue and whether it can be done, and a goal's constraint binds
     that goal, only while it runs.
 
-## 8–125. The architecture record
+## 8–126. The architecture record
 
 Sections 8 onward — why each subsystem is shaped as it is, and the production
 defects that shaped it — are in **`docs/ARCHITECTURE-RECORD.md`**, verbatim and
@@ -431,6 +431,7 @@ resolves. Read the section for the area you are changing before you change it
 - §123. Operator rights follow the access policy, a market statistic is not an opening, obsolete research leaves scheduling, and stranded Factory work is resolved by its cause.
 - §124. Discovery screens the whole economy from an index, and a candidate counts only when both sides rest on something published.
 - §125. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
+- §126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
 
 ## Conventions
 

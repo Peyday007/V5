@@ -11964,3 +11964,50 @@ export interface KnowledgeApplicationRow {
   after_text: string | null;
   created_at: string;
 }
+
+/** One distinct text Brain read at one URL (§126; migration 165 / pg 156). */
+export interface SourceSnapshotRow {
+  id: string;
+  url_key: string;
+  requested_url: string;
+  final_url: string;
+  status: number | null;
+  content_type: string | null;
+  sha256: string;
+  text: string;
+  truncated: number;
+  total_chars: number;
+  method: string;
+  retrieved_at: string;
+  last_checked_at: string;
+  check_count: number;
+  supersedes_id: string | null;
+  superseded_at: string | null;
+  caller: string;
+  project_id: string | null;
+  work_item_id: string | null;
+  created_at: string;
+}
+
+export interface SourceSnapshot {
+  id: string;
+  urlKey: string;
+  requestedUrl: string;
+  finalUrl: string;
+  status: number | null;
+  contentType: string | null;
+  sha256: string;
+  text: string;
+  truncated: boolean;
+  totalChars: number;
+  method: string;
+  retrievedAt: string;
+  lastCheckedAt: string;
+  checkCount: number;
+  supersedesId: string | null;
+  supersededAt: string | null;
+  caller: string;
+  projectId: string | null;
+  workItemId: string | null;
+  createdAt: string;
+}

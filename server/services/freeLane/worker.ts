@@ -49,7 +49,7 @@ import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberR
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
-import { readSource } from '../sources/access.ts';
+import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
@@ -3836,7 +3836,8 @@ export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeL
     const workers = healthy.length > 0 ? healthy : all;
     tick.workers = workers.length;
     const completer = options.completer ?? httpCompleter;
-    const fetchSource = options.fetchSource ?? ((url: string) => readSource(url, { caller: 'free-lane' }));
+    // §126: through the saved-source store, so a page another fragment read today is not opened again.
+    const fetchSource = options.fetchSource ?? ((url: string) => readSourceSaved(url, { caller: 'free-lane' }));
     const perWorker = Math.max(1, options.perWorker ?? 2);
 
     const slots = Math.max(1, Math.min(64, options.slots ?? 2));
