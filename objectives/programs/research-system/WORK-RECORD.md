@@ -93,12 +93,22 @@ requirements are untouched and still validated by their own test.
 - `bench/researchReliability` (23 cases, 11 held out) registered in `bench/run.ts` and declared in the §111 registry (`domain/evolutionSuites.ts`), so experiments on research deficiencies are judged on it.
 - Tests: `tests/researchSystemCore.test.ts`, `tests/researchSystemJourney.test.ts`, `tests/researchSystemLedger.test.ts`.
 
-## Unresolved
+## RunPod measurement (cheap-lane run 46401467902, 2026-11-30)
 
-- **RunPod measurement.** Bench run of `qwen3-32b-awq-a40` and `qwen3-32b-awq-l40` dispatched (see Evidence); its
-  result decides whether the authorized recipe should move from the A100 ($2.19/h) to the A40 (~$0.59/h). Moving the
-  recipe and putting the GPU back in the lane are `cheap-lane.yml runpod-authorize` dispatches within the standing
-  authorization once the bench shows the A40 recipe's accepted work per dollar.
+- **A40 (`qwen3-32b-awq-a40`, SECURE $0.59/h):** pod `b3812lc7qoq6rd` created, **NOT READY after 1816 s**, deleted at
+  30.3 min. It never served, so no accepted-work, latency or memory figure exists for it.
+- **L40 (`qwen3-32b-awq-l40`):** RunPod had no instance within $0.85/h (COMMUNITY and SECURE both out of stock).
+- **Result:** `WINNER none`. **Actual cost: $0.28** (account balance $172.90 → $172.62); nothing else was provisioned.
+- **Decision (RunPod configuration):** the authorized recipe stays `gpt-oss-120b-a100` (A100 80 GB SECURE, $2.19/h,
+  one card, §121). It is the only recipe measured serving Brain's work (~34.5 accepted jobs per running hour). The
+  ~$0.50/h preference was tried first and could not serve, so moving to it now would trade a working card for none.
+  The smallest next calibration is `runpod-diagnose` on the A40 recipe (run 46409556355), which shows why vLLM did
+  not come up (most likely ~18 GB of weights downloaded with no network volume). The A40 is re-benched only once
+  that is fixed.
+- **Not changed here:** the production GPU is out of the lane (`BRAIN_RUNPOD_MODE` not primary), so research runs on
+  the free models. That mode was set outside this assignment; nothing here overrides it.
+
+## Unresolved
 - **Screening performance on production** is measured only from passes recorded after release; the report says
   UNKNOWN until outcomes resolve.
 - **Embedding retrieval** deferred until a research defect names lexical retrieval (see Decisions).
@@ -108,7 +118,7 @@ requirements are untouched and still validated by their own test.
 - `npx tsx scripts/program-map-research-system.ts` → ok, 531 items, 121 requirements, 0 omitted.
 - `npx vitest run tests/researchSystemCore.test.ts tests/researchSystemJourney.test.ts tests/researchSystemLedger.test.ts`.
 - `npm run bench -- --suite researchReliability` → accuracy 1, heldOutAccuracy 1, transferGap 0, criticalFailures 0 (23 cases).
-- RunPod bench: `cheap-lane.yml` run 46401467902 (runpod-bench, recipes qwen3-32b-awq-a40,qwen3-32b-awq-l40, ≤ $0.85/h).
+- RunPod bench: `cheap-lane.yml` run 46401467902 → WINNER none (A40 not ready in 30 min; L40 out of stock); $0.28 spent.
 - Merge, Postgres suite, Deploy and production verification: filled in by the release.
 
 ## Next actions

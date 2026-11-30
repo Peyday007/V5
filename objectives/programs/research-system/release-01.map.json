@@ -4433,7 +4433,7 @@
      "server/services/cheap/runpodRestore.ts",
      "scripts/runpod-bench.ts"
     ],
-    "evidence": "PREPARED (NOT_DEMONSTRATED): objectives/programs/research-system/WORK-RECORD.md — A40 qwen3-32b-awq benched against L40 (cheap-lane runpod-bench, ≤$0.85/h); the result decides — recorded in the work record."
+    "evidence": "SUFFICIENT (DEMONSTRATED_RUN): objectives/programs/research-system/WORK-RECORD.md — Bench run 46401467902: A40 ($0.59/h) not ready in 30 min, L40 out of stock, $0.28 spent; the authorized A100 recipe stays (the only one measured serving). runpod-diagnose 46409556355 follows."
    },
    "missingWork": "",
    "paths": [],
@@ -4456,10 +4456,10 @@
      "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
     }
    ],
-   "assessment": "PREPARED",
-   "evidenceKind": "NOT_DEMONSTRATED",
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DEMONSTRATED_RUN",
    "evidence": "objectives/programs/research-system/WORK-RECORD.md",
-   "note": "A40 qwen3-32b-awq benched against L40 (cheap-lane runpod-bench, ≤$0.85/h); the result decides — recorded in the work record.",
+   "note": "Bench run 46401467902: A40 ($0.59/h) not ready in 30 min, L40 out of stock, $0.28 spent; the authorized A100 recipe stays (the only one measured serving). runpod-diagnose 46409556355 follows.",
    "lines": "L660-L668"
   },
   {

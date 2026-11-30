@@ -22,6 +22,9 @@ import type { ModelInput } from '../cash/goalScenario.ts';
 const lowOf = (m: ModelInput): number | null => m.low ?? m.value;
 const highOf = (m: ModelInput): number | null => m.high ?? m.value;
 
+/** The allocation's share of one plan read, in milliseconds; past it the best arrangement found is reported as truncated. */
+export const ALLOCATION_BUDGET_MS = 15;
+
 export interface AllocationReading {
   result: AllocationResult | null;
   /** Openings that could not be modelled, with the input that had no bound. */
@@ -86,13 +89,17 @@ export function allocationReading(input: {
     else unmodelled.push({ opportunityId: one.opportunity.id, title: one.opportunity.title, missing });
   }
   if (models.length === 0) return { result: null, unmodelled, unit: 'MAJOR' };
-  const result = allocate({
-    opportunities: models,
-    target: input.remaining !== null && input.remaining > 0 ? input.remaining : null,
-    horizonDays: input.daysLeft,
-    startingCapital: input.capitalCeiling ?? Number.MAX_SAFE_INTEGER,
-    ownerHours: input.hours,
-  });
+  const result = allocate(
+    {
+      opportunities: models,
+      target: input.remaining !== null && input.remaining > 0 ? input.remaining : null,
+      horizonDays: input.daysLeft,
+      startingCapital: input.capitalCeiling ?? Number.MAX_SAFE_INTEGER,
+      ownerHours: input.hours,
+    },
+    // The plan read is synchronous work beside the server's requests (§90): the allocation gets a bounded slice.
+    { budgetMs: ALLOCATION_BUDGET_MS },
+  );
   return { result, unmodelled, unit: 'MAJOR' };
 }
 
@@ -102,6 +109,7 @@ export function allocationSummary(r: AllocationReading): Record<string, unknown>
   const x = r.result;
   return {
     method: x.method,
+    truncated: x.truncated,
     objective: x.objective,
     preferred: x.preferred,
     preferredBecause: x.preferredBecause,
