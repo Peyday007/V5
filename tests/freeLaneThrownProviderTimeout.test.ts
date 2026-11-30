@@ -5,11 +5,15 @@
  * did not answer was charged as the work's failure. A thrown provider failure
  * is a route outage and is refunded like one; anything else thrown stays charged.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   classifyItemFailure,
   MAX_REFUNDED_RELEASES,
+  recordRouteOutcome,
   refundsFailure,
+  resetRouteHealth,
+  ROUTE_FAILURE_LIMIT,
+  routeHold,
   thrownProviderFailure,
 } from '../server/services/freeLane/worker.ts';
 
@@ -67,5 +71,45 @@ describe('a model call that threw because its provider did not answer', () => {
     expect(classifyItemFailure({ ...base, why: 'no readable source among 4 candidates', webSearchRefusing: true }).searchOutage).toBe(true);
     expect(classifyItemFailure({ ...base, ok: true, why: 'threw: timed out' }).transient).toBe(false);
     expect(refunded('the answer did not survive Brain\'s own checks')).toBe(false);
+  });
+});
+
+/*
+ * Review R1: the refund above skips the item's ceiling because the route breaker bounds an outage — and the
+ * breaker skipped every `threw:` reason, so a route timing out on each cold start was never held and its items
+ * cycled claim → throw → release for ever. The breaker now counts a thrown provider failure like `ask`'s own.
+ */
+describe('the route breaker bounds a thrown provider outage', () => {
+  const ROUTE = 'runpod/openai/gpt-oss-120b';
+  const INIT_TIMEOUT = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
+  beforeEach(() => resetRouteHealth());
+
+  it('holds a route after ROUTE_FAILURE_LIMIT thrown initialization timeouts, so it is offered no more items', () => {
+    const now = Date.now();
+    const open: boolean[] = [];
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) open.push(recordRouteOutcome(ROUTE, { ok: false, why: INIT_TIMEOUT }, now + i));
+    expect(open.at(-1)).toBe(false);
+    expect(routeHold(ROUTE, now + ROUTE_FAILURE_LIMIT)).not.toBeNull();
+  });
+
+  it('holds it exactly as an equivalent "model call failed" timeout would', () => {
+    const now = Date.now();
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) {
+      recordRouteOutcome(ROUTE, { ok: false, why: INIT_TIMEOUT }, now + i);
+      recordRouteOutcome('other/route', { ok: false, why: 'model call failed [provider availability]: timed out' }, now + i);
+    }
+    expect(routeHold(ROUTE, now + 10) !== null).toBe(routeHold('other/route', now + 10) !== null);
+  });
+
+  it('does not count a thrown failure that is not the provider: a bug in the answer, a voided check, Brain\'s own timeout', () => {
+    const now = Date.now();
+    for (const why of [
+      "threw: Cannot read properties of undefined (reading 'claims')",
+      'threw: independence lost: answered by runpod/openai/gpt-oss-120b, a model that produced what this checks',
+      'threw: canceling statement due to statement timeout',
+    ]) {
+      for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) expect(recordRouteOutcome(ROUTE, { ok: false, why }, now + i)).toBe(true);
+    }
+    expect(routeHold(ROUTE, now + 10)).toBeNull();
   });
 });

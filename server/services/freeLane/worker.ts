@@ -3414,7 +3414,17 @@ export function recordRouteOutcome(model: string, outcome: { ok: boolean; why?: 
     return false;
   }
   const why = outcome.why ?? '';
-  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why)) return routeHold(model, now) === null;
+  /*
+   * A model call that threw because its provider did not answer is the same route outage `ask` records as
+   * "model call failed", and is counted the same way. It used to be skipped here, so a route timing out on
+   * every cold start ("threw: model … timed out during initialization") was never held: the item loop
+   * refunds a provider failure without the item's ceiling (`refundsFailure`) on the understanding that this
+   * breaker bounds it, and nothing did. Judged from the reason alone (`touched` decides whether the item is
+   * charged, not whether the route answered), so `restoreRouteHealth`'s replay of the rows reaches the same verdict.
+   */
+  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why) && !thrownProviderFailure(why, false)) {
+    return routeHold(model, now) === null;
+  }
   const cause = causeOfReason(why) ?? classifyRouteFailure(why);
   // Brain's own database being busy says nothing about the model route.
   if (cause === 'database') return routeHold(model, now) === null;
