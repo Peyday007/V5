@@ -285,11 +285,15 @@ function largestShare(problem: AllocationProblem, a: Arrangement): number {
 }
 
 /** The best arrangement. */
-export function allocate(problem: AllocationProblem, options: { budgetMs?: number } = {}): AllocationResult {
-  // A time budget, shared by the search: past it the search stops with the best arrangement found and says so.
+export function allocate(problem: AllocationProblem, options: { budgetMs?: number; maxEvaluations?: number } = {}): AllocationResult {
+  // A bound, shared by the search: past it the search stops with the best arrangement found and says so. A count of
+  // arrangements evaluated (`maxEvaluations`) is deterministic — the same inputs give the same plan whatever the load;
+  // a wall-clock budget (`budgetMs`) is not, so a plan read must not use it (Postgres suite on 5a40f60, 2026-11-30:
+  // two reads of one plan examined 729 and 637 arrangements and disagreed).
   const deadline = options.budgetMs !== undefined ? performance.now() + options.budgetMs : Infinity;
+  const evaluationCap = options.maxEvaluations ?? Infinity;
   let truncated = false;
-  const over = () => (performance.now() > deadline ? (truncated = true) : false);
+  const over = () => (examined >= evaluationCap || performance.now() > deadline ? (truncated = true) : false);
   const ops = [...problem.opportunities].sort((a, b) => (a.id < b.id ? -1 : 1));
   const conc = (a: Arrangement) => largestShare(problem, a);
   const zero = Object.fromEntries(ops.map((o) => [o.id, 0]));

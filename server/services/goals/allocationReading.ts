@@ -22,8 +22,13 @@ import type { ModelInput } from '../cash/goalScenario.ts';
 const lowOf = (m: ModelInput): number | null => m.low ?? m.value;
 const highOf = (m: ModelInput): number | null => m.high ?? m.value;
 
-/** The allocation's share of one plan read, in milliseconds; past it the best arrangement found is reported as truncated. */
-export const ALLOCATION_BUDGET_MS = 15;
+/**
+ * The allocation's share of one plan read, as a count of arrangements evaluated: past it the best arrangement found is
+ * reported as truncated. A count, not milliseconds, so a re-read of an unchanged plan reads the same plan under any
+ * load (a 15 ms budget made two reads disagree on the Postgres suite, 2026-11-30). 4,000 evaluations stay inside the
+ * ~20 ms the time budget was sized for at 80 openings (CI on 7c6ad44).
+ */
+export const ALLOCATION_MAX_EVALUATIONS = 4_000;
 
 export interface AllocationReading {
   result: AllocationResult | null;
@@ -119,7 +124,7 @@ export function allocationReading(input: {
       ownerHours: input.hours,
     },
     // The plan read is synchronous work beside the server's requests (§90): the allocation gets a bounded slice.
-    { budgetMs: ALLOCATION_BUDGET_MS },
+    { maxEvaluations: ALLOCATION_MAX_EVALUATIONS },
   );
   return { result, unmodelled, unit: 'MAJOR' };
 }

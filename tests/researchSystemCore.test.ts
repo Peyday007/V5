@@ -293,6 +293,19 @@ describe('portfolio allocation: each opportunity at its attractive extent, combi
     expect(allocate(problem(ops.slice(0, 3))).truncated).toBe(false);
   });
 
+  it('bounded by evaluations, a large plan reads the same arrangement every time, whatever the load', () => {
+    const ops: OpportunityModel[] = Array.from({ length: 80 }, (_, i) => ({ id: `o${i}`, title: 'o', tranches: [tr(5, 50 + i, 90), tr(10, 0, 90)] }));
+    const first = allocate(problem(ops, { target: 1e9 }), { maxEvaluations: 500 });
+    // Burn CPU between the reads: a wall-clock budget would truncate the second read at a different point.
+    let x = 0;
+    for (let i = 0; i < 3e7; i++) x += i % 7;
+    const second = allocate(problem(ops, { target: 1e9 }), { maxEvaluations: 500 });
+    expect(x).toBeGreaterThan(0);
+    expect(first.truncated).toBe(true);
+    expect(second.examined).toBe(first.examined);
+    expect(second.best).toEqual(first.best);
+  });
+
   it('reallocates when an opportunity underperforms', () => {
     const base = problem([{ id: 'a', title: 'A', tranches: [tr(1, 100, 100)] }, { id: 'b', title: 'B', excludes: ['a'], tranches: [tr(1, 80, 80)] }]);
     const first = allocate(base);
