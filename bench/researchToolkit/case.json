@@ -1,0 +1,89 @@
+{
+  "source": "Cash Mode 1, orchestration orc_167bdbacb30b4079baea, fragment frg_ace1f8f46ccf4c3c8d04 (work item wki_bf2ed815cfce4cd99a8d), attempt 2, claimed 2026-11-30: qualify a fixed-price Klaviyo/Shopify email campaign pack for small US Shopify stores. Fragment B is the same route's cost-and-timing question, the kind of follow-up fragment Brain files when cost_evidence and timing stay open.",
+  "fragments": [
+    {
+      "id": "A-opening-validation",
+      "query": "who pays for Klaviyo Shopify email campaigns and flows: posted job budget, price per campaign or per month, hourly rate of a Klaviyo email specialist, Klaviyo plan price per month, Stripe payout timing days",
+      "urls": [
+        "https://www.upwork.com/freelance-jobs/apply/Klaviyo-Email-Marketing-Expert-Needed-Shopify-Email-Flows-SMS-Automation-for-eCommerce-Brand_~022070214858814769190/",
+        "https://www.upwork.com/freelance-jobs/apply/Klaviyo-Expert-for-DTC-CPG-Company_~022092700208947259277/",
+        "https://www.onlinejobs.ph/jobseekers/job/1673991",
+        "https://www.onlinejobs.ph/jobseekers/job/1645795",
+        "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+        "https://apps.shopify.com/5edd9000b933a8fa88c152d1e498531f",
+        "https://docs.stripe.com/payouts",
+        "https://www.shopify.com/email"
+      ],
+      "mustRetain": [
+        {
+          "url": "https://docs.stripe.com/payouts",
+          "passage": "Stripe typically schedules your initial payout to complete within 7–14 days"
+        },
+        {
+          "url": "https://docs.stripe.com/payouts",
+          "passage": "Manual payouts typically take 1–4 business days to arrive in your bank account after you initiate them"
+        },
+        {
+          "url": "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+          "passage": "Email plan: starts at $20/month for 251-500 contacts"
+        },
+        {
+          "url": "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+          "passage": "once you unsuppress a profile, you cannot re-suppress it for 90 days"
+        },
+        {
+          "url": "https://www.onlinejobs.ph/jobseekers/job/1645795",
+          "passage": "$250 per client / month, starting with 1–2 clients"
+        },
+        {
+          "url": "https://www.onlinejobs.ph/jobseekers/job/1673991",
+          "passage": "$12-17/hour (USD)"
+        },
+        {
+          "url": "https://www.shopify.com/email",
+          "passage": "$1 USD per 1,000 additional emails sent"
+        },
+        {
+          "url": "https://apps.shopify.com/5edd9000b933a8fa88c152d1e498531f",
+          "passage": "Recurring and usage-based charges are billed every 30 days"
+        }
+      ]
+    },
+    {
+      "id": "B-cost-and-timing",
+      "query": "cost to deliver Klaviyo email campaigns: freelance Klaviyo specialist hourly rate or per account fee, Klaviyo monthly price, Stripe payout schedule days until funds arrive",
+      "urls": [
+        "https://www.onlinejobs.ph/jobseekers/job/1673991",
+        "https://www.onlinejobs.ph/jobseekers/job/1645795",
+        "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+        "https://docs.stripe.com/payouts"
+      ],
+      "mustRetain": [
+        {
+          "url": "https://docs.stripe.com/payouts",
+          "passage": "Stripe typically schedules your initial payout to complete within 7–14 days"
+        },
+        {
+          "url": "https://docs.stripe.com/payouts",
+          "passage": "Manual payouts typically take 1–4 business days to arrive in your bank account after you initiate them"
+        },
+        {
+          "url": "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+          "passage": "Email plan: starts at $20/month for 251-500 contacts"
+        },
+        {
+          "url": "https://www.firstpier.com/resources/sms-klaviyo-pricing",
+          "passage": "once you unsuppress a profile, you cannot re-suppress it for 90 days"
+        },
+        {
+          "url": "https://www.onlinejobs.ph/jobseekers/job/1645795",
+          "passage": "$250 per client / month, starting with 1–2 clients"
+        },
+        {
+          "url": "https://www.onlinejobs.ph/jobseekers/job/1673991",
+          "passage": "$12-17/hour (USD)"
+        }
+      ]
+    }
+  ]
+}

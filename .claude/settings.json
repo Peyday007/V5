@@ -167,8 +167,10 @@
       }
     ]
   },
+  "enabledMcpjsonServers": ["context7"],
   "enabledPlugins": {
-    "ralph-loop@claude-plugins-official": true
+    "ralph-loop@claude-plugins-official": true,
+    "superpowers@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "claude-plugins-official": {

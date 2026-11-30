@@ -63,7 +63,8 @@
     "memory": "tsx scripts/memory.ts",
     "bench": "tsx scripts/bench.ts",
     "loop": "tsx scripts/loop.ts",
-    "rehearsal": "node scripts/rehearsal-record.mjs"
+    "rehearsal": "node scripts/rehearsal-record.mjs",
+    "toolkit:check": "node scripts/toolkit-check.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",

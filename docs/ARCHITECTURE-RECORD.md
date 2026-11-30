@@ -17735,3 +17735,73 @@ A successful rehearsal shows that the machinery constructs a qualifying plan whe
 nothing about whether the real goal has that evidence, and no synthetic row ever enters a real goal.
 
 Pinned by the rehearsal files and `tests/rehearsalFixes.test.ts`.
+
+## 126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
+
+**The defect.** `brain_fetch_source` and the free research lane opened every page
+afresh for every fragment and kept nothing but a `SOURCE_ACCESS` event. A goal's
+fragments cite the same pricing, payout and rate pages again and again, so the
+same page was fetched, parsed and handed to a model once per question — and to a
+Claude worker it was handed whole, up to 60,000 characters per page, of which a
+few sentences bore on the question. That spends the owner's subscription
+context, the free models' prompt budget and wall time on repetition.
+
+**The rule.** `services/sources/snapshots.ts` is the reader every research
+worker goes through (`brain_fetch_source` and the free lane's default
+`fetchSource`); `readSource` (§33 access routes) still decides *how* a page is
+opened, this decides *whether it needs opening*.
+
+- **Saved, with provenance.** `source_snapshots` (migration 165 / pg 156) holds
+  one row per distinct text at one URL key (`urlKeyOf`: fragment and tracking
+  parameters dropped): requested and final URL, status, content type, sha256,
+  the text, the route that read it, when it was first retrieved and last
+  confirmed, and the project and item it was first read for.
+- **Reused while fresh.** A text confirmed within `max_age_hours` (default 24)
+  answers without the network; concurrent requests for one URL in a process
+  share one read. A claim's retrieval date is the last confirmation.
+- **Refreshed incrementally, never overwritten.** A stale snapshot is re-read; the
+  same hash only confirms the row (forward only, invariant 32), a different text
+  is a new row naming the one it supersedes, the older keeps its text
+  (invariant 17), and the answer carries the previous snapshot and a
+  `diffExcerpt`. An unreadable read is never saved.
+- **Excerpts, by ordinary code.** With `query`, `brain_fetch_source` returns
+  the sentences bearing on it (`excerptsFor`, the free lane's own measured
+  `pageSentences`), keeps the sentence after one that qualifies it ("However…",
+  "Excludes…"), parses every figure deterministically (`figuresIn`: value,
+  currency or unit, denominator, hedge; years skipped), filters by
+  `figure_min`/`figure_max`/`figure_unit`, and compares one unit across sources
+  (`compareFigures`), flagging divergence rather than averaging it — the
+  disagreement is the reasoning worker's to judge. Identical texts in one batch
+  are reported once (`duplicateOf`). `urls` reads up to eight pages per call,
+  four at a time. Without `urls` or `query` the answer is unchanged in shape.
+
+**Measured on real work** (`scripts/research-toolkit-bench.ts`, case
+`bench/researchToolkit/case.json`: Cash Mode 1 fragment `frg_ace1f8f46ccf4c3c8d04`,
+the fixed-price Klaviyo/Shopify campaign pack, plus the same route's
+cost-and-timing follow-up; 8 real public URLs, 2 of them unreadable on both
+routes). Baseline (one read per URL per fragment, whole text) against saved
+(batched, reused, excerpts): network reads 12 → 8, characters into the worker's
+context 116,373 → 32,448 (−72%), all 14 load-bearing passages a worker quoted
+from the full texts still shown; elapsed 4.7 s → 1.0 s with the baseline run
+first and 3.0 s → 1.4 s with the saved route first (part of the gain is the
+batch's concurrency, part the follow-up's zero network reads). Token counts
+and subscription usage are not exposed per call to this code, so characters are
+the measured quantity.
+
+**What was installed, and what was not (2026-11-30).** The official
+`superpowers` plugin (debugging, TDD, verification and plan skills) is enabled
+at project scope. Context7 is connected through its documented project
+`.mcp.json` server (`https://mcp.context7.com/mcp`, enabled by
+`enabledMcpjsonServers`); the marketplace plugin's endpoint demands OAuth, and the
+anonymous tier is exhausted from the cloud egress, so a free Context7 key is a
+network secret on the environment, injected by the proxy. Not installed:
+crawl4ai (its job — public pages, JavaScript rendering, sitemap and archive
+fallbacks — is `readSource` with `browserMcp.ts`, and it would bring Python and
+Playwright into the server for no missing capability); markitdown (Brain
+already converts PDF with pdfjs and DOCX with mammoth in
+`services/documents/`, one converter per format, and no research fragment was
+found failing on a format they lack); Promptfoo (Brain's evaluation is
+`bench/` and the §111 evolution suites, and Promptfoo's model calls would need an
+API key — it cannot consume the owner's subscription); Deep Agents and STORM
+(orchestration is the work queue, bins and the research pipeline; neither fills a
+gap those have). Pinned by `tests/sourceSnapshots.test.ts`.
