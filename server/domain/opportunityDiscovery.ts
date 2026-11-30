@@ -146,6 +146,44 @@ export function offerKey(offer: string, buyerWords: string): string {
   return words.join('-') || contentWords(offer).sort().join('-');
 }
 
+/**
+ * An offer's family: what is sold, whoever buys it — the offer's own content
+ * words, buyer words kept. "AI chatbot resell" carried to electricians and to
+ * plumbers is one family, and so is the SCOUT opening a pass filed from it,
+ * whose offer is the same words. Pure.
+ */
+export function offerFamily(offerLabel: string): string {
+  return offerKey(offerLabel, '');
+}
+
+/** Whether two families are one offer: the same words, or every word (two or more, most of the other's) of one inside the other. Pure. */
+export function sameFamily(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const wa = a.split('-');
+  const wb = new Set(b.split('-'));
+  const [small, large] = wa.length <= wb.size ? [wa, wb] : [b.split('-'), new Set(wa)];
+  return small.length >= 2 && small.length / large.size >= 0.6 && small.every((w) => large.has(w));
+}
+
+const UNNAMED = /\b(?:not\s+yet\s+(?:named|identified|known|chosen|found)|(?:buyer|payer|client|customer)s?\s+(?:tbd|tbc|unknown|unnamed|to\s+be\s+(?:named|determined|confirmed|identified)))\b/i;
+const UNNAMED_PAYER = /^(?:unknown|tbd|tbc|n\/?a|none|unnamed|various|anyone|someone)\.?$/i;
+
+/**
+ * Why an offer names nobody who pays, or null: a placeholder ("buyer not yet
+ * named — …") is a search still to be made, never an offer to carry to a new
+ * buyer. Pure.
+ */
+export function payerUnnamed(offer: Pick<HeldOffer, 'title' | 'payer' | 'offer'>): string | null {
+  const payer = offer.payer.trim();
+  if (!payer || UNNAMED_PAYER.test(payer)) return `no payer is named ("${payer || 'blank'}")`;
+  for (const text of [offer.title, payer, offer.offer.label]) {
+    const hit = UNNAMED.exec(text);
+    if (hit) return `it says "${hit[0]}"`;
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------ the inputs */
 
 /** A buyer population a branch holds: an industry with its published figures as components. */
@@ -217,6 +255,7 @@ export const REJECTION_REASONS = [
   'SPEND_OVER_CAP',
   'SETTLES_AFTER_WINDOW',
   'POPULATION_TOO_SMALL',
+  'PAYER_NOT_NAMED',
 ] as const;
 export type RejectionReason = (typeof REJECTION_REASONS)[number];
 
@@ -235,6 +274,8 @@ export interface DiscoveryCandidate {
   buyer: { naics: string; label: string; branch: string; sector: string };
   offerOpeningId: string;
   offerTitle: string;
+  /** The offer's family (`offerFamily`): one filing per family per goal, whoever the buyer. */
+  offerFamily: string;
   compatibility: { tier: ComponentTier; rule: string; via: string };
   delivery: DeliveryClass;
   channel: ChannelClass;
@@ -275,6 +316,8 @@ export function screenCombinations(
   if (buyerExcluded) common.push({ reason: 'EXCLUDED_BY_OWNER', why: `the owner excluded ${buyerExcluded}, and "${buyer.label}" falls in it`, refs: [contract] });
   const offerExcluded = excludedBy(`${offer.title} ${offer.offer.label}`);
   if (offerExcluded) common.push({ reason: 'EXCLUDED_BY_OWNER', why: `the owner excluded ${offerExcluded}, and the offer "${offer.title}" falls in it`, refs: [contract, offerRef] });
+  const unnamed = payerUnnamed(offer);
+  if (unnamed) common.push({ reason: 'PAYER_NOT_NAMED', why: `the offer "${offer.title.slice(0, 80)}" names no payer: ${unnamed}`.slice(0, 300), refs: [offerRef] });
   if (offer.refuted) common.push({ reason: 'OFFER_REFUTED', why: `research refuted the offer it carries: ${offer.refuted}`.slice(0, 300), refs: [offerRef] });
   const cap = constraints.preProofSpendCapCents ?? constraints.totalSpendCapCents;
   if (cap !== null && offer.outlayCents !== null && offer.outlayCents > cap) {
@@ -329,6 +372,7 @@ export function screenCombinations(
           buyer: { naics: buyer.naics, label: buyer.label, branch: buyer.branch, sector: buyer.sector },
           offerOpeningId: offer.openingId,
           offerTitle: offer.title,
+          offerFamily: offerFamily(offer.offer.label),
           compatibility: compat,
           delivery: d.class,
           channel: ch.class,
@@ -403,27 +447,46 @@ export function rankForDepth(candidates: readonly DiscoveryCandidate[]): Discove
     );
 }
 
+/** What the goal's record already holds about offer families, for `choosePromising`. */
+export interface Novelty {
+  /** Families (by a candidate's `offerFamily`) that may not be filed again, each with why. */
+  blocked: ReadonlyMap<string, string>;
+  /** Families weighed or filed before whose record has changed since: fileable, ranked after families never weighed. */
+  reopened?: ReadonlySet<string>;
+}
+
 /**
  * Promote the strongest candidates — at most one per buyer industry and one
- * per offer, so depth goes across the economy rather than into variants of
- * one idea. Pure; mutates the verdict of those chosen.
+ * per offer family, so depth goes across the economy rather than into
+ * variants of one idea. A candidate already filed holds its family's place (its variants are that filing again, never a second one); a
+ * blocked family is not filed at all; a family never weighed outranks one
+ * reopened by a changed record. Pure; mutates the verdict of those chosen.
  */
-export function choosePromising(candidates: DiscoveryCandidate[], limit: number, alreadyFiled: ReadonlySet<string>): DiscoveryCandidate[] {
+export function choosePromising(candidates: DiscoveryCandidate[], limit: number, alreadyFiled: ReadonlySet<string>, novelty: Novelty = { blocked: new Map() }): DiscoveryCandidate[] {
   const chosen: DiscoveryCandidate[] = [];
   const buyers = new Set<string>();
   const offers = new Set<string>();
-  for (const c of rankForDepth(candidates)) {
-    if (chosen.length >= limit) break;
+  const families = new Set<string>();
+  const ranked = rankForDepth(candidates);
+  const reopened = novelty.reopened ?? new Set<string>();
+  // Filed ones first, so they hold their places before anything new is weighed; then novel families before reopened ones.
+  const order = [...ranked.filter((c) => alreadyFiled.has(c.signature)), ...ranked.filter((c) => !alreadyFiled.has(c.signature) && !reopened.has(c.offerFamily)), ...ranked.filter((c) => !alreadyFiled.has(c.signature) && reopened.has(c.offerFamily))];
+  for (const c of order) {
     if (!c.sourced) continue;
     if (alreadyFiled.has(c.signature)) {
       c.verdict = 'PROMISING';
+      offers.add(c.offerOpeningId);
+      families.add(c.offerFamily);
       continue;
     }
-    if (buyers.has(c.buyer.naics) || offers.has(c.offerOpeningId)) continue;
+    if (chosen.length >= limit) break;
+    if (novelty.blocked.has(c.offerFamily)) continue;
+    if (buyers.has(c.buyer.naics) || offers.has(c.offerOpeningId) || families.has(c.offerFamily)) continue;
     c.verdict = 'PROMISING';
     chosen.push(c);
     buyers.add(c.buyer.naics);
     offers.add(c.offerOpeningId);
+    families.add(c.offerFamily);
   }
   return chosen;
 }
