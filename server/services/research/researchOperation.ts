@@ -359,6 +359,20 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
     researchQuestionMinutes(now),
   ]);
   const passes = funnelEvents.map((e) => ({ ...(e.detail as unknown as FunnelPassRecord), at: (e.detail as { at?: string }).at ?? e.createdAt }));
+  /*
+   * A fragment's timing as its work items measured it: created (queued), leased (started), completed — the last
+   * attempt's. Production, 2026-11-30: research_fragments rows carried no started/completed times, so the report read
+   * 0 active minutes over 1,924 finished fragments; the queue is where the timing actually lives.
+   */
+  const timing = new Map<string, { queuedAt: string | null; startedAt: string | null; completedAt: string | null }>();
+  const items = await db.all<{ fragment_id: string; created_at: string; leased_at: string | null; completed_at: string | null }>(
+    `SELECT fragment_id, created_at, leased_at, completed_at FROM work_items WHERE project_id = ? AND fragment_id IS NOT NULL ORDER BY created_at ASC LIMIT 20000`,
+    [projectId],
+  );
+  for (const it of items) {
+    const prev = timing.get(it.fragment_id);
+    timing.set(it.fragment_id, { queuedAt: prev?.queuedAt ?? it.created_at, startedAt: it.leased_at ?? prev?.startedAt ?? null, completedAt: it.completed_at ?? prev?.completedAt ?? null });
+  }
   const { gpuReading } = await import('../planning/planningMeter.ts');
   const repairs = await db
     .all<Record<string, unknown>>(`SELECT weakness_key, decision, metric_key, baseline, result FROM improvement_candidates WHERE weakness_key LIKE 'RESEARCH:%' ORDER BY updated_at DESC LIMIT 20`)
@@ -366,7 +380,7 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   const meter = researchMeter({
     now: now.toISOString(),
     scope: { projectId, goalId },
-    fragments: fragments.map((f): FragmentRow => ({ id: String(f['id']), orchestrationId: String(f['orchestration_id']), question: String(f['question'] ?? ''), status: String(f['status']), queuedAt: (f['queued_at'] as string | null) ?? null, startedAt: (f['started_at'] as string | null) ?? null, completedAt: (f['completed_at'] as string | null) ?? null, acceptedAt: (f['accepted_at'] as string | null) ?? null, blockCause: (f['block_cause'] as string | null) ?? null, attempt: n(f['attempt']), repairReason: (f['repair_reason'] as string | null) ?? null })),
+    fragments: fragments.map((f): FragmentRow => ({ id: String(f['id']), orchestrationId: String(f['orchestration_id']), question: String(f['question'] ?? ''), status: String(f['status']), queuedAt: (f['queued_at'] as string | null) ?? timing.get(String(f['id']))?.queuedAt ?? null, startedAt: (f['started_at'] as string | null) ?? timing.get(String(f['id']))?.startedAt ?? null, completedAt: (f['completed_at'] as string | null) ?? timing.get(String(f['id']))?.completedAt ?? null, acceptedAt: (f['accepted_at'] as string | null) ?? null, blockCause: (f['block_cause'] as string | null) ?? null, attempt: n(f['attempt']), repairReason: (f['repair_reason'] as string | null) ?? null })),
     claims: claims.map((c): ClaimRow => ({ id: String(c['id']), fragment_id: (c['fragment_id'] as string | null) ?? null, claim: String(c['claim'] ?? ''), claim_type: String(c['claim_type'] ?? 'SOURCED_FACT'), accepted: n(c['accepted']), contradiction_state: String(c['contradiction_state'] ?? 'UNCHALLENGED'), retrieval_state: (c['retrieval_state'] as string | null) ?? null, valid_until: (c['valid_until'] as string | null) ?? null, invalidated_by: (c['invalidated_by'] as string | null) ?? null, invalidation_met_at: (c['invalidation_met_at'] as string | null) ?? null, derived: n(c['derived']), source_url: (c['source_url'] as string | null) ?? null, evidence_excerpt: (c['evidence_excerpt'] as string | null) ?? null, source_date: (c['source_date'] as string | null) ?? null, retrieved_at: (c['retrieved_at'] as string | null) ?? null, primary_source: n(c['primary_source']), source_group: (c['source_group'] as string | null) ?? null, rejection_reason: (c['rejection_reason'] as string | null) ?? null, opportunity_signal: (c['opportunity_signal'] as string | null) ?? null, monetization_method: (c['monetization_method'] as string | null) ?? null, created_at: String(c['created_at']) })),
     opportunities: opps,
     decisions,

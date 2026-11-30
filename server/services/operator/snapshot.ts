@@ -40,21 +40,40 @@ export const FULL_DERIVATION_BOUND_MS = 150_000;
 
 let cached: { at: number; snapshot: OperatorSnapshot } | null = null;
 let building: Promise<OperatorSnapshot> | null = null;
+/** A full derivation still running past its bound: at most one, and its result is kept when it lands. */
+let deriving: Promise<OperatorSnapshot | null> | null = null;
 
-export async function operatorSnapshot(projectIds: string[], options: { fresh?: boolean; nowMs?: number } = {}): Promise<OperatorSnapshot> {
+export async function operatorSnapshot(projectIds: string[], options: { fresh?: boolean; nowMs?: number; boundMs?: number } = {}): Promise<OperatorSnapshot> {
   const nowMs = options.nowMs ?? Date.now();
-  const whole = !options.fresh && cached && nowMs - cached.at < SNAPSHOT_TTL_MS ? cached.snapshot : await build(nowMs);
+  const whole = !options.fresh && cached && nowMs - cached.at < SNAPSHOT_TTL_MS ? cached.snapshot : await build(nowMs, options.boundMs ?? FULL_DERIVATION_BOUND_MS);
   return narrow(whole, projectIds);
 }
 
-async function build(nowMs: number): Promise<OperatorSnapshot> {
+async function build(nowMs: number, boundMs: number): Promise<OperatorSnapshot> {
   if (building) return building;
   building = (async () => {
     const light = await withPoolRetry(() => lightSnapshot(nowMs));
-    cached = { at: nowMs, snapshot: light };
-    const full = await bounded(fullSnapshot(nowMs, light.requests), FULL_DERIVATION_BOUND_MS).catch(() => null);
+    /*
+     * A full derivation that outlasts its bound is kept when it lands, not thrown away. Production, 2026-11-30: with the
+     * database pool saturated (8/8 checked out, up to 17 callers waiting) the derivation took longer than the bound
+     * every time, the late result was discarded, the LIGHT reading was cached for the whole TTL, and the next attempt
+     * started again from nothing — so every goal read "too busy to derive" indefinitely. Now the late result replaces the
+     * light one (and is served for the rest of the TTL), and a second derivation is never started beside a running one,
+     * so a saturated pool is not handed the same expensive read twice.
+     */
+    if (!(cached && cached.snapshot.depth === 'FULL' && nowMs - cached.at < SNAPSHOT_TTL_MS)) cached = { at: nowMs, snapshot: light };
+    deriving ??= fullSnapshot(nowMs, light.requests)
+      .then((full) => {
+        cached = { at: Date.now(), snapshot: full };
+        return full;
+      })
+      .catch(() => null)
+      .finally(() => {
+        deriving = null;
+      });
+    const full = await bounded(deriving, boundMs);
     if (full) cached = { at: nowMs, snapshot: full };
-    return cached.snapshot;
+    return cached!.snapshot;
   })().finally(() => {
     building = null;
   });

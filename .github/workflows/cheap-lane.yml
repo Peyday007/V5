@@ -450,8 +450,9 @@ jobs:
               echo "::notice title=runpod::BRAIN_RUNPOD_TOOL_SCORE=$score set; Hermes' model ranking reads it on its next run."
               ;;
             runpod-diagnose)
-              # Why a recipe's pod never serves: its exact image, GPU and vLLM arguments on a
-              # temporary pod whose shell serves vLLM's own output once vLLM exits (§108).
+              # Why a recipe's pod never serves, and how long it takes when it does: the recipe's real
+              # pod (REST, falling back to GraphQL), its container and system log read every minute
+              # through RunPod's REST API v2, and the minute vLLM first answers (§108).
               [ -n "${RUNPOD_API_KEY:-}" ] || { echo "::error::Set the RUNPOD_API_KEY repository secret."; exit 1; }
               recipe=$(printf '%s' "$RECIPES_INPUT" | tr -cd 'a-z0-9.-')
               image=$(printf '%s' "${IMAGE_INPUT:-}" | tr -cd 'a-zA-Z0-9.:/_-')

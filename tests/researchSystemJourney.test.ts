@@ -149,6 +149,21 @@ describe('marginal allocation inside the goal plan', () => {
     expect(summary['researchRequests']).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'BOUND_NEXT_TRANCHE', subject: 'a' }), expect.objectContaining({ kind: 'NEW_OPPORTUNITY' })]));
   });
 
+  it('sizes an opening by the deals outreach can win, never by the market’s whole volume (production 2026-11-30)', () => {
+    // A market of 8,148,606 buyers; the portfolio's demand estimate says outreach wins 3 to 12 deals in the window.
+    const huge = planned('gbp', { volume: input(null, 8_148_606, 9_000_000) });
+    const unbounded = allocationReading({ openings: [huge], remaining: 10_000, daysLeft: 30, capitalCeiling: null, hours: null });
+    expect(unbounded.result!.best.value.low).toBeGreaterThan(1e8);
+    const r = allocationReading({ openings: [huge], remaining: 10_000, daysLeft: 30, capitalCeiling: null, hours: null, reachable: new Map([['gbp', { low: 3, high: 12, excluded: null }]]) });
+    expect(r.result!.allocations[0]!.units).toBe(3);
+    expect(r.result!.best.value.low).toBe(3 * 50);
+    expect(r.result!.remainder).toBe(10_000 - 150);
+    // An opening the estimate refused is not sized from the market alone.
+    const refused = allocationReading({ openings: [huge], remaining: 10_000, daysLeft: 30, capitalCeiling: null, hours: null, reachable: new Map([['gbp', { low: 0, high: 0, excluded: 'capital before proof breaks the limit' }]]) });
+    expect(refused.result).toBeNull();
+    expect(refused.unmodelled[0]!.missing[0]).toMatch(/not in any combination/);
+  });
+
   it('a goal with no target gets no remainder and no invented number', () => {
     const r = allocationReading({ openings: [planned('a', {})], remaining: null, daysLeft: null, capitalCeiling: null, hours: null });
     expect(r.result!.objective).toBe('MAXIMISE_PESSIMISTIC_VALUE');

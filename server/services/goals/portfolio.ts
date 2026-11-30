@@ -1825,7 +1825,7 @@ export function evaluateGoalPortfolio(input: {
     missing,
     searched: result.searched,
     measuredRates,
-    allocation: input.causal === false ? null : allocationSummary(allocationReading({ openings: input.openings, remaining: input.remaining > 0 ? input.remaining : null, daysLeft: input.daysLeft, capitalCeiling: input.capitalCeiling, hours: input.hours ?? null })),
+    allocation: input.causal === false ? null : allocationSummary(allocationReading({ openings: input.openings, remaining: input.remaining > 0 ? input.remaining : null, daysLeft: input.daysLeft, capitalCeiling: input.capitalCeiling, hours: input.hours ?? null, reachable: new Map(demand.map((d) => [d.opportunityId, { low: Math.floor(d.deals.p10), high: Math.floor(d.deals.p90), excluded: d.refused ?? d.heldOut ?? null }])) })),
   };
 }
 
