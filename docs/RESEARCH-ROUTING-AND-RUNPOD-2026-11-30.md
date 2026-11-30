@@ -154,3 +154,37 @@ the free lane growing past its database hold:
    hides how much executable commercial work actually waits for it.
 
 More compute helps only after the second, and it does nothing for the first.
+
+## 8. After release (production readings, 2026-11-30 07:10–07:40Z)
+
+Released: #1397 in ba4738a (Deploy 46354291761, 04:47Z), #1400/#1402 (Deploy 46360833189), #1403 in
+8ee81cc (Deploy 46363655333, attempt 2, 07:10Z; hosted verification passed). Readings: dispatch-diagnose
+46371778462 (`routing-why`), admin 46371781249 (`utilization show`).
+
+**Which blocked work now runs.**
+- *Independent verification:* since 04:47Z, 25 of 27 completed verifications were leased by a principal
+  other than the fragment's researcher. The two exceptions (wki_7b324884 at 05:00Z, wki_92053063 at 05:22Z)
+  were leased before #1403 closed the open-lease gap; none since. A verification the researcher cannot take
+  now goes to another worker: the other free-lane worker, routed to a model that did not produce the claim,
+  or another routine principal.
+- *Opening reads:* the per-opening `cash_opportunities` / `cash_card_facts` / `cash_agreements` statements
+  (70k / 70k / 48k with ~2,700 s of pool wait per 45 minutes) are no longer among the process's top
+  statements. The heaviest statement now waits 0.5 s in total.
+- The goal's research was never refused by brain-only mode (§1). It ran before and runs now: routines
+  `calebworker1`, `airynworker2` and `research-airyn` and both free-lane workers claim it.
+
+**Actual active workers and accepted research throughput.**
+- Routines: 0 running against a target of 12 at the reading. "466 executable" is still mostly the
+  planning-evaluation fixture bins no routine can serve (§1). Commercial routine claims in 24 h:
+  airynworker2 34, calebworker1 32.
+- Free lane: 4 running of 48. Both free models were held at a target of 2: "database connections
+  contended" just after the 07:10Z restart, and 12 "Brain database saturated" halvings since 04:47Z.
+- Accepted fragments since 04:47Z: 9 in about 2.4 h (about 3.7 an hour; 1 on the goal's project), against
+  about 4.9 an hour over the previous 72 h. Four releases restarted Brain in that window, so this reading is
+  not yet a clean measure of either fix.
+
+**What still dominates.** Removing the per-opening reads took away the measured contention cause, but the
+free lane is still being held by its database-pressure rule. The next cause has to be read from a
+process that has run for an hour without a restart, not assumed. Until that is found and the evidence
+gate's ~80% rejection rate on model lanes falls, more compute stays idle beside the queue. The GPU
+decision in §6 stands.
