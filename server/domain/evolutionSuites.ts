@@ -89,6 +89,25 @@ export const EVOLUTION_SUITES: readonly BenchSuite[] = [
       paths: ['server/services/goals/', 'server/services/cash/goalScenario.ts', 'server/services/quant/'],
     },
   },
+  {
+    // Research-system assignment §12/§17: the research operation's decisions, judged on development and held-out cases.
+    name: 'researchReliability',
+    capabilityClass: 'REASONING',
+    description:
+      'Valid and flawed research inputs judged in code: the funnel (advance, defer, reject, ready, duplicate by decision ' +
+      'value), evidence admission scaled by consequence, the five forbidden misreadings, instruction-shaped external ' +
+      'content, and marginal allocation (extent, single vs combined, remainder). Accuracy overall, with held-out ' +
+      'unfamiliar cases reported apart (transferGap) so a repair that only fits its development cases is visible.',
+    primaryMetric: 'accuracy',
+    direction: 'HIGHER',
+    target: 0.95,
+    noise: { absolute: 0.02 },
+    guards: [{ metric: 'criticalFailures', direction: 'LOWER', tolerance: 0 }],
+    measures: {
+      deficiencies: ['RESOURCE_ALLOCATION', 'ECONOMIC_REASONING', 'REPEATED_STRATEGIC_MISTAKE', 'CAPABILITY_BELOW_TARGET'],
+      paths: ['server/domain/researchFunnel.ts', 'server/domain/researchIntegrity.ts', 'server/services/quant/allocation.ts', 'server/services/research/'],
+    },
+  },
 ];
 
 export function findSuite(name: string): BenchSuite | null {

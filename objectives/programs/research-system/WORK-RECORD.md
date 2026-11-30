@@ -90,7 +90,7 @@ requirements are untouched and still validated by their own test.
   MCP `brain_research_report` + Russell pass `research-funnel`.
 - `brain_fetch_source` returns the untrusted-content notice and instruction-shaped passages.
 - §87: `RESEARCH_DEFECT_RATE`, `researchDefects`, `researchDefectWeaknesses` in `detectAll`.
-- `bench/researchReliability` (23 cases, 11 held out) registered in `bench/run.ts`.
+- `bench/researchReliability` (23 cases, 11 held out) registered in `bench/run.ts` and declared in the §111 registry (`domain/evolutionSuites.ts`), so experiments on research deficiencies are judged on it.
 - Tests: `tests/researchSystemCore.test.ts`, `tests/researchSystemJourney.test.ts`, `tests/researchSystemLedger.test.ts`.
 
 ## Unresolved
