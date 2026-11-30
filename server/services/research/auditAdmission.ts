@@ -197,8 +197,15 @@ export function auditAdmission(executor: ExecutorLineage) {
  * the principal that produced the work is not an independent check.
  *
  * Read from `work_leases`, the append-only record of who actually held the
- * research item, so a worker cannot vouch for itself. An item that names no
- * fragment, or a fragment nobody has researched yet, is not refused here.
+ * research item, so a worker cannot vouch for itself. **Any** lease counts, not
+ * only a finished one: the research item is often completed after its claims
+ * are in — by the bin holder "with its bin", or by one free-lane slot while
+ * another slot of the same worker is already asking for work — and the first
+ * release (2026-11-30 04:47Z) counted only SUCCEEDED leases, so two
+ * verifications were still leased by their researcher (wki_7b324884…,
+ * wki_92053063…). A worker that held the research lease and gave it up is
+ * refused too; that costs a hand-off, never an independent check. An item that
+ * names no fragment, or a fragment nobody has held, is not refused here.
  */
 export async function verifierAdmission(
   executor: ExecutorLineage,
@@ -208,7 +215,7 @@ export async function verifierAdmission(
   const researchers = await getDb().all<{ worker_id: string }>(
     `SELECT DISTINCT l.worker_id AS worker_id
        FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
-      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT' AND l.outcome = 'SUCCEEDED'`,
+      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'`,
     [item.fragment_id],
   );
   if (researchers.some((row) => row.worker_id === executor.workerId)) {
