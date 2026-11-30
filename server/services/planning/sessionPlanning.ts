@@ -242,6 +242,14 @@ export const CONTEXT_BUDGET_BYTES = 200 * 1024;
 export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: number = CONTEXT_BUDGET_BYTES): T & { compacted?: string[] } {
   const size = (v: unknown) => Buffer.byteLength(JSON.stringify(v), 'utf8');
   if (size(ctx) <= budget) return ctx;
+  // What a revision must quote verbatim is set aside whole, and the rest fits in what it leaves of the budget.
+  const kept = VERBATIM_CONTEXT_KEYS.filter((k) => k in ctx);
+  if (kept.length) {
+    const verbatim = Object.fromEntries(kept.map((k) => [k, ctx[k]]));
+    const rest = Object.fromEntries(Object.entries(ctx).filter(([k]) => !(kept as readonly string[]).includes(k)));
+    const fitted = fitContext(rest, Math.max(Math.floor(budget / 2), budget - size(verbatim)));
+    return { ...fitted, ...verbatim } as T & { compacted?: string[] };
+  }
   const notes: string[] = [];
   const shorten = (v: unknown, max: number): unknown => {
     if (typeof v === 'string') return v.length > max ? `${v.slice(0, max)}… [${v.length - max} more characters]` : v;
@@ -304,14 +312,20 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
  * step's performer with that name exactly (PERFORMER_MISMATCH), so shortening it made the name unquotable: on a large
  * project every text field is cut to 60 characters and no revision could satisfy the check (production, 2026-11-30,
  * starter goal wst_a5329340d2314da7b898: "established for provider Fulfilment platform and cost: HighLevel (GoHighLevel)
- * publis… [82 more characters]"). The names sit outside the fitted body, and its budget shrinks by their size.
+ * publis… [82 more characters]"). `fitContext` keeps them whole (VERBATIM_CONTEXT_KEYS) at every budget it is given.
  */
 export async function planningContext(goalId: string) {
   const full = await planningContextFull(goalId);
   const fulfilers = await fulfilmentOf(full.mustAccount).catch(() => ({}));
-  const reserved = Buffer.byteLength(JSON.stringify(fulfilers), 'utf8');
-  return { ...fitContext(full, Math.max(64 * 1024, CONTEXT_BUDGET_BYTES - reserved)), fulfilers };
+  return fitContext({ ...full, fulfilers });
 }
+
+/**
+ * Top-level keys `fitContext` never shortens or cuts: what a revision must quote exactly. Every planning tool's value is
+ * fitted again at the app's 40 KB budget (`mcp/planningTools.ts`, `fitted`), so exempting them in one caller is not
+ * enough (production, 2026-11-30, after #1395: `fulfilers` still arrived cut to 60 characters).
+ */
+export const VERBATIM_CONTEXT_KEYS = ['fulfilers'] as const;
 
 async function planningContextFull(goalId: string) {
   const goal = await liveGoal(goalId);

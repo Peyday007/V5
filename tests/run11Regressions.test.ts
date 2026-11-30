@@ -113,6 +113,16 @@ describe('production app journey (2026-11-28, Cash Mode 1): the planning path an
     expect(Buffer.byteLength(JSON.stringify(fitOwn))).toBeLessThanOrEqual(200 * 1024);
     expect(fitOwn.compacted?.some((n) => /only the first \d+ of \d+ shown/.test(n))).toBe(true);
     expect(fitOwn.openings[0]!.id).toBe('own_0');
+    // The fulfiller names a DELIVER step must quote are never shortened, at Brain's budget or the app's 40 KB one
+    // (production, 2026-11-30: "Fulfilment platform and cost: HighLevel (GoHighLevel) publis… [60 more characters]").
+    const name = 'Fulfilment platform and cost: HighLevel (GoHighLevel) publishes the Starter plan at $97 a month with up to three sub-a';
+    const withNames = { ...ctx, fulfilers: { cop_1: { by: 'PROVIDER', name } } };
+    for (const budget of [200 * 1024, 40 * 1024]) {
+      const kept = fitContext(withNames, budget);
+      expect(kept.fulfilers).toEqual(withNames.fulfilers);
+      expect(Buffer.byteLength(JSON.stringify(kept))).toBeLessThanOrEqual(budget);
+      expect(kept.compacted?.length).toBeGreaterThan(0);
+    }
     // A context already under budget is returned unchanged.
     const small = { goal: { id: 'g' }, openings: [], brain: null, questions: [] };
     expect(fitContext(small)).toBe(small);
