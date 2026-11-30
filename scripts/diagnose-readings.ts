@@ -859,6 +859,51 @@ async function routingWhy(goalId: string): Promise<void> {
   for (const g of gpu) console.log(`  runpod ${g.at} ${g.outcome ?? '-'} ${g.reason}`);
 }
 
+async function acceptedByProducer(): Promise<void> {
+  /*
+   * Accepted research per producer, over 72 hours, for every project: each fragment the
+   * gate settled (ACCEPTED or BLOCKED) attributed to the worker whose RESEARCH_FRAGMENT
+   * lease SUCCEEDED, and — for the free lane — the model named on that item's
+   * FREE_LANE_ITEM SUBMITTED row. Accepted claims are counted from research_claims.
+   * Read-only.
+   */
+  const db = getDb();
+  const since = new Date(Date.now() - 72 * 3_600_000).toISOString();
+  const rows = await db.all<{ status: string; worker: string | null; name: string | null; model: string | null; day: string; claims: number | string | null }>(
+    `SELECT f.status AS status, l.worker_id AS worker, (SELECT k.name FROM workers k WHERE k.id = l.worker_id) AS name,
+            (SELECT e.reason FROM bin_events e WHERE e.work_item_id = w.id AND e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' ORDER BY e.at DESC LIMIT 1) AS model,
+            SUBSTR(f.updated_at, 1, 10) AS day,
+            (SELECT COUNT(*) FROM research_claims c WHERE c.fragment_id = f.id AND c.accepted = 1) AS claims
+       FROM research_fragments f
+       JOIN work_items w ON w.fragment_id = f.id AND w.work_type = 'RESEARCH_FRAGMENT'
+       JOIN work_leases l ON l.work_item_id = w.id AND l.outcome = 'SUCCEEDED'
+      WHERE f.updated_at >= ? AND f.status IN ('ACCEPTED', 'BLOCKED', 'REJECTED')`,
+    [since],
+  );
+  const key = (r: (typeof rows)[number]): string => {
+    const m = r.model?.replace(/^model /, '').split(':')[0] ?? null;
+    return m ? `free-lane ${m}` : `worker ${r.name ?? r.worker ?? '-'}`;
+  };
+  const agg = new Map<string, { accepted: number; failed: number; claims: number }>();
+  for (const r of rows) {
+    const k = key(r);
+    const a = agg.get(k) ?? { accepted: 0, failed: 0, claims: 0 };
+    if (r.status === 'ACCEPTED') a.accepted += 1;
+    else a.failed += 1;
+    a.claims += Number(r.claims ?? 0);
+    agg.set(k, a);
+  }
+  console.log(`DIAGNOSE: accepted-by-producer since ${since} fragments=${rows.length}`);
+  for (const [k, a] of [...agg.entries()].sort((x, y) => y[1].accepted - x[1].accepted)) {
+    console.log(`  ${k.padEnd(48)} accepted ${a.accepted}  failed ${a.failed}  acceptRate ${a.accepted + a.failed > 0 ? Math.round((100 * a.accepted) / (a.accepted + a.failed)) : 0}%  acceptedClaims ${a.claims}`);
+  }
+  const hours = await db.all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(f.updated_at, 1, 13) AS h, COUNT(*) AS n FROM research_fragments f WHERE f.updated_at >= ? AND f.status = 'ACCEPTED' GROUP BY SUBSTR(f.updated_at, 1, 13) ORDER BY h`,
+    [since],
+  );
+  console.log(`  accepted-fragments-by-hour ${hours.map((r) => `${r.h.slice(5).replace('T', ' ')}:${r.n}`).join(' ')}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -874,6 +919,7 @@ async function main(): Promise<void> {
     else if (command === 'heap-sources') await heapSources();
     else if (command === 'heap-profile') await heapProfile();
     else if (command === 'row-bytes') await rowBytes();
+    else if (command === 'accepted-by-producer') await acceptedByProducer();
     else if (command === 'routing-why') await routingWhy(process.argv[3] ?? '');
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
