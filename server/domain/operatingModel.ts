@@ -242,9 +242,26 @@ export function operatingFactsOf(o: {
   };
 }
 
+/*
+ * A clause that puts work out of scope does not describe work the offer needs (2026-11-30, goal
+ * wst_2e937999ee3e4a83a7bb: a remote code migration was refused as PHYSICAL because its offer said "On-site
+ * devices (printers, scanners) are out of scope"). Only the clause carrying the exclusion is dropped, so a
+ * physical requirement in a neighbouring clause still reads.
+ */
+// The exclusion must be what the clause says about its subject ("… are out of scope"), never a carve-out inside a
+// clause that still names work ("all hauling, excluding hazardous waste" is hauling).
+const EXCLUSION_CLAUSE = /\b(?:(?:is|are) (?:out of|outside (?:the )?) ?scope|(?:is|are) (?:excluded|not included)(?: from (?:the )?scope)?)\s*[.;]?\s*$/i;
+
+function withoutExclusions(words: string): string {
+  return words
+    .split(/(?<=[.;])\s+|\n/)
+    .filter((clause) => !EXCLUSION_CLAUSE.test(clause))
+    .join(' \n ');
+}
+
 /** Pure: whether delivering this opening would need the owner's physical work. */
 export function operatingFit(facts: OperatingFacts): OperatingFit {
-  const words = [facts.title, facts.offerScope, facts.captureMechanism, facts.delivery, facts.notes].filter(Boolean).join(' \n ');
+  const words = withoutExclusions([facts.title, facts.offerScope, facts.captureMechanism, facts.delivery, facts.notes].filter(Boolean).join(' \n '));
   const fulfiller = facts.fulfillmentOwner?.trim() ?? '';
   const physical = words.match(OWNER_PHYSICAL)?.[0] ?? null;
   const service = words.match(PHYSICAL_SERVICE)?.[0] ?? null;

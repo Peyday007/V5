@@ -83,6 +83,15 @@ describe('what the owner would have to do physically', () => {
     expect(operatingFit({ title: '' }).kind).toBe('UNKNOWN');
   });
 
+  it('does not read work the offer puts out of scope as work it needs (2026-11-30, SMTP OAuth migration route)', () => {
+    const fulfillmentOwner = 'Brain writes and tests the code. The client deploys it.';
+    const offerScope = 'Code changes moving each script to OAuth 2.0, with a test script. On-site devices (printers, scanners) are out of scope.';
+    expect(operatingFit({ title: 'Microsoft 365 SMTP AUTH to OAuth migration', offerScope, fulfillmentOwner }).kind).toBe('REMOTE');
+    // A physical requirement in a neighbouring clause still reads, and a carve-out inside a clause is not an exclusion.
+    expect(operatingFit({ title: 'Office move', offerScope: 'On-site install of the new desks. Disposal is out of scope.', fulfillmentOwner: 'the owner' }).kind).toBe('OWNER_PHYSICAL');
+    expect(operatingFit({ title: 'Cleanup', offerScope: 'All junk removal, excluding hazardous waste.', fulfillmentOwner: 'the owner' }).kind).toBe('OWNER_PHYSICAL');
+  });
+
   it('never lets the owner be named as the one doing the physical part', () => {
     expect(operatingFit({ title: 'Holiday light installation', fulfillmentOwner: 'the owner and two friends' }).kind).toBe('OWNER_PHYSICAL');
   });
