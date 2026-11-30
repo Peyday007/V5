@@ -2029,6 +2029,35 @@ async function main(): Promise<void> {
       break;
     }
     /*
+     * The research funnel (research-system §6): every live targeted goal with its last RESEARCH_FUNNEL_PASS and
+     * whether one is due — what the tick's throttled pass chooses from. With a goal (`--subject wst_…`) and an
+     * administrator, runs that goal's pass now — the same `runResearchFunnel` the tick runs — and prints what it
+     * screened, advanced, deferred, rejected, audited and reopened.
+     */
+    case 'research funnel': {
+      const { FUNNEL_EVENT, FUNNEL_EVERY_MS, runResearchFunnel } = await import('../server/services/research/researchOperation.ts');
+      const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+      const goals = await getDb().all<{ id: string; title: string }>(
+        `SELECT id, title FROM workstreams WHERE target_project_id IS NOT NULL AND archived_at IS NULL AND cancelled_at IS NULL AND paused_at IS NULL ORDER BY id`,
+      );
+      const now = Date.now();
+      console.log(`  ${goals.length} live targeted goal(s):`);
+      for (const g of goals) {
+        const last = (await workstreamEventsOfKind(g.id, FUNNEL_EVENT, '1970-01-01T00:00:00.000Z', 1))[0];
+        const due = !last || now - Date.parse(last.createdAt) >= FUNNEL_EVERY_MS;
+        console.log(`  ${g.id}  last ${last?.createdAt ?? 'never'}  ${due ? 'DUE' : 'not due'}  ${g.title.slice(0, 80)}`);
+      }
+      const goal = rest[0] ?? null;
+      if (goal) {
+        await administrator();
+        const started = Date.now();
+        const r = await runResearchFunnel(goal);
+        console.log(`  pass ${goal}: ${r.recorded ? 'RECORDED' : 'NOT RECORDED'} (${r.reason}) in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+        if (r.shape) console.log(`  shape ${JSON.stringify(r.shape)}  reopened ${JSON.stringify(r.reopened ?? [])}  audited ${JSON.stringify(r.audited ?? [])}`);
+      }
+      break;
+    }
+    /*
      * Retire the queued ideas the rows prove obsolete: QUEUED → REJECTED, rows
      * kept, one RESEARCH_BACKLOG_RETIRED event per project naming each idea and
      * why. The tick does the same every 30 minutes; this is the deliberate run.

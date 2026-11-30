@@ -1064,7 +1064,11 @@ export async function researchFunnelPass(
     (report.deferred ??= []).push('research-funnel (throttled)');
     return;
   }
-  await tick(new Date(), decision === 'THROTTLED' ? 1 : 3);
+  const passes = await tick(new Date(), decision === 'THROTTLED' ? 1 : 3);
+  // One line per goal passed, so the production log says which goal the funnel chose and what came of it.
+  for (const p of Array.isArray(passes) ? (passes as Array<{ goalId?: string; recorded?: boolean; reason?: string }>) : []) {
+    console.log(`[brain] research funnel (${decision}): ${p.goalId ?? '?'} ${p.recorded ? 'recorded' : `not recorded: ${p.reason ?? ''}`}`);
+  }
 }
 
 /** True, and recorded on the report, when optional work should wait. */

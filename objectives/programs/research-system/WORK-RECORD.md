@@ -128,3 +128,54 @@ requirements are untouched and still validated by their own test.
    goal in production.
 2. Read the bench result; if the A40 recipe's accepted work per dollar beats the A100's, dispatch `runpod-authorize`
    with it and put the GPU back in the lane.
+
+## Reopen (2026-11-30, owner's four operational requirements)
+
+**1. "Too busy to derive."** Cause: the operator snapshot's FULL derivation took longer than its 150 s bound because
+the database pool was saturated ("8/8 connection(s) in use, N caller(s) waiting", SHEDDING, logs run 46485403363).
+Every late result was discarded, so every goal read "too busy". The fix (#1418) keeps a late derivation and never runs
+two derivations at once. On production, `brain_operator_goals` returned all 13 goals at 20:16:27 with each goal's real
+waiting reason and next action, and none said "too busy".
+
+**The funnel had stopped.** After #1418 production recorded one RESEARCH_FUNNEL_PASS (17:01, shape READY 1 / ADVANCE
+10 / WAIT 59 / DEFER 373 / REJECT 84 / DUPLICATE 38, with audit `cop_007e06ffcae74fe98b6c`) and none afterwards. The
+`research-funnel` pass was in `DEFERRABLE_UNDER_PRESSURE`, and the database stayed in SHEDDING. #1422 now throttles it
+with the existing `throttleUnderPressure`: one goal per 20 minutes under pressure, three at normal pressure.
+
+**2. Glass ball.** `brain_research_report` was read on production (20:26) through the refreshed connector:
+- 1,540.2 active minutes (MEASURED, timed from `work_items` since #1418; before, 0);
+- median queue 3.32 min;
+- 3,869 accepted claims out of 5,000 (OBSERVED 2,196, VERIFIED 884, INFERRED 1,024, UNKNOWN 732, DISCREDITED 104);
+- bottleneck RESEARCH_QUEUE;
+- blockers WORK_FAULTED 803 and REQUIRED_LANE_EMPTY 386;
+- 1,294 opportunities, 1 ready, 50 stopped, 389 open questions;
+- plan reading `gpr_445ae7ddd3224c13b4bf` added `cop_257f5b63f7024b6894ee`.
+
+**3. Research to planning.** Brain's planner (run_brain) on the starter goal `wst_a5329340d2314da7b898` finished at
+20:36 with verdict NEEDS_EVIDENCE. It:
+- retrieved existing claims as evidence tiers: FACT, ASSUMED, CONTESTED, UNKNOWN;
+- raised 76 questions about consequential gaps;
+- took targeted research: fragment `frg_f56ebc5b207646cfbff1`, 5 sourced conversion-rate claims for
+  `cop_7a945c387f9c4002b82d`, verify item `wki_fafebcad011f4fc8a70d`;
+- compared single and combined openings: `only_oN` strategies against `basket_all`, and
+  "Community Card + CCR" combined;
+- ran committee review: SKEPTIC FAIL, so improvement was required and it kept constructing.
+
+The goal has no owner revenue target: targetCents 100 is explained as "owner set no revenue target", and the allocation
+objective is the arrangement's pessimistic value. The stored reading predated the allocation writer, and readings with
+the same digest were never rewritten, so the allocation never reached the record. #1422 rewrites such a reading.
+
+**4. RunPod.**
+- Diagnosis (run 46487780217): gpt-oss-20b on a COMMUNITY RTX A4500 at $0.19/h took 25 minutes to pull its image and
+  served at minute 32. Earlier "never served" readings had stopped waiting too soon. The bench and supervisor readiness
+  window is now 50 minutes (#1419).
+- Bench (run 46494094269): gpt-oss-20b at $0.16/h was ready in 11 minutes. Quality 0.82, director 0.70, tool success
+  0.95, median 7 s, 6/6 parallel requests, $0.0001 per task. qwen3.8-27b-awq was not ready after 50 minutes and was
+  deleted. The run cost about $0.20.
+- Decision: continuous research runs on gpt-oss-20b, authorized at up to $0.50/h, inside the $2.50/h envelope
+  (run 46507796079). The live pod is `2hqaqvx1997kff` at $0.22/h; the A100 pod `y7us619p8bi0to` was retired. Director
+  and planning work, where gpt-oss-20b scores below 0.8, stays with the Claude routines. A 120b A100 can be
+  re-authorized for a demanding assignment with the same action (recipe `gpt-oss-120b-a100`, $2.19/h).
+- Measured on production at 20:54: pod RUNNING; 4 jobs accepted in the first hour; $0.06 spent; 109 accepted per dollar,
+  against ~34.5 accepted per running hour at $2.19 (about 16 per dollar) on the A100.
+- Total RunPod spending this reopen: about $0.36 (diagnose about $0.10, bench about $0.20, live pod $0.06 so far).
