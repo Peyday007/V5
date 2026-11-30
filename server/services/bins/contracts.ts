@@ -935,6 +935,23 @@ export function judgePlanReview(items: readonly PlanReviewItem[]): ContractVerdi
   return satisfied(observed);
 }
 
+/**
+ * The reasons a `PLAN_REVIEW_V1` bin must park *before* it is dealt, or null.
+ *
+ * The same rule `judgePlanReview` answers HUMAN by, asked at check-in so a bin
+ * whose review item no worker can complete is turned into a decision instead of
+ * being dealt one more activation that can only end RETRY. Narrower than the
+ * verdict on purpose: a bin with no items at all is left to the completion
+ * path, because a bin read between its creation and its item's insertion is not
+ * evidence that the item will never exist.
+ */
+export function planReviewParksBeforeDeal(items: readonly PlanReviewItem[]): string[] | null {
+  if (items.length === 0) return null;
+  const verdict = judgePlanReview(items);
+  if (verdict.disposition !== 'HUMAN') return null;
+  return verdict.reasons;
+}
+
 const EVALUATORS: Record<string, Evaluator> = {
   DETERMINISTIC_UNITS_V1: evaluateDeterministicUnits,
   BLUEPRINT_EXTRACTION_V1: evaluateBlueprintExtraction,
