@@ -722,6 +722,78 @@ async function rowBytes(): Promise<void> {
   await show('research_claims by project (accepted read)', `SELECT f.project_id, COUNT(*) AS n, ${mb('pg_column_size(c.*)')} AS row_mb FROM research_claims c JOIN research_fragments f ON f.id = c.fragment_id GROUP BY f.project_id ORDER BY COUNT(*) DESC LIMIT 3`);
 }
 
+
+async function routingWhy(goalId: string): Promise<void> {
+  /*
+   * Why routines sit idle beside admissible bins, and who verified what for one
+   * goal: dispatch outcomes and assignment refusals in the last hour grouped by
+   * reason, the goal's bins by state, and — for every research fragment of the
+   * goal's project accepted or verified in 24 h — whether the verifier was the
+   * same worker principal as the researcher. Read-only.
+   */
+  const db = getDb();
+  const hour = new Date(Date.now() - 3_600_000).toISOString();
+  const day = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  console.log(`DIAGNOSE: routing-why ${goalId} since ${hour}`);
+  const grouped = await db.all<{ event_type: string; outcome: string | null; reason: string | null; n: number | string }>(
+    `SELECT event_type, outcome, SUBSTR(COALESCE(reason, ''), 1, 200) AS reason, COUNT(*) AS n
+       FROM bin_events
+      WHERE at >= ? AND event_type IN ('DISPATCH_DEFERRED','DISPATCH_UNROUTED','BIN_ASSIGNMENT_REFUSED','DISPATCH_TICK_FAILED','BIN_ITEM_WITHHELD','DISPATCH_SENT','BIN_ASSIGNED','BIN_TERMINAL','BIN_COMPLETION_REFUSED')
+      GROUP BY event_type, outcome, SUBSTR(COALESCE(reason, ''), 1, 200)
+      ORDER BY n DESC LIMIT 40`,
+    [hour],
+  );
+  for (const r of grouped) console.log(`  ${String(r.n).padStart(6)} ${r.event_type} ${r.outcome ?? '-'} | ${r.reason}`);
+  const project = await db.get<{ project_id: string }>('SELECT project_id FROM workstreams WHERE id = ?', [goalId]);
+  const pid = project?.project_id ?? '';
+  console.log(`  goal project ${pid}`);
+  const states = await db.all<{ state: string; purpose: string | null; n: number | string }>(
+    'SELECT state, purpose, COUNT(*) AS n FROM bins WHERE project_id = ? GROUP BY state, purpose ORDER BY n DESC',
+    [pid],
+  );
+  for (const r of states) console.log(`  bins ${r.state} ${r.purpose ?? '-'} ${r.n}`);
+  const items = await db.all<{ work_type: string; state: string; n: number | string }>(
+    'SELECT work_type, state, COUNT(*) AS n FROM work_items WHERE project_id = ? AND updated_at >= ? GROUP BY work_type, state ORDER BY work_type, state',
+    [pid, day],
+  );
+  for (const r of items) console.log(`  items24h ${r.work_type} ${r.state} ${r.n}`);
+  // Who researched and who verified, per packet, from the claim events (worker_id on the item's own events).
+  const pairs = await db.all<{ orchestration_id: string; fragment_worker: string | null; verify_worker: string | null; fs: string | null; vs: string | null }>(
+    `SELECT f.orchestration_id,
+            (SELECT e.worker_id FROM bin_events e WHERE e.work_item_id = f.id AND e.worker_id IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS fragment_worker,
+            (SELECT e.worker_id FROM bin_events e WHERE e.work_item_id = v.id AND e.worker_id IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS verify_worker,
+            (SELECT e.session_ref FROM bin_events e WHERE e.work_item_id = f.id AND e.session_ref IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS fs,
+            (SELECT e.session_ref FROM bin_events e WHERE e.work_item_id = v.id AND e.session_ref IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS vs
+       FROM work_items f JOIN work_items v ON v.orchestration_id = f.orchestration_id AND v.work_type = 'RESEARCH_VERIFY'
+      WHERE f.project_id = ? AND f.work_type = 'RESEARCH_FRAGMENT' AND f.state = 'SUCCEEDED' AND v.state = 'SUCCEEDED' AND v.updated_at >= ?
+      LIMIT 200`,
+    [pid, day],
+  );
+  let same = 0;
+  let distinct = 0;
+  let unknown = 0;
+  for (const p of pairs) {
+    if (!p.fragment_worker || !p.verify_worker) unknown += 1;
+    else if (p.fragment_worker === p.verify_worker) same += 1;
+    else distinct += 1;
+  }
+  console.log(`  verify-independence 24h pairs=${pairs.length} samePrincipal=${same} distinct=${distinct} unknown=${unknown}`);
+  for (const p of pairs.filter((x) => x.fragment_worker && x.fragment_worker === x.verify_worker).slice(0, 10)) {
+    console.log(`    SAME ${p.orchestration_id} ${p.fragment_worker} sessions ${p.fs ?? '-'} / ${p.vs ?? '-'}`);
+  }
+  const workers = await db.all<{ worker_id: string; name: string | null; n: number | string }>(
+    `SELECT e.worker_id, (SELECT k.name FROM workers k WHERE k.id = e.worker_id) AS name, COUNT(*) AS n FROM bin_events e
+      WHERE e.at >= ? AND e.event_type IN ('BIN_ITEM_CLAIMED','FREE_LANE_ITEM') AND e.project_id = ? GROUP BY e.worker_id ORDER BY n DESC LIMIT 20`,
+    [day, pid],
+  );
+  for (const w of workers) console.log(`  claimer24h ${w.worker_id} ${w.name ?? '-'} ${w.n}`);
+  const gpu = await db.all<{ at: string; outcome: string | null; reason: string | null }>(
+    "SELECT at, outcome, SUBSTR(COALESCE(reason,''),1,240) AS reason FROM bin_events WHERE event_type = 'RUNPOD_POD' ORDER BY at DESC LIMIT 15",
+    [],
+  );
+  for (const g of gpu) console.log(`  runpod ${g.at} ${g.outcome ?? '-'} ${g.reason}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -737,6 +809,7 @@ async function main(): Promise<void> {
     else if (command === 'heap-sources') await heapSources();
     else if (command === 'heap-profile') await heapProfile();
     else if (command === 'row-bytes') await rowBytes();
+    else if (command === 'routing-why') await routingWhy(process.argv[3] ?? '');
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
