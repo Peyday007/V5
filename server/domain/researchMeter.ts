@@ -91,6 +91,11 @@ export interface FunnelPassRecord {
   rejected: Array<{ id: string; why: string }>;
   ready: string[];
   audit: string[];
+  /** As recorded by the pass (`RESEARCH_FUNNEL_PASS` detail); absent on a record written before they were. */
+  cutBecause?: string;
+  capacity?: { minutes: number; planningSlots: number; medianQuestionMinutes: number | null; unfamiliarUsefulShare: number | null };
+  reopened?: string[];
+  auditedReconsidered?: string[];
 }
 
 export interface PlanReadingRecord {
@@ -242,6 +247,21 @@ export function researchMeter(input: ResearchMeterInput) {
     scope: input.scope,
     at: now,
     idChain: 'source(url) → claim(research_claims.id) → discovery(cash_opportunities.id) → screening decision(cash_decisions.id) → investigation(cash_needs.id / research_fragments.id) → opportunity → portfolio(goal_plan_readings.id) → plan(goal id) → outcome',
+    funnel: {
+      passes: input.funnel.length,
+      latest: latestFunnel
+        ? {
+            at: latestFunnel.at,
+            cut: latestFunnel.cut,
+            cutBecause: latestFunnel.cutBecause ?? null,
+            capacity: latestFunnel.capacity ?? null,
+            shape: latestFunnel.shape,
+            reopened: latestFunnel.reopened ?? [],
+            auditedThroughReconsideration: latestFunnel.auditedReconsidered ?? [],
+          }
+        : null,
+      note: latestFunnel ? null : 'no RESEARCH_FUNNEL_PASS recorded for this goal yet',
+    },
     researching: {
       now: active.slice(0, 25).map((f) => ({ fragmentId: f.id, orchestrationId: f.orchestrationId, question: f.question.slice(0, 240), status: f.status })),
       why: latestFunnel
