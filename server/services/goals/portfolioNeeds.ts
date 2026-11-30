@@ -102,6 +102,7 @@ export async function sendPortfolioNeeds(
   await sendPriceNeeds(input.unpriced ?? portfolio?.unpriced ?? [], input.projectId, actorRef, send, out);
   if (!portfolio) return out;
   await sendRestructureNeeds(portfolio, input.goalId, input.projectId, actorRef, send, out);
+  await sendAllocationNeeds(portfolio, input.goalId, input.projectId, actorRef, send, out);
 
   const byOpening = new Map<string, DecisionUnknown[]>();
   for (const one of portfolio.causal?.decisionUnknowns ?? []) {
@@ -520,4 +521,49 @@ export async function sendPlanQuestions(
     } else out.refused.push(`${one.subject}: ${one.reason}`);
   }
   return out;
+}
+
+/** At most this many allocation questions per plan read: the remainder and the most decisive tranche bounds. */
+export const MAX_ALLOCATION_NEEDS = 3;
+
+/**
+ * Research-system §9: the part of the objective the best arrangement leaves uncovered is researched automatically,
+ * and so is the bound that decides whether to scale an opening further. Read from the portfolio's marginal allocation
+ * (`allocationReading.ts`). Keyed by the request's kind and subject — never its figures — so a re-read of an
+ * unchanged plan raises nothing new, and a closed question is not asked again by the same read.
+ */
+export async function sendAllocationNeeds(
+  portfolio: GoalPortfolio,
+  goalId: string,
+  projectId: string,
+  actorRef: string,
+  send: NonNullable<PortfolioNeedsDeps['sendNeeds']>,
+  out: PortfolioNeedsSent,
+): Promise<void> {
+  const allocation = portfolio.allocation as
+    | { remainder?: number | null; researchRequests?: Array<{ kind: string; subject: string; why: string }> }
+    | null
+    | undefined;
+  const requests = allocation?.researchRequests ?? [];
+  if (requests.length === 0) return;
+  const remainder = allocation?.remainder ?? null;
+  const chosen = requests
+    .filter((r) => r.kind === 'BOUND_NEXT_TRANCHE' || remainder !== null)
+    .slice(0, MAX_ALLOCATION_NEEDS);
+  for (const r of chosen) {
+    const scope = r.kind === 'BOUND_NEXT_TRANCHE' ? goalGraphScope(goalId, r.subject) : `goal:${goalId}:allocation`;
+    const subject = r.kind === 'BOUND_NEXT_TRANCHE' ? 'the value of scaling this opening past its established volume' : `what would cover the plan's ${r.kind.toLowerCase().replace(/_/g, ' ')} (${r.subject.replace(/\s*\d[\d.,]*$/, '')})`;
+    const delivered = await send({
+      projectId,
+      actorRef,
+      graphScope: scope,
+      needs: [{ subject, question: `${r.why}.`.slice(0, 900), route: 'RESEARCH', permissions: [] }],
+    });
+    for (const d of delivered) {
+      if (d.sent) {
+        out.sent += 1;
+        if (d.created) out.created += 1;
+      } else out.refused.push(`${d.subject}: ${d.reason}`);
+    }
+  }
 }

@@ -120,6 +120,10 @@ export async function readMetric(key: MetricKey, from: string, to: string): Prom
       const p = await planningDefects(from, to);
       return reading(key, from, to, p.defective, p.checks);
     }
+    case 'RESEARCH_DEFECT_RATE': {
+      const r = await researchDefects(from, to);
+      return reading(key, from, to, r.defective, r.resolved);
+    }
     case 'ENGINEERING_CYCLE_HOURS_MEDIAN': {
       // §115: the cycles stored as ENGINEERING_CYCLE evidence, newest reading winning per pull request.
       const { storedCycles } = await import('../engineering/cycle.ts');
@@ -247,6 +251,69 @@ export async function planningDefects(from: string, to: string): Promise<{ check
     }
   }
   return { checks, defective, causes: [...byMechanism.values()].map(({ goalSet, ...c }) => ({ ...c, goals: goalSet.size })) };
+}
+
+/**
+ * The research funnel's resolved outcomes over [from, to) — from RESEARCH_FUNNEL_PASS events and what became of the
+ * discoveries they decided about — and the wrong ones grouped by mechanism: MISSED:<the rule that deferred or
+ * rejected it>, WASTED:<the discovery method that produced it>. What `researchDefectWeaknesses` and
+ * RESEARCH_DEFECT_RATE read.
+ */
+export async function researchDefects(from: string, to: string): Promise<{ resolved: number; defective: number; causes: (FailureCount & { goals: number })[] }> {
+  const rows = await getDb().all<{ workstream_id: string; detail: unknown; created_at: string }>(
+    `SELECT workstream_id, detail, created_at FROM workstream_events WHERE kind = 'RESEARCH_FUNNEL_PASS' AND created_at >= ? AND created_at < ? ORDER BY created_at ASC LIMIT 2000`,
+    [from, to],
+  );
+  if (rows.length === 0) return { resolved: 0, defective: 0, causes: [] };
+  type Pass = { at?: string; advanced?: { id: string }[]; ready?: string[]; audit?: string[]; deferred?: { id: string; why: string }[]; rejected?: { id: string; why: string }[] };
+  const passes = rows.map((r) => ({ goal: r.workstream_id, at: r.created_at, d: (typeof r.detail === 'string' ? JSON.parse(r.detail || '{}') : (r.detail ?? {})) as Pass }));
+  const ids = [...new Set(passes.flatMap((p) => [...(p.d.advanced ?? []).map((a) => a.id), ...(p.d.audit ?? [])]))];
+  const states = new Map<string, { state: string; source: string | null }>();
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const got = await getDb().all<{ id: string; state: string; source: string | null }>(`SELECT id, state, source FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(',')})`, chunk);
+    for (const g of got) states.set(g.id, { state: g.state, source: g.source });
+  }
+  const ready = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+  const ended = new Set(['ARCHIVED', 'DECLINED']);
+  // One outcome per discovery per goal: the last pass that decided about it.
+  const last = new Map<string, { goal: string; kind: 'ADVANCED' | 'AUDITED'; rule: string; method: string; id: string }>();
+  for (const p of passes) {
+    const why = new Map([...(p.d.deferred ?? []), ...(p.d.rejected ?? [])].map((x) => [x.id, x.why]));
+    for (const a of p.d.advanced ?? []) last.set(`${p.goal}:${a.id}`, { goal: p.goal, kind: 'ADVANCED', rule: '', method: states.get(a.id)?.source ?? 'UNKNOWN', id: a.id });
+    for (const id of p.d.audit ?? []) {
+      const w = why.get(id) ?? 'unrecorded';
+      const rule = /optimistic value/.test(w) ? 'LOW_POTENTIAL' : /no open question/.test(w) ? 'NO_DECISIVE_QUESTION' : `UNFIT ${w.split(':')[0]!.slice(0, 40)}`;
+      last.set(`${p.goal}:${id}`, { goal: p.goal, kind: 'AUDITED', rule, method: states.get(id)?.source ?? 'UNKNOWN', id });
+    }
+  }
+  let resolved = 0;
+  let defective = 0;
+  const byCause = new Map<string, FailureCount & { goalSet: Set<string> }>();
+  const add = (cls: string, goal: string, sample: string) => {
+    const e = byCause.get(cls) ?? { cls, n: 0, samples: [], goalSet: new Set<string>() };
+    e.n += 1;
+    e.goalSet.add(goal);
+    if (e.samples.length < 5) e.samples.push(sample);
+    byCause.set(cls, e);
+  };
+  for (const o of last.values()) {
+    const st = states.get(o.id)?.state;
+    if (!st) continue;
+    if (o.kind === 'ADVANCED') {
+      if (ready.has(st)) resolved += 1;
+      else if (ended.has(st)) {
+        resolved += 1;
+        defective += 1;
+        add(`WASTED:${o.method}`, o.goal, `${o.id} ended ${st}`);
+      }
+    } else if (ready.has(st)) {
+      resolved += 1;
+      defective += 1;
+      add(`MISSED:${o.rule}`, o.goal, `${o.id} reached ${st} after being deferred/rejected`);
+    } else if (ended.has(st)) resolved += 1;
+  }
+  return { resolved, defective, causes: [...byCause.values()].map(({ goalSet, ...c }) => ({ ...c, goals: goalSet.size })) };
 }
 
 /** Needs-You requests opened over [from, to), by the authority each asked for. */

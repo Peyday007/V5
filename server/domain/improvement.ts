@@ -35,6 +35,7 @@ export const METRIC_KEYS = [
   'AUTO_RECOVERY_RATE',
   'ENGINEERING_CYCLE_HOURS_MEDIAN',
   'PLANNING_BRAIN_DEFECT_RATE',
+  'RESEARCH_DEFECT_RATE',
 ] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
@@ -150,6 +151,15 @@ export const METRICS: Record<MetricKey, MetricDefinition> = {
     higherIsBetter: false,
     numerator: 'completed PLANNING_CHECK events carrying a SOFTWARE_LIMITATION problem or forecast gap (planningCycle BRAIN_DEFECT)',
     denominator: 'completed PLANNING_CHECK events in the window',
+    minSample: 10,
+  },
+  RESEARCH_DEFECT_RATE: {
+    key: 'RESEARCH_DEFECT_RATE',
+    label: 'Screened discoveries the research funnel got wrong',
+    shape: 'RATE',
+    higherIsBetter: false,
+    numerator: 'resolved funnel outcomes that were wrong: advanced and wasted, or rejected/deferred and found valuable by an audit (RESEARCH_FUNNEL_PASS)',
+    denominator: 'funnel outcomes resolved in the window (useful, wasted, missed or confirmed)',
     minSample: 10,
   },
 };
@@ -998,6 +1008,44 @@ export function planningDefectWeaknesses(causes: readonly (FailureCount & { goal
       researchQuestion: `How do planning systems represent "${cause.cls.slice(0, 120)}" so the plan can be evaluated?`,
       samples: cause.samples.slice(0, 5),
       knownCause: `the planner reports it as a SOFTWARE_LIMITATION: ${cause.cls.slice(0, 200)}`,
+    });
+  }
+  return out;
+}
+
+/**
+ * Weaknesses from the research operation (research-system assignment §12): a funnel mistake that recurs through one
+ * mechanism — the same rejection rule letting valuable discoveries go (MISSED:<rule>), or the same discovery method
+ * feeding research that goes nowhere (WASTED:<method>) — is one repair of that mechanism (discovery, classification,
+ * monetization recognition or allocation), never a correction to each research record. A mechanism must recur
+ * (`RESEARCH_DEFECT_MIN_OCCURRENCES`) and be at least `WEAKNESS_MIN_SHARE` of resolved outcomes, as every other
+ * detector requires, so one unlucky outcome is not a weakness.
+ */
+export const RESEARCH_DEFECT_MIN_OCCURRENCES = 3;
+export function researchDefectWeaknesses(causes: readonly (FailureCount & { goals: number })[], resolved: number): Weakness[] {
+  const out: Weakness[] = [];
+  for (const cause of causes) {
+    if (cause.n < RESEARCH_DEFECT_MIN_OCCURRENCES || resolved <= 0 || cause.n / resolved < WEAKNESS_MIN_SHARE) continue;
+    const missed = cause.cls.startsWith('MISSED:');
+    const what = cause.cls.slice(cause.cls.indexOf(':') + 1);
+    out.push({
+      key: `RESEARCH:${cause.cls}`.slice(0, 200),
+      kind: 'RESEARCH_DEFECT',
+      title: missed ? `The research funnel's "${what}" decision lets valuable discoveries go` : `Discovery method "${what}" feeds research that goes nowhere`,
+      problem: missed
+        ? `${cause.n} of ${resolved} resolved funnel outcomes in seven days were discoveries deferred or rejected as "${what}" that an audit found valuable (${cause.goals} goal(s)): a blind spot in discovery, classification, monetization recognition or allocation.`
+        : `${cause.n} of ${resolved} resolved funnel outcomes in seven days were advanced discoveries from "${what}" that ended without reaching planning (${cause.goals} goal(s)): research spent where the answer did not change a decision.`,
+      metric: 'RESEARCH_DEFECT_RATE',
+      downstreamMetric: 'READY_OPPORTUNITIES_PER_DAY',
+      ownerComponent: missed ? 'server/domain/researchFunnel.ts' : 'server/services/cash/discovery.ts',
+      mutationScope: ['server/domain/researchFunnel.ts', 'server/services/research/researchOperation.ts', 'server/services/cash/**', 'server/services/knowledge/**', 'server/domain/opportunityDiscovery.ts', 'tests/research*.test.ts'],
+      frequency: cause.n,
+      denominator: resolved,
+      scope: cause.goals >= 2 ? 'GENERAL' : 'LOCAL',
+      severity: cause.n / resolved >= 0.25 ? 'HIGH' : 'MEDIUM',
+      researchQuestion: missed ? `Which signals distinguish valuable discoveries from those correctly rejected as "${what.slice(0, 100)}"?` : `Which signals predict that a "${what.slice(0, 100)}" discovery will not reach planning, before research is spent on it?`,
+      samples: cause.samples.slice(0, 5),
+      knownCause: null,
     });
   }
   return out;
