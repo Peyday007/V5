@@ -782,8 +782,9 @@ async function routingWhy(goalId: string): Promise<void> {
   {
     // The release of the verifier rule and the batched opening reads (Deploy 46354291761 of ba4738a, 04:47Z).
     const sinceRelease = process.env['DIAG_SINCE'] ?? '2026-11-30T04:47:30.000Z';
-    const recent = await db.all<{ fw: string | null; vw: string | null }>(
-      `SELECT (SELECT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+    const recent = await db.all<{ vid: string; vclaimed: string | null; fw: string | null; vw: string | null }>(
+      `SELECT v.id AS vid, (SELECT l.claimed_at FROM work_leases l WHERE l.work_item_id = v.id AND l.outcome = 'SUCCEEDED' ORDER BY l.claimed_at DESC LIMIT 1) AS vclaimed,
+              (SELECT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
                 WHERE f.fragment_id = v.fragment_id AND f.work_type = 'RESEARCH_FRAGMENT' AND l.outcome = 'SUCCEEDED'
                 ORDER BY l.claimed_at DESC LIMIT 1) AS fw,
               (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = v.id AND l.outcome = 'SUCCEEDED'
@@ -793,6 +794,7 @@ async function routingWhy(goalId: string): Promise<void> {
       [sinceRelease],
     );
     const rs = recent.filter((r) => r.fw && r.fw === r.vw).length;
+    for (const r of recent.filter((x) => x.fw && x.fw === x.vw)) console.log(`    SAME-SINCE ${r.vid} verify leased ${r.vclaimed} by ${r.vw}`);
     const rd = recent.filter((r) => r.fw && r.vw && r.fw !== r.vw).length;
     console.log(`  verify-independence since ${sinceRelease} (all projects) pairs=${recent.length} samePrincipal=${rs} distinct=${rd}`);
     const accepted = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM research_fragments WHERE status = 'ACCEPTED' AND updated_at >= ?", [sinceRelease]);
