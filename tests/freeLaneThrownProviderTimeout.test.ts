@@ -90,7 +90,7 @@ describe('a thrown timeout from Brain or from a fetch is not the model provider'
     ['web search', 'HTTP 429 rate limit'],
   ])('a %s throw "%s" is recorded with its origin and is not a provider failure', (origin, message) => {
     const why = thrownReason(markErrorOrigin(new Error(message), origin));
-    expect(why).toBe(`threw: ${origin}: ${message}`);
+    expect(why).toBe(`threw: ${message} [from ${origin}]`);
     expect(thrownProviderFailure(why, false)).toBe(false);
     expect(classifyItemFailure({ ...base, why }).providerFailure).toBe(false);
   });

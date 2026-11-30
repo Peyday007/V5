@@ -1726,7 +1726,7 @@ export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
  * source fetch or a web search (`meteredIo`). Every model call goes through `ask`, which turns a completer's throw
  * into "model call failed […]", so a `threw:` reason is never the model's provider speaking — and a Brain read
  * or a fetch that times out must not be filed as that provider's outage (review R3). The item loop writes the
- * origin into the reason (`threw: brain_get_assignment: …`), so every reader that judges by the reason alone —
+ * origin into the reason (`threw: … [from brain_get_assignment]`, after the message so a reader of the message is unchanged), so every reader that judges by the reason alone —
  * the refund, the route breaker, its replay from the rows — reads the same fact. Exported for tests.
  */
 const ERROR_ORIGIN = new WeakMap<object, string>();
@@ -1741,10 +1741,10 @@ export function errorOrigin(error: unknown): string | null {
 export function thrownReason(error: unknown): string {
   const message = String((error as Error)?.message ?? error).slice(0, 300);
   const origin = errorOrigin(error);
-  return origin ? `threw: ${origin}: ${message}` : `threw: ${message}`;
+  return origin ? `threw: ${message} [from ${origin}]` : `threw: ${message}`;
 }
 /** A `threw:` message that names a non-model origin (see `markErrorOrigin`). */
-const NOT_THE_MODEL = /^(?:brain_[a-z_]+|source fetch|web search): /;
+const NOT_THE_MODEL = / \[from (?:brain_[a-z_]+|source fetch|web search)\]$/;
 
 async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const found = findTool(tool);
