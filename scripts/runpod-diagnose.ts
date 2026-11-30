@@ -9,7 +9,7 @@
  * benchmark prefix the sweeper deletes if this run is cancelled. Prints no secret.
  */
 import { randomBytes } from 'node:crypto';
-import { BENCH_PREFIX, DEFAULT_MAX_USD_PER_HOUR, deletePod, podSpec, recipeFor } from '../server/services/cheap/runpodRestore.ts';
+import { BENCH_PREFIX, DEFAULT_MAX_USD_PER_HOUR, createViaGraphql, deletePod, graphql, podSpec, podUrl, recipeFor } from '../server/services/cheap/runpodRestore.ts';
 
 const arg = (name: string): string | null => {
   const at = process.argv.indexOf(`--${name}`);
@@ -43,7 +43,17 @@ async function main(): Promise<void> {
       headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
       body: JSON.stringify(spec),
       signal: AbortSignal.timeout(60_000),
+    }).catch((error: unknown) => {
+      // RunPod's REST host is unreachable from GitHub's runners (since 2026-11-16; runs 46409556355 and 46487362292
+      // ended "fetch failed" with no pod). GraphQL answers, but it has no entrypoint override, so the log file
+      // cannot be captured: the recipe runs as itself and its runtime is sampled instead.
+      console.log(`REST unreachable (${error instanceof Error ? error.message : String(error)}): sampling the recipe's runtime through GraphQL`);
+      return null;
     });
+    if (!res) {
+      if (has('import-only')) throw new Error('--import-only needs the REST host (an entrypoint override); it is unreachable');
+      return await sampleViaGraphql(recipe, key, cloud);
+    }
     const text = await res.text();
     if (!res.ok) {
       console.log(`REFUSED ${cloud}: HTTP ${res.status} ${text.replace(/\s+/g, ' ').slice(0, 300)}`);
@@ -75,6 +85,48 @@ async function main(): Promise<void> {
     console.log('NO LOG in 25 min: vLLM is still running (it did not exit) or the container never started');
   } finally {
     console.log(`DELETED ${made.id} (HTTP ${await deletePod(apiKey, made.id)}) after ~$${((made.cost * (Date.now() - started)) / 3_600_000).toFixed(2)}`);
+  }
+}
+
+/**
+ * The recipe as it serves, through GraphQL, sampled every 30 s for 25 minutes: uptime (a reset is a restart, i.e. a
+ * crash loop), GPU memory (near 0 while weights download, rising while they load), container CPU and memory, and
+ * whether vLLM answers /v1/models with the key. That separates "never started", "crash-looping", "still downloading",
+ * "loading" and "serving" without the log. Deletes the pod at the end, within the price ceiling.
+ */
+async function sampleViaGraphql(recipe: ReturnType<typeof recipeFor>, key: string, cloud: 'SECURE' | 'COMMUNITY'): Promise<void> {
+  const spec = podSpec(key, undefined, cloud, recipe, `${BENCH_PREFIX}diag-${recipe.key}`, {}) as Record<string, unknown>;
+  const made = await createViaGraphql(apiKey, spec, recipe);
+  if (!made.pod) throw new Error(`no diagnostic pod through GraphQL: ${made.refusals.join('; ')}`);
+  const pod = made.pod as { id: string; costPerHr?: number | string; adjustedCostPerHr?: number | string };
+  const cost = Number(pod.adjustedCostPerHr ?? pod.costPerHr);
+  if (!Number.isFinite(cost) || cost > ceiling + 1e-9) {
+    console.log(`PRICED ${cloud} at ${cost}/h, over ${ceiling}; deleted (HTTP ${await deletePod(apiKey, pod.id)})`);
+    throw new Error('the only pod RunPod offered was over the ceiling');
+  }
+  console.log(`DIAG pod ${pod.id} on ${cloud} at $${cost}/h via GraphQL (recipe ${recipe.key}, ${recipe.model}, ${recipe.image})`);
+  const started = Date.now();
+  let lastUptime = -1;
+  let restarts = 0;
+  try {
+    while (Date.now() - started < 25 * 60_000) {
+      await new Promise((resolve) => setTimeout(resolve, 30_000));
+      const r = await graphql(apiKey, `query { pod(input: { podId: ${JSON.stringify(pod.id)} }) { desiredStatus lastStatusChange runtime { uptimeInSeconds gpus { gpuUtilPercent memoryUtilPercent } container { cpuPercent memoryPercent } } } }`).catch((e: Error) => ({ ok: false, data: null, error: e.message }));
+      const p = (r.data?.['pod'] ?? null) as { desiredStatus?: string; lastStatusChange?: string; runtime?: { uptimeInSeconds?: number; gpus?: { gpuUtilPercent?: number; memoryUtilPercent?: number }[]; container?: { cpuPercent?: number; memoryPercent?: number } } | null } | null;
+      const up = Number(p?.runtime?.uptimeInSeconds ?? -1);
+      if (up >= 0 && lastUptime >= 0 && up < lastUptime) restarts += 1;
+      if (up >= 0) lastUptime = up;
+      const models = await fetch(`${podUrl(pod.id)}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000) }).then((x) => x.status).catch(() => 0);
+      const g = p?.runtime?.gpus?.[0];
+      console.log(`SAMPLE t=${Math.round((Date.now() - started) / 1000)}s status=${p?.desiredStatus ?? '?'} uptime=${up < 0 ? 'none' : `${up}s`} restarts=${restarts} gpuMem=${g?.memoryUtilPercent ?? '?'}% gpuUtil=${g?.gpuUtilPercent ?? '?'}% cpu=${p?.runtime?.container?.cpuPercent ?? '?'}% mem=${p?.runtime?.container?.memoryPercent ?? '?'}% /v1/models=${models}${r.ok ? '' : ` (graphql: ${r.error})`}`);
+      if (models === 200) {
+        console.log(`SERVING after ${Math.round((Date.now() - started) / 60_000)} min: the recipe starts and serves on this card`);
+        return;
+      }
+    }
+    console.log(`NOT SERVING in 25 min: restarts=${restarts}, last uptime ${lastUptime < 0 ? 'none (the container never started)' : `${lastUptime}s`} — read the samples: uptime resets = crash loop; uptime rising with GPU memory near 0 = still downloading weights; GPU memory rising = loading`);
+  } finally {
+    console.log(`DELETED ${pod.id} (HTTP ${await deletePod(apiKey, pod.id)}) after ~$${((cost * (Date.now() - started)) / 3_600_000).toFixed(2)}`);
   }
 }
 
