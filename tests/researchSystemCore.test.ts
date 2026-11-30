@@ -283,6 +283,16 @@ describe('portfolio allocation: each opportunity at its attractive extent, combi
     expect(r.concentration.byRiskGroup[0]).toEqual({ group: 'ads', valueAtRisk: 100 });
   });
 
+  it('keeps inside a time budget on a large plan, and says the result is the best found rather than proven', () => {
+    const ops: OpportunityModel[] = Array.from({ length: 80 }, (_, i) => ({ id: `o${i}`, title: 'o', tranches: [tr(5, 50 + i, 90), tr(10, 0, 90)] }));
+    const t = performance.now();
+    const r = allocate(problem(ops, { target: 1e9 }), { budgetMs: 10 });
+    expect(performance.now() - t).toBeLessThan(150);
+    expect(r.truncated).toBe(true);
+    expect(r.best.value.low).toBeGreaterThan(0);
+    expect(allocate(problem(ops.slice(0, 3))).truncated).toBe(false);
+  });
+
   it('reallocates when an opportunity underperforms', () => {
     const base = problem([{ id: 'a', title: 'A', tranches: [tr(1, 100, 100)] }, { id: 'b', title: 'B', excludes: ['a'], tranches: [tr(1, 80, 80)] }]);
     const first = allocate(base);

@@ -114,6 +114,8 @@ export interface ResearchRequest {
 
 export interface AllocationResult {
   method: 'EXACT' | 'GREEDY_MARGINAL';
+  /** True when the time budget ended the search: the arrangement is the best found, not proven best. */
+  truncated: boolean;
   objective: 'REACH_TARGET' | 'MAXIMISE_PESSIMISTIC_VALUE';
   best: Arrangement;
   allocations: OpportunityAllocation[];
@@ -134,7 +136,7 @@ export interface AllocationResult {
 }
 
 /** Above this many level combinations the search is greedy and says so. */
-export const EXACT_LIMIT = 20_000;
+export const EXACT_LIMIT = 1_000;
 
 const unitsAt = (o: OpportunityModel, level: number) => o.tranches.slice(0, level).reduce((s, t) => s + t.units, 0);
 
@@ -283,7 +285,11 @@ function largestShare(problem: AllocationProblem, a: Arrangement): number {
 }
 
 /** The best arrangement. */
-export function allocate(problem: AllocationProblem): AllocationResult {
+export function allocate(problem: AllocationProblem, options: { budgetMs?: number } = {}): AllocationResult {
+  // A time budget, shared by the search: past it the search stops with the best arrangement found and says so.
+  const deadline = options.budgetMs !== undefined ? performance.now() + options.budgetMs : Infinity;
+  let truncated = false;
+  const over = () => (performance.now() > deadline ? (truncated = true) : false);
   const ops = [...problem.opportunities].sort((a, b) => (a.id < b.id ? -1 : 1));
   const conc = (a: Arrangement) => largestShare(problem, a);
   const zero = Object.fromEntries(ops.map((o) => [o.id, 0]));
@@ -299,6 +305,7 @@ export function allocate(problem: AllocationProblem): AllocationResult {
     const suffix = ops.map((_, i) => bestPossible.slice(i).reduce((s, x) => s + x, 0));
     const levels: Record<string, number> = { ...zero };
     const walk = (i: number, partial: number) => {
+      if (truncated || over()) return;
       if (i === ops.length) {
         examined += 1;
         const a = evaluateArrangement(problem, { ...levels });
@@ -320,6 +327,7 @@ export function allocate(problem: AllocationProblem): AllocationResult {
     // Greedy by marginal pessimistic value: repeatedly take the next tranche with the largest feasible gain.
     const levels: Record<string, number> = { ...zero };
     for (;;) {
+      if (over()) break;
       let pick: { id: string; a: Arrangement } | null = null;
       for (const o of ops) {
         if (levels[o.id]! >= o.tranches.length) continue;
@@ -370,6 +378,7 @@ export function allocate(problem: AllocationProblem): AllocationResult {
   const largest = shares.sort((a, b) => b.v - a.v)[0];
   return {
     method,
+    truncated,
     objective: problem.target === null ? 'MAXIMISE_PESSIMISTIC_VALUE' : 'REACH_TARGET',
     best,
     allocations,
