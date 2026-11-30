@@ -301,8 +301,18 @@ export function fitContext<T extends Record<string, unknown>>(ctx: T, budget: nu
   return { ...(out as T), compacted: notes };
 }
 
+/**
+ * The goal's context, fitted to one call, plus each opening's recorded fulfiller verbatim. The check compares a DELIVER
+ * step's performer with that name exactly (PERFORMER_MISMATCH), so shortening it made the name unquotable: on a large
+ * project every text field is cut to 60 characters and no revision could satisfy the check (production, 2026-11-30,
+ * starter goal wst_a5329340d2314da7b898: "established for provider Fulfilment platform and cost: HighLevel (GoHighLevel)
+ * publis… [82 more characters]"). The names sit outside the fitted body, and its budget shrinks by their size.
+ */
 export async function planningContext(goalId: string) {
-  return fitContext(await planningContextFull(goalId));
+  const full = await planningContextFull(goalId);
+  const fulfilers = await fulfilmentOf(full.mustAccount).catch(() => ({}));
+  const reserved = Buffer.byteLength(JSON.stringify(fulfilers), 'utf8');
+  return { ...fitContext(full, Math.max(64 * 1024, CONTEXT_BUDGET_BYTES - reserved)), fulfilers };
 }
 
 async function planningContextFull(goalId: string) {
@@ -763,6 +773,15 @@ export interface SessionClaimInput {
   evidenceExcerpt: string;
   evidenceLocator: string;
   primarySource: boolean;
+  /**
+   * How the source measured it and how long it holds (W-11/W-12), as the gate's other door takes them: a condition the
+   * source names that would withdraw the figure (`invalidatedBy`, recorded as met by `recordClaimInvalidationMet`), a
+   * validity date, the sample. Dropped here before, so no session research could ever be withdrawn when its source was.
+   */
+  invalidatedBy?: string | null;
+  validUntil?: string | null;
+  sampleSize?: number | null;
+  measurementMethod?: string | null;
 }
 
 const RESEARCH_LANE = 'answer';
@@ -835,6 +854,7 @@ export async function answerResearch(input: {
       claim: c.claim, claimType: 'SOURCED_FACT', primarySource: c.primarySource, searchedRepositories: [], sourceUrl: c.sourceUrl, sourceTitle: c.sourceTitle,
       sourcePublisher: c.sourcePublisher, sourceDate: c.sourceDate, evidenceExcerpt: c.evidenceExcerpt, evidenceLocator: c.evidenceLocator, retrievedAt: new Date().toISOString(),
       confidence: 0.8, evidenceLane: RESEARCH_LANE, opportunitySignal: null, monetizationMethod: null, structuralFinding: null, structuralSubject: null,
+      invalidatedBy: c.invalidatedBy ?? null, validUntil: c.validUntil ?? null, sampleSize: c.sampleSize ?? null, measurementMethod: c.measurementMethod ?? null,
     })) as never,
   });
   const claims = stored.map((c) => ({ claimId: c.id, sourced: c.sourced, validationState: c.validationState, validationDetail: c.validationDetail, accepted: c.accepted }));

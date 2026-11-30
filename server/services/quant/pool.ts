@@ -289,7 +289,15 @@ export function classify(node: QuantityNode, now: Date): Classified {
       continue;
     }
     if (immaterial > 0) v = v / IMMATERIAL_DISCOUNT ** immaterial;
-    const distance = immaterial + adjusted.length - aged.length;
+    /*
+     * Distance counts how far the population travelled — immaterial differences and bridged material ones. Like age,
+     * the published-rate selection is a property of the source, not of who was measured: it keeps its discount on the
+     * centre and the width, and a sized published record of this very population is still this population
+     * (rehearsal, 2026-11-30: a 5,000-of-10,000 record on the opening itself read as "a single comparable population"
+     * and could only bound the close rate).
+     */
+    const selection = obs.published && node.kind === 'RATE' ? 1 : 0;
+    const distance = immaterial + adjusted.length - aged.length - selection;
     const scaled = { obs, y, v, distance: distance === 0 ? 0 : distance + 1, adjusted, unsized: base.unsized, spread: base.spread };
     if (distance === 0) out.direct.push(scaled);
     else out.comparable.push(scaled);

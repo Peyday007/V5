@@ -99,7 +99,9 @@ const contextTool: McpTool = {
   title: 'Planning: the goal-scoped context',
   description:
     "The goal contract, the stored goal's terms, the goal-linked openings with their card facts, the exclusions, the " +
-    'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs.',
+    'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs. ' +
+    '`fulfilers` gives each opening to account for its recorded fulfiller, never shortened: a DELIVER step names a ' +
+    'provider exactly as it appears there.',
   inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
   annotations: { title: 'Planning: context', ...READ_ONLY },
   run: async (args, { principal }) => {
@@ -242,6 +244,11 @@ export function claimArg(o: Record<string, unknown>, i = 0) {
     evidenceExcerpt: text('evidenceExcerpt', 'evidence_excerpt', 'excerpt', 'quote', 'verbatim', 'passage'),
     evidenceLocator: text('evidenceLocator', 'evidence_locator', 'locator', 'where', 'location'),
     primarySource: (pick('primarySource', 'primary_source') === true) || pick('sourceClass') === 'PRIMARY',
+    // How it was measured and what would withdraw it (W-11/W-12), carried to the gate as its other door carries them.
+    invalidatedBy: opt('invalidatedBy', 'invalidated_by'),
+    validUntil: opt('validUntil', 'valid_until'),
+    measurementMethod: opt('measurementMethod', 'measurement_method', 'method'),
+    sampleSize: Number.isSafeInteger(Number(pick('sampleSize', 'sample_size'))) && Number(pick('sampleSize', 'sample_size')) > 0 ? Number(pick('sampleSize', 'sample_size')) : null,
   };
   const missing = [!out.claim && 'claim', !out.sourceUrl && 'sourceUrl', !out.evidenceExcerpt && 'evidenceExcerpt (the quoted passage)', !out.evidenceLocator && 'evidenceLocator (where on the page)'].filter(Boolean);
   if (missing.length) throw invalidInput(`claims[${i}] needs ${missing.join(', ')}`);

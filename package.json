@@ -62,7 +62,8 @@
     "quant": "tsx scripts/quant.ts",
     "memory": "tsx scripts/memory.ts",
     "bench": "tsx scripts/bench.ts",
-    "loop": "tsx scripts/loop.ts"
+    "loop": "tsx scripts/loop.ts",
+    "rehearsal": "node scripts/rehearsal-record.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
