@@ -5739,6 +5739,17 @@ export function persistableVerdict(verdict: PlanVerdict, acceptance: Pick<PlanAc
  * but it must not stand as the goal's latest reading, so the next read writes
  * a stamped one even when nothing else moved. Pure.
  */
+/** Whether a stored forecast carries the marginal allocation (written since research-system §9). */
+export function forecastCarriesAllocation(forecast: string | null): boolean {
+  if (!forecast) return false;
+  try {
+    const parsed = JSON.parse(forecast) as { allocation?: unknown } | null;
+    return !!parsed && typeof parsed === 'object' && parsed.allocation != null;
+  } catch {
+    return false;
+  }
+}
+
 export function forecastCarriesAcceptance(forecast: string | null): boolean {
   if (!forecast) return false;
   try {
@@ -5856,7 +5867,10 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
   const digest = readingDigest(reading);
   const last = await latestReading(goal.id);
   // A stored reading released before the acceptance writer has none, and must not stand as the latest (GOAL-09).
-  if (last && last.digest === digest && forecastCarriesAcceptance(last.forecast)) return;
+  // Likewise a stored reading released before the allocation writer (research-system §9): production 2026-11-30, the
+  // starter goal's latest row (14:09) predated it, every later read had the same digest, and the allocation never landed.
+  const allocationMissing = reading.portfolio?.allocation != null && !forecastCarriesAllocation(last?.forecast ?? null);
+  if (last && last.digest === digest && forecastCarriesAcceptance(last.forecast) && !allocationMissing) return;
   const forecast = {
     ...(chosen ? { conservativeSettled: chosen.conservativeSettled, sweep: chosen.sweep } : {}),
     acceptance: reading.acceptance,

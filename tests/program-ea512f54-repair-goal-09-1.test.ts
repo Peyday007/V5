@@ -21,6 +21,7 @@ import { setTarget } from '../server/services/goals/target.ts';
 import { executionPolicyForProject, forgetExecutionPolicies } from '../server/services/goals/policy.ts';
 import {
   forecastCarriesAcceptance,
+  forecastCarriesAllocation,
   judgeAcceptance,
   latestReading,
   listReadings,
@@ -179,5 +180,13 @@ describe('GOAL-09: hypothetical coverage is never 90% proof', () => {
     expect(forecastCarriesAcceptance('{not json')).toBe(false);
     expect(forecastCarriesAcceptance(JSON.stringify({ remainingCents: 1 }))).toBe(false);
     expect(forecastCarriesAcceptance(JSON.stringify({ acceptance: { status: 'CANDIDATE_ONLY' } }))).toBe(true);
+  });
+
+  it('a stored forecast from before the allocation writer is read as carrying none (production 2026-11-30)', () => {
+    expect(forecastCarriesAllocation(null)).toBe(false);
+    expect(forecastCarriesAllocation('{not json')).toBe(false);
+    expect(forecastCarriesAllocation(JSON.stringify({ acceptance: { status: 'CANDIDATE_ONLY' } }))).toBe(false);
+    expect(forecastCarriesAllocation(JSON.stringify({ allocation: null }))).toBe(false);
+    expect(forecastCarriesAllocation(JSON.stringify({ allocation: { method: 'EXACT' } }))).toBe(true);
   });
 });
