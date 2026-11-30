@@ -933,6 +933,28 @@ export async function leasedVerificationFor(principalId: string, needId: string,
   return rows.some((row) => ((typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload) as { researcherPrincipal?: string }).researcherPrincipal !== principalId);
 }
 
+/*
+ * Once a submission is judged, every other open verification item for that question is moot: `verifyResearch` refuses
+ * it ("already judged") and `brain_complete_work` refuses its holder (no verification by it is recorded), so it could
+ * only be leased and released for ever — each release refunding its attempt. It is cancelled with the reason instead.
+ * The verifier's own leased item is left for it to complete.
+ */
+async function closeMootVerifications(goalId: string, needId: string, verifierPrincipal: string): Promise<string[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const { cancelWork } = await import('../../repos/workQueue.ts');
+  const open = await getDb().all<{ id: string; state: string; worker_id: string | null; payload: unknown }>(
+    `SELECT id, state, worker_id, payload FROM work_items WHERE work_type = ? AND correlation_id LIKE ? AND state IN ('QUEUED', 'LEASED')`,
+    [PLAN_VERIFY_WORK, `plan-verify:${needId}:%`],
+  );
+  const cancelled: string[] = [];
+  for (const row of open) {
+    const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as { goalId?: string };
+    if (p.goalId !== goalId || (row.state === 'LEASED' && row.worker_id === verifierPrincipal)) continue;
+    if ((await cancelWork(row.id, `moot: the research for ${needId} was already judged by ${verifierPrincipal}`)).ok) cancelled.push(row.id);
+  }
+  return cancelled;
+}
+
 /** Whether a verification of `needId` by `principalId` is recorded: what completing its verification item requires. */
 export async function verificationRecordedBy(goalId: string, needId: string, principalId: string): Promise<boolean> {
   return (await events(goalId, PLANNING_EVENTS.research)).some((e) => e.detail['phase'] === 'VERIFIED' && e.detail['needId'] === needId && principalOf(String((e.detail['verifier'] as PlanExecutor | undefined)?.id ?? '')) === principalId);
@@ -1015,6 +1037,7 @@ export async function verifyResearch(input: {
     rerun: { completed: rerun.completed, verdict: rerun.verdict, at: rerun.at },
   };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research for ${field} on ${opportunityId} ${answered ? 'ACCEPTED by the evidence gate' : 'not accepted'}; planner rerun`, detail, actorRef: actorOf(input.verifier) });
+  await closeMootVerifications(input.goalId, input.needId, principalOf(input.verifier.id));
   // New evidence resumes whatever waited on it.
   await continuePlanning(input.goalId).catch(() => null);
   return detail;

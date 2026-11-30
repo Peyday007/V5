@@ -204,6 +204,14 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(accepted.input.after?.value).not.toBe(before?.value ?? null);
     expect(accepted.rerun.completed).toBe(true);
     expect((await svc.openQuestions(goalId)).some((one) => one.needId === q.needId)).toBe(false);
+    // Judged, the submission's open verification item is moot (any later verdict is refused as already judged): it is
+    // cancelled with the reason rather than left to be leased and released for ever.
+    {
+      const { getDb } = await import('../server/db/database.ts');
+      const row = await getDb().get<{ state: string; cancelled_reason: string | null }>('SELECT state, cancelled_reason FROM work_items WHERE id = ?', [(good as unknown as { verifyItem: { id: string } }).verifyItem.id]);
+      expect(row).toMatchObject({ state: 'CANCELLED' });
+      expect(row?.cancelled_reason).toMatch(/moot: the research for .* was already judged/);
+    }
   }, 180_000);
 
   it('a planner run longer than the call may wait answers "still reading", keeps going, and the next call gets its recorded reading (production, 2026-11-28)', async () => {
@@ -327,6 +335,51 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     await svc.recordReview({ goalId, revisionId: clean.revision.revisionId, reviewer: { kind: 'MODEL', id: `${fleet.id}/routine`, model: 'm' }, verdict: 'PASS', reasons: 'recomputed', findings: [] });
     expect((await completeWork({ workItemId: held!.workItemId, workerId: fleet.id, leaseId: held!.leaseId, leaseGeneration: held!.leaseGeneration })).ok).toBe(true);
     expect((await evaluateContract((await getBin(bin.id))!)).satisfied).toBe(true);
+  }, 240_000);
+
+  it('a research verification is never leased to its researcher, so it is not leased and released for ever, and an independent worker leases, verifies and completes it (production, 2026-11-30: wki_b10ac421… QUEUED 7–11 h at lease generation 4, attempt 0)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { claimWork, completeWork, getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { getBin } = await import('../server/repos/bins.ts');
+    const { evaluateContract } = await import('../server/services/bins/contracts.ts');
+    const { auditAdmission } = await import('../server/services/research/auditAdmission.ts');
+    // The researcher is the shared connector principal many app sessions sign in as; the verifier is a fleet worker.
+    const shared = await createWorker({ name: `shared-connector-${Date.now()}`, displayName: 'Connector', createdByType: 'HUMAN', createdById: world.userId } as never);
+    const fleet = await createWorker({ name: `verify-fleet-${Date.now()}`, displayName: 'Fleet', createdByType: 'HUMAN', createdById: world.userId } as never);
+    const open = await svc.openQuestions(goalId);
+    const q = open.find((one) => one.opportunityId === opp) ?? open[0]!;
+    const statement = 'Independent dental practices pay $750 for a year-end bookkeeping clean-up.';
+    const sub = await svc.answerResearch({ goalId, needId: q.needId, actor: { kind: 'APP_SESSION', id: `${shared.id}/app-session-1`, model: 'm' }, method: 'search', claims: [{ claim: statement, sourceUrl: 'https://example.test/dental/price-survey', sourceTitle: 'Price survey', sourcePublisher: 'Dental Business Review', sourceDate: '2026-10-01', evidenceExcerpt: statement, evidenceLocator: 'Table 2', primarySource: true }] });
+    const itemId = (sub as unknown as { verifyItem: { id: string } }).verifyItem.id;
+    const item = (await getWorkItem(itemId))!;
+    expect(item.payload['researcherPrincipal']).toBe(shared.id);
+    const scopes = [{ projectId: world.projectId, scopes: ['project:read', 'queue:claim', 'queue:complete'] as never[] }];
+    const inBin = { id: item.binId!, orchestrationId: null };
+
+    // The loop: every app session behind the shared principal asked the queue and was handed the item, could not verify
+    // it, released it (attempt refunded) — for ever. Now each is refused before any lease, with the reason.
+    for (const session of ['cred_app_1', 'cred_app_2', 'cred_app_3', 'cred_app_4']) {
+      const reasons: string[] = [];
+      const got = await claimWork({ admit: auditAdmission({ workerId: shared.id, routineId: null, accountId: null, sessionRef: session }), onSkip: (_i, r) => reasons.push(r), workerId: shared.id, credentialId: session, scopes, workTypes: [svc.PLAN_VERIFY_WORK], bin: inBin, limit: 1 });
+      expect(got).toHaveLength(0);
+      expect(reasons.join(' ')).toMatch(/^NOT_INDEPENDENT: this worker researched the answer/);
+    }
+    const untouched = (await getWorkItem(itemId))!;
+    expect(untouched).toMatchObject({ state: 'QUEUED', attemptCount: 0, leaseGeneration: 0, workerId: null });
+    expect(await svc.leasedVerificationFor(shared.id, q.needId)).toBe(false);
+
+    // An independent principal leases it, verifies, and completes it; the bin is then satisfied.
+    const [held] = await claimWork({ admit: auditAdmission({ workerId: fleet.id, routineId: null, accountId: null, sessionRef: 'cred_fleet' }), workerId: fleet.id, credentialId: 'cred_fleet', scopes, bin: inBin, limit: 1 });
+    expect(held?.workItemId).toBe(itemId);
+    expect(await svc.leasedVerificationFor(fleet.id, q.needId)).toBe(true);
+    const match = { geography: 'MATCH', timeframe: 'MATCH', population: 'MATCH', definitions: 'MATCH' };
+    await svc.verifyResearch({ goalId, needId: q.needId, verifier: { kind: 'APP_SESSION', id: `${fleet.id}/routine`, model: 'm' }, verdicts: [{ claimId: sub.claims[0]!.claimId, supportsClaim: true, scopeMatch: match, note: 'the survey states it' }], sufficiency: 'SUFFICIENT' });
+    expect(await svc.verificationRecordedBy(goalId, q.needId, fleet.id)).toBe(true);
+    expect((await getWorkItem(itemId))?.state).toBe('LEASED');
+    expect((await completeWork({ workItemId: held!.workItemId, workerId: fleet.id, leaseId: held!.leaseId, leaseGeneration: held!.leaseGeneration })).ok).toBe(true);
+    expect((await getWorkItem(itemId))?.state).toBe('SUCCEEDED');
+    expect((await evaluateContract((await getBin(item.binId!))!)).satisfied).toBe(true);
   }, 240_000);
 
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {

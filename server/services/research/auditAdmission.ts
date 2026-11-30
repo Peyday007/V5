@@ -121,6 +121,7 @@ export function auditAdmission(executor: ExecutorLineage) {
     item: WorkItemRow,
   ): Promise<{ ok: boolean; reason?: string; sessionBlocked?: boolean }> => {
     if (item.work_type === 'RESEARCH_VERIFY') return verifierAdmission(executor, item);
+    if (item.work_type === 'PLAN_VERIFY' || item.work_type === 'PLAN_REVIEW') return planningJudgeAdmission(executor, item);
     if (item.work_type !== 'RESEARCH_AUDIT') return { ok: true };
     if (!item.orchestration_id) return { ok: true };
 
@@ -223,6 +224,37 @@ export async function verifierAdmission(
       ok: false,
       reason:
         'NOT_INDEPENDENT: this worker researched the fragment it would verify. Verification goes to a different principal; another session or model behind the same worker is not independent.',
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * A planning verification or review is never leased to the principal whose work it judges.
+ *
+ * Production, 2026-11-30 (goal wst_2e937999ee3e4a83a7bb): six PLAN_VERIFY items sat QUEUED 7–11 hours, e.g.
+ * wki_b10ac4210998481ca640 at lease generation 4 and attempt 0. The bin that carries each one already refuses its
+ * researcher (`decideBinRouting`, NOT_INDEPENDENT), but the item itself was claimable through `brain_claim_work` by
+ * anyone — and the researcher here is the shared connector principal every app session signs in as. Each of those
+ * sessions leased it, could not verify (`leasedVerificationFor` and `verifyResearch` refuse the researcher), released
+ * it as its instructions say, and the release refunded the attempt (`releaseWork`), so the loop never ended and never
+ * counted; meanwhile the live lease made the bin's independent holder wait or hand back. The payload names the
+ * principal (`researcherPrincipal` / `authorPrincipal`, written by Brain at enqueue), so the refusal is made here,
+ * before the compare-and-swap, at every entrance — no lease, no generation, and the reason goes to the caller
+ * (`not_eligible`) and the bin's BIN_ITEM_WITHHELD row instead of a silent release.
+ */
+export function planningJudgeAdmission(
+  executor: ExecutorLineage,
+  item: WorkItemRow,
+): { ok: boolean; reason?: string } {
+  const payload = parseJson<Record<string, unknown>>(item.payload, {});
+  const judged = item.work_type === 'PLAN_VERIFY' ? payload['researcherPrincipal'] : payload['authorPrincipal'];
+  if (typeof judged === 'string' && judged === executor.workerId) {
+    return {
+      ok: false,
+      reason:
+        `NOT_INDEPENDENT: this worker ${item.work_type === 'PLAN_VERIFY' ? 'researched the answer' : 'wrote the plan'} this ` +
+        `${item.work_type} item judges. It goes to a different principal; another session behind the same worker is not independent.`,
     };
   }
   return { ok: true };
