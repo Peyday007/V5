@@ -1,0 +1,71 @@
+/**
+ * OPERATOR:RECURRING_OPERATIONAL_FAILURE:666553bc2f177cc1 — RESEARCH_FRAGMENT
+ * items ended ATTEMPTS_EXHAUSTED (1,292 in seven days) on "threw: model
+ * runpod/openai/gpt-oss-120b timed out during initialization": a provider that
+ * did not answer was charged as the work's failure. A thrown provider failure
+ * is a route outage and is refunded like one; anything else thrown stays charged.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  classifyItemFailure,
+  MAX_REFUNDED_RELEASES,
+  refundsFailure,
+  thrownProviderFailure,
+} from '../server/services/freeLane/worker.ts';
+
+const base = { ok: false, workType: 'RESEARCH_FRAGMENT', touched: false, webSearchRefusing: false, searchStarved: false };
+
+function refunded(why: string, extra: Partial<typeof base> = {}, history = { strikes: 1, releasesSoFar: 0 }): boolean {
+  const c = classifyItemFailure({ ...base, ...extra, why });
+  return refundsFailure({ ...c, ...history });
+}
+
+describe('a model call that threw because its provider did not answer', () => {
+  it('reproduces the recorded failure: an initialization timeout is a refunded route outage, not a charged attempt', () => {
+    const why = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
+    const c = classifyItemFailure({ ...base, why });
+    expect(c.providerFailure).toBe(true);
+    expect(c.transient).toBe(true);
+    expect(refunded(why)).toBe(true);
+  });
+
+  it('stays refunded however many times it recurs: the route breaker, not the item, bounds an outage', () => {
+    const why = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
+    expect(refunded(why, {}, { strikes: 9, releasesSoFar: MAX_REFUNDED_RELEASES + 3 })).toBe(true);
+  });
+
+  it.each([
+    'threw: ETIMEDOUT connecting to the provider',
+    'threw: cheap lane HTTP 503',
+    'threw: HTTP 429 rate limit',
+    'threw: socket hang up',
+    'threw: runpod unavailable',
+    'threw: CUDA out of memory',
+  ])('refunds %s', (why) => {
+    expect(thrownProviderFailure(why, false)).toBe(true);
+    expect(refunded(why)).toBe(true);
+  });
+
+  it.each([
+    'threw: independence lost: answered by runpod/openai/gpt-oss-120b, a model that produced what this checks',
+    "threw: Cannot read properties of undefined (reading 'claims')",
+    'threw: canceling statement due to statement timeout',
+  ])('still charges %s', (why) => {
+    expect(thrownProviderFailure(why, false)).toBe(false);
+    expect(refunded(why)).toBe(false);
+  });
+
+  it('charges a timeout on a lease that already started a state-changing call: its outcome is unknown (invariant 26)', () => {
+    const why = 'threw: brain_submit_claims timed out';
+    expect(thrownProviderFailure(why, true)).toBe(false);
+    expect(refunded(why, { touched: true })).toBe(false);
+  });
+
+  it('leaves the reasons it already read as they were', () => {
+    expect(classifyItemFailure({ ...base, why: 'model call failed [provider availability]: HTTP 503' }).providerFailure).toBe(true);
+    expect(classifyItemFailure({ ...base, workType: 'RESEARCH_VERIFY', why: 'no JSON in a 412-character reply: prose' }).answeredWithoutJson).toBe(true);
+    expect(classifyItemFailure({ ...base, why: 'no readable source among 4 candidates', webSearchRefusing: true }).searchOutage).toBe(true);
+    expect(classifyItemFailure({ ...base, ok: true, why: 'threw: timed out' }).transient).toBe(false);
+    expect(refunded('the answer did not survive Brain\'s own checks')).toBe(false);
+  });
+});

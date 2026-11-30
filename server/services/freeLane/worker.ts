@@ -2571,6 +2571,58 @@ const transientStrikes = new Map<string, number>();
  */
 export const MAX_REFUNDED_RELEASES = 6;
 
+/**
+ * A model call that threw past `ask` because its provider did not answer: a
+ * timeout (a GPU route's "timed out during initialization" while the pod cold
+ * starts), a reset, a 429/5xx, a GPU that is out of memory or unavailable.
+ * Production, 2026-11-18 to 11-25: RESEARCH_FRAGMENT wki_7710b6bace0244349507
+ * and its peers ended "threw: model runpod/openai/gpt-oss-120b timed out during
+ * initialization"; `threw:` matched neither the transient nor the provider
+ * pattern, so each was charged through `brain_fail_work` and 1,292 fragments in
+ * seven days reached ATTEMPTS_EXHAUSTED on failures that said nothing about the
+ * work. Such a throw is the same route outage `ask` records as "model call
+ * failed", and takes the same refunded path, bounded by the same breaker.
+ *
+ * Not one: a voided check (`INDEPENDENCE_LOST`), a Brain statement timeout
+ * (its outcome is unknown, invariant 26), or a throw on a lease that already
+ * started a state-changing call (`HeldLease.touched`) — those stay charged.
+ */
+export const THROWN_PROVIDER_FAILURE = /\brunpod (?:HTTP|returned|unavailable)\b|\bout of memory\b|\bCUDA\b/i;
+const BRAIN_STATEMENT_TIMEOUT = /statement timeout|canceling statement/i;
+
+/** Whether an item's `threw:` reason is its model provider failing, not the work (see above). Pure. Exported for tests. */
+export function thrownProviderFailure(why: string, touched: boolean): boolean {
+  if (touched || !/^threw: /.test(why)) return false;
+  const message = why.slice('threw: '.length);
+  if (INDEPENDENCE_LOST.test(message) || BRAIN_STATEMENT_TIMEOUT.test(message) || BRAIN_UNAVAILABLE.test(message)) return false;
+  return PROVIDER_BUSY.test(message) || THROWN_PROVIDER_FAILURE.test(message);
+}
+
+/**
+ * How a failed item's reason is read: whether it was the model's answer, a
+ * transient miss, a provider (route) outage, Brain's own database, or web
+ * search refusing. The item loop's one classification, fed to `refundsFailure`. Pure.
+ */
+export function classifyItemFailure(input: {
+  ok: boolean;
+  why: string;
+  workType: string;
+  touched: boolean;
+  webSearchRefusing: boolean;
+  searchStarved: boolean;
+}): { answeredWithoutJson: boolean; transient: boolean; brainUnavailable: boolean; providerFailure: boolean; searchOutage: boolean } {
+  const { ok, why, workType } = input;
+  if (ok) return { answeredWithoutJson: false, transient: false, brainUnavailable: false, providerFailure: false, searchOutage: false };
+  const answeredWithoutJson = workType === 'RESEARCH_VERIFY' && /^no JSON in a [1-9]\d*-character reply/.test(why);
+  const threwProvider = thrownProviderFailure(why, input.touched);
+  const transient = (/^(model call failed|no JSON)/.test(why) && !answeredWithoutJson) || threwProvider;
+  const brainUnavailable = BRAIN_UNAVAILABLE.test(why);
+  const providerFailure = (/^model call failed/.test(why) && PROVIDER_BUSY.test(why)) || threwProvider || brainUnavailable;
+  const searchOutage =
+    workType === 'RESEARCH_FRAGMENT' && ((/^no readable source among/.test(why) && input.webSearchRefusing) || input.searchStarved);
+  return { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage };
+}
+
 /** Refunded hand-backs this item has had before the current claim, from its own row. Pure. */
 export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneration' | 'attemptNumber'>): number {
   return Math.max(0, claimed.leaseGeneration - claimed.attemptNumber);
@@ -3712,8 +3764,14 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * It fails now — counted against the model — and this model leaves the item
    * to another one. An empty reply or a failed call is still transient.
    */
-  const answeredWithoutJson = !ok && one.workType === 'RESEARCH_VERIFY' && /^no JSON in a [1-9]\d*-character reply/.test(ctx.why);
-  const transient = !ok && /^(model call failed|no JSON)/.test(ctx.why) && !answeredWithoutJson;
+  const { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage } = classifyItemFailure({
+    ok,
+    why: ctx.why,
+    workType: one.workType,
+    touched: held.touched,
+    webSearchRefusing: webSearchRefusing(),
+    searchStarved: ctx.searchStarved === true,
+  });
   if (answeredWithoutJson) {
     const key = cooldownKey(worker.model, one.workItemId);
     cooldown.set(key, Date.now() + 60 * 60_000);
@@ -3737,8 +3795,6 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * spent their attempts, and six packets parked "an audit work item finished
    * without recording anything". Treated as a provider outage: refunded, cooled.
    */
-  const brainUnavailable = !ok && BRAIN_UNAVAILABLE.test(ctx.why);
-  const providerFailure = !ok && ((/^model call failed/.test(ctx.why) && PROVIDER_BUSY.test(ctx.why)) || brainUnavailable);
   /*
    * Nor does a fragment that found no readable source while web search was
    * refusing. Production 0ba2eb30, 2026-11-18 01:00–01:45Z: DuckDuckGo refused
@@ -3748,10 +3804,6 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * without a report. Refunded and cooled like a provider outage, so research
    * resumes with its work when search answers again.
    */
-  const searchOutage =
-    !ok &&
-    one.workType === 'RESEARCH_FRAGMENT' &&
-    ((/^no readable source among/.test(ctx.why) && webSearchRefusing()) || ctx.searchStarved === true);
   const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
   const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: refundedReleasesSoFar(one) });
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
