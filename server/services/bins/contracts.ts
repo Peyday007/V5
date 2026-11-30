@@ -926,15 +926,13 @@ export function planReviewItemParkReason(item: PlanReviewItem): string | null {
  *
  * The verdict's HUMAN answer only acted when a worker reached `brain_bin_complete` or the exhaustion sweep ran, so a
  * READY bin whose item had already FAILED was still dealt to one activation before anyone noticed. The reconcile tick
- * asks this of every READY review bin and parks it before a check-in can, and `reopenParkedBin` asks it so that park
+ * asks this of every READY review bin and parks it before a check-in can (admission parks it too, `planReviewParksBeforeDeal`,
+ * the rule this reads), and `reopenParkedBin` asks it so that park
  * is not undone on the next tick. Only the item-level reasons count: a bin with no item yet is the instant between
  * `createBin` and `enqueueWork` in the planning path, and parking it there would race its own creation.
  */
 export async function planReviewBinParkReasons(bin: Pick<Bin, 'id'>): Promise<string[] | null> {
-  const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
-  const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
-  const parked = open.map(planReviewItemParkReason).filter((reason): reason is string => reason !== null);
-  return parked.length ? parked : null;
+  return planReviewParksBeforeDeal(await listWorkItemsForBin({ id: bin.id, orchestrationId: null }));
 }
 
 /** The `PLAN_REVIEW_V1` verdict over a bin's work items. */
@@ -949,6 +947,23 @@ export function judgePlanReview(items: readonly PlanReviewItem[]): ContractVerdi
     return refuse('RETRY', [`The ${open.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
   }
   return satisfied(observed);
+}
+
+/**
+ * The reasons a `PLAN_REVIEW_V1` bin must park *before* it is dealt, or null.
+ *
+ * The same rule `judgePlanReview` answers HUMAN by, asked at check-in so a bin
+ * whose review item no worker can complete is turned into a decision instead of
+ * being dealt one more activation that can only end RETRY. Narrower than the
+ * verdict on purpose: a bin with no items at all is left to the completion
+ * path, because a bin read between its creation and its item's insertion is not
+ * evidence that the item will never exist.
+ */
+export function planReviewParksBeforeDeal(items: readonly PlanReviewItem[]): string[] | null {
+  if (items.length === 0) return null;
+  const verdict = judgePlanReview(items);
+  if (verdict.disposition !== 'HUMAN') return null;
+  return verdict.reasons;
 }
 
 const EVALUATORS: Record<string, Evaluator> = {

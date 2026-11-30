@@ -87,7 +87,14 @@ import {
   listWorkItemsForBin,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
-import { evaluateContract, hashUnitValue, planReviewBinParkReasons, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
+import {
+  evaluateContract,
+  hashUnitValue,
+  planReviewBinParkReasons,
+  planReviewParksBeforeDeal,
+  researchPacketParkReason,
+  type ContractVerdict,
+} from './contracts.ts';
 import { getWorkerRouting } from '../../repos/identity.ts';
 import { observeFiredSessionArrival } from '../fleet/arrivalIdentity.ts';
 import {
@@ -555,6 +562,33 @@ export async function binAdmission(input: {
     const now = new Date().toISOString();
     const items = await listWorkItemsForBin(confinementFor(bin));
     /*
+     * A planning review whose item no worker can complete is parked here,
+     * before the lease, rather than dealt.
+     *
+     * `PLAN_REVIEW_V1` answers HUMAN for a FAILED item or a QUEUED one with its
+     * attempts spent (`planReviewItemParkReason`), but only two readers acted
+     * on that answer: `requestCompletion`, which needs a worker to have been
+     * dealt the bin first, and the exhaustion sweep, which needs its attempts
+     * gone. So a check-in still dealt such a bin one activation that could only
+     * end RETRY. The research-packet contract already parks before dealing
+     * (`reopenParkedBin`); this is the same rule, at the point of dealing, for
+     * this contract. The write is the guarded one the sweep uses
+     * (`terminateUnleasedBin`, fenced on the generation read with the bin), so a
+     * bin assigned a moment ago matches nothing, and a park abandoned past the
+     * check-in deadline is still exactly one decision. Skipped quietly: it is a
+     * fact about the bin, now recorded as NEEDS_HUMAN, not about this session.
+     */
+    if (bin.completionContract === 'PLAN_REVIEW_V1') {
+      const parked = planReviewParksBeforeDeal(items);
+      if (parked) {
+        const reason =
+          `Parked before dealing: ${parked.join(' ')} ` +
+          'Decide whether to issue a replacement review, or close the bin unfinished.';
+        await terminateUnleasedBin(bin.id, bin.leaseGeneration, 'NEEDS_HUMAN', reason);
+        return { ok: false, quiet: true, reason };
+      }
+    }
+    /*
      * Claimable by the claim's own reading (`CLAIMABLE_SQL`): available now,
      * or a lapsed lease, and under the item's own attempt ceiling. This used to
      * count every QUEUED item, whatever its backoff or ceiling, so a bin whose
@@ -895,8 +929,9 @@ function bounded(
     }
     try {
       /*
-       * Bounded by what is left of the budget. Admission only reads, so a
-       * verdict abandoned here changes nothing: the candidate is skipped as
+       * Bounded by what is left of the budget. Admission only reads (its one
+       * write, parking an unworkable planning review, is fenced on the bin's
+       * generation and idempotent), so a verdict abandoned here changes nothing: the candidate is skipped as
        * losing the race would skip it, and the read finishes harmlessly.
        */
       const verdict = await beforeDeadline(admit(bin), deadline);

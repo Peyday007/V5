@@ -163,3 +163,108 @@ describe('PLAN_REVIEW_V1 bins are parked by the reconcile tick, not by a dealt w
     expect((await getBin(binId))!.state).toBe('READY');
   });
 });
+
+/*
+ * The verdict above only acted when a worker had already been dealt the bin
+ * (`requestCompletion`) or its attempts were gone (the exhaustion sweep), so a
+ * check-in still dealt one activation that could only end RETRY. Admission —
+ * the read a check-in asks of every candidate before the lease — now parks it.
+ */
+describe('PLAN_REVIEW_V1 is parked before it is dealt, not after', () => {
+  async function setup() {
+    const { freshProject } = await import('./helpers.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { createBin, getBin } = await import('../server/repos/bins.ts');
+    const { enqueueWork } = await import('../server/repos/workQueue.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { binAdmission } = await import('../server/services/bins/service.ts');
+    const fixture = await freshProject();
+    const projectId = fixture.project.id;
+    const workerId = (await createWorker({ name: 'plan-reviewer', createdByType: 'SYSTEM', createdById: 't' })).id;
+    const principal = {
+      type: 'WORKER',
+      id: workerId,
+      handle: workerId,
+      displayName: workerId,
+      isBrainAdmin: false,
+      mustChangePassword: false,
+      credentialId: `cred_${workerId}`,
+      authMethod: 'WORKER_BEARER',
+      memberships: [{ projectId, role: null, scopes: ['queue:read', 'queue:claim', 'queue:complete'], active: true }],
+      requestId: 'req',
+    } as unknown as import('../server/domain/types.ts').Principal;
+    const bin = await createBin({
+      projectId,
+      kind: 'PLAN_REVIEW',
+      title: 'Review plan revision r1',
+      objective: 'Review one revision.',
+      manifest: {
+        objective: 'Review one revision.',
+        why: 'a park test',
+        independentOf: [],
+        lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
+        units: [],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: ['a review'],
+        outputs: ['one review'],
+        authorizedActions: ['review'],
+        prohibitedActions: ['anything else'],
+        budgetUnits: 1,
+        retry: { maxAttempts: 6, backoffSeconds: 60 },
+        stoppingConditions: ['the item is complete'],
+      },
+      completionContract: 'PLAN_REVIEW_V1',
+      maxAttempts: 6,
+      ready: true,
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+    });
+    const work = await enqueueWork({
+      projectId,
+      binId: bin.id,
+      workType: 'PLAN_VERIFY',
+      payload: { revisionId: 'r1' },
+      createdByType: 'SYSTEM',
+      requiredScopes: ['queue:claim'],
+    });
+    const admit = await binAdmission({ workerId, principal });
+    const read = async () => (await getBin(bin.id))!;
+    return { bin, work, admit, read, db: getDb() };
+  }
+
+  it('parks a bin whose PLAN_VERIFY item has FAILED as NEEDS_HUMAN, and deals it to nobody', async () => {
+    const { work, admit, read, db } = await setup();
+    await db.run("UPDATE work_items SET state = 'FAILED' WHERE id = ?", [work.id]);
+    const verdict = await admit(await read());
+    expect(verdict.ok).toBe(false);
+    expect(verdict.quiet).toBe(true);
+    const after = await read();
+    expect(after.state).toBe('NEEDS_HUMAN');
+    expect(after.attemptCount).toBe(0); // no activation was spent on it
+    expect(after.terminalReason).toContain('FAILED');
+    expect(after.terminalReason).not.toContain(RETRY_REASON);
+  });
+
+  it('parks a bin whose item is QUEUED with its attempts spent', async () => {
+    const { work, admit, read, db } = await setup();
+    await db.run('UPDATE work_items SET attempt_count = max_attempts WHERE id = ?', [work.id]);
+    expect((await admit(await read())).ok).toBe(false);
+    expect((await read()).state).toBe('NEEDS_HUMAN');
+  });
+
+  it('stays parked through the next reconcile tick: the admission-accounting reopen does not undo it', async () => {
+    const { work, admit, read, db, bin } = await setup();
+    await db.run("UPDATE work_items SET state = 'FAILED' WHERE id = ?", [work.id]);
+    await admit(await read());
+    expect((await read()).state).toBe('NEEDS_HUMAN');
+    await reconcileBins(bin.projectId);
+    expect((await read()).state).toBe('NEEDS_HUMAN');
+  });
+
+  it('control: a claimable item is not parked', async () => {
+    const { admit, read } = await setup();
+    await admit(await read());
+    expect((await read()).state).toBe('READY');
+  });
+});
