@@ -67,7 +67,7 @@ describe('rehearsal: positive world and workflow', () => {
     const { cardFactsFor, listNeeds } = { ...(await import('../server/repos/cashCardFacts.ts')), ...(await import('../server/repos/cashPortfolio.ts')) };
     const auditId = w.ids.get('audit')!;
     const diag = result.accepted ? null : { facts: (await cardFactsFor(auditId)).map((f) => `${f.field}:${f.kind}`), needs: (await listNeeds({ projectId: w.projectId })).filter((n) => n.opportunityId === auditId).map((n) => `${n.requestKey}:${n.state}:${n.occurrence}`), research: w.research.filter((r) => r.candidate === 'audit').map((r) => `${r.round}:${r.field}:${r.outcome.slice(0, 20)}`) };
-    expect(result.accepted, JSON.stringify({ diag, attempts: result.attempts.slice(-8).map((a) => ({ c: a.candidate, s: a.status, lb: a.lowerBound, p: a.problems, g: a.gaps, a: a.arithmetic })), research: w.research.filter((r) => !r.outcome.startsWith('VERIFIED')) })).not.toBeNull();
+    expect(result.accepted, JSON.stringify({ diag, attempts: result.attempts.slice(-8).map((a) => ({ c: a.candidate, s: a.status, lb: a.lowerBound, p: a.problems, g: a.gaps, a: a.arithmetic, l: a.legs })), research: w.research.filter((r) => !r.outcome.startsWith('VERIFIED')) })).not.toBeNull();
     accepted = result.accepted!;
     expect(accepted.candidate).toBe('audit');
     expect(accepted.lowerBound!).toBeGreaterThanOrEqual(0.9);

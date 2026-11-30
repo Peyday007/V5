@@ -288,13 +288,15 @@ export async function research(w: World, maxRounds = 8): Promise<void> {
 /**
  * A planner run, waited for. A call longer than its budget answers "still reading" and the next call joins the same run
  * (production behaviour); a session calls again, and under load so does the rehearsal rather than reading a run that
- * has not finished.
+ * has not finished, or one that failed.
  */
 export async function settledRun(goalId: string) {
   const s = await import('../../server/services/planning/sessionPlanning.ts');
   for (let i = 0; i < 40; i++) {
     const run = await s.runBrain({ goalId, actor: AUTHOR });
-    if (!run.running) return run;
+    // A run that timed out under load is recorded as a failure and raised no questions: it is not a reading, and
+    // researching or constructing on it ends a round early with Brain's next question never asked.
+    if (!run.running && run.completed) return run;
   }
   throw new Error('the planner run never finished');
 }
@@ -408,6 +410,10 @@ export async function search(w: World, maxPasses = 4): Promise<{ attempts: Attem
   const svc = await import('../../server/services/planning/sessionPlanning.ts');
   const attempts: Attempt[] = [];
   let links = new Map<string, string[]>();
+  // A qualifying schedule does not end the search early: every other opening is still judged on its full evidence,
+  // so an alternative is never left "rejected" on a figure research had not yet returned (a CI run once ended the
+  // search with the fit-out kit's material cost still unasked, and its attempt carried no problem at all).
+  let found = null as { id: string; a: Attempt } | null;
   for (let pass = 0; pass < maxPasses; pass++) {
     await research(w);
     links = await readings(w);
@@ -415,6 +421,7 @@ export async function search(w: World, maxPasses = 4): Promise<{ attempts: Attem
     const set = (id: string) => [...w.ids.values()].filter((x) => x !== id).map((x) => ({ opportunityId: x, why: (links.get(x) ?? []).length ? `Brain's planner: ${(links.get(x) ?? []).join('; ').slice(0, 300)}` : 'a separate complete opening, forecast on its own' }));
     let raised = false;
     for (const id of complete) {
+      if (found?.id === id) continue;
       let built = await construct(w, id, set(id));
       let submitted = await submit(built.revision);
       // Brain's record says the owner performs it: the author corrects the performer rather than hiding the owner's work.
@@ -424,11 +431,18 @@ export async function search(w: World, maxPasses = 4): Promise<{ attempts: Attem
       }
       const a: Attempt = { candidate: w.keyOf.get(id)!, opportunityId: id, revisionId: submitted.revision.revisionId, digest: submitted.revision.digest, status: submitted.brain.financial?.status ?? null, lowerBound: submitted.brain.revisionEvaluation?.financial.probability?.lowerBound ?? null, problems: submitted.problems.map((p) => `${p.code}: ${p.detail}`), gaps: submitted.brain.revisionEvaluation?.gaps ?? [], arithmetic: built.arithmetic, legs: (submitted.brain.revisionEvaluation?.legs ?? []).map((l) => ({ sales: l.salesLowerBound, operational: l.operationalFailureBound, deals: l.deals, inputs: (l.inputs ?? []).filter((x) => ['respond', 'close'].includes(x.field)).map((x) => ({ f: x.field, tier: x.tier, p10: x.p10, p50: x.p50, p90: x.p90, events: x.events, trace: x.trace.slice(0, 4) })) })) };
       attempts.push(a);
-      if (a.status === 'ACCEPTED' && !submitted.problems.length) return { attempts, accepted: { ...a, submitted, built }, links };
+      if (a.status === 'ACCEPTED' && !submitted.problems.length) { found ??= { id, a }; continue; }
       raised = raised || (await svc.openQuestions(w.goalId)).some((q) => q.opportunityId === id);
     }
     if (!raised && pass > 0) break;
   }
-  return { attempts, accepted: null, links };
+  if (!found) return { attempts, accepted: null, links };
+  // The qualifying schedule is built again from the records as they now stand and becomes the current revision, so
+  // what review and publication read is Brain's check of it after every alternative was judged.
+  const built = await construct(w, found.id, [...w.ids.values()].filter((x) => x !== found.id).map((x) => ({ opportunityId: x, why: (links.get(x) ?? []).length ? `Brain's planner: ${(links.get(x) ?? []).join('; ').slice(0, 300)}` : 'judged in the search: see the attempts record' })));
+  const submitted = await submit(built.revision);
+  const a: Attempt = { ...found.a, revisionId: submitted.revision.revisionId, digest: submitted.revision.digest, status: submitted.brain.financial?.status ?? null, lowerBound: submitted.brain.revisionEvaluation?.financial.probability?.lowerBound ?? null, problems: submitted.problems.map((p) => `${p.code}: ${p.detail}`), gaps: submitted.brain.revisionEvaluation?.gaps ?? [], arithmetic: built.arithmetic };
+  attempts.push(a);
+  return { attempts, accepted: a.status === 'ACCEPTED' && !a.problems.length ? { ...a, submitted, built } : null, links };
 }
 
