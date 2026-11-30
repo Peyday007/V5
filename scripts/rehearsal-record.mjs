@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The research-to-plan rehearsal's pass/fail record (§124): runs the three rehearsal files with REHEARSAL_RECORD_DIR set,
+ * The research-to-plan rehearsal's pass/fail record (§125): runs the three rehearsal files with REHEARSAL_RECORD_DIR set,
  * then renders each stage's JSON — inputs, calculations, revision identities, review records — into one Markdown file.
  *
  *   npm run rehearsal -- [--out docs/rehearsals/RESEARCH-TO-PLAN-REHEARSAL.md] [--render-only <dir>]
@@ -27,7 +27,7 @@ const j = (v) => '```json\n' + JSON.stringify(v, null, 2) + '\n```';
 const lines = [
   '# Research-to-plan rehearsal — pass/fail record',
   '',
-  `Generated ${new Date().toISOString()} by \`npm run rehearsal\` (§124). Every world is an isolated, migrated database; the outside`,
+  `Generated ${new Date().toISOString()} by \`npm run rehearsal\` (§125). Every world is an isolated, migrated database; the outside`,
   'world is labelled synthetic fixtures (`https://synthetic.rehearsal.test/…`); nothing here is a real business, buyer,',
   'payment or success record, and nothing was written to the real goal. A pass shows the machinery constructs a qualifying',
   'plan when sufficient evidence exists — not that the real goal has that evidence.',

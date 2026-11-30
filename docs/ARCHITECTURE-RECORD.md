@@ -17615,7 +17615,77 @@ Pinned by `tests/commandCenter.test.ts`, `tests/marketLevelOpening.test.ts` and
 `tests/factoryStrandedResolve.test.ts`.
 
 
-## 124. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
+## 124. Discovery screens the whole economy from an index, and a candidate counts only when both sides rest on something published.
+
+Owner, 2026-11-29: Brain compared a small set of familiar offers. It must
+discover and compare substantially more, reusing evidence and combining
+different buyers, problems, offers, delivery methods, channels and payment
+structures, connected to the existing planner, cheaply. `services/knowledge/discovery.ts`
+extends §122's owner; nothing new schedules, stores or plans.
+
+- **An index, not a restriction.** `domain/naicsIndex.ts` is NAICS 2022's
+  3-digit subsectors and the 4-digit groups of the broadest ones — every
+  sector. A pass screens up to 24 branches: those a held offer is about first
+  (only there can a buyer combine with evidence), then the branches this goal
+  never screened, dealt across sectors, so one pass reaches all twenty.
+- **Public data read lazily, and reused.** Census SUSB, CBP and Nonemployer
+  facts are the bulk reads §122 already holds. The BLS QCEW open-data slice
+  of a branch (`data.bls.gov/cew/data/api/<year>/a/industry/<code>.csv`, no
+  key) is registered and read only when that branch is screened, through the
+  same source row, conditional read and fact supersession; a failed read is
+  the row's backoff, never a figure. The Census API is not used: it refuses
+  keyless calls (§122).
+- **Components, each with its sources, tier and uncertainty.** Buyer (the
+  published count, small and nonemployer counts, receipts per firm), trigger
+  (establishment growth; a dated buying sign), cost, and from each held
+  opening's card facts its offer and price, paid problem, delivery options,
+  channel and payment terms — EVIDENCE is DIRECT, Brain's proposal ASSUMED, a
+  withheld cell UNKNOWN.
+- **No invented compatibility.** A buyer meets an offer only through the
+  classification's nesting: the same industry (DIRECT), the same 4-digit group
+  (COMPARABLE), the same subsector (COMPONENT); a carried component is never
+  stronger than the rule that carried it. A channel or delivery alternative
+  comes only from an offer whose evidence is about the same branch.
+- **Screened cheaply against the contract, alternatives first.** Owner
+  exclusions (FREELANCE_BIDDING is a channel), owner physical and routine work
+  (a supplier alternative survives), the spend caps, settlement inside the
+  window, and the published population against the sales the goal needs at
+  that price. Each rejection names its rule and rows. Candidates are deduped by
+  structure (industry, offer words, delivery, channel and payment classes).
+- **Depth by value of information.** A rejected candidate or one with nothing
+  unknown scores 0; the rest by the carried tier, the population's headroom
+  over the sales needed, a stated price and the share of links still open.
+  At most three a pass, one per buyer industry and per offer, and only sourced
+  ones, are filed through the route proposer's door (`fileDirection`): a
+  goal-linked SCOUT opening keyed `route:<goal>:disc-<hash>` whose first
+  research question is the weakest link, with the published count and the
+  components as RECOMMENDATION facts naming their sources. The deep dive,
+  research needs, quant inference, revision forecast and PLAN_REVIEW take it
+  from there. A filed candidate stays active until research refutes it; a
+  refuted one is rejected (`OFFER_REFUTED`) on every later pass, and the last
+  pass's rejections join the next route ask's `refuted` list.
+- **An open branch broadens the search, once per input.** A population a
+  published figure counts and no held offer reaches is not only a question in
+  the record: up to six, largest first (`unexploredForRouteAsk`), are shown to
+  the next route ask (`RouteContext.unexplored`, a prompt section with each
+  count and its source) so Brain proposes and researches routes to buyers it
+  holds no offer for; the deep dive files what they pay for as sourced claims
+  and the next pass pairs them. The ask records what it was shown
+  (`discoveryAsked`, by NAICS and fact digest); one the models answered is not
+  shown again until its count changes (a newer vintage of the figure), and one
+  a later pass paired is no longer unexplored.
+- **The record counts sourced work only.** Every pass is one
+  `GOAL_DISCOVERY_PASS` event on the goal. `discoveryRecord` reads them:
+  branches and sectors explored, distinct candidates whose buyer rests on a
+  dataset figure and whose offer on a gated claim (the rest listed apart),
+  facts retrieved by the pass's own reads versus reused, screenings run,
+  rejections by reason with examples, promising candidates with their
+  openings' state, and the open questions. `brain_operator_knowledge
+  {goal_id}` shows it; `brain_operator_discover {goal_id}` runs a bounded pass;
+  the knowledge pass runs one per live cash goal at most every six hours.
+
+Pinned by `tests/opportunityDiscovery.test.ts`.
+## 125. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
 
 The owner's brief of 2026-11-29 asked for a controlled research-to-plan rehearsal: an isolated world where adequate
 evidence exists, the real goal's constraints ($10,000 customer cash in 30 days, $1,000 in all with fees, $300 before

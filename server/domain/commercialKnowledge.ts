@@ -543,6 +543,7 @@ export const RELEASE_CADENCE_DAYS: Record<string, number> = {
   SUSB: 365,
   NES: 365,
   SEC_XBRL: 120,
+  QCEW: 365,
 };
 
 export function validUntilOf(family: string, acquiredAt: string): string {

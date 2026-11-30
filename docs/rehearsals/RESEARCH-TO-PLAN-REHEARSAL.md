@@ -1,6 +1,6 @@
 # Research-to-plan rehearsal — pass/fail record
 
-Generated 2026-11-30T01:56:38.395Z by `npm run rehearsal` (§124). Every world is an isolated, migrated database; the outside
+Generated 2026-11-30T01:56:38.395Z by `npm run rehearsal` (§125). Every world is an isolated, migrated database; the outside
 world is labelled synthetic fixtures (`https://synthetic.rehearsal.test/…`); nothing here is a real business, buyer,
 payment or success record, and nothing was written to the real goal. A pass shows the machinery constructs a qualifying
 plan when sufficient evidence exists — not that the real goal has that evidence.
