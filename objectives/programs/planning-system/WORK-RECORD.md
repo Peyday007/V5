@@ -141,9 +141,17 @@ ADVERSE_EVIDENCE. Both failures passed in isolation and on re-run; no assertion 
   2026-11-29 10:21Z (UNOBSERVED since). Balance $173.36; spend since authorization $260.38.
 - Last bench (cheap-lane 46401467902): A40 not ready in 30 min, L40 out of stock, $0.28.
 - Both A40 diagnoses (46409556355, 46487362292) ended `FAIL fetch failed` with no pod and no charge: **cause
-  confirmed** — RunPod's REST host is unreachable from GitHub's runners (recorded 2026-11-16 in `runpodRestore.ts`),
-  and `runpod-diagnose.ts`, unlike `createPod`, had no GraphQL fallback. Fixed: the fallback runs the recipe as itself
-  and samples uptime/restarts, GPU memory, CPU and `/v1/models` every 30 s (GraphQL has no entrypoint override, so the
-  log file itself cannot be captured that way).
-- Hypothesis for the 30-minute non-start, unconfirmed until the sampled run reads: `--kv-cache-dtype fp8` on an
-  Ampere card (A40, sm_86) under vLLM 0.11, or the ~19 GB weight download with no network volume.
+  confirmed** — RunPod retired REST v1 (`rest.runpod.io`), and `runpod-diagnose.ts`, unlike `createPod`, had no
+  GraphQL path. The parallel research-system session fixed it the same hour (#1418: `createPod` + API v2 container
+  logs); this branch's own GraphQL sampler was dropped in favour of it and the duplicate dispatch (46487950637) was
+  cancelled before it created a pod.
+- **Measured startup** (cheap-lane run 46487780217, #1418's diagnose, recipe `gpt-oss-20b`, RTX A4500 COMMUNITY
+  $0.19/h, ~$0.10): minute 1–27 the host pulled the vLLM 0.11.0 image layers (4.9 GB + 1.3 GB + …); vLLM started at
+  minute 27, compiled and captured graphs in ~32 s, served `/v1/models` at **minute 32**. So a cold pod on a host
+  without the image cached needs > 30 minutes before it can answer — the A40 bench's 30-minute window
+  (46401467902) ended before a cold start could finish, which is consistent with its "not ready" without any GPU
+  defect. **Not yet measured on the A40 itself**; the decision-relevant calibration is one A40 diagnose with a
+  ≥ 40-minute window (the new script's default) — about $0.40 at $0.59/h, inside the standing $2.50/h authorization.
+- The A4500 serving `gpt-oss-20b` at $0.19/h is a measured success of a sub-$1/h card (the owner's preference);
+  its quality and accepted-work-per-dollar on Brain's tasks are not yet benched. Production research continues on
+  the free models (GPU not primary): that calibration does not block any planning or research work.
