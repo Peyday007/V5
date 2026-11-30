@@ -375,7 +375,74 @@ export const RECIPES: Record<string, PodRecipe> = {
     clouds: ['COMMUNITY', 'SECURE'],
     note: 'dense 32B, AWQ ~19 GB on a 48 GB card (A6000/A40), 64K by YaRN with FP8 KV: the director-class operator model',
   },
+  /*
+   * The planning-system assignment's provisional preference (2026-11-30): ONE shared 48 GB card serving the routine
+   * planning, review, improvement and research inference of every role — never a card per reviewer or role. The same
+   * 32B recipe pinned to one card type each, so `runpod-bench recipes: baseline,qwen3-32b-awq-a40,qwen3-32b-awq-l40`
+   * measures quality, throughput and $/accepted on identical work and the L40 is chosen only if the measurement pays
+   * for its higher rate (published secure ~$0.59/h A40, ~$0.82/h L40: preferences, not prices or authorization).
+   * SECURE first: on-demand, so a running planning pass is not interrupted. Nothing here creates a pod.
+   */
+  'qwen3-32b-awq-a40': {
+    key: 'qwen3-32b-awq-a40',
+    model: 'Qwen/Qwen3-32B-AWQ',
+    served: 'Qwen/Qwen3-32B-AWQ',
+    gpus: ['NVIDIA A40'],
+    image: IMAGE_2026,
+    cuda: CUDA_129,
+    maxModelLen: 65536,
+    args: [
+      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '16', '--kv-cache-dtype', 'fp8',
+      '--rope-scaling', '{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":32768}',
+      '--enable-auto-tool-choice', '--tool-call-parser', 'hermes', '--reasoning-parser', 'qwen3',
+    ],
+    containerDiskInGb: 60,
+    minGpuGb: 48,
+    clouds: ['SECURE', 'COMMUNITY'],
+    note: 'shared planning pool: dense 32B AWQ on one A40 48 GB, 64K, 16 sequences shared by every role (planning, review, improvement, research)',
+  },
+  'qwen3-32b-awq-l40': {
+    key: 'qwen3-32b-awq-l40',
+    model: 'Qwen/Qwen3-32B-AWQ',
+    served: 'Qwen/Qwen3-32B-AWQ',
+    gpus: ['NVIDIA L40'],
+    image: IMAGE_2026,
+    cuda: CUDA_129,
+    maxModelLen: 65536,
+    args: [
+      '--gpu-memory-utilization', '0.92', '--max-num-seqs', '16', '--kv-cache-dtype', 'fp8',
+      '--rope-scaling', '{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":32768}',
+      '--enable-auto-tool-choice', '--tool-call-parser', 'hermes', '--reasoning-parser', 'qwen3',
+    ],
+    containerDiskInGb: 60,
+    minGpuGb: 48,
+    clouds: ['SECURE', 'COMMUNITY'],
+    note: 'the A40 recipe on an L40 48 GB, benched beside it: chosen only if measured accepted work per dollar beats the A40',
+  },
 };
+
+/** RunPod's published network-volume rate under 1 TB (docs.runpod.io/accounts-billing/billing, 2026-11-30). */
+export const NETWORK_VOLUME_USD_PER_GB_MONTH = 0.07;
+
+/**
+ * The persistent model and work storage a pod mounts, when one is configured: `BRAIN_RUNPOD_NETWORK_VOLUME_ID` names an
+ * existing network volume (Brain never creates one: it is a billable resource only the owner authorizes). Weights are
+ * cached on it (`HF_HOME`), so a recreated or restarted pod loads without a fresh download, and a checkpoint written
+ * there survives the pod. Brain's coordination and records never live on it — they stay in Brain's database, which
+ * runs whether or not any GPU does. Null when none is configured: then `volumeInGb` 0 and nothing is retained or billed.
+ */
+export function podVolume(env: NodeJS.ProcessEnv = process.env): { networkVolumeId: string; volumeMountPath: string; env: Record<string, string> } | null {
+  const id = (env['BRAIN_RUNPOD_NETWORK_VOLUME_ID'] ?? '').trim();
+  if (!id) return null;
+  return { networkVolumeId: id, volumeMountPath: '/workspace', env: { HF_HOME: '/workspace/hf', BRAIN_CHECKPOINT_DIR: '/workspace/checkpoints' } };
+}
+
+/** What the retained volume costs a month whether compute runs or not; reported apart from compute. Null without one. */
+export function retainedStorageUsdPerMonth(env: NodeJS.ProcessEnv = process.env): number | null {
+  const gb = Number(env['BRAIN_RUNPOD_VOLUME_GB'] ?? '');
+  if (!podVolume(env) || !Number.isFinite(gb) || gb <= 0) return null;
+  return Math.round(gb * NETWORK_VOLUME_USD_PER_GB_MONTH * 100) / 100;
+}
 
 /**
  * The recipe production serves, and the one a lost pod is recreated from. 2026-11-12 21:25
@@ -397,7 +464,9 @@ export function podSpec(
   cloudType: 'SECURE' | 'COMMUNITY' = 'SECURE',
   recipe: PodRecipe = RECIPES['qwen3-4b-legacy']!,
   name = POD_NAME,
+  env: NodeJS.ProcessEnv = process.env,
 ): Record<string, unknown> {
+  const volume = podVolume(env);
   const served = recipe.key === 'qwen3-4b-legacy' ? model : recipe.served;
   const loaded = recipe.key === 'qwen3-4b-legacy' ? model : recipe.model;
   return {
@@ -423,9 +492,11 @@ export function podSpec(
       ...recipe.args,
     ],
     ports: ['8000/http'],
-    // Wiped with the pod; no persistent volume is ever paid for (the API's default is 20 GB).
+    // Wiped with the pod; no pod volume is ever paid for (the API's default is 20 GB). Persistence, when the owner
+    // configured it, is an existing network volume (`podVolume`), which outlives the pod.
     containerDiskInGb: recipe.containerDiskInGb,
     volumeInGb: 0,
+    ...(volume ? { networkVolumeId: volume.networkVolumeId, volumeMountPath: volume.volumeMountPath, env: volume.env } : {}),
   };
 }
 

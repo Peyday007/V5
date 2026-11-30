@@ -1357,6 +1357,24 @@ export async function leasedReviewFor(principalId: string, revisionId: string, n
   return payload.authorPrincipal !== principalId;
 }
 
+/**
+ * The revision `principalId` is reviewing blind: one whose review item it holds a live lease on and on which it has not
+ * yet recorded a verdict. Null when it is not reviewing (an author, an operator reading state, a reviewer already done).
+ */
+export async function blindReviewOf(goalId: string, principalId: string): Promise<string | null> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ correlation_id: string }>(
+    `SELECT correlation_id FROM work_items WHERE work_type = ? AND state = 'LEASED' AND worker_id = ? AND lease_expires_at > ?`,
+    [PLAN_REVIEW_WORK, principalId, new Date().toISOString()],
+  );
+  const revs = new Set((await revisions(goalId)).map((r) => r.revisionId));
+  for (const row of rows) {
+    const revisionId = row.correlation_id?.startsWith('plan-review:') ? row.correlation_id.slice('plan-review:'.length) : null;
+    if (revisionId && revs.has(revisionId) && !(await reviewRecordedBy(goalId, revisionId, principalId))) return revisionId;
+  }
+  return null;
+}
+
 /** Whether a review of `revisionId` by `principalId` is recorded: what completing its review item requires. */
 export async function reviewRecordedBy(goalId: string, revisionId: string, principalId: string): Promise<boolean> {
   return (await events(goalId, PLANNING_EVENTS.review)).some((e) => {
@@ -1580,7 +1598,9 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   const { requiredProbabilityFor } = await import('../goals/plan.ts');
   const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await requiredProbabilityFor(input.goalId, state.contract) });
   const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, qualification, at: new Date().toISOString() };
-  const summary = qualification.qualifies
+  const summary = qualification.qualifies && state.contract.terms.targetCents === null
+    ? `Published starter plan ${rev.revisionId}: checked, independently reviewed and executable; the owner set no numerical target, so no reach is claimed`
+    : qualification.qualifies
     ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
     : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary, detail, actorRef: actorOf(input.actor) });

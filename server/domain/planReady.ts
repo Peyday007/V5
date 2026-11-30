@@ -305,3 +305,20 @@ export function planReadyNotice(f: PlanReadyFacts): { subject: string; text: str
     .join('\n');
   return { subject, text: text.slice(0, 12_000) };
 }
+
+/**
+ * The reviews a viewer may read while it reviews (planning-system assignment, S-0096: reviewers produce their initial
+ * findings independently before seeing one another's conclusions). A viewer that holds the review of `blindRevisionId`
+ * and has not yet recorded its own sees no other reviewer's verdict on that revision — only how many are withheld; its
+ * own, the author's view and every other revision are untouched. Once it records, the window closes. Pure.
+ */
+export function reviewsVisibleTo<T extends Pick<PlanReview, 'revisionId' | 'reviewer'>>(
+  reviews: readonly T[],
+  viewerPrincipal: string,
+  blindRevisionId: string | null,
+): { reviews: T[]; withheld: number } {
+  if (!blindRevisionId) return { reviews: [...reviews], withheld: 0 };
+  const principal = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('/')) : id);
+  const visible = reviews.filter((r) => r.revisionId !== blindRevisionId || principal(r.reviewer.id) === viewerPrincipal);
+  return { reviews: visible, withheld: reviews.length - visible.length };
+}
