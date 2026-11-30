@@ -157,6 +157,15 @@ describe('funding programmes and paying-out payers stay out of revenue goals (fr
     expect(nonCommercialExclusion('Market: US federal grants (NEH cooperative agreements)', 'Win $50,000 of federal grant funding for the museum')).toBeNull();
     expect(payerPaysOut('Dental practices')).toBe(false);
   });
+
+  it('reads a business that pays "from company funds" as a buyer, not as a fund (NIH SBIR route, 2026-11-30)', async () => {
+    const { arrangementExclusion } = await import('../server/domain/paymentNature.ts');
+    const offer = { title: 'NIH SBIR/STTR Phase I application package', offerScope: 'Fixed-fee Phase I application drafting', buyingSignal: null, source: null };
+    expect(arrangementExclusion({ ...offer, payer: 'The applicant small business (founder/CEO), paid from company funds before submission' }, goal)).toBeNull();
+    expect(arrangementExclusion({ ...offer, payer: 'The applicant small business, paying from its operating funds' }, goal)).toBeNull();
+    // A real funder is still read as one.
+    expect(arrangementExclusion({ ...offer, payer: 'The Kresge Foundation (grants to community groups)' }, goal)).toMatch(/not a sale/);
+  });
 });
 
 describe('a funder word that names a trade is the trade (planner residuals, 2026-11-25)', () => {
