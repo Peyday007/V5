@@ -80,7 +80,8 @@ async function main(): Promise<void> {
       const r = await readSource(url, { caller: 'bench-baseline' });
       if (r.readable) {
         readable += 1;
-        chars += r.text.length;
+        // What the old tool sent: the whole source object, as JSON.
+        chars += JSON.stringify({ source: r }).length;
         fs.writeFileSync(path.join(outDir, `baseline_${safe(f.id)}_${safe(url)}.txt`), r.text);
       }
     }
@@ -112,7 +113,9 @@ async function main(): Promise<void> {
       seen.add(r.sha256);
       const ex = excerptsFor(r.text, f.query);
       const text = ex.map((e) => e.text).join('\n');
-      chars += text.length;
+      // What the tool sends for this source, as JSON (excerpts as strings, figures without sentences).
+      const figs = figuresIn(ex.map((e) => e.text)).map(({ sentence: _s, ...f }) => f);
+      chars += JSON.stringify({ url, readable: true, finalUrl: r.finalUrl, retrievedAt: r.retrievedAt, sha256: r.sha256, saved: r.saved, excerpts: ex.map((e) => e.text), figures: figs }).length;
       shown.set(`${f.id}|${url}`, text);
       bySource.push({ url, figures: figuresIn(ex.map((e) => e.text)) });
       fs.writeFileSync(path.join(outDir, `saved_${safe(f.id)}_${safe(url)}.txt`), text);
@@ -155,6 +158,22 @@ async function main(): Promise<void> {
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ baseline: { networkReads: report.baseline.networkReads, charsToWorker: report.baseline.charsToWorker, elapsedMs: baselineMs }, saved: { networkReads: report.saved.networkReads, charsToWorker: report.saved.charsToWorker, elapsedMs: savedMs }, retention: report.retention }, null, 1));
   await closeDatabase();
+  // `--assert`: fail unless the saved route kept every quoted passage, read the network
+  // less, sent the worker less, and answered the follow-up fragment from what was saved.
+  if (process.argv.includes('--assert')) {
+    const last = saved[saved.length - 1] ?? {};
+    const problems = [
+      report.retention.checked > 0 && report.retention.retained === report.retention.checked ? null : 'a quoted passage was not retained',
+      report.saved.networkReads < report.baseline.networkReads ? null : 'no fewer network reads',
+      report.saved.charsToWorker < report.baseline.charsToWorker ? null : 'no less sent to the worker',
+      fragments.length < 2 || (Number(last['networkReads']) === 0 && Number(last['reusedFromSaved']) > 0) ? null : 'the follow-up fragment did not reuse saved sources',
+    ].filter(Boolean);
+    if (problems.length) {
+      console.error(`ASSERT FAILED: ${problems.join('; ')}`);
+      process.exit(1);
+    }
+    console.log('ASSERT OK');
+  }
 }
 
 main().catch(async (error) => {

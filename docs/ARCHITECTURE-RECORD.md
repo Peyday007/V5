@@ -17783,13 +17783,18 @@ opened, this decides *whether it needs opening*.
 the fixed-price Klaviyo/Shopify campaign pack, plus the same route's
 cost-and-timing follow-up; 8 real public URLs, 2 of them unreadable on both
 routes). Baseline (one read per URL per fragment, whole text) against saved
-(batched, reused, excerpts): network reads 12 → 8, characters into the worker's
-context 116,373 → 32,448 (−72%), all 14 load-bearing passages a worker quoted
-from the full texts still shown; elapsed 4.7 s → 1.0 s with the baseline run
-first and 3.0 s → 1.4 s with the saved route first (part of the gain is the
-batch's concurrency, part the follow-up's zero network reads). Token counts
-and subscription usage are not exposed per call to this code, so characters are
-the measured quantity.
+(batched, reused, excerpts), measured as the JSON each tool actually sends the
+worker: network reads 12 → 8, characters into the worker's context 124,581 →
+52,377 (−58%), and all 14 load-bearing passages a worker quoted from the full
+texts still shown; elapsed 4.5 s → 0.8 s with the baseline run first and 3.0 s →
+1.2 s with the saved route first (part of the gain is the batch's concurrency,
+part the follow-up's zero network reads). The first release returned each
+excerpt as an object and repeated every sentence in the comparison; on
+production that turned 19K characters of excerpts into ~36K of JSON, so
+excerpts are now plain strings (`qualifiers` names the kept caveats), the
+comparison carries no sentences, and `reads.payloadChars` reports the size sent.
+Token counts and subscription usage are not exposed per call to this code, so
+characters are the measured quantity.
 
 **What was installed, and what was not (2026-11-30).** The official
 `superpowers` plugin (debugging, TDD, verification and plan skills) is enabled
