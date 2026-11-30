@@ -113,6 +113,19 @@ let run = '';
  */
 let asIdentity: { workerId: string; credentialId: string } | null = null;
 
+/**
+ * A second principal for verification. The principal that researched a fragment may not verify it
+ * (`verifierAdmission`), so a compliant packet has at least two, and the suite speaks as each.
+ */
+let verifierId = '';
+/** Who holds each item this suite claimed, so a later call on that item speaks as its holder. */
+const holders = new Map<string, { workerId: string; credentialId: string }>();
+
+function claimIdentity(type: string): { workerId: string; credentialId: string } {
+  if (asIdentity) return asIdentity;
+  return type === 'RESEARCH_VERIFY' ? { workerId: verifierId, credentialId: 'cred_verifier' } : { workerId, credentialId: 'cred_test' };
+}
+
 async function principalFor(scopes: WorkerScope[]): Promise<Principal> {
   const identity = asIdentity ?? { workerId, credentialId: 'cred_test' };
   return {
@@ -214,6 +227,8 @@ async function call(
 ): Promise<Record<string, unknown>> {
   const tool = findTool(name);
   if (!tool) throw new Error(`no such tool: ${name}`);
+  const holder = !asIdentity && typeof args['work_item_id'] === 'string' ? holders.get(args['work_item_id']) : undefined;
+  if (holder && holder.workerId !== workerId) return as(holder, () => call(name, args, scopes));
   const outcome = await tool.run(args, {
     principal: await principalFor(scopes),
     requestId: `req_${Math.random().toString(36).slice(2)}`,
@@ -388,6 +403,18 @@ beforeEach(async () => {
     projectId: project.id,
     principalType: 'WORKER',
     principalId: worker.id,
+    role: 'MEMBER',
+    scopes: FULL,
+    grantedByType: 'SYSTEM',
+    grantedById: 'seed',
+  });
+  const verifier = await createWorker({ name: 'test-verifier', displayName: 'Test Verifier', createdByType: 'SYSTEM', createdById: 'seed' });
+  verifierId = verifier.id;
+  holders.clear();
+  await grantMembership({
+    projectId: project.id,
+    principalType: 'WORKER',
+    principalId: verifier.id,
     role: 'MEMBER',
     scopes: FULL,
     grantedByType: 'SYSTEM',
@@ -2780,7 +2807,7 @@ describe('the audit passes', () => {
 
   /** Claim whatever the runner queued next, rather than queueing it ourselves. */
   async function claimNext(type: string): Promise<ClaimedWork> {
-    const identity = asIdentity ?? { workerId, credentialId: 'cred_test' };
+    const identity = claimIdentity(type);
     const [claimed] = await claimWork({
       // The production rule, in the tests. Claiming without it would let a test
       // lease an audit item the live queue would have refused, and the suite
@@ -2797,6 +2824,7 @@ describe('the audit passes', () => {
       workTypes: [type],
     });
     if (!claimed) throw new Error(`the runner queued no ${type}`);
+    holders.set(claimed.workItemId, identity);
     return claimed;
   }
 
@@ -4130,7 +4158,7 @@ describe('the packet check before synthesis', () => {
 
 /** Claim whatever the runner queued next, rather than queueing it ourselves. */
 async function claimNextOf(type: string): Promise<ClaimedWork> {
-  const identity = asIdentity ?? { workerId, credentialId: 'cred_test' };
+  const identity = claimIdentity(type);
   const [claimed] = await claimWork({
     admit: auditAdmission(
       await lineageForWorker({
@@ -4144,6 +4172,7 @@ async function claimNextOf(type: string): Promise<ClaimedWork> {
     workTypes: [type],
   });
   if (!claimed) throw new Error(`nothing claimable of type ${type}`);
+  holders.set(claimed.workItemId, identity);
   return claimed;
 }
 
@@ -4191,7 +4220,7 @@ describe('a packet stranded behind a failed prerequisite, to terminal completion
   async function claimQueued(type: string, fragmentId?: string): Promise<ClaimedWork> {
     const held: ClaimedWork[] = [];
     for (let round = 0; round < 8; round += 1) {
-      const identity = asIdentity ?? { workerId, credentialId: 'cred_test' };
+      const identity = claimIdentity(type);
       const [claimed] = await claimWork({
         admit: auditAdmission(
           await lineageForWorker({
@@ -4205,6 +4234,7 @@ describe('a packet stranded behind a failed prerequisite, to terminal completion
         workTypes: [type],
       });
       if (!claimed) break;
+      holders.set(claimed.workItemId, identity);
       const item = await getWorkItem(claimed.workItemId);
       if (!fragmentId || item?.fragmentId === fragmentId) {
         for (const other of held) await releaseWork(ownershipOf(other), 'not this fragment');

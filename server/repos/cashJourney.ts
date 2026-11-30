@@ -186,6 +186,22 @@ export async function insertAgreement(input: {
   return { row: mapAgreement(row!), created: s(row!.id) === id };
 }
 
+/** `agreementsFor` for many openings, one statement per 200 ids; each list in the same order (created_at, id). */
+export async function agreementsForMany(opportunityIds: readonly string[]): Promise<Map<string, CashAgreement[]>> {
+  const out = new Map<string, CashAgreement[]>();
+  const unique = [...new Set(opportunityIds)];
+  for (const id of unique) out.set(id, []);
+  for (let i = 0; i < unique.length; i += 200) {
+    const chunk = unique.slice(i, i + 200);
+    const rows = await getDb().all<Row>(
+      `SELECT * FROM cash_agreements WHERE opportunity_id IN (${chunk.map(() => '?').join(', ')}) ORDER BY opportunity_id, created_at, id`,
+      chunk,
+    );
+    for (const row of rows) out.get(String(row['opportunity_id']))?.push(mapAgreement(row));
+  }
+  return out;
+}
+
 export async function agreementsFor(opportunityId: string, projectId?: string): Promise<CashAgreement[]> {
   if (projectId && inReadScope()) {
     const all = await scopedRead(`agreements:${projectId}`, async () =>

@@ -722,6 +722,195 @@ async function rowBytes(): Promise<void> {
   await show('research_claims by project (accepted read)', `SELECT f.project_id, COUNT(*) AS n, ${mb('pg_column_size(c.*)')} AS row_mb FROM research_claims c JOIN research_fragments f ON f.id = c.fragment_id GROUP BY f.project_id ORDER BY COUNT(*) DESC LIMIT 3`);
 }
 
+
+async function routingWhy(goalId: string): Promise<void> {
+  /*
+   * Why routines sit idle beside admissible bins, and who verified what for one
+   * goal: dispatch outcomes and assignment refusals in the last hour grouped by
+   * reason, the goal's bins by state, and — for every research fragment of the
+   * goal's project accepted or verified in 24 h — whether the verifier was the
+   * same worker principal as the researcher. Read-only.
+   */
+  const db = getDb();
+  const hour = new Date(Date.now() - 3_600_000).toISOString();
+  const day = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  console.log(`DIAGNOSE: routing-why ${goalId} since ${hour}`);
+  const grouped = await db.all<{ event_type: string; outcome: string | null; reason: string | null; n: number | string }>(
+    `SELECT event_type, outcome, SUBSTR(COALESCE(reason, ''), 1, 200) AS reason, COUNT(*) AS n
+       FROM bin_events
+      WHERE at >= ? AND event_type IN ('DISPATCH_DEFERRED','DISPATCH_UNROUTED','BIN_ASSIGNMENT_REFUSED','DISPATCH_TICK_FAILED','BIN_ITEM_WITHHELD','DISPATCH_SENT','BIN_ASSIGNED','BIN_TERMINAL','BIN_COMPLETION_REFUSED')
+      GROUP BY event_type, outcome, SUBSTR(COALESCE(reason, ''), 1, 200)
+      ORDER BY n DESC LIMIT 40`,
+    [hour],
+  );
+  for (const r of grouped) console.log(`  ${String(r.n).padStart(6)} ${r.event_type} ${r.outcome ?? '-'} | ${r.reason}`);
+  const project = await db.get<{ project_id: string }>('SELECT project_id FROM workstreams WHERE id = ?', [goalId]);
+  const pid = project?.project_id ?? '';
+  console.log(`  goal project ${pid}`);
+  const states = await db.all<{ state: string; purpose: string | null; n: number | string }>(
+    'SELECT state, purpose, COUNT(*) AS n FROM bins WHERE project_id = ? GROUP BY state, purpose ORDER BY n DESC',
+    [pid],
+  );
+  for (const r of states) console.log(`  bins ${r.state} ${r.purpose ?? '-'} ${r.n}`);
+  const items = await db.all<{ work_type: string; state: string; n: number | string }>(
+    'SELECT work_type, state, COUNT(*) AS n FROM work_items WHERE project_id = ? AND updated_at >= ? GROUP BY work_type, state ORDER BY work_type, state',
+    [pid, day],
+  );
+  for (const r of items) console.log(`  items24h ${r.work_type} ${r.state} ${r.n}`);
+  // Who researched and who verified each fragment, from the append-only lease history.
+  const pairs = await db.all<{ fragment_id: string; fw: string | null; vw: string | null }>(
+    `SELECT v.fragment_id,
+            (SELECT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+              WHERE f.fragment_id = v.fragment_id AND f.work_type = 'RESEARCH_FRAGMENT' AND l.outcome = 'SUCCEEDED'
+              ORDER BY l.claimed_at DESC LIMIT 1) AS fw,
+            (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = v.id AND l.outcome = 'SUCCEEDED'
+              ORDER BY l.claimed_at DESC LIMIT 1) AS vw
+       FROM work_items v
+      WHERE v.project_id = ? AND v.work_type = 'RESEARCH_VERIFY' AND v.state = 'SUCCEEDED' AND v.updated_at >= ? AND v.fragment_id IS NOT NULL
+      LIMIT 300`,
+    [pid, new Date(Date.now() - 7 * 24 * 3_600_000).toISOString()],
+  );
+  let same = 0;
+  let distinct = 0;
+  let unknown = 0;
+  for (const p of pairs) {
+    if (!p.fw || !p.vw) unknown += 1;
+    else if (p.fw === p.vw) same += 1;
+    else distinct += 1;
+  }
+  console.log(`  verify-independence 7d pairs=${pairs.length} samePrincipal=${same} distinct=${distinct} unknown=${unknown}`);
+  for (const p of pairs.filter((x) => x.fw && x.fw === x.vw).slice(0, 8)) console.log(`    SAME ${p.fragment_id} ${p.fw}`);
+  const unrouted = await db.all<{ project_id: string | null; slug: string | null; n: number | string }>(
+    `SELECT b.project_id, (SELECT p.slug FROM projects p WHERE p.id = b.project_id) AS slug, COUNT(*) AS n
+       FROM bin_events e JOIN bins b ON b.id = e.bin_id
+      WHERE e.event_type = 'DISPATCH_UNROUTED' AND e.at >= ? GROUP BY b.project_id ORDER BY n DESC LIMIT 15`,
+    [hour],
+  );
+  for (const u of unrouted) console.log(`  unrouted1h ${u.project_id} ${u.slug ?? '-'} ${u.n}`);
+  const routineWorkers = await db.all<{ worker_id: string; name: string | null; routines: number | string }>(
+    `SELECT r.worker_id, (SELECT k.name FROM workers k WHERE k.id = r.worker_id) AS name, COUNT(*) AS routines
+       FROM fleet_routines r WHERE r.state = 'ENABLED' AND r.worker_id IS NOT NULL GROUP BY r.worker_id`,
+    [],
+  );
+  {
+    const iso = new Date().toISOString();
+    const unroutedSince = new Date(Date.now() - 15 * 60_000).toISOString();
+    const exe = await db.all<{ slug: string | null; purpose: string | null; n: number | string; ever: number | string }>(
+      `SELECT (SELECT p.slug FROM projects p WHERE p.id = bins.project_id) AS slug, bins.purpose AS purpose, COUNT(*) AS n,
+              SUM(CASE WHEN EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?) THEN 1 ELSE 0 END) AS ever
+         FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+          AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
+        GROUP BY bins.project_id, bins.purpose ORDER BY n DESC LIMIT 25`,
+      [new Date(Date.now() - 6 * 3_600_000).toISOString(), iso, iso, iso, iso, unroutedSince],
+    );
+    for (const e of exe) console.log(`  executable ${e.slug ?? '-'} ${e.purpose ?? '-'} n=${e.n} unroutedWithin6h=${e.ever}`);
+    const sent = await db.all<{ h: string; n: number | string }>(
+      "SELECT SUBSTR(at, 1, 13) AS h, COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_SENT' AND at >= ? GROUP BY SUBSTR(at, 1, 13) ORDER BY h",
+      [day],
+    );
+    console.log(`  sent-by-hour ${sent.map((r) => `${r.h.slice(11)}:${r.n}`).join(' ')}`);
+  }
+  {
+    const live = await db.get<{ instance_id: string; started_at: string; alive_at: string; readings: string | null }>(
+      'SELECT instance_id, started_at, alive_at, readings FROM runtime_liveness ORDER BY alive_at DESC LIMIT 1',
+      [],
+    );
+    try {
+      const r = JSON.parse(live?.readings ?? '{}') as { statements?: Array<Record<string, unknown>>; stalls?: { byActivity?: unknown; profiles?: Array<{ self?: unknown }> } };
+      console.log(`  liveness ${live?.instance_id} ${live?.started_at} -> ${live?.alive_at}`);
+      for (const st of (r.statements ?? []).slice(0, 12)) console.log(`    stmt n=${st['count']} total=${st['totalMs']} wait=${st['waitTotalMs']} ${String(st['key']).slice(0, 140)}`);
+      console.log(`    byActivity ${JSON.stringify(r.stalls?.byActivity ?? null).slice(0, 900)}`);
+      console.log(`    profile0 ${JSON.stringify(r.stalls?.profiles?.[0]?.self ?? null).slice(0, 900)}`);
+    } catch {
+      console.log('  liveness unreadable');
+    }
+    const links = await db.all<{ workstream_id: string; n: number | string }>(
+      "SELECT workstream_id, COUNT(*) AS n FROM workstream_links WHERE kind = 'OPPORTUNITY' AND superseded_at IS NULL GROUP BY workstream_id ORDER BY n DESC LIMIT 8",
+      [],
+    );
+    for (const l of links) console.log(`  opportunity-links ${l.workstream_id} ${l.n}`);
+    const tools = await db.all<{ k: string; n: number | string }>(
+      "SELECT SUBSTR(COALESCE(reason, outcome, ''), 1, 60) AS k, COUNT(*) AS n FROM bin_events WHERE at >= ? AND event_type LIKE 'PLANNING%' GROUP BY SUBSTR(COALESCE(reason, outcome, ''), 1, 60) ORDER BY n DESC LIMIT 8",
+      [hour],
+    ).catch(() => []);
+    for (const t of tools) console.log(`  planning-events1h ${t.n} ${t.k}`);
+  }
+  for (const w of routineWorkers) {
+    const m = await db.get<{ scopes: string | null; revoked_at: string | null }>(
+      "SELECT scopes, revoked_at FROM project_memberships WHERE project_id = ? AND principal_type = 'WORKER' AND principal_id = ?",
+      [pid, w.worker_id],
+    );
+    const rt = await db.get<{ families: string | null; projects: string | null }>(
+      'SELECT * FROM worker_routing WHERE worker_id = ? LIMIT 1',
+      [w.worker_id],
+    ).catch(() => null);
+    console.log(`  routine-worker ${w.worker_id} ${w.name ?? '-'} routines=${w.routines} goalProjectMembership=${m ? (m.revoked_at ? 'REVOKED' : (m.scopes ?? '')) : 'NONE'} routing=${JSON.stringify(rt ?? null).slice(0, 200)}`);
+  }
+  const workers = await db.all<{ worker_id: string; name: string | null; n: number | string }>(
+    `SELECT e.worker_id, (SELECT k.name FROM workers k WHERE k.id = e.worker_id) AS name, COUNT(*) AS n FROM bin_events e
+      WHERE e.at >= ? AND e.event_type IN ('BIN_ITEM_CLAIMED','FREE_LANE_ITEM') AND e.project_id = ? GROUP BY e.worker_id ORDER BY n DESC LIMIT 20`,
+    [day, pid],
+  );
+  for (const w of workers) console.log(`  claimer24h ${w.worker_id} ${w.name ?? '-'} ${w.n}`);
+  const gpu = await db.all<{ at: string; outcome: string | null; reason: string | null }>(
+    "SELECT at, outcome, SUBSTR(COALESCE(reason,''),1,240) AS reason FROM bin_events WHERE event_type = 'RUNPOD_POD' ORDER BY at DESC LIMIT 15",
+    [],
+  );
+  for (const g of gpu) console.log(`  runpod ${g.at} ${g.outcome ?? '-'} ${g.reason}`);
+}
+
+async function acceptedByProducer(): Promise<void> {
+  /*
+   * Accepted research per producer, over 72 hours, for every project: each fragment the
+   * gate settled (ACCEPTED or BLOCKED) attributed to the worker whose RESEARCH_FRAGMENT
+   * lease SUCCEEDED, and — for the free lane — the model named on that item's
+   * FREE_LANE_ITEM SUBMITTED row. Accepted claims are counted from research_claims.
+   * Read-only.
+   */
+  const db = getDb();
+  const since = new Date(Date.now() - 72 * 3_600_000).toISOString();
+  const base = await db.all<{ fid: string; status: string; wid: string; worker: string | null; claims: number | string | null }>(
+    `SELECT f.id AS fid, f.status AS status, w.id AS wid,
+            (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = w.id AND l.outcome = 'SUCCEEDED' ORDER BY l.claimed_at DESC LIMIT 1) AS worker,
+            (SELECT COUNT(*) FROM research_claims c WHERE c.fragment_id = f.id AND c.accepted = 1) AS claims
+       FROM research_fragments f
+       JOIN work_items w ON w.fragment_id = f.id AND w.work_type = 'RESEARCH_FRAGMENT' AND w.state = 'SUCCEEDED'
+      WHERE f.updated_at >= ? AND f.status IN ('ACCEPTED', 'BLOCKED', 'REJECTED')`,
+    [since],
+  );
+  // The free lane's model per item, from the type-indexed event scan, matched in memory.
+  const submitted = await db.all<{ work_item_id: string | null; reason: string | null }>(
+    "SELECT work_item_id, reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? AND outcome = 'SUBMITTED'",
+    [new Date(Date.parse(since) - 24 * 3_600_000).toISOString()],
+  );
+  const modelOf = new Map<string, string>();
+  for (const e of submitted) if (e.work_item_id && e.reason) modelOf.set(e.work_item_id, e.reason);
+  const names = new Map((await db.all<{ id: string; name: string }>('SELECT id, name FROM workers', [])).map((w) => [w.id, w.name]));
+  const rows = base.map((r) => ({ status: r.status, worker: r.worker, name: r.worker ? names.get(r.worker) ?? null : null, model: modelOf.get(r.wid) ?? null, claims: r.claims }));
+  const key = (r: (typeof rows)[number]): string => {
+    const m = r.model?.replace(/^model /, '').split(':')[0] ?? null;
+    return m ? `free-lane ${m}` : `worker ${r.name ?? r.worker ?? '-'}`;
+  };
+  const agg = new Map<string, { accepted: number; failed: number; claims: number }>();
+  for (const r of rows) {
+    const k = key(r);
+    const a = agg.get(k) ?? { accepted: 0, failed: 0, claims: 0 };
+    if (r.status === 'ACCEPTED') a.accepted += 1;
+    else a.failed += 1;
+    a.claims += Number(r.claims ?? 0);
+    agg.set(k, a);
+  }
+  console.log(`DIAGNOSE: accepted-by-producer since ${since} fragments=${rows.length}`);
+  for (const [k, a] of [...agg.entries()].sort((x, y) => y[1].accepted - x[1].accepted)) {
+    console.log(`  ${k.padEnd(48)} accepted ${a.accepted}  failed ${a.failed}  acceptRate ${a.accepted + a.failed > 0 ? Math.round((100 * a.accepted) / (a.accepted + a.failed)) : 0}%  acceptedClaims ${a.claims}`);
+  }
+  const hours = await db.all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(f.updated_at, 1, 13) AS h, COUNT(*) AS n FROM research_fragments f WHERE f.updated_at >= ? AND f.status = 'ACCEPTED' GROUP BY SUBSTR(f.updated_at, 1, 13) ORDER BY h`,
+    [since],
+  );
+  console.log(`  accepted-fragments-by-hour ${hours.map((r) => `${r.h.slice(5).replace('T', ' ')}:${r.n}`).join(' ')}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -737,6 +926,8 @@ async function main(): Promise<void> {
     else if (command === 'heap-sources') await heapSources();
     else if (command === 'heap-profile') await heapProfile();
     else if (command === 'row-bytes') await rowBytes();
+    else if (command === 'accepted-by-producer') await acceptedByProducer();
+    else if (command === 'routing-why') await routingWhy(process.argv[3] ?? '');
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
