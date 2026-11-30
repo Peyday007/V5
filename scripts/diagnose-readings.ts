@@ -869,17 +869,29 @@ async function acceptedByProducer(): Promise<void> {
    */
   const db = getDb();
   const since = new Date(Date.now() - 72 * 3_600_000).toISOString();
-  const rows = await db.all<{ status: string; worker: string | null; name: string | null; model: string | null; day: string; claims: number | string | null }>(
-    `SELECT f.status AS status, l.worker_id AS worker, (SELECT k.name FROM workers k WHERE k.id = l.worker_id) AS name,
-            (SELECT e.reason FROM bin_events e WHERE e.work_item_id = w.id AND e.event_type = 'FREE_LANE_ITEM' AND e.outcome = 'SUBMITTED' ORDER BY e.at DESC LIMIT 1) AS model,
-            SUBSTR(f.updated_at, 1, 10) AS day,
+  const base = await db.all<{ fid: string; status: string; wid: string; worker: string | null; claims: number | string | null }>(
+    `SELECT f.id AS fid, f.status AS status, w.id AS wid,
+            (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = w.id AND l.outcome = 'SUCCEEDED' ORDER BY l.claimed_at DESC LIMIT 1) AS worker,
             (SELECT COUNT(*) FROM research_claims c WHERE c.fragment_id = f.id AND c.accepted = 1) AS claims
        FROM research_fragments f
-       JOIN work_items w ON w.fragment_id = f.id AND w.work_type = 'RESEARCH_FRAGMENT'
-       JOIN work_leases l ON l.work_item_id = w.id AND l.outcome = 'SUCCEEDED'
+       JOIN work_items w ON w.fragment_id = f.id AND w.work_type = 'RESEARCH_FRAGMENT' AND w.state = 'SUCCEEDED'
       WHERE f.updated_at >= ? AND f.status IN ('ACCEPTED', 'BLOCKED', 'REJECTED')`,
     [since],
   );
+  // The free lane's model per item, from the type-indexed event scan, matched in memory.
+  const lane = await db.all<{ work_item_id: string; reason: string | null }>(
+    "SELECT work_item_id, reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? AND outcome = 'SUCCEEDED_PLACEHOLDER'",
+    [since],
+  ).catch(() => []);
+  void lane;
+  const submitted = await db.all<{ work_item_id: string | null; reason: string | null }>(
+    "SELECT work_item_id, reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? AND outcome = 'SUBMITTED'",
+    [new Date(Date.parse(since) - 24 * 3_600_000).toISOString()],
+  );
+  const modelOf = new Map<string, string>();
+  for (const e of submitted) if (e.work_item_id && e.reason) modelOf.set(e.work_item_id, e.reason);
+  const names = new Map((await db.all<{ id: string; name: string }>('SELECT id, name FROM workers', [])).map((w) => [w.id, w.name]));
+  const rows = base.map((r) => ({ status: r.status, worker: r.worker, name: r.worker ? names.get(r.worker) ?? null : null, model: modelOf.get(r.wid) ?? null, claims: r.claims }));
   const key = (r: (typeof rows)[number]): string => {
     const m = r.model?.replace(/^model /, '').split(':')[0] ?? null;
     return m ? `free-lane ${m}` : `worker ${r.name ?? r.worker ?? '-'}`;
