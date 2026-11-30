@@ -22,7 +22,7 @@
  * be explained in September after the contract has moved on.
  */
 import { createHash } from 'node:crypto';
-import type { Bin, BinManifest, BinUnitSpec } from '../../domain/types.ts';
+import type { Bin, BinManifest, BinUnitSpec, WorkItem } from '../../domain/types.ts';
 import { listBinUnitResults } from '../../repos/bins.ts';
 import { getOrchestration } from '../../repos/research.ts';
 import { listWorkItemsForBin, listWorkItemsForOrchestration } from '../../repos/workQueue.ts';
@@ -882,11 +882,54 @@ async function evaluateFactoryDelivery(bin: Bin): Promise<ContractVerdict> {
  * read by the planning adapter, never here.
  */
 async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
-  const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
+  return judgePlanReview(await listWorkItemsForBin({ id: bin.id, orchestrationId: null }));
+}
+
+/** The fields of a work item `PLAN_REVIEW_V1` reads. */
+export type PlanReviewItem = Pick<WorkItem, 'id' | 'workType' | 'state' | 'attemptCount' | 'maxAttempts'>;
+
+/**
+ * Why no worker can complete this review item, or null when one still can.
+ *
+ * `RESEARCH_PACKET_V1` already turns a state no worker can fix into HUMAN
+ * (`researchPacketParks`); this contract had no such rule, so a FAILED item —
+ * or a QUEUED one whose attempts are spent, which `claimWork` never hands out
+ * again (`attempt_count < max_attempts` is in its claim) — kept the bin at
+ * RETRY with "claim it with brain_bin_next_item". Every activation bounced off
+ * it until the bin's own six attempts ran out (production, 2026-11: 7 of 26
+ * PLAN_REVIEW bins ended NEEDS_HUMAN that way, with the PLAN_VERIFY item still
+ * "not complete"). A LEASED item is someone's live attempt and is never parked
+ * here: when its last lease lapses the queue fails it
+ * (`failExhaustedExpiredLeases`), and then it is FAILED.
+ *
+ * Pure, so the HUMAN answer is a function of the rows alone, read by the
+ * evaluator and by the test with the same rule.
+ */
+export function planReviewItemParkReason(item: PlanReviewItem): string | null {
+  if (item.state === 'FAILED') {
+    return (
+      `The ${item.workType} item ${item.id} is FAILED, so no worker can claim or complete it. ` +
+      'A replacement review is a new item, and deciding whether to issue one is not work a worker of this bin can do.'
+    );
+  }
+  if (item.state === 'QUEUED' && item.attemptCount >= item.maxAttempts) {
+    return (
+      `The ${item.workType} item ${item.id} is QUEUED with its attempts spent ` +
+      `(${item.attemptCount} of ${item.maxAttempts}), so the queue will not hand it to any worker again.`
+    );
+  }
+  return null;
+}
+
+/** The `PLAN_REVIEW_V1` verdict over a bin's work items. */
+export function judgePlanReview(items: readonly PlanReviewItem[]): ContractVerdict {
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
   const observed = { items: items.length, open: open.length };
   if (items.length === 0) return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], observed);
   if (open.length) {
+    const parked = open.map(planReviewItemParkReason).filter((reason): reason is string => reason !== null);
+    // One item beyond a worker is enough: the bin is satisfied only when every item is, so it could never be.
+    if (parked.length) return refuse('HUMAN', parked, { ...observed, parked: parked.length });
     return refuse('RETRY', [`The ${open.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
   }
   return satisfied(observed);
