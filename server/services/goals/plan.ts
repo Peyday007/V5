@@ -3483,7 +3483,8 @@ export function revisionPortfolioInput(
   const caps = [terms.totalSpendCapCents, terms.exposureCapCents].filter((x): x is number => x !== null);
   const ceiling = caps.length > 0 ? Math.min(...caps) / 100 : base.capitalCeiling;
   const hours = terms.ownerHoursPerWeek !== null ? Math.min((terms.ownerHoursPerWeek * window) / 7, base.hours ?? Number.POSITIVE_INFINITY) : (base.hours ?? null);
-  const remaining = Math.max(0, terms.targetCents / 100 - context.collected);
+  // A starter plan (no numerical target) has nothing to collect toward; reach is not what it is judged on.
+  const remaining = terms.targetCents === null ? 0 : Math.max(0, terms.targetCents / 100 - context.collected);
   applied.push(`contract: ${remaining} still to collect, ceiling ${ceiling ?? 'none'}, before proof ${terms.preProofSpendCapCents === null ? (base.beforeProof ?? 'none') : terms.preProofSpendCapCents / 100}, owner hours ${hours ?? 'unlimited'}`);
   if (openings.length === 0) return { input: null, applied, gaps };
   const { reserve: _reserve, ...limits } = base;
@@ -6833,7 +6834,16 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<void>
   } catch (error) {
     console.warn(`goal ${goalId}: planning continuation failed: ${String((error as Error)?.message ?? error)}`);
   }
+  // The forecast is recorded when it changes (at most hourly), so a later finish measures how far off it was (§113).
+  if (now.getTime() - (lastForecast.get(goalId) ?? 0) >= PLANNING_FORECAST_MS) {
+    lastForecast.set(goalId, now.getTime());
+    const { recordPlanningForecast } = await import('../planning/planningMeter.ts');
+    await recordPlanningForecast(goalId, now).catch((error: unknown) => console.warn(`goal ${goalId}: planning forecast failed: ${String((error as Error)?.message ?? error)}`));
+  }
 }
+/** How often a planning goal's forecast is re-read for recording; it is appended only when it changed. */
+export const PLANNING_FORECAST_MS = 60 * 60_000;
+const lastForecast = new Map<string, number>();
 
 export async function advanceGoalPlans(
   now: Date = new Date(),

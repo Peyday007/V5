@@ -43,6 +43,7 @@ import {
   MEASURE_MAX_HOURS,
   METRICS,
   packetWeaknesses,
+  planningDefectWeaknesses,
   ownerInterventionWeaknesses,
   rankCandidates,
   riskForScope,
@@ -63,7 +64,7 @@ import {
 } from '../../repos/improvement.ts';
 import { BRAIN_PROJECT_SLUG, BRAIN_REPOSITORY_ID } from '../../domain/binPurpose.ts';
 import { RELEASE_EXCLUDED_PATHS } from '../../domain/factoryRelease.ts';
-import { claimRejections, freeLaneFailures, ownerInterventions, packetOutcomes, readMetric } from './scoreboard.ts';
+import { claimRejections, freeLaneFailures, ownerInterventions, packetOutcomes, planningDefects, readMetric } from './scoreboard.ts';
 import { improvementPerson, improvementSwitch } from './authority.ts';
 import { ROUTING_MARKER } from '../../domain/engineeringDirector.ts';
 import type { ExistingMatch } from '../selfmodel/gapLoop.ts';
@@ -153,7 +154,9 @@ async function detectAll(now: Date): Promise<{ weaknesses: Weakness[]; originate
   const claims = await claimRejections(week, to);
   const packets = await packetOutcomes(week, to);
   const asks = await ownerInterventions(week, to);
+  const planning = await planningDefects(week, to).catch(() => ({ checks: 0, defective: 0, causes: [] }));
   const detected = [
+    ...planningDefectWeaknesses(planning.causes, planning.checks),
     ...ownerInterventionWeaknesses(asks.causes, asks.total),
     ...freeLaneWeaknesses(lane.failures, lane.attempts, recentLane),
     ...claimRejectionWeaknesses(claims.rejections, claims.claims),

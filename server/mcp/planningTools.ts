@@ -108,8 +108,19 @@ const contextTool: McpTool = {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
-    const { planningContext } = await import('../services/planning/sessionPlanning.ts');
-    return { projectId, value: await guarded(() => planningContext(goalId)) };
+    const { planningContext, blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
+    const { reviewsVisibleTo } = await import('../domain/planReady.ts');
+    const blind = await blindReviewOf(goalId, principal.id);
+    return {
+      projectId,
+      value: await guarded(async () => {
+        const ctx = await planningContext(goalId);
+        // A reviewer holding a review it has not recorded does not see another reviewer's verdict on that revision.
+        if (!blind || !ctx.lastReview) return ctx;
+        const { reviews, withheld } = reviewsVisibleTo([ctx.lastReview], principal.id, blind);
+        return { ...ctx, lastReview: reviews[0] ?? null, reviewsWithheld: withheld };
+      }),
+    };
   },
 };
 
@@ -417,7 +428,36 @@ const stateTool: McpTool = {
     const { planningState, planningContinuation } = await import('../services/planning/sessionPlanning.ts');
     // What the goal's planning still has to do: a finding, a review or a publication is never read as the end of it.
     const continuation = await planningContinuation(goalId).then(({ facts: _f, projectId: _p, authorPrincipal: _a, ...rest }) => rest).catch(() => null);
-    return { projectId, value: { ...(await planningState(goalId)), continuation } as unknown as Record<string, unknown> };
+    const state = await planningState(goalId);
+    // Independent first findings: a reviewer holding a review it has not recorded sees no other verdict on that revision.
+    const { blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
+    const { reviewsVisibleTo } = await import('../domain/planReady.ts');
+    const blind = await blindReviewOf(goalId, principal.id);
+    const visible = reviewsVisibleTo(state.reviews, principal.id, blind);
+    return { projectId, value: { ...state, reviews: visible.reviews, ...(blind ? { reviewsWithheld: visible.withheld, reviewingBlind: blind } : {}), continuation } as unknown as Record<string, unknown> };
+  },
+};
+
+const reportTool: McpTool = {
+  name: 'brain_planning_report',
+  title: 'Planning: progress, time, cost and forecast',
+  description:
+    'One goal’s planning report, read from Brain’s rows: what is running, waiting, blocked or complete; what delayed or failed; ' +
+    'what remains; each finding routed to its return path (research, recalculation, candidate development, delivery ' +
+    'verification, revision, or engineering repair of Brain) and grouped by mechanism, with what each revision repaired and ' +
+    'which repairs were ineffective; time per stage (active, queue, retries, loop); compute and money (GPU pool measured ' +
+    'spend, retained storage, the flat subscription — estimates never added to charges); this plan’s readiness apart from ' +
+    'Brain’s general reliability; and a completion forecast with its basis, uncertainty, bottleneck, the requested deadline ' +
+    'kept apart, the smallest calibration where durations are unmeasured, and what one more or one fewer worker would change. ' +
+    'Every figure says whether it is MEASURED, DERIVED, FORECAST or UNKNOWN, and its source.',
+  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
+  annotations: { title: 'Planning: report', ...READ_ONLY },
+  run: async (args, { principal }) => {
+    const goalId = requiredString(args, 'goal_id');
+    const projectId = await goalProject(goalId);
+    await authorize(principal, projectId, 'READ', 'project:read');
+    const { planningReport } = await import('../services/planning/planningMeter.ts');
+    return { projectId, value: (await planningReport(goalId)) as unknown as Record<string, unknown> };
   },
 };
 
@@ -439,4 +479,4 @@ export const fitted = (tool: McpTool): McpTool => ({
     return value && typeof value === 'object' && !Array.isArray(value) ? { ...out, value: fitContext(value as Record<string, unknown>, APP_RESULT_BUDGET_BYTES) } : out;
   },
 });
-export const PLANNING_TOOLS: readonly McpTool[] = [contractTool, contextTool, routesTool, brainTool, researchTool, verifyResearchTool, revisionTool, reviewTool, finalizeTool, stateTool].map(fitted);
+export const PLANNING_TOOLS: readonly McpTool[] = [contractTool, contextTool, routesTool, brainTool, researchTool, verifyResearchTool, revisionTool, reviewTool, finalizeTool, stateTool, reportTool].map(fitted);
