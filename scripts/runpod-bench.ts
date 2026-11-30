@@ -93,7 +93,8 @@ async function benchRecipe(key: string): Promise<BenchSummary | null> {
     }
     podId = pod.podId;
     pod.log.forEach((l) => console.log(l));
-    const ready = await waitReady(pod.url, vllmKey, 30);
+    // 50, not 30: a community host's cold start was measured at 32 min (image pull), runpod-diagnose 46487780217.
+    const ready = await waitReady(pod.url, vllmKey, 50);
     console.log(`${ready ? 'READY' : 'NOT READY'} ${key} after ${Math.round((Date.now() - started) / 1000)}s`);
     if (!ready) return null;
     const endpoint: BenchEndpoint = { label: `gpu:${key}`, url: pod.url, key: vllmKey, model: recipe.served, usdPerHour: pod.costPerHr };
