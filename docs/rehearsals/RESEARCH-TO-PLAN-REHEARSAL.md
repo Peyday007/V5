@@ -1,6 +1,6 @@
 # Research-to-plan rehearsal — pass/fail record
 
-Generated 2026-11-30T01:56:38.395Z by `npm run rehearsal` (§125). Every world is an isolated, migrated database; the outside
+Generated 2026-11-30T02:28:34.189Z by `npm run rehearsal` (§125). Every world is an isolated, migrated database; the outside
 world is labelled synthetic fixtures (`https://synthetic.rehearsal.test/…`); nothing here is a real business, buyer,
 payment or success record, and nothing was written to the real goal. A pass shows the machinery constructs a qualifying
 plan when sufficient evidence exists — not that the real goal has that evidence.
@@ -35,10 +35,10 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
     "ownerPhysicalWork": "FORBIDDEN",
     "requiredProbability": 0.9,
     "proven": false,
-    "projectId": "prj_95e37a41f97044ecbb81"
+    "projectId": "prj_276a41f04b3340dab6a3"
   },
   "contractVersion": 1,
-  "contractDigest": "6fdba2ea5d1b1956dc6de201",
+  "contractDigest": "a38d5e9f313e1040bfdacd66",
   "restatementChangedContract": false
 }
 ```
@@ -82,16 +82,16 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
   "firstPass": [
     {
       "candidate": "audit",
-      "revisionId": "rev_db00cc0e7742_6aedb3",
-      "digest": "db00cc0e7742ad55305d462b",
+      "revisionId": "rev_09e55cc61de9_503787",
+      "digest": "09e55cc61de9bfa91589f419",
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "problems": [],
       "gaps": [
-        "cop_f6e05ad6a70e427e949b: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
-        "cop_f6e05ad6a70e427e949b: paymentFees evidence is missing, including an explicit zero if applicable",
-        "cop_f6e05ad6a70e427e949b: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
-        "cop_f6e05ad6a70e427e949b: executionFixedCosts needs a current source covering this contact volume and window"
+        "cop_cd68cd5dd27f4eb39e93: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
+        "cop_cd68cd5dd27f4eb39e93: paymentFees evidence is missing, including an explicit zero if applicable",
+        "cop_cd68cd5dd27f4eb39e93: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
+        "cop_cd68cd5dd27f4eb39e93: executionFixedCosts needs a current source covering this contact volume and window"
       ],
       "arithmetic": {
         "orders": 8,
@@ -110,16 +110,16 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
     },
     {
       "candidate": "labels",
-      "revisionId": "rev_f92491a7c7c8_e232ef",
-      "digest": "f92491a7c7c833b1debd63b2",
+      "revisionId": "rev_7baf072abf96_239e42",
+      "digest": "7baf072abf9603cce4112538",
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "problems": [],
       "gaps": [
-        "cop_476a4781d05d44ac9a0b: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
-        "cop_476a4781d05d44ac9a0b: paymentFees evidence is missing, including an explicit zero if applicable",
-        "cop_476a4781d05d44ac9a0b: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
-        "cop_476a4781d05d44ac9a0b: executionFixedCosts needs a current source covering this contact volume and window"
+        "cop_e26399507a734126832f: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
+        "cop_e26399507a734126832f: paymentFees evidence is missing, including an explicit zero if applicable",
+        "cop_e26399507a734126832f: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
+        "cop_e26399507a734126832f: executionFixedCosts needs a current source covering this contact volume and window"
       ],
       "arithmetic": {
         "orders": 8,
@@ -138,8 +138,8 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
     },
     {
       "candidate": "fitout",
-      "revisionId": "rev_85fd81729e10_1ddfbb",
-      "digest": "85fd81729e1004a4e82d5c05",
+      "revisionId": "rev_b08d51c47f31_9011a1",
+      "digest": "b08d51c47f31bda01ce49a19",
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "problems": [
@@ -166,19 +166,19 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
     },
     {
       "candidate": "staging",
-      "revisionId": "rev_6ab1fef2c733_4f4728",
-      "digest": "6ab1fef2c733a36b0b96ed15",
+      "revisionId": "rev_eda34d76f1a5_6eb2d9",
+      "digest": "eda34d76f1a55da06a20bdc1",
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "problems": [
         "STEP_FIELD_ABSENT: the owner may do no physical work; this step gives it to the owner"
       ],
       "gaps": [
-        "cop_f04dfc9d2a2f4c53a677: hours is assumed (assumption)",
-        "cop_f04dfc9d2a2f4c53a677: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
-        "cop_f04dfc9d2a2f4c53a677: paymentFees evidence is missing, including an explicit zero if applicable",
-        "cop_f04dfc9d2a2f4c53a677: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
-        "cop_f04dfc9d2a2f4c53a677: executionFixedCosts needs a current source covering this contact volume and window"
+        "cop_5d27c4b1c19849999484: hours is assumed (assumption)",
+        "cop_5d27c4b1c19849999484: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
+        "cop_5d27c4b1c19849999484: paymentFees evidence is missing, including an explicit zero if applicable",
+        "cop_5d27c4b1c19849999484: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
+        "cop_5d27c4b1c19849999484: executionFixedCosts needs a current source covering this contact volume and window"
       ],
       "arithmetic": {
         "orders": 8,
@@ -199,11 +199,11 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
   "openQuestionsOnFeasible": [
     "executionPayment",
     "executionRefund",
-    "executionSuccess",
-    "executionFixedCosts",
-    "paymentFees",
     "executionDelivery",
-    "deliveryCapacity"
+    "executionSuccess",
+    "deliveryCapacity",
+    "executionFixedCosts",
+    "paymentFees"
   ],
   "continuation": {
     "status": "ACTIVE",
@@ -483,10 +483,6 @@ plan when sufficient evidence exists — not that the real goal has that evidenc
       {
         "kind": "VERIFY_RESEARCH",
         "state": "WAITING"
-      },
-      {
-        "kind": "VERIFY_RESEARCH",
-        "state": "WAITING"
       }
     ]
   },
@@ -510,163 +506,191 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     {
       "round": 0,
       "field": "buyerVolume",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_2ebe2d5f01124569b65a"
-    },
-    {
-      "round": 0,
-      "field": "revenueRange",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_a085ff5ce90a4c8a99ce"
-    },
-    {
-      "round": 0,
-      "field": "buyerVolume",
       "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_7641f10854d34034a5bd"
+      "claimId": "clm_e04d8c4010644e378416"
     },
     {
       "round": 0,
       "field": "revenueRange",
       "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_241adee118cc42ecaf18"
-    },
-    {
-      "round": 0,
-      "field": "revenueRange",
-      "candidate": "tender",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_771dba2fc9db4f199a89"
-    },
-    {
-      "round": 0,
-      "field": "buyerVolume",
-      "candidate": "tender",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_9073e81064e84203a87b"
-    },
-    {
-      "round": 0,
-      "field": "revenueRange",
-      "candidate": "staging",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_9f4477c6162c44e59a5a"
+      "claimId": "clm_9f03191f1bea4fd887d1"
     },
     {
       "round": 0,
       "field": "buyerVolume",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_1a227f2c03b1476e9144"
+      "claimId": "clm_c1e833a3224443dab3f8"
     },
     {
-      "round": 1,
-      "field": "requiredCapital",
+      "round": 0,
+      "field": "revenueRange",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_bca4cf9bdd62435bbdc6"
+      "claimId": "clm_14c0639ea53b448ba196"
     },
     {
-      "round": 1,
-      "field": "timeToFirstCash",
-      "candidate": "staging",
+      "round": 0,
+      "field": "buyerVolume",
+      "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_69ffdefaaa80438eb22c"
+      "claimId": "clm_1c08987a6fd5454980df"
     },
     {
-      "round": 1,
-      "field": "buyingEvidence",
-      "candidate": "staging",
+      "round": 0,
+      "field": "revenueRange",
+      "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_2454a01c6edb46b0b794"
+      "claimId": "clm_c50085abeb694c5b9b53"
     },
     {
-      "round": 1,
-      "field": "conversionRates",
-      "candidate": "staging",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c5b23a2b7db447a18847"
-    },
-    {
-      "round": 1,
-      "field": "fulfillment",
-      "candidate": "staging",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_0caddbe881c643839567"
-    },
-    {
-      "round": 1,
-      "field": "directCosts",
-      "candidate": "staging",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_698bc06803cc49558f1c"
-    },
-    {
-      "round": 1,
-      "field": "directCosts",
+      "round": 0,
+      "field": "buyerVolume",
       "candidate": "tender",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_6600221459094df79d63"
+      "claimId": "clm_e4f943d5459140488bfa"
+    },
+    {
+      "round": 0,
+      "field": "revenueRange",
+      "candidate": "tender",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_c13300b511f34c57a15d"
     },
     {
       "round": 1,
       "field": "timeToFirstCash",
       "candidate": "tender",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_9d961c44d3464233aca9"
+      "claimId": "clm_4f5d4df8ded44044baec"
     },
     {
       "round": 1,
       "field": "requiredCapital",
       "candidate": "tender",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ff1a351907d441078d2a"
+      "claimId": "clm_e6c848896e8544499bdc"
     },
     {
       "round": 1,
       "field": "conversionRates",
       "candidate": "tender",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_565b9c3fd82144e38b22"
-    },
-    {
-      "round": 1,
-      "field": "fulfillment",
-      "candidate": "tender",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ddaa4795c83c42bbb20b"
+      "claimId": "clm_4d93458ca6584eefa06b"
     },
     {
       "round": 1,
       "field": "buyingEvidence",
       "candidate": "tender",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_bdc74ceb0534412dbfe4"
+      "claimId": "clm_0411dc73993641a68344"
+    },
+    {
+      "round": 1,
+      "field": "directCosts",
+      "candidate": "tender",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_95bd0209588741fd99ab"
+    },
+    {
+      "round": 1,
+      "field": "fulfillment",
+      "candidate": "tender",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_ae44a1a55be347cdbae7"
+    },
+    {
+      "round": 1,
+      "field": "timeToFirstCash",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_9c44b987981c4a6c8174"
     },
     {
       "round": 1,
       "field": "requiredCapital",
-      "candidate": "translation",
+      "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_9da8c036a03b4f46bb98"
+      "claimId": "clm_03ae7f560e4348199553"
+    },
+    {
+      "round": 1,
+      "field": "fulfillment",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_373c4c2b4d514d74b276"
+    },
+    {
+      "round": 1,
+      "field": "buyingEvidence",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_e4b01c8ddd3b43a291b6"
+    },
+    {
+      "round": 1,
+      "field": "directCosts",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_c2975ccd93a9457980ce"
+    },
+    {
+      "round": 1,
+      "field": "conversionRates",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_061a314ee1d54baeb4c8"
+    },
+    {
+      "round": 1,
+      "field": "requiredCapital",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_09a7a7b19305473aa4f5"
+    },
+    {
+      "round": 1,
+      "field": "timeToFirstCash",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_045fbd9f87e146cb9765"
+    },
+    {
+      "round": 1,
+      "field": "buyingEvidence",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_97fc5ff7f51f4d79ae88"
+    },
+    {
+      "round": 1,
+      "field": "conversionRates",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_16865fc0927b4c5c892f"
+    },
+    {
+      "round": 1,
+      "field": "directCosts",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_743e244aeab447259f95"
+    },
+    {
+      "round": 1,
+      "field": "fulfillment",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_af1dfee5563147a0a74f"
     },
     {
       "round": 1,
       "field": "timeToFirstCash",
       "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ffad5dd7d2f14095b552"
-    },
-    {
-      "round": 1,
-      "field": "directCosts",
-      "candidate": "translation",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_58da5f3d13f94691898c"
+      "claimId": "clm_569bc3fd5e144b59bc38"
     },
     {
       "round": 1,
@@ -676,184 +700,136 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 1,
-      "field": "buyingEvidence",
+      "field": "directCosts",
       "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_9579eb3e4c0e410ca187"
+      "claimId": "clm_b8c939251cfb481f933e"
     },
     {
       "round": 1,
       "field": "conversionRates",
       "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_d7b192cc995841038b59"
-    },
-    {
-      "round": 1,
-      "field": "directCosts",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_8b82c97480114d6ba14f"
-    },
-    {
-      "round": 1,
-      "field": "fulfillment",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_6479135c9370428597d2"
+      "claimId": "clm_f5b1597c02444eb7af07"
     },
     {
       "round": 1,
       "field": "requiredCapital",
-      "candidate": "fitout",
+      "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_eff98a51e0b54d0bac04"
-    },
-    {
-      "round": 1,
-      "field": "timeToFirstCash",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c89c434e87164a8ba67c"
-    },
-    {
-      "round": 1,
-      "field": "conversionRates",
-      "candidate": "fitout",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_7d9d29b5f6834fff880f"
+      "claimId": "clm_a793f5a1a14049229ed8"
     },
     {
       "round": 1,
       "field": "buyingEvidence",
-      "candidate": "fitout",
+      "candidate": "translation",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_78ba04441c60424486c7"
+      "claimId": "clm_685f49a22ace408ab385"
     },
     {
       "round": 1,
       "field": "revenueRange",
-      "candidate": "audit",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_1f0b600f5c154164a15c"
-    },
-    {
-      "round": 2,
-      "field": "conversionRates",
-      "candidate": "audit",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c48add09901e4d439a64"
-    },
-    {
-      "round": 2,
-      "field": "requiredCapital",
-      "candidate": "audit",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_6f3dff1e2f1b43a99d2a"
+      "claimId": "clm_ed8be022655d43f99004"
     },
     {
       "round": 2,
       "field": "directCosts",
-      "candidate": "audit",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_0e68ec86477a4cea8e67"
+      "claimId": "clm_7d4fc2868e9449f284f4"
     },
     {
       "round": 2,
       "field": "timeToFirstCash",
-      "candidate": "audit",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_232ee4f9b7cf4f4bb16d"
+      "claimId": "clm_32ab59ab046d496ca697"
+    },
+    {
+      "round": 2,
+      "field": "conversionRates",
+      "candidate": "fitout",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_0927e65dcb144af0bee4"
     },
     {
       "round": 2,
       "field": "fulfillment",
-      "candidate": "audit",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_0008dacff64047d0a1be"
+      "claimId": "clm_324edf053a4a4a5c9b77"
     },
     {
       "round": 2,
       "field": "buyingEvidence",
-      "candidate": "audit",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c7055e8ee6624a2d8b6b"
+      "claimId": "clm_1e39324cbee84d9d883f"
     },
     {
       "round": 2,
       "field": "buyerVolume",
       "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c23a01a0a9fb4ae1ac54"
-    },
-    {
-      "round": 2,
-      "field": "buyerVolume",
-      "candidate": "labels",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ebc61c7aa499494a8663"
+      "claimId": "clm_9eef6deab91e442087f9"
     },
     {
       "round": 2,
       "field": "revenueRange",
-      "candidate": "labels",
+      "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_cf498961706344b8b014"
+      "claimId": "clm_dba00649a82e40369866"
     },
     {
-      "round": 3,
-      "field": "requiredCapital",
-      "candidate": "labels",
+      "round": 2,
+      "field": "buyerVolume",
+      "candidate": "fitout",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_77e217c0a4844279830f"
-    },
-    {
-      "round": 3,
-      "field": "conversionRates",
-      "candidate": "labels",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_cfb840c6e4fa4bc2ad54"
+      "claimId": "clm_be6bf995cfce4a62ad9d"
     },
     {
       "round": 3,
       "field": "timeToFirstCash",
-      "candidate": "labels",
+      "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c659338a14824b68a8e8"
+      "claimId": "clm_a02fa82e7b3b477eac11"
+    },
+    {
+      "round": 3,
+      "field": "requiredCapital",
+      "candidate": "audit",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_0492007ab83144e4987d"
     },
     {
       "round": 3,
       "field": "directCosts",
-      "candidate": "labels",
+      "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_36d497d3cd6d422e8e4a"
-    },
-    {
-      "round": 3,
-      "field": "fulfillment",
-      "candidate": "labels",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_decacf9fe8174efc9833"
+      "claimId": "clm_8b6ddae875ac479baf14"
     },
     {
       "round": 3,
       "field": "buyingEvidence",
-      "candidate": "labels",
+      "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_4f84d95ca7974087b7c3"
+      "claimId": "clm_2980f8ac52d6446eb47a"
     },
     {
-      "round": 0,
-      "field": "executionSuccess",
-      "candidate": "staging",
+      "round": 3,
+      "field": "conversionRates",
+      "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_30232b023ec94fe7b405"
+      "claimId": "clm_6d7c987074c44aadbc61"
     },
     {
-      "round": 0,
-      "field": "executionPayment",
-      "candidate": "staging",
-      "outcome": "UNANSWERED: no record exists"
+      "round": 3,
+      "field": "fulfillment",
+      "candidate": "audit",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_eac7bb56039741c2971d"
     },
     {
       "round": 0,
@@ -863,37 +839,50 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 0,
+      "field": "executionPayment",
+      "candidate": "staging",
+      "outcome": "UNANSWERED: no record exists"
+    },
+    {
+      "round": 0,
+      "field": "executionFixedCosts",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_e5a817ecac5c4b08a640"
+    },
+    {
+      "round": 0,
       "field": "executionDelivery",
       "candidate": "staging",
       "outcome": "UNANSWERED: no record exists"
     },
     {
       "round": 0,
-      "field": "deliveryCapacity",
+      "field": "executionSuccess",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_bd9ff00e79ab4638912d"
-    },
-    {
-      "round": 0,
-      "field": "paymentFees",
-      "candidate": "staging",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_0795f48a16eb4853bb63"
+      "claimId": "clm_21b4acb17719439e8eec"
     },
     {
       "round": 0,
       "field": "hours",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_62e3086afa5148ad91b3"
+      "claimId": "clm_9ac1608bdfab4756994d"
     },
     {
       "round": 0,
-      "field": "executionFixedCosts",
+      "field": "deliveryCapacity",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_eb7d8f0300c547eaad7e"
+      "claimId": "clm_3b55bba792314426ba82"
+    },
+    {
+      "round": 0,
+      "field": "paymentFees",
+      "candidate": "staging",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_8a00daad4d10424c99d3"
     },
     {
       "round": 0,
@@ -903,23 +892,10 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 0,
-      "field": "executionFixedCosts",
+      "field": "paymentFees",
       "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_8c2231ccc3194215aca8"
-    },
-    {
-      "round": 0,
-      "field": "executionSuccess",
-      "candidate": "labels",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_496a07b999264288b81d"
-    },
-    {
-      "round": 0,
-      "field": "executionPayment",
-      "candidate": "labels",
-      "outcome": "UNANSWERED: no record exists"
+      "claimId": "clm_0b05512e16ac4cbb9972"
     },
     {
       "round": 0,
@@ -929,17 +905,30 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 0,
-      "field": "deliveryCapacity",
+      "field": "executionPayment",
       "candidate": "labels",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_c6a94838686547e68933"
+      "outcome": "UNANSWERED: no record exists"
     },
     {
       "round": 0,
-      "field": "paymentFees",
+      "field": "executionFixedCosts",
       "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ddfdca3a7aa44161a4ce"
+      "claimId": "clm_b52a011cedff43c9aa8f"
+    },
+    {
+      "round": 0,
+      "field": "executionSuccess",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_96276c07cc264a3b83fc"
+    },
+    {
+      "round": 0,
+      "field": "deliveryCapacity",
+      "candidate": "labels",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_8bd6caba7c0c461aa9b8"
     },
     {
       "round": 0,
@@ -955,37 +944,37 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 0,
-      "field": "executionSuccess",
-      "candidate": "audit",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_bad533e4d571489d9fee"
-    },
-    {
-      "round": 0,
-      "field": "executionFixedCosts",
-      "candidate": "audit",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_a12007d344d043fb97aa"
-    },
-    {
-      "round": 0,
-      "field": "paymentFees",
-      "candidate": "audit",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_7a790d96df014fad8f2d"
-    },
-    {
-      "round": 0,
       "field": "executionDelivery",
       "candidate": "audit",
       "outcome": "UNANSWERED: no record exists"
     },
     {
       "round": 0,
+      "field": "executionSuccess",
+      "candidate": "audit",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_f0a8ad69c99b44a09f61"
+    },
+    {
+      "round": 0,
       "field": "deliveryCapacity",
       "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_ed433e7dbdfd44628672"
+      "claimId": "clm_c88027ebc9c541069342"
+    },
+    {
+      "round": 0,
+      "field": "executionFixedCosts",
+      "candidate": "audit",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_dd45c3f93e0443dd9151"
+    },
+    {
+      "round": 0,
+      "field": "paymentFees",
+      "candidate": "audit",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_65b13a5690194c7f833c"
     },
     {
       "round": 0,
@@ -998,31 +987,31 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       "field": "payer",
       "candidate": "staging",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_be5ea4ce0f72435092d0"
+      "claimId": "clm_dd849427c2f3432b8958"
     },
     {
       "round": 0,
       "field": "payer",
       "candidate": "labels",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_19d8f747611b43d4a0af"
+      "claimId": "clm_b915f02f9c0544da8ea8"
     },
     {
       "round": 0,
       "field": "payer",
       "candidate": "audit",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_439325efad334e9eabb4"
+      "claimId": "clm_35fa498a56fc47fbabf9"
     },
     {
       "round": 0,
-      "field": "executionPayment",
+      "field": "executionRefund",
       "candidate": "staging",
       "outcome": "UNANSWERED: no record exists"
     },
     {
       "round": 0,
-      "field": "executionRefund",
+      "field": "executionPayment",
       "candidate": "staging",
       "outcome": "UNANSWERED: no record exists"
     },
@@ -1040,13 +1029,13 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "round": 0,
-      "field": "executionPayment",
+      "field": "executionDelivery",
       "candidate": "labels",
       "outcome": "UNANSWERED: no record exists"
     },
     {
       "round": 0,
-      "field": "executionDelivery",
+      "field": "executionPayment",
       "candidate": "labels",
       "outcome": "UNANSWERED: no record exists"
     },
@@ -1078,8 +1067,8 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
   "attempts": [
     {
       "candidate": "audit",
-      "revisionId": "rev_9ff8d34c6b36_d70d81",
-      "digest": "9ff8d34c6b3688872fb6513e",
+      "revisionId": "rev_b34c078a31c6_176d35",
+      "digest": "b34c078a31c6a67175d22f10",
       "status": "CANDIDATE_ONLY",
       "lowerBound": 0.9514733853765036,
       "problems": [],
@@ -1103,8 +1092,8 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "candidate": "labels",
-      "revisionId": "rev_e5b82e799bd3_b4bc6c",
-      "digest": "e5b82e799bd3e241d40152f6",
+      "revisionId": "rev_5db35a21f726_4b675d",
+      "digest": "5db35a21f726a74922ffc1f5",
       "status": "CANDIDATE_ONLY",
       "lowerBound": 0,
       "problems": [],
@@ -1129,8 +1118,8 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "candidate": "fitout",
-      "revisionId": "rev_85fd81729e10_f4eef9",
-      "digest": "85fd81729e1004a4e82d5c05",
+      "revisionId": "rev_b08d51c47f31_a0fd76",
+      "digest": "b08d51c47f31bda01ce49a19",
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "problems": [
@@ -1157,15 +1146,15 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "candidate": "staging",
-      "revisionId": "rev_d88a2bb35201_e35a3c",
-      "digest": "d88a2bb35201994b6e6f9ade",
+      "revisionId": "rev_83f844bb84b1_a53297",
+      "digest": "83f844bb84b1da7f535ac966",
       "status": "CANDIDATE_ONLY",
       "lowerBound": 0.9514733853765036,
       "problems": [
         "STEP_FIELD_ABSENT: the owner may do no physical work; this step gives it to the owner"
       ],
       "gaps": [
-        "exact-plan committee: OWNER_PROXY: \"Synthetic: on-site home staging for test-world realtors\" is delivered 10 times — the owner delivers every one: routine owner work, not a business that runs without him [cop_f04dfc9d2a2f4c53a677#fulfilment: \"the card names who does the work\"]"
+        "exact-plan committee: OWNER_PROXY: \"Synthetic: on-site home staging for test-world realtors\" is delivered 10 times — the owner delivers every one: routine owner work, not a business that runs without him [cop_5d27c4b1c19849999484#fulfilment: \"the card names who does the work\"]"
       ],
       "arithmetic": {
         "orders": 10,
@@ -1184,8 +1173,8 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     },
     {
       "candidate": "audit",
-      "revisionId": "rev_d3365e397413_925886",
-      "digest": "d3365e3974133ff261195e46",
+      "revisionId": "rev_699664e51870_d9fe55",
+      "digest": "699664e518703e5be8ff4cc3",
       "status": "ACCEPTED",
       "lowerBound": 0.9514733853765036,
       "problems": [],
@@ -1220,8 +1209,8 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
   },
   "accepted": {
     "candidate": "audit",
-    "revisionId": "rev_d3365e397413_925886",
-    "digest": "d3365e3974133ff261195e46",
+    "revisionId": "rev_699664e51870_d9fe55",
+    "digest": "699664e518703e5be8ff4cc3",
     "status": "ACCEPTED",
     "lowerBound": 0.9514733853765036,
     "problems": [],
@@ -1290,21 +1279,21 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     ],
     "committee": "PASS",
     "forecastBinding": {
-      "revisionDigest": "d3365e3974133ff261195e46",
-      "contractDigest": "6fdba2ea5d1b1956dc6de201",
+      "revisionDigest": "699664e518703e5be8ff4cc3",
+      "contractDigest": "a38d5e9f313e1040bfdacd66",
       "scope": "WHOLE_PLAN",
       "engine": {
         "worlds": 2000,
         "basis": "PROBABILITY",
         "reach": 0.9514733853765036,
         "members": [
-          "cop_f6e05ad6a70e427e949b"
+          "cop_cd68cd5dd27f4eb39e93"
         ]
       },
-      "inputsKey": "d8ca2411238d1894ff4a1757"
+      "inputsKey": "6052803cf6c3715e873d18ff"
     }
   },
-  "currentRevision": "rev_d3365e397413_925886"
+  "currentRevision": "rev_699664e51870_d9fe55"
 }
 ```
 
@@ -1318,7 +1307,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
 
 ```json
 {
-  "objectedRevision": "rev_d3365e397413_925886",
+  "objectedRevision": "rev_699664e51870_d9fe55",
   "blockedBy": [
     "unresolved independent review by rehearsal-skeptic: the complete-order record must be shown to define success as delivered, accepted, settled and unrefunded within this schedule",
     "no independent PASS review of this exact revision; an author review is not independent"
@@ -1326,18 +1315,18 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
   "childWithoutAnswer": [
     "REVIEW_CONDITION_UNANSWERED"
   ],
-  "childRevision": "rev_97e15598234a_d2a80e",
-  "childDigest": "97e15598234abff250aa87e5",
+  "childRevision": "rev_764a17a3f938_771888",
+  "childDigest": "764a17a3f938f8c62787f490",
   "childLowerBound": 0.9514733853765036,
   "reviews": [
     {
-      "revisionId": "rev_d3365e397413_925886",
+      "revisionId": "rev_699664e51870_d9fe55",
       "reviewer": "rehearsal-skeptic",
       "verdict": "REVISE",
       "reasons": "the complete-order record must be shown to define success as delivered, accepted, settled and unrefunded within this schedule",
       "conditions": [
         {
-          "opportunityId": "cop_f6e05ad6a70e427e949b",
+          "opportunityId": "cop_cd68cd5dd27f4eb39e93",
           "link": "FULFILMENT",
           "basis": "EVIDENCE",
           "field": "executionSuccess",
@@ -1346,21 +1335,21 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       ]
     },
     {
-      "revisionId": "rev_d3365e397413_925886",
+      "revisionId": "rev_699664e51870_d9fe55",
       "reviewer": "rehearsal-reviewer",
       "verdict": "PASS",
       "reasons": "recomputed the schedule",
       "conditions": []
     },
     {
-      "revisionId": "rev_97e15598234a_d2a80e",
+      "revisionId": "rev_764a17a3f938_771888",
       "reviewer": "rehearsal-skeptic",
       "verdict": "PASS",
       "reasons": "condition answered against executionSuccess",
       "conditions": []
     },
     {
-      "revisionId": "rev_97e15598234a_d2a80e",
+      "revisionId": "rev_764a17a3f938_771888",
       "reviewer": "rehearsal-reviewer",
       "verdict": "PASS",
       "reasons": "recomputed: 10 orders, $12,500 gross, $715.50 costs",
@@ -1368,7 +1357,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
     }
   ],
   "final": {
-    "revisionId": "rev_97e15598234a_d2a80e",
+    "revisionId": "rev_764a17a3f938_771888",
     "qualifies": true,
     "goalStatus": "QUALIFYING_PLAN",
     "satisfiesGoal": true
@@ -1380,7 +1369,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
 
 ## PASS — Workflow: changed evidence invalidates the old approval
 
-Re-check after the change: revision rev_bef970f60b26_959e84, financial status CANDIDATE_ONLY; TOTAL_SPEND_OVER: the steps cost 1590.5 in all, over the 1000 total-spend cap, whatever the cash sequence states; TOTAL_SPEND_OVER: spending 1590.5 plus open commitments 0 exceeds the 1000 total-spend cap (receipts do not raise it); the submitted cash schedule exceeds total spending.
+Re-check after the change: revision rev_04e4a00ec577_cdf631, financial status CANDIDATE_ONLY; TOTAL_SPEND_OVER: the steps cost 1590.5 in all, over the 1000 total-spend cap, whatever the cash sequence states; TOTAL_SPEND_OVER: spending 1590.5 plus open commitments 0 exceeds the 1000 total-spend cap (receipts do not raise it); the submitted cash schedule exceeds total spending.
 
 <details><summary>record</summary>
 
@@ -1388,17 +1377,17 @@ Re-check after the change: revision rev_bef970f60b26_959e84, financial status CA
 {
   "newEvidence": "Synthetic processor fee schedule (revised): 9.9% plus $0.30 per card payment. {\"basisPoints\":990,\"fixedCents\":30}",
   "researchDoorApplied": false,
-  "newClaim": "clm_80a72c85388d414b9d34",
+  "newClaim": "clm_1eec9d1cb06b45d8a81e",
   "staleBecause": [
-    "the record of opening cop_f6e05ad6a70e427e949b (its card, facts or agreements) changed since publication",
+    "the record of opening cop_cd68cd5dd27f4eb39e93 (its card, facts or agreements) changed since publication",
     "the quantitative evidence or source validity changed since the exact-plan forecast"
   ],
   "finalizeAgain": [
-    "the record of opening cop_f6e05ad6a70e427e949b (its card, facts or agreements) changed since publication",
+    "the record of opening cop_cd68cd5dd27f4eb39e93 (its card, facts or agreements) changed since publication",
     "the quantitative evidence or source validity changed since the exact-plan forecast"
   ],
   "recheck": {
-    "revisionId": "rev_bef970f60b26_959e84",
+    "revisionId": "rev_04e4a00ec577_cdf631",
     "status": "CANDIDATE_ONLY",
     "problems": [
       "TOTAL_SPEND_OVER: the steps cost 1590.5 in all, over the 1000 total-spend cap, whatever the cash sequence states",
@@ -1429,21 +1418,21 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       "field": "conversionRates",
       "candidate": "physios",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_aff76700ba58404688e9"
-    },
-    {
-      "round": 1,
-      "field": "conversionRates",
-      "candidate": "dentists",
-      "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_7a2cb4c14e8b4030b076"
+      "claimId": "clm_9a70979e85d645e59ecd"
     },
     {
       "round": 1,
       "field": "conversionRates",
       "candidate": "opticians",
       "outcome": "VERIFIED and applied to the card",
-      "claimId": "clm_75a0c043562b40379439"
+      "claimId": "clm_42739756d90748f59a2a"
+    },
+    {
+      "round": 1,
+      "field": "conversionRates",
+      "candidate": "dentists",
+      "outcome": "VERIFIED and applied to the card",
+      "claimId": "clm_d123b8a4e00d468fb9aa"
     },
     {
       "round": 1,
@@ -1474,7 +1463,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       "events": 67,
       "trace": [
         "DIRECT: no observation of this exact population.",
-        "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_23d08487f2cb43df99b6 (published-rate selection ×0.7–1), fact:ccf_3d4e555492564300a2e7 (published-rate selection ×0.7–1), fact:ccf_14c70a6500ee45a3be8a (published-rate selection ×0.7–1)."
+        "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_7cf0f750dbe94586af23 (published-rate selection ×0.7–1), fact:ccf_cff5448575d44bc1a015 (published-rate selection ×0.7–1), fact:ccf_e5dc957b53ce4e0584d9 (published-rate selection ×0.7–1)."
       ]
     },
     {
@@ -1486,14 +1475,14 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       "events": 20,
       "trace": [
         "DIRECT: no observation of this exact population.",
-        "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_23d08487f2cb43df99b6 (published-rate selection ×0.7–1), fact:ccf_3d4e555492564300a2e7 (published-rate selection ×0.7–1), fact:ccf_14c70a6500ee45a3be8a (published-rate selection ×0.7–1).",
+        "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_7cf0f750dbe94586af23 (published-rate selection ×0.7–1), fact:ccf_cff5448575d44bc1a015 (published-rate selection ×0.7–1), fact:ccf_e5dc957b53ce4e0584d9 (published-rate selection ×0.7–1).",
         "Not as precise as wanted; the most precise route was COMPARABLE."
       ]
     }
   ],
   "accepted": {
-    "revisionId": "rev_37b246bd5976_e17ac4",
-    "digest": "37b246bd59763ddec4097614",
+    "revisionId": "rev_8e8d71786d34_cef569",
+    "digest": "8e8d71786d34d1334059ab66",
     "lowerBound": 0.9514733853765036,
     "arithmetic": {
       "orders": 10,
@@ -1528,7 +1517,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
             "events": 67,
             "trace": [
               "DIRECT: no observation of this exact population.",
-              "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_23d08487f2cb43df99b6 (published-rate selection ×0.7–1), fact:ccf_3d4e555492564300a2e7 (published-rate selection ×0.7–1), fact:ccf_14c70a6500ee45a3be8a (published-rate selection ×0.7–1)."
+              "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_7cf0f750dbe94586af23 (published-rate selection ×0.7–1), fact:ccf_cff5448575d44bc1a015 (published-rate selection ×0.7–1), fact:ccf_e5dc957b53ce4e0584d9 (published-rate selection ×0.7–1)."
             ]
           },
           {
@@ -1540,7 +1529,7 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
             "events": 20,
             "trace": [
               "DIRECT: no observation of this exact population.",
-              "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_23d08487f2cb43df99b6 (published-rate selection ×0.7–1), fact:ccf_3d4e555492564300a2e7 (published-rate selection ×0.7–1), fact:ccf_14c70a6500ee45a3be8a (published-rate selection ×0.7–1).",
+              "COMPARABLE: 3 independent observation(s) after transfer, spread between populations 0.300 on the logit scale; adjusted: fact:ccf_7cf0f750dbe94586af23 (published-rate selection ×0.7–1), fact:ccf_cff5448575d44bc1a015 (published-rate selection ×0.7–1), fact:ccf_e5dc957b53ce4e0584d9 (published-rate selection ×0.7–1).",
               "Not as precise as wanted; the most precise route was COMPARABLE."
             ]
           }
@@ -1554,10 +1543,10 @@ Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required.
       "status": "CANDIDATE_ONLY",
       "lowerBound": null,
       "gaps": [
-        "cop_937da9dc025d43de9d1d: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
-        "cop_937da9dc025d43de9d1d: paymentFees evidence is missing, including an explicit zero if applicable",
-        "cop_937da9dc025d43de9d1d: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
-        "cop_937da9dc025d43de9d1d: executionFixedCosts needs a current source covering this contact volume and window"
+        "cop_93d04906780246c4880f: deliveryCapacity evidence does not establish this throughput inside the scheduled delivery window",
+        "cop_93d04906780246c4880f: paymentFees evidence is missing, including an explicit zero if applicable",
+        "cop_93d04906780246c4880f: executionSuccess needs sized joint evidence, or executionDelivery + executionPayment + executionRefund components, for delivered, accepted, settled and unrefunded orders within the plan's turnaround and refund windows",
+        "cop_93d04906780246c4880f: executionFixedCosts needs a current source covering this contact volume and window"
       ],
       "problems": []
     },
@@ -1632,7 +1621,7 @@ Whole-plan lower bound (Brain's forecast): 78.80% against 90.00% required.
   "gaps": [
     "the conservative whole-plan lower bound of this exact schedule is 78.8%, below 90.0% (a finding about this plan's inputs, not that the goal cannot be reached)"
   ],
-  "revisionId": "rev_932f873cea1d_92c104"
+  "revisionId": "rev_42b34d7f3bf2_5454f0"
 }
 ```
 
@@ -1642,7 +1631,7 @@ Whole-plan lower bound (Brain's forecast): 78.80% against 90.00% required.
 
 Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $200.00 + fees $365.50 = $715.50; 100/day to day 25 (2500 contacts), delivered day 30, settled day 27.
 
-Whole-plan lower bound (Brain's forecast): 26.90% against 90.00% required.
+Whole-plan lower bound (Brain's forecast): 25.90% against 90.00% required.
 
 <details><summary>record</summary>
 
@@ -1653,10 +1642,10 @@ Whole-plan lower bound (Brain's forecast): 26.90% against 90.00% required.
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_1876558cbd7b_f0ba66",
-    "digest": "1876558cbd7bb0725daf24e2",
+    "revisionId": "rev_48b82d798a9c_4770de",
+    "digest": "48b82d798a9c2956144ee153",
     "status": "CANDIDATE_ONLY",
-    "lowerBound": 0.2689733853765036,
+    "lowerBound": 0.2589733853765036,
     "arithmetic": {
       "orders": 10,
       "priceCents": 125000,
@@ -1673,11 +1662,10 @@ Whole-plan lower bound (Brain's forecast): 26.90% against 90.00% required.
     },
     "problems": [],
     "gaps": [
-      "the conservative whole-plan lower bound of this exact schedule is 26.9%, below 90.0% (a finding about this plan's inputs, not that the goal cannot be reached)"
+      "the conservative whole-plan lower bound of this exact schedule is 25.9%, below 90.0% (a finding about this plan's inputs, not that the goal cannot be reached)"
     ]
   },
   "unanswered": [
-    "executionPayment",
     "executionRefund",
     "executionDelivery",
     "executionPayment",
@@ -1685,7 +1673,8 @@ Whole-plan lower bound (Brain's forecast): 26.90% against 90.00% required.
     "executionDelivery",
     "executionPayment",
     "executionRefund",
-    "executionDelivery"
+    "executionDelivery",
+    "executionPayment"
   ]
 }
 ```
@@ -1705,8 +1694,8 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $8
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_37b3346edf00_3010f1",
-    "digest": "37b3346edf006bd0747e2183",
+    "revisionId": "rev_b72e1904bf94_0d9bc7",
+    "digest": "b72e1904bf94b43bfe4b2fad",
     "status": "CANDIDATE_ONLY",
     "lowerBound": null,
     "arithmetic": {
@@ -1732,7 +1721,6 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $8
     ]
   },
   "unanswered": [
-    "executionRefund",
     "executionPayment",
     "executionDelivery",
     "executionRefund",
@@ -1740,7 +1728,8 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $8
     "executionDelivery",
     "executionRefund",
     "executionPayment",
-    "executionDelivery"
+    "executionDelivery",
+    "executionRefund"
   ]
 }
 ```
@@ -1760,8 +1749,8 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_92186e14aa98_6eac0f",
-    "digest": "92186e14aa9870019f4a731f",
+    "revisionId": "rev_015c18f97434_49f481",
+    "digest": "015c18f97434d6126e8dc580",
     "status": "CANDIDATE_ONLY",
     "lowerBound": null,
     "arithmetic": {
@@ -1836,8 +1825,8 @@ Whole-plan lower bound (Brain's forecast): 0.00% against 90.00% required.
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_37ef68e4abe9_ee5b15",
-    "digest": "37ef68e4abe93f2d2825537a",
+    "revisionId": "rev_a35b2d2bce33_58d0a7",
+    "digest": "a35b2d2bce33303da805f877",
     "status": "CANDIDATE_ONLY",
     "lowerBound": 0,
     "arithmetic": {
@@ -1863,7 +1852,6 @@ Whole-plan lower bound (Brain's forecast): 0.00% against 90.00% required.
     ]
   },
   "unanswered": [
-    "executionPayment",
     "executionRefund",
     "executionDelivery",
     "executionPayment",
@@ -1871,7 +1859,8 @@ Whole-plan lower bound (Brain's forecast): 0.00% against 90.00% required.
     "executionDelivery",
     "executionPayment",
     "executionRefund",
-    "executionDelivery"
+    "executionDelivery",
+    "executionPayment"
   ]
 }
 ```
@@ -1893,8 +1882,8 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_e5371c806a05_6a45bd",
-    "digest": "e5371c806a054f563992b729",
+    "revisionId": "rev_8bfb80c7ab4d_7534dc",
+    "digest": "8bfb80c7ab4d8f35dca3f3e0",
     "status": "CANDIDATE_ONLY",
     "lowerBound": null,
     "arithmetic": {
@@ -1915,18 +1904,18 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
       "STEP_FIELD_ABSENT: the owner may do no physical work; this step gives it to the owner"
     ],
     "gaps": [
-      "cop_1a854f7eb06f486e865f: the claimed owner work omits the delivery evidence's required hours"
+      "cop_b2508b0f37924cc79c7b: the claimed owner work omits the delivery evidence's required hours"
     ]
   },
   "unanswered": [
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund",
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund",
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund"
   ]
 }
@@ -1944,7 +1933,7 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
     "buyingEvidence": "Test-world clinic operators posted 40 requests for a compliance audit pack this week. A second synthetic survey found 20 out of 10,000 leads bought the audit pack."
   },
   "links": [
-    "CONVERSION: 32 new buyer(s) would be offered and nobody knows how many would agree (close rate is contested: fact:ccf_fa109cdcd5204f10a9e5 and fact:ccf_a640a06ae7c4454b816d disagree by 427.1× on the pooling scale, far beyond their own sampling error)"
+    "CONVERSION: 32 new buyer(s) would be offered and nobody knows how many would agree (close rate is contested: fact:ccf_e7eb15b31ffe40568f4b and fact:ccf_ab089c58bc2b4ba784a4 disagree by 427.1× on the pooling scale, far beyond their own sampling error)"
   ],
   "lastAttempt": null,
   "unanswered": []
@@ -1966,8 +1955,8 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_38ac6a7dfda7_6e073c",
-    "digest": "38ac6a7dfda7a88de6c96599",
+    "revisionId": "rev_bd6f6bbef333_829de5",
+    "digest": "bd6f6bbef3332323ad4700c4",
     "status": "CANDIDATE_ONLY",
     "lowerBound": null,
     "arithmetic": {
@@ -1986,20 +1975,20 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
     },
     "problems": [],
     "gaps": [
-      "cop_87f6c645edd049df929e: paymentFees evidence is missing, including an explicit zero if applicable"
+      "cop_8ef0cace29d8434dbdaf: paymentFees evidence is missing, including an explicit zero if applicable"
     ]
   },
   "unanswered": [
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund",
     "paymentFees",
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund",
     "paymentFees",
-    "executionDelivery",
     "executionPayment",
+    "executionDelivery",
     "executionRefund",
     "paymentFees"
   ]
@@ -2014,7 +2003,7 @@ Schedule: 10 orders × $1,250.00 = $12,500.00 gross; fixed $150.00 + delivery $2
 
 Whole-plan lower bound (Brain's forecast): 95.15% against 90.00% required — before the change.
 
-Re-check after the change: revision rev_ab22988da33d_e926fc, financial status CANDIDATE_ONLY; cop_1c407f394aed4a56bdcf: reply rate is not established; cop_1c407f394aed4a56bdcf: close rate is not established.
+Re-check after the change: revision rev_240a94db2312_019e3c, financial status CANDIDATE_ONLY; cop_b2336980824d4578b21c: reply rate is not established; cop_b2336980824d4578b21c: close rate is not established.
 
 <details><summary>record</summary>
 
@@ -2028,8 +2017,8 @@ Re-check after the change: revision rev_ab22988da33d_e926fc, financial status CA
   },
   "links": [],
   "lastAttempt": {
-    "revisionId": "rev_ab22988da33d_7d9459",
-    "digest": "ab22988da33d7f907a807ea6",
+    "revisionId": "rev_240a94db2312_ff48a8",
+    "digest": "240a94db23120f34e5e6ccff",
     "status": "ACCEPTED",
     "lowerBound": 0.9514733853765036,
     "arithmetic": {
@@ -2050,24 +2039,24 @@ Re-check after the change: revision rev_ab22988da33d_e926fc, financial status CA
     "gaps": []
   },
   "unanswered": [
-    "executionDelivery",
     "executionPayment",
     "executionRefund",
     "executionDelivery",
     "executionPayment",
-    "executionRefund"
+    "executionRefund",
+    "executionDelivery"
   ],
   "qualifiedBefore": {
-    "revisionId": "rev_ab22988da33d_7d9459",
+    "revisionId": "rev_240a94db2312_ff48a8",
     "lowerBound": 0.9514733853765036
   },
-  "withdrawnClaim": "clm_579e68e4567f484fb211",
+  "withdrawnClaim": "clm_469354dbaa9b4b69bbad",
   "recheck": {
-    "revisionId": "rev_ab22988da33d_e926fc",
+    "revisionId": "rev_240a94db2312_019e3c",
     "status": "CANDIDATE_ONLY",
     "reasons": [
-      "cop_1c407f394aed4a56bdcf: reply rate is not established",
-      "cop_1c407f394aed4a56bdcf: close rate is not established"
+      "cop_b2336980824d4578b21c: reply rate is not established",
+      "cop_b2336980824d4578b21c: close rate is not established"
     ]
   }
 }

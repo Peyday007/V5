@@ -17,7 +17,7 @@ let dir = flag('--render-only');
 const FILES = ['positive', 'comparable', 'negatives'];
 if (!dir) {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rehearsal-record-'));
-  const run = spawnSync('npx', ['vitest', 'run', ...FILES.map((f) => `tests/rehearsal${f[0].toUpperCase()}${f.slice(1)}.test.ts`)], { stdio: 'inherit', env: { ...process.env, REHEARSAL_RECORD_DIR: dir } });
+  const run = spawnSync('npx', ['vitest', 'run', '--reporter=default', '--reporter=json', `--outputFile.json=${path.join(dir, 'vitest.json')}`, ...FILES.map((f) => `tests/rehearsal${f[0].toUpperCase()}${f.slice(1)}.test.ts`)], { stdio: 'inherit', env: { ...process.env, REHEARSAL_RECORD_DIR: dir } });
   if (run.status !== 0) console.error(`rehearsal files exited ${run.status}; rendering what was recorded`);
 }
 
@@ -50,6 +50,20 @@ for (const f of FILES) {
     if (d.recheck) lines.push(`Re-check after the change: revision ${d.recheck.revisionId}, financial status ${d.recheck.status}; ${(d.recheck.reasons ?? d.recheck.problems ?? []).concat(d.recheck.gaps ?? []).slice(0, 3).join('; ')}.`, '');
     lines.push('<details><summary>record</summary>', '', j(d), '', '</details>', '');
   }
+}
+// A failed stage records nothing of its own, so the test run's verdict is the authority: each failed test is a FAIL stage.
+const report = path.join(dir, 'vitest.json');
+if (fs.existsSync(report)) {
+  for (const file of JSON.parse(fs.readFileSync(report, 'utf8')).testResults ?? []) {
+    for (const t of file.assertionResults ?? []) {
+      if (t.status === 'passed') continue;
+      total += 1;
+      lines.push(`## FAIL — ${t.title}`, '', '```', (t.failureMessages ?? []).join('\n').slice(0, 4000), '```', '');
+    }
+  }
+} else {
+  lines.push('## FAIL — the test run left no report, so a failed stage cannot be ruled out', '');
+  total += 1;
 }
 lines.splice(7, 0, `**${passed} of ${total} stages pass.**`, '');
 fs.mkdirSync(path.dirname(out), { recursive: true });

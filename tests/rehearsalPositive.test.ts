@@ -9,7 +9,7 @@
  * the old approval being reused.
  */
 import { describe, expect, it } from 'vitest';
-import { AUTHOR, REVIEWER, SKEPTIC, VERIFIER, WORDS, WORDS_RESTATED, buildWorld, candidates, construct, contractTerms, record, search, setupRehearsal, synthetic, MATCH, type Attempt, type World } from './fixtures/rehearsal.ts';
+import { AUTHOR, REVIEWER, SKEPTIC, VERIFIER, WORDS, WORDS_RESTATED, buildWorld, candidates, construct, contractTerms, record, search, setupRehearsal, submit, synthetic, MATCH, type Attempt, type World } from './fixtures/rehearsal.ts';
 
 setupRehearsal('positive');
 
@@ -106,9 +106,9 @@ describe('rehearsal: positive world and workflow', () => {
     await s.recordReview({ goalId: w.goalId, revisionId: id, reviewer: REVIEWER, verdict: 'PASS', reasons: 'recomputed the schedule', findings: [] });
     expect((await s.finalizePlan({ goalId: w.goalId, revisionId: id, actor: AUTHOR })).published).toBe(false);
     const others = [...w.ids.values()].filter((x) => x !== audit).map((x) => ({ opportunityId: x, why: 'set aside in the search (see the attempts record)' }));
-    const silent = await s.submitRevision({ revision: (await construct(w, audit, others, { parentRevisionId: id })).revision, actor: AUTHOR, today: '2026-11-30' });
+    const silent = await submit((await construct(w, audit, others, { parentRevisionId: id })).revision);
     expect(silent.problems.map((p) => p.code)).toContain('REVIEW_CONDITION_UNANSWERED');
-    const answered = await s.submitRevision({ revision: (await construct(w, audit, others, { parentRevisionId: id, answers: [{ finding: 'order-success definition', resolution: 'the record states DELIVERED_ACCEPTED_SETTLED_NO_REFUND, 5-day turnaround and a 30-day refund window, matching this schedule', condition: 0, decision: 'REBUTTED', records: ['executionSuccess'] }] })).revision, actor: AUTHOR, today: '2026-11-30' });
+    const answered = await submit((await construct(w, audit, others, { parentRevisionId: id, answers: [{ finding: 'order-success definition', resolution: 'the record states DELIVERED_ACCEPTED_SETTLED_NO_REFUND, 5-day turnaround and a 30-day refund window, matching this schedule', condition: 0, decision: 'REBUTTED', records: ['executionSuccess'] }] })).revision);
     expect(answered.problems).toEqual([]);
     expect(answered.brain.financial?.status).toBe('ACCEPTED');
     const child = answered.revision.revisionId;
@@ -158,7 +158,7 @@ describe('rehearsal: positive world and workflow', () => {
     expect(again.published).toBe(false);
     // The same schedule re-checked on the new evidence: its fees no longer fit the $1,000 total.
     const others = [...w.ids.values()].filter((x) => x !== audit).map((x) => ({ opportunityId: x, why: 'set aside in the search' }));
-    const recheck = await s.submitRevision({ revision: (await construct(w, audit, others)).revision, actor: AUTHOR, today: '2026-11-30' });
+    const recheck = await submit((await construct(w, audit, others)).revision);
     expect(recheck.brain.financial?.status).not.toBe('ACCEPTED');
     expect([...recheck.problems.map((p) => p.code), ...(recheck.brain.revisionEvaluation?.gaps ?? [])].join(' ')).toMatch(/TOTAL_SPEND_OVER|total/);
     record('Workflow: changed evidence invalidates the old approval', true, { newEvidence: text, researchDoorApplied, newClaim: sub.claims[0]?.claimId, staleBecause: state.staleBecause, finalizeAgain: again.published ? 'published' : again.blockers, recheck: { revisionId: recheck.revision.revisionId, status: recheck.brain.financial?.status, problems: recheck.problems.map((p) => `${p.code}: ${p.detail}`), gaps: recheck.brain.revisionEvaluation?.gaps } });

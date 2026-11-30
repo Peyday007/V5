@@ -261,7 +261,7 @@ export async function research(w: World, maxRounds = 8): Promise<void> {
   const svc = await import('../../server/services/planning/sessionPlanning.ts');
   const handled = new Set<string>();
   for (let round = 0; round < maxRounds; round++) {
-    await svc.runBrain({ goalId: w.goalId, actor: AUTHOR });
+    await settledRun(w.goalId);
     const open = (await svc.openQuestions(w.goalId)).filter((q) => !handled.has(q.needId) && q.opportunityId && w.libraries.has(q.opportunityId));
     if (!open.length) return;
     for (const q of open) {
@@ -280,6 +280,36 @@ export async function research(w: World, maxRounds = 8): Promise<void> {
       w.research.push({ round, field: q.field, candidate, outcome: v.answered ? 'VERIFIED and applied to the card' : `NOT APPLIED: ${v.claims.map((c) => c.rejectionReason ?? (c.accepted ? 'accepted, no card field took it' : 'rejected')).join('; ')}`, claimId: sub.claims[0]?.claimId });
     }
   }
+}
+
+
+// ----------------------------------------------------------------------------------------------- waiting for Brain
+
+/**
+ * A planner run, waited for. A call longer than its budget answers "still reading" and the next call joins the same run
+ * (production behaviour); a session calls again, and under load so does the rehearsal rather than reading a run that
+ * has not finished.
+ */
+export async function settledRun(goalId: string) {
+  const s = await import('../../server/services/planning/sessionPlanning.ts');
+  for (let i = 0; i < 40; i++) {
+    const run = await s.runBrain({ goalId, actor: AUTHOR });
+    if (!run.running) return run;
+  }
+  throw new Error('the planner run never finished');
+}
+
+/** A revision submitted and its forecast waited for: a check longer than the call's budget completes in the background. */
+export async function submit(revision: Partial<PlanRevisionInput>) {
+  const s = await import('../../server/services/planning/sessionPlanning.ts');
+  let r = await s.submitRevision({ revision, actor: AUTHOR, today: '2026-11-30' });
+  for (let i = 0; r.running && i < 1_200; i++) {
+    await new Promise((done) => setTimeout(done, 500));
+    const check = (await s.planningState(String(revision.goalId))).currentCheck;
+    if (check && check.revisionId === r.revision.revisionId && check.brain?.financial?.status !== 'EVALUATION_PENDING') r = { ...r, problems: check.problems, brain: check.brain, running: false };
+  }
+  if (r.running) throw new Error(`the forecast of ${r.revision.revisionId} never finished`);
+  return r;
 }
 
 // ------------------------------------------------------------------------------------------------------ the author
@@ -365,7 +395,7 @@ export interface Attempt { legs?: unknown; candidate: string; opportunityId: str
 /** Brain's planner reading of each opening: the links it judges missing. */
 export async function readings(w: World) {
   const svc = await import('../../server/services/planning/sessionPlanning.ts');
-  const run = await svc.runBrain({ goalId: w.goalId, actor: AUTHOR });
+  const run = await settledRun(w.goalId);
   return new Map([...w.ids.values()].map((id) => [id, (run.openings.find((o) => o.opportunityId === id)?.links ?? []).filter((l) => !l.ok).map((l) => `${l.link}: ${l.basis}`)] as const).concat(run.excluded.filter((x) => w.keyOf.has(x.opportunityId)).map((x) => [x.opportunityId, [`EXCLUDED: ${x.reason}`]] as const)));
 }
 
@@ -386,11 +416,11 @@ export async function search(w: World, maxPasses = 4): Promise<{ attempts: Attem
     let raised = false;
     for (const id of complete) {
       let built = await construct(w, id, set(id));
-      let submitted = await svc.submitRevision({ revision: built.revision, actor: AUTHOR, today: '2026-11-30' });
+      let submitted = await submit(built.revision);
       // Brain's record says the owner performs it: the author corrects the performer rather than hiding the owner's work.
       if (submitted.problems.some((p) => p.code === 'PERFORMER_MISMATCH' && /fulfilled by owner/.test(p.detail))) {
         built = await construct(w, id, set(id), { ownerDelivers: true });
-        submitted = await svc.submitRevision({ revision: built.revision, actor: AUTHOR, today: '2026-11-30' });
+        submitted = await submit(built.revision);
       }
       const a: Attempt = { candidate: w.keyOf.get(id)!, opportunityId: id, revisionId: submitted.revision.revisionId, digest: submitted.revision.digest, status: submitted.brain.financial?.status ?? null, lowerBound: submitted.brain.revisionEvaluation?.financial.probability?.lowerBound ?? null, problems: submitted.problems.map((p) => `${p.code}: ${p.detail}`), gaps: submitted.brain.revisionEvaluation?.gaps ?? [], arithmetic: built.arithmetic, legs: (submitted.brain.revisionEvaluation?.legs ?? []).map((l) => ({ sales: l.salesLowerBound, operational: l.operationalFailureBound, deals: l.deals, inputs: (l.inputs ?? []).filter((x) => ['respond', 'close'].includes(x.field)).map((x) => ({ f: x.field, tier: x.tier, p10: x.p10, p50: x.p50, p90: x.p90, events: x.events, trace: x.trace.slice(0, 4) })) })) };
       attempts.push(a);

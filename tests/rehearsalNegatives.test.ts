@@ -5,7 +5,7 @@
  * requires and the reason names that fact — never because a value was invented for a missing one.
  */
 import { describe, expect, it } from 'vitest';
-import { buildWorld, feasibleLibrary, json, record, route, search, setupRehearsal, type Library } from './fixtures/rehearsal.ts';
+import { buildWorld, feasibleLibrary, json, record, route, search, setupRehearsal, submit, type Library } from './fixtures/rehearsal.ts';
 
 setupRehearsal('negatives');
 
@@ -93,7 +93,7 @@ describe('rehearsal: negative controls, one material input at a time', () => {
     const { forgetKnowledge } = await import('../server/services/quant/knowledge.ts');
     forgetKnowledge();
     const svc = await import('../server/services/planning/sessionPlanning.ts');
-    const recheck = await svc.submitRevision({ revision: c.s.accepted!.built.revision, actor: { kind: 'APP_SESSION', id: 'rehearsal-author', model: 'rehearsal' }, today: '2026-11-30' });
+    const recheck = await submit(c.s.accepted!.built.revision);
     expect(recheck.brain.financial?.status).not.toBe('ACCEPTED');
     const reasons = [...recheck.problems.map((p) => `${p.code}: ${p.detail}`), ...(recheck.brain.revisionEvaluation?.gaps ?? [])];
     expect(reasons.join(' ')).toMatch(/respond|close|conversion|withdrawn|invalid/i);
