@@ -79,6 +79,7 @@ import {
 import { listAllocations, listTasks, listWorkflows } from '../../repos/labor.ts';
 import { evidenceCard } from './card.ts';
 import { NEED_RESEARCHABLE_ENGINE_FIELDS } from './engineCard.ts';
+import { EXECUTION_EVIDENCE_FIELDS, executionEvidenceValue, type ExecutionEvidenceField } from '../planning/revisionModel.ts';
 import { questionKey } from './conditions.ts';
 import { closeNeed } from './needs.ts';
 import { DELIVERABLE_CAPABILITY_PREFIX, readCapabilities } from './capabilities.ts';
@@ -412,6 +413,10 @@ function fieldOf(need: CashNeed, opportunity: CashOpportunity): string | null {
   for (const key of NEED_RESEARCHABLE_ENGINE_FIELDS) {
     if (questionKey(opportunity.id, key) === need.requestKey) return key;
   }
+  // The exact-plan forecast's own questions (revisionForecast.ts): without these an answered one never reached the card.
+  for (const key of EXECUTION_EVIDENCE_FIELDS) {
+    if (questionKey(opportunity.id, key) === need.requestKey) return key;
+  }
   return null;
 }
 
@@ -464,13 +469,22 @@ export async function writeEvidenceAnswer(input: {
    */
   const comparable = input.field === COMPARABLE_DEMAND_FIELD;
   if (comparable && !(input.claim.sourceDate ?? input.claim.retrievedAt)) return false;
-  const engineOnly = !column && (comparable || (NEED_RESEARCHABLE_ENGINE_FIELDS as readonly string[]).includes(input.field));
+  /*
+   * Execution evidence (delivery capacity, fees, fixed costs, order outcomes) is read by the revision forecast as a
+   * structured record, so the fact holds the record the claim states and never its prose: a claim stating no complete
+   * record answers nothing (rehearsal, 2026-11-30 — these questions were raised and no answer could ever land).
+   */
+  const execution = (EXECUTION_EVIDENCE_FIELDS as readonly string[]).includes(input.field)
+    ? executionEvidenceValue(input.field as ExecutionEvidenceField, input.claim.claim)
+    : undefined;
+  if (execution === null) return false;
+  const engineOnly = !column && (comparable || execution !== undefined || (NEED_RESEARCHABLE_ENGINE_FIELDS as readonly string[]).includes(input.field));
   if (!column && !engineOnly) return false;
 
   const existing = await cardFact(input.opportunity.id, input.field);
   if (!mayReplace(existing, 'EVIDENCE')) return false;
 
-  const value = clamp(input.claim.claim, 600);
+  const value = execution ?? clamp(input.claim.claim, 600);
   /*
    * An engine field has no column: the qualification set reads it from the
    * card fact alone, so the fact below is the whole of the write.
@@ -489,8 +503,12 @@ export async function writeEvidenceAnswer(input: {
    * claim rather than being left for somebody to fill in afterwards.
    */
   if (column && input.field === 'buyingEvidence') {
+    /*
+     * `column` is 'buying_signal' here, so the delete that once followed this line removed the very signal it had just
+     * set (rehearsal, 2026-11-30): every verified buying signal reached the card as a date with no signal, and
+     * CURRENT_DEMAND read "no buying signal recorded" for ever.
+     */
     patch['buying_signal'] = value;
-    delete patch[column];
     patch['signal_observed_at'] = input.claim.sourceDate ?? input.claim.retrievedAt ?? null;
     if (!patch['signal_observed_at']) return false;
   }
@@ -518,6 +536,12 @@ export async function writeEvidenceAnswer(input: {
     needId: input.needId,
     decidedBy: BRAIN,
   });
+  /*
+   * The evidence a plan reads changed, so the project's knowledge memo is stale: the next planner run must read this
+   * answer, not wait out the memo's freshness (rehearsal, 2026-11-30: a verified close rate stayed "not established"
+   * on the rerun the verification itself triggered).
+   */
+  (await import('../quant/knowledge.ts')).forgetKnowledge(input.opportunity.projectId);
 
   await recordCashEvent({
     projectId: input.opportunity.projectId,

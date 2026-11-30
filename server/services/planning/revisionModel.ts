@@ -4,6 +4,47 @@ import { inferCashQuantity, nodeFor, type CashKnowledge, type InferenceTarget } 
 import { reconstruct } from '../quant/reconstruct.ts';
 const integer = (n: number, low = 0) => Number.isSafeInteger(n) && n >= low;
 
+/** The execution evidence fields the revision forecast reads as structured JSON card facts (and raises questions for). */
+export const EXECUTION_EVIDENCE_FIELDS = ['deliveryCapacity', 'paymentFees', 'executionFixedCosts', 'executionSuccess', 'executionDelivery', 'executionPayment', 'executionRefund'] as const;
+export type ExecutionEvidenceField = (typeof EXECUTION_EVIDENCE_FIELDS)[number];
+
+const OUTCOME_DEFINITION: Record<'executionSuccess' | 'executionDelivery' | 'executionPayment' | 'executionRefund', string> = {
+  executionSuccess: 'DELIVERED_ACCEPTED_SETTLED_NO_REFUND', executionDelivery: 'DELIVERED_ACCEPTED_ON_TIME', executionPayment: 'SETTLED_ON_TIME', executionRefund: 'NO_REFUND',
+};
+
+/** Whether one parsed value is a complete record of its execution field, exactly as the forecast reads it. */
+export function validExecutionEvidence(field: ExecutionEvidenceField, v: any): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  switch (field) {
+    case 'deliveryCapacity': return integer(v.orders, 1) && integer(v.withinDays) && Number.isFinite(v.ownerHoursPerOrder) && v.ownerHoursPerOrder >= 0 && integer(v.recurringCostAfterWindowCents) && ['OWNER', 'CLIENT', 'NONE'].includes(v.recurringPayer);
+    case 'paymentFees': return integer(v.basisPoints) && v.basisPoints <= 10_000 && integer(v.fixedCents);
+    case 'executionFixedCosts': return integer(v.costCents) && integer(v.maxContacts, 1) && integer(v.windowDays, 1);
+    default: {
+      // The same sized, defined outcome `factObservations` admits: a count of orders under the field's own definition.
+      const timed = field === 'executionRefund' || integer(v.withinDays, 1);
+      const refunds = (field !== 'executionSuccess' && field !== 'executionRefund') || (integer(v.refundDays, 1) && (field !== 'executionSuccess' || v.refundDays >= v.withinDays));
+      return v.definition === OUTCOME_DEFINITION[field] && v.unit === 'ORDER' && integer(v.successes) && integer(v.trials, 1) && v.successes <= v.trials && timed && refunds;
+    }
+  }
+}
+
+/**
+ * The structured value a sourced claim states for one execution field, as canonical JSON, or null when it states no
+ * complete one. The claim carries the record as a JSON object (the format its question names); a claim with none, or
+ * with a partial record, answers nothing — a missing field is never filled in.
+ */
+export function executionEvidenceValue(field: ExecutionEvidenceField, text: string): string | null {
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    for (let end = text.indexOf('}', start); end >= 0; end = text.indexOf('}', end + 1)) {
+      try {
+        const v = JSON.parse(text.slice(start, end + 1));
+        if (validExecutionEvidence(field, v)) return JSON.stringify(v);
+      } catch { /* not a complete object yet */ }
+    }
+  }
+  return null;
+}
+
 /** Existing component reconstruction, with a lower confidence envelope valid for any dependence. */
 export function operationalEstimate(knowledge: CashKnowledge, target: InferenceTarget) {
   const joint = inferCashQuantity(knowledge, 'executionSuccess', target);
@@ -70,9 +111,9 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
     if (rates && interval && (authority === 'TRANSFERABLE' || authority === 'COMPARABLE')) one = withMeasuredReply(one, { ...rates, ...interval, bounced: rates.bounced ?? 0 }, authority === 'TRANSFERABLE' ? 'BINDS' : 'FLOOR_OF_RANGE');
     const l = revision.execution?.legs.find((x) => x.opportunityId === id);
     return [{ model: one,
-      capacity: json<ExecutionCapacity>(id, 'deliveryCapacity', (v) => integer(v.orders, 1) && integer(v.withinDays) && Number.isFinite(v.ownerHoursPerOrder) && v.ownerHoursPerOrder >= 0 && integer(v.recurringCostAfterWindowCents) && ['OWNER', 'CLIENT', 'NONE'].includes(v.recurringPayer)),
-      fees: json<PaymentFees>(id, 'paymentFees', (v) => integer(v.basisPoints) && v.basisPoints <= 10_000 && integer(v.fixedCents)),
-      fixedCosts: json(id, 'executionFixedCosts', (v) => integer(v.costCents) && integer(v.maxContacts, 1) && integer(v.windowDays, 1)),
+      capacity: json<ExecutionCapacity>(id, 'deliveryCapacity', (v) => validExecutionEvidence('deliveryCapacity', v)),
+      fees: json<PaymentFees>(id, 'paymentFees', (v) => validExecutionEvidence('paymentFees', v)),
+      fixedCosts: json(id, 'executionFixedCosts', (v) => validExecutionEvidence('executionFixedCosts', v)),
       executionSuccess: l ? operationalEstimate(operationalKnowledge, { ...one.opportunity, executionWindowDays: Math.max(l.deliveryDay, l.settlesDay) - l.lastContactDay, executionRefundDays: contract.terms.windowDays ?? undefined }) : null,
       sources: knowledge.facts.filter((f) => f.opportunityId === id && f.kind === 'EVIDENCE').map((f) => f.claimId ?? f.id),
     }];
