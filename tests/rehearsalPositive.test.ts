@@ -79,7 +79,8 @@ describe('rehearsal: positive world and workflow', () => {
     const last = (key: string) => [...result.attempts].reverse().find((a) => a.candidate === key);
     // Each alternative fails on its own defect, at the stage that owns it.
     expect(last('labels')!.lowerBound!).toBeLessThan(0.9);
-    expect(last('fitout')!.problems.join(' ')).toMatch(/TOTAL_SPEND_OVER/);
+    const fitout = w.ids.get('fitout')!;
+    expect(last('fitout')!.problems.join(' '), JSON.stringify({ attempts: result.attempts.filter((a) => a.candidate === 'fitout').map((a) => ({ p: a.problems, g: a.gaps, a: a.arithmetic })), facts: (await cardFactsFor(fitout)).map((f) => `${f.field}:${f.kind}:${f.value.slice(0, 60)}`), needs: (await listNeeds({ projectId: w.projectId })).filter((n) => n.opportunityId === fitout).map((n) => `${n.requestKey}:${n.state}`), research: w.research.filter((r) => r.candidate === 'fitout'), links: result.links.get(fitout) })).toMatch(/TOTAL_SPEND_OVER/);
     expect(last('staging')!.problems.join(' ')).toMatch(/owner may do no physical work/);
     expect(result.links.get(w.ids.get('tender')!)!.join(' ')).toMatch(/SETTLES_IN_TIME: 75 days/);
     expect(result.links.get(w.ids.get('translation')!)!.join(' ')).toMatch(/FULFILMENT/);
