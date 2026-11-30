@@ -2015,7 +2015,27 @@ async function researchChecks(fixtures: Fixtures): Promise<void> {
 
   await worker.call('brain_complete_work', { ...proofOf(fragmentClaim), summary: 'claims in' });
 
-  const verifyClaim = await claimResearch(fixtures, 'RESEARCH_VERIFY', orchestrationId);
+  /*
+   * Verification by a second principal. The worker that researched a fragment may not verify it
+   * (`verifierAdmission`, §85 follow-up 2026-11-30): a fresh session of the same worker is the same principal.
+   * The adversarial audit surface is another worker with the research scopes on this project.
+   */
+  const verifierSurface = fixtures.audit.adversarial;
+  const verifier = new ModernMcpClient({
+    url: `${base}/mcp`,
+    credential: verifierSurface.credential,
+    clientName: 'brain-hosted-verification-verifier',
+  });
+  const selfVerify = await claimResearch(fixtures, 'RESEARCH_VERIFY', orchestrationId);
+  record(
+    'the worker that researched a fragment is refused its verification',
+    selfVerify === null,
+    selfVerify ? `claimed ${selfVerify.workItemId}` : 'refused',
+  );
+  const verifyClaim = await claimResearch(fixtures, 'RESEARCH_VERIFY', orchestrationId, {
+    workerId: verifierSurface.workerId,
+    credentialId: verifierSurface.credentialId,
+  });
   if (!verifyClaim) {
     record('the gate runs as its own pass', false, 'no RESEARCH_VERIFY item');
     return;
@@ -2034,7 +2054,7 @@ async function researchChecks(fixtures: Fixtures): Promise<void> {
    * So the read below stands in for the session boundary the real path always
    * crosses. It must never be replaced with `stored`.
    */
-  const verifyAssignment = await worker.call('brain_get_assignment', {
+  const verifyAssignment = await verifier.call('brain_get_assignment', {
     work_item_id: verifyClaim.workItemId,
   });
   const toVerify =
@@ -2047,7 +2067,7 @@ async function researchChecks(fixtures: Fixtures): Promise<void> {
     `${toVerify.length} claim(s) offered for ${stored.length} stored`,
   );
 
-  const gated = await worker.call('brain_submit_verification', {
+  const gated = await verifier.call('brain_submit_verification', {
     ...proofOf(verifyClaim),
     verdicts: toVerify.map((claim) => ({
       claim_id: claim.claimId,
@@ -2089,7 +2109,7 @@ async function researchChecks(fixtures: Fixtures): Promise<void> {
     afterGate.find((claim) => !claim.accepted)?.rejectionReason?.slice(0, 60) ?? 'no reason recorded',
   );
 
-  await worker.call('brain_complete_work', { ...proofOf(verifyClaim), summary: 'gated' });
+  await verifier.call('brain_complete_work', { ...proofOf(verifyClaim), summary: 'gated' });
 
   /* --- The judgement layer, on the released image ----------------------- */
   /*
