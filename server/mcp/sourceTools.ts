@@ -131,18 +131,27 @@ export const fetchSourceTool: McpTool = {
       bySource.push({ url: r.finalUrl, figures });
       const shown = excerpts.reduce((n, e) => n + e.text.length, 0) + (full ? r.text.length : 0);
       charsReturned += shown;
+      // Plain strings, verbatim and in page order: an object per sentence nearly
+      // doubled what the worker read (production, 2026-11-30: 19K characters of
+      // excerpts became 28K of JSON). `qualifiers` names the positions kept because
+      // they qualify the sentence before them.
+      const qualifiers = excerpts.flatMap((e, i) => (e.qualifier ? [i] : []));
       return {
         ...base,
-        excerpts,
+        excerpts: excerpts.map((e) => e.text),
+        ...(qualifiers.length ? { qualifiers } : {}),
         figures: figures.map(({ sentence: _s, ...f }) => f),
         ...(full ? { text: r.text } : {}),
       };
     });
-    return {
-      projectId: item.projectId,
-      value: {
+    // The comparison names each figure's source and its own words (`raw`); the sentence
+    // is already in that source's excerpts, so it is not sent twice.
+    const figuresCompared = query
+      ? compareFigures(bySource).map((c) => ({ ...c, sources: c.sources.map(({ sentence: _s, ...s }) => s) }))
+      : undefined;
+    const value = {
         sources,
-        ...(query ? { figuresCompared: compareFigures(bySource) } : {}),
+        ...(figuresCompared ? { figuresCompared } : {}),
         reads: {
           asked: urls.length,
           fromSaved: reads.filter((r) => r.saved?.reused).length,
@@ -151,8 +160,11 @@ export const fetchSourceTool: McpTool = {
           changed: reads.filter((r) => r.saved?.changed).length,
           charsAvailable,
           charsReturned,
+          payloadChars: 0,
         },
-      },
     };
+    // What the worker actually receives, measured rather than estimated.
+    value.reads.payloadChars = JSON.stringify(value).length;
+    return { projectId: item.projectId, value };
   },
 };
