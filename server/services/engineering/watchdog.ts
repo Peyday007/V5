@@ -15,6 +15,7 @@ import { recordIntervention } from '../../repos/engineering.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
+import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
 /** A bin the router refused this recently waits on that refusal's named limit, not on idle capacity. */
@@ -49,6 +50,22 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // quarantined surfaces were refused 34 times each, and between refusals (outside
   // the unrouted window) they read as "executable work beside a free surface — a
   // fault", which Hermes then cited as a Factory fault and stopped commissioning.
+  //
+  // And a bin whose dispatch intent, at its current generation, was last
+  // deferred on a refusal only an operator's write answers (no surface serves
+  // its project, family or repository; its pin is gone; every surface is out)
+  // waits on that write for as long as the intent says so — a level read from
+  // the intent row, not a window after the refusal. The re-arm pass puts such an
+  // intent back the moment a fleet or membership write makes it routable, and
+  // the fire that follows takes it out of PENDING. Production, 2026-11-30
+  // 21:22Z-22:22Z: 626 NO_SURFACE_SERVES_THIS_PROJECT refusals and no fire,
+  // every "executable" bin in the thirty planning-evaluation-fm1126b projects
+  // no Routine's worker is a member of. The dispatcher, slowed by a contended
+  // database, re-asked each about once an hour (some twice in six hours), so
+  // the fifteen-minute window above held for a fraction of them and the
+  // ROUTINES pool read "686 executable, 0 active against a target of 12:
+  // capacity is unexplainedly idle" over work no Routine may be given.
+  const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
     `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
@@ -56,8 +73,19 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
         AND ${notAdmissionRefusedSql('bins.')}
         AND (bins.pinned_routine_id IS NULL OR EXISTS (
           SELECT 1 FROM fleet_routines r JOIN fleet_accounts a ON a.id = r.account_id
-           WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))`,
-    [iso, iso, iso, iso, unroutedSince, new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString()],
+           WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))`,
+    [
+      iso,
+      iso,
+      iso,
+      iso,
+      unroutedSince,
+      new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
+      ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
+    ],
   );
   const active = await getDb().get<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?",
