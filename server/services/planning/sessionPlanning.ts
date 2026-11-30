@@ -996,6 +996,9 @@ export async function verifyResearch(input: {
   await transitionMission({ missionId: String(submitted.detail['missionId']), from: 'RUNNING', to: 'DONE', terminalReason: null, waitingOn: null });
   const goal = await liveGoal(input.goalId);
   const applied = await applyResearchAnswers((goal.target?.projectId ?? goal.projectId)!);
+  // What was applied changes the evidence the rerun below reads: its knowledge memo is dropped once, here, never per
+  // write (rehearsal, 2026-11-30: a verified close rate stayed "not established" on the rerun this triggers).
+  if (applied.applied.length > 0) (await import('../quant/knowledge.ts')).forgetKnowledge((goal.target?.projectId ?? goal.projectId)!);
   const answered = applied.applied.find((a) => a.needId === input.needId) ?? null;
   const unanswered = applied.unanswered.find((a) => a.needId === input.needId) ?? null;
   const claims = (await listClaimsForFragment(fragment.id)).map((c) => ({ claimId: c.id, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));

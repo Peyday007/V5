@@ -537,11 +537,11 @@ export async function writeEvidenceAnswer(input: {
     decidedBy: BRAIN,
   });
   /*
-   * The evidence a plan reads changed, so the project's knowledge memo is stale: the next planner run must read this
-   * answer, not wait out the memo's freshness (rehearsal, 2026-11-30: a verified close rate stayed "not established"
-   * on the rerun the verification itself triggered).
+   * The knowledge memo is not dropped here: this writer runs inside a plan read's own tick, once per answer, and a
+   * forget per write made the rest of that read rebuild the whole knowledge (ledger, independence, fallbacks) again
+   * and again — the production goal read stopped finishing inside its 27-minute session (Goals, 2026-11-30, 866e495).
+   * The caller that needs the next read to see the answer drops it once (`verifyResearch`).
    */
-  (await import('../quant/knowledge.ts')).forgetKnowledge(input.opportunity.projectId);
 
   await recordCashEvent({
     projectId: input.opportunity.projectId,
