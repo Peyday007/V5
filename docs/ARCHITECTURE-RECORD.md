@@ -17685,3 +17685,53 @@ extends §122's owner; nothing new schedules, stores or plans.
   the knowledge pass runs one per live cash goal at most every six hours.
 
 Pinned by `tests/opportunityDiscovery.test.ts`.
+## 125. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
+
+The owner's brief of 2026-11-29 asked for a controlled research-to-plan rehearsal: an isolated world where adequate
+evidence exists, the real goal's constraints ($10,000 customer cash in 30 days, $1,000 in all with fees, $300 before
+paid proof, no owner physical work, a defensible 90%), and only the outside world replaced. It is
+`tests/rehearsalPositive.test.ts`, `tests/rehearsalComparable.test.ts` and `tests/rehearsalNegatives.test.ts`, on the
+harness `tests/fixtures/rehearsal.ts`: a migrated database per world, a library of labelled synthetic source records
+standing in for the web, sandbox message and payment adapters, a synthetic sending-capacity reading, and a real
+commercial grant in the isolated project. Nothing downstream is mocked — not the forecast, the committee, the
+qualification, the reviews or the publication — and the author is a generic constructor that builds a schedule for
+every opening Brain's planner holds complete, from Brain's records alone.
+
+Before the fixes below no amount of evidence could have produced a qualifying plan, because the evidence never reached
+the reading that decides. Each was found by the rehearsal stopping, and each is a root-cause fix in its owner:
+
+- **A route's price and capital are hypotheses** (`goalScenario.ts`). A verified `revenueRange` covering the card's
+  price, and a verified `requiredCapital`, now establish them; the route's own columns had shadowed both, so the
+  answered question changed nothing and the planner asked nothing further.
+- **The buying signal was deleted as it was written** (`answers.ts`): `delete patch[column]` ran with
+  `column === 'buying_signal'`. CURRENT_DEMAND could never pass on research.
+- **FULFILMENT had no research question** (`pathResearch.ts`), so a fulfiller only ever stood as Brain's proposal.
+- **A link held only by transfer is still asked directly** (`ConsideredOpening.transferred`): a weak-demand opening
+  qualified at 95% on five other openings' funnels while its own 1-in-100,000 record was never read.
+- **A published rate of the very population is that population** (`pool.ts`): the selection discount had counted as a
+  population difference, so a sized record on the opening itself read as "a single comparable population" and only
+  bounded the rate. The discount on the centre and width stays.
+- **Verified evidence invalidates the knowledge memo** (`writeEvidenceAnswer` → `forgetKnowledge`): the rerun the
+  verification triggered read the evidence of five minutes before.
+- **Execution evidence reaches the card** (`EXECUTION_EVIDENCE_FIELDS`, `executionEvidenceValue`): the forecast asked
+  for delivery capacity, fees, fixed costs and order outcomes, and `assessResearch` could place none of them; the card
+  now holds the structured record the claim states, and a partial one answers nothing.
+- **The forecast asks research what it found unestablished** (`revisionForecast.ts`): a model input (capital, hours,
+  timing, cost…), named structurally in `RevisionEvaluation.unestablished` because a missing-evidence gap carries no
+  evidence of its own (`grounded`), and a committee question left open become card questions under path research's
+  own keys. The first attempt read the input from the gap's evidence, which `grounded` drops, so it asked only when
+  path research happened to have asked first: one run in three stopped short.
+- **Owner hours of 0 follow an evidenced fulfiller** (`statedHoursNotOwners`): derived from a source naming who
+  delivers, they carry that source, and stay an assumption on a person's word.
+- **A session claim carries what would withdraw it** (`SessionClaimInput.invalidatedBy`, `claimArg`): the gate's other
+  door already stored it; this one dropped it, so no session research could ever be withdrawn with its source.
+
+One conservative property is kept and reported rather than changed: a rate is clamped at 0.999 on the logit scale, so a
+999,999-of-1,000,000 order record bounds per-order failure near 0.5% at the forecast's tail, and ten orders cost about
+4.9 points of the whole-plan bound (95.15% in the rehearsal). Three separate component records of the same size combine
+by the union bound, assuming no independence, to 78.8% for ten orders: the joint record is what qualifies.
+
+A successful rehearsal shows that the machinery constructs a qualifying plan when sufficient evidence exists. It says
+nothing about whether the real goal has that evidence, and no synthetic row ever enters a real goal.
+
+Pinned by the rehearsal files and `tests/rehearsalFixes.test.ts`.

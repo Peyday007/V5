@@ -956,12 +956,19 @@ export function statedHoursNotOwners(
   fulfilmentEstablished: boolean,
   source: SourceRef | null = null,
   delivery: string | null = null,
+  /**
+   * What established the fulfiller. A source naming who fulfils is the evidence that the owner's hours are 0, so the
+   * reading carries it (rehearsal, 2026-11-30: a verified "the studio delivers each pack" still read "hours is
+   * assumed", and no exact plan could ever establish its owner hours); a person's word stays an assumption.
+   */
+  fulfilment: { provenance: VariableProvenance; source: SourceRef | null } | null = null,
 ): ModelInput | null {
   if (o.humanHours === null) return null;
   const named = o.fulfillmentOwner?.trim() ?? '';
   if (named) {
     if (fulfillerIsOwner(named) || !fulfilmentEstablished) return null;
-    return known(0, 'ASSUMPTION', source, `the card's ${o.humanHours} hours a deal are "${named.slice(0, 120)}"'s, who fulfils; Brain only messages, invoices and records: 0 owner hours per deal`);
+    const evidenced = fulfilment?.provenance === 'EVIDENCE';
+    return known(0, evidenced ? 'EVIDENCE' : 'ASSUMPTION', evidenced ? fulfilment!.source : source, `the card's ${o.humanHours} hours a deal are "${named.slice(0, 120)}"'s, who fulfils; Brain only messages, invoices and records: 0 owner hours per deal`);
   }
   const brain = foundOwnerHours({ ...o, humanHours: null }, delivers, source, delivery);
   return brain ? { ...brain, note: `the card's ${o.humanHours} hours a deal are Brain's production, not the owner's: ${brain.note}` } : null;
@@ -2435,9 +2442,20 @@ export async function modelOpportunity(
   let price: ModelInput | null = null;
   let priceNature: ReturnType<typeof paymentNatureOf> | null = null;
   if (opportunity.priceCents !== null && opportunity.priceCents > 0) {
-    const priceFact = fact('price');
-    const p = kindToProvenance(priceFact);
     const card = opportunity.priceCents / 100;
+    /*
+     * A route's own price is a hypothesis (RECOMMENDATION), and the question research is asked about it is what buyers
+     * pay — `revenueRange` (pathResearch OFFER_AND_PRICE). A verified range that covers the card's figure establishes
+     * that figure; one that does not leaves it the guess it was. Read only for a card price nobody evidenced, so a
+     * price fact of its own always speaks first (rehearsal, 2026-11-30: the answered question never moved the price,
+     * so the planner asked nothing further and the search stopped).
+     */
+    const ownPrice = fact('price');
+    const rangeFact = ownPrice?.kind === 'EVIDENCE' ? null : fact('revenueRange');
+    const rangeFigures = rangeFact?.kind === 'EVIDENCE' ? readMoneyFigures(rangeFact.value, currency).filter((one) => !one.perUnit || one.perPeriod).map((one) => one.cents / 100) : [];
+    const covered = rangeFigures.length > 0 && Math.min(...rangeFigures) <= card && card <= Math.max(...rangeFigures);
+    const priceFact = covered ? rangeFact : ownPrice;
+    const p = kindToProvenance(priceFact);
     const contradiction = priceFact ? priceContradiction(card, priceFact.value, currency) : null;
     price = contradiction
       ? {
@@ -2491,8 +2509,14 @@ export async function modelOpportunity(
   // Research answers "how much goes out before any comes back" as requiredCapital.
   const capitalFact = fact('requiredCapital');
   const capitalFigures = capitalFact ? readMoneyFigures(capitalFact.value, currency).filter((one) => !one.perUnit) : [];
+  /*
+   * A route's own capital figure is a hypothesis like its price: where no evidence stands behind the column and research
+   * established how much goes out before any comes back, the researched figure is the capital (rehearsal, 2026-11-30:
+   * "$0 goes out before the customer pays", verified, still read "money tied up is assumed").
+   */
+  const researchedCapital = kindToProvenance(exposure).provenance !== 'EVIDENCE' && capitalFact?.kind === 'EVIDENCE' && capitalFigures.length > 0;
   let capital: ModelInput =
-    opportunity.peakFundingCents !== null
+    opportunity.peakFundingCents !== null && !researchedCapital
       ? known(opportunity.peakFundingCents / 100, kindToProvenance(exposure).provenance === 'UNKNOWN' ? 'ASSUMPTION' : kindToProvenance(exposure).provenance, kindToProvenance(exposure).source ?? ref, 'money tied up before it pays')
       : capitalFigures.length > 0
         ? known(Math.max(...capitalFigures.map((one) => one.cents)) / 100, kindToProvenance(capitalFact).provenance, kindToProvenance(capitalFact).source, 'the most that goes out before any comes back')
@@ -2504,7 +2528,7 @@ export async function modelOpportunity(
   const delivery = deliveryFact && deliveryFact.kind !== 'RECOMMENDATION' ? deliveryFact.value : null;
   const hours =
     opportunity.humanHours !== null
-      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION', ref, delivery) ??
+      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION', ref, delivery, fulfilmentStated ? kindToProvenance(fulfilmentStated) : null) ??
         known(opportunity.humanHours, hoursFact ? kindToProvenance(hoursFact).provenance : 'ASSUMPTION', ref, 'hours of work per deal')
       : foundOwnerHours(opportunity, delivers, ref, delivery) ?? unknown(1, 40, 'nobody has established the hours; swept from 1 to 40 per deal');
 

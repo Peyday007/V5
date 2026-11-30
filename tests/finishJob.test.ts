@@ -391,6 +391,15 @@ describe('a deadline is an externally enforced delivery commitment (owner rule, 
     expect(cli('deadline', 'register', '--trigger', 'trig_D', '--at', at(240), '--warn', 'trig_W', '--warn-at', at(180)).code).toBe(0);
   };
 
+  it('a money target over a window is the goal under work, not a deadline for the session', () => {
+    assign('Run the rehearsal against the real goal.\nUse the constraints: $10,000 customer cash within 30 days; $1,000 total spend.\n1. A pool of buyers.\n2. A funnel record.\n');
+    expect(ledger().deadline).toBeUndefined();
+    cli('dismiss', '--reason', 'test');
+    assign('Earn $1,000 within 7 days, and ship the report by Friday.\n1. One.\n2. Two.\n');
+    expect(ledger().deadline.ownerText).toContain('by Friday');
+    cli('dismiss', '--reason', 'test');
+  });
+
   it('a rule about deadlines names none; a message naming one demands registration with the independent scheduler before any other work', () => {
     const rule = 'A user-designated hard deadline is an externally enforced delivery commitment.\n1. A persistent deadline registered with an independent scheduler.\n5. Mandatory delivery at the deadline, even if the work is incomplete.\n';
     assign(rule);

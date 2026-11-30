@@ -93,7 +93,9 @@ describe('an arrangement reads accepted evidence (F2)', () => {
     ];
     const one = estimatedFromArrangement(arrangement(), { ...input, knowledge: knowledgeOf(facts) })!;
     expect(one.close.provenance).toBe('EVIDENCE');
-    expect(one.close.inferred).toMatchObject({ tier: 'COMPARABLE', justified: true });
+    // These buyers' own sized claims are this population (§125): the published-rate selection still discounts them,
+    // and no longer reads as a population difference (it made them COMPARABLE before).
+    expect(one.close.inferred).toMatchObject({ tier: 'DIRECT', justified: true });
     expect(one.close.distribution?.kind).toBe('EMPIRICAL');
     expect(one.close.source).toMatchObject({ kind: 'CLAIM' });
     // The engine reads it as an evidenced, drawable input, not a sweep.

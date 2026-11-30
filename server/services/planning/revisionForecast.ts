@@ -46,6 +46,11 @@ export interface RevisionEvaluation {
   legs: { opportunityId: string; lowerBound: number; salesLowerBound: number; operationalFailureBound: number; sample: number; sources: string[]; deals: { p10: number; p50: number; p90: number }; inputs?: LegInputEvidence[] }[];
   committeeInput?: CommitteeInput;
   committee?: CommitteeReading;
+  /**
+   * The model inputs of each leg the evidence does not establish, structured so the forecast can ask research for
+   * exactly them (a missing-evidence gap carries no evidence of its own, `grounded`).
+   */
+  unestablished?: { opportunityId: string; field: string }[];
 }
 /**
  * What one forecast input rests on, carried to the final forecast: its evidence tier (DIRECT, COMPARABLE, COMPONENT…),
@@ -72,9 +77,10 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   const gaps: string[] = grounds.map((g) => g.detail);
   const gap = (basis: BlockerBasis, detail: string, evidence: readonly string[] = []) => { const one = grounded(basis, detail, evidence); grounds.push(one); gaps.push(one.detail); };
   const results: RevisionEvaluation['legs'] = [];
+  const unestablished: { opportunityId: string; field: string }[] = [];
   const t = contract.terms;
   const legs = r.execution?.legs ?? [];
-  const refuse = (): RevisionEvaluation => ({ financial: { status: 'CANDIDATE_ONLY', required: input.required, probability: null, acceptedIds: null }, gaps, grounds, modelIdentity: model.identity, legs: results });
+  const refuse = (): RevisionEvaluation => ({ financial: { status: 'CANDIDATE_ONLY', required: input.required, probability: null, acceptedIds: null }, gaps, grounds, modelIdentity: model.identity, legs: results, unestablished });
   if (r.stance !== 'EXECUTABLE') { gap('MISSING_EVIDENCE', 'a conditional test or finding is not an executable financial forecast'); return refuse(); }
   if (r.validation?.decides?.length) { gap('MISSING_EVIDENCE', 'a future test still decides whether this plan can proceed'); return refuse(); }
   if (!legs.length) { gap('MISSING_EVIDENCE', 'execution.legs is missing: supply the actual contacting schedule, order cap, price, target allocation, delivery and bank dates'); return refuse(); }
@@ -136,7 +142,11 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
     for (const field of ['price', 'daysToCash', 'respond', 'close', 'directCost', 'volume', 'capital', 'hours'] as const) {
       const e = inputEvidence(one[field], field);
       // Contradicting sources are evidence against a single figure; anything else unestablished is missing evidence.
-      if (!e.establishes || e.unverifiable) gap(e.tier === 'CONTESTED' ? 'ADVERSE_EVIDENCE' : 'MISSING_EVIDENCE', `${l.opportunityId}: ${e.unverifiable ?? `${field} is not established`}`, e.tier === 'CONTESTED' ? [`${l.opportunityId}:${field}`] : []);
+      if (!e.establishes || e.unverifiable) {
+        gap(e.tier === 'CONTESTED' ? 'ADVERSE_EVIDENCE' : 'MISSING_EVIDENCE', `${l.opportunityId}: ${e.unverifiable ?? `${field} is not established`}`, e.tier === 'CONTESTED' ? [`${l.opportunityId}:${field}`] : []);
+        // Which input it is, so the forecast can ask research for exactly it.
+        unestablished.push({ opportunityId: l.opportunityId, field });
+      }
     }
     if (one.capital.value !== 0) gap('SOFTWARE_LIMITATION', `${l.opportunityId}: nonzero or variable per-order capital needs an explicit commitment/cash-cycle mapping; it is not treated as zero`);
     if (one.hours.value === null) gap('MISSING_EVIDENCE', `${l.opportunityId}: delivery capacity omits the server model's owner hours`);
@@ -220,7 +230,7 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   const committee = reviewPlan(committeeInput);
   if (committee.blocks) { financial.status = 'CANDIDATE_ONLY'; financial.acceptedIds = null; gap(committee.blockerBasis ?? 'MISSING_EVIDENCE', `exact-plan committee: ${committee.blocker ?? committee.verdict}`, committee.blockerEvidence ?? []); }
   return {
-    financial, committee, committeeInput, gaps, grounds, modelIdentity: digestOf({ revisionModel: model.identity, revision: r, required: input.required }), legs: results,
+    financial, committee, committeeInput, gaps, grounds, modelIdentity: digestOf({ revisionModel: model.identity, revision: r, required: input.required }), legs: results, unestablished,
   };
 }
 
@@ -252,6 +262,45 @@ export async function forecastExecutionRevision(input: { revision: PlanRevisionI
       const ready = !result.gaps.length && (result.financial.probability?.lowerBound ?? 0) >= input.required;
       result.financial = { ...result.financial, status: ready ? 'ACCEPTED' : 'CANDIDATE_ONLY', acceptedIds: ready ? [...input.revision.strategy.opportunityIds] : null };
       if (result.committee.specialists.state === 'PENDING' && (result.financial.probability?.lowerBound ?? 0) >= input.required) void startSpecialistReview(input.revision.goalId, result.committeeInput);
+    }
+    /*
+     * A model input the forecast finds unestablished (capital, hours, timing, cost, price, volume, demand) is a research
+     * question about its card field, asked under the same key path research uses so its answer lands the ordinary way.
+     * Before, only execution records were asked and a plan resting on an assumed input stopped the search with nothing
+     * asked (rehearsal, 2026-11-30: "hours is assumed" and "money tied up is assumed", and no question for either).
+     */
+    const CARD_FIELD: Record<string, string> = { capital: 'requiredCapital', hours: 'hours', daysToCash: 'timeToFirstCash', directCost: 'directCosts', price: 'revenueRange', volume: 'buyerVolume', respond: 'conversionRates', close: 'conversionRates' };
+    if (projectId) {
+      const { cardFact } = await import('../../repos/cashCardFacts.ts');
+      const selected = new Set(input.revision.strategy.opportunityIds);
+      const asked = new Set<string>();
+      for (const u of result.unestablished ?? []) {
+        const field = CARD_FIELD[u.field];
+        if (!field || !selected.has(u.opportunityId) || asked.has(`${u.opportunityId}:${field}`)) continue;
+        asked.add(`${u.opportunityId}:${field}`);
+        const detail = (result.gaps ?? []).find((g) => g.startsWith(`${u.opportunityId}:`) && /assumed|not established|unverif|unknown/i.test(g)) ?? `${u.opportunityId}: ${u.field} is not established`;
+        // Already evidenced, and still not establishing it: what the evidence says is the finding, and asking the same
+        // question again would be settled at once.
+        if ((await cardFact(u.opportunityId, field))?.kind === 'EVIDENCE') continue;
+        await raiseNeed({ projectId, opportunityId: u.opportunityId, actorRef: 'brain:revision-forecast', blockedAction: 'qualify exact plan', whyItMatters: detail, recommendedPath: 'RESEARCH', setupEffort: 'published evidence or existing operational records; no spending or contact', nextStep: `Research ${field} for this opening: ${detail}. State the figure with its source, the exact passage and its date; never invent a missing figure. Comparable/component evidence is admissible when justified by the quantitative engine.`, completionCondition: `The ${field} is recorded on this card.`, requestKey: questionKey(u.opportunityId, field) });
+      }
+      /*
+       * The exact-plan committee's open questions (a role that could not settle a fact) are research questions about
+       * the card field that fact is read from: asked here, an answer establishes the column the committee reads. The
+       * committee's own channel answers only its specialist ideas, which a session's research never reaches, so a plan
+       * the engine accepted stayed blocked on "MARKET_EXPERT could not settle who pays" with nothing asked of the
+       * session (rehearsal, 2026-11-30).
+       */
+      const FACT_FIELD: Record<string, string> = { buyer: 'payer', price: 'revenueRange', volume: 'buyerVolume', payment: 'timeToFirstCash', fulfilment: 'fulfillment', channel: 'access', capital: 'requiredCapital', economics: 'directCosts' };
+      for (const role of result.committee?.roles ?? []) {
+        for (const q of role.open ?? []) {
+          const field = FACT_FIELD[q.fact];
+          if (!field || !q.opportunityId || !selected.has(q.opportunityId) || asked.has(`${q.opportunityId}:${field}`)) continue;
+          asked.add(`${q.opportunityId}:${field}`);
+          if ((await cardFact(q.opportunityId, field))?.kind === 'EVIDENCE') continue;
+          await raiseNeed({ projectId, opportunityId: q.opportunityId, actorRef: 'brain:revision-forecast', blockedAction: 'qualify exact plan', whyItMatters: `${role.role} could not settle ${q.subject.replace(/^[A-Z_]+: /, '')}`, recommendedPath: 'RESEARCH', setupEffort: 'published evidence; no spending or contact', nextStep: `Research ${field} for this opening: ${q.question}`, completionCondition: `The ${field} is recorded on this card.`, requestKey: questionKey(q.opportunityId, field) });
+        }
+      }
     }
     if (projectId) for (const id of input.revision.strategy.opportunityIds) for (const field of fields) {
       // Research answers missing or contradicted evidence; a software limit or an owner's limit is not a research question.

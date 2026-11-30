@@ -126,6 +126,20 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   OFFER_AND_PRICE: [
     { field: 'revenueRange', ask: 'Find what buyers are published as actually paying for this — a figure or a range, each with its source and date.' },
   ],
+  /*
+   * Who does the work is a published fact — a provider's own terms, a quote, a listing — and its answer lands on
+   * `fulfillment_owner` through the evidence gate (answers.ts COLUMN). With no question here a route's named fulfiller
+   * stayed Brain's own proposal, which `fulfilmentCheck` rightly refuses, and nothing could ever establish the link
+   * (rehearsal, 2026-11-30).
+   */
+  FULFILMENT: [
+    {
+      field: 'fulfillment',
+      ask:
+        'Name who would actually deliver this to the buyer — a provider, studio, contractor, platform or tool — with its published ' +
+        'terms or quote, how many orders it can take and how fast, and what it requires of the seller, each with its source and date.',
+    },
+  ],
 };
 
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
@@ -275,7 +289,8 @@ export async function researchGoalPaths(input: {
      * raised for research, and the sale reads none of them.
      */
     const sold = squeeze && selling.has(one.opportunityId);
-    let asks = one.missing.flatMap((link) => FIELDS_FOR[link] ?? []);
+    // A link held only by transfer is still asked directly (`ConsideredOpening.transferred`); an answered field is skipped below.
+    let asks = [...one.missing, ...(one.transferred ?? []).filter((link) => !one.missing.includes(link))].flatMap((link) => FIELDS_FOR[link] ?? []);
     if (sold && !one.volumeEstablished && !asks.some((a) => a.field === 'buyerVolume')) asks = [...asks, FIELDS_FOR.MARKET_VOLUME![0]!];
     // The adopted plan's own conditions on this opening (C-9): what its sweep found the plan needs or swings on.
     for (const field of planFieldsFor(input.reading, one.opportunityId)) {
