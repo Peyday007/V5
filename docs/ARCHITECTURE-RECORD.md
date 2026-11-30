@@ -17783,13 +17783,18 @@ opened, this decides *whether it needs opening*.
 the fixed-price Klaviyo/Shopify campaign pack, plus the same route's
 cost-and-timing follow-up; 8 real public URLs, 2 of them unreadable on both
 routes). Baseline (one read per URL per fragment, whole text) against saved
-(batched, reused, excerpts): network reads 12 → 8, characters into the worker's
-context 116,373 → 32,448 (−72%), all 14 load-bearing passages a worker quoted
-from the full texts still shown; elapsed 4.7 s → 1.0 s with the baseline run
-first and 3.0 s → 1.4 s with the saved route first (part of the gain is the
-batch's concurrency, part the follow-up's zero network reads). Token counts
-and subscription usage are not exposed per call to this code, so characters are
-the measured quantity.
+(batched, reused, excerpts), measured as the JSON each tool actually sends the
+worker: network reads 12 → 8, characters into the worker's context 124,581 →
+52,377 (−58%), and all 14 load-bearing passages a worker quoted from the full
+texts still shown; elapsed 4.5 s → 0.8 s with the baseline run first and 3.0 s →
+1.2 s with the saved route first (part of the gain is the batch's concurrency,
+part the follow-up's zero network reads). The first release returned each
+excerpt as an object and repeated every sentence in the comparison; on
+production that turned 19K characters of excerpts into ~36K of JSON, so
+excerpts are now plain strings (`qualifiers` names the kept caveats), the
+comparison carries no sentences, and `reads.payloadChars` reports the size sent.
+Token counts and subscription usage are not exposed per call to this code, so
+characters are the measured quantity.
 
 **What was installed, and what was not (2026-11-30).** The official
 `superpowers` plugin (debugging, TDD, verification and plan skills) is enabled
@@ -17808,3 +17813,50 @@ found failing on a format they lack); Promptfoo (Brain's evaluation is
 API key — it cannot consume the owner's subscription); Deep Agents and STORM
 (orchestration is the work queue, bins and the research pipeline; neither fills a
 gap those have). Pinned by `tests/sourceSnapshots.test.ts`.
+
+## 127. A finding names the work that answers it, a reviewer judges before it reads another's verdict, and a forecast never guesses a duration.
+
+**Owner's assignment, 2026-11-30** (`objectives/programs/planning-system/release-01.md`, verbatim; ledger `LEDGER.md`,
+104 requirements over all 188 source items, refused on omission by §96's `validateRequirementMap`;
+`WORK-RECORD.md`). Mapped first: most of the planning cycle already had an owner (contract, continuation, reviews,
+committee, evidence gate, reliability bench, deadline estimator, GPU supervisor). Five gaps were real and each was
+closed by extending its owner — no table, migration, queue or scheduler was added.
+
+- **Return paths** (`domain/planningCycle.ts`). Every recorded finding — a check problem, a forecast gap, a review
+  condition, a continuation action — is classified MISSING_EVIDENCE → research, INCORRECT_CALCULATION → recalculate
+  dependents, BETTER_CANDIDATE → develop and compare, DELIVERY_GAP → verify alternatives or redesign, PLAN_DEFECT →
+  revise and recheck, OWNER_AUTHORITY → authorization, BRAIN_DEFECT → engineering repair. A SOFTWARE_LIMITATION is
+  always Brain's defect, never evidence about a business. Findings are grouped by mechanism (identifiers, numbers and
+  quotes removed); `repairsAcross` says what each revision resolved, introduced and kept, and a mechanism kept through
+  three revisions is an ineffective repair.
+- **System repair apart from the arrangement.** A Brain defect recurring on ≥ 3 goals and ≥ 10 % of planning checks
+  is an improvement-loop weakness (`planningDefectWeaknesses`, §87) measured by `PLANNING_BRAIN_DEFECT_RATE` before
+  and after the Factory change — one repair of the shared cause, never a patch to one plan.
+- **Independent first findings.** A reader holding a live lease on a revision's PLAN_REVIEW that it has not recorded
+  gets no other reviewer's verdict on that revision from `brain_planning_state` or `brain_planning_context`
+  (`reviewsVisibleTo`, `blindReviewOf`); the record stays whole, and the window closes when it records.
+- **A starter plan has no target.** `ContractTerms.targetCents` is null when the owner set no number; a target the
+  stored goal does not state is refused unless explained, so neither a $1 placeholder nor the historical $10,000
+  goal is imported. Qualification then judges evidence, chain and execution, never reach.
+- **The meter and forecast** (`brain_planning_report`, `services/planning/planningMeter.ts`). Running, waiting,
+  blocked and complete work; time per stage (active, queue, retries, loop); progress and blockers; this plan's
+  readiness apart from Brain's general reliability; GPU pool spend, retained storage and the flat subscription as
+  actual charges, estimates never added to them and the subscription never divided per goal; a forecast scheduled on
+  measured durations and measured worker counts (`deadlinePlan.schedule`), with its basis, p50/p80 uncertainty,
+  bottleneck and the requested deadline beside it, never in it; the ±1-worker what-if per kind with its cost and
+  measurements; compute-accelerable, subscription-bound, external and sequential work named apart. Fewer than three
+  completed runs of a kind make the finish UNKNOWN with the smallest calibration — `estimateKind`'s default × 1.5 is
+  not used here. Forecasts are recorded when they change (`PLANNING_FORECAST`, hourly at most) and from three finished
+  goals their median actual/forecast ratio corrects the next. Every figure is MEASURED, DERIVED, FORECAST or UNKNOWN
+  with its source.
+- **RunPod planning pool.** One shared 48 GB card per recipe: `qwen3-32b-awq-a40` (the owner's provisional
+  preference) and `qwen3-32b-awq-l40` benched beside it, chosen only by measured accepted work per dollar. Persistence
+  only on a network volume the owner created (`BRAIN_RUNPOD_NETWORK_VOLUME_ID`; weights under `/workspace/hf`,
+  checkpoints under `/workspace/checkpoints`), its cost at RunPod's published $0.07/GB-month reported apart from
+  compute. Coordination and records stay in Brain's database whether or not a GPU runs. Nothing was provisioned: the
+  bench is prepared and needs the owner's spend authorization.
+
+Prefect, promptfoo and SigNoz were evaluated against these gaps and not installed: the queue, continuation and
+leases already schedule; the reliability and model benches already evaluate; the gap in visibility was a reading of
+Brain's own rows, not tracing infrastructure. Pinned by `tests/planningSystemCycle.test.ts` and
+`tests/planningSystemLedger.test.ts`.

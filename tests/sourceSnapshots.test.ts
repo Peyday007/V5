@@ -201,7 +201,10 @@ describe('brain_fetch_source reads in batches and by question', () => {
     const v = out.value as any;
     expect(v.reads).toMatchObject({ asked: 4, fromSaved: 3, fromNetwork: 0, unreadable: 1 });
     expect(v.reads.charsReturned).toBeLessThan(v.reads.charsAvailable);
-    expect(v.sources[0].excerpts.some((e: any) => e.text.includes('$49 per month'))).toBe(true);
+    expect(v.sources[0].excerpts.some((e: string) => e.includes('$49 per month'))).toBe(true);
+    expect(v.sources[0].excerpts.some((e: string) => e.startsWith('However'))).toBe(true);
+    expect(v.reads.payloadChars).toBeGreaterThan(0);
+    expect(v.figuresCompared[0].sources[0].sentence).toBeUndefined();
     expect(v.sources[0].text).toBeUndefined();
     expect(v.sources[0].saved).toMatchObject({ reused: true });
     expect(v.sources[1].duplicateOf).toBe('https://acme.test/pricing');

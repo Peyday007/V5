@@ -113,6 +113,11 @@ compaction. These rules answer each of those.
 10. **What "done" means for commercial planning is `docs/COMPLETION-SPEC.md`**
     (§114): ≥ 90% planning reliability on unfamiliar objectives (suite
     `planningReliability`), never a goal's 90% financial-reach ACCEPTED verdict.
+11. **A long assignment lives in `objectives/programs/<name>/`**: the owner's
+    text verbatim (`release-NN.md`), its generated ledger (`LEDGER.md`, every
+    source item cited, checked by a test) and `WORK-RECORD.md`. On resume, read
+    the record and reconcile it before acting. Current:
+    `objectives/programs/planning-system/`.
 
 ---
 
@@ -304,7 +309,7 @@ There must be no workflow where the user has to remember "now go update the data
     time to revenue and whether it can be done, and a goal's constraint binds
     that goal, only while it runs.
 
-## 8–126. The architecture record
+## 8–127. The architecture record
 
 Sections 8 onward — why each subsystem is shaped as it is, and the production
 defects that shaped it — are in **`docs/ARCHITECTURE-RECORD.md`**, verbatim and
@@ -432,6 +437,7 @@ resolves. Read the section for the area you are changing before you change it
 - §124. Discovery screens the whole economy from an index, and a candidate counts only when both sides rest on something published.
 - §125. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
 - §126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
+- §127. A finding names the work that answers it, a reviewer judges before it reads another's verdict, and a forecast never guesses a duration.
 
 ## Conventions
 

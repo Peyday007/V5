@@ -347,7 +347,7 @@ export async function construct(w: World, opp: string, others: { opportunityId: 
   const costFigures = fact('directCosts') ? readMoneyFigures(fact('directCosts')!.value, 'USD').filter((f) => !f.perUnit) : [];
   const unitCost = costFigures.length ? Math.max(...costFigures.map((f) => f.cents)) : null;
   const perDay = (await instantlyCapacity())?.perDay ?? 1;
-  const orders = capacity?.orders ?? Math.ceil(terms.targetCents / price);
+  const orders = capacity?.orders ?? Math.ceil((terms.targetCents ?? price) / price);
   const lag = Math.max(capacity?.withinDays ?? 0, settleLag ?? 0, 1);
   const contactCap = fixed?.maxContacts ?? perDay * (window - lag);
   const lastContactDay = Math.max(1, Math.min(window - lag, Math.floor(contactCap / perDay)));
@@ -382,7 +382,7 @@ export async function construct(w: World, opp: string, others: { opportunityId: 
     proofDay,
     quantities: [],
     sources: cited,
-    execution: { legs: [{ opportunityId: opp, stepIds: ['reach', 'collect', 'deliver'], startDay: 1, lastContactDay, contactsPerDay: perDay, maxOrders: orders, priceCents: price, targetCents: terms.targetCents, deliveryDay, settlesDay }] },
+    execution: { legs: [{ opportunityId: opp, stepIds: ['reach', 'collect', 'deliver'], startDay: 1, lastContactDay, contactsPerDay: perDay, maxOrders: orders, priceCents: price, targetCents: terms.targetCents ?? price, deliveryDay, settlesDay }] },
     validation: { proof: 'first settled customer payment', stop: ['no settled payment by the scheduled bank date'], continue: ['payments settle as scheduled'] },
     noPlan: null, reach: null, answers: options.answers ?? [],
     chain: [{ opportunityId: opp, missing: [] }],

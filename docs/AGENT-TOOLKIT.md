@@ -54,6 +54,49 @@ is connected.
 (= `services/documents/`), Promptfoo (= `bench/` + §111; needs a paid API key),
 Deep Agents and STORM (= queue, bins, research pipeline). Detail in §126.
 
+## The real task it completed (2026-11-30)
+
+**Task.** Cash Mode 1 research fragment `frg_ace1f8f46ccf4c3c8d04` (work item
+`wki_bf2ed815cfce4cd99a8d`, attempt 2): qualify a fixed-price Klaviyo/Shopify campaign
+pack for small US Shopify stores. Its earlier attempt had failed for lack of evidence.
+
+**Comparison on the same inputs** (`scripts/research-toolkit-bench.ts`, 8 real URLs plus
+the route's cost-and-timing follow-up, measured as the JSON each tool sends): network
+reads 12 → 8; characters into the worker's context 124,581 → 52,377; elapsed 4.5 s → 0.8 s
+(baseline run first) and 3.0 s → 1.2 s (saved run first); 14 of 14 load-bearing passages
+quoted from the full texts still present. The follow-up fragment made 0 network reads
+(4 of 4 sources from the saved store).
+
+**On production, after the release:**
+- A single-URL read saved its page (`ssnap_b6fa2801c68f4292bffd`, with provenance).
+- A fresh session's batched, query-driven read of the 8 sources returned
+  `reads {asked 8, fromSaved 1, fromNetwork 5, unreadable 2, charsAvailable 69,655,
+  charsReturned 19,191}`. The saved page came back without the network. Both Upwork
+  postings returned a bot challenge and are reported, not inferred.
+- Handoff: 8 claims went through `brain_submit_claims`, 7 SOURCED (subcontracted Klaviyo
+  labour at $250 per client per month and $12–17/hour, comparable agency demand, Stripe's
+  7–14-day first payout and T+3 settlement, buyer tool costs). The unreadable Upwork page
+  went in with its retrieval state. The item completed `SUCCEEDED`. The evidence gate and
+  an independent verifier judge the claims, never this worker.
+- **Not measured:** subscription tokens per call (Claude Code does not expose them to
+  Brain), and production elapsed time for the batch (the helper session's timer ran
+  concurrently with the call; at least 12.6 s including all network reads).
+
+**Found and fixed by this run:** the first release sent each excerpt as an object and
+repeated sentences in the comparison, so 19K characters of excerpts became about 36K of
+JSON. Excerpts are now plain strings, and `reads.payloadChars` reports what is actually sent.
+
+## Remaining dependency
+
+- **Context7 key:** a free Context7 API key is saved as a network secret on this cloud
+  environment (the proxy injects it for `mcp.context7.com`). The anonymous tier is exhausted
+  from cloud egress, so another environment, or local Claude Code, needs its own key.
+- **Session tool schemas:** a session lists Brain's tools once, when it connects. Only
+  sessions started after the §126 deploy see `urls`/`query` on `brain_fetch_source`.
+  Older sessions still read through the saved store with the single-`url` form.
+- **GPU:** no paid trial without the owner's spending authorization
+  (`docs/RUNPOD-SMALL-WORKER-PREP-2026-11-30.md`).
+
 ## How the next agent-building request reuses this
 
 1. Read this page and §126; run `npm run toolkit:check`.

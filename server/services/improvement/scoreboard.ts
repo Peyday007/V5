@@ -116,6 +116,10 @@ export async function readMetric(key: MetricKey, from: string, to: string): Prom
       const ok = n(rows.find((r) => r.state === 'SUCCEEDED')?.n);
       return reading(key, from, to, ok, rows.reduce((a, r) => a + n(r.n), 0));
     }
+    case 'PLANNING_BRAIN_DEFECT_RATE': {
+      const p = await planningDefects(from, to);
+      return reading(key, from, to, p.defective, p.checks);
+    }
     case 'ENGINEERING_CYCLE_HOURS_MEDIAN': {
       // §115: the cycles stored as ENGINEERING_CYCLE evidence, newest reading winning per pull request.
       const { storedCycles } = await import('../engineering/cycle.ts');
@@ -210,6 +214,39 @@ export async function packetOutcomes(from: string, to: string): Promise<{ settle
     byClass.set(row.status, entry);
   }
   return { settled: rows.filter((r) => r.status !== 'CANCELLED').length, causes: [...byClass.values()] };
+}
+
+/**
+ * Completed planning checks over [from, to), and the Brain defects among them grouped by mechanism with the distinct
+ * goals each reached (`planningCycle.routeFinding`): what `planningDefectWeaknesses` and PLANNING_BRAIN_DEFECT_RATE read.
+ */
+export async function planningDefects(from: string, to: string): Promise<{ checks: number; defective: number; causes: (FailureCount & { goals: number })[] }> {
+  const { routeFinding } = await import('../../domain/planningCycle.ts');
+  const rows = await getDb().all<{ workstream_id: string; detail: unknown; created_at: string }>(
+    `SELECT workstream_id, detail, created_at FROM workstream_events WHERE kind = 'PLANNING_CHECK' AND created_at >= ? AND created_at < ? LIMIT 5000`,
+    [from, to],
+  );
+  const byMechanism = new Map<string, FailureCount & { goalSet: Set<string> }>();
+  let checks = 0;
+  let defective = 0;
+  for (const row of rows) {
+    const d = (typeof row.detail === 'string' ? JSON.parse(row.detail || '{}') : (row.detail ?? {})) as { revisionId?: string; problems?: { code: string; detail: string; basis?: string }[]; brain?: { financial?: { status?: string; grounds?: { basis: string; detail: string }[] } } };
+    if (d.brain?.financial?.status === 'EVALUATION_PENDING') continue;
+    checks += 1;
+    const findings = [
+      ...(d.problems ?? []).map((p) => routeFinding({ origin: 'CHECK', code: p.code, basis: p.basis ?? null, detail: p.detail, revisionId: d.revisionId ?? null, at: row.created_at })),
+      ...(d.brain?.financial?.grounds ?? []).map((g) => routeFinding({ origin: 'FORECAST', code: `FORECAST_${g.basis}`, basis: g.basis, detail: g.detail, revisionId: d.revisionId ?? null, at: row.created_at })),
+    ].filter((f) => f.cls === 'BRAIN_DEFECT');
+    if (findings.length) defective += 1;
+    for (const f of new Map(findings.map((x) => [x.mechanism, x])).values()) {
+      const entry = byMechanism.get(f.mechanism) ?? { cls: f.mechanism, n: 0, samples: [], goalSet: new Set<string>() };
+      entry.n += 1;
+      entry.goalSet.add(row.workstream_id);
+      if (entry.samples.length < 5) entry.samples.push(f.detail.slice(0, 300));
+      byMechanism.set(f.mechanism, entry);
+    }
+  }
+  return { checks, defective, causes: [...byMechanism.values()].map(({ goalSet, ...c }) => ({ ...c, goals: goalSet.size })) };
 }
 
 /** Needs-You requests opened over [from, to), by the authority each asked for. */
