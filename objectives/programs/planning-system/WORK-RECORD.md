@@ -163,8 +163,21 @@ ADVERSE_EVIDENCE. Both failures passed in isolation and on re-run; no assertion 
   ≈ $0.20). **WINNER none**: no candidate passed the tool tasks with director ≥ 0.8, so no GPU model replaces the
   free lane's director work. This is measured evidence for the CHANGE_GPU_OR_MODEL what-if: a sub-$1/h 20B card
   serves but does not meet the director bar; the forecast's GPU legs stay UNKNOWN on time, not on capability.
-- **A40 calibration dispatched**: cheap-lane 46511594680, `runpod-diagnose recipes=qwen3-32b-awq-a40` (40-minute
-  window, ≈ $0.40 at $0.59/h, inside the standing authorization). Result recorded below when it ends.
+- **A40 startup failure — root cause found.** cheap-lane 46511594680 created nothing ($0): the lane's default $0.24/h
+  ceiling refused both A40 listings (SECURE $0.59/h, COMMUNITY $0.35/h). Re-dispatched as cheap-lane 46512048832 with
+  `max_usd_per_hour=0.60` (inside the owner's ~$1/h preference and the standing $2.50/h authorization): pod
+  `mhwnmz5g0htzf5`, vLLM 0.11.0 started at minute 1 (image cached on that host), loaded the weights, reported 22.29 GiB
+  of KV memory, then crashed capturing CUDA graphs with
+  `ValueError("type fp8e4nv not supported in this architecture. The supported fp8 dtypes are ('fp8e4b15', 'fp8e5')")`
+  and restarted in a loop until NOT READY after 40 min; deleted, ≈ $0.40. **Cause: the recipe's `--kv-cache-dtype fp8`
+  — Ampere (A40, A6000, A5000, 3090, A100) has no fp8e4nv.** The earlier "A40 not ready in 30 min" was the same loop,
+  not only a slow cold start; the qwen3.8-27b-awq NOT READY on an RTX A5000 (46494094269) and the 8B's HTTP 500s with
+  FP8 KV (2026-11-12) are the same class. **Correction**: `AMPERE_GPUS`; the A40 and 48 GB recipes use a bf16 KV cache
+  (22.29 GiB ≈ 89K tokens of Qwen3-32B, enough for 64K); the 27B moves to the Ada RTX 4090; the legacy 8B keeps to its
+  Ada cards; a guard test refuses any recipe that puts an FP8 KV cache on an Ampere card. **Not yet measured**: the
+  corrected A40 recipe serving, and its quality and throughput (one `runpod-bench recipes=qwen3-32b-awq-a40` at
+  `max_usd_per_hour=0.60`, ≈ $0.40–0.60). This calibration does not block planning or research: production stays on
+  the free models meanwhile.
 
 ### Authenticated live report (production, release 2850b19 — LIVE evidence, not test evidence)
 

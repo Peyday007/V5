@@ -37,7 +37,7 @@ import {
 import { reviewsVisibleTo, type PlanExecutor } from '../server/domain/planReady.ts';
 import { contractMismatches, financialQualification, type PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
 import { planningDefectWeaknesses, METRIC_KEYS } from '../server/domain/improvement.ts';
-import { NETWORK_VOLUME_USD_PER_GB_MONTH, RECIPES, podSpec, podVolume, retainedStorageUsdPerMonth } from '../server/services/cheap/runpodRestore.ts';
+import { AMPERE_GPUS, NETWORK_VOLUME_USD_PER_GB_MONTH, RECIPES, podSpec, podVolume, retainedStorageUsdPerMonth } from '../server/services/cheap/runpodRestore.ts';
 
 const at = (m: number) => new Date(Date.parse('2026-11-30T00:00:00.000Z') + m * 60_000).toISOString();
 const finding = (over: Partial<Finding>): Finding => ({ origin: 'CHECK', code: 'X', basis: null, detail: 'd', revisionId: 'rev_1', at: at(0), ...over });
@@ -349,6 +349,17 @@ describe('the RunPod planning pool', () => {
     }
     expect(RECIPES['qwen3-32b-awq-a40']!.gpus).toEqual(['NVIDIA A40']);
     expect(RECIPES['qwen3-32b-awq-l40']!.gpus).toEqual(['NVIDIA L40']);
+  });
+
+  it('no recipe that can land on an Ampere card asks for an FP8 KV cache (the A40 startup failure)', () => {
+    // cheap-lane 46512048832: an A40 with --kv-cache-dtype fp8 restarted in a loop on `fp8e4nv not supported`.
+    const offending = Object.values(RECIPES)
+      .filter((r) => r.args.join(' ').includes('--kv-cache-dtype fp8'))
+      .filter((r) => r.gpus.some((g) => AMPERE_GPUS.has(g)))
+      .map((r) => r.key);
+    expect(offending).toEqual([]);
+    expect(RECIPES['qwen3-32b-awq-a40']!.args).not.toContain('fp8');
+    expect(RECIPES['qwen3-32b-awq-l40']!.args).toContain('fp8');
   });
 
   it('persists weights and checkpoints only on an owner-configured network volume, and reports its cost apart', () => {
