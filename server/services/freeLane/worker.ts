@@ -1666,13 +1666,17 @@ export function meteredIo(
     }) as Completer,
     fetchSource: async (url) => {
       usage.networkBytesOut += utf8Bytes(url);
-      const page = await io.fetchSource(url);
+      const page = await io.fetchSource(url).catch((error: unknown) => {
+        throw markErrorOrigin(error, 'source fetch');
+      });
       usage.networkBytesIn += utf8Bytes(page?.readable ? page.text : '');
       return page;
     },
     search: async (query) => {
       usage.networkBytesOut += utf8Bytes(query);
-      const found = await io.search(query);
+      const found = await io.search(query).catch((error: unknown) => {
+        throw markErrorOrigin(error, 'web search');
+      });
       usage.networkBytesIn += utf8Bytes(found);
       return found;
     },
@@ -1717,6 +1721,31 @@ export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
  * cooled for up to an hour. A pool that is full for seconds is a reason to wait
  * seconds, so the call waits and asks again; past the backoff it throws as before.
  */
+/**
+ * Where a thrown error came from, when it came from somewhere that is not the model: a Brain tool (`call`), a
+ * source fetch or a web search (`meteredIo`). Every model call goes through `ask`, which turns a completer's throw
+ * into "model call failed […]", so a `threw:` reason is never the model's provider speaking — and a Brain read
+ * or a fetch that times out must not be filed as that provider's outage (review R3). The item loop writes the
+ * origin into the reason (`threw: … [from brain_get_assignment]`, after the message so a reader of the message is unchanged), so every reader that judges by the reason alone —
+ * the refund, the route breaker, its replay from the rows — reads the same fact. Exported for tests.
+ */
+const ERROR_ORIGIN = new WeakMap<object, string>();
+export function markErrorOrigin<T>(error: T, origin: string): T {
+  if (typeof error === 'object' && error !== null && !ERROR_ORIGIN.has(error)) ERROR_ORIGIN.set(error, origin);
+  return error;
+}
+export function errorOrigin(error: unknown): string | null {
+  return typeof error === 'object' && error !== null ? (ERROR_ORIGIN.get(error) ?? null) : null;
+}
+/** The reason an item records for an exception: its origin first when one is known. Pure. Exported for tests. */
+export function thrownReason(error: unknown): string {
+  const message = String((error as Error)?.message ?? error).slice(0, 300);
+  const origin = errorOrigin(error);
+  return origin ? `threw: ${message} [from ${origin}]` : `threw: ${message}`;
+}
+/** A `threw:` message that names a non-model origin (see `markErrorOrigin`). */
+const NOT_THE_MODEL = / \[from (?:brain_[a-z_]+|source fetch|web search)\]$/;
+
 async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const found = findTool(tool);
   if (!found) throw new Error(`no tool ${tool}`);
@@ -1738,7 +1767,7 @@ async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Prom
     // A refusal decided before anything committed leaves the lease as untouched as it was.
     const category = (error as { category?: unknown } | null)?.category;
     if (effect && held.state === 'working' && typeof category === 'string' && DEFINITE_REFUSALS.has(category)) held.touched = before;
-    throw error;
+    throw markErrorOrigin(error, tool);
   } finally {
     if (ctx.usage) ctx.usage.dbMs += Date.now() - started;
   }
@@ -2594,6 +2623,7 @@ const BRAIN_STATEMENT_TIMEOUT = /statement timeout|canceling statement/i;
 export function thrownProviderFailure(why: string, touched: boolean): boolean {
   if (touched || !/^threw: /.test(why)) return false;
   const message = why.slice('threw: '.length);
+  if (NOT_THE_MODEL.test(message)) return false;
   if (INDEPENDENCE_LOST.test(message) || BRAIN_STATEMENT_TIMEOUT.test(message) || BRAIN_UNAVAILABLE.test(message)) return false;
   return PROVIDER_BUSY.test(message) || THROWN_PROVIDER_FAILURE.test(message);
 }
@@ -3743,11 +3773,10 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   try {
     ok = await answerItem(ctx);
   } catch (error) {
-    const message = String((error as Error)?.message ?? error).slice(0, 300);
-    console.warn(`[free-lane] ${one.workType} ${one.workItemId} threw:`, message);
     // The failure is the exception, not the default "no usable JSON" (2026-11-05: every
-    // failed audit read that way and the cause was unreadable from the rows).
-    ctx.why = `threw: ${message}`;
+    // failed audit read that way and the cause was unreadable from the rows), with where it came from.
+    ctx.why = thrownReason(error);
+    console.warn(`[free-lane] ${one.workType} ${one.workItemId}`, ctx.why);
   } finally {
     stopHeartbeat();
     // From here the item's own path settles its lease; the shutdown no longer may.

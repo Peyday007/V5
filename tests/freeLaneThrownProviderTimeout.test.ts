@@ -16,6 +16,7 @@ import {
   routeHold,
   thrownProviderFailure,
 } from '../server/services/freeLane/worker.ts';
+import { errorOrigin, markErrorOrigin, meteredIo, thrownReason } from '../server/services/freeLane/worker.ts';
 
 const base = { ok: false, workType: 'RESEARCH_FRAGMENT', touched: false, webSearchRefusing: false, searchStarved: false };
 
@@ -71,6 +72,64 @@ describe('a model call that threw because its provider did not answer', () => {
     expect(classifyItemFailure({ ...base, why: 'no readable source among 4 candidates', webSearchRefusing: true }).searchOutage).toBe(true);
     expect(classifyItemFailure({ ...base, ok: true, why: 'threw: timed out' }).transient).toBe(false);
     expect(refunded('the answer did not survive Brain\'s own checks')).toBe(false);
+  });
+});
+
+/*
+ * Review R3: a `threw:` reason is never the model's provider — `ask` turns every completer throw into "model call
+ * failed" — so a Brain read or a fetch that timed out was being filed as the model route's outage by its text alone.
+ * The item loop now writes the thrown error's origin into the reason, and a non-model origin is never a provider failure.
+ */
+describe('a thrown timeout from Brain or from a fetch is not the model provider', () => {
+  const usage = () => ({ modelCalls: 0, networkBytesOut: 0, networkBytesIn: 0 }) as unknown as Parameters<typeof meteredIo>[0];
+
+  it.each([
+    ['brain_get_assignment', 'timed out after 30000 ms'],
+    ['brain_fetch_source', 'fetch failed'],
+    ['brain_heartbeat_work', 'ECONNRESET'],
+    ['source fetch', 'The operation was aborted due to timeout'],
+    ['web search', 'HTTP 429 rate limit'],
+  ])('a %s throw "%s" is recorded with its origin and is not a provider failure', (origin, message) => {
+    const why = thrownReason(markErrorOrigin(new Error(message), origin));
+    expect(why).toBe(`threw: ${message} [from ${origin}]`);
+    expect(thrownProviderFailure(why, false)).toBe(false);
+    expect(classifyItemFailure({ ...base, why }).providerFailure).toBe(false);
+  });
+
+  it('still reads Brain being busy as Brain being busy, whatever tool met it', () => {
+    const why = thrownReason(markErrorOrigin(new Error('Brain is temporarily busy; the database did not answer in time.'), 'brain_get_assignment'));
+    const c = classifyItemFailure({ ...base, why });
+    expect(c.brainUnavailable).toBe(true);
+    expect(thrownProviderFailure(why, false)).toBe(false);
+  });
+
+  it('meteredIo marks a fetch or a search that threw with its origin', async () => {
+    const io = meteredIo(usage(), {
+      completer: (async () => 'x') as unknown as Parameters<typeof meteredIo>[1]['completer'],
+      fetchSource: async () => {
+        throw new Error('The operation was aborted due to timeout');
+      },
+      search: async () => {
+        throw new Error('fetch failed');
+      },
+    });
+    const fetched = await io.fetchSource('https://example.org/').catch((error: unknown) => error);
+    const searched = await io.search('q').catch((error: unknown) => error);
+    expect(errorOrigin(fetched)).toBe('source fetch');
+    expect(errorOrigin(searched)).toBe('web search');
+    expect(thrownProviderFailure(thrownReason(fetched), false)).toBe(false);
+  });
+
+  it('keeps the first origin: an error re-thrown through a second layer is still where it started', () => {
+    const error = markErrorOrigin(markErrorOrigin(new Error('timed out'), 'web search'), 'brain_submit_claims');
+    expect(errorOrigin(error)).toBe('web search');
+  });
+
+  it('leaves an error with no known origin read as before', () => {
+    expect(thrownReason(new Error('model runpod/openai/gpt-oss-120b timed out during initialization'))).toBe(
+      'threw: model runpod/openai/gpt-oss-120b timed out during initialization',
+    );
+    expect(thrownReason('plain string')).toBe('threw: plain string');
   });
 });
 
