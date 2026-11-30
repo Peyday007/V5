@@ -31,7 +31,16 @@ export type BinLane = 'CLAUDE' | 'FREE_LANE' | 'WAITING_FOR_FREE_LANE' | 'PARKED
  * mode: a bin this goal links to may be handed to an idle routine (§84, §118).
  * Ids only, and checked against a character class before they reach SQL.
  */
-export const OWNER_DIRECTED_GOAL_IDS: readonly string[] = ['wst_7b4fcbb5f2384f31b6c3'];
+export const OWNER_DIRECTED_GOAL_IDS: readonly string[] = [
+  'wst_7b4fcbb5f2384f31b6c3',
+  /*
+   * The starter-plan goal, 2026-11-30: the owner directed its planning in person ("Submit that exact revision for
+   * independent review"), but it was created through `brain_operator_create_goal`, which records no owner user, so
+   * its PLAN_REVIEW items were never admitted to a routine under brain-only mode and waited unclaimed beside 0 of 12
+   * running routines (finding PLAN-REVIEW-DISPATCH-001, wki_1e725320f1334911a736).
+   */
+  'wst_a5329340d2314da7b898',
+];
 
 /**
  * Every owner-directed goal, read from rows (§119: an owner's rule lives in a
