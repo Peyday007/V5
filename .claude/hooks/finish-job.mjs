@@ -491,9 +491,25 @@ const TIME_AFTER =
 /** A deadline word followed by a time: "deadline: 5pm", "by Friday", "due 2026-11-20", "within 3 hours". A rule about deadlines names none. */
 const DEADLINE_WORDS = new RegExp(`\\b(?:hard\\s+deadline|deadline|due|no\\s+later\\s+than|by|within|before)\\b[\\s:—–-]*(?:is\\s+|at\\s+|on\\s+|of\\s+)?(?:the\\s+)?${TIME_AFTER}`, 'i');
 
+/**
+ * A money target over a window — "$10,000 customer cash within 30 days" — is a
+ * constraint of the goal being worked on, not a time the session must deliver
+ * by. The clause leading up to the deadline words names an amount of money.
+ */
+const MONEY_TARGET = /(?:[$€£]\s?\d[\d,.]*\s*[kKmM]?\b|\b\d[\d,.]*\s*(?:usd|dollars|eur|gbp)\b)[^.;,\n]*$/i;
+
 /** The line of the owner's message that names a deadline, or null. */
 export function deadlineIn(text) {
-  const m = String(text).match(DEADLINE_WORDS);
+  text = String(text);
+  const all = new RegExp(DEADLINE_WORDS.source, 'gi');
+  let m = null;
+  for (const hit of text.matchAll(all)) {
+    const clause = text.slice(Math.max(0, hit.index - 80), hit.index);
+    if (!MONEY_TARGET.test(clause)) {
+      m = hit;
+      break;
+    }
+  }
   if (!m) return null;
   const start = text.lastIndexOf('\n', m.index) + 1;
   const end = text.indexOf('\n', m.index);

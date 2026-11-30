@@ -737,6 +737,15 @@ export interface SessionClaimInput {
   evidenceExcerpt: string;
   evidenceLocator: string;
   primarySource: boolean;
+  /**
+   * How the source measured it and how long it holds (W-11/W-12), as the gate's other door takes them: a condition the
+   * source names that would withdraw the figure (`invalidatedBy`, recorded as met by `recordClaimInvalidationMet`), a
+   * validity date, the sample. Dropped here before, so no session research could ever be withdrawn when its source was.
+   */
+  invalidatedBy?: string | null;
+  validUntil?: string | null;
+  sampleSize?: number | null;
+  measurementMethod?: string | null;
 }
 
 const RESEARCH_LANE = 'answer';
@@ -809,6 +818,7 @@ export async function answerResearch(input: {
       claim: c.claim, claimType: 'SOURCED_FACT', primarySource: c.primarySource, searchedRepositories: [], sourceUrl: c.sourceUrl, sourceTitle: c.sourceTitle,
       sourcePublisher: c.sourcePublisher, sourceDate: c.sourceDate, evidenceExcerpt: c.evidenceExcerpt, evidenceLocator: c.evidenceLocator, retrievedAt: new Date().toISOString(),
       confidence: 0.8, evidenceLane: RESEARCH_LANE, opportunitySignal: null, monetizationMethod: null, structuralFinding: null, structuralSubject: null,
+      invalidatedBy: c.invalidatedBy ?? null, validUntil: c.validUntil ?? null, sampleSize: c.sampleSize ?? null, measurementMethod: c.measurementMethod ?? null,
     })) as never,
   });
   const claims = stored.map((c) => ({ claimId: c.id, sourced: c.sourced, validationState: c.validationState, validationDetail: c.validationDetail, accepted: c.accepted }));

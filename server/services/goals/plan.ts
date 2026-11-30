@@ -833,6 +833,13 @@ export interface ConsideredOpening {
   paysOnce: boolean;
   /** Where it stands on the commercial validation ladder, derived from its links and the ledger. */
   stage: ValidationStage;
+  /**
+   * Links established only by transfer from other populations (a comparable or component reconstruction), never by
+   * evidence about these buyers: research still asks the direct question, because a direct record outranks a transfer
+   * and may contradict it (rehearsal, 2026-11-30: a 1-in-100,000 funnel was never read because five other openings'
+   * funnels had already established CONVERSION).
+   */
+  transferred?: ChainLink[];
 }
 
 /**
@@ -2668,6 +2675,10 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     competitiveAward: one.competitiveAward,
     volumeEstablished: one.repeatable ? volumeEstablished(one) : one.volume.provenance === 'EVIDENCE',
     paysOnce: one.competitiveAward || PAYS_ONCE.test(one.opportunity.title),
+    transferred: (() => {
+      const conversion = conversionState(one);
+      return conversion.state === 'TRANSFERRED' && conversion.evidence.tier !== 'DIRECT' ? ['CONVERSION' as ChainLink] : [];
+    })(),
   }));
   considered.sort((a, b) => a.missing.length - b.missing.length || b.supportedReach - a.supportedReach);
   recordMateriality(goal.id, target.remainingCents / 100, considered);
