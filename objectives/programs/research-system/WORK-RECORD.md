@@ -102,9 +102,10 @@ requirements are untouched and still validated by their own test.
 - **Decision (RunPod configuration):** the authorized recipe stays `gpt-oss-120b-a100` (A100 80 GB SECURE, $2.19/h,
   one card, §121). It is the only recipe measured serving Brain's work (~34.5 accepted jobs per running hour). The
   ~$0.50/h preference was tried first and could not serve, so moving to it now would trade a working card for none.
-  The smallest next calibration is `runpod-diagnose` on the A40 recipe (run 46409556355), which shows why vLLM did
-  not come up (most likely ~18 GB of weights downloaded with no network volume). The A40 is re-benched only once
-  that is fixed.
+  The smallest next calibration is `runpod-diagnose` on the A40 recipe. Run 46409556355 ended at once with
+  `FAIL fetch failed` (the RunPod API call from the runner failed): no pod, no charge, no diagnosis. The likely cause of
+  the 30-minute non-start, ~18 GB of weights downloaded with no network volume, is therefore unconfirmed. The A40 is
+  re-benched only after a diagnosis succeeds.
 - **Not changed here:** the production GPU is out of the lane (`BRAIN_RUNPOD_MODE` not primary), so research runs on
   the free models. That mode was set outside this assignment; nothing here overrides it.
 
