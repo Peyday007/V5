@@ -200,6 +200,27 @@ describe('the most important work fires first', () => {
     await getDb().run("UPDATE fleet_routines SET state = 'QUARANTINED' WHERE id = ?", [routine.id]);
     expect((await idleCounts()).executableWork).toBe(withEnabled - 1);
     await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [pinned]);
+    /*
+     * A bin no surface serves waits on an operator for as long as its intent says so, not for fifteen
+     * minutes after the refusal: production, 2026-11-30, the dispatcher re-asked each such bin about once
+     * an hour and 686 of them read as idle Routine capacity between asks.
+     */
+    const { claimDispatchIntent: claim, markDispatchDeferred } = await import('../server/repos/bins.ts');
+    const unserved = await make('in a project no Routine serves', 5);
+    await ensureDispatchIntent((await getBin(unserved))!);
+    const beforeRefusal = (await idleCounts()).executableWork;
+    const intent = (await claim())!;
+    expect(intent.binId).toBe(unserved);
+    await markDispatchDeferred(intent.id, { refusal: 'NO_SURFACE_SERVES_THIS_PROJECT', message: 'test', retryAfterMs: 600_000 });
+    // The refusal is an hour old and the intent's own backoff has long passed: still an operator's wait.
+    const anHourOn = new Date(Date.now() + 60 * 60_000);
+    await getDb().run('UPDATE bin_dispatch SET next_attempt_at = ? WHERE id = ?', [new Date().toISOString(), intent.id]);
+    expect((await idleCounts(anHourOn)).executableWork).toBe(beforeRefusal - 1);
+    // A capacity refusal resolves by itself, so that bin is still executable work beside the fleet.
+    await markDispatchDeferred(intent.id, { refusal: 'ACCOUNT_TARGETS_REACHED', message: 'test', retryAfterMs: 0 });
+    expect((await idleCounts(anHourOn)).executableWork).toBe(beforeRefusal);
+    await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [unserved]);
+    await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [intent.id]);
     const older = await make('older, ordinary', 5);
     await ensureDispatchIntent((await getBin(older))!);
     const urgent = await make('newer, revenue goal', 8);
