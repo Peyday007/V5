@@ -30,7 +30,9 @@ import {
   choosePromising,
   compatibility,
   distinctCandidates,
+  offerFamily,
   offerKey,
+  sameFamily,
   paymentOf,
   screenCombinations,
   type Alternative,
@@ -43,6 +45,7 @@ import {
   type DiscoveryCandidate,
   type DiscoveryConstraints,
   type HeldOffer,
+  type Novelty,
   type PaymentClass,
 } from '../../domain/opportunityDiscovery.ts';
 import { currentFactsFor, getSource, industryTitles, registerSource } from '../../repos/commercialKnowledge.ts';
@@ -96,7 +99,16 @@ export interface DiscoveryPassReport {
   candidates: number;
   sourcedCandidates: number;
   rejected: number;
-  promising: { signature: string; openingId: string | null; title: string }[];
+  promising: { signature: string; openingId: string | null; title: string; family?: string }[];
+  /**
+   * True when every candidate the screen left fileable carries an offer family
+   * the goal already weighed, excluded, refuted or filed: new offers — not more
+   * pairings of familiar ones — are what the goal needs, and the route ask's
+   * unexplored populations are the path that supplies them.
+   */
+  noveltyExhausted: boolean;
+  /** The offer families this pass declined to file again, and why. */
+  noveltySkipped: { family: string; offer: string; why: string; candidates: number }[];
   reads: { source: string; outcome: string; facts: number; error?: string }[];
   unresolved: string[];
 }
@@ -340,7 +352,7 @@ async function ensureBranchData(branch: string, now: Date, deps: DiscoveryDeps):
 export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions = {}, deps: DiscoveryDeps = {}): Promise<DiscoveryPassReport> {
   const now = options.now ?? (deps.now ?? (() => new Date()))();
   const started = now.toISOString();
-  const empty = (reason: string): DiscoveryPassReport => ({ goalId, outcome: 'SKIPPED', reason, branches: [], buyersScreened: 0, offersHeld: 0, combinationsEvaluated: 0, candidates: 0, sourcedCandidates: 0, rejected: 0, promising: [], reads: [], unresolved: [] });
+  const empty = (reason: string): DiscoveryPassReport => ({ goalId, outcome: 'SKIPPED', reason, branches: [], buyersScreened: 0, offersHeld: 0, combinationsEvaluated: 0, candidates: 0, sourcedCandidates: 0, rejected: 0, promising: [], noveltyExhausted: false, noveltySkipped: [], reads: [], unresolved: [] });
   const goal = await getWorkstream(goalId);
   if (!goal || goal.archivedAt || goal.cancelledAt) return empty('no live goal');
   if (goal.pausedAt) return empty('the goal is paused');
@@ -355,7 +367,8 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
   const delivers = deps.delivers ?? (await (async () => (await (await import('../cash/discovery.ts')).executionFrame(projectId, currency))?.delivers ?? [])().catch(() => [] as string[]));
 
   const opportunities = await listOpportunities({ projectId });
-  const offers = heldOffers(opportunities, await cardFactsForProject(projectId), titles, delivers);
+  const projectFacts = await cardFactsForProject(projectId);
+  const offers = heldOffers(opportunities, projectFacts, titles, delivers);
   const filed = new Map((await opportunitiesWithRecordPrefix(projectId, goalRoutePrefix(goalId))).map((o) => [o.externalRecordId ?? '', o]));
 
   const branches = branchOrder(offers.filter((o) => !o.refuted).flatMap((o) => o.naics), await exploredBranches(goalId), Math.max(1, options.maxBranches ?? DEFAULT_MAX_BRANCHES));
@@ -420,19 +433,50 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
       c.valueOfInformation = 0;
     }
   }
-  const liveFiled = new Set(candidates.filter((c) => { const o = filed.get(routeRecordId(goalId, discoveryRouteKey(c.signature))); return !!o && !refutedReason(o); }).map((c) => c.signature));
-  const chosen = choosePromising(candidates, Math.max(0, options.promising ?? DEFAULT_PROMISING), liveFiled);
-  const promising: DiscoveryPassReport['promising'] = [];
-  for (const c of candidates.filter((one) => liveFiled.has(one.signature))) promising.push({ signature: c.signature, openingId: filed.get(routeRecordId(goalId, discoveryRouteKey(c.signature)))?.id ?? null, title: `${c.offerTitle} → ${c.buyer.label}` });
+  // A filed opening is reused by its signature, and by its buyer and offer family: a channel or payment variant of a filing is that filing.
+  const reuse = new Map<string, string>();
+  for (const c of candidates) {
+    const o = filed.get(routeRecordId(goalId, discoveryRouteKey(c.signature)));
+    if (o && !refutedReason(o)) reuse.set(c.signature, o.id);
+  }
+  const pairs = await filedPairs(goalId, filed);
+  for (const c of candidates) {
+    if (reuse.has(c.signature) || c.verdict === 'REJECTED') continue;
+    const hit = pairs.find((p) => p.naics === c.buyer.naics && sameFamily(p.family, c.offerFamily) && !refutedReason(p.opening));
+    if (hit) reuse.set(c.signature, hit.opening.id);
+  }
   const offerById = new Map(offers.map((o) => [o.openingId, o]));
+  const novelty = await noveltyFor(goalId, candidates, offerById, opportunities, filed, projectFacts);
+  const chosen = choosePromising(candidates, Math.max(0, options.promising ?? DEFAULT_PROMISING), new Set(reuse.keys()), novelty);
+  const promising: DiscoveryPassReport['promising'] = [];
+  const reported = new Set<string>();
+  for (const c of candidates) {
+    const id = reuse.get(c.signature);
+    if (!id || reported.has(id)) continue;
+    reported.add(id);
+    promising.push({ signature: c.signature, openingId: id, title: `${c.offerTitle} → ${c.buyer.label}`, family: c.offerFamily });
+  }
   for (const c of chosen) {
     let openingId: string | null = null;
     if (options.file !== false) openingId = await fileDiscovered(goal, c, offerById.get(c.offerOpeningId)!, delivers, now).catch((error: unknown) => {
       unresolved.push(`filing ${c.offerTitle} for ${c.buyer.label} failed: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
       return null;
     });
-    promising.push({ signature: c.signature, openingId, title: `${c.offerTitle} → ${c.buyer.label}` });
+    promising.push({ signature: c.signature, openingId, title: `${c.offerTitle} → ${c.buyer.label}`, family: c.offerFamily });
   }
+  // What novelty declined: fileable candidates (sourced, unrejected, an answer could change them) whose family the record already holds.
+  const fileable = candidates.filter((c) => c.sourced && c.verdict !== 'REJECTED' && c.valueOfInformation > 0 && !reuse.has(c.signature));
+  const skipped = new Map<string, { family: string; offer: string; why: string; candidates: number }>();
+  for (const c of fileable) {
+    const why = novelty.blocked.get(c.offerFamily);
+    if (!why) continue;
+    const held = skipped.get(c.offerFamily) ?? { family: c.offerFamily, offer: c.offerTitle, why, candidates: 0 };
+    held.candidates += 1;
+    skipped.set(c.offerFamily, held);
+  }
+  const noveltySkipped = [...skipped.values()].sort((a, b) => b.candidates - a.candidates || a.family.localeCompare(b.family));
+  const noveltyExhausted = chosen.length === 0 && noveltySkipped.length > 0 && fileable.every((c) => novelty.blocked.has(c.offerFamily));
+  if (noveltyExhausted) unresolved.push('which offers, new to this goal, its buyers pay for: every fileable candidate carries an offer family the goal already weighed, excluded or filed');
   for (const c of candidates.filter((one) => one.verdict === 'PROMISING' && one.decisiveQuestion)) unresolved.push(`${c.buyer.label} × ${c.offerTitle}: ${c.decisiveQuestion}`);
 
   const factIds = [...cited];
@@ -449,6 +493,8 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
     sourcedCandidates: candidates.filter((c) => c.sourced).length,
     rejected: candidates.filter((c) => c.verdict === 'REJECTED').length,
     promising,
+    noveltyExhausted,
+    noveltySkipped,
     reads,
     unresolved: [...new Set(unresolved)],
   };
@@ -457,7 +503,7 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
   await recordWorkstreamEvent({
     workstreamId: goalId,
     kind: DISCOVERY_EVENT,
-    summary: `Discovery screened ${branches.length} branch(es), ${buyersScreened} buyer population(s) and ${evaluated} combination(s): ${report.sourcedCandidates} sourced candidate(s), ${report.rejected} rejected, ${chosen.length} new promising.`.slice(0, 400),
+    summary: `Discovery screened ${branches.length} branch(es), ${buyersScreened} buyer population(s) and ${evaluated} combination(s): ${report.sourcedCandidates} sourced candidate(s), ${report.rejected} rejected, ${chosen.length} new promising${noveltyExhausted ? `; novelty exhausted (${noveltySkipped.length} familiar offer famil${noveltySkipped.length === 1 ? 'y' : 'ies'} not filed again)` : ''}.`.slice(0, 400),
     actorRef: 'BRAIN',
     at: started,
     detail: {
@@ -480,6 +526,8 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
         .slice(0, KEEP.rejections)
         .map((c) => ({ buyer: c.buyer.label, offer: c.offerTitle, reasons: c.rejections.map((r) => ({ reason: r.reason, why: r.why, refs: r.refs.map((one) => `${one.kind}:${one.ref}`) })) })),
       promising,
+      noveltyExhausted,
+      noveltySkipped: noveltySkipped.slice(0, KEEP.questions),
       unresolved: report.unresolved.slice(0, KEEP.questions),
       // Sourced populations no held offer reaches, largest first: what the next route ask is shown (`unexploredForRouteAsk`).
       unexplored: unexplored.sort((a, b) => b.establishments - a.establishments || a.naics.localeCompare(b.naics)).slice(0, KEEP.questions),
@@ -488,6 +536,85 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
     },
   });
   return report;
+}
+
+/** Discovery-filed openings of this goal with the buyer each was filed for (read from the passes that filed them) and its offer family. */
+async function filedPairs(goalId: string, filed: ReadonlyMap<string, CashOpportunity>): Promise<{ naics: string; family: string; opening: CashOpportunity }[]> {
+  const byId = new Map([...filed.values()].map((o) => [o.id, o]));
+  const out: { naics: string; family: string; opening: CashOpportunity }[] = [];
+  const seen = new Set<string>();
+  for (const e of await workstreamEventsOfKind(goalId, DISCOVERY_EVENT, '1970-01-01T00:00:00.000Z', 200)) {
+    for (const p of (e.detail['promising'] as { signature: string; openingId: string | null }[] | undefined) ?? []) {
+      const opening = p.openingId ? byId.get(p.openingId) : undefined;
+      const naics = p.signature.split('|')[0] ?? '';
+      if (!opening || !naics || seen.has(`${naics}|${opening.id}`)) continue;
+      seen.add(`${naics}|${opening.id}`);
+      out.push({ naics, family: offerFamily(opening.offerScope?.trim() || opening.title), opening });
+    }
+  }
+  return out;
+}
+
+/**
+ * The offer families this goal's record already holds, so a pass files new
+ * offers rather than new pairings of familiar ones: a family weighed in any
+ * revision (strategy, chain or excluded), refuted, or filed by an earlier pass
+ * for any buyer is blocked. One that was weighed or filed — never refuted —
+ * reopens when evidence about it arrives after that, and ranks after families
+ * never weighed.
+ */
+async function noveltyFor(
+  goalId: string,
+  candidates: readonly DiscoveryCandidate[],
+  offerById: ReadonlyMap<string, HeldOffer>,
+  opportunities: readonly CashOpportunity[],
+  filed: ReadonlyMap<string, CashOpportunity>,
+  facts: readonly CashCardFact[],
+): Promise<Novelty> {
+  const byId = new Map(opportunities.map((o) => [o.id, o]));
+  const familyOfOpening = (id: string): string | null => {
+    const held = offerById.get(id);
+    if (held) return offerFamily(held.offer.label);
+    const o = byId.get(id);
+    return o ? offerFamily(o.offerScope?.trim() || o.title) : null;
+  };
+  const touches: { family: string; why: string; at: string; final: boolean }[] = [];
+  for (const o of filed.values()) {
+    if (!o.externalRecordId?.startsWith(routeRecordId(goalId, DISCOVERY_ROUTE_KEY))) continue;
+    const refuted = refutedReason(o);
+    touches.push({ family: offerFamily(o.offerScope?.trim() || o.title), why: refuted ? `discovery filed it for this goal (${o.id}) and research refuted it: ${refuted}` : `discovery already filed it for this goal (${o.id}: ${o.title})`, at: o.createdAt, final: !!refuted });
+  }
+  for (const o of offerById.values()) if (o.refuted) touches.push({ family: offerFamily(o.offer.label), why: `research refuted it (${o.openingId}): ${o.refuted}`, at: '', final: true });
+  const { revisions } = await import('../planning/sessionPlanning.ts');
+  for (const r of await revisions(goalId).catch(() => [])) {
+    const weighed: [string, string][] = [
+      ...(r.strategy?.opportunityIds ?? []).map((id): [string, string] => [id, `the plan weighed it in revision ${r.revisionId}`]),
+      ...(r.chain ?? []).map((c): [string, string] => [c.opportunityId, `the plan weighed it in revision ${r.revisionId}`]),
+      ...(r.excluded ?? []).map((x): [string, string] => [x.opportunityId, `the plan set it aside in revision ${r.revisionId}: ${x.why}`]),
+    ];
+    for (const [id, why] of weighed) {
+      const family = familyOfOpening(id);
+      if (family) touches.push({ family, why: `${why} (${id})`.slice(0, 300), at: r.createdAt, final: false });
+    }
+  }
+  // Evidence that arrived about a family, newest first: a family's record changed when it is newer than every touch.
+  const evidenceAt = new Map<string, string>();
+  for (const f of facts) {
+    if (f.kind !== 'EVIDENCE') continue;
+    const family = familyOfOpening(f.opportunityId);
+    if (family && (evidenceAt.get(family) ?? '') < f.createdAt) evidenceAt.set(family, f.createdAt);
+  }
+  const blocked = new Map<string, string>();
+  const reopened = new Set<string>();
+  for (const family of new Set(candidates.map((c) => c.offerFamily))) {
+    const hits = touches.filter((t) => sameFamily(t.family, family));
+    if (hits.length === 0) continue;
+    const latest = hits.reduce((a, b) => (b.at > a ? b.at : a), '');
+    const changed = [...evidenceAt].some(([f, at]) => sameFamily(f, family) && at > latest);
+    if (!hits.some((t) => t.final) && changed) reopened.add(family);
+    else blocked.set(family, (hits.find((t) => t.final) ?? hits[hits.length - 1]!).why);
+  }
+  return { blocked, reopened };
 }
 
 async function factsFromSources(ids: readonly string[], sourceKeys: readonly string[]): Promise<Set<string>> {
@@ -655,6 +782,8 @@ export async function discoveryRecord(goalId: string): Promise<Record<string, un
     rejections: { count: rejected.length, byReason: reasons, examples: (last?.detail['rejectionExamples'] as unknown[] | undefined)?.slice(0, 15) ?? [] },
     promising: promising.map((p) => ({ ...p, opening: p.openingId ? (states.get(p.openingId) ?? null) : null })),
     active: sourced.filter((c) => c.v === 'ACTIVE' || c.v === 'PROMISING').length,
+    // The last pass found only familiar offers fileable: new offers are what the goal needs, and the route ask's unexplored populations supply them.
+    novelty: { exhausted: last?.detail['noveltyExhausted'] === true, skipped: ((last?.detail['noveltySkipped'] as unknown[] | undefined) ?? []).slice(0, 15) },
     unresolvedQuestions: ((last?.detail['unresolved'] as string[] | undefined) ?? []).slice(0, 40),
     note: 'Counts are rows: a candidate is counted only when its buyer rests on a published dataset figure and its offer on a gated claim. Reaching a count is not the financial goal; promising candidates enter the goal as SCOUT openings and are planned, researched and reviewed there.',
   };
