@@ -287,6 +287,17 @@ export interface RouteContext {
   findings?: RouteFinding[];
   /** The directions scouted for this goal and what their research found. */
   scouted?: ScoutedDirection[];
+  /**
+   * Buyer populations broad discovery found counted by a published dataset and
+   * reached by no offer Brain holds evidence about (§124): shown so the ask
+   * broadens beyond familiar offers. What they pay for is not known.
+   */
+  unexplored?: { naics: string; label: string; establishments: number; url: string | null; digest: string }[];
+}
+
+/** What a route ask records about the discovery populations it was shown, so an answered ask is not repeated on the same inputs (§124). Pure. */
+export function discoveryAskedDetail(ctx: Pick<RouteContext, 'unexplored'>): { naics: string; digest: string }[] {
+  return (ctx.unexplored ?? []).map((one) => ({ naics: one.naics, digest: one.digest }));
 }
 
 const num = (v: unknown): number | null => {
@@ -437,8 +448,12 @@ function evidenceSections(ctx: RouteContext): string[] {
   const findings = ctx.findings ?? [];
   const scouted = ctx.scouted ?? [];
   const lessons = ctx.lessons ?? [];
-  if (findings.length === 0 && scouted.length === 0 && lessons.length === 0) return [];
+  const unexplored = ctx.unexplored ?? [];
+  if (findings.length === 0 && scouted.length === 0 && lessons.length === 0 && unexplored.length === 0) return [];
   return [
+    unexplored.length
+      ? `BUYER POPULATIONS NO ROUTE HAS REACHED — counted by a published dataset; nobody has established what they pay for. Consider routes that sell to them inside the limits; what they pay for, the price and the channel are your estimate (grounds null), and the searches must be the ones that would establish them:\n- ${unexplored.map((one) => `${one.label} (NAICS ${one.naics}): ${one.establishments.toLocaleString('en-US')} employer establishments${one.url ? ` (${one.url})` : ''}`).join('\n- ')}`
+      : '',
     lessons.length ? `WHAT EARLIER ASKS FOR THIS GOAL LEARNED FROM THE EVIDENCE (build on it; do not repeat what it rules out):\n- ${lessons.join('\n- ')}` : '',
     findings.length
       ? `FINDINGS — what research has established for this goal, each from a source that was read (cite by ref; they are the only facts here):\n- ${findingLines(findings).join('\n- ')}`
@@ -1664,7 +1679,11 @@ export async function routeContext(goal: Workstream, target: TargetReading, held
   const delivers = await (deps.delivers ?? (async (projectId: string, currency: string) => (await executionFrame(projectId, currency))?.delivers ?? []))(target.projectId, target.currency).catch(() => [] as string[]);
   const exclusions = await goalExclusions(goal).catch(() => []);
   const findings = findingsOf(await (deps.claims ?? ((projectId: string) => projectEvidenceClaims(projectId, FINDINGS_SHOWN * 3)))(target.projectId).catch(() => [] as ResearchClaim[]));
-  const { all, refuted, scouted, liveScouts, scoutIds } = await goalRoutes(target.projectId, goal.id, findings);
+  const { all, refuted: refutedRoutes, scouted, liveScouts, scoutIds } = await goalRoutes(target.projectId, goal.id, findings);
+  // What broad discovery rejected, with the rule and the rows behind it, is what the next ask must not offer again (§124).
+  const discovered = await (await import('../knowledge/discovery.ts')).discoveryRejections(goal.id).catch(() => [] as { title: string; why: string }[]);
+  const refuted = [...refutedRoutes, ...discovered];
+  const unexplored = (await (await import('../knowledge/discovery.ts')).unexploredForRouteAsk(goal.id).catch(() => [])).map(({ naics, label, establishments, url, digest }) => ({ naics, label, establishments, url, digest }));
   const live = all.filter((one) => one.state !== 'ARCHIVED' && one.state !== 'DECLINED').map((one) => one.title);
   const capitalCents = target.capitalBeforeProofCents ?? target.capitalCeilingCents ?? target.scope?.capitalStatedCents ?? target.scope?.capitalAssumed?.cents ?? null;
   return {
@@ -1694,6 +1713,7 @@ export async function routeContext(goal: Workstream, target: TargetReading, held
       refuted,
       findings,
       scouted,
+      ...(unexplored.length ? { unexplored } : {}),
     },
   };
 }
@@ -1825,7 +1845,7 @@ export async function groundRoute(opportunityId: string, route: Pick<ProposedRou
 }
 
 /** One scouted direction, filed as a goal-scoped opening with no price, count or cost: only what research must check. */
-async function fileDirection(goal: Workstream, target: TargetReading, cashModeId: string, ownerUserId: string, direction: ProposedDirection, model: string): Promise<string> {
+export async function fileDirection(goal: Workstream, target: TargetReading, cashModeId: string, ownerUserId: string, direction: ProposedDirection, model: string): Promise<string> {
   const kind = DELIVERABLE_KINDS.find((one) => DELIVERABLE_LABEL[one] === direction.brainDeliverable);
   const created = await createOpportunity({
     projectId: target.projectId,
@@ -2089,7 +2109,7 @@ export async function proposeGoalRoutes(input: { goalId: string; now?: Date; hel
 
   // The ask is stamped at the moment it was judged due, the same clock the next due check reads it against.
   const record = (summary: string, detail: Record<string, unknown>) =>
-    recordWorkstreamEvent({ workstreamId: goal.id, kind: ROUTE_EVENT, summary: summary.slice(0, 400), detail: { ...detail, stage, findingsSeen: seenCount, findingsShown: findings.length }, actorRef: 'BRAIN', at: now.toISOString() });
+    recordWorkstreamEvent({ workstreamId: goal.id, kind: ROUTE_EVENT, summary: summary.slice(0, 400), detail: { ...detail, stage, findingsSeen: seenCount, findingsShown: findings.length, discoveryAsked: discoveryAskedDetail(read.ctx) }, actorRef: 'BRAIN', at: now.toISOString() });
   const clock = deps.clock ?? Date.now;
   const deadline = clock() + ROUTE_BUDGET_MS;
   const chats = await (deps.chats ?? (() => operatorChats(deps, () => Math.max(5_000, Math.min(ROUTE_ATTEMPT_MS, deadline - clock())))))().catch(() => []);
