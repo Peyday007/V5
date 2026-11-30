@@ -1022,9 +1022,7 @@ async function ask(
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
-      const down = gpuDown(model);
-      const detail = down ? `GPU slot's own calls failing; the fallback then said: ${message}` : message;
-      onFail(`model call failed [${classifyRouteFailure(message, { gpuDown: down })}]: ${redactSecrets(detail).slice(0, 200)}`);
+      onFail(modelCallFailure(message, gpuDown(model)));
       continue;
     }
     const parsed = firstJson(text);
@@ -1724,10 +1722,9 @@ export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
 /**
  * Where a thrown error came from, when it came from somewhere that is not the model: a Brain tool (`call`), a
  * source fetch or a web search (`meteredIo`). Every model call goes through `ask`, which turns a completer's throw
- * into "model call failed […]", so a `threw:` reason is never the model's provider speaking — and a Brain read
- * or a fetch that times out must not be filed as that provider's outage (review R3). The item loop writes the
- * origin into the reason (`threw: … [from brain_get_assignment]`, after the message so a reader of the message is unchanged), so every reader that judges by the reason alone —
- * the refund, the route breaker, its replay from the rows — reads the same fact. Exported for tests.
+ * into "model call failed […]", so a `threw:` reason is never the model's provider speaking, and none is refunded or counted against a
+ * route as one (review F1). The item loop writes the origin into the reason (`threw: … [from brain_get_assignment]`,
+ * after the message so a reader of the message is unchanged), so the rows say which call failed. Exported for tests.
  */
 const ERROR_ORIGIN = new WeakMap<object, string>();
 export function markErrorOrigin<T>(error: T, origin: string): T {
@@ -1743,8 +1740,6 @@ export function thrownReason(error: unknown): string {
   const origin = errorOrigin(error);
   return origin ? `threw: ${message} [from ${origin}]` : `threw: ${message}`;
 }
-/** A `threw:` message that names a non-model origin (see `markErrorOrigin`). */
-const NOT_THE_MODEL = / \[from (?:brain_[a-z_]+|source fetch|web search)\]$/;
 
 async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const found = findTool(tool);
@@ -2601,32 +2596,34 @@ const transientStrikes = new Map<string, number>();
 export const MAX_REFUNDED_RELEASES = 6;
 
 /**
- * A model call that threw past `ask` because its provider did not answer: a
- * timeout (a GPU route's "timed out during initialization" while the pod cold
- * starts), a reset, a 429/5xx, a GPU that is out of memory or unavailable.
- * Production, 2026-11-18 to 11-25: RESEARCH_FRAGMENT wki_7710b6bace0244349507
- * and its peers ended "threw: model runpod/openai/gpt-oss-120b timed out during
- * initialization"; `threw:` matched neither the transient nor the provider
- * pattern, so each was charged through `brain_fail_work` and 1,292 fragments in
- * seven days reached ATTEMPTS_EXHAUSTED on failures that said nothing about the
- * work. Such a throw is the same route outage `ask` records as "model call
- * failed", and takes the same refunded path, bounded by the same breaker.
- *
- * Not one: a voided check (`INDEPENDENCE_LOST`), a Brain statement timeout
- * (its outcome is unknown, invariant 26), or a throw on a lease that already
- * started a state-changing call (`HeldLease.touched`) — those stay charged.
+ * The reason `ask` records when its completer throws: the route cause, decided
+ * with the GPU's state in hand, as a `[tag]`, then the provider's own words.
+ * This is the only form a model provider's failure reaches an item in — `ask`
+ * catches every completer throw — so a GPU route that "timed out during
+ * initialization" while its pod cold-started is recorded as
+ * "model call failed [broken GPU]: model runpod/… timed out during initialization".
+ * Pure. Exported so tests reproduce production's own text rather than retype it.
  */
-export const THROWN_PROVIDER_FAILURE = /\brunpod (?:HTTP|returned|unavailable)\b|\bout of memory\b|\bCUDA\b/i;
-const BRAIN_STATEMENT_TIMEOUT = /statement timeout|canceling statement/i;
-
-/** Whether an item's `threw:` reason is its model provider failing, not the work (see above). Pure. Exported for tests. */
-export function thrownProviderFailure(why: string, touched: boolean): boolean {
-  if (touched || !/^threw: /.test(why)) return false;
-  const message = why.slice('threw: '.length);
-  if (NOT_THE_MODEL.test(message)) return false;
-  if (INDEPENDENCE_LOST.test(message) || BRAIN_STATEMENT_TIMEOUT.test(message) || BRAIN_UNAVAILABLE.test(message)) return false;
-  return PROVIDER_BUSY.test(message) || THROWN_PROVIDER_FAILURE.test(message);
+export function modelCallFailure(message: string, gpuSlotDown = false): string {
+  const detail = gpuSlotDown ? `GPU slot's own calls failing; the fallback then said: ${message}` : message;
+  return `model call failed [${classifyRouteFailure(message, { gpuDown: gpuSlotDown })}]: ${redactSecrets(detail).slice(0, 200)}`;
 }
+
+/**
+ * Route causes that are the model's provider not answering, so the item is
+ * refunded and the route's breaker (which counts every "model call failed")
+ * bounds the outage. Production, 2026-11-18 to 11-25: RESEARCH_FRAGMENT items
+ * reached ATTEMPTS_EXHAUSTED because a failed call was judged a provider outage
+ * only when its words matched `PROVIDER_BUSY`. A GPU route `ask` had already
+ * tagged "broken GPU" — "runpod returned FAILED", "CUDA out of memory", a pod
+ * not running, or the GPU slot down with the fallback's words carrying no
+ * timeout — counted as an ordinary transient miss, spent the item's strikes and
+ * refund ceiling, and was then charged against the work. `ask`'s tag is the
+ * fact; the item reads it rather than re-guessing from the text. Credentials and
+ * task routing stay charged: those are configuration, and refunding them would
+ * cycle an item for ever on a route that will never answer it.
+ */
+const PROVIDER_OUTAGE_CAUSES: ReadonlySet<RouteFailureCause> = new Set(['broken GPU', 'provider availability']);
 
 /**
  * How a failed item's reason is read: whether it was the model's answer, a
@@ -2644,10 +2641,12 @@ export function classifyItemFailure(input: {
   const { ok, why, workType } = input;
   if (ok) return { answeredWithoutJson: false, transient: false, brainUnavailable: false, providerFailure: false, searchOutage: false };
   const answeredWithoutJson = workType === 'RESEARCH_VERIFY' && /^no JSON in a [1-9]\d*-character reply/.test(why);
-  const threwProvider = thrownProviderFailure(why, input.touched);
-  const transient = (/^(model call failed|no JSON)/.test(why) && !answeredWithoutJson) || threwProvider;
+  const transient = /^(model call failed|no JSON)/.test(why) && !answeredWithoutJson;
   const brainUnavailable = BRAIN_UNAVAILABLE.test(why);
-  const providerFailure = (/^model call failed/.test(why) && PROVIDER_BUSY.test(why)) || threwProvider || brainUnavailable;
+  const modelCallFailed = /^model call failed/.test(why);
+  const cause = modelCallFailed ? causeOfReason(why) : null;
+  const providerFailure =
+    (modelCallFailed && (PROVIDER_BUSY.test(why) || (cause !== null && PROVIDER_OUTAGE_CAUSES.has(cause)))) || brainUnavailable;
   const searchOutage =
     workType === 'RESEARCH_FRAGMENT' && ((/^no readable source among/.test(why) && input.webSearchRefusing) || input.searchStarved);
   return { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage };
@@ -3456,15 +3455,7 @@ export function recordRouteOutcome(model: string, outcome: { ok: boolean; why?: 
     return false;
   }
   const why = outcome.why ?? '';
-  /*
-   * A model call that threw because its provider did not answer is the same route outage `ask` records as
-   * "model call failed", and is counted the same way. It used to be skipped here, so a route timing out on
-   * every cold start ("threw: model … timed out during initialization") was never held: the item loop
-   * refunds a provider failure without the item's ceiling (`refundsFailure`) on the understanding that this
-   * breaker bounds it, and nothing did. Judged from the reason alone (`touched` decides whether the item is
-   * charged, not whether the route answered), so `restoreRouteHealth`'s replay of the rows reaches the same verdict.
-   */
-  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why) && !thrownProviderFailure(why, false)) {
+  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why)) {
     return routeHold(model, now) === null;
   }
   const cause = causeOfReason(why) ?? classifyRouteFailure(why);

@@ -1,85 +1,116 @@
 /**
  * OPERATOR:RECURRING_OPERATIONAL_FAILURE:666553bc2f177cc1 — RESEARCH_FRAGMENT
- * items ended ATTEMPTS_EXHAUSTED (1,292 in seven days) on "threw: model
- * runpod/openai/gpt-oss-120b timed out during initialization": a provider that
- * did not answer was charged as the work's failure. A thrown provider failure
- * is a route outage and is refunded like one; anything else thrown stays charged.
+ * items ended ATTEMPTS_EXHAUSTED (1,292 in seven days) on a GPU route that did
+ * not answer ("model runpod/openai/gpt-oss-120b timed out during
+ * initialization" while the pod cold-started). Every completer throw reaches an
+ * item through `ask`, as "model call failed [cause]: …" (`modelCallFailure`, the
+ * builder `ask` itself uses), and was refunded as a route outage only when its
+ * words matched PROVIDER_BUSY. A failure `ask` tagged "broken GPU" whose words
+ * did not — runpod's own status, CUDA out of memory, the GPU slot down with the
+ * fallback's words — spent the item's strikes and refund ceiling and was then
+ * charged against the work. The tag is now read: a provider outage is refunded
+ * and bounded by the route breaker; nothing a model call did not say is.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   classifyItemFailure,
+  errorOrigin,
   keepLeaseAlive,
+  markErrorOrigin,
   MAX_REFUNDED_RELEASES,
+  meteredIo,
+  modelCallFailure,
   recordRouteOutcome,
   refundsFailure,
   resetRouteHealth,
   ROUTE_FAILURE_LIMIT,
   routeHold,
-  thrownProviderFailure,
+  thrownReason,
 } from '../server/services/freeLane/worker.ts';
-import { errorOrigin, markErrorOrigin, meteredIo, thrownReason } from '../server/services/freeLane/worker.ts';
 
 const base = { ok: false, workType: 'RESEARCH_FRAGMENT', touched: false, webSearchRefusing: false, searchStarved: false };
+const ROUTE = 'runpod/openai/gpt-oss-120b';
 
 function refunded(why: string, extra: Partial<typeof base> = {}, history = { strikes: 1, releasesSoFar: 0 }): boolean {
   const c = classifyItemFailure({ ...base, ...extra, why });
   return refundsFailure({ ...c, ...history });
 }
 
-describe('a model call that threw because its provider did not answer', () => {
-  it('reproduces the recorded failure: an initialization timeout is a refunded route outage, not a charged attempt', () => {
-    const why = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
+/** What an item spends before it is charged: the strikes and refunded releases of a recurring outage. */
+const RECURRING = { strikes: 9, releasesSoFar: MAX_REFUNDED_RELEASES + 3 };
+
+describe('a GPU route that did not answer, recorded as `ask` records it', () => {
+  it('records the initialization timeout as a model call failure tagged with its route cause', () => {
+    expect(modelCallFailure(`model ${ROUTE} timed out during initialization`)).toBe(
+      `model call failed [broken GPU]: model ${ROUTE} timed out during initialization`,
+    );
+  });
+
+  it.each([
+    ['the recorded initialization timeout', modelCallFailure(`model ${ROUTE} timed out during initialization`)],
+    ['runpod reporting the job failed', modelCallFailure('runpod returned FAILED for job 7f3a')],
+    ['the GPU out of memory', modelCallFailure('CUDA error: out of memory')],
+    ['a pod that is not running', modelCallFailure('pod is not running')],
+    ['the GPU slot down, whatever the fallback then said', modelCallFailure('upstream said: model is warming up', true)],
+  ])('refunds %s however often it recurs: the route breaker, not the item, bounds an outage', (_name, why) => {
     const c = classifyItemFailure({ ...base, why });
-    expect(c.providerFailure).toBe(true);
     expect(c.transient).toBe(true);
-    expect(refunded(why)).toBe(true);
+    expect(c.providerFailure).toBe(true);
+    expect(refunded(why, {}, RECURRING)).toBe(true);
   });
 
-  it('stays refunded however many times it recurs: the route breaker, not the item, bounds an outage', () => {
-    const why = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
-    expect(refunded(why, {}, { strikes: 9, releasesSoFar: MAX_REFUNDED_RELEASES + 3 })).toBe(true);
-  });
-
-  it.each([
-    'threw: ETIMEDOUT connecting to the provider',
-    'threw: cheap lane HTTP 503',
-    'threw: HTTP 429 rate limit',
-    'threw: socket hang up',
-    'threw: runpod unavailable',
-    'threw: CUDA out of memory',
-  ])('refunds %s', (why) => {
-    expect(thrownProviderFailure(why, false)).toBe(true);
-    expect(refunded(why)).toBe(true);
+  it('counts each of them against the route, so a cold-starting route is held and offered no more items', () => {
+    resetRouteHealth();
+    const now = Date.now();
+    const why = modelCallFailure('runpod returned FAILED for job 7f3a');
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) recordRouteOutcome(ROUTE, { ok: false, why }, now + i);
+    expect(routeHold(ROUTE, now + ROUTE_FAILURE_LIMIT)).not.toBeNull();
+    resetRouteHealth();
   });
 
   it.each([
-    'threw: independence lost: answered by runpod/openai/gpt-oss-120b, a model that produced what this checks',
+    ['a credential the route refused', modelCallFailure('HTTP 401 unauthorized')],
+    ['a model the route does not serve', modelCallFailure('HTTP 404 model not found')],
+  ])('still ends %s within the item\'s own budget: configuration, not an outage', (_name, why) => {
+    expect(classifyItemFailure({ ...base, why }).providerFailure).toBe(false);
+    expect(refunded(why, {}, RECURRING)).toBe(false);
+  });
+
+  it.each([
+    'threw: model runpod/openai/gpt-oss-120b timed out during initialization',
+    'threw: ETIMEDOUT',
     "threw: Cannot read properties of undefined (reading 'claims')",
     'threw: canceling statement due to statement timeout',
-  ])('still charges %s', (why) => {
-    expect(thrownProviderFailure(why, false)).toBe(false);
-    expect(refunded(why)).toBe(false);
+  ])('never refunds a thrown error as a provider outage: no model call reaches an item that way (%s)', (why) => {
+    expect(classifyItemFailure({ ...base, why }).providerFailure).toBe(false);
+    expect(refunded(why, {}, RECURRING)).toBe(false);
   });
 
-  it('charges a timeout on a lease that already started a state-changing call: its outcome is unknown (invariant 26)', () => {
-    const why = 'threw: brain_submit_claims timed out';
-    expect(thrownProviderFailure(why, true)).toBe(false);
-    expect(refunded(why, { touched: true })).toBe(false);
+  it('never counts a thrown error against a route', () => {
+    resetRouteHealth();
+    const now = Date.now();
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) {
+      expect(recordRouteOutcome(ROUTE, { ok: false, why: 'threw: model runpod/openai/gpt-oss-120b timed out' }, now + i)).toBe(true);
+    }
+    expect(routeHold(ROUTE, now + 10)).toBeNull();
   });
 
   it('leaves the reasons it already read as they were', () => {
     expect(classifyItemFailure({ ...base, why: 'model call failed [provider availability]: HTTP 503' }).providerFailure).toBe(true);
+    expect(classifyItemFailure({ ...base, why: 'model call failed [unclassified]: something odd' }).providerFailure).toBe(false);
     expect(classifyItemFailure({ ...base, workType: 'RESEARCH_VERIFY', why: 'no JSON in a 412-character reply: prose' }).answeredWithoutJson).toBe(true);
     expect(classifyItemFailure({ ...base, why: 'no readable source among 4 candidates', webSearchRefusing: true }).searchOutage).toBe(true);
-    expect(classifyItemFailure({ ...base, ok: true, why: 'threw: timed out' }).transient).toBe(false);
-    expect(refunded('the answer did not survive Brain\'s own checks')).toBe(false);
+    expect(classifyItemFailure({ ...base, ok: true, why: 'model call failed [broken GPU]: x' }).transient).toBe(false);
+    expect(refunded("the answer did not survive Brain's own checks")).toBe(false);
   });
 });
 
+beforeEach(() => resetRouteHealth());
+
 /*
- * Review R3: a `threw:` reason is never the model's provider — `ask` turns every completer throw into "model call
- * failed" — so a Brain read or a fetch that timed out was being filed as the model route's outage by its text alone.
- * The item loop now writes the thrown error's origin into the reason, and a non-model origin is never a provider failure.
+ * A `threw:` reason is never the model's provider — `ask` turns every completer throw into "model call failed" —
+ * so no thrown error is refunded as a route outage. The item loop writes the thrown error's origin into the reason,
+ * so the rows say which call failed.
  */
 describe('a thrown timeout from Brain or from a fetch is not the model provider', () => {
   const usage = () => ({ modelCalls: 0, networkBytesOut: 0, networkBytesIn: 0 }) as unknown as Parameters<typeof meteredIo>[0];
@@ -93,15 +124,14 @@ describe('a thrown timeout from Brain or from a fetch is not the model provider'
   ])('a %s throw "%s" is recorded with its origin and is not a provider failure', (origin, message) => {
     const why = thrownReason(markErrorOrigin(new Error(message), origin));
     expect(why).toBe(`threw: ${message} [from ${origin}]`);
-    expect(thrownProviderFailure(why, false)).toBe(false);
     expect(classifyItemFailure({ ...base, why }).providerFailure).toBe(false);
+    expect(refunded(why)).toBe(false);
   });
 
   it('still reads Brain being busy as Brain being busy, whatever tool met it', () => {
     const why = thrownReason(markErrorOrigin(new Error('Brain is temporarily busy; the database did not answer in time.'), 'brain_get_assignment'));
     const c = classifyItemFailure({ ...base, why });
     expect(c.brainUnavailable).toBe(true);
-    expect(thrownProviderFailure(why, false)).toBe(false);
   });
 
   it('meteredIo marks a fetch or a search that threw with its origin', async () => {
@@ -118,7 +148,7 @@ describe('a thrown timeout from Brain or from a fetch is not the model provider'
     const searched = await io.search('q').catch((error: unknown) => error);
     expect(errorOrigin(fetched)).toBe('source fetch');
     expect(errorOrigin(searched)).toBe('web search');
-    expect(thrownProviderFailure(thrownReason(fetched), false)).toBe(false);
+    expect(classifyItemFailure({ ...base, why: thrownReason(fetched) }).providerFailure).toBe(false);
   });
 
   it('keeps the first origin: an error re-thrown through a second layer is still where it started', () => {
@@ -131,46 +161,6 @@ describe('a thrown timeout from Brain or from a fetch is not the model provider'
       'threw: model runpod/openai/gpt-oss-120b timed out during initialization',
     );
     expect(thrownReason('plain string')).toBe('threw: plain string');
-  });
-});
-
-/*
- * Review R1: the refund above skips the item's ceiling because the route breaker bounds an outage — and the
- * breaker skipped every `threw:` reason, so a route timing out on each cold start was never held and its items
- * cycled claim → throw → release for ever. The breaker now counts a thrown provider failure like `ask`'s own.
- */
-describe('the route breaker bounds a thrown provider outage', () => {
-  const ROUTE = 'runpod/openai/gpt-oss-120b';
-  const INIT_TIMEOUT = 'threw: model runpod/openai/gpt-oss-120b timed out during initialization';
-  beforeEach(() => resetRouteHealth());
-
-  it('holds a route after ROUTE_FAILURE_LIMIT thrown initialization timeouts, so it is offered no more items', () => {
-    const now = Date.now();
-    const open: boolean[] = [];
-    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) open.push(recordRouteOutcome(ROUTE, { ok: false, why: INIT_TIMEOUT }, now + i));
-    expect(open.at(-1)).toBe(false);
-    expect(routeHold(ROUTE, now + ROUTE_FAILURE_LIMIT)).not.toBeNull();
-  });
-
-  it('holds it exactly as an equivalent "model call failed" timeout would', () => {
-    const now = Date.now();
-    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) {
-      recordRouteOutcome(ROUTE, { ok: false, why: INIT_TIMEOUT }, now + i);
-      recordRouteOutcome('other/route', { ok: false, why: 'model call failed [provider availability]: timed out' }, now + i);
-    }
-    expect(routeHold(ROUTE, now + 10) !== null).toBe(routeHold('other/route', now + 10) !== null);
-  });
-
-  it('does not count a thrown failure that is not the provider: a bug in the answer, a voided check, Brain\'s own timeout', () => {
-    const now = Date.now();
-    for (const why of [
-      "threw: Cannot read properties of undefined (reading 'claims')",
-      'threw: independence lost: answered by runpod/openai/gpt-oss-120b, a model that produced what this checks',
-      'threw: canceling statement due to statement timeout',
-    ]) {
-      for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) expect(recordRouteOutcome(ROUTE, { ok: false, why }, now + i)).toBe(true);
-    }
-    expect(routeHold(ROUTE, now + 10)).toBeNull();
   });
 });
 
