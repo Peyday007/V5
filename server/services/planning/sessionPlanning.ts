@@ -24,8 +24,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import type { CommitteeReading } from '../goals/committee.ts';
-import { cardFactsFor } from '../../repos/cashCardFacts.ts';
-import { getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
+import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
+import type { CashAgreement } from '../../domain/cashJourney.ts';
+import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
+import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
 import {
   checkProblem,
@@ -477,23 +479,51 @@ export interface OpeningRecord {
   facts: { field: string; value: string | null; kind: string }[];
 }
 
-async function openingRecord(opportunityId: string): Promise<OpeningRecord> {
-  const o = await getOpportunity(opportunityId);
+function recordOf(
+  o: CashOpportunity | null,
+  agreementRows: readonly CashAgreement[],
+  factRows: readonly CashCardFact[],
+): OpeningRecord {
   const row = (o ?? {}) as unknown as Record<string, unknown>;
   const card: Record<string, unknown> = {};
   // The opening's own record as Brain's planner reads it (`CashOpportunity`), every field a chain link rests on.
   for (const k of OPENING_FIELDS) if (row[k] !== undefined && row[k] !== null && row[k] !== '') card[k] = row[k];
   // Written agreements and commitments recorded against it (the journey's agreement rows): evidence the card's facts do not carry.
-  const { agreementsFor } = await import('../../repos/cashJourney.ts');
-  const agreements = (await agreementsFor(opportunityId).catch(() => [])).map((a) => ({ amountCents: a.amountCents, currency: a.currency, deliverable: a.deliverable, evidenceKind: a.evidenceKind, state: a.state, recordedBy: a.recordedBy }));
-  const facts = (await cardFactsFor(opportunityId).catch(() => [])).map((f) => ({ field: f.field, value: f.value, kind: f.kind }));
+  const agreements = agreementRows.map((a) => ({ amountCents: a.amountCents, currency: a.currency, deliverable: a.deliverable, evidenceKind: a.evidenceKind, state: a.state, recordedBy: a.recordedBy }));
+  const facts = factRows.map((f) => ({ field: f.field, value: f.value, kind: f.kind }));
   return { card, agreements, facts };
+}
+
+/**
+ * Many openings' records in three statements (per 200 openings) rather than three per opening, each record exactly
+ * what `openingRecord` returns, so a fingerprint taken from either is the same.
+ *
+ * Production, 2026-11-30: the goal tick's continuation (`continuePlanning`, every five minutes for every planning
+ * goal) read each accounted-for opening one statement at a time — 70,311 opening, 69,852 card-fact and 47,648
+ * agreement reads in one 45-minute process, ~2,700 s of pool wait between them — and that wait is what held the free
+ * research lane at "database contended" while 4,500 research items queued.
+ */
+async function openingRecords(opportunityIds: readonly string[]): Promise<Map<string, OpeningRecord & { opening: CashOpportunity | null }>> {
+  const ids = [...new Set(opportunityIds)];
+  const { agreementsForMany } = await import('../../repos/cashJourney.ts');
+  const [openings, agreements, facts] = await Promise.all([
+    getOpportunitiesByIds(ids),
+    agreementsForMany(ids).catch(() => new Map<string, CashAgreement[]>()),
+    cardFactsForMany(ids).catch(() => new Map<string, CashCardFact[]>()),
+  ]);
+  const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null }>();
+  for (const id of ids) {
+    const opening = openings.get(id) ?? null;
+    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts.get(id) ?? []), opening });
+  }
+  return out;
 }
 
 async function consideredOpenings(reading: { considered: { opportunityId: string; title: string; missing: string[]; stage: string; supportedReach: number; potentialReach: number | null }[]; strategies?: { opportunityIds: string[]; links: { link: string; ok: boolean; basis: string }[] }[] }): Promise<SessionOpening[]> {
   const out: SessionOpening[] = [];
+  const records = await openingRecords((reading.considered ?? []).map((c) => c.opportunityId));
   for (const c of reading.considered ?? []) {
-    const { card, agreements, facts } = await openingRecord(c.opportunityId);
+    const { card, agreements, facts } = records.get(c.opportunityId)!;
     // Brain's own judgement of each chain link for this opening, with the row or rule that decides it: the strategy
     // that holds this opening alone, else the first that holds it. What a session must answer before it disagrees.
     const strategy = (reading.strategies ?? []).find((one) => one.opportunityIds.length === 1 && one.opportunityIds[0] === c.opportunityId)
@@ -560,7 +590,13 @@ async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('
     steps: (reading.steps ?? []).map((s) => ({ label: s.label, owner: s.owner, cost: s.cost })),
     nextTest: reading.nextTest?.test ?? null,
     openings: await consideredOpenings(reading),
-    excluded: await Promise.all((reading.excluded ?? []).map(async (x) => ({ opportunityId: x.opportunityId, title: x.title, reason: x.reason, ...(await openingRecord(x.opportunityId)) }))),
+    excluded: await (async () => {
+      const records = await openingRecords((reading.excluded ?? []).map((x) => x.opportunityId));
+      return (reading.excluded ?? []).map((x) => {
+        const { card, agreements, facts } = records.get(x.opportunityId)!;
+        return { opportunityId: x.opportunityId, title: x.title, reason: x.reason, card, agreements, facts };
+      });
+    })(),
     questions: await raiseQuestions(reading),
     scope: { targetCents: reading.target.targetCents, daysLeft: reading.target.daysLeft ?? null, hoursCeiling: reading.target.hoursCeiling ?? null, industry: reading.target.scope?.industry ?? null, recurring: reading.target.scope?.recurring ?? null, hoursPerWeek: reading.target.scope?.hoursPerWeek ?? null },
     at,
@@ -960,6 +996,9 @@ export async function verifyResearch(input: {
   await transitionMission({ missionId: String(submitted.detail['missionId']), from: 'RUNNING', to: 'DONE', terminalReason: null, waitingOn: null });
   const goal = await liveGoal(input.goalId);
   const applied = await applyResearchAnswers((goal.target?.projectId ?? goal.projectId)!);
+  // What was applied changes the evidence the rerun below reads: its knowledge memo is dropped once, here, never per
+  // write (rehearsal, 2026-11-30: a verified close rate stayed "not established" on the rerun this triggers).
+  if (applied.applied.length > 0) (await import('../quant/knowledge.ts')).forgetKnowledge((goal.target?.projectId ?? goal.projectId)!);
   const answered = applied.applied.find((a) => a.needId === input.needId) ?? null;
   const unanswered = applied.unanswered.find((a) => a.needId === input.needId) ?? null;
   const claims = (await listClaimsForFragment(fragment.id)).map((c) => ({ claimId: c.id, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));
@@ -1318,6 +1357,24 @@ export async function leasedReviewFor(principalId: string, revisionId: string, n
   return payload.authorPrincipal !== principalId;
 }
 
+/**
+ * The revision `principalId` is reviewing blind: one whose review item it holds a live lease on and on which it has not
+ * yet recorded a verdict. Null when it is not reviewing (an author, an operator reading state, a reviewer already done).
+ */
+export async function blindReviewOf(goalId: string, principalId: string): Promise<string | null> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ correlation_id: string }>(
+    `SELECT correlation_id FROM work_items WHERE work_type = ? AND state = 'LEASED' AND worker_id = ? AND lease_expires_at > ?`,
+    [PLAN_REVIEW_WORK, principalId, new Date().toISOString()],
+  );
+  const revs = new Set((await revisions(goalId)).map((r) => r.revisionId));
+  for (const row of rows) {
+    const revisionId = row.correlation_id?.startsWith('plan-review:') ? row.correlation_id.slice('plan-review:'.length) : null;
+    if (revisionId && revs.has(revisionId) && !(await reviewRecordedBy(goalId, revisionId, principalId))) return revisionId;
+  }
+  return null;
+}
+
 /** Whether a review of `revisionId` by `principalId` is recorded: what completing its review item requires. */
 export async function reviewRecordedBy(goalId: string, revisionId: string, principalId: string): Promise<boolean> {
   return (await events(goalId, PLANNING_EVENTS.review)).some((e) => {
@@ -1475,7 +1532,12 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
   // The figures the record holds; the words-derived readings (exclusions, physical work, requirement) follow `intent`.
   const { proven: _proven, projectId: _project, exclusions: _x, ownerPhysicalWork: _w, requiredProbability: _q, ...terms } = await storedTerms(goalId);
   const openings: Record<string, string> = {};
-  for (const id of [...new Set(opportunityIds)].sort()) openings[id] = fingerprint(await openingRecord(id));
+  const ids = [...new Set(opportunityIds)].sort();
+  const records = await openingRecords(ids);
+  for (const id of ids) {
+    const { card, agreements, facts } = records.get(id)!;
+    openings[id] = fingerprint({ card, agreements, facts });
+  }
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings };
 }
 
@@ -1536,7 +1598,9 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   const { requiredProbabilityFor } = await import('../goals/plan.ts');
   const qualification: FinancialQualification = financialQualification({ revision: rev, check: state.currentCheck, targetCents: state.contract.terms.targetCents, required: await requiredProbabilityFor(input.goalId, state.contract) });
   const detail = { revisionId: rev.revisionId, digest: rev.digest, contractDigest: state.contract.digest, plan: rev, review, basis, qualification, at: new Date().toISOString() };
-  const summary = qualification.qualifies
+  const summary = qualification.qualifies && state.contract.terms.targetCents === null
+    ? `Published starter plan ${rev.revisionId}: checked, independently reviewed and executable; the owner set no numerical target, so no reach is claimed`
+    : qualification.qualifies
     ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
     : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary, detail, actorRef: actorOf(input.actor) });
@@ -1658,10 +1722,14 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   const weighed = new Set(current ? [...current.strategy.opportunityIds, ...(current.chain ?? []).map((c) => c.opportunityId)] : []);
   const setAside = new Map((current?.excluded ?? []).map((x) => [x.opportunityId, x.why]));
   const openings: ContinuationFacts['openings'] = [];
-  for (const id of await accountForIds(goalId)) {
-    const o = await getOpportunity(id).catch(() => null);
-    if (!o) continue;
-    openings.push({ opportunityId: id, title: o.title, weighed: weighed.has(id), excludedWhy: setAside.get(id) ?? null, ruledOutBy: ruledOut.get(id) ?? null, fingerprint: fingerprint(await openingRecord(id)) });
+  const accounted = await accountForIds(goalId);
+  const openingRows = await openingRecords(accounted).catch(() => new Map<string, OpeningRecord & { opening: CashOpportunity | null }>());
+  for (const id of accounted) {
+    const record = openingRows.get(id);
+    const o = record?.opening ?? null;
+    if (!record || !o) continue;
+    const { card, agreements, facts } = record;
+    openings.push({ opportunityId: id, title: o.title, weighed: weighed.has(id), excludedWhy: setAside.get(id) ?? null, ruledOutBy: ruledOut.get(id) ?? null, fingerprint: fingerprint({ card, agreements, facts }) });
   }
   const { getNeed } = await import('../../repos/cashPortfolio.ts');
   const { researchAlive, MAX_ASKINGS } = await import('../goals/pathResearch.ts');

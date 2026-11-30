@@ -53,6 +53,21 @@ let admin = '';
 let project = '';
 let workerId = '';
 let bearer = '';
+const WORKER_SCOPES = [
+  'project:read',
+  'documents:read',
+  'research:read',
+  'research:propose',
+  'research:write',
+  'claims:write',
+  'contradictions:write',
+  'checkpoints:write',
+  'blockers:report',
+  'queue:read',
+  'queue:claim',
+  'queue:heartbeat',
+  'queue:complete',
+];
 let claimed: any = null;
 let opportunity: any = null;
 let other = '';
@@ -317,21 +332,7 @@ describe('the deployable artifact', () => {
       body: {
         principalType: 'WORKER',
         principalId: workerId,
-        scopes: [
-          'project:read',
-          'documents:read',
-          'research:read',
-          'research:propose',
-          'research:write',
-          'claims:write',
-          'contradictions:write',
-          'checkpoints:write',
-          'blockers:report',
-          'queue:read',
-          'queue:claim',
-          'queue:heartbeat',
-          'queue:complete',
-        ],
+        scopes: WORKER_SCOPES,
       },
     });
     expect(member.status).toBe(200);
@@ -413,12 +414,26 @@ describe('the deployable artifact', () => {
 
     await tool('brain_complete_work', { ...proof, summary: 'claims submitted' }, bearer);
 
-    // Verification is its own item, queued by Brain when the first completed.
+    // Verification is its own item, queued by Brain when the first completed, and it is taken by a
+    // second worker: the principal that researched a fragment may not verify it (`verifierAdmission`).
+    const verifierWorker = await call('POST', '/api/admin/workers', {
+      cookie: admin,
+      body: { name: 'smoke-verify-worker', displayName: 'Smoke verification worker' },
+    });
+    expect(verifierWorker.status).toBe(200);
+    const verifierIssued = await call('POST', `/api/admin/workers/${verifierWorker.body.worker.id}/credentials`, { cookie: admin, body: {} });
+    const verifierBearer: string = verifierIssued.body.secret ?? verifierIssued.body.credential?.secret ?? '';
+    expect(verifierBearer).toMatch(/^brnw_/);
+    const verifierMember = await call('POST', `/api/admin/projects/${project}/members`, {
+      cookie: admin,
+      body: { principalType: 'WORKER', principalId: verifierWorker.body.worker.id, scopes: WORKER_SCOPES },
+    });
+    expect(verifierMember.status).toBe(200);
     const verifying = await until('Brain to queue the verification', async () => {
       const taken = await tool(
         'brain_claim_work',
         { project_id: project, work_types: ['RESEARCH_VERIFY'], limit: 1 },
-        bearer,
+        verifierBearer,
       );
       const items = (taken['claimed'] ?? []) as any[];
       return items.length > 0 ? items[0] : null;
@@ -445,7 +460,7 @@ describe('the deployable artifact', () => {
         })),
         sufficiency: 'SUFFICIENT',
       },
-      bearer,
+      verifierBearer,
     );
     // Brain's gate decided this, not the worker.
     expect(gate['acceptedClaims']).toBeGreaterThan(0);
@@ -457,7 +472,7 @@ describe('the deployable artifact', () => {
         lease_generation: verifying.leaseGeneration,
         summary: 'verified and gated',
       },
-      bearer,
+      verifierBearer,
     );
 
     /*

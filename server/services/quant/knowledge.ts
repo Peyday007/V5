@@ -177,11 +177,21 @@ export interface CashKnowledge {
 }
 
 const cache = new Map<string, { at: number; value: CashKnowledge }>();
+/*
+ * A read that began before a forget must not be cached when it finishes: it read the evidence as it stood before the
+ * change the forget announced, and caching it would serve that old reading for the whole TTL (rehearsal under CI load,
+ * 2026-11-30: a forecast begun before an answer was applied finished after the forget and its pre-answer knowledge was
+ * what the next check read). Each forget advances a generation; a read caches only if its generation still stands.
+ */
+let generation = 0;
+const forgotten = new Map<string, number>();
 
 export function forgetKnowledge(projectId?: string): void {
-  if (projectId) cache.delete(projectId);
-  else cache.clear();
+  generation += 1;
+  if (projectId) { cache.delete(projectId); forgotten.set(projectId, generation); }
+  else { cache.clear(); forgotten.clear(); forgotten.set('*', generation); }
 }
+const generationOf = (projectId: string) => Math.max(forgotten.get(projectId) ?? 0, forgotten.get('*') ?? 0);
 
 /** How many projects' knowledge is held, for a test of the bound. */
 export function heldKnowledge(): number {
@@ -203,6 +213,7 @@ export function cachedCashKnowledge(projectId: string, now = Date.now()): CashKn
 export async function loadCashKnowledge(projectId: string, now = Date.now()): Promise<CashKnowledge> {
   const hit = cache.get(projectId);
   if (hit && now - hit.at < KNOWLEDGE_TTL_MS) return hit.value;
+  const began = generationOf(projectId);
   const [opportunities, facts, lessons] = await Promise.all([listOpportunities({ projectId }), cardFactsForProject(projectId), cashOutcomeLessons(projectId)]);
   const evidence = facts.filter((one) => one.kind === 'EVIDENCE');
   const sources = await claimSources(evidence.map((one) => one.claimId).filter((one): one is string => !!one));
@@ -229,7 +240,7 @@ export async function loadCashKnowledge(projectId: string, now = Date.now()): Pr
   // A stale entry is never served (both readers check its age), so another project's is let go here
   // rather than held, with every opening and fact it read, for as long as the process lives.
   for (const [key, one] of cache) if (now - one.at >= KNOWLEDGE_TTL_MS) cache.delete(key);
-  cache.set(projectId, { at: now, value });
+  if (generationOf(projectId) === began) cache.set(projectId, { at: now, value });
   // The same refresh plans the fallbacks of the project's real acquisition dependency — failure
   // modes, substitutes, the alternatives it needs and each switch's re-derived funnel (FALL-37-1/2) —
   // and records the plan when it changes. Its own catch: a plan that cannot be made never stops this.

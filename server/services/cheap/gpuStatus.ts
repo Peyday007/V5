@@ -57,6 +57,8 @@ export interface GpuStatus {
 }
 
 const CACHE_MS = 60_000;
+/** The supervisor samples every five minutes while the GPU is in the lane; older than this is not a reading of now. */
+export const STALE_SAMPLE_MS = 20 * 60_000;
 let cached: { at: number; value: GpuStatus } | null = null;
 
 export function resetGpuStatusCache(): void {
@@ -105,9 +107,10 @@ export function gpuRestrictions(input: {
   if (refused) out.push(refused);
   const balance = balanceRestriction(input.authorization, input.balance);
   if (balance) out.push(balance.reason);
-  if (input.status !== 'RUNNING' && (input.waiting ?? 0) <= 0) out.push('stopped: no waiting work (starts again by itself when GPU work is queued)');
+  if (input.status !== 'RUNNING' && input.status !== 'UNOBSERVED' && (input.waiting ?? 0) <= 0) out.push('stopped: no waiting work (starts again by itself when GPU work is queued)');
   if (input.status === 'RUNNING' && !input.ready) out.push('vLLM not serving yet: GPU calls go to the free fallback until it answers');
   if (input.status === 'TERMINATED') out.push('pod deleted: recreated from the authorized recipe when work waits');
+  if (input.status === 'UNOBSERVED') out.push('pod not observed recently: the supervisor samples it only while the GPU is in the lane, so its state now is unknown here (cheap-lane runpod-survey reads it from RunPod)');
   if (input.paused && input.status === 'RUNNING' && input.ready) out.push(`GPU slot paused: ${input.paused}`);
   if (input.lastReason && /refused|not starting|failed|exhausted|over:/i.test(input.lastReason) && !out.some((r) => input.lastReason!.includes(r))) out.push(`supervisor: ${input.lastReason}`);
   if (input.slotReason && /held|holding|lagging|CPU|saturated|overloaded|contended/i.test(input.slotReason)) out.push(`concurrency: ${input.slotReason}`);
@@ -210,11 +213,18 @@ export async function readGpuStatus(now = Date.now(), env: NodeJS.ProcessEnv = p
   }
 
   const m = sample?.measures ?? {};
-  const status = sample ? sample.outcome.replace(/^SAMPLE_/, '') : 'UNKNOWN';
-  const ready = m['ready'] === true;
+  /*
+   * A sample is the pod as the supervisor last saw it, and the supervisor samples only while the GPU is in the lane.
+   * Production, 2026-11-30: `runpod-stop` took the GPU out of the lane and stopped the pod at 2026-11-29 10:25Z, and
+   * this reading still said RUNNING, ready and BUSY at $2.19/h fifteen hours later — the 10:21Z sample. An old sample
+   * is reported as unobserved, never as the pod's state now.
+   */
+  const stale = sample !== null && now - Date.parse(sample.at) > STALE_SAMPLE_MS;
+  const status = !sample ? 'UNKNOWN' : stale ? 'UNOBSERVED' : sample.outcome.replace(/^SAMPLE_/, '');
+  const ready = !stale && m['ready'] === true;
   const costPerHr = numOrNull(m['costPerHr']);
-  const waiting = numOrNull(m['waiting']);
-  const inFlight = numOrNull(m['inFlight']);
+  const waiting = stale ? null : numOrNull(m['waiting']);
+  const inFlight = stale ? null : numOrNull(m['inFlight']);
   const balance = numOrNull(m['balance']);
   const recipeKey = typeof m['recipe'] === 'string' ? m['recipe'] : (authorization?.recipe ?? null);
   const recipe = recipeKey ? RECIPES[recipeKey] : undefined;

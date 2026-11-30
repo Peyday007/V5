@@ -83,6 +83,17 @@ item you hold and the URL. Brain opens the public page itself and returns its
 text, final URL, status and retrieval time. Quote passages from that text. It
 changes who opens the page, never which sources your assignment may cite.
 
+It also saves what it reads (§126). Pass \`urls\` (up to 8) to read a batch in
+one call, and \`query\` — your fragment's question — to get back only the
+sentences that bear on it, the qualifications attached to them and the figures
+they state, compared across sources (divergent ones flagged, never averaged),
+instead of every page whole in your context. A page Brain read within
+\`max_age_hours\` (default 24) is answered from its saved snapshot, whose
+\`saved\` field says when that text was first retrieved and last confirmed; a
+page that changed comes back with the previous snapshot and a diff. Use the
+returned \`retrievedAt\` as the claim's retrieval date, and quote excerpts
+verbatim. Ask for \`full: true\` only when the excerpts do not hold what you need.
+
 If you still cannot read it, **submit the claim with its retrieval state set**
 (PAYWALLED, ROBOTS_BLOCKED, JS_ONLY, NOT_REACHABLE). Do not quietly drop it and
 do not substitute a source you did not read. A claim you could not check is not

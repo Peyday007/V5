@@ -52,7 +52,7 @@ function rebind(f: Fixture): Fixture {
 const evaluate = (f: Fixture, worlds = 500): RevisionEvaluation => evaluateRevision({ revision: f.r, digest: revisionDigest(f.r), contract: f.contract, model: f.model, required: 0.9, worlds });
 function qualify(f: Fixture, e: RevisionEvaluation = evaluate(f)) {
   const digest = revisionDigest(f.r);
-  return financialQualification({ revision: { ...f.r, digest }, check: { digest, problems: [], trace: { collectedInWindowCents: f.contract.terms.targetCents }, brain: { completed: true, error: null, financial: { ...e.financial, gaps: e.gaps, grounds: e.grounds }, revisionEvaluation: e } }, targetCents: f.contract.terms.targetCents, required: 0.9 });
+  return financialQualification({ revision: { ...f.r, digest }, check: { digest, problems: [], trace: { collectedInWindowCents: f.contract.terms.targetCents ?? 0 }, brain: { completed: true, error: null, financial: { ...e.financial, gaps: e.gaps, grounds: e.grounds }, revisionEvaluation: e } }, targetCents: f.contract.terms.targetCents, required: 0.9 });
 }
 const basesOf = (e: RevisionEvaluation) => (e.grounds ?? []).map((g) => g.basis);
 

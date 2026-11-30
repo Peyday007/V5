@@ -981,3 +981,89 @@ describe('the author of the report', () => {
     expect(verdict.applied.every((a) => !a.pair.startsWith('SYNTHESIS_'))).toBe(true);
   });
 });
+
+describe('verification independence: the principal that researched a fragment does not verify it', () => {
+  async function researchedFragment(researcher: { workerId: string; credentialId: string }): Promise<string> {
+    const { createFragments } = await import('../server/repos/research.ts');
+    const { completeWork } = await import('../server/repos/workQueue.ts');
+    const layer = await getDb().get<{ layer_id: string }>('SELECT layer_id FROM research_orchestrations WHERE id = ?', [orchestrationId]);
+    const [fragment] = await createFragments([
+      {
+        orchestrationId,
+        projectId,
+        layerId: layer!.layer_id,
+        fragmentIndex: 0,
+        fragmentKey: `vf-${Math.random().toString(36).slice(2, 8)}`,
+        question: 'What does it cost?',
+        requiredEvidence: [],
+        acceptableSourceTypes: [],
+        excludedSourceTypes: [],
+        completionCriteria: [],
+        dependsOn: [],
+        minIndependentSources: 1,
+      },
+    ]);
+    await enqueueWork({ projectId, workType: 'RESEARCH_FRAGMENT', orchestrationId, fragmentId: fragment!.id, createdByType: 'SYSTEM', createdById: 'test' });
+    const [held] = await claimWork({ workerId: researcher.workerId, credentialId: researcher.credentialId, scopes: [{ projectId, scopes: ['research:read', 'research:write', 'queue:claim'] }], workTypes: ['RESEARCH_FRAGMENT'] });
+    expect(held).toBeDefined();
+    const done = await completeWork({ workItemId: held!.workItemId, workerId: researcher.workerId, leaseId: held!.leaseId, leaseGeneration: held!.leaseGeneration });
+    expect(done.ok).toBe(true);
+    await enqueueWork({ projectId, workType: 'RESEARCH_VERIFY', orchestrationId, fragmentId: fragment!.id, createdByType: 'SYSTEM', createdById: 'test' });
+    return fragment!.id;
+  }
+
+  async function claimVerify(identity: { workerId: string; credentialId: string }) {
+    return claimWork({
+      admit: auditAdmission(await lineageForWorker(identity)),
+      workerId: identity.workerId,
+      credentialId: identity.credentialId,
+      scopes: [{ projectId, scopes: ['research:read', 'research:write', 'queue:claim'] }],
+      workTypes: ['RESEARCH_VERIFY'],
+    });
+  }
+
+  it('refuses the researcher, in a fresh session too, and admits another principal', async () => {
+    const f = await fleet();
+    await researchedFragment({ workerId: f.a.workerId, credentialId: 'cred_a1' });
+    // A new session behind the same worker is the same principal.
+    expect(await claimVerify({ workerId: f.a.workerId, credentialId: 'cred_a_fresh' })).toHaveLength(0);
+    const other = await claimVerify(f.b);
+    expect(other).toHaveLength(1);
+    expect(other[0]!.workType).toBe('RESEARCH_VERIFY');
+  });
+
+  it('gives the reason as NOT_INDEPENDENT, from the lease history and not a claim', async () => {
+    const f = await fleet();
+    await researchedFragment({ workerId: f.a.workerId, credentialId: 'cred_a1' });
+    const reasons: string[] = [];
+    await claimWork({
+      admit: auditAdmission(await lineageForWorker({ workerId: f.a.workerId, credentialId: 'cred_a1' })),
+      workerId: f.a.workerId,
+      credentialId: 'cred_a1',
+      scopes: [{ projectId, scopes: ['research:read', 'research:write', 'queue:claim'] }],
+      workTypes: ['RESEARCH_VERIFY'],
+      onSkip: (_item, reason) => reasons.push(reason),
+    });
+    expect(reasons.some((r) => r.startsWith('NOT_INDEPENDENT'))).toBe(true);
+  });
+});
+
+describe('verification independence while the research lease is still open', () => {
+  it('refuses the worker whose research lease has not been completed yet', async () => {
+    const { createFragments } = await import('../server/repos/research.ts');
+    const f = await fleet();
+    const layer = await getDb().get<{ layer_id: string }>('SELECT layer_id FROM research_orchestrations WHERE id = ?', [orchestrationId]);
+    const [fragment] = await createFragments([
+      { orchestrationId, projectId, layerId: layer!.layer_id, fragmentIndex: 0, fragmentKey: `open-${Math.random().toString(36).slice(2, 8)}`, question: 'What does it cost?', requiredEvidence: [], acceptableSourceTypes: [], excludedSourceTypes: [], completionCriteria: [], dependsOn: [], minIndependentSources: 1 },
+    ]);
+    await enqueueWork({ projectId, workType: 'RESEARCH_FRAGMENT', orchestrationId, fragmentId: fragment!.id, createdByType: 'SYSTEM', createdById: 'test' });
+    const [held] = await claimWork({ workerId: f.a.workerId, credentialId: 'cred_a1', scopes: [{ projectId, scopes: ['research:read', 'research:write', 'queue:claim'] }], workTypes: ['RESEARCH_FRAGMENT'] });
+    expect(held).toBeDefined();
+    // Claims are in and the packet queued its verification; the research item is still LEASED.
+    await enqueueWork({ projectId, workType: 'RESEARCH_VERIFY', orchestrationId, fragmentId: fragment!.id, createdByType: 'SYSTEM', createdById: 'test' });
+    const claimVerify = async (identity: { workerId: string; credentialId: string }) =>
+      claimWork({ admit: auditAdmission(await lineageForWorker(identity)), workerId: identity.workerId, credentialId: identity.credentialId, scopes: [{ projectId, scopes: ['research:read', 'research:write', 'queue:claim'] }], workTypes: ['RESEARCH_VERIFY'] });
+    expect(await claimVerify({ workerId: f.a.workerId, credentialId: 'cred_a_other_slot' })).toHaveLength(0);
+    expect(await claimVerify(f.b)).toHaveLength(1);
+  });
+});

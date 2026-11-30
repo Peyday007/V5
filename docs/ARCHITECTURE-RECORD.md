@@ -17711,8 +17711,11 @@ the reading that decides. Each was found by the rehearsal stopping, and each is 
 - **A published rate of the very population is that population** (`pool.ts`): the selection discount had counted as a
   population difference, so a sized record on the opening itself read as "a single comparable population" and only
   bounded the rate. The discount on the centre and width stays.
-- **Verified evidence invalidates the knowledge memo** (`writeEvidenceAnswer` → `forgetKnowledge`): the rerun the
-  verification triggered read the evidence of five minutes before.
+- **Verified evidence invalidates the knowledge memo** (`verifyResearch` → `forgetKnowledge`, once per verification
+  that applied anything): the rerun the verification triggered read the evidence of five minutes before. The first
+  fix dropped the memo in `writeEvidenceAnswer`, once per write; that writer runs inside a plan read's own tick, the
+  read rebuilt the whole knowledge after every answer, and the production Goals read stopped finishing inside its
+  27-minute session on the merged commit (866e495). A memo is dropped where its staleness matters, never per write.
 - **Execution evidence reaches the card** (`EXECUTION_EVIDENCE_FIELDS`, `executionEvidenceValue`): the forecast asked
   for delivery capacity, fees, fixed costs and order outcomes, and `assessResearch` could place none of them; the card
   now holds the structured record the claim states, and a partial one answers nothing.
@@ -17735,3 +17738,125 @@ A successful rehearsal shows that the machinery constructs a qualifying plan whe
 nothing about whether the real goal has that evidence, and no synthetic row ever enters a real goal.
 
 Pinned by the rehearsal files and `tests/rehearsalFixes.test.ts`.
+
+## 126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
+
+**The defect.** `brain_fetch_source` and the free research lane opened every page
+afresh for every fragment and kept nothing but a `SOURCE_ACCESS` event. A goal's
+fragments cite the same pricing, payout and rate pages again and again, so the
+same page was fetched, parsed and handed to a model once per question — and to a
+Claude worker it was handed whole, up to 60,000 characters per page, of which a
+few sentences bore on the question. That spends the owner's subscription
+context, the free models' prompt budget and wall time on repetition.
+
+**The rule.** `services/sources/snapshots.ts` is the reader every research
+worker goes through (`brain_fetch_source` and the free lane's default
+`fetchSource`); `readSource` (§33 access routes) still decides *how* a page is
+opened, this decides *whether it needs opening*.
+
+- **Saved, with provenance.** `source_snapshots` (migration 165 / pg 156) holds
+  one row per distinct text at one URL key (`urlKeyOf`: fragment and tracking
+  parameters dropped): requested and final URL, status, content type, sha256,
+  the text, the route that read it, when it was first retrieved and last
+  confirmed, and the project and item it was first read for.
+- **Reused while fresh.** A text confirmed within `max_age_hours` (default 24)
+  answers without the network; concurrent requests for one URL in a process
+  share one read. A claim's retrieval date is the last confirmation.
+- **Refreshed incrementally, never overwritten.** A stale snapshot is re-read; the
+  same hash only confirms the row (forward only, invariant 32), a different text
+  is a new row naming the one it supersedes, the older keeps its text
+  (invariant 17), and the answer carries the previous snapshot and a
+  `diffExcerpt`. An unreadable read is never saved.
+- **Excerpts, by ordinary code.** With `query`, `brain_fetch_source` returns
+  the sentences bearing on it (`excerptsFor`, the free lane's own measured
+  `pageSentences`), keeps the sentence after one that qualifies it ("However…",
+  "Excludes…"), parses every figure deterministically (`figuresIn`: value,
+  currency or unit, denominator, hedge; years skipped), filters by
+  `figure_min`/`figure_max`/`figure_unit`, and compares one unit across sources
+  (`compareFigures`), flagging divergence rather than averaging it — the
+  disagreement is the reasoning worker's to judge. Identical texts in one batch
+  are reported once (`duplicateOf`). `urls` reads up to eight pages per call,
+  four at a time. Without `urls` or `query` the answer is unchanged in shape.
+
+**Measured on real work** (`scripts/research-toolkit-bench.ts`, case
+`bench/researchToolkit/case.json`: Cash Mode 1 fragment `frg_ace1f8f46ccf4c3c8d04`,
+the fixed-price Klaviyo/Shopify campaign pack, plus the same route's
+cost-and-timing follow-up; 8 real public URLs, 2 of them unreadable on both
+routes). Baseline (one read per URL per fragment, whole text) against saved
+(batched, reused, excerpts), measured as the JSON each tool actually sends the
+worker: network reads 12 → 8, characters into the worker's context 124,581 →
+52,377 (−58%), and all 14 load-bearing passages a worker quoted from the full
+texts still shown; elapsed 4.5 s → 0.8 s with the baseline run first and 3.0 s →
+1.2 s with the saved route first (part of the gain is the batch's concurrency,
+part the follow-up's zero network reads). The first release returned each
+excerpt as an object and repeated every sentence in the comparison; on
+production that turned 19K characters of excerpts into ~36K of JSON, so
+excerpts are now plain strings (`qualifiers` names the kept caveats), the
+comparison carries no sentences, and `reads.payloadChars` reports the size sent.
+Token counts and subscription usage are not exposed per call to this code, so
+characters are the measured quantity.
+
+**What was installed, and what was not (2026-11-30).** The official
+`superpowers` plugin (debugging, TDD, verification and plan skills) is enabled
+at project scope. Context7 is connected through its documented project
+`.mcp.json` server (`https://mcp.context7.com/mcp`, enabled by
+`enabledMcpjsonServers`); the marketplace plugin's endpoint demands OAuth, and the
+anonymous tier is exhausted from the cloud egress, so a free Context7 key is a
+network secret on the environment, injected by the proxy. Not installed:
+crawl4ai (its job — public pages, JavaScript rendering, sitemap and archive
+fallbacks — is `readSource` with `browserMcp.ts`, and it would bring Python and
+Playwright into the server for no missing capability); markitdown (Brain
+already converts PDF with pdfjs and DOCX with mammoth in
+`services/documents/`, one converter per format, and no research fragment was
+found failing on a format they lack); Promptfoo (Brain's evaluation is
+`bench/` and the §111 evolution suites, and Promptfoo's model calls would need an
+API key — it cannot consume the owner's subscription); Deep Agents and STORM
+(orchestration is the work queue, bins and the research pipeline; neither fills a
+gap those have). Pinned by `tests/sourceSnapshots.test.ts`.
+
+## 127. A finding names the work that answers it, a reviewer judges before it reads another's verdict, and a forecast never guesses a duration.
+
+**Owner's assignment, 2026-11-30** (`objectives/programs/planning-system/release-01.md`, verbatim; ledger `LEDGER.md`,
+104 requirements over all 188 source items, refused on omission by §96's `validateRequirementMap`;
+`WORK-RECORD.md`). Mapped first: most of the planning cycle already had an owner (contract, continuation, reviews,
+committee, evidence gate, reliability bench, deadline estimator, GPU supervisor). Five gaps were real and each was
+closed by extending its owner — no table, migration, queue or scheduler was added.
+
+- **Return paths** (`domain/planningCycle.ts`). Every recorded finding — a check problem, a forecast gap, a review
+  condition, a continuation action — is classified MISSING_EVIDENCE → research, INCORRECT_CALCULATION → recalculate
+  dependents, BETTER_CANDIDATE → develop and compare, DELIVERY_GAP → verify alternatives or redesign, PLAN_DEFECT →
+  revise and recheck, OWNER_AUTHORITY → authorization, BRAIN_DEFECT → engineering repair. A SOFTWARE_LIMITATION is
+  always Brain's defect, never evidence about a business. Findings are grouped by mechanism (identifiers, numbers and
+  quotes removed); `repairsAcross` says what each revision resolved, introduced and kept, and a mechanism kept through
+  three revisions is an ineffective repair.
+- **System repair apart from the arrangement.** A Brain defect recurring on ≥ 3 goals and ≥ 10 % of planning checks
+  is an improvement-loop weakness (`planningDefectWeaknesses`, §87) measured by `PLANNING_BRAIN_DEFECT_RATE` before
+  and after the Factory change — one repair of the shared cause, never a patch to one plan.
+- **Independent first findings.** A reader holding a live lease on a revision's PLAN_REVIEW that it has not recorded
+  gets no other reviewer's verdict on that revision from `brain_planning_state` or `brain_planning_context`
+  (`reviewsVisibleTo`, `blindReviewOf`); the record stays whole, and the window closes when it records.
+- **A starter plan has no target.** `ContractTerms.targetCents` is null when the owner set no number; a target the
+  stored goal does not state is refused unless explained, so neither a $1 placeholder nor the historical $10,000
+  goal is imported. Qualification then judges evidence, chain and execution, never reach.
+- **The meter and forecast** (`brain_planning_report`, `services/planning/planningMeter.ts`). Running, waiting,
+  blocked and complete work; time per stage (active, queue, retries, loop); progress and blockers; this plan's
+  readiness apart from Brain's general reliability; GPU pool spend, retained storage and the flat subscription as
+  actual charges, estimates never added to them and the subscription never divided per goal; a forecast scheduled on
+  measured durations and measured worker counts (`deadlinePlan.schedule`), with its basis, p50/p80 uncertainty,
+  bottleneck and the requested deadline beside it, never in it; the ±1-worker what-if per kind with its cost and
+  measurements; compute-accelerable, subscription-bound, external and sequential work named apart. Fewer than three
+  completed runs of a kind make the finish UNKNOWN with the smallest calibration — `estimateKind`'s default × 1.5 is
+  not used here. Forecasts are recorded when they change (`PLANNING_FORECAST`, hourly at most) and from three finished
+  goals their median actual/forecast ratio corrects the next. Every figure is MEASURED, DERIVED, FORECAST or UNKNOWN
+  with its source.
+- **RunPod planning pool.** One shared 48 GB card per recipe: `qwen3-32b-awq-a40` (the owner's provisional
+  preference) and `qwen3-32b-awq-l40` benched beside it, chosen only by measured accepted work per dollar. Persistence
+  only on a network volume the owner created (`BRAIN_RUNPOD_NETWORK_VOLUME_ID`; weights under `/workspace/hf`,
+  checkpoints under `/workspace/checkpoints`), its cost at RunPod's published $0.07/GB-month reported apart from
+  compute. Coordination and records stay in Brain's database whether or not a GPU runs. Nothing was provisioned: the
+  bench is prepared and needs the owner's spend authorization.
+
+Prefect, promptfoo and SigNoz were evaluated against these gaps and not installed: the queue, continuation and
+leases already schedule; the reliability and model benches already evaluate; the gap in visibility was a reading of
+Brain's own rows, not tracing infrastructure. Pinned by `tests/planningSystemCycle.test.ts` and
+`tests/planningSystemLedger.test.ts`.

@@ -111,7 +111,11 @@ export function blockerOutcome(gaps: readonly Pick<GroundedGap, 'basis'>[]): 'QU
 
 /** What the session interpreted from the owner's words. Every money figure is in cents; null = the owner set none. */
 export interface ContractTerms {
-  targetCents: number;
+  /**
+   * The owner's numerical target, or null when the owner asked for a plan with no new revenue target (a starter plan):
+   * then no target is judged, none is invented, and no placeholder ($1 or a historical budget) stands in for one.
+   */
+  targetCents: number | null;
   currency: string;
   /** What counts toward the target, in the owner's sense: collected customer payments, settled cash, profit… */
   metric: string;
@@ -227,6 +231,11 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
     out.push(`${label}: the contract says ${mine ?? 'none'}, the stored goal says ${theirs}; explain the difference or correct it`);
   };
   check('targetCents', terms.targetCents, stored.targetCents, 'target');
+  // The owner set no number and nothing explains one: a target in the contract would be invented (a $1 placeholder or a
+  // historical budget imported into a request that has none).
+  if (terms.targetCents !== null && stored.targetCents === null && !(explanations.targetCents ?? '').trim()) {
+    out.push(`target: the stored goal sets no numerical target, the contract says ${terms.targetCents}; a target the owner did not state is never inserted — use null for a starter plan`);
+  }
   check('currency', terms.currency, stored.currency, 'currency');
   check('windowDays', terms.windowDays, stored.windowDays, 'window');
   check('preProofSpendCapCents', terms.preProofSpendCapCents, stored.capitalBeforeProofCents, 'pre-proof spending cap');
@@ -235,7 +244,7 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
     && !(explanations.totalSpendCapCents ?? explanations.exposureCapCents ?? '').trim()) {
     out.push(`capital: the stored goal's ceiling ${stored.capitalCeilingCents} matches neither the total-spend cap ${terms.totalSpendCapCents} nor the exposure cap ${terms.exposureCapCents}; explain or correct`);
   }
-  if (!Number.isFinite(terms.targetCents) || terms.targetCents <= 0) out.push('target: must be a positive amount');
+  if (terms.targetCents !== null && (!Number.isFinite(terms.targetCents) || terms.targetCents <= 0)) out.push('target: must be a positive amount, or null when the owner set no numerical target');
   for (const [key, v] of [['totalSpendCapCents', terms.totalSpendCapCents], ['preProofSpendCapCents', terms.preProofSpendCapCents], ['exposureCapCents', terms.exposureCapCents]] as const) {
     if (v !== null && (!Number.isFinite(v) || v < 0)) out.push(`${key}: must be a non-negative amount or null`);
   }
@@ -1033,7 +1042,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
        */
       const capped = typeof m.dealsMax === 'number' && m.deals !== null && m.deals >= m.dealsMax;
       if (typeof m.dealsMax === 'number' && m.deals !== null && m.deals > m.dealsMax) gaps.push(`${m.deals} deals exceed the ${m.dealsMax} its payer population supports (dealsMax)`);
-      if (m.price !== null && m.deals !== null && !capped && !r.strategy.opportunityIds.includes(c.opportunityId) && m.deals * m.price * 100 < t.targetCents - 0.5) gaps.push(`${m.deals} deals at ${m.price} do not carry the ${t.targetCents / 100} target (or state dealsMax when its payers can give no more)`);
+      if (t.targetCents !== null && m.price !== null && m.deals !== null && !capped && !r.strategy.opportunityIds.includes(c.opportunityId) && m.deals * m.price * 100 < t.targetCents - 0.5) gaps.push(`${m.deals} deals at ${m.price} do not carry the ${t.targetCents / 100} target (or state dealsMax when its payers can give no more)`);
       if (m.capital === null && !missing('ECONOMICS')) gaps.push('capital is null but ECONOMICS is established');
       if (m.settlesDay === undefined) gaps.push('settlesDay is not stated (null if SETTLES_IN_TIME is unestablished)');
       else if (m.settlesDay === null && !missing('SETTLES_IN_TIME')) gaps.push('settlesDay is null but SETTLES_IN_TIME is established');
@@ -1048,7 +1057,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
     const priced = strat.filter((m) => m.price !== null && m.deals !== null);
     if (strat.length && priced.length === strat.length) {
       const sum = priced.reduce((x, m) => x + (m.deals ?? 0) * (m.price ?? 0) * 100, 0);
-      if (sum < t.targetCents - 0.5) add('ARITHMETIC_UNSTATED', `the strategy's members bring ${Math.round(sum) / 100} at their deals and prices, under the ${t.targetCents / 100} target`, null);
+      if (t.targetCents !== null && sum < t.targetCents - 0.5) add('ARITHMETIC_UNSTATED', `the strategy's members bring ${Math.round(sum) / 100} at their deals and prices, under the ${t.targetCents / 100} target`, null);
     }
   }
 
@@ -1245,7 +1254,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   if (t.exposureCapCents !== null && trace.maxExposureCents > t.exposureCapCents) add('EXPOSURE_OVER', `out-of-pocket reaches ${trace.maxExposureCents / 100}, over the ${t.exposureCapCents / 100} exposure cap`);
   if (trace.minCashCents < 0) add('CASH_SHORTFALL', `cash goes to ${trace.minCashCents / 100} on day ${trace.minCashDay}: final profit does not cover an interim shortfall`, trace.minCashDay === null ? null : `day ${trace.minCashDay}`);
   for (const e of r.cash) if (e.kind === 'RECEIPT' && t.windowDays !== null && e.day > t.windowDays) add('COLLECTION_AFTER_DEADLINE', `"${e.label}" is collected on day ${e.day}, after the ${t.windowDays}-day window`, `day ${e.day}`);
-  if (r.stance === 'EXECUTABLE' && trace.collectedInWindowCents < t.targetCents) add('TARGET_NOT_CARRIED', `the plan collects ${trace.collectedInWindowCents / 100} net of refunds in the window, under the ${t.targetCents / 100} target; it can only be CONDITIONAL or NO_PLAN`);
+  if (r.stance === 'EXECUTABLE' && t.targetCents !== null && trace.collectedInWindowCents < t.targetCents) add('TARGET_NOT_CARRIED', `the plan collects ${trace.collectedInWindowCents / 100} net of refunds in the window, under the ${t.targetCents / 100} target; it can only be CONDITIONAL or NO_PLAN`);
 
   // Unknowns, evidence relevance, dates and calibration.
   const sources = new Map(r.sources.map((s) => [s.id, s]));
@@ -1458,7 +1467,8 @@ export const QUALIFYING_BASES = ['TARGET_MET', 'EVIDENCED_PORTFOLIO', 'MEASURED_
 export function financialQualification(input: {
   revision: PlanRevisionInput & { digest: string };
   check: { digest: string; problems: readonly unknown[]; trace: Pick<CashTrace, 'collectedInWindowCents'> | null; brain: { completed: boolean; error: string | null; financial?: FinancialAcceptance | null; revisionEvaluation?: { gaps: readonly string[]; grounds?: readonly GroundedGap[] } } | null } | null;
-  targetCents: number;
+  /** Null for a starter plan (no numerical target): the plan is judged on its evidence and execution, never on reach. */
+  targetCents: number | null;
   /** The highest configured requirement (`requiredProbabilityOf`); the contract's own and the forecast's are read too. */
   required: number;
 }): FinancialQualification {
@@ -1477,7 +1487,7 @@ export function financialQualification(input: {
       for (const one of problems) byBasis.set(problemBasis(one), [...(byBasis.get(problemBasis(one)) ?? []), one.code]);
       for (const [basis, codes] of byBasis) block(basis, `its check found ${check.problems.length} problem(s)${byBasis.size > 1 || basis !== 'MISSING_EVIDENCE' ? ` (${basis}: ${[...new Set(codes)].join(', ')})` : ''}`, basis === 'ADVERSE_EVIDENCE' ? codes.map((c) => `check:${c}`) : []);
     }
-    if (!check.trace || check.trace.collectedInWindowCents < input.targetCents) block('OWNER_CONSTRAINT', `its cash collects ${(check.trace?.collectedInWindowCents ?? 0) / 100} in the window, under the ${input.targetCents / 100} target`);
+    if (input.targetCents !== null && (!check.trace || check.trace.collectedInWindowCents < input.targetCents)) block('OWNER_CONSTRAINT', `its cash collects ${(check.trace?.collectedInWindowCents ?? 0) / 100} in the window, under the ${input.targetCents / 100} target`);
   }
   if (r.stance !== 'EXECUTABLE') block('MISSING_EVIDENCE', `it is ${r.stance}: an experiment or a finding, not a plan that meets the goal`);
   if ((r.validation?.decides ?? []).length > 0) block('MISSING_EVIDENCE', `a test still decides whether it goes on (${r.validation!.decides!.join(', ')})`);
@@ -1495,6 +1505,8 @@ export function financialQualification(input: {
   const unconnected = (r.steps ?? []).filter((s) => s.performer === 'BRAIN').flatMap((s) => (s.executor?.capabilities ?? []).filter((c) => c.state === 'NOT_CONNECTED').map((c) => `${s.id}: ${c.id}`));
   if (unconnected.length) block('MISSING_AUTHORITY', `execution needs a connection the owner has not granted (${unconnected.join(', ')}); the plan's numbers stand, its execution waits on that authorization`);
   if (!check?.brain || !check.brain.completed || check.brain.error) block('SOFTWARE_LIMITATION', "Brain's planner did not complete a reading for this check");
+  // A starter plan has no target to reach, so there is no reach to accept: no probability is required or reported.
+  else if (input.targetCents === null) { /* judged on evidence, chain and execution above */ }
   else if (!financial) block('SOFTWARE_LIMITATION', 'the planner run behind this check recorded no financial acceptance');
   else if (financial.status !== 'ACCEPTED' || !financial.probability) {
     block('MISSING_EVIDENCE', `Brain's financial acceptance is ${financial.status}: no defensible probability of reaching the target`);
@@ -1516,7 +1528,7 @@ export function financialQualification(input: {
     }
   }
   // What the whole-plan evaluation could not represent or evidence is named, whatever its status (never silently dropped).
-  for (const gap of forecastGrounds(financial)) blockers.push({ ...gap, detail: `the whole-plan forecast could not evaluate it: ${gap.detail}` });
+  if (input.targetCents !== null) for (const gap of forecastGrounds(financial)) blockers.push({ ...gap, detail: `the whole-plan forecast could not evaluate it: ${gap.detail}` });
   return { qualifies: blockers.length === 0, required, probability: financial?.probability ?? null, reasons: blockers.map((b) => b.detail), blockers, outcome: blockerOutcome(blockers), commercialFailure: claimsCommercialFailure(blockers) };
 }
 

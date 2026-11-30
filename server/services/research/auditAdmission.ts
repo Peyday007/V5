@@ -111,14 +111,16 @@ export async function lineageForWorker(input: {
 /**
  * The `admit` callback for `claimWork`.
  *
- * Returns `ok` for everything that is not a research audit item, which is
- * requirement 9 in one line: ordinary research, verification, synthesis and bin
- * draining are not touched by this at all.
+ * Returns `ok` for everything that is not a research audit or verification
+ * item: ordinary research, synthesis and bin draining are not touched by this.
+ * A verification is refused to the worker that researched its fragment
+ * (`verifierAdmission`).
  */
 export function auditAdmission(executor: ExecutorLineage) {
   return async (
     item: WorkItemRow,
   ): Promise<{ ok: boolean; reason?: string; sessionBlocked?: boolean }> => {
+    if (item.work_type === 'RESEARCH_VERIFY') return verifierAdmission(executor, item);
     if (item.work_type !== 'RESEARCH_AUDIT') return { ok: true };
     if (!item.orchestration_id) return { ok: true };
 
@@ -181,6 +183,49 @@ export function auditAdmission(executor: ExecutorLineage) {
       sessionBlocked: verdict.conflicts.some((conflict) => conflict.level === 'SESSION'),
     };
   };
+}
+
+/**
+ * A fragment's verification is done by a principal that did not research it.
+ *
+ * Production, 2026-11-30 (dispatch-diagnose `routing-why`, Cash Mode 2): of 231
+ * verifications in seven days, 135 were leased by the same worker that held the
+ * fragment's research lease — a routine session that researched, verified and
+ * synthesized one packet, and the free lane's slots checking their own
+ * fragments through the other model's route. A different model or a fresh
+ * session behind the same worker identity is the same principal, and a check by
+ * the principal that produced the work is not an independent check.
+ *
+ * Read from `work_leases`, the append-only record of who actually held the
+ * research item, so a worker cannot vouch for itself. **Any** lease counts, not
+ * only a finished one: the research item is often completed after its claims
+ * are in — by the bin holder "with its bin", or by one free-lane slot while
+ * another slot of the same worker is already asking for work — and the first
+ * release (2026-11-30 04:47Z) counted only SUCCEEDED leases, so two
+ * verifications were still leased by their researcher (wki_7b324884…,
+ * wki_92053063…). A worker that held the research lease and gave it up is
+ * refused too; that costs a hand-off, never an independent check. An item that
+ * names no fragment, or a fragment nobody has held, is not refused here.
+ */
+export async function verifierAdmission(
+  executor: ExecutorLineage,
+  item: WorkItemRow,
+): Promise<{ ok: boolean; reason?: string; sessionBlocked?: boolean }> {
+  if (!item.fragment_id) return { ok: true };
+  const researchers = await getDb().all<{ worker_id: string }>(
+    `SELECT DISTINCT l.worker_id AS worker_id
+       FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'`,
+    [item.fragment_id],
+  );
+  if (researchers.some((row) => row.worker_id === executor.workerId)) {
+    return {
+      ok: false,
+      reason:
+        'NOT_INDEPENDENT: this worker researched the fragment it would verify. Verification goes to a different principal; another session or model behind the same worker is not independent.',
+    };
+  }
+  return { ok: true };
 }
 
 /**
@@ -555,7 +600,8 @@ export async function auditFireFit(input: {
       (row.state === 'QUEUED' || (row.state === 'LEASED' && row.lease_expires_at !== null && row.lease_expires_at <= now)),
   );
   if (claimable.length === 0) return { applies: false };
-  if (claimable.some((row) => row.work_type !== 'RESEARCH_AUDIT')) return { applies: false };
+  // Audits and verifications both depend on who did the work they check (`verifierAdmission`).
+  if (claimable.some((row) => row.work_type !== 'RESEARCH_AUDIT' && row.work_type !== 'RESEARCH_VERIFY')) return { applies: false };
 
   const eligible = new Set<string>();
   let sessionClearsAt: string | null = null;

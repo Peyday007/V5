@@ -34,6 +34,7 @@ export const METRIC_KEYS = [
   'OWNER_INTERVENTIONS_PER_DAY',
   'AUTO_RECOVERY_RATE',
   'ENGINEERING_CYCLE_HOURS_MEDIAN',
+  'PLANNING_BRAIN_DEFECT_RATE',
 ] as const;
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
@@ -141,6 +142,15 @@ export const METRICS: Record<MetricKey, MetricDefinition> = {
     numerator: 'median totalHours of engineering cycles (ENGINEERING_CYCLE readings) verified in the window',
     denominator: 'pull requests merged into the canonical branch and verified by a Deploy in the window',
     minSample: 8,
+  },
+  PLANNING_BRAIN_DEFECT_RATE: {
+    key: 'PLANNING_BRAIN_DEFECT_RATE',
+    label: 'Planning checks that hit a defect in Brain itself',
+    shape: 'RATE',
+    higherIsBetter: false,
+    numerator: 'completed PLANNING_CHECK events carrying a SOFTWARE_LIMITATION problem or forecast gap (planningCycle BRAIN_DEFECT)',
+    denominator: 'completed PLANNING_CHECK events in the window',
+    minSample: 10,
   },
 };
 
@@ -960,3 +970,35 @@ export const ACTIVATION_FALLBACK_MINUTES = 30;
  * one — not even the owner-intervention class whose cause the rows do not state.
  */
 export const ARCHIVE_OVERLAP_SHARE = 0.5;
+
+/**
+ * Weaknesses from planning (planning-system assignment, REPAIR AND REPLANNING): a defect in Brain — a software limit
+ * of its model, a planner run that failed — that recurs across distinct goals is one engineering repair of the shared
+ * mechanism, never a patch to one plan. `causes` are mechanisms (`planningCycle.mechanismOf`) with the goals that hit
+ * them; `checks` is every completed planning check in the window. Three goals and a tenth of the checks make it general.
+ */
+export const PLANNING_DEFECT_MIN_GOALS = 3;
+export function planningDefectWeaknesses(causes: readonly (FailureCount & { goals: number })[], checks: number): Weakness[] {
+  const out: Weakness[] = [];
+  for (const cause of causes) {
+    if (cause.goals < PLANNING_DEFECT_MIN_GOALS || checks <= 0 || cause.n / checks < WEAKNESS_MIN_SHARE) continue;
+    out.push({
+      key: `PLANNING:${cause.cls}`.slice(0, 200),
+      kind: 'PLANNING_BRAIN_DEFECT',
+      title: `Planning hits the same Brain defect across ${cause.goals} goals`,
+      problem: `${cause.n} of ${checks} planning checks in seven days, on ${cause.goals} distinct goals, carried "${cause.cls}": a limit of Brain's planner, not evidence about any business.`,
+      metric: 'PLANNING_BRAIN_DEFECT_RATE',
+      downstreamMetric: 'OWNER_INTERVENTIONS_PER_DAY',
+      ownerComponent: 'server/services/planning/',
+      mutationScope: ['server/services/planning/**', 'server/domain/sessionPlanning.ts', 'server/services/goals/**', 'server/services/quant/**', 'tests/*lanning*.test.ts', 'tests/revision*.test.ts'],
+      frequency: cause.n,
+      denominator: checks,
+      scope: 'GENERAL',
+      severity: cause.n / checks >= 0.25 ? 'HIGH' : 'MEDIUM',
+      researchQuestion: `How do planning systems represent "${cause.cls.slice(0, 120)}" so the plan can be evaluated?`,
+      samples: cause.samples.slice(0, 5),
+      knownCause: `the planner reports it as a SOFTWARE_LIMITATION: ${cause.cls.slice(0, 200)}`,
+    });
+  }
+  return out;
+}

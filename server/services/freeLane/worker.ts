@@ -49,7 +49,7 @@ import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberR
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPaused } from '../cheap/runpod.ts';
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
-import { readSource } from '../sources/access.ts';
+import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
@@ -3545,7 +3545,17 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
     if (config.models.length >= 2 && checkingRole(item)) {
       const producers = await producerModels(item, config);
-      const alternate = config.alternateModel ?? null;
+      /*
+       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
+       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
+       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
+       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
+       * principal and the model different from the producer's; without it the check waited for a routine.
+       */
+      const alternate =
+        config.alternateModel ??
+        config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
+        null;
       const decided = checkingRoute({
         slot: worker.model,
         served: servedRoute(config, worker.model).model,
@@ -3826,7 +3836,8 @@ export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeL
     const workers = healthy.length > 0 ? healthy : all;
     tick.workers = workers.length;
     const completer = options.completer ?? httpCompleter;
-    const fetchSource = options.fetchSource ?? ((url: string) => readSource(url, { caller: 'free-lane' }));
+    // §126: through the saved-source store, so a page another fragment read today is not opened again.
+    const fetchSource = options.fetchSource ?? ((url: string) => readSourceSaved(url, { caller: 'free-lane' }));
     const perWorker = Math.max(1, options.perWorker ?? 2);
 
     const slots = Math.max(1, Math.min(64, options.slots ?? 2));

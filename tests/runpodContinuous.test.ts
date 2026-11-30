@@ -361,3 +361,28 @@ describe('the Command Center\'s GPU restrictions', () => {
     expect(workState('EXITED', 0, 0)).toBe('STOPPED_NO_WORK');
   });
 });
+
+describe('the GPU reading says when its sample is old', () => {
+  it('reports an old RUNNING sample as unobserved, never as running, ready or busy now', async () => {
+    const { initDatabase, getDb } = await import('../server/db/database.ts');
+    const { recordBinEvent } = await import('../server/repos/bins.ts');
+    const { readGpuStatus, resetGpuStatusCache, STALE_SAMPLE_MS } = await import('../server/services/cheap/gpuStatus.ts');
+    await initDatabase();
+    await recordBinEvent({ eventType: 'RUNPOD_POD', outcome: 'SAMPLE_RUNNING', reason: 'busy: 4060 waiting, 5 in flight', measures: { podId: 'y7us619p8bi0to', ready: true, costPerHr: 2.19, waiting: 4060, inFlight: 5 } });
+    const row = await getDb().get<{ at: string }>("SELECT at FROM bin_events WHERE event_type = 'RUNPOD_POD' ORDER BY at DESC LIMIT 1");
+    const sampledAt = Date.parse(row!.at);
+
+    resetGpuStatusCache();
+    const fresh = await readGpuStatus(sampledAt + 60_000, {});
+    expect(fresh.pod.status).toBe('RUNNING');
+    expect(fresh.work.state).toBe('BUSY');
+
+    resetGpuStatusCache();
+    const old = await readGpuStatus(sampledAt + STALE_SAMPLE_MS + 60_000, {});
+    expect(old.pod.status).toBe('UNOBSERVED');
+    expect(old.pod.ready).toBe(false);
+    expect(old.work.state).toBe('UNKNOWN');
+    expect(old.pod.observedAt).toBe(row!.at);
+    expect(old.restrictions.some((r) => r.startsWith('pod not observed recently'))).toBe(true);
+  });
+});

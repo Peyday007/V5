@@ -151,4 +151,19 @@ describe('memos let go of entries they will never serve', () => {
     expect(heldKnowledge()).toBe(1);
     forgetKnowledge();
   }, 60_000);
+
+  it('a knowledge read that began before a forget is not cached: the next reader reads the changed evidence', async () => {
+    const { project } = await freshProject();
+    forgetKnowledge();
+    const { cachedCashKnowledge } = await import('../server/services/quant/knowledge.ts');
+    const reading = loadCashKnowledge(project.id);
+    // An answer is applied while the read is in flight.
+    forgetKnowledge(project.id);
+    await reading;
+    expect(cachedCashKnowledge(project.id)).toBeNull();
+    // A read that began after the forget is cached as before.
+    await loadCashKnowledge(project.id);
+    expect(cachedCashKnowledge(project.id)).not.toBeNull();
+    forgetKnowledge();
+  }, 60_000);
 });

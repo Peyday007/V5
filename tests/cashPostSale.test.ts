@@ -1689,3 +1689,30 @@ describe('restart, concurrency and learning', () => {
     expect(measuredByMechanism(lessons)).toEqual({});
   });
 });
+
+describe('openings read in batches', () => {
+  it('return exactly what the one-at-a-time readers return, one statement per table', async () => {
+    const { getOpportunitiesByIds } = await import('../server/repos/cashPortfolio.ts');
+    const { cardFactsFor, cardFactsForMany } = await import('../server/repos/cashCardFacts.ts');
+    const { agreementsFor, agreementsForMany } = await import('../server/repos/cashJourney.ts');
+    const a = await executing('First repair');
+    const b = await executing('Second repair', 60_000);
+    await agree(a, 75_000, 'Repair the intake form');
+    await agree(a, 20_000, 'Add a follow-up email');
+    await agree(b, 60_000, 'Repair the booking form');
+    const ids = [b, a, 'opp_missing'];
+
+    const openings = await getOpportunitiesByIds(ids);
+    expect([...openings.keys()].sort()).toEqual([a, b].sort());
+    expect(openings.get(a)).toEqual(await getOpportunity(a));
+
+    const facts = await cardFactsForMany(ids);
+    const agreements = await agreementsForMany(ids);
+    for (const id of [a, b]) {
+      expect(facts.get(id)).toEqual(await cardFactsFor(id));
+      expect(agreements.get(id)).toEqual(await agreementsFor(id));
+    }
+    expect(facts.get('opp_missing')).toEqual([]);
+    expect(agreements.get(a)!.map((x) => x.deliverable)).toEqual(['Repair the intake form', 'Add a follow-up email']);
+  });
+});
