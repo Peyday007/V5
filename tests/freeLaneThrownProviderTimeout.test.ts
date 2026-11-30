@@ -79,6 +79,9 @@ describe('a GPU route that did not answer, recorded as `ask` records it', () => 
   it.each([
     'threw: model runpod/openai/gpt-oss-120b timed out during initialization',
     'threw: ETIMEDOUT',
+    'threw: fetch failed',
+    'threw: helper said HTTP 503',
+    'threw: socket hang up',
     "threw: Cannot read properties of undefined (reading 'claims')",
     'threw: canceling statement due to statement timeout',
   ])('never refunds a thrown error as a provider outage: no model call reaches an item that way (%s)', (why) => {
@@ -86,13 +89,24 @@ describe('a GPU route that did not answer, recorded as `ask` records it', () => 
     expect(refunded(why, {}, RECURRING)).toBe(false);
   });
 
-  it('never counts a thrown error against a route', () => {
+  it.each([
+    'threw: model runpod/openai/gpt-oss-120b timed out',
+    'threw: fetch failed',
+    'threw: helper said HTTP 503',
+    'threw: socket hang up',
+  ])('never counts a thrown error against a route, so a healthy route is not held for a fault that is not its own (%s)', (why) => {
     resetRouteHealth();
     const now = Date.now();
-    for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) {
-      expect(recordRouteOutcome(ROUTE, { ok: false, why: 'threw: model runpod/openai/gpt-oss-120b timed out' }, now + i)).toBe(true);
-    }
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT + 2; i += 1) expect(recordRouteOutcome(ROUTE, { ok: false, why }, now + i)).toBe(true);
     expect(routeHold(ROUTE, now + 10)).toBeNull();
+  });
+
+  it('charges an untagged thrown error against the item\'s own attempts, first time or recurring: it is not an outage', () => {
+    const why = 'threw: socket hang up';
+    const c = classifyItemFailure({ ...base, why });
+    expect(c.transient).toBe(false);
+    expect(refundsFailure({ ...c, strikes: 1, releasesSoFar: 0 })).toBe(false);
+    expect(refundsFailure({ ...c, ...RECURRING })).toBe(false);
   });
 
   it('leaves the reasons it already read as they were', () => {
