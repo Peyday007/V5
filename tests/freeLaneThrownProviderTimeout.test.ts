@@ -13,13 +13,16 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  chargedFailureDetail,
   classifyItemFailure,
   errorOrigin,
+  itemFailureClass,
   keepLeaseAlive,
   markErrorOrigin,
   MAX_REFUNDED_RELEASES,
   meteredIo,
   modelCallFailure,
+  providerOwnCause,
   recordRouteOutcome,
   refundsFailure,
   resetRouteHealth,
@@ -51,7 +54,7 @@ describe('a GPU route that did not answer, recorded as `ask` records it', () => 
     ['runpod reporting the job failed', modelCallFailure('runpod returned FAILED for job 7f3a')],
     ['the GPU out of memory', modelCallFailure('CUDA error: out of memory')],
     ['a pod that is not running', modelCallFailure('pod is not running')],
-    ['the GPU slot down, whatever the fallback then said', modelCallFailure('upstream said: model is warming up', true)],
+    ['the GPU slot down while the fallback timed out too', modelCallFailure('upstream timed out', true)],
   ])('refunds %s however often it recurs: the route breaker, not the item, bounds an outage', (_name, why) => {
     const c = classifyItemFailure({ ...base, why });
     expect(c.transient).toBe(true);
@@ -239,5 +242,92 @@ describe('a lease is kept alive through a renewal that never answers', () => {
     stop();
     await wait(30);
     expect(beats).toBe(2);
+  });
+});
+
+/*
+ * Review F3. A refund is for an origin proven to be the model's provider: under a GPU slot whose own calls are
+ * failing, `ask` tags whatever the fallback said "broken GPU", and the tag alone refunded a fallback's
+ * credential or routing refusal for ever. The words decide the refund; the tag still feeds the route breaker.
+ */
+describe('a GPU slot that is down refunds only what its provider\'s own words show to be an outage', () => {
+  it.each([
+    ['a credential the fallback refused', modelCallFailure('HTTP 401 unauthorized', true)],
+    ['a model the fallback does not serve', modelCallFailure('HTTP 404 model not found', true)],
+    ['words that name no outage at all', modelCallFailure('upstream said: model is warming up', true)],
+  ])('charges %s within the item\'s own budget, though ask tagged it "broken GPU"', (_name, why) => {
+    expect(why).toMatch(/^model call failed \[broken GPU\]: GPU slot's own calls failing; the fallback then said: /);
+    const c = classifyItemFailure({ ...base, why });
+    expect(c.providerFailure).toBe(false);
+    expect(refunded(why, {}, RECURRING)).toBe(false);
+  });
+
+  it('still counts it against the route, so the down slot is held all the same', () => {
+    resetRouteHealth();
+    const now = Date.now();
+    const why = modelCallFailure('HTTP 401 unauthorized', true);
+    for (let i = 0; i < ROUTE_FAILURE_LIMIT; i += 1) recordRouteOutcome(ROUTE, { ok: false, why }, now + i);
+    expect(routeHold(ROUTE, now + ROUTE_FAILURE_LIMIT)).not.toBeNull();
+    resetRouteHealth();
+  });
+
+  it('reads the provider\'s own words, and the tag only when the words were not overridden by the slot state', () => {
+    expect(providerOwnCause(modelCallFailure('runpod returned FAILED for job 7f3a'))).toBe('broken GPU');
+    expect(providerOwnCause(modelCallFailure('CUDA error: out of memory', true))).toBe('broken GPU');
+    expect(providerOwnCause(modelCallFailure('HTTP 401 unauthorized', true))).toBe('credentials');
+    expect(providerOwnCause(modelCallFailure('HTTP 503', true))).toBe('provider availability');
+    expect(providerOwnCause('threw: timed out')).toBeNull();
+  });
+});
+
+/*
+ * Review F3, the measure. The charged failure wrote one sentence for every cause, so an exhausted item's row
+ * (its `result_summary`) said nothing about why: production rows of 2026-11-04/05 read, verbatim,
+ * "free lane (brain-b) produced no answer Brain accepted for this RESEARCH_AUDIT". The reasons below are the
+ * forms the item loop writes and the recorded failures carry (`ask`'s model-call failure, the claim gate's
+ * "did not survive", source discovery's "no readable source", the item loop's thrown error).
+ */
+describe('the row that exhausts an item says which failure exhausted it', () => {
+  const MODEL = 'runpod/openai/gpt-oss-120b';
+  const RECORDED: Array<[string, ReturnType<typeof itemFailureClass>]> = [
+    ["the answer did not survive Brain's own checks: 3 claim(s) offered, dropped {\"unquoted\":3} from 2 source(s)", 'ANSWER_REFUSED'],
+    ["the answer did not survive Brain's own checks (unquoted, uncited or empty)", 'ANSWER_REFUSED'],
+    ['no readable source among 0 candidate page(s), none from web search: {}', 'NO_READABLE_SOURCE'],
+    ['the model returned no usable JSON', 'NO_JSON'],
+    ['no JSON in a 412-character reply: prose', 'NO_JSON'],
+    [modelCallFailure(`model ${MODEL} timed out during initialization`), 'MODEL_CALL_FAILED'],
+    ['threw: timed out after 30000 ms [from brain_get_assignment]', 'THREW'],
+    ['threw: The database pool had no free connection; 593 caller(s) waiting', 'BRAIN_UNAVAILABLE'],
+    ['refused: the lease is no longer current', 'LEASE_LOST'],
+    ['independence lost: answered by auto/best-coding, a model that produced what this checks', 'INDEPENDENCE_LOST'],
+  ];
+
+  it.each(RECORDED)('classifies "%s" as %s', (why, expected) => {
+    expect(itemFailureClass(why)).toBe(expected);
+  });
+
+  it('keeps the sentence every reader already matches, then names the class and the reason', () => {
+    const why = RECORDED[0]![0];
+    const detail = chargedFailureDetail(MODEL, 'RESEARCH_FRAGMENT', why);
+    expect(detail.startsWith(`free lane (${MODEL}) produced no answer Brain accepted for this RESEARCH_FRAGMENT`)).toBe(true);
+    expect(detail).toContain('[ANSWER_REFUSED]');
+    expect(detail).toContain(why);
+  });
+
+  it('gives different failures different rows, which the one sentence it used to write never did', () => {
+    const details = new Set(RECORDED.map(([why]) => chargedFailureDetail(MODEL, 'RESEARCH_FRAGMENT', why)));
+    expect(details.size).toBe(RECORDED.length);
+    const classes = new Set(RECORDED.map(([why]) => /\[([A-Z_]+)\]/.exec(chargedFailureDetail(MODEL, 'RESEARCH_FRAGMENT', why))?.[1]));
+    expect(classes.size).toBe(new Set(RECORDED.map(([, c]) => c)).size);
+  });
+
+  it('never writes a credential into the row', () => {
+    const detail = chargedFailureDetail(MODEL, 'RESEARCH_FRAGMENT', 'model call failed [credentials]: Bearer sk-abcdefghijklmnopqrstuv refused');
+    expect(detail).not.toContain('sk-abcdefghijklmnopqrstuv');
+    expect(detail).toContain('[MODEL_CALL_FAILED]');
+  });
+
+  it('stays inside the queue\'s summary limit however long the reason', () => {
+    expect(chargedFailureDetail(MODEL, 'RESEARCH_FRAGMENT', `no readable source among 9 candidate page(s): ${'x'.repeat(5000)}`).length).toBeLessThanOrEqual(600);
   });
 });

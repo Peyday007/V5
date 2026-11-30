@@ -2625,6 +2625,68 @@ export function modelCallFailure(message: string, gpuSlotDown = false): string {
  */
 const PROVIDER_OUTAGE_CAUSES: ReadonlySet<RouteFailureCause> = new Set(['broken GPU', 'provider availability']);
 
+/** What `modelCallFailure` writes before the fallback's words when the GPU slot's own calls are failing. */
+const GPU_SLOT_DOWN_PREFIX = "GPU slot's own calls failing; the fallback then said: ";
+
+/**
+ * The route cause the failing provider's own words establish, for the refund. Pure. Exported for tests.
+ *
+ * `ask` tags a failure "broken GPU" whenever the GPU slot's recent calls are failing, whatever the provider
+ * that actually answered said: on that slot the words are the free fallback's (`modelCallFailure`). The tag is
+ * right for the route breaker, which judges the route, but it is not evidence that this call met an outage —
+ * a fallback answering "HTTP 401" or "model not found" under a down GPU is configuration, and refunding it on
+ * the GPU's state alone cycled the item without the item's ceiling (review F3: a refund only for an origin
+ * proven to be the model's provider). So the refund reads the words: the tag when the words carry none, the
+ * words themselves when the tag was decided from the slot's state.
+ */
+export function providerOwnCause(why: string): RouteFailureCause | null {
+  if (!/^model call failed/.test(why)) return null;
+  const words = why.replace(/^model call failed(?: \[[^\]]+\])?: /, '');
+  if (words.startsWith(GPU_SLOT_DOWN_PREFIX)) return classifyRouteFailure(words.slice(GPU_SLOT_DOWN_PREFIX.length));
+  return causeOfReason(why);
+}
+
+/**
+ * The stable class of a failed item's reason, so the row that ends an item says which kind of failure ended
+ * it. Review F3: 1,292 RESEARCH_FRAGMENT items reached ATTEMPTS_EXHAUSTED in seven days and nothing in
+ * `work_items` said why — the charged failure wrote one sentence for every cause ("free lane (model) produced
+ * no answer Brain accepted for this RESEARCH_FRAGMENT"; production rows of 2026-11-04/05 read exactly that), so
+ * the dominant reason could not be read, and three repairs were aimed at a cause the rows never named.
+ * Ordered most specific first. Pure. Exported for tests.
+ */
+export type ItemFailureClass =
+  | 'ANSWER_REFUSED'
+  | 'NO_JSON'
+  | 'NO_READABLE_SOURCE'
+  | 'MODEL_CALL_FAILED'
+  | 'BRAIN_UNAVAILABLE'
+  | 'LEASE_LOST'
+  | 'INDEPENDENCE_LOST'
+  | 'THREW'
+  | 'OTHER';
+
+export function itemFailureClass(why: string): ItemFailureClass {
+  if (BRAIN_UNAVAILABLE.test(why)) return 'BRAIN_UNAVAILABLE';
+  if (LEASE_LOST.test(why)) return 'LEASE_LOST';
+  if (INDEPENDENCE_LOST.test(why)) return 'INDEPENDENCE_LOST';
+  if (/^model call failed/.test(why)) return 'MODEL_CALL_FAILED';
+  if (/^the answer did not survive/.test(why)) return 'ANSWER_REFUSED';
+  if (/^no readable source among/.test(why)) return 'NO_READABLE_SOURCE';
+  if (/^(?:no JSON|the model returned no usable JSON)/.test(why)) return 'NO_JSON';
+  if (/^threw: /.test(why)) return 'THREW';
+  return 'OTHER';
+}
+
+/**
+ * The detail a charged failure writes to the item's row (`result_summary` when it is the last attempt): the
+ * sentence it always wrote, so a reader of that sentence is unchanged, then the class and the reason itself,
+ * secrets cut out. Bounded well inside the queue's summary limit. Pure. Exported for tests.
+ */
+export function chargedFailureDetail(model: string, workType: string, why: string): string {
+  const head = `free lane (${model}) produced no answer Brain accepted for this ${workType}`;
+  return `${head} [${itemFailureClass(why)}]: ${redactSecrets(why)}`.slice(0, 600);
+}
+
 /**
  * How a failed item's reason is read: whether it was the model's answer, a
  * transient miss, a provider (route) outage, Brain's own database, or web
@@ -2644,7 +2706,7 @@ export function classifyItemFailure(input: {
   const transient = /^(model call failed|no JSON)/.test(why) && !answeredWithoutJson;
   const brainUnavailable = BRAIN_UNAVAILABLE.test(why);
   const modelCallFailed = /^model call failed/.test(why);
-  const cause = modelCallFailed ? causeOfReason(why) : null;
+  const cause = modelCallFailed ? providerOwnCause(why) : null;
   const providerFailure =
     (modelCallFailed && (PROVIDER_BUSY.test(why) || (cause !== null && PROVIDER_OUTAGE_CAUSES.has(cause)))) || brainUnavailable;
   const searchOutage =
@@ -3886,7 +3948,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
-        detail: `free lane (${worker.model}) produced no answer Brain accepted for this ${one.workType}`,
+        // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
+        detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
       });
     } catch {
       // Lease already gone: the queue's expiry returns it.
