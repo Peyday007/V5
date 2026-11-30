@@ -1614,7 +1614,11 @@ describe('a check is answered by a different model than produced it, whatever th
     const { takeOne } = await import('../server/services/freeLane/worker.ts');
     const workers = await ensureFreeWorkers(GPU_CONFIG);
     const gpu = await routed();
-    const taken = await takeOne({ workers, worker: workers[0]!, index: 0, spillover: true, completer: gpu.completer, fetchSource, search: async () => [], config: GPU_CONFIG });
+    // The GPU slot's worker researched it, so it may not check it, whatever model now answers (`verifierAdmission`):
+    // the other worker takes the check, routed to the model that did not produce it — the GPU, now answering.
+    const own = await takeOne({ workers, worker: workers[0]!, index: 0, spillover: true, completer: gpu.completer, fetchSource, search: async () => [], config: GPU_CONFIG });
+    expect(own.claimed).toBeNull();
+    const taken = await takeOne({ workers, worker: workers[1]!, index: 1, spillover: true, completer: gpu.completer, fetchSource, search: async () => [], config: GPU_CONFIG });
     expect(taken.claimed?.workItemId).toBe(verifyId);
     expect(taken.ok).toBe(true);
     expect(new Set(gpu.answeredBy)).toEqual(new Set([GPU]));
@@ -1666,7 +1670,8 @@ describe('a check is answered by a different model than produced it, whatever th
       options?.onServed?.(FREE);
       return text;
     };
-    const taken = await takeOne({ workers, worker: workers[0]!, index: 0, spillover: true, completer: failedOver, fetchSource, search: async () => [], config: GPU_CONFIG });
+    // The other worker: the GPU slot's own worker researched the fragment and may not check it.
+    const taken = await takeOne({ workers, worker: workers[1]!, index: 1, spillover: true, completer: failedOver, fetchSource, search: async () => [], config: GPU_CONFIG });
     expect(taken.claimed).not.toBeNull();
     expect(taken.ok).toBe(false);
     expect((await getWorkItem(taken.claimed!.workItemId))?.state).toBe('QUEUED');

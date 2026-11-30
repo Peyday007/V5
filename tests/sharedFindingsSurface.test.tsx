@@ -254,6 +254,29 @@ function humanPrincipal(input: {
   } as Principal;
 }
 
+/**
+ * A second worker principal in the operation's project, for verification: the principal that researched a
+ * fragment may not verify it (`verifierAdmission`), and a different session of the same worker is not independent.
+ */
+async function verifierOf(operation: Operation): Promise<Operation> {
+  const worker = await createWorker({
+    name: `verifier-${operation.who}-${Math.random().toString(36).slice(2, 8)}`,
+    displayName: `Verifier for ${operation.who}`,
+    createdByType: 'SYSTEM',
+    createdById: 'test',
+  });
+  await grantMembership({
+    projectId: operation.projectId,
+    principalType: 'WORKER',
+    principalId: worker.id,
+    role: 'MEMBER',
+    scopes: SCOPES,
+    grantedByType: 'SYSTEM',
+    grantedById: 'test',
+  });
+  return { ...operation, workerId: worker.id, credentialId: `cred_verifier_${Math.random().toString(36).slice(2, 8)}` };
+}
+
 function proof(claimed: ClaimedWork): Record<string, unknown> {
   return {
     work_item_id: claimed.workItemId,
@@ -382,7 +405,8 @@ async function seedOneFinding(operation: Operation): Promise<string> {
   );
 
   await advancePacket(orchestration.id);
-  const verifying = await claimQueued(operation, 'RESEARCH_VERIFY');
+  const verifier = await verifierOf(operation);
+  const verifying = await claimQueued(verifier, 'RESEARCH_VERIFY');
   await toolCall(
     'brain_submit_verification',
     {
@@ -406,12 +430,12 @@ async function seedOneFinding(operation: Operation): Promise<string> {
       missing_lanes: [],
       unresolved_gaps: [],
     },
-    operation,
+    verifier,
   );
   await toolCall(
     'brain_complete_work',
     { ...proof(verifying), result_ref: 'gated', summary: 'verified and gated' },
-    operation,
+    verifier,
   );
 
   return stored[0]!.claimId;
