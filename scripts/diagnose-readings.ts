@@ -792,6 +792,24 @@ async function routingWhy(goalId: string): Promise<void> {
        FROM fleet_routines r WHERE r.state = 'ENABLED' AND r.worker_id IS NOT NULL GROUP BY r.worker_id`,
     [],
   );
+  {
+    const iso = new Date().toISOString();
+    const unroutedSince = new Date(Date.now() - 15 * 60_000).toISOString();
+    const exe = await db.all<{ slug: string | null; purpose: string | null; n: number | string; ever: number | string }>(
+      `SELECT (SELECT p.slug FROM projects p WHERE p.id = bins.project_id) AS slug, bins.purpose AS purpose, COUNT(*) AS n,
+              SUM(CASE WHEN EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?) THEN 1 ELSE 0 END) AS ever
+         FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+          AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
+        GROUP BY bins.project_id, bins.purpose ORDER BY n DESC LIMIT 25`,
+      [new Date(Date.now() - 6 * 3_600_000).toISOString(), iso, iso, iso, iso, unroutedSince],
+    );
+    for (const e of exe) console.log(`  executable ${e.slug ?? '-'} ${e.purpose ?? '-'} n=${e.n} unroutedWithin6h=${e.ever}`);
+    const sent = await db.all<{ h: string; n: number | string }>(
+      "SELECT SUBSTR(at, 1, 13) AS h, COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_SENT' AND at >= ? GROUP BY SUBSTR(at, 1, 13) ORDER BY h",
+      [day],
+    );
+    console.log(`  sent-by-hour ${sent.map((r) => `${r.h.slice(11)}:${r.n}`).join(' ')}`);
+  }
   for (const w of routineWorkers) {
     const m = await db.get<{ scopes: string | null; revoked_at: string | null }>(
       "SELECT scopes, revoked_at FROM project_memberships WHERE project_id = ? AND principal_type = 'WORKER' AND principal_id = ?",
