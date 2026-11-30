@@ -1048,8 +1048,24 @@ export const DEFERRABLE_UNDER_PRESSURE: ReadonlySet<string> = new Set([
   'feeds',
   'improvement-loop',
   'historical-memory',
-  'research-funnel',
 ]);
+
+/**
+ * The research funnel's pass: every due goal (up to three) at normal pressure; under SHEDDING one goal, at most once
+ * per throttle interval, and each skipped start recorded as `research-funnel (throttled)`.
+ */
+export async function researchFunnelPass(
+  report: Pick<TickReport, 'deferred'>,
+  tick: (now: Date, maxGoals: number) => Promise<unknown> = async (now, maxGoals) =>
+    (await import('../research/researchOperation.ts')).researchFunnelTick(now, maxGoals),
+): Promise<void> {
+  const decision = throttleUnderPressure('research-funnel');
+  if (decision === 'DEFERRED') {
+    (report.deferred ??= []).push('research-funnel (throttled)');
+    return;
+  }
+  await tick(new Date(), decision === 'THROTTLED' ? 1 : 3);
+}
 
 /** True, and recorded on the report, when optional work should wait. */
 export function shedding(report: Pick<TickReport, 'deferred'>, what: string): boolean {
@@ -1641,10 +1657,12 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * most hourly — what to advance by decision value, what to defer and reopen, what to audit — recorded as
      * RESEARCH_FUNNEL_PASS. Optional work: deferred under database pressure like the other passes.
      */
-    await runPass(report, 'research-funnel', async () => {
-      const { researchFunnelTick } = await import('../research/researchOperation.ts');
-      await researchFunnelTick();
-    });
+    /*
+     * Throttled, never shed (production 2026-11-30): shed under pressure, the funnel recorded one pass at 17:01 and
+     * none in the hours after, because the database stayed in SHEDDING — deferring it lost the allocation, not only
+     * time. Under pressure it runs its smallest unit (one goal) once per throttle interval, as goal planning does.
+     */
+    await runPass(report, 'research-funnel', () => researchFunnelPass(report));
 
     /*
      * And the packets a research goal still needs, once per tick.
