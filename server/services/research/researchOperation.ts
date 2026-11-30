@@ -23,6 +23,11 @@ import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type 
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
 export const FUNNEL_EVERY_MS = 60 * 60_000;
+/** How often the Russell pass looks for due goals at all: the per-goal reads are not repeated every 30-second tick. */
+export const FUNNEL_TICK_EVERY_MS = 5 * 60_000;
+/** Audits per pass: a few re-examinations through the reconsideration owner, never a re-screen of everything. */
+export const MAX_AUDITS_PER_PASS = 5;
+let lastTickAt = 0;
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 /** States a discovery is still being worked in. */
 const LIVE = ['DISCOVERED', 'EVIDENCE_CARD', 'READY'];
@@ -286,7 +291,8 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   // The audit budget is what the pass left unspent, in questions: auditing never displaces decisive research.
   const perQuestion = inputs.capacity.medianQuestionMinutes ?? 1;
   const auditBudget = Math.max(1, Math.floor(Math.max(0, inputs.capacity.minutes - pass.spentMinutes) / perQuestion));
-  const audit = auditSample(pass.entries, Math.min(auditBudget, 5), `${goalId}:${at.slice(0, 13)}`).map((e) => e.candidate.id);
+  // Seeded by the day, so the day's sample is stable and each audited opening is reconsidered at most once a day.
+  const audit = auditSample(pass.entries, Math.min(auditBudget, MAX_AUDITS_PER_PASS), `${goalId}:${at.slice(0, 10)}`).map((e) => e.candidate.id);
   const deferredBefore = (inputs.previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
   const changed = new Set(inputs.candidates.filter((c) => inputs.previous && !inputs.previous.deferred.some((d) => d.id === c.id) && !inputs.previous.rejected.some((r) => r.id === c.id)).map((c) => c.id));
   const reopen = reconsiderDeferred(deferredBefore, { cut: pass.cut, changedIds: changed }).map((r) => r.id);
@@ -313,6 +319,8 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
 
 /** The Russell pass: every live targeted goal whose last funnel pass is older than the interval. */
 export async function researchFunnelTick(now: Date = new Date(), maxGoals = 3): Promise<FunnelPassResult[]> {
+  if (now.getTime() - lastTickAt < FUNNEL_TICK_EVERY_MS) return [];
+  lastTickAt = now.getTime();
   const goals = await getDb().all<{ id: string }>(
     `SELECT id FROM workstreams WHERE target_project_id IS NOT NULL AND archived_at IS NULL AND cancelled_at IS NULL AND paused_at IS NULL ORDER BY id`,
   );
