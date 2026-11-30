@@ -5864,6 +5864,8 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
     daysLeft: reading.target.daysLeft,
     ...planProgress(reading),
     reconstruction: reconstructionSummary(reading.reconstruction ?? null),
+    // Marginal allocation over the same openings (research-system §9): extent, single vs combined, remainder.
+    allocation: reading.portfolio?.allocation ?? null,
     // The one plan, its steps, and what limited this reading (C-6, C-8, C-10, C-13): JSON, no schema change.
     adoption: reading.adoption,
     steps: reading.steps,

@@ -461,6 +461,32 @@ const reportTool: McpTool = {
   },
 };
 
+const researchReportTool: McpTool = {
+  name: 'brain_research_report',
+  title: 'Research: what Brain is researching, found, rejected and missed',
+  description:
+    'The glass-ball report of one goal’s research operation, read from Brain’s rows (research fragments and claims, ' +
+    'discoveries, screening decisions, open questions, funnel passes, plan readings, knowledge-source health, GPU samples, ' +
+    'research repairs). Answers: what Brain is researching and why (decision value per minute, exploration), what useful ' +
+    'information it found (claims by epistemic status: observed, verified, calculated, inferred, estimate, assumption, ' +
+    'unknown, discredited, outdated), what was rejected and why, what may have been missed (audited rejections), time and ' +
+    'money consumed, which discovery methods produce useful discoveries, the bottleneck stage, what stops each ' +
+    'opportunity, what is ready for planning, which research changed the plan, the combinations considered (the plan’s ' +
+    'marginal allocation: extent per opportunity, single vs combined, remainder), what research repairs improved, what ' +
+    'remains unresolved, and what more compute would accomplish. Every figure says whether it is MEASURED, DERIVED, ' +
+    'FORECAST or UNKNOWN, and its source; the identifier chain runs source → claim → discovery → decision → ' +
+    'investigation → portfolio → plan → outcome.',
+  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
+  annotations: { title: 'Research: report', ...READ_ONLY },
+  run: async (args, { principal }) => {
+    const goalId = requiredString(args, 'goal_id');
+    const projectId = await goalProject(goalId);
+    await authorize(principal, projectId, 'READ', 'project:read');
+    const { researchReport } = await import('../services/research/researchOperation.ts');
+    return { projectId, value: (await researchReport(goalId)) as unknown as Record<string, unknown> };
+  },
+};
+
 /*
  * What one call returns must fit what the Claude app reads in one tool result (about 25k tokens), not only Brain's own
  * 256 KB transport cap (production, 2026-11-28, Cash Mode 1: brain_planning_context returned 158,464 characters, which
@@ -479,4 +505,4 @@ export const fitted = (tool: McpTool): McpTool => ({
     return value && typeof value === 'object' && !Array.isArray(value) ? { ...out, value: fitContext(value as Record<string, unknown>, APP_RESULT_BUDGET_BYTES) } : out;
   },
 });
-export const PLANNING_TOOLS: readonly McpTool[] = [contractTool, contextTool, routesTool, brainTool, researchTool, verifyResearchTool, revisionTool, reviewTool, finalizeTool, stateTool, reportTool].map(fitted);
+export const PLANNING_TOOLS: readonly McpTool[] = [contractTool, contextTool, routesTool, brainTool, researchTool, verifyResearchTool, revisionTool, reviewTool, finalizeTool, stateTool, reportTool, researchReportTool].map(fitted);

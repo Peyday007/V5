@@ -1,0 +1,402 @@
+/**
+ * The research operation (research-system assignment §6, §10, §12–§14): continuous research allocation over every
+ * live goal's discoveries, and the glass-ball research report — both read from the rows Brain already keeps.
+ *
+ * Nothing here is a second scheduler, queue, evidence store or reporting system:
+ *
+ *   * **Continuous research.** `runResearchFunnel` is a Russell pass (at most hourly per goal, read from its own
+ *     `RESEARCH_FUNNEL_PASS` events like the discovery pass). It reads a goal's openings (`cash_opportunities`), the
+ *     screen's current decisions (`cash_decisions`), the open research questions (`cash_needs`) and the plan's latest
+ *     allocation (`goal_plan_readings`), runs the pure funnel (`domain/researchFunnel.ts`) and records the pass:
+ *     what is advanced and why (decision value per minute), what is deferred with its reopen condition, what is
+ *     rejected, what is ready for planning, and which rejected/deferred openings were sampled for a missed-opportunity
+ *     audit. The audit and the reopening go through the existing reconsideration owner (`requestReconsideration`,
+ *     idempotent by change ref), so the opening is re-examined by the same machinery that decided it.
+ *   * **On-demand research** is the planning path's (`brain_planning_research`, `sendPortfolioNeeds` incl. the
+ *     allocation remainder): the same `cash_needs`, the same evidence, the same records.
+ *   * **The report** (`researchReport`) feeds those same rows to `domain/researchMeter.ts`.
+ */
+import { getDb } from '../../db/database.ts';
+import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
+import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
+import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
+
+export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
+export const FUNNEL_EVERY_MS = 60 * 60_000;
+const SINCE_EVER = '1970-01-01T00:00:00.000Z';
+/** States a discovery is still being worked in. */
+const LIVE = ['DISCOVERED', 'EVIDENCE_CARD', 'READY'];
+/** Reached planning (READY: payer, offer, delivery and exposure credible) or went further into execution. */
+const READY = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+const ENDED = new Set(['ARCHIVED', 'DECLINED']);
+
+const n = (x: unknown) => Number(x ?? 0) || 0;
+const json = <T>(x: unknown, fallback: T): T => {
+  if (x === null || x === undefined) return fallback;
+  if (typeof x !== 'string') return x as T;
+  try {
+    return JSON.parse(x) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+async function goalProject(goalId: string): Promise<string | null> {
+  const row = await getDb().get<{ target_project_id: string | null }>('SELECT target_project_id FROM workstreams WHERE id = ?', [goalId]);
+  return row?.target_project_id ?? null;
+}
+
+async function opportunitiesOf(projectId: string): Promise<Array<OpportunityRow & { payer: string | null; priceCents: number | null; expiresAt: string | null }>> {
+  const rows = await getDb().all<Record<string, unknown>>(
+    `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at
+       FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
+    [projectId],
+  );
+  return rows.map((r) => ({
+    id: String(r['id']),
+    title: String(r['title'] ?? ''),
+    state: String(r['state']),
+    mechanism: (r['mechanism'] as string | null) ?? null,
+    industry: (r['industry'] as string | null) ?? null,
+    source: (r['source'] as string | null) ?? null,
+    sourceClaimId: (r['source_claim_id'] as string | null) ?? null,
+    duplicateOfId: (r['duplicate_of_id'] as string | null) ?? null,
+    createdAt: String(r['created_at']),
+    payer: (r['payer'] as string | null) ?? null,
+    priceCents: r['price_cents'] === null || r['price_cents'] === undefined ? null : n(r['price_cents']),
+    expiresAt: (r['expires_at'] as string | null) ?? null,
+  }));
+}
+
+async function decisionsOf(projectId: string): Promise<DecisionRow[]> {
+  const rows = await getDb().all<Record<string, unknown>>(
+    `SELECT id, opportunity_id, verdict, reason, detail, reopen_condition, decided_at FROM cash_decisions WHERE project_id = ? AND is_current = 1 ORDER BY decided_at DESC LIMIT 4000`,
+    [projectId],
+  );
+  return rows.map((r) => ({ id: String(r['id']), opportunityId: String(r['opportunity_id']), verdict: String(r['verdict']), reason: String(r['reason']), detail: (r['detail'] as string | null) ?? null, reopenCondition: (r['reopen_condition'] as string | null) ?? null, decidedAt: String(r['decided_at']) }));
+}
+
+async function needsOf(projectId: string): Promise<NeedRow[]> {
+  const rows = await getDb().all<Record<string, unknown>>(
+    `SELECT id, opportunity_id, request_key, state, blocked_action, created_at, resolved_at FROM cash_needs WHERE project_id = ? ORDER BY created_at DESC LIMIT 4000`,
+    [projectId],
+  );
+  return rows.map((r) => ({ id: String(r['id']), opportunityId: (r['opportunity_id'] as string | null) ?? null, requestKey: (r['request_key'] as string | null) ?? null, state: String(r['state']), blockedAction: String(r['blocked_action'] ?? ''), createdAt: String(r['created_at']), resolvedAt: (r['resolved_at'] as string | null) ?? null }));
+}
+
+async function readingsOf(goalId: string): Promise<PlanReadingRecord[]> {
+  const rows = await getDb().all<{ id: string; created_at: string; verdict: string; forecast: unknown }>(
+    `SELECT id, created_at, verdict, forecast FROM goal_plan_readings WHERE workstream_id = ? ORDER BY created_at DESC LIMIT 30`,
+    [goalId],
+  );
+  return rows.map((r) => {
+    const f = json<Record<string, unknown>>(r.forecast, {});
+    const allocation = (f['allocation'] as Record<string, unknown> | null | undefined) ?? null;
+    const acceptance = (f['acceptance'] as { candidate?: { opportunityIds?: string[] } } | undefined) ?? undefined;
+    const chosen = acceptance?.candidate?.opportunityIds ?? ((allocation?.['levels'] as Array<{ id: string }> | undefined) ?? []).map((l) => l.id);
+    return { id: r.id, at: r.created_at, verdict: r.verdict, allocation, chosen };
+  });
+}
+
+/** Measured research minutes per question: completed research work items, last 30 days. */
+async function researchQuestionMinutes(now: Date): Promise<{ median: number | null; workers: number }> {
+  const from = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const week = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+  const rows = await getDb().all<{ leased_at: string | null; completed_at: string | null; worker_id: string | null }>(
+    `SELECT leased_at, completed_at, worker_id FROM work_items WHERE work_type = 'RESEARCH_FRAGMENT' AND state = 'SUCCEEDED' AND completed_at >= ? AND leased_at IS NOT NULL ORDER BY completed_at DESC LIMIT 1000`,
+    [from],
+  );
+  const mins = rows.map((r) => (Date.parse(r.completed_at!) - Date.parse(r.leased_at!)) / 60_000).filter((x) => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
+  const median = mins.length >= 3 ? mins[Math.floor(mins.length / 2)]! : null;
+  return { median, workers: new Set(rows.filter((r) => (r.completed_at ?? '') >= week && r.worker_id).map((r) => r.worker_id)).size };
+}
+
+/** What a need's question resolves: value fields (price, payer, demand, volume) or fit (access, eligibility, capital). */
+function resolvesOf(need: NeedRow): FunnelQuestion['resolves'] {
+  const t = `${need.requestKey ?? ''} ${need.blockedAction}`.toLowerCase();
+  if (/price|payer|demand|volume|scaling|remainder|buyer/.test(t)) return 'VALUE';
+  if (/access|eligib|capital|licen|fulfil|deliver|capabilit/.test(t)) return 'FIT';
+  return 'BOTH';
+}
+
+/** The allocation's per-opening value bounds from the latest plan reading, in minor units. */
+function boundsFromReading(reading: PlanReadingRecord | null): Map<string, { low: number; high: number }> {
+  const out = new Map<string, { low: number; high: number }>();
+  const levels = (reading?.allocation?.['levels'] as Array<{ id: string; value: { low: number; high: number } }> | undefined) ?? [];
+  for (const l of levels) out.set(l.id, { low: Math.round(l.value.low * 100), high: Math.round(l.value.high * 100) });
+  return out;
+}
+
+export interface FunnelInputs {
+  candidates: FunnelCandidate[];
+  capacity: { minutes: number; planningSlots: number; medianQuestionMinutes: number | null; unfamiliarUsefulShare: number | null };
+  outcomes: ScreeningOutcome[];
+  previous: FunnelPassRecord | null;
+}
+
+/** Build the funnel's inputs for one goal from rows. */
+export async function funnelInputs(goalId: string, now: Date = new Date()): Promise<FunnelInputs | null> {
+  const projectId = await goalProject(goalId);
+  if (!projectId) return null;
+  const [opps, decisions, needs, readings, minutes, history] = await Promise.all([
+    opportunitiesOf(projectId),
+    decisionsOf(projectId),
+    needsOf(projectId),
+    readingsOf(goalId),
+    researchQuestionMinutes(now),
+    workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 50),
+  ]);
+  const latest = readings[0] ?? null;
+  const bounds = boundsFromReading(latest);
+  const decisionOf = new Map(decisions.map((d) => [d.opportunityId, d]));
+  const openNeeds = needs.filter((x) => x.state === 'OPEN');
+  // Knowledge reuse: a question whose wording other openings' open questions share answers them too.
+  const shape = (x: NeedRow) => x.blockedAction.replace(/"[^"]*"/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const sameShape = new Map<string, number>();
+  for (const x of openNeeds) sameShape.set(shape(x), (sameShape.get(shape(x)) ?? 0) + 1);
+  // Familiar = the mechanism already produced a ready opening here.
+  const provenMechanisms = new Set(opps.filter((o) => READY.has(o.state)).map((o) => o.mechanism ?? ''));
+  const nowMs = now.getTime();
+  const candidates: FunnelCandidate[] = opps
+    .filter((o) => LIVE.includes(o.state) && !o.duplicateOfId)
+    .map((o) => {
+      const d = decisionOf.get(o.id);
+      const b = bounds.get(o.id);
+      const value = b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents };
+      const fit: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : READY.has(o.state) ? 'FITS' : 'UNKNOWN';
+      const questions = openNeeds
+        .filter((x) => x.opportunityId === o.id)
+        .map((x) => ({ id: x.id, text: x.blockedAction.slice(0, 200), costMinutes: null, resolves: resolvesOf(x), reusedBy: Math.max(0, (sameShape.get(shape(x)) ?? 1) - 1) }));
+      const closes = o.expiresAt ? (Date.parse(o.expiresAt) - nowMs) / 86_400_000 : null;
+      return {
+        id: o.id,
+        signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
+        title: o.title,
+        mechanisms: o.mechanism ? [o.mechanism] : [],
+        markets: [],
+        value,
+        fit,
+        unfitBecause: d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : null,
+        evidence: READY.has(o.state) ? 'STRONG' : o.state === 'EVIDENCE_CARD' ? 'MODERATE' : d?.verdict === 'PRIORITIZE' ? 'WEAK' : 'NONE',
+        questions,
+        closesInDays: closes !== null && Number.isFinite(closes) ? closes : null,
+        familiar: provenMechanisms.has(o.mechanism ?? ''),
+        method: o.source ?? 'UNKNOWN',
+        stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
+      } satisfies FunnelCandidate;
+    });
+  const passes = history.map((e) => e.detail as unknown as FunnelPassRecord & { at?: string }).map((d, i) => ({ ...d, at: d.at ?? history[i]!.createdAt }));
+  const outcomes = outcomesOf(passes, opps, decisions, needs, minutes.median);
+  const planningSlots = latest?.allocation ? ((latest.allocation['levels'] as unknown[] | undefined)?.length ?? 0) + ((latest.allocation['notRun'] as unknown[] | undefined)?.length ?? 0) : 0;
+  return {
+    candidates,
+    capacity: {
+      // An hour's pass funds what the measured research workers can answer in the hour between passes.
+      minutes: Math.max(minutes.workers, 1) * (FUNNEL_EVERY_MS / 60_000),
+      planningSlots,
+      medianQuestionMinutes: minutes.median,
+      unfamiliarUsefulShare: screeningShare(outcomes),
+    },
+    outcomes,
+    previous: passes[0] ?? null,
+  };
+}
+
+function screeningShare(outcomes: readonly ScreeningOutcome[]): number | null {
+  const useful = outcomes.filter((o) => o.outcome === 'USEFUL');
+  return useful.length >= 3 ? useful.filter((o) => !o.familiar).length / useful.length : null;
+}
+
+/**
+ * What became of each discovery a past pass decided about — the measurement screening is judged by. Advanced and
+ * now ready: USEFUL. Advanced and ended without reaching planning: WASTED. Audited and now ready: MISSED. Audited
+ * and decided again (still rejected) after the audit: CONFIRMED. Anything else: PENDING.
+ */
+export function outcomesOf(
+  passes: readonly FunnelPassRecord[],
+  opps: ReadonlyArray<Pick<OpportunityRow, 'id' | 'state' | 'source' | 'mechanism'>>,
+  decisions: readonly DecisionRow[],
+  needs: readonly NeedRow[],
+  medianMinutes: number | null,
+): ScreeningOutcome[] {
+  const state = new Map(opps.map((o) => [o.id, o]));
+  const decided = new Map(decisions.map((d) => [d.opportunityId, d]));
+  const answered = new Map<string, number>();
+  for (const x of needs) if (x.resolvedAt && x.opportunityId) answered.set(x.opportunityId, (answered.get(x.opportunityId) ?? 0) + 1);
+  const proven = new Set(opps.filter((o) => READY.has(o.state)).map((o) => o.mechanism ?? ''));
+  const out = new Map<string, ScreeningOutcome>();
+  for (const p of [...passes].sort((a, b) => (a.at < b.at ? -1 : 1))) {
+    const base = (id: string) => {
+      const o = state.get(id);
+      return { id, method: o?.source ?? 'UNKNOWN', familiar: proven.has(o?.mechanism ?? ''), researchMinutes: (answered.get(id) ?? 0) * (medianMinutes ?? 0) };
+    };
+    for (const a of p.advanced) {
+      const o = state.get(a.id);
+      const outcome = o && READY.has(o.state) ? 'USEFUL' : o && ENDED.has(o.state) ? 'WASTED' : 'PENDING';
+      out.set(a.id, { ...base(a.id), decision: 'ADVANCE', outcome });
+    }
+    for (const id of p.ready) out.set(id, { ...base(id), decision: 'READY', outcome: 'USEFUL' });
+    for (const id of p.audit) {
+      const o = state.get(id);
+      const d = decided.get(id);
+      const outcome = o && READY.has(o.state) ? 'MISSED' : d && d.decidedAt > p.at && d.verdict === 'REJECT' ? 'CONFIRMED' : 'PENDING';
+      out.set(id, { ...base(id), decision: 'REJECT', outcome });
+    }
+  }
+  return [...out.values()];
+}
+
+export function passRecord(pass: FunnelPass, audit: readonly string[], at: string): FunnelPassRecord {
+  const advanced: FunnelPassRecord['advanced'] = [];
+  const deferred: FunnelPassRecord['deferred'] = [];
+  const rejected: FunnelPassRecord['rejected'] = [];
+  const ready: string[] = [];
+  for (const e of pass.entries) {
+    const d = e.decision;
+    if (d.kind === 'ADVANCE') advanced.push({ id: e.candidate.id, question: d.question.text.slice(0, 160), decisionValue: Math.round(d.decisionValue * 1000) / 1000, exploration: d.exploration });
+    else if (d.kind === 'DEFER') deferred.push({ id: e.candidate.id, why: d.why.slice(0, 200), reopenWhen: d.reopenWhen });
+    else if (d.kind === 'REJECT') rejected.push({ id: e.candidate.id, why: d.why.slice(0, 200) });
+    else if (d.kind === 'READY') ready.push(e.candidate.id);
+  }
+  return { at, cut: pass.cut, shape: pass.shape, advanced: advanced.slice(0, 60), deferred: deferred.slice(0, 100), rejected: rejected.slice(0, 100), ready: ready.slice(0, 100), audit: [...audit] };
+}
+
+export interface FunnelPassResult {
+  goalId: string;
+  recorded: boolean;
+  reason: string;
+  shape?: FunnelPass['shape'];
+  reopened?: string[];
+  audited?: string[];
+}
+
+/**
+ * One goal's funnel pass: decide, audit a sample of what was rejected or deferred, reopen deferred openings whose
+ * condition is now met (both through the reconsideration owner), and append the pass. Skips when the last pass is
+ * younger than `FUNNEL_EVERY_MS` and nothing it read has changed.
+ */
+export async function runResearchFunnel(goalId: string, now: Date = new Date(), deps: { reconsider?: (projectId: string, opportunityId: string, changeRef: string) => Promise<boolean> } = {}): Promise<FunnelPassResult> {
+  const projectId = await goalProject(goalId);
+  if (!projectId) return { goalId, recorded: false, reason: 'the goal names no project' };
+  const inputs = await funnelInputs(goalId, now);
+  if (!inputs) return { goalId, recorded: false, reason: 'no inputs' };
+  if (inputs.candidates.length === 0) return { goalId, recorded: false, reason: 'no live discoveries' };
+  const pass = runFunnel(inputs.candidates, inputs.capacity);
+  const at = now.toISOString();
+  // The audit budget is what the pass left unspent, in questions: auditing never displaces decisive research.
+  const perQuestion = inputs.capacity.medianQuestionMinutes ?? 1;
+  const auditBudget = Math.max(1, Math.floor(Math.max(0, inputs.capacity.minutes - pass.spentMinutes) / perQuestion));
+  const audit = auditSample(pass.entries, Math.min(auditBudget, 5), `${goalId}:${at.slice(0, 13)}`).map((e) => e.candidate.id);
+  const deferredBefore = (inputs.previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
+  const changed = new Set(inputs.candidates.filter((c) => inputs.previous && !inputs.previous.deferred.some((d) => d.id === c.id) && !inputs.previous.rejected.some((r) => r.id === c.id)).map((c) => c.id));
+  const reopen = reconsiderDeferred(deferredBefore, { cut: pass.cut, changedIds: changed }).map((r) => r.id);
+  const reconsider =
+    deps.reconsider ??
+    (async (p: string, o: string, ref: string) => {
+      const { requestReconsideration } = await import('../../repos/cashReconsideration.ts');
+      return requestReconsideration({ projectId: p, opportunityId: o, changeRef: ref });
+    });
+  const reopened: string[] = [];
+  for (const id of reopen) if (await reconsider(projectId, id, `funnel-reopen:${goalId}:${pass.cut ?? 'none'}`).catch(() => false)) reopened.push(id);
+  const audited: string[] = [];
+  for (const id of audit) if (await reconsider(projectId, id, `funnel-audit:${goalId}:${at.slice(0, 10)}`).catch(() => false)) audited.push(id);
+  const record = passRecord(pass, audit, at);
+  await recordWorkstreamEvent({
+    workstreamId: goalId,
+    kind: FUNNEL_EVENT,
+    summary: `Research funnel: ${pass.shape.ADVANCE} advanced, ${pass.shape.WAIT} waiting, ${pass.shape.DEFER} deferred, ${pass.shape.REJECT} rejected, ${pass.shape.READY} ready; ${audit.length} audited, ${reopened.length} reopened`,
+    detail: { ...record, cutBecause: pass.cutBecause, capacity: inputs.capacity, reopened, auditedReconsidered: audited } as unknown as Record<string, unknown>,
+    actorRef: 'brain:research-funnel',
+  });
+  return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited };
+}
+
+/** The Russell pass: every live targeted goal whose last funnel pass is older than the interval. */
+export async function researchFunnelTick(now: Date = new Date(), maxGoals = 3): Promise<FunnelPassResult[]> {
+  const goals = await getDb().all<{ id: string }>(
+    `SELECT id FROM workstreams WHERE target_project_id IS NOT NULL AND archived_at IS NULL AND cancelled_at IS NULL AND paused_at IS NULL ORDER BY id`,
+  );
+  const due: Array<{ id: string; last: number }> = [];
+  for (const g of goals) {
+    const last = (await workstreamEventsOfKind(g.id, FUNNEL_EVENT, SINCE_EVER, 1))[0];
+    const lastMs = last ? Date.parse(last.createdAt) : 0;
+    if (now.getTime() - lastMs >= FUNNEL_EVERY_MS) due.push({ id: g.id, last: lastMs });
+  }
+  const out: FunnelPassResult[] = [];
+  for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) out.push(await runResearchFunnel(g.id, now));
+  return out;
+}
+
+/** The glass-ball research report for one goal (its project's research, its plan's readings). */
+export async function researchReport(goalId: string, now: Date = new Date()) {
+  const projectId = await goalProject(goalId);
+  if (!projectId) throw new Error(`no goal ${goalId}`);
+  const db = getDb();
+  const [fragments, claims, opps, decisions, needs, readings, funnelEvents, sources, minutes] = await Promise.all([
+    db.all<Record<string, unknown>>(
+      `SELECT id, orchestration_id, question, status, queued_at, started_at, completed_at, accepted_at, block_cause, attempt, repair_reason FROM research_fragments WHERE project_id = ? ORDER BY queued_at DESC LIMIT 2000`,
+      [projectId],
+    ),
+    db.all<Record<string, unknown>>(
+      `SELECT c.id, c.fragment_id, c.claim, c.claim_type, c.accepted, c.contradiction_state, c.retrieval_state, c.valid_until, c.invalidated_by, c.invalidation_met_at, c.derived, c.source_url, c.evidence_excerpt, c.source_date, c.retrieved_at, c.primary_source, c.source_group, c.rejection_reason, c.opportunity_signal, c.monetization_method, c.created_at
+         FROM research_claims c JOIN research_orchestrations o ON o.id = c.orchestration_id WHERE o.project_id = ? ORDER BY c.created_at DESC LIMIT 5000`,
+      [projectId],
+    ),
+    opportunitiesOf(projectId),
+    decisionsOf(projectId),
+    needsOf(projectId),
+    readingsOf(goalId),
+    workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 50),
+    db.all<Record<string, unknown>>(`SELECT source_key, status, consecutive_failures, last_error, last_success_at FROM knowledge_sources ORDER BY consecutive_failures DESC LIMIT 200`).catch(() => []),
+    researchQuestionMinutes(now),
+  ]);
+  const passes = funnelEvents.map((e) => ({ ...(e.detail as unknown as FunnelPassRecord), at: (e.detail as { at?: string }).at ?? e.createdAt }));
+  const { gpuReading } = await import('../planning/planningMeter.ts');
+  const repairs = await db
+    .all<Record<string, unknown>>(`SELECT weakness_key, decision, metric_key, baseline, result FROM improvement_candidates WHERE weakness_key LIKE 'RESEARCH:%' ORDER BY updated_at DESC LIMIT 20`)
+    .catch(() => []);
+  const meter = researchMeter({
+    now: now.toISOString(),
+    scope: { projectId, goalId },
+    fragments: fragments.map((f): FragmentRow => ({ id: String(f['id']), orchestrationId: String(f['orchestration_id']), question: String(f['question'] ?? ''), status: String(f['status']), queuedAt: (f['queued_at'] as string | null) ?? null, startedAt: (f['started_at'] as string | null) ?? null, completedAt: (f['completed_at'] as string | null) ?? null, acceptedAt: (f['accepted_at'] as string | null) ?? null, blockCause: (f['block_cause'] as string | null) ?? null, attempt: n(f['attempt']), repairReason: (f['repair_reason'] as string | null) ?? null })),
+    claims: claims.map((c): ClaimRow => ({ id: String(c['id']), fragment_id: (c['fragment_id'] as string | null) ?? null, claim: String(c['claim'] ?? ''), claim_type: String(c['claim_type'] ?? 'SOURCED_FACT'), accepted: n(c['accepted']), contradiction_state: String(c['contradiction_state'] ?? 'UNCHALLENGED'), retrieval_state: (c['retrieval_state'] as string | null) ?? null, valid_until: (c['valid_until'] as string | null) ?? null, invalidated_by: (c['invalidated_by'] as string | null) ?? null, invalidation_met_at: (c['invalidation_met_at'] as string | null) ?? null, derived: n(c['derived']), source_url: (c['source_url'] as string | null) ?? null, evidence_excerpt: (c['evidence_excerpt'] as string | null) ?? null, source_date: (c['source_date'] as string | null) ?? null, retrieved_at: (c['retrieved_at'] as string | null) ?? null, primary_source: n(c['primary_source']), source_group: (c['source_group'] as string | null) ?? null, rejection_reason: (c['rejection_reason'] as string | null) ?? null, opportunity_signal: (c['opportunity_signal'] as string | null) ?? null, monetization_method: (c['monetization_method'] as string | null) ?? null, created_at: String(c['created_at']) })),
+    opportunities: opps,
+    decisions,
+    needs,
+    sources: sources.map((s) => ({ sourceKey: String(s['source_key']), status: String(s['status']), consecutiveFailures: n(s['consecutive_failures']), lastError: (s['last_error'] as string | null) ?? null, lastSuccessAt: (s['last_success_at'] as string | null) ?? null })),
+    funnel: passes,
+    readings,
+    outcomes: outcomesOf(passes, opps, decisions, needs, minutes.median),
+    gpu: ((g) => (g ? { ...g, status: g.status ?? 'UNKNOWN' } : null))(await gpuReading()),
+    repairs: repairs.map((r) => {
+      const before = json<{ value?: number | null } | null>(r['baseline'], null);
+      const after = json<{ value?: number | null; after?: { value?: number | null } } | null>(r['result'], null);
+      return { key: String(r['weakness_key']), state: String(r['decision'] ?? 'OPEN'), metric: String(r['metric_key'] ?? ''), before: before?.value ?? null, after: after?.after?.value ?? after?.value ?? null };
+    }),
+  });
+  return { ...meter, opportunityModels: await opportunityModels(meter, readings[0] ?? null) };
+}
+
+/**
+ * §8: the structured model of the opportunities planning reads now — those ready for planning and those the funnel
+ * is advancing — each dimension read off its engine card, with how it scales from the plan's allocation. Bounded so
+ * the report stays readable; every other opening's model is the same read on demand.
+ */
+async function opportunityModels(meter: ReturnType<typeof researchMeter>, reading: PlanReadingRecord | null) {
+  const ids = [...new Set([...meter.found.readyForPlanning.map((r) => r.opportunityId), ...meter.researching.why.map((w) => w.opportunityId)])].slice(0, 12);
+  if (ids.length === 0) return [];
+  const { getOpportunity } = await import('../../repos/cashPortfolio.ts');
+  const { cardFactsForMany } = await import('../../repos/cashCardFacts.ts');
+  const { cashEngineCard } = await import('../cash/engineCard.ts');
+  const { opportunityModelOf } = await import('../../domain/opportunityModel.ts');
+  const facts = await cardFactsForMany(ids);
+  const levels = new Map(((reading?.allocation?.['levels'] as Array<{ id: string; level: number; units: number; value: { low: number; high: number }; curve: string; limitedBy: string }> | undefined) ?? []).map((l) => [l.id, l]));
+  const out = [];
+  for (const id of ids) {
+    const opportunity = await getOpportunity(id);
+    if (!opportunity) continue;
+    const card = cashEngineCard({ opportunity, facts: facts.get(id) ?? [] });
+    out.push({ title: opportunity.title, ...opportunityModelOf(id, card.entries, levels.get(id) ?? null) });
+  }
+  return out;
+}

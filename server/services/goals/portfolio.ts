@@ -34,6 +34,7 @@
  * evidence; otherwise it is coverage of the tested conditions and says so —
  * and says which inputs keep it from being one.
  */
+import { allocationReading, allocationSummary } from './allocationReading.ts';
 import { evaluateCombination, MIN_EVIDENCE_SAMPLE, optimizePortfolio, type Activity, type Assurance, type LimitingInput, type ParameterReach, type PortfolioProblem, type PortfolioReading, type Safeguard, type SafeguardEffect } from '../quant/portfolio.ts';
 import { createHash } from 'node:crypto';
 import { inverseNormal, makeRng } from '../scenario/random.ts';
@@ -300,6 +301,12 @@ export interface GoalPortfolio {
    * (`sendPortfolioNeeds`). Most designs first.
    */
   unpriced?: UnpricedPopulation[];
+  /**
+   * Marginal allocation over the same openings (`allocationReading.ts`, research-system §9): how far each is worth
+   * taking, single against combined, the uncovered remainder and the research that would cover it. Absent on a
+   * portfolio read before it existed.
+   */
+  allocation?: Record<string, unknown> | null;
 }
 
 /**
@@ -1818,6 +1825,7 @@ export function evaluateGoalPortfolio(input: {
     missing,
     searched: result.searched,
     measuredRates,
+    allocation: input.causal === false ? null : allocationSummary(allocationReading({ openings: input.openings, remaining: input.remaining > 0 ? input.remaining : null, daysLeft: input.daysLeft, capitalCeiling: input.capitalCeiling, hours: input.hours ?? null })),
   };
 }
 
