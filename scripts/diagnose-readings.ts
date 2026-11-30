@@ -810,6 +810,31 @@ async function routingWhy(goalId: string): Promise<void> {
     );
     console.log(`  sent-by-hour ${sent.map((r) => `${r.h.slice(11)}:${r.n}`).join(' ')}`);
   }
+  {
+    const live = await db.get<{ instance_id: string; started_at: string; alive_at: string; readings: string | null }>(
+      'SELECT instance_id, started_at, alive_at, readings FROM runtime_liveness ORDER BY alive_at DESC LIMIT 1',
+      [],
+    );
+    try {
+      const r = JSON.parse(live?.readings ?? '{}') as { statements?: Array<Record<string, unknown>>; stalls?: { byActivity?: unknown; profiles?: Array<{ self?: unknown }> } };
+      console.log(`  liveness ${live?.instance_id} ${live?.started_at} -> ${live?.alive_at}`);
+      for (const st of (r.statements ?? []).slice(0, 12)) console.log(`    stmt n=${st['count']} total=${st['totalMs']} wait=${st['waitTotalMs']} ${String(st['key']).slice(0, 140)}`);
+      console.log(`    byActivity ${JSON.stringify(r.stalls?.byActivity ?? null).slice(0, 900)}`);
+      console.log(`    profile0 ${JSON.stringify(r.stalls?.profiles?.[0]?.self ?? null).slice(0, 900)}`);
+    } catch {
+      console.log('  liveness unreadable');
+    }
+    const links = await db.all<{ workstream_id: string; n: number | string }>(
+      "SELECT workstream_id, COUNT(*) AS n FROM workstream_links WHERE kind = 'OPPORTUNITY' AND superseded_at IS NULL GROUP BY workstream_id ORDER BY n DESC LIMIT 8",
+      [],
+    );
+    for (const l of links) console.log(`  opportunity-links ${l.workstream_id} ${l.n}`);
+    const tools = await db.all<{ k: string; n: number | string }>(
+      "SELECT SUBSTR(COALESCE(reason, outcome, ''), 1, 60) AS k, COUNT(*) AS n FROM bin_events WHERE at >= ? AND event_type LIKE 'PLANNING%' GROUP BY SUBSTR(COALESCE(reason, outcome, ''), 1, 60) ORDER BY n DESC LIMIT 8",
+      [hour],
+    ).catch(() => []);
+    for (const t of tools) console.log(`  planning-events1h ${t.n} ${t.k}`);
+  }
   for (const w of routineWorkers) {
     const m = await db.get<{ scopes: string | null; revoked_at: string | null }>(
       "SELECT scopes, revoked_at FROM project_memberships WHERE project_id = ? AND principal_type = 'WORKER' AND principal_id = ?",
