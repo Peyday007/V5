@@ -401,6 +401,16 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     if (otherFact) await recordCardFact({ projectId: world.projectId, opportunityId: otherOpp, field: otherFact.field, kind: otherFact.kind, value: `${otherFact.value} (refined by later research)`, decidedBy: 'BRAIN' });
     else await recordCardFact({ projectId: world.projectId, opportunityId: otherOpp, field: 'notes', kind: 'RECOMMENDATION', value: 'refined by later research', decidedBy: 'BRAIN' });
     expect((await svc.planningState(goalId)).staleBecause).toEqual([]);
+    // A plan published on a basis recorded before it was narrowed still fingerprints the excluded opening (and quant
+    // evidence its check never forecast from); neither is read as a change to the plan (production 2026-11-30,
+    // rev_0bf28cd9d414_853351).
+    const { recordWorkstreamEvent, workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const [published] = await workstreamEventsOfKind(goalId, svc.PLANNING_EVENTS.final, '1970-01-01', 1);
+    const legacy = published!.detail as { basis: { openings: Record<string, string>; quantProjectId?: string; quantEvidence?: string } };
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: svc.PLANNING_EVENTS.final, summary: 'legacy basis', actorRef: 'test', detail: { ...legacy, basis: { ...legacy.basis, openings: { ...legacy.basis.openings, [otherOpp]: 'recorded-before-narrowing' }, quantProjectId: world.projectId, quantEvidence: 'recorded-before-narrowing' } } });
+    const legacyState = await svc.planningState(goalId);
+    expect(legacyState.staleBecause).toEqual([]);
+    expect(legacyState.final?.revisionId).toBe(clean.revision.revisionId);
     // The owner's words change outside the session (narrowed to one industry): the plan is history, and the state says why.
     const intent = (await getWorkstream(goalId))!.intent;
     await updateWorkstream(goalId, { intent: `${intent} Only in a single industry the owner names.` });
