@@ -219,3 +219,12 @@ waits up to 150 s for a live reading, and a missing reading now names the watchd
 connections, 12 waiting), which is why the interactive MCP `brain_planning_report` (60 s) times out; the CLI route is the
 working authenticated entry point. The same CONDITIONAL revision is re-published as PLANNING_FINAL on every continuation
 pass (8 times in 2.5 h): repeated events, no state change.
+
+### Release evidence (2026-11-30)
+
+- PR #1423 (pool reading bound) → 35379cf; Postgres suite 46516719279 success; Deploy 46516753734 success.
+- PR #1424 (Ampere FP8-KV correction + `outcome` inputs in `goals report`): the first merge attempt hit HTTP 405 (base moved);
+  it was retried and merged as 19cd124 (in production 2c42419); Deploy 46540490076.
+- A40 bench 46527888696 ran on 53e795f, **before** the correction: `NOT READY qwen3-32b-awq-a40 after 3021s`, pod deleted
+  after 50.4 min at $0.59/h (≈ $0.50). The failure reproduced while the recipe still asked for FP8 KV; that does not
+  prove the correction works. The re-bench on the corrected SHA is recorded below when it ends.
