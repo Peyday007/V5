@@ -1199,7 +1199,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
     return inferred?.justified ? { ...q, value: inferred.p50, unit: q.unit || inferred.unit || '' } : q;
   });
   const admitted = await admittedIds(goalId);
-  const weighed = [...new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId)])];
+  const weighed = weighedBy(r);
   // The basis is what the plan rests on: the openings it weighs. An excluded opening is set aside on the author's stated
   // reasons, which the independent reviewer judged; research that keeps refining its card while the review runs does
   // not change the plan, and fingerprinting it made publication race every background research pass (production,
@@ -1266,7 +1266,7 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
     // with no forecast (a conditional test, CANDIDATE_ONLY) rests on no quantity it read, so its churn is not a change.
     if (!brainRun.financial?.revisionForecast) { delete basis.quantProjectId; delete basis.quantEvidence; }
     if (r.contractDigest !== contract.digest) problems.push(checkProblem('STALE_CONTRACT', 'the contract changed while the forecast was pending'));
-    for (const detail of await basisChanges(r.goalId, basis)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
+    for (const detail of await basisChanges(r.goalId, basis, r)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
     await recordWorkstreamEvent({ workstreamId: r.goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun, basis }, actorRef: 'brain:session-planning' });
     const latest = (await revisions(r.goalId)).pop();
     const reviewItem = problems.length === 0 && latest?.revisionId === revision.revisionId ? await requestReview(r.goalId, revision) : null;
@@ -1486,7 +1486,8 @@ export async function planningState(goalId: string) {
   // them changes, the plan is history until a session plans the world as it now stands (acceptance run 2026-11-27:
   // an objective narrowed to one industry, a cut capital limit and new contradicting evidence each left the old plan
   // reported as current, so no session knew to re-plan).
-  const changed = final?.basis ? await basisChanges(goalId, final.basis) : [];
+  const finalCheck = final ? checks.filter((c) => c.revisionId === final.revisionId && c.digest === final.digest).pop() : null;
+  const changed = final?.basis ? await basisChanges(goalId, final.basis, final.plan, !!finalCheck?.brain?.financial?.revisionForecast) : [];
   if (final) {
     if (final.qualification?.qualifies && final.plan.execution?.legs.length) {
       const live = await withExecutors(final.plan.steps, final.plan.strategy.opportunityIds, await fulfilmentOf(final.plan.strategy.opportunityIds), final.plan.execution);
@@ -1572,8 +1573,24 @@ async function planBasis(goalId: string, opportunityIds: readonly string[]): Pro
   return { intent: (goal.intent ?? '').replace(/\s+/g, ' ').trim(), terms: fingerprint(terms), openings };
 }
 
-/** What changed since `basis` was recorded, in words; empty when nothing did. */
-async function basisChanges(goalId: string, basis: PlanBasis): Promise<string[]> {
+/** The openings a revision weighs (its strategy and chain): the only openings its basis rests on. */
+function weighedBy(plan: Pick<PlanRevision, 'strategy' | 'chain'>): string[] {
+  return [...new Set([...plan.strategy.opportunityIds, ...(plan.chain ?? []).map((c) => c.opportunityId)])];
+}
+
+/**
+ * What changed since `basis` was recorded, in words; empty when nothing did. With `plan`, only the openings it weighs
+ * are compared: a basis recorded before the basis was narrowed to them (2026-11-30) still fingerprints the excluded
+ * ones, and research that refines those is not a change to the plan (rev_0bf28cd9d414_853351 was published on such a
+ * basis while research ran on six of its excluded openings).
+ */
+async function basisChanges(goalId: string, basis: PlanBasis, plan?: Pick<PlanRevision, 'strategy' | 'chain'>, forecast?: boolean): Promise<string[]> {
+  // Quantitative evidence binds only a check that produced an exact-plan forecast from it (see completeRevisionCheck).
+  if (forecast === false) { const { quantProjectId: _p, quantEvidence: _q, ...rest } = basis; basis = rest; }
+  if (plan) {
+    const keep = new Set(weighedBy(plan));
+    basis = { ...basis, openings: Object.fromEntries(Object.entries(basis.openings).filter(([id]) => keep.has(id))) };
+  }
   const now = await planBasis(goalId, Object.keys(basis.openings)).catch(() => null);
   if (!now) return ['the goal could not be read'];
   const out: string[] = [];
@@ -1600,7 +1617,7 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   if (state.currentCheck) {
     if (state.currentCheck.digest !== rev?.digest || state.currentCheck.contractDigest !== state.contract?.digest) blockers.push('the check does not bind this exact revision and current contract');
     if (!state.currentCheck.basis) blockers.push('the check predates evidence snapshots; resubmit for a current check');
-    else blockers.push(...await basisChanges(input.goalId, state.currentCheck.basis));
+    else blockers.push(...await basisChanges(input.goalId, state.currentCheck.basis, rev ?? undefined, !!state.currentCheck.brain?.financial?.revisionForecast));
     if (rev && state.currentCheck.brain?.financial?.status === 'ACCEPTED' && state.currentCheck.brain.financial.revisionForecast) {
       const live = await withExecutors(rev.steps, rev.strategy.opportunityIds, await fulfilmentOf(rev.strategy.opportunityIds), rev.execution);
       if (fingerprint(live.map((s) => s.executor)) !== fingerprint(rev.steps.map((s) => s.executor))) blockers.push('execution capability changed since the exact-plan forecast; resubmit for a current check');
