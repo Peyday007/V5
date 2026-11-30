@@ -97,13 +97,30 @@ export async function planningDurationSamples(now: Date): Promise<{ samples: Dur
   return { samples, queueSamples };
 }
 
-/** Each pool's capacity, running and waiting work now, from the engineering watchdog's reading (bounded). */
-export async function poolsNow(): Promise<{ pools: MeterInput['pools']; source: string }> {
+/**
+ * Each pool's capacity, running and waiting work now, from the engineering watchdog's reading (bounded). A one-shot
+ * process (the `goals report` command) holds no earlier reading, so it passes a longer bound; when no reading comes
+ * the watchdog's own reason is the source, so the report names why capacity is UNKNOWN (production, 2026-11-30: a
+ * fresh process timed out at the 20 s interactive bound and said only "unavailable").
+ */
+export async function poolsNow(
+  boundMs?: number,
+  read?: () => Promise<import('../engineering/watchdog.ts').PoolReading[]>,
+): Promise<{ pools: MeterInput['pools']; source: string }> {
   const { utilizationWithin } = await import('../engineering/watchdog.ts');
-  const reading = await utilizationWithin().catch(() => null);
+  let failure: string | null = null;
+  const reading = await utilizationWithin(boundMs, read).catch((error: unknown) => {
+    failure = String((error as Error)?.message ?? error).slice(0, 200);
+    return null;
+  });
   const pools: Record<string, { capacity: number; running: number; waiting: number }> = {};
   for (const p of reading?.pools ?? []) if (p.pool === 'ROUTINES' || p.pool === 'FREE_LANE') pools[p.pool] = { capacity: p.capacity, running: p.running, waiting: p.waiting };
-  return { pools, source: reading?.pools ? `engineering watchdog utilization (${reading.source}, read ${reading.readAt ?? 'now'})` : 'engineering watchdog utilization unavailable' };
+  return {
+    pools,
+    source: reading?.pools
+      ? `engineering watchdog utilization (${reading.source}, read ${reading.readAt ?? 'now'})`
+      : `engineering watchdog utilization unavailable: ${reading?.note ?? failure ?? 'no reading'}`,
+  };
 }
 
 /** Every finding the goal's checks and reviews recorded, routed to its return path, per revision in order. */
@@ -226,7 +243,7 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
 }
 
 /** The whole report for one goal. */
-export async function planningReport(goalId: string, now: Date = new Date()) {
+export async function planningReport(goalId: string, now: Date = new Date(), options: { poolReadBoundMs?: number } = {}) {
   const goal = await getWorkstream(goalId);
   if (!goal) throw new Error(`no goal ${goalId}`);
   const projectId = goal.target?.projectId ?? goal.projectId ?? null;
@@ -241,7 +258,7 @@ export async function planningReport(goalId: string, now: Date = new Date()) {
   const events = (await getDb().all<{ kind: string; created_at: string }>(`SELECT kind, created_at FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%'`, [goalId])).map((e) => ({ kind: e.kind, at: e.created_at }));
   const { samples, queueSamples } = await planningDurationSamples(now);
   const { routed, byRevision } = await routedFindings(goalId);
-  const pools = await poolsNow();
+  const pools = await poolsNow(options.poolReadBoundMs);
   const windowDays = state.contract?.terms.windowDays ?? null;
   const subscription = Number(process.env['BRAIN_CLAUDE_SUBSCRIPTION_USD_PER_MONTH'] ?? '');
   const finalStance = (state.final ?? state.staleFinal)?.plan?.stance ?? null;

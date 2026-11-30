@@ -141,9 +141,68 @@ ADVERSE_EVIDENCE. Both failures passed in isolation and on re-run; no assertion 
   2026-11-29 10:21Z (UNOBSERVED since). Balance $173.36; spend since authorization $260.38.
 - Last bench (cheap-lane 46401467902): A40 not ready in 30 min, L40 out of stock, $0.28.
 - Both A40 diagnoses (46409556355, 46487362292) ended `FAIL fetch failed` with no pod and no charge: **cause
-  confirmed** — RunPod's REST host is unreachable from GitHub's runners (recorded 2026-11-16 in `runpodRestore.ts`),
-  and `runpod-diagnose.ts`, unlike `createPod`, had no GraphQL fallback. Fixed: the fallback runs the recipe as itself
-  and samples uptime/restarts, GPU memory, CPU and `/v1/models` every 30 s (GraphQL has no entrypoint override, so the
-  log file itself cannot be captured that way).
-- Hypothesis for the 30-minute non-start, unconfirmed until the sampled run reads: `--kv-cache-dtype fp8` on an
-  Ampere card (A40, sm_86) under vLLM 0.11, or the ~19 GB weight download with no network volume.
+  confirmed** — RunPod retired REST v1 (`rest.runpod.io`), and `runpod-diagnose.ts`, unlike `createPod`, had no
+  GraphQL path. The parallel research-system session fixed it the same hour (#1418: `createPod` + API v2 container
+  logs); this branch's own GraphQL sampler was dropped in favour of it and the duplicate dispatch (46487950637) was
+  cancelled before it created a pod.
+- **Measured startup** (cheap-lane run 46487780217, #1418's diagnose, recipe `gpt-oss-20b`, RTX A4500 COMMUNITY
+  $0.19/h, ~$0.10): minute 1–27 the host pulled the vLLM 0.11.0 image layers (4.9 GB + 1.3 GB + …); vLLM started at
+  minute 27, compiled and captured graphs in ~32 s, served `/v1/models` at **minute 32**. So a cold pod on a host
+  without the image cached needs > 30 minutes before it can answer — the A40 bench's 30-minute window
+  (46401467902) ended before a cold start could finish, which is consistent with its "not ready" without any GPU
+  defect. **Not yet measured on the A40 itself**; the decision-relevant calibration is one A40 diagnose with a
+  ≥ 40-minute window (the new script's default) — about $0.40 at $0.59/h, inside the standing $2.50/h authorization.
+- The A4500 serving `gpt-oss-20b` at $0.19/h is a measured success of a sub-$1/h card (the owner's preference);
+  its quality and accepted-work-per-dollar on Brain's tasks are not yet benched. Production research continues on
+  the free models (GPU not primary): that calibration does not block any planning or research work.
+- **Bench, cheap-lane 46494094269** (research-system session, `runpod-bench recipes=gpt-oss-20b,qwen3.8-27b-awq`,
+  RTX A5000 COMMUNITY $0.16/h): `gpt-oss-20b` READY after 663 s (11 min; this host's image pull was faster than the
+  A4500's 27 min, so cold start is host-dependent and must not be read as a constant). It scored quality 0.82,
+  director 0.70, tool success 0.95, median 6.5 s; weakest at `intervention_verify` (0.15, off-shape `basis`) and
+  `experiment_judgment` (0.64). `qwen3.8-27b-awq` NOT READY after 3015 s (50 min). Both pods deleted (23 + 50 min,
+  ≈ $0.20). **WINNER none**: no candidate passed the tool tasks with director ≥ 0.8, so no GPU model replaces the
+  free lane's director work. This is measured evidence for the CHANGE_GPU_OR_MODEL what-if: a sub-$1/h 20B card
+  serves but does not meet the director bar; the forecast's GPU legs stay UNKNOWN on time, not on capability.
+- **A40 calibration dispatched**: cheap-lane 46511594680, `runpod-diagnose recipes=qwen3-32b-awq-a40` (40-minute
+  window, ≈ $0.40 at $0.59/h, inside the standing authorization). Result recorded below when it ends.
+
+### Authenticated live report (production, release 2850b19 — LIVE evidence, not test evidence)
+
+Route: `goals.yml command=report goal=wst_a5329340d2314da7b898` (run 46511204814, 2026-11-30 20:55Z), which runs
+`goalsCli report` inside the Fly container over the deploy's authenticated `flyctl ssh`; nothing is exposed
+anonymously. `SERVING_REVISION 2850b192c7757eda149978e9a67e9bd8c9306b58`, `GOALS: OK`, `errors: []`.
+
+| question | live answer |
+|---|---|
+| advancing? | **ADVANCING** — 6 items completed and 39 revision/check events in 24 h; 0 leased at the read |
+| readiness | `EXPERIMENT_PUBLISHED_NOT_ACHIEVED`: rev_0bf28cd9d414_853351 is published CONDITIONAL (an experiment), 0 open check problems — not counted as an accepted plan |
+| satisfied | 163 mechanisms, each with the later revision's check that no longer raises it |
+| unresolved | 149: 108 research questions in progress, 40 waiting (re-ask delay, asking 1 of 3), 1 blocked |
+| exhausted | 5 research questions asked 3 ways without an answer — reported apart, not counted as satisfied |
+| blocked | 1, owner-only: `CONTACT_BUYER` authority plus a Stripe key for the business goal's experiment (not this assignment) |
+| failed work | 3 PLAN_CONTINUE items CANCELLED, no failure category recorded — not counted as progress |
+| queue | 1 PLAN_VERIFY queued 101.7 min (FREE_LANE, after the 108 research items) |
+| timing | PLAN_REVIEW 5 items: elapsed 563.6 min, worker-held 13.1 min, 0 retries; PLAN_CONTINUE worker-held UNKNOWN (no lease rows for every item); active compute UNKNOWN (not measured inside leases) |
+| GPU | RUNNING $0.22/h; calendar day UTC $0.08; rolling 24 h $0.06 from 3 samples; retained storage UNKNOWN (no network volume) |
+| reliability | `planningReliability` bench: 36/40 = 0.90 (Wilson 0.77–0.96), held-out 0.86, 0 critical failures |
+| known-work forecast | **UNKNOWN** — pool capacity unread (see defect below) |
+| outcome forecast | **UNKNOWN** — revisions may raise new findings; 0 goals have reached a qualifying plan with a recorded loop (3 needed for a base rate); 40 external waits |
+| what-if | ADD/REMOVE_SESSION 0 min (no routine work open); GPU_CONCURRENCY, ADD_GPU, CHANGE_GPU_OR_MODEL time UNKNOWN with the calibration named; CPU_ONLY 0 |
+
+**Workflow loop, observed live** (events from the same read): rev_4b75efe8355e check 1 problem (10:25) → next revision
+rev_d97b0b3bc88d check 0 problems (10:42) → independent review PASS (10:44) → continuation sends 6 questions to research
+(10:45) → … → rev_0bf28cd9d414 check 0, review PASS (18:49) → continuation sends 1 question to research → a worker
+session submits research for conversionRates (19:14, awaiting the evidence gate) → the Brain planner re-reads
+NEEDS_EVIDENCE (20:20, 20:26, 20:39). So finding → revision → recheck is demonstrated live; finding → research
+work → worker result is demonstrated; a revision built on that research result has **not yet** happened.
+
+**Defect found and fixed here** — pools UNKNOWN on production: the report runs in a fresh `goalsCli` process that holds no
+earlier utilization reading, and the live read did not finish within the 20 s interactive bound, so both pools read
+`engineering watchdog utilization unavailable` and the known-work forecast stayed UNKNOWN. Correction: the one-shot report
+waits up to 150 s for a live reading, and a missing reading now names the watchdog's own reason
+(`poolsNow(boundMs, read)`; test "a pool reading that does not arrive names why capacity is UNKNOWN").
+
+**Observed, not changed**: the report took 261.6 s on production while the database pool was saturated (19:33 event: 8/8
+connections, 12 waiting), which is why the interactive MCP `brain_planning_report` (60 s) times out; the CLI route is the
+working authenticated entry point. The same CONDITIONAL revision is re-published as PLANNING_FINAL on every continuation
+pass (8 times in 2.5 h): repeated events, no state change.
