@@ -442,13 +442,16 @@ const reportTool: McpTool = {
   name: 'brain_planning_report',
   title: 'Planning: progress, time, cost and forecast',
   description:
-    'One goal’s planning report, read from Brain’s rows: what is running, waiting, blocked or complete; what delayed or failed; ' +
-    'what remains; each finding routed to its return path (research, recalculation, candidate development, delivery ' +
-    'verification, revision, or engineering repair of Brain) and grouped by mechanism, with what each revision repaired and ' +
-    'which repairs were ineffective; time per stage (active, queue, retries, loop); compute and money (GPU pool measured ' +
-    'spend, retained storage, the flat subscription — estimates never added to charges); this plan’s readiness apart from ' +
-    'Brain’s general reliability; and a completion forecast with its basis, uncertainty, bottleneck, the requested deadline ' +
-    'kept apart, the smallest calibration where durations are unmeasured, and what one more or one fewer worker would change. ' +
+    'One goal’s planning report, read from Brain’s rows. `errors` names anything unreadable (an unreadable continuation is an ' +
+    'error, never an empty list). `progress`: readiness (ACHIEVED, NOT_ACHIEVED or EXPERIMENT_PUBLISHED_NOT_ACHIEVED), workflow ' +
+    '(ADVANCING, STALLED, IDLE, STOPPED) and general reliability (the latest planningReliability bench row) kept apart; requirements ' +
+    'satisfied (with the revision that resolved them), unresolved, exhausted (an approach spent on unchanged inputs — its requirement ' +
+    'still open), waiting and blocked; failed or cancelled work. `time`: elapsed, worker-held and waiting per stage from lease ' +
+    'history (active compute is UNKNOWN). `compute`: each pool’s current capacity (KNOWN, ZERO or UNKNOWN), GPU spend for the ' +
+    'calendar day and the rolling 24 h, retained storage, the flat subscription. `forecast`: `knownWork` (drain of the schedulable ' +
+    'work listed now, on the scheduler with current pool capacity and dependencies) apart from `outcome` (the requested planning ' +
+    'outcome: a measured base rate or UNKNOWN), external waits, the calibration that would make an UNKNOWN known, and `whatIf` per ' +
+    'real resource change (another session, more GPU concurrency, another GPU, another card or model, CPU) with its incremental cost. ' +
     'Every figure says whether it is MEASURED, DERIVED, FORECAST or UNKNOWN, and its source.',
   inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
   annotations: { title: 'Planning: report', ...READ_ONLY },

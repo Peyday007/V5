@@ -25,10 +25,13 @@ import {
   groupByMechanism,
   ineffectiveRepairs,
   mechanismOf,
+  itemTiming,
   planningMeter,
   repairsAcross,
   routeFinding,
+  type Figure,
   type Finding,
+  type MeterAction,
   type MeterInput,
 } from '../server/domain/planningCycle.ts';
 import { reviewsVisibleTo, type PlanExecutor } from '../server/domain/planReady.ts';
@@ -121,10 +124,13 @@ function meterInput(over: Partial<MeterInput> = {}): MeterInput {
     goalId: 'goal_1', now: at(600), items: [], events: [{ kind: 'PLANNING_CONTRACT', at: at(0) }],
     continuation: { status: 'ACTIVE', reason: 'r', actions: [] }, contract: { targetCents: null, windowDays: null, deadline: null },
     readiness: { goalStatus: 'NO_PUBLISHED_PLAN', satisfiesGoal: false, currentRevision: 'rev_1', checkProblems: 2 },
-    samples: [], capacity: {}, gpu: null, subscriptionUsdPerMonth: null, routed: [], repairs: [], history: [], reliability: null, ...over,
+    samples: [], queueSamples: [], pools: { ROUTINES: { capacity: 2, running: 0, waiting: 0 }, FREE_LANE: { capacity: 4, running: 0, waiting: 0 } }, poolsSource: 'test pools',
+    gpu: null, subscriptionUsdPerMonth: null, routed: [], repairs: [], history: [], reliability: null, ...over,
   };
 }
 const samples = (kind: string, minutes: number[]) => minutes.map((m) => ({ kind, minutes: m, failed: false, source: `work_items ${kind}` }));
+const measuredDurations = [...samples('RESEARCH', [30, 30, 30, 40]), ...samples('PLAN_REVIEW', [10, 10, 12]), ...samples('PLAN_CONTINUE', [20, 20, 20]), ...samples('PLAN_VERIFY', [5, 5, 5])];
+const action = (key: string, kind: string, state = 'READY', over: Partial<MeterAction> = {}): MeterAction => ({ key, kind, state, why: `${kind} ${key}`, resolves: `requirement of ${key}`, ...over });
 function figures(x: unknown, out: { kind: string; source: string }[] = []): { kind: string; source: string }[] {
   if (x && typeof x === 'object') {
     const o = x as Record<string, unknown>;
@@ -134,95 +140,202 @@ function figures(x: unknown, out: { kind: string; source: string }[] = []): { ki
   return out;
 }
 
-describe('the planning meter and forecast', () => {
-  it('reports time per stage, status and progress, each figure with its kind and source', () => {
+describe('progress and completion semantics (correction 2026-12-01)', () => {
+  it('an exhausted approach is not progress: its requirement stays unresolved and listed with it', () => {
+    const m = planningMeter(meterInput({ continuation: { status: 'STOP_PROPOSED', reason: 'r', actions: [action('evaluate:b', 'EVALUATE_OPENING', 'EXHAUSTED', { why: 'evaluated on unchanged inputs', resolves: 'whether opening b can carry the goal' })] } }));
+    expect(m.progress.satisfied).toEqual([]);
+    expect(m.progress.exhausted).toEqual([expect.objectContaining({ key: 'evaluate:b', approachSpent: 'evaluated on unchanged inputs', stillUnresolved: 'whether opening b can carry the goal' })]);
+    expect(m.progress.unresolved).toEqual([]);
+  });
+
+  it('satisfied requires outcome evidence: a mechanism a later revision no longer has', () => {
+    const f = (code: string, rev: string) => routeFinding({ origin: 'CHECK', code, basis: 'MISSING_EVIDENCE', detail: `${code} d`, revisionId: rev, at: at(0) });
+    const repairs = repairsAcross([{ revisionId: 'r1', at: at(0), findings: [f('CHAIN_STEP_MISSING', 'r1')] }, { revisionId: 'r2', at: at(5), findings: [] }]);
+    expect(planningMeter(meterInput({ repairs })).progress.satisfied).toEqual([expect.objectContaining({ evidence: expect.stringMatching(/revision r2/) })]);
+  });
+
+  it('failed and cancelled work is reported as failed, never as completed progress', () => {
+    const m = planningMeter(meterInput({ items: [
+      { id: 'w1', workType: 'PLAN_REVIEW', state: 'FAILED', createdAt: at(0), leasedAt: at(1), completedAt: at(9), attempts: 3, workerId: 'r', failure: 'PROVIDER' },
+      { id: 'w2', workType: 'PLAN_CONTINUE', state: 'CANCELLED', createdAt: at(0), leasedAt: null, completedAt: at(2), attempts: 0, workerId: null, failure: null },
+    ] }));
+    expect(m.status.completeItems).toBe(0);
+    expect(m.progress.failedWork.map((x) => x.state)).toEqual(['FAILED', 'CANCELLED']);
+  });
+
+  it('unreadable continuation data is an explicit error and UNKNOWN, never an empty (complete) list', () => {
+    const m = planningMeter(meterInput({ continuation: null, continuationError: 'connection reset' }));
+    expect(m.errors[0]).toMatch(/CONTINUATION_UNREADABLE: connection reset/);
+    expect(m.progress.unresolved).toBeNull();
+    expect(m.progress.workflow.state).toBe('UNKNOWN');
+    expect(m.forecast).toEqual({ error: expect.stringMatching(/CONTINUATION_UNREADABLE/) });
+  });
+
+  it('no queued work while the objective is unmet is not completion', () => {
+    const m = planningMeter(meterInput({ continuation: { status: 'BLOCKED', reason: 'contact authority', actions: [action('auth', 'OWNER_AUTHORIZATION', 'BLOCKED', { dependency: { kind: 'AUTHORITY', ref: 'CONTACT_BUYER', resumeWhen: 'the owner grants CONTACT_BUYER' } })] } }));
+    const f = m.forecast as Exclude<typeof m.forecast, { error: string }>;
+    expect(f.knownWork).toMatchObject({ at: null, kind: 'UNKNOWN', source: expect.stringMatching(/not completion of the objective/) });
+    expect(f.outcome.kind).toBe('UNKNOWN');
+    expect(m.progress.readiness.outcome).toBe('NOT_ACHIEVED');
+    expect(m.progress.blocked).toEqual([expect.objectContaining({ resumeWhen: 'the owner grants CONTACT_BUYER' })]);
+  });
+
+  it('a published conditional experiment stays distinct from an accepted executable plan', () => {
+    const m = planningMeter(meterInput({ readiness: { goalStatus: 'EXPERIMENT_NOT_QUALIFYING', satisfiesGoal: false, currentRevision: 'r1', checkProblems: 0, publishedStance: 'CONDITIONAL' } }));
+    expect(m.progress.readiness).toMatchObject({ outcome: 'EXPERIMENT_PUBLISHED_NOT_ACHIEVED', publishedStance: 'CONDITIONAL' });
+  });
+
+  it('keeps readiness, workflow activity and general reliability as three separate states', () => {
     const m = planningMeter(meterInput({
-      items: [
-        { id: 'w1', workType: 'PLAN_REVIEW', state: 'SUCCEEDED', createdAt: at(0), leasedAt: at(30), completedAt: at(50), attempts: 2, workerId: 'r', failure: null },
-        { id: 'w2', workType: 'PLAN_VERIFY', state: 'FAILED', createdAt: at(0), leasedAt: at(5), completedAt: at(15), attempts: 3, workerId: 'v', failure: 'PROVIDER' },
-        { id: 'w3', workType: 'PLAN_CONTINUE', state: 'QUEUED', createdAt: at(500), leasedAt: null, completedAt: null, attempts: 0, workerId: null, failure: null },
-      ],
-      continuation: { status: 'BLOCKED', reason: 'contact authority', actions: [{ key: 'auth', kind: 'OWNER_AUTHORIZATION', state: 'BLOCKED', why: 'needs CONTACT_BUYER', dependency: { resumeWhen: 'the owner grants CONTACT_BUYER' } }] },
+      items: [{ id: 'w1', workType: 'PLAN_CONTINUE', state: 'SUCCEEDED', createdAt: at(500), leasedAt: at(510), completedAt: at(540), attempts: 1, workerId: 'a', failure: null }],
+      reliability: { metrics: { accuracy: 0.9 }, sha: 'abc', ranAt: at(0) },
     }));
-    const review = m.time.stages.find((s) => s.workType === 'PLAN_REVIEW')!;
-    expect(review.activeMin).toMatchObject({ value: 20, kind: 'MEASURED' });
-    expect(review.queueMin).toMatchObject({ value: 30, kind: 'MEASURED' });
-    expect(review.retries.value).toBe(1);
-    expect(m.time.loopMin).toMatchObject({ value: 600, kind: 'DERIVED' });
-    expect(m.status.queued).toHaveLength(1);
-    expect(m.status.blocked[0]).toMatchObject({ resumeWhen: 'the owner grants CONTACT_BUYER' });
-    expect(m.failures).toEqual([{ id: 'w2', workType: 'PLAN_VERIFY', cause: 'PROVIDER' }]);
-    expect(m.time.externalWaits.map((w) => w.kind)).toEqual(['OWNER_AUTHORIZATION']);
-    for (const f of figures(m)) {
-      expect(['MEASURED', 'DERIVED', 'FORECAST', 'UNKNOWN']).toContain(f.kind);
-      expect(f.source.length).toBeGreaterThan(3);
-    }
-  });
-
-  it('keeps actual charges apart from estimates, never invoices an estimate, never divides the subscription per goal', () => {
-    const m = planningMeter(meterInput({ gpu: { status: 'RUNNING', usdPerHour: 0.59, spentUsd24h: 3.2, storageUsdPerMonth: 7, source: 'RUNPOD_POD samples' } }));
-    expect(m.compute.gpu.actualSpend24h).toMatchObject({ value: 3.2, kind: 'MEASURED' });
-    expect(m.compute.gpu.retainedStoragePerMonth).toMatchObject({ value: 7, kind: 'MEASURED' });
-    expect(m.compute.subscription).toMatchObject({ value: null, kind: 'UNKNOWN' });
-    expect(m.compute.estimatedModelUsage).toMatchObject({ value: null, kind: 'UNKNOWN' });
-    expect(m.compute.subscription.source).toMatch(/never divided per goal/);
-  });
-
-  it('keeps this plan’s readiness apart from Brain’s general planning reliability', () => {
-    const m = planningMeter(meterInput({ reliability: { score: 27, of: 30, source: 'bench planningReliability run X' } }));
-    expect(m.progress.readiness).toMatchObject({ goalStatus: 'NO_PUBLISHED_PLAN', satisfiesObjective: false });
-    expect(m.progress.generalReliability).toMatchObject({ value: 0.9, kind: 'DERIVED', source: 'bench planningReliability run X' });
+    expect(m.progress.readiness.outcome).toBe('NOT_ACHIEVED');
+    expect(m.progress.workflow.state).toBe('ADVANCING');
+    expect(m.progress.generalReliability).toMatchObject({ metrics: { accuracy: 0.9 }, kind: 'MEASURED', source: expect.stringMatching(/sha abc/) });
+    expect(planningMeter(meterInput()).progress.generalReliability).toMatchObject({ metrics: null, kind: 'UNKNOWN', source: expect.stringMatching(/evolution_results/) });
+    const stalled = planningMeter(meterInput({ continuation: { status: 'ACTIVE', reason: 'r', actions: [action('e1', 'EVALUATE_OPENING')] } }));
+    expect(stalled.progress.workflow.state).toBe('STALLED');
   });
 
   it('completed tasks with an unresolved delivery dependency are not the outcome', () => {
     const m = planningMeter(meterInput({
       items: [{ id: 'w1', workType: 'PLAN_CONTINUE', state: 'SUCCEEDED', createdAt: at(0), leasedAt: at(1), completedAt: at(9), attempts: 1, workerId: 'a', failure: null }],
-      continuation: { status: 'ACTIVE', reason: 'fulfilment unverified', actions: [{ key: 'alt:fulfil', kind: 'EVALUATE_ALTERNATIVE', state: 'READY', why: 'no established fulfiller' }] },
+      continuation: { status: 'ACTIVE', reason: 'fulfilment unverified', actions: [action('alt:fulfil', 'EVALUATE_ALTERNATIVE')] },
     }));
     expect(m.status.completeItems).toBe(1);
-    expect(m.progress.readiness.satisfiesObjective).toBe(false);
-    expect(m.progress.remaining).toEqual([expect.objectContaining({ kind: 'EVALUATE_ALTERNATIVE', state: 'READY' })]);
+    expect(m.progress.readiness.outcome).toBe('NOT_ACHIEVED');
+    expect(m.progress.unresolved).toEqual([expect.objectContaining({ kind: 'EVALUATE_ALTERNATIVE', state: 'READY' })]);
+  });
+});
+
+describe('timing, attempts and spend windows', () => {
+  it('elapsed, worker-held and waiting come from every lease; active compute is UNKNOWN', () => {
+    const item = { id: 'w', workType: 'PLAN_REVIEW', state: 'SUCCEEDED', createdAt: at(0), leasedAt: at(40), completedAt: at(50), attempts: 2, workerId: 'r', failure: null,
+      leases: [{ claimedAt: at(5), endedAt: at(20), heldMs: 15 * 60_000, outcome: 'BIN_LEASE_EXPIRED' }, { claimedAt: at(40), endedAt: at(50), heldMs: 10 * 60_000, outcome: 'BIN_TERMINAL:COMPLETE' }] };
+    const t = itemTiming(item, at(600));
+    expect(t.elapsed).toMatchObject({ value: 50, kind: 'MEASURED' });
+    expect(t.workerHeld).toMatchObject({ value: 25, kind: 'MEASURED' });
+    expect(t.waiting).toMatchObject({ value: 25, kind: 'DERIVED' });
+    expect(t.activeCompute).toMatchObject({ value: null, kind: 'UNKNOWN' });
+    expect(t.attempts.value).toBe(2);
+    // Without lease history, a retried item's last lease is only a lower bound.
+    const floor = itemTiming({ ...item, leases: undefined }, at(600));
+    expect(floor.workerHeld).toMatchObject({ value: 10, kind: 'DERIVED', source: expect.stringMatching(/lower bound/) });
   });
 
-  it('with no performance data the finish is UNKNOWN and names the smallest calibration — no default, no factor', () => {
-    const remaining = [{ key: 'q1', kind: 'RESEARCH_QUESTION', state: 'READY', why: 'price unknown' }, { key: 'rv', kind: 'REVIEW_REVISION', state: 'WAITING', why: 'review' }];
-    const f = forecastCompletion(meterInput({ samples: samples('RESEARCH', [20]) }), remaining);
-    expect(f.predictedFinish).toMatchObject({ at: null, kind: 'UNKNOWN' });
+  it('names spend by its window: calendar day vs rolling 24 h; no samples is UNKNOWN, not $0', () => {
+    const gpu = { status: 'RUNNING', usdPerHour: 0.59, calendarDayUsd: 1.1, rolling24h: { dollars: 3.2, samples: 280, unpricedRunningSamples: 0 }, storageUsdPerMonth: 7, jobsPerRunningHour: 30, concurrencyTarget: 12, source: 'gpuStatus' };
+    const m = planningMeter(meterInput({ gpu }));
+    const g = m.compute.gpu as { calendarDayUtc: Figure; rolling24h: Figure; retainedStoragePerMonth: Figure };
+    expect(g.calendarDayUtc).toMatchObject({ value: 1.1, kind: 'MEASURED', source: expect.stringMatching(/00:00 UTC/) });
+    expect(g.rolling24h).toMatchObject({ value: 3.2, kind: 'MEASURED', source: expect.stringMatching(/last 24 h/) });
+    const off = planningMeter(meterInput({ gpu: { ...gpu, status: 'NOT_CONFIGURED (pod EXITED)', calendarDayUsd: null, rolling24h: { dollars: 0, samples: 0, unpricedRunningSamples: 0 } } }));
+    expect((off.compute.gpu as { rolling24h: Figure }).rolling24h).toMatchObject({ value: null, kind: 'UNKNOWN' });
+    expect((off.compute.gpu as { calendarDayUtc: Figure }).calendarDayUtc.kind).toBe('UNKNOWN');
+    expect(planningMeter(meterInput({ gpu: null })).compute.gpu).toMatchObject({ status: 'UNREAD' });
+  });
+});
+
+describe('the completion forecast (correction 2026-12-01)', () => {
+  const fc = (over: Partial<MeterInput>, acts: MeterAction[]) => forecastCompletion(meterInput({ samples: measuredDurations, ...over }), acts);
+
+  it('historical workers are not capacity: a pool with zero capacity, or no reading, gives no finite forecast', () => {
+    const zero = fc({ pools: { ROUTINES: { capacity: 0, running: 0, waiting: 3 }, FREE_LANE: { capacity: 4, running: 0, waiting: 0 } } }, [action('r', 'REVIEW_REVISION')]);
+    expect(zero.knownWork).toMatchObject({ at: null, kind: 'UNKNOWN', source: expect.stringMatching(/ROUTINES has zero capacity/) });
+    const unknownCap = fc({ pools: { FREE_LANE: { capacity: 4, running: 0, waiting: 0 } } }, [action('r', 'REVIEW_REVISION')]);
+    expect(unknownCap.knownWork).toMatchObject({ kind: 'UNKNOWN', source: expect.stringMatching(/ROUTINES capacity is UNKNOWN/) });
+    expect(unknownCap.calibration.join(' ')).toMatch(/read the ROUTINES pool/);
+    expect(fc({}, [action('r', 'REVIEW_REVISION')]).knownWork.kind).toBe('FORECAST');
+  });
+
+  it('keeps dependencies and lets independent pools overlap', () => {
+    // A continuation (20 min) then its review (12 p80) on ROUTINES; research (40 p80) runs alongside on FREE_LANE.
+    const f = fc({}, [action('c', 'EVALUATE_OPENING'), action('r', 'REVIEW_REVISION'), action('q', 'RESEARCH_QUESTION')]);
+    const planned = f.knownWork.uncertainty!.plannedMin.value!;
+    expect(planned).toBeLessThan(20 + 12 + 40);
+    expect(planned).toBeGreaterThanOrEqual(40);
+    // The review waits for the continuation: with only them it is sequential, never parallel.
+    const seq = fc({ pools: { ROUTINES: { capacity: 5, running: 0, waiting: 0 }, FREE_LANE: { capacity: 4, running: 0, waiting: 0 } } }, [action('c', 'EVALUATE_OPENING'), action('r', 'REVIEW_REVISION')]);
+    expect(seq.knownWork.uncertainty!.plannedMin.value).toBeGreaterThanOrEqual(20 + 10);
+    expect(seq.constraints.sequential.join(' ')).toMatch(/PLAN_REVIEW r after 1/);
+  });
+
+  it('two workers on one constrained pool contend; more slots on that pool overlap them', () => {
+    const acts = [action('q1', 'RESEARCH_QUESTION'), action('q2', 'RESEARCH_QUESTION')];
+    const one = fc({ pools: { ROUTINES: { capacity: 2, running: 0, waiting: 0 }, FREE_LANE: { capacity: 1, running: 0, waiting: 0 } } }, acts);
+    const two = fc({ pools: { ROUTINES: { capacity: 2, running: 0, waiting: 0 }, FREE_LANE: { capacity: 2, running: 0, waiting: 0 } } }, acts);
+    expect(one.knownWork.uncertainty!.plannedMin.value!).toBeGreaterThan(two.knownWork.uncertainty!.plannedMin.value!);
+  });
+
+  it('running work counts by its elapsed time, and an overrun has no remaining-time guarantee', () => {
+    const items = [{ id: 'wi_r', workType: 'PLAN_REVIEW', state: 'LEASED', createdAt: at(500), leasedAt: at(595), completedAt: null, attempts: 1, workerId: 'r', failure: null }];
+    const acts = [action('item:wi_r', 'REVIEW_REVISION', 'WAITING', { dependency: { kind: 'WORK_ITEM', ref: 'wi_r', resumeWhen: 'done' } })];
+    const fresh = fc({ items }, acts);
+    expect(fresh.knownWork.kind).toBe('FORECAST');
+    expect(fresh.knownWork.uncertainty!.plannedMin.value!).toBeLessThan(12);
+    const overrun = fc({ items: [{ ...items[0]!, leasedAt: at(400) }] }, acts);
+    expect(overrun.knownWork).toMatchObject({ kind: 'UNKNOWN', source: expect.stringMatching(/no remaining-time guarantee/) });
+  });
+
+  it('separates the known-work drain from the requested outcome; external waits stay visible', () => {
+    const f = fc({}, [action('c', 'EVALUATE_OPENING'), action('auth', 'OWNER_AUTHORIZATION', 'BLOCKED', { dependency: { kind: 'AUTHORITY', ref: 'CONTACT_BUYER', resumeWhen: 'the owner grants CONTACT_BUYER' } })]);
+    expect(f.knownWork).toMatchObject({ kind: 'FORECAST', scope: expect.stringMatching(/currently known schedulable work only/) });
+    expect(f.outcome).toMatchObject({ at: null, kind: 'UNKNOWN', source: expect.stringMatching(/unbounded/) });
+    expect(f.externalWaits).toEqual([expect.objectContaining({ kind: 'OWNER_AUTHORIZATION', resumeWhen: 'the owner grants CONTACT_BUYER' })]);
+    expect(f.conditionalInternal).toMatch(/if every external wait ended now/);
+    // A measured base rate of goals that reached a qualifying plan gives the outcome a forecast, labelled as such.
+    const based = fc({ outcomeDurations: [600, 900, 1200] }, [action('c', 'EVALUATE_OPENING')]);
+    expect(based.outcome).toMatchObject({ kind: 'FORECAST', scope: expect.stringMatching(/base rate/) });
+  });
+
+  it('missing performance data: UNKNOWN with the smallest calibration, no default and no factor', () => {
+    const f = forecastCompletion(meterInput({ samples: samples('RESEARCH', [20]) }), [action('q1', 'RESEARCH_QUESTION'), action('r', 'REVIEW_REVISION')]);
+    expect(f.knownWork).toMatchObject({ at: null, kind: 'UNKNOWN' });
     expect(f.calibration).toEqual(expect.arrayContaining([expect.stringMatching(/complete 2 more RESEARCH/), expect.stringMatching(/complete 3 more PLAN_REVIEW/)]));
-    expect(f.whatIf.every((w) => w.timeSavedMin.kind === 'UNKNOWN')).toBe(true);
   });
 
-  it('with measured durations: a forecast with basis, uncertainty and bottleneck, the deadline kept apart, and the compute what-if', () => {
-    const remaining = [1, 2, 3, 4].map((i) => ({ key: `q${i}`, kind: 'RESEARCH_QUESTION', state: 'READY', why: 'x' })).concat([{ key: 'rv', kind: 'REVIEW_REVISION', state: 'WAITING', why: 'review' }]);
-    const input = meterInput({
-      samples: [...samples('RESEARCH', [30, 30, 30, 40]), ...samples('PLAN_REVIEW', [10, 10, 12])],
-      capacity: { RESEARCH: 1, PLAN_REVIEW: 1 },
-      contract: { targetCents: null, windowDays: 14, deadline: '2026-12-14T00:00:00.000Z' },
-      gpu: { status: 'RUNNING', usdPerHour: 0.59, spentUsd24h: 1, storageUsdPerMonth: null, source: 'samples' },
-    });
-    const f = forecastCompletion(input, remaining);
-    expect(f.predictedFinish.kind).toBe('FORECAST');
-    expect(f.predictedFinish.at).not.toBe('2026-12-14T00:00:00.000Z');
-    expect(f.requestedDeadline).toMatchObject({ at: '2026-12-14T00:00:00.000Z', source: expect.stringMatching(/never moved/) });
-    expect(f.bottleneck).toBe('RESEARCH');
-    expect(f.uncertainty!.optimisticMin.value!).toBeLessThan(f.uncertainty!.plannedMin.value!);
-    expect(f.constraints).toMatchObject({ computeAccelerable: ['RESEARCH'], subscriptionBound: ['PLAN_REVIEW'] });
-    const more = f.whatIf.find((w) => w.change === '+1 worker on RESEARCH')!;
-    expect(more.current).toBe('1 worker(s) on RESEARCH');
-    expect(more.timeSavedMin.value!).toBeGreaterThan(0);
-    expect(more.addedCost.kind).toBe('FORECAST');
-    expect(more.supportingMeasurements).toMatch(/4 completed RESEARCH/);
-    expect(f.whatIf.find((w) => w.change === '+1 worker on PLAN_REVIEW')!.addedCost.kind).toBe('UNKNOWN');
-    // Earlier forecasts that ran 1.5× short correct this one, from three finished goals or more.
-    const corrected = forecastCompletion({ ...input, history: [1, 2, 3].map((i) => ({ goalId: `g${i}`, forecastMin: 100, actualMin: 150 })) }, remaining);
-    expect(corrected.biasCorrection).toMatchObject({ value: 1.5, kind: 'MEASURED' });
-    expect(Date.parse(corrected.predictedFinish.at!)).toBeGreaterThan(Date.parse(f.predictedFinish.at!));
+  it('calibrates only against what a forecast predicted', () => {
+    const acts = [action('c', 'EVALUATE_OPENING')];
+    const base = fc({}, acts);
+    const biased = fc({ history: [1, 2, 3].map((i) => ({ goalId: `g${i}`, predicts: 'KNOWN_WORK' as const, forecastMin: 100, actualMin: 150 })) }, acts);
+    expect(biased.biasCorrection).toMatchObject({ value: 1.5, kind: 'MEASURED' });
+    expect(Date.parse(biased.knownWork.at!)).toBeGreaterThan(Date.parse(base.knownWork.at!));
+    // Outcome predictions never calibrate the known-work drain.
+    const wrong = fc({ history: [1, 2, 3].map((i) => ({ goalId: `g${i}`, predicts: 'OUTCOME' as const, forecastMin: 100, actualMin: 900 })) }, acts);
+    expect(wrong.biasCorrection.kind).toBe('UNKNOWN');
+  });
+});
+
+describe('resource changes are evidence-based', () => {
+  const acts = [action('c', 'EVALUATE_OPENING'), action('c2', 'EVALUATE_OPENING'), action('q', 'RESEARCH_QUESTION')];
+  const gpu = { status: 'RUNNING', usdPerHour: 0.59, calendarDayUsd: 0, rolling24h: null, storageUsdPerMonth: null, jobsPerRunningHour: 30, concurrencyTarget: 12, source: 'gpuStatus' };
+  const changes = (over: Partial<MeterInput> = {}) => forecastCompletion(meterInput({ samples: measuredDurations, pools: { ROUTINES: { capacity: 1, running: 0, waiting: 0 }, FREE_LANE: { capacity: 2, running: 0, waiting: 0 } }, gpu, ...over }), acts).whatIf;
+  const named = (list: ReturnType<typeof changes>, prefix: string) => list.find((c) => c.change.startsWith(prefix))!;
+
+  it('another session is scheduled on its own pool; the GPU changes have no assumed scaling', () => {
+    const w = changes();
+    expect(named(w, 'ADD_SESSION').timeSavedMin).toMatchObject({ kind: 'FORECAST' });
+    expect(named(w, 'ADD_SESSION').timeSavedMin.value!).toBeGreaterThan(0);
+    expect(named(w, 'GPU_CONCURRENCY')).toMatchObject({ timeSavedMin: { kind: 'UNKNOWN' }, incrementalCostUsd: { value: 0, kind: 'DERIVED' } });
+    expect(named(w, 'GPU_CONCURRENCY').calibration).toMatch(/target \+1/);
+    expect(named(w, 'ADD_GPU')).toMatchObject({ timeSavedMin: { kind: 'UNKNOWN' }, incrementalCostUsd: { kind: 'FORECAST' } });
+    expect(named(w, 'ADD_GPU').totalCostNote).toMatch(/only the added card is incremental/);
+    expect(named(w, 'CHANGE_GPU_OR_MODEL').timeSavedMin.source).toMatch(/not ready|no benchmark/i);
+    expect(named(w, 'CPU_ONLY').timeSavedMin).toMatchObject({ value: 0, kind: 'DERIVED' });
+    expect(named(w, 'REMOVE_SESSION').timeSavedMin.kind).toBe('UNKNOWN');
   });
 
-  it('a search waiting only on the owner has an UNKNOWN finish that says what it waits on', () => {
-    const f = forecastCompletion(meterInput(), [{ key: 'a', kind: 'OWNER_AUTHORIZATION', state: 'BLOCKED', why: 'contact' }]);
-    expect(f.predictedFinish).toMatchObject({ at: null, kind: 'UNKNOWN', source: expect.stringMatching(/external/) });
-    expect(f.bottleneck).toBe('EXTERNAL');
+  it('an unmeasured duration leaves every time saving UNKNOWN', () => {
+    const w = forecastCompletion(meterInput({ samples: [], gpu }), acts).whatIf;
+    expect(w.every((c) => c.timeSavedMin.kind === 'UNKNOWN' || c.timeSavedMin.value === 0)).toBe(true);
+  });
+
+  it('a resource change changes the recorded forecast’s inputs', () => {
+    const a = forecastCompletion(meterInput({ samples: measuredDurations, pools: { ROUTINES: { capacity: 1, running: 0, waiting: 0 }, FREE_LANE: { capacity: 2, running: 0, waiting: 0 } } }), acts);
+    const b = forecastCompletion(meterInput({ samples: measuredDurations, pools: { ROUTINES: { capacity: 3, running: 0, waiting: 0 }, FREE_LANE: { capacity: 2, running: 0, waiting: 0 } } }), acts);
+    expect(a.knownWork.source).not.toBe(b.knownWork.source);
+    expect(a.knownWork.at).not.toBe(b.knownWork.at);
   });
 });
 
@@ -294,7 +407,8 @@ describe('the planning cycle on real Brain services', () => {
     // The report reads it: no requested deadline invented, readiness reported, every figure labelled.
     const { planningReport } = await import('../server/services/planning/planningMeter.ts');
     const report = await planningReport(goalId);
-    expect(report.forecast.requestedDeadline).toMatchObject({ at: null, kind: 'UNKNOWN' });
+    expect(report.errors).toEqual([]);
+    expect('error' in report.forecast ? null : report.forecast.requestedDeadline).toMatchObject({ at: null, kind: 'UNKNOWN' });
     expect(report.progress.readiness.goalStatus).toBe('NO_PUBLISHED_PLAN');
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
@@ -352,7 +466,14 @@ describe('the planning cycle on real Brain services', () => {
     expect(report.findings.routed.every((f) => Object.values(RETURN_PATH).includes(f.path as never))).toBe(true);
     expect(report.time.stages.map((s) => s.workType)).toContain('PLAN_REVIEW');
     expect(report.status.running.map((x) => x.id)).toContain(item.id);
-    expect(['FORECAST', 'UNKNOWN', 'DERIVED']).toContain(report.forecast.predictedFinish.kind);
+    expect(report.errors).toEqual([]);
+    const f = report.forecast as Exclude<typeof report.forecast, { error: string }>;
+    expect(['FORECAST', 'UNKNOWN']).toContain(f.knownWork.kind);
+    // The objective is not met, so its outcome forecast is never the queue drain.
+    expect(f.outcome.scope).toMatch(/requested planning outcome/);
+    expect(report.progress.readiness.outcome).toBe('NOT_ACHIEVED');
+    // The pools are read now; the test world has no utilization reading, so capacity is said to be unknown, not assumed.
+    expect(Object.keys(report.compute.pools)).toEqual(['ROUTINES', 'FREE_LANE']);
     for (const f of figures(report)) expect(['MEASURED', 'DERIVED', 'FORECAST', 'UNKNOWN']).toContain(f.kind);
   }, 300_000);
 });

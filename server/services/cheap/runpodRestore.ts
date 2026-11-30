@@ -648,7 +648,7 @@ async function terminateViaGraphql(apiKey: string, podId: string, fetchImpl?: Fe
  * — which is what `podSpec` sets anyway: `vllm serve` on the 2026 image (positional model),
  * the module path on the 2025 one (`--model`).
  */
-async function createViaGraphql(
+export async function createViaGraphql(
   apiKey: string,
   spec: Record<string, unknown>,
   recipe: PodRecipe,

@@ -158,8 +158,13 @@ export const DEFAULT_BALANCE_FLOOR_USD = 10;
 export const DEFAULT_REPLENISH_AT_USD = 75;
 /** Continuous operation stops a pod only after this much sustained idleness (no claimable GPU work, nothing in flight). */
 export const CONTINUOUS_IDLE_STOP_MS = 30 * 60_000;
-/** A 120B pod downloads ~65 GB and loads it; a RUNNING pod whose vLLM has not served for this long is restarted. */
-export const VLLM_STALL_MS = 35 * 60_000;
+/**
+ * A RUNNING pod whose vLLM has not served for this long is restarted. A 120B pod downloads ~65 GB and loads it; a
+ * community host pulls the vLLM image itself slowly — measured 2026-11-30 (runpod-diagnose 46487780217, RTX A4500
+ * community): 25 min pulling a 4.9 GB layer, vLLM answering at minute 32. Thirty-five minutes restarted such a pod just
+ * before it would have served; fifty leaves the measured cold start room.
+ */
+export const VLLM_STALL_MS = 50 * 60_000;
 /** Restarts of a pod whose vLLM never served before it is replaced from the recipe on another host. */
 export const MAX_VLLM_RESTARTS = 2;
 /** How often the supervisor reads the account's balance. */

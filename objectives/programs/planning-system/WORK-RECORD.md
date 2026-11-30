@@ -94,3 +94,56 @@ source item or drift). This file records what the ledger cannot: decisions, what
 1. Merge into `production`, watch the Postgres suite and Deploy to termination, verify `brain_planning_report` on
    production.
 2. When the owner authorizes the bench spend: run the A40/L40 bench and record accepted work, latency, memory and $/accepted.
+
+## Correction 2026-12-01: progress, forecast, resource and timing semantics
+
+Owner's correction assignment (2026-12-01), against production snapshot `36ded18`. Branch restarted from canonical
+`dc86575` (after #1411 and #1415 from other sessions; their changes to `planningMeter.ts` — the exported `gpuReading`
+the research report reuses — were kept and corrected with it).
+
+### Confirmed causes and corrections (PR #1417)
+
+| defect (confirmed in code) | correction | test (`tests/planningSystemCycle.test.ts`) |
+|---|---|---|
+| EXHAUSTED actions counted as `progress.satisfied` | `satisfied` = mechanisms a later revision's check no longer has (outcome evidence); `exhausted` lists the spent approach beside its still-unresolved requirement | "an exhausted approach is not progress", "satisfied requires outcome evidence" |
+| failed/cancelled work counted in throughput | `progress.failedWork`; only SUCCEEDED counts as completed | "failed and cancelled work…" |
+| unreadable continuation silently became an empty list | `errors: CONTINUATION_UNREADABLE …`, requirement lists `null`, forecast `{ error }` | "unreadable continuation data…" |
+| "no schedulable actions" read as done | `knownWork` UNKNOWN "not completion of the objective"; `outcome` separate | "no queued work while the objective is unmet…" |
+| conditional experiment vs accepted plan | `readiness.outcome` ACHIEVED / NOT_ACHIEVED / EXPERIMENT_PUBLISHED_NOT_ACHIEVED + `publishedStance` | "a published conditional experiment…" |
+| readiness / activity / reliability conflated, reliability always null | three fields; activity ADVANCING / STALLED / IDLE / STOPPED from the last 24 h; reliability = latest `evolution_results` row for `planningReliability`, else UNKNOWN naming the recording step | "keeps readiness, workflow activity and general reliability…" |
+| capacity = distinct historical workers; forecast forced ≥ 1 worker | capacity = each pool's current reading (`engineering/watchdog` utilization): KNOWN slots / ZERO / UNKNOWN; ZERO or UNKNOWN → no finite forecast + calibration | "historical workers are not capacity…" |
+| dependencies built then cleared; work summed by stage | `deadlinePlan.schedule` extended with per-pool capacity (`SchedulePools`); the forecast keeps review-after-continuation and verify-after-research edges; independent pools overlap; one pool contends | "keeps dependencies…", "two workers on one constrained pool…" |
+| running tasks re-forecast at full duration | remaining = p80×attempts − elapsed; past it → UNKNOWN, "no remaining-time guarantee" | "running work counts by its elapsed time…" |
+| queue drain presented as completion; external blockers beside a finite forecast | `knownWork` (scope: currently known schedulable work) vs `outcome` (base rate of goals that reached a qualifying plan, ≥ 3, else UNKNOWN: unbounded further work); `externalWaits`, `conditionalInternal` | "separates the known-work drain from the requested outcome…" |
+| what-if = +1 logical worker × GPU rate | one entry per real change: ADD_SESSION / REMOVE_SESSION (scheduled on ROUTINES), GPU_CONCURRENCY (time UNKNOWN, incremental $0), ADD_GPU (time UNKNOWN; incremental = added card only), CHANGE_GPU_OR_MODEL (cites the last bench), CPU_ONLY | "resource changes are evidence-based" |
+| stage timing from the last lease only, retries from all attempts | `bin_events` lease history: elapsed, worker-held (Σ leases), waiting; last-lease-only with retries is a labelled lower bound; active compute UNKNOWN | "elapsed, worker-held and waiting come from every lease…" |
+| `spentUsd24h` ← `gpuStatus.spend.todayUsd` (calendar day) | `calendarDayUtc` and `rolling24h` (RUNPOD_POD samples, read even when the GPU is unconfigured); no samples = UNKNOWN; same fix in `domain/researchMeter.ts` | "names spend by its window…" |
+| forecast cache key missed capacity/dependencies/blockers; calibration against any PLANNING_FINAL | key = known/outcome forecast, critical path, constraints, external waits, pool readings; each record names `predicts` KNOWN_WORK (actual = first continuation STATE with no schedulable work) or OUTCOME (actual = first *qualifying* PLANNING_FINAL); old records without `predicts` are not used | "calibrates only against what a forecast predicted", "a resource change changes the recorded forecast’s inputs" |
+
+Report entry point: `brain_planning_report` (connector, 60 s call limit) and, new, `goals.yml command=report goal=<id>`
+(read-only, inside the production container, no time limit; prints `REPORT_JSON` and the goal's last 40 planning events).
+
+### Rehearsal failures under CPU load (investigated, not changed)
+
+`rehearsalPositive` failed twice under load with an audit candidate reading "conservative whole-plan lower bound
+0.0%". The forecast engine is seeded and has no time budget (`revisionForecast.ts`): the 0% is a complete calculation
+over the evidence present in that run — the operational-failure bound `maxOrders × (1 − p05(success))` reaches 1 when
+the execution-success evidence is thinner (fewer verified events when verifications had not finished under load). So
+it is not a timed-out computation labelled adverse; it is thin evidence correctly read conservatively, and the label
+ADVERSE_EVIDENCE says "a finding about this plan's inputs". Open defect (not fixed here): a check taken while
+verifications of its own evidence are still queued should say so (MISSING_EVIDENCE pending verification) rather than
+ADVERSE_EVIDENCE. Both failures passed in isolation and on re-run; no assertion was weakened.
+
+### RunPod (current facts, 2026-11-30 18:35Z, `brain_operator_capacity`)
+
+- Authorization: continuous, $2.50/h, recipe `gpt-oss-120b-a100`, since 2026-11-24. GPU **not in the lane**
+  (`BRAIN_RUNPOD_MODE` not primary): research runs on the free models. Pod `y7us619p8bi0to` last observed
+  2026-11-29 10:21Z (UNOBSERVED since). Balance $173.36; spend since authorization $260.38.
+- Last bench (cheap-lane 46401467902): A40 not ready in 30 min, L40 out of stock, $0.28.
+- Both A40 diagnoses (46409556355, 46487362292) ended `FAIL fetch failed` with no pod and no charge: **cause
+  confirmed** — RunPod's REST host is unreachable from GitHub's runners (recorded 2026-11-16 in `runpodRestore.ts`),
+  and `runpod-diagnose.ts`, unlike `createPod`, had no GraphQL fallback. Fixed: the fallback runs the recipe as itself
+  and samples uptime/restarts, GPU memory, CPU and `/v1/models` every 30 s (GraphQL has no entrypoint override, so the
+  log file itself cannot be captured that way).
+- Hypothesis for the 30-minute non-start, unconfirmed until the sampled run reads: `--kv-cache-dtype fp8` on an
+  Ampere card (A40, sm_86) under vLLM 0.11, or the ~19 GB weight download with no network volume.

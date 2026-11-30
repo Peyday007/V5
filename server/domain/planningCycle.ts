@@ -243,6 +243,15 @@ export function ineffectiveRepairs(repairs: ReturnType<typeof repairsAcross>): s
 }
 
 // ----------------------------------------------------------------------------------- the meter
+//
+// Corrected 2026-12-01 (owner's correction of the planning cycle and its meters):
+//  - an EXHAUSTED approach is not progress: its requirement stays unresolved, beside the approach that was spent;
+//  - an unreadable continuation is a report error, never an empty (complete) list;
+//  - capacity is the pools' current reading (known / zero / unknown), never the count of historical workers;
+//  - the forecast keeps the dependency graph and the pools' contention, counts running work by its elapsed time, and
+//    separates the drain of currently known work from completion of the requested outcome;
+//  - a resource change names what it actually adds, and its time saving is UNKNOWN until scaling is measured;
+//  - spend is named by its window (calendar day vs rolling 24 h), and a missing reading is UNKNOWN, not zero.
 
 /** A queue row the meter reads (the planning work types and the goal's research). */
 export interface MeterItem {
@@ -255,6 +264,8 @@ export interface MeterItem {
   attempts: number;
   workerId: string | null;
   failure: string | null;
+  /** Every lease the item had (bin_events): claim time, end time and the held duration when recorded. */
+  leases?: readonly { claimedAt: string; endedAt: string | null; heldMs: number | null; outcome: string }[];
 }
 
 export interface MeterAction {
@@ -262,51 +273,77 @@ export interface MeterAction {
   kind: string;
   state: string;
   why: string;
-  dependency?: { on?: string; resumeWhen?: string } | null;
+  resolves?: string;
+  dependency?: { kind?: string; ref?: string; resumeWhen?: string } | null;
 }
 
-/** What a remaining continuation action costs to schedule: the queue work type that carries it, or none (external). */
-export const ACTION_WORK: Record<string, { kind: string; resource: 'GPU_OR_FREE_LANE' | 'SUBSCRIPTION' | 'CPU' | 'EXTERNAL' } | null> = {
-  RESEARCH_QUESTION: { kind: 'RESEARCH', resource: 'GPU_OR_FREE_LANE' },
-  VERIFY_RESEARCH: { kind: 'PLAN_VERIFY', resource: 'GPU_OR_FREE_LANE' },
-  REVIEW_REVISION: { kind: 'PLAN_REVIEW', resource: 'SUBSCRIPTION' },
-  CHALLENGE_STOP: { kind: 'PLAN_REVIEW', resource: 'SUBSCRIPTION' },
-  EVALUATE_OPENING: { kind: 'PLAN_CONTINUE', resource: 'SUBSCRIPTION' },
-  EVALUATE_ALTERNATIVE: { kind: 'PLAN_CONTINUE', resource: 'SUBSCRIPTION' },
-  REVISE_ON_AUTHORITY: { kind: 'PLAN_CONTINUE', resource: 'SUBSCRIPTION' },
-  REPLAN_STALE: { kind: 'PLAN_CONTINUE', resource: 'SUBSCRIPTION' },
-  ANSWER_STOP_OBJECTION: { kind: 'PLAN_CONTINUE', resource: 'SUBSCRIPTION' },
+export type PoolName = 'ROUTINES' | 'FREE_LANE';
+
+/** Which pool carries each continuation action, or null when nothing Brain runs carries it (an owner's act). */
+export const ACTION_WORK: Record<string, { kind: string; pool: PoolName } | null> = {
+  RESEARCH_QUESTION: { kind: 'RESEARCH', pool: 'FREE_LANE' },
+  VERIFY_RESEARCH: { kind: 'PLAN_VERIFY', pool: 'FREE_LANE' },
+  REVIEW_REVISION: { kind: 'PLAN_REVIEW', pool: 'ROUTINES' },
+  CHALLENGE_STOP: { kind: 'PLAN_REVIEW', pool: 'ROUTINES' },
+  EVALUATE_OPENING: { kind: 'PLAN_CONTINUE', pool: 'ROUTINES' },
+  EVALUATE_ALTERNATIVE: { kind: 'PLAN_CONTINUE', pool: 'ROUTINES' },
+  REVISE_ON_AUTHORITY: { kind: 'PLAN_CONTINUE', pool: 'ROUTINES' },
+  REPLAN_STALE: { kind: 'PLAN_CONTINUE', pool: 'ROUTINES' },
+  ANSWER_STOP_OBJECTION: { kind: 'PLAN_CONTINUE', pool: 'ROUTINES' },
   OWNER_AUTHORIZATION: null,
 };
+/** What each pool is, for the report: ROUTINES are subscription Claude sessions; FREE_LANE is the free models plus the GPU slot. */
+export const POOL_RESOURCE: Record<PoolName, 'SUBSCRIPTION' | 'GPU_OR_FREE_MODELS'> = { ROUTINES: 'SUBSCRIPTION', FREE_LANE: 'GPU_OR_FREE_MODELS' };
 
 /** Fewest completed runs of a kind before its duration is read as measured. */
 export const MIN_MEASURED_SAMPLES = 3;
+
+/** A pool's reading now (`engineering/watchdog.brainUtilization`): its concurrent capacity, what runs and what waits. */
+export interface PoolNow { capacity: number; running: number; waiting: number }
 
 export interface MeterInput {
   goalId: string;
   now: string;
   /** The goal's own queue rows. */
   items: readonly MeterItem[];
-  /** First and last planning events (contract, revisions, checks, reviews, publication). */
+  /** Planning events (contract, revisions, checks, reviews, publication, continuation states). */
   events: readonly { kind: string; at: string }[];
+  /** The continuation as read now; null with `continuationError` when it could not be read. */
   continuation: { status: string; reason: string; actions: readonly MeterAction[] } | null;
+  continuationError?: string | null;
   /** The goal's terms: a requested deadline is the owner's; the forecast never moves it. */
   contract: { targetCents: number | null; windowDays: number | null; deadline: string | null } | null;
-  readiness: { goalStatus: string; satisfiesGoal: boolean; currentRevision: string | null; checkProblems: number };
-  /** Duration history of the planning work kinds across every goal (completed queue rows). */
+  readiness: { goalStatus: string; satisfiesGoal: boolean; currentRevision: string | null; checkProblems: number; publishedStance?: string | null };
+  /** Worker-held durations of the planning kinds across every goal (completed leases). */
   samples: readonly DurationSample[];
-  /** Distinct workers that completed each kind in the recent window: measured capacity. */
-  capacity: Readonly<Record<string, number>>;
-  /** The shared GPU pool's measured readings, when RunPod is configured. Not attributed per goal. */
-  gpu: { status: string | null; usdPerHour: number | null; spentUsd24h: number | null; storageUsdPerMonth: number | null; source: string } | null;
+  /** Measured queue waits (created → first claim) per kind across every goal. */
+  queueSamples?: readonly { kind: string; minutes: number }[];
+  /** Each pool's current reading; a pool missing here has UNKNOWN capacity. */
+  pools: Partial<Readonly<Record<PoolName, PoolNow>>>;
+  poolsSource: string;
+  /** The shared GPU's readings. Spend is named by its window; a field with no reading is null (UNKNOWN), never 0. */
+  gpu: {
+    status: string | null;
+    usdPerHour: number | null;
+    calendarDayUsd: number | null;
+    rolling24h: { dollars: number; samples: number; unpricedRunningSamples: number } | null;
+    storageUsdPerMonth: number | null;
+    jobsPerRunningHour: number | null;
+    concurrencyTarget: number | null;
+    source: string;
+  } | null;
   /** The subscription's flat monthly invoice, when configured; null is UNKNOWN, never zero. */
   subscriptionUsdPerMonth: number | null;
   routed: readonly RoutedFinding[];
   repairs: ReturnType<typeof repairsAcross>;
-  /** Earlier recorded forecasts of goals that have since finished: what to learn the estimate's bias from. */
-  history: readonly { goalId: string; forecastMin: number; actualMin: number }[];
-  /** Brain's general planning reliability (bench `planningReliability`), kept apart from this plan's readiness. */
-  reliability: { score: number; of: number; source: string } | null;
+  /** Earlier forecasts with what they predicted and what happened to exactly that. */
+  history: readonly { goalId: string; predicts: 'KNOWN_WORK' | 'OUTCOME'; forecastMin: number; actualMin: number }[];
+  /** Loop durations (first planning event → a qualifying publication) of goals that reached their outcome. */
+  outcomeDurations?: readonly number[];
+  /** Brain's general planning reliability: the latest recorded `planningReliability` bench result, if any. */
+  reliability: { metrics: Record<string, number>; sha: string; ranAt: string } | null;
+  /** The latest RunPod benchmark on record, as the work record states it, for a GPU/model change. */
+  gpuBenchmark?: { recipe: string; outcome: string; costUsd: number | null; ref: string } | null;
 }
 
 const minutesBetween = (a: string, b: string) => Math.max(0, (Date.parse(b) - Date.parse(a)) / 60_000);
@@ -317,86 +354,144 @@ function median(xs: readonly number[]): number | null {
   const mid = Math.floor(s.length / 2);
   return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
+function quantile(xs: readonly number[], q: number): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.max(0, Math.ceil(q * s.length) - 1))]!;
+}
 
-/** The planning meter and forecast for one goal. Every figure carries its kind and source. Pure. */
+/** Capacity of a pool: KNOWN with its slots, ZERO (nothing can run it), or UNKNOWN (no reading). */
+export type Capacity = { state: 'KNOWN'; slots: number; running: number; waiting: number } | { state: 'ZERO' } | { state: 'UNKNOWN'; why: string };
+export function capacityOf(pools: MeterInput['pools'], pool: PoolName, source: string): Capacity {
+  const p = pools[pool];
+  if (!p) return { state: 'UNKNOWN', why: `no current ${pool} reading (${source})` };
+  if (!(p.capacity > 0)) return { state: 'ZERO' };
+  return { state: 'KNOWN', slots: p.capacity, running: p.running, waiting: p.waiting };
+}
+
+/**
+ * Time on one item, from its lease history when recorded: elapsed (created → done or now), worker-held (Σ leases),
+ * waiting (elapsed − held: queued, requeued after a release or an expiry). Active compute inside a lease is not
+ * measured anywhere, so it is UNKNOWN, never the lease time.
+ */
+export function itemTiming(i: MeterItem, now: string) {
+  const end = i.completedAt ?? now;
+  const elapsed = minutesBetween(i.createdAt, end);
+  const leases = i.leases ?? [];
+  let held: number | null = null;
+  let heldSource = '';
+  if (leases.length) {
+    held = sum(leases.map((l) => (l.heldMs !== null ? l.heldMs / 60_000 : minutesBetween(l.claimedAt, l.endedAt ?? end))));
+    heldSource = `bin_events: ${leases.length} lease(s), Σ held`;
+  } else if (i.leasedAt) {
+    // Only the last lease is on the row: an earlier attempt's time is not known, so with retries this is a floor.
+    held = minutesBetween(i.leasedAt, end);
+    heldSource = i.attempts > 1 ? `work_items last lease only — ${i.attempts - 1} earlier attempt(s) not recorded (a lower bound)` : 'work_items: leased_at → completed_at';
+  }
+  return {
+    elapsed: i.completedAt ? measured(elapsed, 'min', 'work_items: created_at → completed_at') : derived(elapsed, 'min', 'work_items: created_at → now (not finished)'),
+    workerHeld: held === null ? unknown('min', 'never leased') : (leases.length || i.attempts <= 1 ? measured(held, 'min', heldSource) : derived(held, 'min', heldSource)),
+    waiting: held === null ? derived(elapsed, 'min', 'elapsed, never leased') : derived(Math.max(0, elapsed - held), 'min', 'elapsed − worker-held (queue and requeue)'),
+    activeCompute: unknown('min', 'compute inside a lease is not measured; lease time includes the worker’s own waiting'),
+    attempts: measured(Math.max(i.attempts, leases.length), 'attempts', leases.length ? 'bin_events leases' : 'work_items.attempt_count'),
+  };
+}
+
+/** Planning meter for one goal. Every figure carries its kind and source. Pure. */
 export function planningMeter(input: MeterInput) {
   const rows = 'work_items for this goal';
-  const done = (i: MeterItem) => i.state === 'SUCCEEDED' || i.state === 'FAILED' || i.state === 'CANCELLED';
+  const errors: string[] = [];
+  if (!input.continuation) errors.push(`CONTINUATION_UNREADABLE: ${input.continuationError ?? 'the goal’s continuation could not be read'}; requirements, waits and the forecast are UNKNOWN, not empty`);
 
-  // --- status
+  // --- status: what the queue holds now, and whether work is actually advancing
   const running = input.items.filter((i) => i.state === 'LEASED').map((i) => ({ id: i.id, workType: i.workType, since: i.leasedAt }));
   const queued = input.items.filter((i) => i.state === 'QUEUED').map((i) => ({ id: i.id, workType: i.workType, waitingMin: derived(minutesBetween(i.createdAt, input.now), 'min', `${rows}: now − created_at`) }));
+  const succeeded = input.items.filter((i) => i.state === 'SUCCEEDED');
+  const failedItems = input.items.filter((i) => i.state === 'FAILED' || i.state === 'CANCELLED');
   const actions = input.continuation?.actions ?? [];
-  const blocked = actions.filter((a) => a.state === 'BLOCKED').map((a) => ({ key: a.key, kind: a.kind, why: a.why, resumeWhen: a.dependency?.resumeWhen ?? null }));
-  const waiting = actions.filter((a) => a.state === 'WAITING').map((a) => ({ key: a.key, kind: a.kind, why: a.why, on: a.dependency?.on ?? a.dependency?.resumeWhen ?? null }));
-  const complete = input.items.filter((i) => i.state === 'SUCCEEDED').length;
+  const recentWindowH = 24;
+  const recent = (at: string | null) => !!at && minutesBetween(at, input.now) <= recentWindowH * 60;
+  const recentCompletions = succeeded.filter((i) => recent(i.completedAt));
+  const recentRevisions = input.events.filter((e) => (e.kind === 'PLANNING_REVISION' || e.kind === 'PLANNING_CHECK') && recent(e.at));
+  const schedulableOpen = actions.filter((a) => ACTION_WORK[a.kind] && (a.state === 'READY' || a.state === 'IN_PROGRESS' || (a.state === 'WAITING' && a.dependency?.kind === 'WORK_ITEM')));
+  const activity = !input.continuation
+    ? { state: 'UNKNOWN', why: 'continuation unreadable' }
+    : input.continuation.status === 'STOPPED'
+      ? { state: 'STOPPED', why: input.continuation.reason }
+      : recentCompletions.length || recentRevisions.length || running.length
+        ? { state: 'ADVANCING', why: `${recentCompletions.length} item(s) completed and ${recentRevisions.length} revision/check event(s) in the last ${recentWindowH} h; ${running.length} leased now` }
+        : schedulableOpen.length
+          ? { state: 'STALLED', why: `${schedulableOpen.length} schedulable action(s) open and nothing completed, revised or leased in ${recentWindowH} h` }
+          : { state: 'IDLE', why: `no schedulable action open; status ${input.continuation.status}: ${input.continuation.reason}` };
 
-  // --- time, per stage (queue work type)
+  // --- time, per stage, from lease history where recorded
+  const timings = input.items.map((i) => ({ i, t: itemTiming(i, input.now) }));
   const stages = [...new Set(input.items.map((i) => i.workType))].sort().map((workType) => {
-    const own = input.items.filter((i) => i.workType === workType);
-    const active = own.filter((i) => i.leasedAt && i.completedAt).map((i) => minutesBetween(i.leasedAt!, i.completedAt!));
-    const queue = own.filter((i) => i.leasedAt).map((i) => minutesBetween(i.createdAt, i.leasedAt!));
-    const retries = sum(own.map((i) => Math.max(0, i.attempts - 1)));
+    const own = timings.filter((x) => x.i.workType === workType);
+    const add = (f: (t: ReturnType<typeof itemTiming>) => Figure, label: string): Figure => {
+      const vals = own.map((x) => f(x.t));
+      if (vals.some((v) => v.value === null)) return unknown('min', `${label}: not known for every ${workType} item`);
+      const kind: FigureKind = vals.every((v) => v.kind === 'MEASURED') ? 'MEASURED' : 'DERIVED';
+      return { value: round(sum(vals.map((v) => v.value!))), unit: 'min', kind, source: `${label} over ${own.length} ${workType} item(s)` };
+    };
     return {
       workType,
       items: own.length,
-      activeMin: active.length ? measured(sum(active), 'min', `${rows} ${workType}: Σ(completed_at − leased_at), last lease`) : unknown('min', `no completed ${workType} item`),
-      queueMin: queue.length ? measured(sum(queue), 'min', `${rows} ${workType}: Σ(leased_at − created_at)`) : unknown('min', `no leased ${workType} item`),
-      retries: measured(retries, 'attempts', `${rows} ${workType}: Σ(attempt_count − 1)`),
-      failed: measured(own.filter((i) => i.state === 'FAILED').length, 'items', `${rows} ${workType}: state FAILED`),
+      elapsedMin: add((t) => t.elapsed, 'Σ elapsed'),
+      workerHeldMin: add((t) => t.workerHeld, 'Σ worker-held'),
+      waitingMin: add((t) => t.waiting, 'Σ queue/requeue waiting'),
+      activeComputeMin: unknown('min', 'not measured inside leases'),
+      retries: measured(sum(own.map((x) => Math.max(0, (x.t.attempts.value ?? 1) - 1))), 'attempts', 'attempts − 1, per item'),
+      failedOrCancelled: measured(own.filter((x) => x.i.state === 'FAILED' || x.i.state === 'CANCELLED').length, 'items', `${rows}: FAILED or CANCELLED`),
     };
   });
   const firstAt = [...input.events.map((e) => e.at), ...input.items.map((i) => i.createdAt)].sort()[0] ?? null;
-  const finalAt = input.events.filter((e) => e.kind === 'PLANNING_FINAL').map((e) => e.at).sort().pop() ?? null;
-  const external = actions.filter((a) => a.state === 'BLOCKED' || (a.state === 'WAITING' && ACTION_WORK[a.kind] === null));
-  const repairRevisions = input.repairs.length;
-  const time = {
-    stages,
-    loopMin: firstAt
-      ? (finalAt && input.readiness.goalStatus !== 'NO_PUBLISHED_PLAN'
-        ? measured(minutesBetween(firstAt, finalAt), 'min', 'first planning event or item → latest PLANNING_FINAL')
-        : derived(minutesBetween(firstAt, input.now), 'min', 'first planning event or item → now (loop still open)'))
-      : unknown('min', 'no planning event recorded'),
-    repairRevisions: measured(repairRevisions, 'revisions', 'PLANNING_CHECK events after the first revision'),
-    externalWaits: external.map((a) => ({ key: a.key, kind: a.kind, why: a.why })),
-  };
+  const externalWaits = actions.filter((a) => a.state === 'BLOCKED' || (a.state === 'WAITING' && a.dependency?.kind !== 'WORK_ITEM')).map((a) => ({ key: a.key, kind: a.kind, state: a.state, why: a.why, resumeWhen: a.dependency?.resumeWhen ?? null }));
 
-  // --- progress: this plan's readiness, kept apart from Brain's general reliability
-  const remaining = actions.filter((a) => a.state !== 'EXHAUSTED');
+  // --- requirements: satisfied needs outcome evidence; an exhausted approach leaves its requirement unresolved
+  const resolvedByRevision = input.repairs.flatMap((r) => r.resolved.map((m) => ({ mechanism: m, evidence: `absent from revision ${r.revisionId}'s check (${r.at})` })));
   const progress = {
     readiness: {
       goalStatus: input.readiness.goalStatus,
-      satisfiesObjective: input.readiness.satisfiesGoal,
+      // A published conditional experiment is not an accepted executable plan.
+      outcome: input.readiness.satisfiesGoal ? 'ACHIEVED' : input.readiness.goalStatus === 'EXPERIMENT_NOT_QUALIFYING' ? 'EXPERIMENT_PUBLISHED_NOT_ACHIEVED' : 'NOT_ACHIEVED',
+      publishedStance: input.readiness.publishedStance ?? null,
       currentRevision: input.readiness.currentRevision,
       openCheckProblems: measured(input.readiness.checkProblems, 'problems', 'latest PLANNING_CHECK of the current revision'),
       source: 'planningState(goalId)',
     },
-    satisfied: actions.filter((a) => a.state === 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, evidence: a.why })),
-    remaining: remaining.map((a) => ({ key: a.key, kind: a.kind, state: a.state, dependsOn: a.dependency?.on ?? null })),
-    blockers: blocked,
+    workflow: activity,
+    satisfied: resolvedByRevision,
+    unresolved: input.continuation ? actions.filter((a) => a.state !== 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, state: a.state, resolves: a.resolves ?? a.why, dependsOn: a.dependency?.ref ?? null })) : null,
+    // The approach is spent (unchanged inputs); what it was meant to resolve is still open and listed with it.
+    exhausted: input.continuation ? actions.filter((a) => a.state === 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, approachSpent: a.why, stillUnresolved: a.resolves ?? a.why })) : null,
+    waiting: input.continuation ? actions.filter((a) => a.state === 'WAITING').map((a) => ({ key: a.key, kind: a.kind, on: a.dependency?.resumeWhen ?? a.dependency?.ref ?? null })) : null,
+    blocked: input.continuation ? actions.filter((a) => a.state === 'BLOCKED').map((a) => ({ key: a.key, kind: a.kind, why: a.why, resumeWhen: a.dependency?.resumeWhen ?? null })) : null,
+    failedWork: failedItems.map((i) => ({ id: i.id, workType: i.workType, state: i.state, cause: i.failure ?? 'no failure category recorded' })),
     newlyDiscovered: input.routed.filter((f) => f.revisionId === input.readiness.currentRevision).map((f) => ({ mechanism: f.mechanism, path: f.path })),
     generalReliability: input.reliability
-      ? derived(input.reliability.score / Math.max(1, input.reliability.of), 'share', input.reliability.source)
-      : unknown('share', 'no planningReliability suite reading recorded; run `npm run bench -- --suite planningReliability`'),
+      ? { metrics: input.reliability.metrics, kind: 'MEASURED' as FigureKind, source: `evolution_results suite planningReliability, sha ${input.reliability.sha}, ran ${input.reliability.ranAt}` }
+      : { metrics: null, kind: 'UNKNOWN' as FigureKind, source: 'no planningReliability result recorded in evolution_results; record one with the Evolution eval workflow (it writes evolution_results) — `npm run bench` alone prints and stores nothing' },
   };
 
-  // --- compute and money: actual charges and estimates kept apart, nothing counted twice
+  // --- compute and money
   const gpu = input.gpu;
+  const spend = gpu
+    ? {
+      status: gpu.status,
+      ratePerHour: gpu.usdPerHour === null ? unknown('USD/h', gpu.source) : measured(gpu.usdPerHour, 'USD/h', gpu.source),
+      calendarDayUtc: gpu.calendarDayUsd === null ? unknown('USD', `${gpu.source}: no spend reading for today (UTC)`) : measured(gpu.calendarDayUsd, 'USD', `${gpu.source}: since 00:00 UTC (shared pool, not attributed to this goal)`),
+      rolling24h: !gpu.rolling24h || gpu.rolling24h.samples === 0
+        ? unknown('USD', 'no RUNPOD_POD price samples in the last 24 h: spend not observed (not the same as $0)')
+        : { ...measured(gpu.rolling24h.dollars, 'USD', `RUNPOD_POD samples, last 24 h (${gpu.rolling24h.samples} samples${gpu.rolling24h.unpricedRunningSamples ? `; ${gpu.rolling24h.unpricedRunningSamples} running sample(s) unpriced, not counted` : ''})`) },
+      retainedStoragePerMonth: gpu.storageUsdPerMonth === null ? unknown('USD/month', 'no network volume configured') : measured(gpu.storageUsdPerMonth, 'USD/month', 'network volume size × published rate, billed while compute is stopped'),
+    }
+    : null;
   const compute = {
     concurrency: measured(running.length, 'items', `${rows}: state LEASED now`),
-    throughputPerHour: (() => {
-      const recent = input.items.filter((i) => i.completedAt && minutesBetween(i.completedAt, input.now) <= 24 * 60 && i.state === 'SUCCEEDED').length;
-      return measured(recent / 24, 'items/h', `${rows}: SUCCEEDED in the last 24 h ÷ 24`);
-    })(),
-    limits: Object.fromEntries(Object.entries(input.capacity).map(([k, n]) => [k, measured(n, 'workers', `distinct workers completing ${k} in the last 7 days`)])),
-    gpu: gpu
-      ? {
-        status: gpu.status,
-        ratePerHour: gpu.usdPerHour === null ? unknown('USD/h', gpu.source) : measured(gpu.usdPerHour, 'USD/h', gpu.source),
-        actualSpend24h: gpu.spentUsd24h === null ? unknown('USD', gpu.source) : measured(gpu.spentUsd24h, 'USD', `${gpu.source} (shared pool, not attributed to this goal)`),
-        retainedStoragePerMonth: gpu.storageUsdPerMonth === null ? unknown('USD/month', 'no network volume configured or priced') : measured(gpu.storageUsdPerMonth, 'USD/month', 'RunPod network volume price × size (billed while compute is stopped)'),
-      }
-      : { status: 'NOT_CONFIGURED', ratePerHour: unknown('USD/h', 'BRAIN_RUNPOD_MODE off: no GPU in the pool'), actualSpend24h: measured(0, 'USD', 'no GPU configured'), retainedStoragePerMonth: unknown('USD/month', 'no GPU configured') },
+    completedLast24h: measured(recentCompletions.length, 'items', `${rows}: SUCCEEDED in the last 24 h`),
+    pools: Object.fromEntries((['ROUTINES', 'FREE_LANE'] as PoolName[]).map((p) => [p, capacityOf(input.pools, p, input.poolsSource)])),
+    gpu: spend ?? { status: 'UNREAD', note: 'the GPU reading failed or is absent: spend and rate are UNKNOWN, not zero' },
     subscription: input.subscriptionUsdPerMonth === null
       ? unknown('USD/month', 'flat Claude subscription invoice; BRAIN_CLAUDE_SUBSCRIPTION_USD_PER_MONTH not configured, and never divided per goal')
       : measured(input.subscriptionUsdPerMonth, 'USD/month', 'configured flat subscription invoice (not a per-goal charge)'),
@@ -404,152 +499,229 @@ export function planningMeter(input: MeterInput) {
     note: 'Actual charges are the GPU pool’s measured spend and the subscription’s flat invoice; estimated usage is reported apart and never added to them.',
   };
 
-  // --- forecast
-  const fc = forecastCompletion(input, remaining);
-
-  // --- failures and repairs
+  const fc = input.continuation ? forecastCompletion(input, actions) : null;
   const groups = groupByMechanism(input.routed, input.readiness.currentRevision);
-  const ineffective = ineffectiveRepairs(input.repairs);
   return {
     goalId: input.goalId,
     at: input.now,
-    status: { running, queued, waiting, blocked, completeItems: complete, continuation: input.continuation ? { status: input.continuation.status, reason: input.continuation.reason } : null },
-    delays: [...stages]
-      .filter((s) => s.queueMin.value !== null)
-      .sort((a, b) => (b.queueMin.value ?? 0) - (a.queueMin.value ?? 0))
-      .slice(0, 3)
-      .map((s) => ({ workType: s.workType, queueMin: s.queueMin, failed: s.failed }))
-      .concat([]),
-    failures: input.items.filter((i) => i.state === 'FAILED').map((i) => ({ id: i.id, workType: i.workType, cause: i.failure ?? 'no failure category recorded' })),
-    time,
+    errors,
+    status: { running, queued, externalWaits, completeItems: succeeded.length, recentCompletions: recentCompletions.map((i) => ({ id: i.id, workType: i.workType, at: i.completedAt })), continuation: input.continuation ? { status: input.continuation.status, reason: input.continuation.reason } : { status: 'UNKNOWN', reason: input.continuationError ?? 'unreadable' } },
+    delays: stages.filter((s) => s.waitingMin.value !== null).sort((a, b) => (b.waitingMin.value ?? 0) - (a.waitingMin.value ?? 0)).slice(0, 3).map((s) => ({ workType: s.workType, waitingMin: s.waitingMin, failedOrCancelled: s.failedOrCancelled })),
+    failures: failedItems.map((i) => ({ id: i.id, workType: i.workType, state: i.state, cause: i.failure ?? 'no failure category recorded' })),
+    time: { stages, loopMin: firstAt ? derived(minutesBetween(firstAt, input.now), 'min', 'first planning event or item → now') : unknown('min', 'no planning event recorded'), repairRevisions: measured(input.repairs.length, 'revisions', 'checked revisions after the first'), externalWaits },
     progress,
     compute,
-    forecast: fc,
+    forecast: fc ?? { error: 'CONTINUATION_UNREADABLE: no forecast without the remaining actions' },
     findings: {
       routed: input.routed.map((f) => ({ origin: f.origin, code: f.code, cls: f.cls, path: f.path, domain: f.domain, owner: f.owner, revisionId: f.revisionId })),
       recurring: groups.filter((g) => g.occurrences > 1),
       repairs: input.repairs,
-      ineffectiveRepairs: ineffective,
+      ineffectiveRepairs: ineffectiveRepairs(input.repairs),
     },
   };
 }
 
-/** The completion forecast: the remaining actions scheduled on measured durations and measured capacity. Pure. */
-export function forecastCompletion(input: MeterInput, remaining: readonly MeterAction[]) {
-  const unmeasured = new Set<string>();
-  const tasks: PlanTask[] = [];
-  const kinds = new Map<string, 'GPU_OR_FREE_LANE' | 'SUBSCRIPTION' | 'CPU' | 'EXTERNAL'>();
-  const externals: string[] = [];
-  for (const a of remaining) {
-    const work = ACTION_WORK[a.kind];
-    if (work === undefined || work === null) { externals.push(`${a.kind} ${a.key}`); continue; }
-    if (a.state === 'BLOCKED') { externals.push(`${a.kind} ${a.key}`); continue; }
-    kinds.set(work.kind, work.resource);
-    tasks.push({ id: a.key, kind: work.kind, deps: [], status: a.state === 'IN_PROGRESS' ? 'RUNNING' : 'TODO' });
-  }
-  // A review waits on the revision the continuation produces: sequential, whatever the capacity.
-  const continues = tasks.filter((t) => t.kind === 'PLAN_CONTINUE').map((t) => t.id);
-  for (const t of tasks) if (t.kind === 'PLAN_REVIEW') t.deps = continues;
-  const research = tasks.filter((t) => t.kind === 'RESEARCH').map((t) => t.id);
-  for (const t of tasks) if (t.kind === 'PLAN_VERIFY') t.deps = research;
-
-  const estimates = new Map([...kinds.keys()].map((k) => [k, estimateKind(k, input.samples)]));
-  for (const [k, e] of estimates) if (!e.measured || e.samples < MIN_MEASURED_SAMPLES) unmeasured.add(k);
-  const calibration = [...unmeasured].map((k) => {
-    const have = input.samples.filter((s) => s.kind === k && !s.failed).length;
-    return `complete ${Math.max(1, MIN_MEASURED_SAMPLES - have)} more ${k} item(s) to measure its duration (have ${have})`;
-  });
-  const workers = (k: string) => Math.max(1, input.capacity[k] ?? 0);
+/**
+ * The completion forecasts. `knownWork` is the drain of the schedulable work the continuation lists now, scheduled on
+ * the existing scheduler with each pool's current capacity, the dependency edges and running work counted by its
+ * elapsed time. `outcome` is completion of the requested planning outcome: further research, review and repair are
+ * unbounded (each revision may raise new findings), so it is a measured base rate of finished goals or UNKNOWN —
+ * never the queue drain. Pure.
+ */
+export function forecastCompletion(input: MeterInput, actions: readonly MeterAction[]) {
   const requested = input.contract?.deadline
-    ? { at: input.contract.deadline, kind: 'MEASURED' as FigureKind, source: 'the goal contract (owner’s requested deadline; never moved by a forecast)' }
+    ? { at: input.contract.deadline, kind: 'MEASURED' as FigureKind, source: 'the goal record (owner’s requested deadline; never moved by a forecast)' }
     : { at: null, kind: 'UNKNOWN' as FigureKind, source: 'the owner set no deadline for this objective' };
-  const accelerable = [...kinds].filter(([, r]) => r === 'GPU_OR_FREE_LANE').map(([k]) => k);
-  const constraints = {
-    computeAccelerable: accelerable,
-    subscriptionBound: [...kinds].filter(([, r]) => r === 'SUBSCRIPTION').map(([k]) => k),
-    externalWaits: externals,
-    sequential: tasks.filter((t) => (t.deps ?? []).length > 0).map((t) => `${t.kind} ${t.id} after ${t.deps!.length} item(s)`),
-  };
-  if (tasks.length === 0) {
-    return {
-      requestedDeadline: requested,
-      predictedFinish: externals.length ? { at: null, kind: 'UNKNOWN' as FigureKind, source: `waits only on external work: ${externals.join('; ')}` } : { at: input.now, kind: 'DERIVED' as FigureKind, source: 'no remaining schedulable work' },
-      basis: 'continuation actions → queue work kinds',
-      uncertainty: null,
-      bottleneck: externals.length ? 'EXTERNAL' : null,
-      constraints,
-      calibration,
-      biasCorrection: null,
-      whatIf: [],
-    };
+  const open = actions.filter((a) => a.state !== 'EXHAUSTED');
+  const external = open.filter((a) => !ACTION_WORK[a.kind] || a.state === 'BLOCKED' || (a.state === 'WAITING' && a.dependency?.kind !== 'WORK_ITEM'));
+  const schedulable = open.filter((a) => !external.includes(a));
+  const itemById = new Map(input.items.map((i) => [i.id, i]));
+  const calibration: string[] = [];
+  const kinds = [...new Set(schedulable.map((a) => ACTION_WORK[a.kind]!.kind))];
+  const estimates = new Map(kinds.map((k) => [k, estimateKind(k, input.samples)]));
+  const unmeasured = kinds.filter((k) => { const e = estimates.get(k)!; return !e.measured || e.samples < MIN_MEASURED_SAMPLES; });
+  for (const k of unmeasured) {
+    const have = input.samples.filter((s) => s.kind === k && !s.failed).length;
+    calibration.push(`complete ${Math.max(1, MIN_MEASURED_SAMPLES - have)} more ${k} item(s) to measure its worker-held duration (have ${have})`);
   }
-  if (unmeasured.size > 0) {
-    return {
-      requestedDeadline: requested,
-      predictedFinish: { at: null, kind: 'UNKNOWN' as FigureKind, source: `durations unmeasured for ${[...unmeasured].join(', ')}; no default or scaling factor is substituted` },
-      basis: `${tasks.length} remaining action(s); measured kinds ${[...kinds.keys()].filter((k) => !unmeasured.has(k)).join(', ') || 'none'}`,
-      uncertainty: null,
-      bottleneck: null,
-      constraints,
-      calibration,
-      biasCorrection: null,
-      whatIf: [...kinds.keys()].map((k) => ({
-        current: `${workers(k)} worker(s) on ${k}`,
-        expectedCompletionMin: unknown('min', 'durations unmeasured'),
-        change: `+1 worker on ${k}`,
-        timeSavedMin: unknown('min', 'durations unmeasured'),
-        addedCost: unknown('USD', 'durations unmeasured'),
-        supportingMeasurements: `insufficient: ${calibration.join('; ')}`,
-      })),
-    };
-  }
-  // Per-kind capacity: schedule each kind's tasks on its measured workers, then chain the dependent stages.
-  const elapsedUnder = (cap: (k: string) => number, est: 'plannedMin' | 'optimisticMin') => {
-    let total = 0;
-    const order = ['RESEARCH', 'PLAN_VERIFY', 'PLAN_CONTINUE', 'PLAN_REVIEW'];
-    for (const k of [...kinds.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
-      const own = tasks.filter((t) => t.kind === k).map((t) => ({ ...t, deps: [] }));
-      total += schedule(own, cap(k), () => estimates.get(k)![est]).elapsedMin;
+  const queueP50 = (k: string) => median((input.queueSamples ?? []).filter((q) => q.kind === k).map((q) => q.minutes));
+  const caps = Object.fromEntries((['ROUTINES', 'FREE_LANE'] as PoolName[]).map((p) => [p, capacityOf(input.pools, p, input.poolsSource)])) as Record<PoolName, Capacity>;
+  const neededPools = [...new Set(schedulable.map((a) => ACTION_WORK[a.kind]!.pool))];
+  const capacityProblems = neededPools.flatMap((p) => caps[p].state === 'ZERO' ? [`${p} has zero capacity: nothing can run ${schedulable.filter((a) => ACTION_WORK[a.kind]!.pool === p).map((a) => a.kind).join(', ')}`] : caps[p].state === 'UNKNOWN' ? [`${p} capacity is UNKNOWN (${(caps[p] as { why: string }).why})`] : []);
+  for (const p of neededPools) if (caps[p].state === 'UNKNOWN') calibration.push(`read the ${p} pool’s current capacity (engineering watchdog utilization) before forecasting its work`);
+
+  // Running work: its remaining time is the p80 less what it has already run, and none once it has overrun.
+  const overrun: string[] = [];
+  const tasks: PlanTask[] = schedulable.map((a) => {
+    const w = ACTION_WORK[a.kind]!;
+    const item = a.dependency?.kind === 'WORK_ITEM' && a.dependency.ref ? itemById.get(a.dependency.ref) : undefined;
+    const leased = item?.state === 'LEASED' && item.leasedAt ? minutesBetween(item.leasedAt, input.now) : null;
+    let estimateMin: number | null = null;
+    const e = estimates.get(w.kind)!;
+    if (leased !== null && e.measured) {
+      if (leased > e.plannedMin) overrun.push(`${a.key} (${w.kind}) has run ${round(leased)} min, past its planned ${e.plannedMin} min: no remaining-time guarantee`);
+      estimateMin = Math.max(0, e.plannedMin - leased);
     }
-    return total;
+    return { id: a.key, kind: w.kind, deps: [], status: leased !== null ? 'RUNNING' : 'TODO', estimateMin, resource: null };
+  });
+  // The supported dependency graph: a review reads the revision a continuation produces; a verification reads research.
+  const ids = (k: string) => tasks.filter((t) => t.kind === k).map((t) => t.id);
+  for (const t of tasks) {
+    if (t.kind === 'PLAN_REVIEW') t.deps = ids('PLAN_CONTINUE');
+    if (t.kind === 'PLAN_VERIFY') t.deps = ids('RESEARCH');
+  }
+  const poolOfTask = (t: PlanTask) => ACTION_WORK[schedulable.find((a) => a.key === t.id)!.kind]!.pool;
+  const slots = (p: PoolName) => (caps[p].state === 'KNOWN' ? (caps[p] as { slots: number }).slots : 0);
+  const durationOf = (est: 'plannedMin' | 'optimisticMin') => (t: PlanTask) => {
+    if (t.status === 'RUNNING' && t.estimateMin !== null && t.estimateMin !== undefined) return t.estimateMin;
+    // A queued task waits its kind's measured queue time (contention for a shared pool) before it runs.
+    return estimates.get(t.kind)![est] + (t.status === 'RUNNING' ? 0 : queueP50(t.kind) ?? 0);
   };
-  const planned = elapsedUnder(workers, 'plannedMin');
-  const optimistic = elapsedUnder(workers, 'optimisticMin');
-  const completed = input.history.filter((h) => h.forecastMin > 0);
-  const ratio = completed.length >= MIN_MEASURED_SAMPLES ? median(completed.map((h) => h.actualMin / h.forecastMin)) : null;
-  const corrected = ratio === null ? planned : planned * ratio;
-  const finishAt = new Date(Date.parse(input.now) + corrected * 60_000).toISOString();
-  const perKind = [...kinds.keys()].map((k) => ({ k, min: schedule(tasks.filter((t) => t.kind === k).map((t) => ({ ...t, deps: [] })), workers(k), () => estimates.get(k)!.plannedMin).elapsedMin }));
-  const bottleneck = perKind.sort((a, b) => b.min - a.min)[0]?.k ?? null;
-  const rate = input.gpu?.usdPerHour ?? null;
-  const whatIf = [...kinds.keys()].flatMap((k) => [1, -1].map((delta) => {
-    const now = workers(k);
-    if (now + delta < 1) return null;
-    const changed = elapsedUnder((x) => (x === k ? now + delta : workers(x)), 'plannedMin');
-    const saved = planned - changed;
-    const resource = kinds.get(k)!;
-    return {
-      current: `${now} worker(s) on ${k}`,
-      expectedCompletionMin: forecast(planned, 'min', 'schedule over measured p80 × expected attempts'),
-      change: `${delta > 0 ? '+1' : '−1'} worker on ${k}`,
-      timeSavedMin: forecast(saved, 'min', 'same schedule with the changed capacity'),
-      addedCost: resource === 'GPU_OR_FREE_LANE'
-        ? (rate === null ? unknown('USD', 'no measured GPU rate; free-lane capacity is $0 but its added slot is not measured') : forecast(delta * rate * (changed / 60), 'USD', 'measured GPU $/h × forecast hours of the changed schedule'))
-        : resource === 'SUBSCRIPTION'
-          ? unknown('USD', 'subscription capacity is a flat invoice; another session costs subscription quota, not a measured charge')
-          : derived(0, 'USD', 'CPU tools'),
-      supportingMeasurements: `${estimates.get(k)!.samples} completed ${k} item(s): ${estimates.get(k)!.basis}`,
+  const run = (pools: Record<PoolName, number>, est: 'plannedMin' | 'optimisticMin') =>
+    schedule(tasks, 1, durationOf(est), { pools, poolOf: poolOfTask });
+  const basePools = { ROUTINES: slots('ROUTINES'), FREE_LANE: slots('FREE_LANE') };
+  const knownWorkUnknown = tasks.length > 0 && (unmeasured.length > 0 || capacityProblems.length > 0 || overrun.length > 0);
+  let knownWork: { at: string | null; kind: FigureKind; source: string; scope: string; uncertainty: { optimisticMin: Figure; plannedMin: Figure } | null; bottleneck: string | null; criticalPath: string[] };
+  const ratio = (() => {
+    const done = input.history.filter((h) => h.predicts === 'KNOWN_WORK' && h.forecastMin > 0);
+    return done.length >= MIN_MEASURED_SAMPLES ? { value: median(done.map((h) => h.actualMin / h.forecastMin))!, n: done.length } : null;
+  })();
+  if (tasks.length === 0) {
+    knownWork = { at: null, kind: 'UNKNOWN', source: 'no schedulable work is listed now — this is not completion of the objective', scope: 'currently known schedulable work', uncertainty: null, bottleneck: external.length ? 'EXTERNAL' : null, criticalPath: [] };
+  } else if (knownWorkUnknown) {
+    knownWork = { at: null, kind: 'UNKNOWN', source: [...unmeasured.map((k) => `${k} duration unmeasured`), ...capacityProblems, ...overrun].join('; '), scope: 'currently known schedulable work', uncertainty: null, bottleneck: null, criticalPath: [] };
+  } else {
+    const planned = run(basePools, 'plannedMin');
+    const optimistic = run(basePools, 'optimisticMin');
+    const corrected = ratio ? planned.elapsedMin * ratio.value : planned.elapsedMin;
+    const last = planned.tasks.filter((t) => t.onCriticalPath).pop();
+    knownWork = {
+      at: new Date(Date.parse(input.now) + corrected * 60_000).toISOString(),
+      kind: 'FORECAST',
+      source: `now + ${Math.round(corrected)} min: ${tasks.length} task(s) on pools ROUTINES=${basePools.ROUTINES}, FREE_LANE=${basePools.FREE_LANE}, dependencies kept, measured p80 × attempts + measured queue wait${ratio ? ` × ${round(ratio.value)} actual/forecast bias over ${ratio.n} earlier forecasts` : ''}`,
+      scope: 'drain of the currently known schedulable work only — new findings, research or repairs it raises are not in it',
+      uncertainty: { optimisticMin: forecast(optimistic.elapsedMin, 'min', 'p50 durations, no rework'), plannedMin: forecast(planned.elapsedMin, 'min', 'p80 × expected attempts') },
+      bottleneck: last ? `${last.kind} on ${poolOfTask(tasks.find((t) => t.id === last.id)!)}` : null,
+      criticalPath: planned.criticalPath,
     };
-  }).filter((x): x is NonNullable<typeof x> => x !== null));
+  }
+  const outcomeDurations = input.outcomeDurations ?? [];
+  const loopSoFar = (() => {
+    const first = [...input.events.map((e) => e.at)].sort()[0];
+    return first ? minutesBetween(first, input.now) : null;
+  })();
+  const outcome = input.readiness.satisfiesGoal
+    ? { at: input.now, kind: 'MEASURED' as FigureKind, source: 'the published plan meets the objective now', scope: 'requested planning outcome' }
+    : outcomeDurations.length >= MIN_MEASURED_SAMPLES && loopSoFar !== null
+      ? (() => {
+        const p50 = quantile(outcomeDurations, 0.5)!;
+        const p80 = quantile(outcomeDurations, 0.8)!;
+        const remaining = Math.max(0, p80 - loopSoFar);
+        return { at: new Date(Date.parse(input.now) + remaining * 60_000).toISOString(), kind: 'FORECAST' as FigureKind, source: `historical base rate: ${outcomeDurations.length} goals reached a qualifying plan in p50 ${Math.round(p50)} / p80 ${Math.round(p80)} min; this loop has run ${Math.round(loopSoFar)} min${external.length ? `; and only once ${external.length} external wait(s) end` : ''}`, scope: 'requested planning outcome (base rate, not this goal’s schedule)' };
+      })()
+      : { at: null, kind: 'UNKNOWN' as FigureKind, source: `further research, review and repair are unbounded (each revision may raise new findings), and ${outcomeDurations.length} goal(s) have reached a qualifying plan with a recorded loop (need ${MIN_MEASURED_SAMPLES} for a base rate)${external.length ? `; ${external.length} external wait(s) open` : ''}`, scope: 'requested planning outcome' };
+  if (!input.readiness.satisfiesGoal && outcomeDurations.length < MIN_MEASURED_SAMPLES) calibration.push(`record ${MIN_MEASURED_SAMPLES - outcomeDurations.length} more goal(s) reaching a qualifying plan to give the outcome a base rate`);
   return {
     requestedDeadline: requested,
-    predictedFinish: { at: finishAt, kind: 'FORECAST' as FigureKind, source: `now + ${Math.round(corrected)} min${ratio !== null ? ` (× ${round(ratio)} measured actual/forecast bias over ${completed.length} finished goals)` : ''}` },
-    basis: `${tasks.length} remaining action(s) scheduled on measured durations (${[...estimates.values()].map((e) => `${e.kind} p80 ${e.p80Min} min × ${e.attemptsExpected} attempts, n=${e.samples}`).join('; ')}) and measured capacity`,
-    uncertainty: { optimisticMin: forecast(optimistic, 'min', 'p50, no rework'), plannedMin: forecast(planned, 'min', 'p80 × expected attempts') },
-    bottleneck,
-    constraints,
+    knownWork,
+    outcome,
+    externalWaits: external.map((a) => ({ key: a.key, kind: a.kind, state: a.state, resumeWhen: a.dependency?.resumeWhen ?? a.why })),
+    conditionalInternal: external.length && knownWork.kind === 'FORECAST' ? `if every external wait ended now, the known internal work would drain by ${knownWork.at}` : null,
+    constraints: {
+      byPool: Object.fromEntries(neededPools.map((p) => [p, { resource: POOL_RESOURCE[p], kinds: [...new Set(tasks.filter((t) => poolOfTask(t) === p).map((t) => t.kind))] }])),
+      sequential: tasks.filter((t) => (t.deps ?? []).length > 0).map((t) => `${t.kind} ${t.id} after ${t.deps!.length} item(s)`),
+      external: external.map((a) => a.kind),
+    },
     calibration,
-    biasCorrection: ratio === null ? unknown('ratio', `fewer than ${MIN_MEASURED_SAMPLES} finished goals with a recorded forecast`) : measured(ratio, 'ratio', `median actual ÷ forecast over ${completed.length} finished goals`),
-    whatIf,
+    biasCorrection: ratio ? measured(ratio.value, 'ratio', `median actual ÷ forecast over ${ratio.n} earlier KNOWN_WORK forecasts`) : unknown('ratio', `fewer than ${MIN_MEASURED_SAMPLES} earlier KNOWN_WORK forecasts with an observed drain`),
+    whatIf: resourceChanges(input, { tasks, run, basePools, caps, knownWork, unmeasured, capacityProblems }),
   };
+}
+
+/**
+ * What a resource change would actually do. Each change names the resource it adds, removes or replaces; time saved
+ * comes from the scheduler only where the change adds a measured slot of an independent pool (another Claude
+ * session); a second GPU, more sequences on the same GPU, or another card or model has no measured scaling, so its
+ * time saving is UNKNOWN with the calibration that would measure it. Incremental cost is the added resource's own
+ * price; total cost is reported beside it and never mixed in.
+ */
+function resourceChanges(input: MeterInput, ctx: {
+  tasks: PlanTask[];
+  run: (pools: Record<PoolName, number>, est: 'plannedMin' | 'optimisticMin') => { elapsedMin: number };
+  basePools: Record<PoolName, number>;
+  caps: Record<PoolName, Capacity>;
+  knownWork: { kind: FigureKind };
+  unmeasured: string[];
+  capacityProblems: string[];
+}) {
+  const plannedNow = ctx.knownWork.kind === 'FORECAST' ? ctx.run(ctx.basePools, 'plannedMin').elapsedMin : null;
+  const rate = input.gpu?.usdPerHour ?? null;
+  const freeLaneWork = ctx.tasks.some((t) => t.kind === 'RESEARCH' || t.kind === 'PLAN_VERIFY');
+  const routineWork = ctx.tasks.some((t) => t.kind === 'PLAN_REVIEW' || t.kind === 'PLAN_CONTINUE');
+  const withPools = (p: Record<PoolName, number>) => (plannedNow === null ? null : ctx.run(p, 'plannedMin').elapsedMin);
+  const saved = (after: number | null, src: string): Figure => (after === null || plannedNow === null ? unknown('min', ctx.unmeasured.length || ctx.capacityProblems.length ? `known-work forecast unavailable: ${[...ctx.unmeasured.map((k) => `${k} unmeasured`), ...ctx.capacityProblems].join('; ')}` : 'no forecast to compare') : forecast(plannedNow - after, 'min', src));
+  const current = `ROUTINES ${ctx.basePools.ROUTINES} slot(s), FREE_LANE ${ctx.basePools.FREE_LANE} slot(s), GPU ${input.gpu?.status ?? 'unread'}${rate !== null ? ` at $${rate}/h` : ''}`;
+  const out = [
+    {
+      change: 'ADD_SESSION: one more subscription Claude session in ROUTINES',
+      adds: 'one concurrent routine slot (subscription quota, no new invoice line)',
+      current,
+      affects: routineWork ? 'PLAN_REVIEW, PLAN_CONTINUE' : 'nothing open (no review or continuation work listed)',
+      timeSavedMin: routineWork ? saved(withPools({ ...ctx.basePools, ROUTINES: ctx.basePools.ROUTINES + 1 }), 'scheduler with ROUTINES + 1 over the same tasks and dependencies') : derived(0, 'min', 'no routine work open'),
+      incrementalCostUsd: unknown('USD', 'subscription quota is consumed, not billed per session; the invoice changes only if the plan changes'),
+      totalCostNote: 'the subscription’s flat invoice is unchanged',
+      calibration: null,
+    },
+    {
+      change: 'REMOVE_SESSION: one fewer ROUTINES slot',
+      adds: 'removes one concurrent routine slot',
+      current,
+      affects: routineWork ? 'PLAN_REVIEW, PLAN_CONTINUE' : 'nothing open',
+      timeSavedMin: routineWork && ctx.basePools.ROUTINES > 1 ? saved(withPools({ ...ctx.basePools, ROUTINES: ctx.basePools.ROUTINES - 1 }), 'scheduler with ROUTINES − 1 (negative: time added)') : routineWork ? unknown('min', 'removing the only slot leaves zero capacity: the work cannot finish') : derived(0, 'min', 'no routine work open'),
+      incrementalCostUsd: unknown('USD', 'subscription quota, not a per-session charge'),
+      totalCostNote: 'the subscription’s flat invoice is unchanged',
+      calibration: null,
+    },
+    {
+      change: 'GPU_CONCURRENCY: more vLLM sequences on the same GPU',
+      adds: 'no new resource: the same card serves more concurrent requests',
+      current,
+      affects: freeLaneWork ? 'RESEARCH, PLAN_VERIFY' : 'nothing open on the free lane',
+      timeSavedMin: unknown('min', `throughput at higher concurrency is not measured${input.gpu?.jobsPerRunningHour != null ? ` (now ${input.gpu.jobsPerRunningHour} jobs per running hour at target ${input.gpu.concurrencyTarget ?? 'unknown'})` : ''}; the lane is also bounded by the database pool (§86, §121)`),
+      incrementalCostUsd: derived(0, 'USD', 'same card, same hourly rate'),
+      totalCostNote: rate !== null ? `the card still costs $${rate}/h while running` : 'the card’s rate is not read',
+      calibration: 'run the lane one window at target +1 and compare accepted jobs per running hour',
+    },
+    {
+      change: 'ADD_GPU: a second card',
+      adds: 'one more GPU at its own hourly rate',
+      current,
+      affects: freeLaneWork ? 'RESEARCH, PLAN_VERIFY' : 'nothing open on the free lane',
+      timeSavedMin: unknown('min', 'a second card’s effect is not measured, and the measured bound on the lane is the database pool, not the GPU (§121)'),
+      incrementalCostUsd: rate !== null && plannedNow !== null ? forecast(rate * (plannedNow / 60), 'USD', `the added card at the current card’s measured $${rate}/h over the forecast ${Math.round(plannedNow)} min (a second card is also an authorization the owner grants)`) : unknown('USD', rate === null ? 'no measured GPU rate' : 'no known-work forecast to price over'),
+      totalCostNote: 'total = current card + added card; only the added card is incremental',
+      calibration: 'measure whether the GPU or the database pool bounds accepted research jobs (GPU CAPACITY reading) before a second card is weighed',
+    },
+    {
+      change: 'CHANGE_GPU_OR_MODEL: a different card or recipe',
+      adds: 'replaces the current card',
+      current,
+      affects: freeLaneWork ? 'RESEARCH, PLAN_VERIFY' : 'nothing open on the free lane',
+      timeSavedMin: unknown('min', input.gpuBenchmark ? `latest bench ${input.gpuBenchmark.recipe}: ${input.gpuBenchmark.outcome} (${input.gpuBenchmark.ref})` : 'no benchmark of an alternative recipe on record'),
+      incrementalCostUsd: unknown('USD', 'the replacement’s rate less the current rate, once the replacement is benched and serves'),
+      totalCostNote: input.gpuBenchmark?.costUsd != null ? `the last bench itself cost $${input.gpuBenchmark.costUsd}` : '',
+      calibration: 'a bench that reaches READY and scores the seven Brain tasks (cheap-lane runpod-bench)',
+    },
+    {
+      change: 'CPU_ONLY: more CPU for deterministic tools',
+      adds: 'CPU capacity',
+      current,
+      affects: 'no listed planning work runs on CPU tools alone (checks and forecasts run inside submit/continue)',
+      timeSavedMin: derived(0, 'min', 'no remaining task is CPU-bound in the listed work'),
+      incrementalCostUsd: unknown('USD', 'no CPU price on record'),
+      totalCostNote: '',
+      calibration: null,
+    },
+  ];
+  return out;
 }

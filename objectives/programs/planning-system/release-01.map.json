@@ -272,7 +272,7 @@
      "server/services/bins/routing.ts",
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Research/verification on the GPU slot with free-model fallback; plan reviews and continuation on Claude sessions (PLAN_* bins); calculations in code. ACTION_WORK names each kind’s resource; the §86 controller adjusts concurrency by measured latency."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\" — Research/verification on the GPU slot with free-model fallback; plan reviews and continuation on Claude sessions (PLAN_* bins); calculations in code. ACTION_WORK names each kind’s resource; the §86 controller adjusts concurrency by measured latency."
    },
    "missingWork": "",
    "paths": [],
@@ -280,13 +280,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-runpod-07",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\"",
    "note": "Research/verification on the GPU slot with free-model fallback; plan reviews and continuation on Claude sessions (PLAN_* bins); calculations in code. ACTION_WORK names each kind’s resource; the §86 controller adjusts concurrency by measured latency.",
    "lines": "L15-L15"
   },
@@ -313,7 +313,7 @@
      "server/domain/planningCycle.ts",
      "server/services/cheap/gpuStatus.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\" — brain_planning_report reads gpuStatus (rate, spend) into compute and the forecast’s added-cost."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\" — brain_planning_report reads gpuStatus (rate, spend) into compute and the forecast’s added-cost."
    },
    "missingWork": "",
    "paths": [],
@@ -321,13 +321,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-runpod-08",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\"",
    "note": "brain_planning_report reads gpuStatus (rate, spend) into compute and the forecast’s added-cost.",
    "lines": "L17-L17"
   },
@@ -600,7 +600,7 @@
      "server/domain/planningCycle.ts",
      "server/mcp/planningTools.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\" — brain_planning_report."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\" — brain_planning_report."
    },
    "missingWork": "",
    "paths": [],
@@ -608,13 +608,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-out-04",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\"",
    "note": "brain_planning_report.",
    "lines": "L35-L35"
   },
@@ -957,7 +957,7 @@
      "server/services/bins/routing.ts",
      "server/mcp/planningTools.ts"
     ],
-    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\" — Planning reasoning runs in subscription-authenticated sessions through MCP; nothing here calls a paid API."
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\" — Planning reasoning runs in subscription-authenticated sessions through MCP; nothing here calls a paid API."
    },
    "missingWork": "",
    "paths": [],
@@ -965,13 +965,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-con-01",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\""
     }
    ],
    "ambiguities": [],
    "assessment": "SUFFICIENT",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\"",
    "note": "Planning reasoning runs in subscription-authenticated sessions through MCP; nothing here calls a paid API.",
    "lines": "L52-L52"
   },
@@ -998,7 +998,7 @@
      "server/services/cheap/runpod.ts",
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Calculations deterministic; research on the lane; reviews/revisions on Opus sessions (ACTION_WORK)."
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\" — Calculations deterministic; research on the lane; reviews/revisions on Opus sessions (ACTION_WORK)."
    },
    "missingWork": "",
    "paths": [],
@@ -1006,13 +1006,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-con-02",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\""
     }
    ],
    "ambiguities": [],
    "assessment": "SUFFICIENT",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\"",
    "note": "Calculations deterministic; research on the lane; reviews/revisions on Opus sessions (ACTION_WORK).",
    "lines": "L53-L53"
   },
@@ -1524,7 +1524,7 @@
      "server/services/cheap/gpuStatus.ts",
      "server/services/operator/resources.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\" — No planning-session meter existed; built on deadlinePlan and gpuStatus."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\" — No planning-session meter existed; built on deadlinePlan and gpuStatus."
    },
    "missingWork": "",
    "paths": [],
@@ -1532,13 +1532,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-map-07",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\"",
    "note": "No planning-session meter existed; built on deadlinePlan and gpuStatus.",
    "lines": "L71-L71"
   },
@@ -3219,7 +3219,7 @@
      "server/domain/planningCycle.ts",
      "server/services/planning/planningMeter.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
    },
    "missingWork": "",
    "paths": [],
@@ -3227,13 +3227,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-meter-01",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\"",
    "note": "",
    "lines": "L227-L233"
   },
@@ -3261,7 +3261,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
    },
    "missingWork": "",
    "paths": [],
@@ -3269,13 +3269,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-meter-02",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\"",
    "note": "",
    "lines": "L235-L238"
   },
@@ -3300,7 +3300,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"three separate states\""
    },
    "missingWork": "",
    "paths": [],
@@ -3308,13 +3308,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-meter-03",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"three separate states\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"three separate states\"",
    "note": "",
    "lines": "L240-L240"
   },
@@ -3345,7 +3345,7 @@
      "server/domain/planningCycle.ts",
      "server/services/planning/planningMeter.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\""
    },
    "missingWork": "",
    "paths": [],
@@ -3353,13 +3353,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-meter-04",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"names spend by its window\"",
    "note": "",
    "lines": "L242-L248"
   },
@@ -3388,7 +3388,7 @@
      "server/services/planning/planningMeter.ts",
      "server/domain/deadlinePlan.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Recorded PLANNING_FORECAST events; bias corrected from ≥3 finished goals."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\" — Recorded PLANNING_FORECAST events; bias corrected from ≥3 finished goals."
    },
    "missingWork": "",
    "paths": [],
@@ -3396,13 +3396,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-fc-01",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\"",
    "note": "Recorded PLANNING_FORECAST events; bias corrected from ≥3 finished goals.",
    "lines": "L252-L256"
   },
@@ -3429,7 +3429,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\""
    },
    "missingWork": "",
    "paths": [],
@@ -3437,13 +3437,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-fc-02",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps dependencies\"",
    "note": "",
    "lines": "L258-L262"
   },
@@ -3468,7 +3468,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\""
    },
    "missingWork": "",
    "paths": [],
@@ -3476,13 +3476,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-fc-03",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\"",
    "note": "",
    "lines": "L264-L264"
   },
@@ -3597,7 +3597,7 @@
      "server/domain/planningCycle.ts",
      "server/services/planning/planningMeter.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\""
    },
    "missingWork": "",
    "paths": [],
@@ -3605,7 +3605,7 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-vis-02",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\""
     }
    ],
    "ambiguities": [
@@ -3652,7 +3652,7 @@
    ],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the completion forecast\"",
    "note": "",
    "lines": "L276-L285"
   },
@@ -3678,7 +3678,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
    },
    "missingWork": "",
    "paths": [],
@@ -3686,13 +3686,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-vis-03",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"timing, attempts and spend windows\"",
    "note": "",
    "lines": "L287-L289"
   },
@@ -4196,7 +4196,7 @@
     "paths": [
      "server/domain/planningCycle.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\""
    },
    "missingWork": "",
    "paths": [],
@@ -4204,13 +4204,13 @@
     {
      "kind": "PROBE",
      "probe": "ps.ps-acc-13",
-     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\""
     }
    ],
    "ambiguities": [],
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
-   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\"",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"missing performance data\"",
    "note": "",
    "lines": "L318-L318"
   },

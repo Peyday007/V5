@@ -22,8 +22,13 @@ import type { ModelInput } from '../cash/goalScenario.ts';
 const lowOf = (m: ModelInput): number | null => m.low ?? m.value;
 const highOf = (m: ModelInput): number | null => m.high ?? m.value;
 
-/** The allocation's share of one plan read, in milliseconds; past it the best arrangement found is reported as truncated. */
-export const ALLOCATION_BUDGET_MS = 15;
+/**
+ * The allocation's share of one plan read, as a count of arrangements evaluated: past it the best arrangement found is
+ * reported as truncated. A count, not milliseconds, so a re-read of an unchanged plan reads the same plan under any
+ * load (a 15 ms budget made two reads disagree on the Postgres suite, 2026-11-30). 4,000 evaluations stay inside the
+ * ~20 ms the time budget was sized for at 80 openings (CI on 7c6ad44).
+ */
+export const ALLOCATION_MAX_EVALUATIONS = 4_000;
 
 export interface AllocationReading {
   result: AllocationResult | null;
@@ -33,7 +38,21 @@ export interface AllocationReading {
   unit: 'MAJOR';
 }
 
-export function openingModel(one: PlannedOpening): { model: OpportunityModel | null; missing: string[] } {
+/**
+ * The deals an opening can actually win inside the window: the portfolio's own demand estimate (`DemandEstimate.deals`),
+ * which already passes the market's volume through the shared outreach, the reply rate and the close rate. Production,
+ * 2026-11-30 (goal wst_5e3a85b8ae85): reading the market's whole volume as units valued one opening at 8,148,606 sales
+ * and $2.0bn — a number of buyers is not a number of sales.
+ */
+export interface ReachableDeals {
+  low: number;
+  high: number;
+  /** Why the opening is in no combination (refused or held out), when it is not. */
+  excluded: string | null;
+}
+
+export function openingModel(one: PlannedOpening, reachable: ReachableDeals | null = null): { model: OpportunityModel | null; missing: string[] } {
+  if (reachable?.excluded) return { model: null, missing: [`not in any combination: ${reachable.excluded.slice(0, 160)}`] };
   const priceLow = lowOf(one.price);
   const priceHigh = highOf(one.price);
   const costLow = lowOf(one.directCost) ?? 0;
@@ -41,8 +60,11 @@ export function openingModel(one: PlannedOpening): { model: OpportunityModel | n
   const capital = highOf(one.capital) ?? 0;
   const hours = lowOf(one.hours) ?? 0;
   const days = highOf(one.daysToCash);
-  const volLow = one.repeatable ? lowOf(one.volume) : 1;
-  const volHigh = one.repeatable ? highOf(one.volume) : 1;
+  // Reachable deals when the portfolio estimated them; the market's own volume only bounds them, never replaces them.
+  const marketLow = one.repeatable ? lowOf(one.volume) : 1;
+  const marketHigh = one.repeatable ? highOf(one.volume) : 1;
+  const volLow = reachable ? Math.min(reachable.low, marketLow ?? reachable.low) : marketLow;
+  const volHigh = reachable ? Math.min(reachable.high, marketHigh ?? reachable.high) : marketHigh;
   const missing: string[] = [];
   if (priceLow === null || priceHigh === null) missing.push('price');
   if (days === null) missing.push('days to cash');
@@ -76,6 +98,8 @@ export function allocationReading(input: {
   daysLeft: number | null;
   capitalCeiling: number | null;
   hours: number | null;
+  /** The portfolio's demand estimates for the same openings, by opportunity id: what bounds each opening's units. */
+  reachable?: ReadonlyMap<string, ReachableDeals>;
 }): AllocationReading {
   const models: OpportunityModel[] = [];
   const unmodelled: AllocationReading['unmodelled'] = [];
@@ -84,7 +108,9 @@ export function allocationReading(input: {
     // One opening, one model: the same opening twice in a reading is counted once.
     if (seen.has(one.opportunity.id)) continue;
     seen.add(one.opportunity.id);
-    const { model, missing } = openingModel(one);
+    const reach = input.reachable?.get(one.opportunity.id) ?? null;
+    // With demand estimated, an opening the estimate does not cover is not sized from the market alone.
+    const { model, missing } = input.reachable && !reach ? { model: null, missing: ['no demand estimate (deals reachable through outreach)'] } : openingModel(one, reach);
     if (model) models.push(model);
     else unmodelled.push({ opportunityId: one.opportunity.id, title: one.opportunity.title, missing });
   }
@@ -98,7 +124,7 @@ export function allocationReading(input: {
       ownerHours: input.hours,
     },
     // The plan read is synchronous work beside the server's requests (§90): the allocation gets a bounded slice.
-    { budgetMs: ALLOCATION_BUDGET_MS },
+    { maxEvaluations: ALLOCATION_MAX_EVALUATIONS },
   );
   return { result, unmodelled, unit: 'MAJOR' };
 }

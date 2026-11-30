@@ -730,6 +730,28 @@ function heartbeat(label: string): () => void {
  * `GOALS: OK`, then background work held the process to the step's 30-minute
  * timeout). The child's verdict ends it; this process only reads and prints.
  */
+/**
+ * `report <goal>`: the planning report (brain_planning_report) read inside the running container, without the
+ * connector's 60 s call limit. Read-only: it prints the report as JSON and changes nothing. Also prints the latest
+ * planning events and the goal's queue rows, so a reader can follow finding → work → result → revision → recheck.
+ */
+async function report(): Promise<void> {
+  const [, goalId] = words();
+  if (!goalId) fail('report needs a goal id.');
+  const started = Date.now();
+  const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+  const r = await planningReport(goalId);
+  console.log(`REPORT_JSON ${JSON.stringify(r)}`);
+  const { getDb } = await import('../server/db/database.ts');
+  const events = await getDb().all<{ kind: string; summary: string; created_at: string }>(
+    `SELECT kind, summary, created_at FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%' ORDER BY created_at DESC LIMIT 40`,
+    [goalId],
+  );
+  for (const e of events.reverse()) console.log(`  event       ${e.created_at} ${e.kind} ${e.summary.slice(0, 220)}`);
+  console.log(`  timing      report read in ${Date.now() - started} ms`);
+  console.log('GOALS: OK');
+}
+
 async function plan(): Promise<void> {
   const [, goalId] = words();
   if (!goalId) fail('plan needs a goal id.');
@@ -1008,8 +1030,10 @@ async function main(): Promise<void> {
       return await construct();
     case 'industry':
       return await industry();
+    case 'report':
+      return await report();
     default:
-      console.error('commands: show, file, pause, resume, cancel, reinstate, terms, depends, objective, undepend, create, target, plan, check, construct, industry');
+      console.error('commands: show, file, pause, resume, cancel, reinstate, terms, depends, objective, undepend, create, target, plan, check, construct, industry, report');
       process.exitCode = 1;
       console.log('GOALS: FAIL');
   }
