@@ -17711,8 +17711,11 @@ the reading that decides. Each was found by the rehearsal stopping, and each is 
 - **A published rate of the very population is that population** (`pool.ts`): the selection discount had counted as a
   population difference, so a sized record on the opening itself read as "a single comparable population" and only
   bounded the rate. The discount on the centre and width stays.
-- **Verified evidence invalidates the knowledge memo** (`writeEvidenceAnswer` → `forgetKnowledge`): the rerun the
-  verification triggered read the evidence of five minutes before.
+- **Verified evidence invalidates the knowledge memo** (`verifyResearch` → `forgetKnowledge`, once per verification
+  that applied anything): the rerun the verification triggered read the evidence of five minutes before. The first
+  fix dropped the memo in `writeEvidenceAnswer`, once per write; that writer runs inside a plan read's own tick, the
+  read rebuilt the whole knowledge after every answer, and the production Goals read stopped finishing inside its
+  27-minute session on the merged commit (866e495). A memo is dropped where its staleness matters, never per write.
 - **Execution evidence reaches the card** (`EXECUTION_EVIDENCE_FIELDS`, `executionEvidenceValue`): the forecast asked
   for delivery capacity, fees, fixed costs and order outcomes, and `assessResearch` could place none of them; the card
   now holds the structured record the claim states, and a partial one answers nothing.

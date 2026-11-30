@@ -319,7 +319,11 @@ async function research(operation: Operation, claimed: ClaimedWork, found: strin
   await tool('brain_complete_work', { ...proof(claimed), summary: 'claims in' }, operation);
 
   await advancePacket(operation.orchestrationId);
-  const [verifying] = await claimAs(operation, operation.projectId, ['RESEARCH_VERIFY']);
+  // The principal that researched a fragment may not verify it (`verifierAdmission`): a second worker verifies.
+  const verifierWorker = await createWorker({ name: `verifier-${operation.who}-${Math.random().toString(36).slice(2, 8)}`, displayName: `Verifier for ${operation.who}`, createdByType: 'SYSTEM', createdById: 'test' });
+  await grantMembership({ projectId: operation.projectId, principalType: 'WORKER', principalId: verifierWorker.id, role: 'MEMBER', scopes: SCOPES, grantedByType: 'SYSTEM', grantedById: 'test' });
+  const verifier: Operation = { ...operation, workerId: verifierWorker.id, credentialId: `cred_verifier_${operation.who}` };
+  const [verifying] = await claimAs(verifier, operation.projectId, ['RESEARCH_VERIFY']);
   if (!verifying) throw new Error(`no verification queued for ${operation.who}`);
 
   const gate = await tool(
@@ -341,10 +345,10 @@ async function research(operation: Operation, claimed: ClaimedWork, found: strin
       })),
       sufficiency: 'SUFFICIENT',
     },
-    operation,
+    verifier,
   );
   expect(gate['acceptedClaims']).toBeGreaterThan(0);
-  await tool('brain_complete_work', { ...proof(verifying), summary: 'gated' }, operation);
+  await tool('brain_complete_work', { ...proof(verifying), summary: 'gated' }, verifier);
 }
 
 beforeEach(async () => {

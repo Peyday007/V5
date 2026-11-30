@@ -3545,7 +3545,17 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
     if (config.models.length >= 2 && checkingRole(item)) {
       const producers = await producerModels(item, config);
-      const alternate = config.alternateModel ?? null;
+      /*
+       * With no configured alternate, the lane's other model is one when it did not produce what this checks.
+       * Since `verifierAdmission`, the worker that researched a fragment may not check it, so a fragment the GPU
+       * slot's worker found while its fallback answered can only be checked by the other worker — and that worker's
+       * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
+       * principal and the model different from the producer's; without it the check waited for a routine.
+       */
+      const alternate =
+        config.alternateModel ??
+        config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
+        null;
       const decided = checkingRoute({
         slot: worker.model,
         served: servedRoute(config, worker.model).model,

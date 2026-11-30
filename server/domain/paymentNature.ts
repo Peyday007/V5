@@ -327,7 +327,9 @@ const FUNDER_BODY = /\b(?:foundations?(?!\s+(?:repair|repairs|crack|cracks|water
  * relative word that attaches the payer to another body; a funder at the head ("The Riverside Arts Council", "the
  * county's workforce program") is still the payer. Pure.
  */
-const PAYER_QUALIFIER = /\s(?:(?:who|that|which|whose)\b|(?:registered|enrolled|listed|certified|licensed|accredited|participating|funded|supported|served|regulated|inspected|approved|permitted|insured|members?)\b|(?:in|under|through|with|by|from|at)\s+(?:a|an|the|their|its|our|state|federal|county|city|local|national)\b)/i;
+// A payer's head ends where a qualifier begins: a relative clause, a parenthesis, a comma, or how it pays ("paid from
+// company funds" says where the buyer's money comes from, not that the buyer is a fund — 2026-11-30, NIH SBIR route).
+const PAYER_QUALIFIER = /\s*[(,]|\s(?:(?:who|that|which|whose|paid|paying|pays)\b|(?:registered|enrolled|listed|certified|licensed|accredited|participating|funded|supported|served|regulated|inspected|approved|permitted|insured|members?)\b|(?:in|under|through|with|by|from|at)\s+(?:a|an|the|their|its|our|state|federal|county|city|local|national)\b)/i;
 function payerHead(payer: string | null | undefined): string {
   const p = (payer ?? '').trim();
   const cut = p.search(PAYER_QUALIFIER);
