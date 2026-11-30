@@ -179,3 +179,23 @@ the same digest were never rewritten, so the allocation never reached the record
 - Measured on production at 20:54: pod RUNNING; 4 jobs accepted in the first hour; $0.06 spent; 109 accepted per dollar,
   against ~34.5 accepted per running hour at $2.19 (about 16 per dollar) on the A100.
 - Total RunPod spending this reopen: about $0.36 (diagnose about $0.10, bench about $0.20, live pod $0.06 so far).
+
+### Verified on production (2026-11-30, release e6616fb)
+
+- **The funnel runs.** 33 live targeted goals qualify, most of them planning-evaluation cases. The tick passes three
+  goals at a time, oldest first: 22:29, 22:39, 22:54, 23:13 and 23:27. Admin `research funnel` (run 46539531110) ran the
+  starter goal's pass, `RECORDED` in 1.5 s:
+  - shape READY 1, ADVANCE 10, WAIT 63, DEFER 374, REJECT 84, DUPLICATE 38;
+  - reopened `cop_6c6788fab8fb4a36a2fb`, `cop_4a9cbb6f2e0e4c038223`, `cop_01f3459f27eb4b9ca0fe`, `cop_bcff7fa3e3fc4e73b929`.
+- **The glass ball agrees with the pass.** `brain_research_report` read 23:51:47:
+  - funnel passes 2, the latest at 23:46:45 with the same shape and the same 4 reopened;
+  - capacity measured: 30 planning slots, median 5.86 min per question;
+  - GPU RUNNING at $0.22/h, $0.71 spent today;
+  - cost per qualified opportunity $5.65, down from $56.22 at the A100's rate.
+- **The allocation is stored.** Plan reading `gpr_e1af4efa52e04baa9191` (22:07):
+  - method GREEDY_MARGINAL, single opening preferred (`cop_7833dae610d14a429ab7`, 12 units, $11,820 pessimistic);
+  - 30 openings not run, each with its reason;
+  - 22 openings unmodelled, each with its missing input;
+  - concentration 100% in shared-outreach.
+- **The GPU lane** at 22:06: 46 jobs accepted in 24 h (36 in the last hour), 58.4 jobs per running hour, 167 accepted
+  per dollar, $0.32 spent; idle once the queue empties.
