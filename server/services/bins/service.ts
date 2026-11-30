@@ -87,7 +87,7 @@ import {
   listWorkItemsForBin,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
-import { evaluateContract, hashUnitValue, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
+import { evaluateContract, hashUnitValue, planReviewBinParkReasons, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
 import { getWorkerRouting } from '../../repos/identity.ts';
 import { observeFiredSessionArrival } from '../fleet/arrivalIdentity.ts';
 import {
@@ -2007,6 +2007,28 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
         }
       }
     }
+    /*
+     * A planning review bin whose one item no worker can complete is parked here, before a check-in deals it.
+     *
+     * `PLAN_REVIEW_V1` answers HUMAN for a FAILED item or a QUEUED one with its attempts spent, but that answer only
+     * acted when a worker reached `brain_bin_complete` or the exhaustion sweep below — so each such bin still spent an
+     * activation on a worker who could do nothing (production, 2026-11: 7 of 26 PLAN_REVIEW bins ended "used all 6
+     * attempts … The PLAN_VERIFY item is not complete"). Guarded on the generation like every other unleased
+     * transition, keeping every event and attempt; `reopenParkedBin` refuses it while the same reason holds.
+     */
+    if ((bin.state === 'READY' || bin.state === 'LEASED') && assignable && bin.completionContract === 'PLAN_REVIEW_V1') {
+      const parked = await planReviewBinParkReasons(bin);
+      if (parked) {
+        const reason =
+          `No worker can satisfy ${bin.completionContract}: ${parked.join(' ')} ` +
+          'Parked before another activation is spent on it. Decide whether to issue a replacement review or close it.';
+        if (await terminateUnleasedBin(bin.id, bin.leaseGeneration, 'NEEDS_HUMAN', reason)) {
+          report.escalated += 1;
+          report.details.push({ binId: bin.id, disposition: 'NEEDS_HUMAN', reason });
+          continue;
+        }
+      }
+    }
     if (bin.state === 'READY' && assignable) {
       /*
        * Assignable is not the same fact as reachable. A READY bin whose intent
@@ -2262,6 +2284,21 @@ export async function reopenParkedBin(input: {
         reason:
           `Packet ${orchestrationId} is ${orchestration.status}, and its completion contract ` +
           `still answers HUMAN: ${verdict.reasons.join(' ')} Reopening would spend an activation ` +
+          'to be refused for the same reason.',
+      };
+    }
+  }
+
+  if (bin.completionContract === 'PLAN_REVIEW_V1') {
+    // The reconcile tick parks a review bin whose item no worker can complete while it still has attempts, and the
+    // admission-accounting reopen above answers exactly that shape. Without this the two would undo each other.
+    const parked = await planReviewBinParkReasons(bin);
+    if (parked) {
+      return {
+        ok: false,
+        refusal: 'WRONG_STATE',
+        reason:
+          `Its completion contract still answers HUMAN: ${parked.join(' ')} Reopening would spend an activation ` +
           'to be refused for the same reason.',
       };
     }

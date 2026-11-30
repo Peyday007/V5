@@ -921,6 +921,22 @@ export function planReviewItemParkReason(item: PlanReviewItem): string | null {
   return null;
 }
 
+/**
+ * Why this PLAN_REVIEW_V1 bin can never be satisfied by any worker, read from its items alone, or null.
+ *
+ * The verdict's HUMAN answer only acted when a worker reached `brain_bin_complete` or the exhaustion sweep ran, so a
+ * READY bin whose item had already FAILED was still dealt to one activation before anyone noticed. The reconcile tick
+ * asks this of every READY review bin and parks it before a check-in can, and `reopenParkedBin` asks it so that park
+ * is not undone on the next tick. Only the item-level reasons count: a bin with no item yet is the instant between
+ * `createBin` and `enqueueWork` in the planning path, and parking it there would race its own creation.
+ */
+export async function planReviewBinParkReasons(bin: Pick<Bin, 'id'>): Promise<string[] | null> {
+  const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
+  const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
+  const parked = open.map(planReviewItemParkReason).filter((reason): reason is string => reason !== null);
+  return parked.length ? parked : null;
+}
+
 /** The `PLAN_REVIEW_V1` verdict over a bin's work items. */
 export function judgePlanReview(items: readonly PlanReviewItem[]): ContractVerdict {
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
