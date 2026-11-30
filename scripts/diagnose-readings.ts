@@ -879,11 +879,6 @@ async function acceptedByProducer(): Promise<void> {
     [since],
   );
   // The free lane's model per item, from the type-indexed event scan, matched in memory.
-  const lane = await db.all<{ work_item_id: string; reason: string | null }>(
-    "SELECT work_item_id, reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? AND outcome = 'SUCCEEDED_PLACEHOLDER'",
-    [since],
-  ).catch(() => []);
-  void lane;
   const submitted = await db.all<{ work_item_id: string | null; reason: string | null }>(
     "SELECT work_item_id, reason FROM bin_events WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? AND outcome = 'SUBMITTED'",
     [new Date(Date.parse(since) - 24 * 3_600_000).toISOString()],

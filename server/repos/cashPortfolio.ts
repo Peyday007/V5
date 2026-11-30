@@ -247,6 +247,27 @@ export async function createOpportunity(input: NewOpportunity): Promise<CashOppo
   throw new Error('The opportunity disappeared immediately after being written.');
 }
 
+/**
+ * Many openings in one statement per 200 ids, keyed by id; an id with no row is absent.
+ *
+ * A goal's planning continuation reads every opening it accounts for each pass, and
+ * read one at a time those were the largest statement count in the process
+ * (production, 2026-11-30: 70,311 single-row reads in 45 minutes, 560 s of pool wait).
+ */
+export async function getOpportunitiesByIds(ids: readonly string[]): Promise<Map<string, CashOpportunity>> {
+  const out = new Map<string, CashOpportunity>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const chunk = unique.slice(i, i + 200);
+    const rows = await getDb().all<CashOpportunityRow>(
+      `SELECT * FROM cash_opportunities WHERE id IN (${chunk.map(() => '?').join(', ')})`,
+      chunk,
+    );
+    for (const row of rows) out.set(row.id, mapOpportunity(row));
+  }
+  return out;
+}
+
 export async function getOpportunity(id: string): Promise<CashOpportunity | null> {
   const rows = await getDb().all<CashOpportunityRow>(
     'SELECT * FROM cash_opportunities WHERE id = ?',

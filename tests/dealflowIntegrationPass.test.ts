@@ -83,6 +83,7 @@ const MARKET = 'Zambia';
 let projectId = '';
 let userId = '';
 let workerId = '';
+let verifierId = '';
 let layer: Layer;
 
 beforeEach(async () => {
@@ -108,6 +109,23 @@ beforeEach(async () => {
     projectId,
     principalType: 'WORKER',
     principalId: worker.id,
+    role: 'MEMBER',
+    scopes: SCOPES,
+    grantedByType: 'SYSTEM',
+    grantedById: 'test',
+  });
+  // The principal that researched a fragment may not verify it (`verifierAdmission`): a second worker verifies.
+  const verifier = await createWorker({
+    name: `verifier-${Math.random().toString(36).slice(2, 8)}`,
+    displayName: 'The verifying worker',
+    createdByType: 'SYSTEM',
+    createdById: 'test',
+  });
+  verifierId = verifier.id;
+  await grantMembership({
+    projectId,
+    principalType: 'WORKER',
+    principalId: verifier.id,
     role: 'MEMBER',
     scopes: SCOPES,
     grantedByType: 'SYSTEM',
@@ -291,6 +309,8 @@ async function workerAnswers(input: {
   });
 
   await advancePacket(orchestration.id);
+  const researcherId = workerId;
+  workerId = verifierId;
   const verifying = await claimQueued('RESEARCH_VERIFY');
   await tool('brain_submit_verification', {
     ...proof(verifying),
@@ -316,6 +336,7 @@ async function workerAnswers(input: {
     result_ref: 'gated',
     summary: 'verified and gated',
   });
+  workerId = researcherId;
 
   const { mission } = await launchMission({
     projectId,

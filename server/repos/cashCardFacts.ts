@@ -205,6 +205,22 @@ export async function cardFactMap(opportunityId: string, projectId?: string): Pr
   return (field) => byField.get(field) ?? null;
 }
 
+/** `cardFactsFor` for many openings, one statement per 200 ids; each list in the same order (by field). */
+export async function cardFactsForMany(opportunityIds: readonly string[]): Promise<Map<string, CashCardFact[]>> {
+  const out = new Map<string, CashCardFact[]>();
+  const unique = [...new Set(opportunityIds)];
+  for (const id of unique) out.set(id, []);
+  for (let i = 0; i < unique.length; i += 200) {
+    const chunk = unique.slice(i, i + 200);
+    const rows = await getDb().all<CashCardFactRow>(
+      `SELECT * FROM cash_card_facts WHERE opportunity_id IN (${chunk.map(() => '?').join(', ')}) ORDER BY opportunity_id, field`,
+      chunk,
+    );
+    for (const row of rows) out.get(row.opportunity_id)?.push(mapFact(row));
+  }
+  return out;
+}
+
 export async function cardFactsFor(opportunityId: string): Promise<CashCardFact[]> {
   const rows = await getDb().all<CashCardFactRow>(
     'SELECT * FROM cash_card_facts WHERE opportunity_id = ? ORDER BY field',
