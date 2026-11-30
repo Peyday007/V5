@@ -757,29 +757,51 @@ async function routingWhy(goalId: string): Promise<void> {
     [pid, day],
   );
   for (const r of items) console.log(`  items24h ${r.work_type} ${r.state} ${r.n}`);
-  // Who researched and who verified, per packet, from the claim events (worker_id on the item's own events).
-  const pairs = await db.all<{ orchestration_id: string; fragment_worker: string | null; verify_worker: string | null; fs: string | null; vs: string | null }>(
-    `SELECT f.orchestration_id,
-            (SELECT e.worker_id FROM bin_events e WHERE e.work_item_id = f.id AND e.worker_id IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS fragment_worker,
-            (SELECT e.worker_id FROM bin_events e WHERE e.work_item_id = v.id AND e.worker_id IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS verify_worker,
-            (SELECT e.session_ref FROM bin_events e WHERE e.work_item_id = f.id AND e.session_ref IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS fs,
-            (SELECT e.session_ref FROM bin_events e WHERE e.work_item_id = v.id AND e.session_ref IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS vs
-       FROM work_items f JOIN work_items v ON v.orchestration_id = f.orchestration_id AND v.work_type = 'RESEARCH_VERIFY'
-      WHERE f.project_id = ? AND f.work_type = 'RESEARCH_FRAGMENT' AND f.state = 'SUCCEEDED' AND v.state = 'SUCCEEDED' AND v.updated_at >= ?
-      LIMIT 200`,
-    [pid, day],
+  // Who researched and who verified each fragment, from the append-only lease history.
+  const pairs = await db.all<{ fragment_id: string; fw: string | null; vw: string | null }>(
+    `SELECT v.fragment_id,
+            (SELECT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+              WHERE f.fragment_id = v.fragment_id AND f.work_type = 'RESEARCH_FRAGMENT' AND l.outcome = 'SUCCEEDED'
+              ORDER BY l.claimed_at DESC LIMIT 1) AS fw,
+            (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = v.id AND l.outcome = 'SUCCEEDED'
+              ORDER BY l.claimed_at DESC LIMIT 1) AS vw
+       FROM work_items v
+      WHERE v.project_id = ? AND v.work_type = 'RESEARCH_VERIFY' AND v.state = 'SUCCEEDED' AND v.updated_at >= ? AND v.fragment_id IS NOT NULL
+      LIMIT 300`,
+    [pid, new Date(Date.now() - 7 * 24 * 3_600_000).toISOString()],
   );
   let same = 0;
   let distinct = 0;
   let unknown = 0;
   for (const p of pairs) {
-    if (!p.fragment_worker || !p.verify_worker) unknown += 1;
-    else if (p.fragment_worker === p.verify_worker) same += 1;
+    if (!p.fw || !p.vw) unknown += 1;
+    else if (p.fw === p.vw) same += 1;
     else distinct += 1;
   }
-  console.log(`  verify-independence 24h pairs=${pairs.length} samePrincipal=${same} distinct=${distinct} unknown=${unknown}`);
-  for (const p of pairs.filter((x) => x.fragment_worker && x.fragment_worker === x.verify_worker).slice(0, 10)) {
-    console.log(`    SAME ${p.orchestration_id} ${p.fragment_worker} sessions ${p.fs ?? '-'} / ${p.vs ?? '-'}`);
+  console.log(`  verify-independence 7d pairs=${pairs.length} samePrincipal=${same} distinct=${distinct} unknown=${unknown}`);
+  for (const p of pairs.filter((x) => x.fw && x.fw === x.vw).slice(0, 8)) console.log(`    SAME ${p.fragment_id} ${p.fw}`);
+  const unrouted = await db.all<{ project_id: string | null; slug: string | null; n: number | string }>(
+    `SELECT b.project_id, (SELECT p.slug FROM projects p WHERE p.id = b.project_id) AS slug, COUNT(*) AS n
+       FROM bin_events e JOIN bins b ON b.id = e.bin_id
+      WHERE e.event_type = 'DISPATCH_UNROUTED' AND e.at >= ? GROUP BY b.project_id ORDER BY n DESC LIMIT 15`,
+    [hour],
+  );
+  for (const u of unrouted) console.log(`  unrouted1h ${u.project_id} ${u.slug ?? '-'} ${u.n}`);
+  const routineWorkers = await db.all<{ worker_id: string; name: string | null; routines: number | string }>(
+    `SELECT r.worker_id, (SELECT k.name FROM workers k WHERE k.id = r.worker_id) AS name, COUNT(*) AS routines
+       FROM fleet_routines r WHERE r.state = 'ENABLED' AND r.worker_id IS NOT NULL GROUP BY r.worker_id`,
+    [],
+  );
+  for (const w of routineWorkers) {
+    const m = await db.get<{ scopes: string | null; revoked_at: string | null }>(
+      "SELECT scopes, revoked_at FROM project_memberships WHERE project_id = ? AND principal_type = 'WORKER' AND principal_id = ?",
+      [pid, w.worker_id],
+    );
+    const rt = await db.get<{ families: string | null; projects: string | null }>(
+      'SELECT * FROM worker_routing WHERE worker_id = ? LIMIT 1',
+      [w.worker_id],
+    ).catch(() => null);
+    console.log(`  routine-worker ${w.worker_id} ${w.name ?? '-'} routines=${w.routines} goalProjectMembership=${m ? (m.revoked_at ? 'REVOKED' : (m.scopes ?? '')) : 'NONE'} routing=${JSON.stringify(rt ?? null).slice(0, 200)}`);
   }
   const workers = await db.all<{ worker_id: string; name: string | null; n: number | string }>(
     `SELECT e.worker_id, (SELECT k.name FROM workers k WHERE k.id = e.worker_id) AS name, COUNT(*) AS n FROM bin_events e
