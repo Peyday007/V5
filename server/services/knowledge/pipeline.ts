@@ -168,7 +168,7 @@ export async function readSource(source: KnowledgeSourceRow, deps: KnowledgeDeps
 }
 
 /** The order sources are read in: receipts first (its titles name the industries), then the counts. */
-const FAMILY_ORDER = ['SUSB', 'SUSB_RECEIPTS', 'CBP', 'NES', 'SEC_XBRL', 'CBP_CENSUS_YEAR', 'CBP_STATE'];
+const FAMILY_ORDER = ['SUSB', 'SUSB_RECEIPTS', 'CBP', 'NES', 'SEC_XBRL', 'CBP_CENSUS_YEAR', 'CBP_STATE', 'QCEW'];
 
 /** Industries a live plan reads first, then the rest of the economy, deepest-first among the unread. */
 async function interpretationOrder(limit: number): Promise<string[]> {
@@ -278,7 +278,14 @@ export function startKnowledgePassIfDue(onError: (error: unknown) => void, nowMs
   running = (async () => {
     const id = await startPassRow();
     try {
-      const report = await runKnowledgePass();
+      const report: PassReport & { discovery?: unknown } = await runKnowledgePass();
+      // Broad discovery for the live cash goals (§124): a goal at most every six hours, two a pass, a few branch reads each.
+      try {
+        const { discoverForLiveGoals } = await import('./discovery.ts');
+        report.discovery = (await discoverForLiveGoals()).map((d) => ({ goalId: d.goalId, outcome: d.outcome, reason: d.reason, branches: d.branches.length, candidates: d.sourcedCandidates, rejected: d.rejected, promising: d.promising.length, reads: d.reads.length }));
+      } catch (error) {
+        report.errors.push(`discovery: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+      }
       await finishPassRow(id, 'DONE', report);
       console.log(
         `[brain] commercial knowledge pass: ${report.reads.map((r) => `${r.source} ${r.outcome}${r.facts ? ` +${r.facts}` : ''}`).join(', ') || 'nothing due'}; ` +

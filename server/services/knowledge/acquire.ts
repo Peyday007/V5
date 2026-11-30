@@ -271,6 +271,36 @@ export function parseNonemployer(text: string, ctx: ParseContext): ParsedDataset
   return { facts, titles: [], rows };
 }
 
+/**
+ * BLS Quarterly Census of Employment and Wages, one industry's annual
+ * averages (`data.bls.gov/cew/data/api/<year>/a/industry/<code>.csv`, the open
+ * data slices: no key, no account). Read lazily, one branch at a time, when
+ * discovery screens that branch (§124) — never the whole file set upfront.
+ * Only the national private-ownership row is read (area US000, own_code 5).
+ * A cell BLS does not disclose (`disclosure_code` N) is UNKNOWN, never zero.
+ */
+export function parseQcew(text: string, ctx: ParseContext): ParsedDataset {
+  const facts: NewFact[] = [];
+  let rows = 0;
+  for (const r of csvRecords(text)) {
+    rows++;
+    if (r['area_fips'] !== 'US000' || r['own_code'] !== '5') continue;
+    const naics = normaliseNaics(r['industry_code'] ?? '');
+    if (!naics || naics === '00') continue;
+    const withheld = /^N$/i.test(r['disclosure_code'] ?? '') ? 'N' : undefined;
+    cell(ctx, facts, 'ESTABLISHMENTS', naics, null, 'ALL', r['annual_avg_estabs'], withheld, 1, null, 'ANNUAL_AVG_ESTABS');
+    cell(ctx, facts, 'EMPLOYMENT', naics, null, 'ALL', r['annual_avg_emplvl'], withheld, 1, null, 'ANNUAL_AVG_EMPLVL');
+    cell(ctx, facts, 'ANNUAL_PAYROLL', naics, null, 'ALL', r['total_annual_wages'], withheld, 1, null, 'TOTAL_ANNUAL_WAGES');
+    cell(ctx, facts, 'AVERAGE_ANNUAL_WAGE', naics, null, 'ALL', r['avg_annual_pay'], withheld, 1, null, 'AVG_ANNUAL_PAY');
+    const growth = r['oty_annual_avg_estabs_pct_chg'];
+    if (growth !== undefined && growth !== '') {
+      const otyWithheld = /^N$/i.test(r['oty_disclosure_code'] ?? '') ? 'N' : withheld;
+      cell(ctx, facts, 'ESTABLISHMENT_GROWTH', naics, null, 'ALL', growth, otyWithheld, 0.01, null, 'OTY_ANNUAL_AVG_ESTABS_PCT_CHG (percent)');
+    }
+  }
+  return { facts, titles: [], rows };
+}
+
 export const PARSERS: Record<string, (text: string, ctx: ParseContext) => ParsedDataset> = {
   SUSB: parseSusb,
   SUSB_RECEIPTS: parseSusb,
@@ -278,7 +308,24 @@ export const PARSERS: Record<string, (text: string, ctx: ParseContext) => Parsed
   CBP_STATE: parseCbp,
   CBP_CENSUS_YEAR: parseCbp,
   NES: parseNonemployer,
+  QCEW: parseQcew,
 };
+
+/** The BLS QCEW open-data slice for one industry and year, as a source discovery reads only when it screens that branch. */
+export function qcewSourceFor(naics: string, year: number, industryCode: string): SourceDefinition {
+  return {
+    sourceKey: `qcew-${year}-${naics}`,
+    family: 'QCEW',
+    title: `BLS Quarterly Census of Employment and Wages ${year} annual averages, NAICS ${industryCode}: establishments, employment, wages and year-over-year change`,
+    publisher: 'U.S. Bureau of Labor Statistics, Quarterly Census of Employment and Wages',
+    url: `https://data.bls.gov/cew/data/api/${year}/a/industry/${industryCode}.csv`,
+    period: String(year),
+    format: 'CSV',
+    origin: 'DISCOVERED',
+    discoveredFrom: 'https://data.bls.gov/cew/data/api/',
+    valueReason: 'a second published count of the establishments in a branch discovery is screening, with average pay and the year-over-year change in establishments',
+  };
+}
 
 /* ---------------------------------------------------------------- discovery */
 

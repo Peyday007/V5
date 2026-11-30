@@ -226,13 +226,62 @@ const knowledgeTool: McpTool = {
     'What Brain learned from public commercial datasets (Census business counts, payroll and receipts by industry, nonemployer ' +
     'statistics): the sources it reads and their freshness, which industries it measured and interpreted, the monetization ' +
     'mechanisms mapped, recent derived figures, what is still missing, where the knowledge reached your goals\' plans ' +
-    '(buyer counts filed, assumptions replaced, questions answered) and whether the GPU and the pass are kept busy (§122).',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+    '(buyer counts filed, assumptions replaced, questions answered) and whether the GPU and the pass are kept busy (§122). ' +
+    'With goal_id, also that goal\'s broad-discovery research record (§124): industry branches explored, distinct sourced ' +
+    'candidates screened, facts retrieved and reused, combinations evaluated, supported rejections, promising candidates ' +
+    'and the questions still open.',
+  inputSchema: { type: 'object', properties: { goal_id: { type: 'string', description: 'A goal (wst_…) whose discovery record to include.' } }, additionalProperties: false },
   annotations: { title: 'Operator: commercial knowledge', ...READ_ONLY },
-  run: async (_args, { principal }) => {
+  run: async (args, { principal }) => {
     const projects = await requireReader(principal);
     const { knowledgeView } = await import('../services/knowledge/view.ts');
-    return { projectId: null, value: await knowledgeView(projects) };
+    const goalId = typeof args['goal_id'] === 'string' && args['goal_id'].trim() ? args['goal_id'].trim() : null;
+    if (!goalId) return { projectId: null, value: await knowledgeView(projects) };
+    const projectId = await goalProjectIn(goalId, projects);
+    const { discoveryRecord } = await import('../services/knowledge/discovery.ts');
+    return { projectId, value: { ...(await knowledgeView(projects)), discovery: await discoveryRecord(goalId) } };
+  },
+};
+
+/** The goal's project when the caller may act on it; absent and forbidden are one answer (invariant 23). */
+async function goalProjectIn(goalId: string, projects: readonly string[]): Promise<string> {
+  const { getWorkstream } = await import('../repos/register.ts');
+  const goal = await getWorkstream(goalId);
+  const projectId = goal?.target?.projectId ?? goal?.projectId ?? null;
+  if (!goal || !projectId || !projects.includes(projectId)) throw notFoundError();
+  return projectId;
+}
+
+const discoverTool: McpTool = {
+  name: 'brain_operator_discover',
+  title: 'Operator: broad opportunity discovery for a goal',
+  description:
+    'Run one bounded broad-discovery pass for a cash goal (§124): screen NAICS industry branches against the goal\'s ' +
+    'contract, read a branch\'s public BLS QCEW figures only when it is screened (Census figures are reused), combine the ' +
+    'buyer populations with the offers Brain holds evidence about (compatibility only by the classification\'s nesting), ' +
+    'reject what breaks the contract with the rule and rows behind it, and file the strongest few as goal SCOUT openings ' +
+    'that the deep dive, quant and plan review then take up. Spends nothing and contacts nobody. Returns the pass and ' +
+    'the goal\'s research record. The knowledge pass also runs it on its own clock, at most every six hours per goal.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal_id: { type: 'string' },
+      max_branches: { type: 'number', description: 'Branches screened this pass (default 24, at most 60).' },
+      max_reads: { type: 'number', description: 'Public dataset reads this pass (default 6, at most 20).' },
+      promising: { type: 'number', description: 'New promising candidates filed as goal openings (default 3, at most 6; 0 screens only).' },
+    },
+    required: ['goal_id'],
+    additionalProperties: false,
+  },
+  annotations: { title: 'Operator: broad opportunity discovery', ...MUTATING },
+  run: async (args, { principal }) => {
+    const projects = await requireOperator(principal);
+    const goalId = requiredString(args, 'goal_id');
+    const projectId = await goalProjectIn(goalId, projects);
+    const clamp = (name: string, fallback: number, max: number) => Math.min(max, Math.max(0, Math.floor(numberArg(args, name, fallback) ?? fallback)));
+    const { runGoalDiscovery, discoveryRecord } = await import('../services/knowledge/discovery.ts');
+    const pass = await runGoalDiscovery(goalId, { maxBranches: Math.max(1, clamp('max_branches', 24, 60)), maxReads: clamp('max_reads', 6, 20), promising: clamp('promising', 3, 6) });
+    return { projectId, value: { pass, record: await discoveryRecord(goalId) } };
   },
 };
 
@@ -1036,6 +1085,7 @@ export const OPERATOR_TOOLS: readonly McpTool[] = [
   planTool,
   capacityTool,
   knowledgeTool,
+  discoverTool,
   integrationsTool,
   historyTool,
   withdrawTool,
