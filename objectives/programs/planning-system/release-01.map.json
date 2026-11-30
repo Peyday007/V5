@@ -1,0 +1,4301 @@
+{
+ "source": {
+  "path": "objectives/programs/planning-system/release-01.md",
+  "sha256": "e102733745d76b992ce9ea51fc14e62529426b3e9bd893a24a8e9ed6bc55b0ed"
+ },
+ "requirements": [
+  {
+   "key": "PS-RUNPOD-01",
+   "kind": "CAPABILITY",
+   "title": "RunPod is the execution environment of the self-hosted model and its workers",
+   "subsystem": "runpod",
+   "source": [
+    "S-0001"
+   ],
+   "quote": null,
+   "behavior": "RunPod is the execution environment of the self-hosted model and its workers",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/runpod.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the RunPod planning pool\" — GPU slot of the free lane (§86, §121); planning-pool recipes added. No pod is running: not demonstrated live (PS-RUNPOD-08)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the RunPod planning pool\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the RunPod planning pool\"",
+   "note": "GPU slot of the free lane (§86, §121); planning-pool recipes added. No pod is running: not demonstrated live (PS-RUNPOD-08).",
+   "lines": "L3-L3"
+  },
+  {
+   "key": "PS-RUNPOD-02",
+   "kind": "CAPABILITY",
+   "title": "Inspect existing RunPod resources and Brain connections first; reuse; extend coordination",
+   "subsystem": "runpod",
+   "source": [
+    "S-0002"
+   ],
+   "quote": null,
+   "behavior": "Inspect existing RunPod resources and Brain connections first; reuse; extend coordination",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/runpodPod.ts",
+     "docs/RUNPOD.md",
+     "docs/RUNPOD-SMALL-WORKER-PREP-2026-11-30.md"
+    ],
+    "evidence": "SUFFICIENT (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Inspected: recipes, supervisor, survey (balance $172.90, A100 pod y7us619p8bi0to EXITED, $0/h, 2026-11-30 05:06Z). Records stay in Brain’s database."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-02",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Inspected: recipes, supervisor, survey (balance $172.90, A100 pod y7us619p8bi0to EXITED, $0/h, 2026-11-30 05:06Z). Records stay in Brain’s database.",
+   "lines": "L5-L5"
+  },
+  {
+   "key": "PS-RUNPOD-03",
+   "kind": "CAPABILITY",
+   "title": "Reproducible deployment: container config, persistent storage, authenticated connection, health, telemetry, checkpoint, restart recovery",
+   "subsystem": "runpod",
+   "source": [
+    "S-0003"
+   ],
+   "quote": null,
+   "behavior": "Reproducible deployment: container config, persistent storage, authenticated connection, health, telemetry, checkpoint, restart recovery",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/gpuStatus.ts",
+     ".github/workflows/cheap-lane.yml"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\" — Recipe = container config (stock vLLM image + start command); --api-key auth and probe; vllmReady health; RUNPOD_POD samples; recreate-from-recipe recovery (§121). Added: owner-configured network volume for weights/checkpoints (podVolume)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\"",
+   "note": "Recipe = container config (stock vLLM image + start command); --api-key auth and probe; vllmReady health; RUNPOD_POD samples; recreate-from-recipe recovery (§121). Added: owner-configured network volume for weights/checkpoints (podVolume).",
+   "lines": "L7-L7"
+  },
+  {
+   "key": "PS-RUNPOD-04",
+   "kind": "CAPABILITY",
+   "title": "One shared GPU pool across compatible workloads; no GPU per reviewer or role",
+   "subsystem": "runpod",
+   "source": [
+    "S-0004"
+   ],
+   "quote": null,
+   "behavior": "One shared GPU pool across compatible workloads; no GPU per reviewer or role",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts",
+     "server/services/freeLane/capacity.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\" — One GPU slot in the lane controller; every recipe is one card; roles share sequences."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\"",
+   "note": "One GPU slot in the lane controller; every recipe is one card; roles share sequences.",
+   "lines": "L9-L9"
+  },
+  {
+   "key": "PS-RUNPOD-05",
+   "kind": "CAPABILITY",
+   "title": "Provisional A40 48 GB near $0.59/h; compare L40 near $0.82/h if measured to pay",
+   "subsystem": "runpod",
+   "source": [
+    "S-0005"
+   ],
+   "quote": null,
+   "behavior": "Provisional A40 48 GB near $0.59/h; compare L40 near $0.82/h if measured to pay",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodRestore.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\" — Recipes qwen3-32b-awq-a40 and qwen3-32b-awq-l40, benched side by side by `cheap-lane.yml runpod-bench`. Preference only: no price assumed, no spend authorized."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-05",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"one shared 48 GB card\"",
+   "note": "Recipes qwen3-32b-awq-a40 and qwen3-32b-awq-l40, benched side by side by `cheap-lane.yml runpod-bench`. Preference only: no price assumed, no spend authorized.",
+   "lines": "L11-L11"
+  },
+  {
+   "key": "PS-RUNPOD-06",
+   "kind": "CAPABILITY",
+   "title": "Select model, context and concurrency by representative quality/throughput measurement; record accepted work, repair overhead, latency, memory, cost",
+   "subsystem": "runpod",
+   "source": [
+    "S-0006"
+   ],
+   "quote": null,
+   "behavior": "Select model, context and concurrency by representative quality/throughput measurement; record accepted work, repair overhead, latency, memory, cost",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/modelBench.ts",
+     "scripts/runpod-bench.ts",
+     "server/services/cheap/gpuCapacity.ts"
+    ],
+    "evidence": "PREPARED (NOT_DEMONSTRATED): npx vitest run tests/gpuCapacity.test.ts — The bench (seven Brain tasks) and accepted-per-dollar reading exist; the A40/L40 measurement itself needs a paid bench pod — not authorized by this assignment."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-06",
+     "statement": "npx vitest run tests/gpuCapacity.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PREPARED",
+   "evidenceKind": "NOT_DEMONSTRATED",
+   "evidence": "npx vitest run tests/gpuCapacity.test.ts",
+   "note": "The bench (seven Brain tasks) and accepted-per-dollar reading exist; the A40/L40 measurement itself needs a paid bench pod — not authorized by this assignment.",
+   "lines": "L13-L13"
+  },
+  {
+   "key": "PS-RUNPOD-07",
+   "kind": "CAPABILITY",
+   "title": "Route routine inference to RunPod, deterministic work to CPU, difficult/consequential reasoning to subscription Opus; adjust by measurement",
+   "subsystem": "runpod",
+   "source": [
+    "S-0007"
+   ],
+   "quote": null,
+   "behavior": "Route routine inference to RunPod, deterministic work to CPU, difficult/consequential reasoning to subscription Opus; adjust by measurement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpod.ts",
+     "server/services/bins/routing.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Research/verification on the GPU slot with free-model fallback; plan reviews and continuation on Claude sessions (PLAN_* bins); calculations in code. ACTION_WORK names each kind’s resource; the §86 controller adjusts concurrency by measured latency."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-07",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "note": "Research/verification on the GPU slot with free-model fallback; plan reviews and continuation on Claude sessions (PLAN_* bins); calculations in code. ACTION_WORK names each kind’s resource; the §86 controller adjusts concurrency by measured latency.",
+   "lines": "L15-L15"
+  },
+  {
+   "key": "PS-RUNPOD-08",
+   "kind": "CAPABILITY",
+   "title": "Utilization, queueing, costs and useful throughput feed the compute meter and completion forecast",
+   "subsystem": "runpod",
+   "source": [
+    "S-0008"
+   ],
+   "quote": null,
+   "behavior": "Utilization, queueing, costs and useful throughput feed the compute meter and completion forecast",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/domain/planningCycle.ts",
+     "server/services/cheap/gpuStatus.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\" — brain_planning_report reads gpuStatus (rate, spend) into compute and the forecast’s added-cost."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-08",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "note": "brain_planning_report reads gpuStatus (rate, spend) into compute and the forecast’s added-cost.",
+   "lines": "L17-L17"
+  },
+  {
+   "key": "PS-RUNPOD-09",
+   "kind": "CAPABILITY",
+   "title": "Checkpointing and idle shutdown without losing work; coordination and records available with GPU stopped; retained storage reported apart",
+   "subsystem": "runpod",
+   "source": [
+    "S-0009"
+   ],
+   "quote": null,
+   "behavior": "Checkpointing and idle shutdown without losing work; coordination and records available with GPU stopped; retained storage reported apart",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/runpodRestore.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/runpodPod.test.ts && npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\" — Idle stop after 30 min; a paused GPU slot routes to the free model (no work lost); queue leases return unfinished work; records in Brain’s DB. Retained volume cost (published $0.07/GB-month) reported apart."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-09",
+     "statement": "npx vitest run tests/runpodPod.test.ts && npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodPod.test.ts && npx vitest run tests/planningSystemCycle.test.ts -t \"persists weights and checkpoints\"",
+   "note": "Idle stop after 30 min; a paused GPU slot routes to the free model (no work lost); queue leases return unfinished work; records in Brain’s DB. Retained volume cost (published $0.07/GB-month) reported apart.",
+   "lines": "L19-L19"
+  },
+  {
+   "key": "PS-RUNPOD-10",
+   "kind": "CAPABILITY",
+   "title": "Deployment preparation only; paid provisioning needs existing owner authorization",
+   "subsystem": "runpod",
+   "source": [
+    "S-0010"
+   ],
+   "quote": null,
+   "behavior": "Deployment preparation only; paid provisioning needs existing owner authorization",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts",
+     "server/services/cheap/runpodRestore.ts"
+    ],
+    "evidence": "PREPARED (IMPLEMENTED_TESTED): npx vitest run tests/runpodContinuous.test.ts — Nothing was provisioned. rateRefusal binds the authorized $/h; a network volume is only attached when the owner configured one."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-runpod-10",
+     "statement": "npx vitest run tests/runpodContinuous.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PREPARED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodContinuous.test.ts",
+   "note": "Nothing was provisioned. rateRefusal binds the authorized $/h; a network volume is only attached when the owner configured one.",
+   "lines": "L21-L21"
+  },
+  {
+   "key": "PS-SCOPE-01",
+   "kind": "CAPABILITY",
+   "title": "Implement the planning, improvement, measurement and visibility cycle in Peyday007/V5; not a business-plan document",
+   "subsystem": "scope",
+   "source": [
+    "S-0011",
+    "S-0012"
+   ],
+   "quote": null,
+   "behavior": "Implement the planning, improvement, measurement and visibility cycle in Peyday007/V5; not a business-plan document",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts — Code and tests on the canonical branch; no plan document substituted."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-scope-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts",
+   "note": "Code and tests on the canonical branch; no plan document substituted.",
+   "lines": "L23-L25"
+  },
+  {
+   "key": "PS-OUT-01",
+   "kind": "CAPABILITY",
+   "title": "Objective through discovery, evidence, candidates, calculation, execution verification, independent review, improvement, repair, recheck",
+   "subsystem": "out",
+   "source": [
+    "S-0013"
+   ],
+   "quote": null,
+   "behavior": "Objective through discovery, evidence, candidates, calculation, execution verification, independent review, improvement, repair, recheck",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/sessionPlanning.ts",
+     "server/services/planning/revisionForecast.ts",
+     "server/services/goals/committee.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"forecasts, independently reviews and publishes\" — brain_planning_* session path."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-out-01",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"forecasts, independently reviews and publishes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"forecasts, independently reviews and publishes\"",
+   "note": "brain_planning_* session path.",
+   "lines": "L29-L29"
+  },
+  {
+   "key": "PS-OUT-02",
+   "kind": "CAPABILITY",
+   "title": "Continue useful authorized work until a supported executable plan or an evidenced blocker",
+   "subsystem": "out",
+   "source": [
+    "S-0014"
+   ],
+   "quote": null,
+   "behavior": "Continue useful authorized work until a supported executable plan or an evidenced blocker",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts — continuePlanning on a 5-minute tick; stop only after an independent challenge."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-out-02",
+     "statement": "npx vitest run tests/planningContinuation.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts",
+   "note": "continuePlanning on a 5-minute tick; stop only after an independent challenge.",
+   "lines": "L31-L31"
+  },
+  {
+   "key": "PS-OUT-03",
+   "kind": "CAPABILITY",
+   "title": "The owner does not identify defects, translate findings, advance stages or repeat lessons",
+   "subsystem": "out",
+   "source": [
+    "S-0015"
+   ],
+   "quote": null,
+   "behavior": "The owner does not identify defects, translate findings, advance stages or repeat lessons",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/planningCycle.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\" — Findings routed by code; recurring Brain defects reach the improvement loop."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-out-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\"",
+   "note": "Findings routed by code; recurring Brain defects reach the improvement loop.",
+   "lines": "L33-L33"
+  },
+  {
+   "key": "PS-OUT-04",
+   "kind": "CAPABILITY",
+   "title": "Inspectable progress, timing, resources, costs, bottlenecks, forecasts and improvement history",
+   "subsystem": "out",
+   "source": [
+    "S-0016"
+   ],
+   "quote": null,
+   "behavior": "Inspectable progress, timing, resources, costs, bottlenecks, forecasts and improvement history",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/domain/planningCycle.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\" — brain_planning_report."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-out-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "note": "brain_planning_report.",
+   "lines": "L35-L35"
+  },
+  {
+   "key": "PS-PRES-01",
+   "kind": "CAPABILITY",
+   "title": "Read the repository’s instructions and engineering policies",
+   "subsystem": "pres",
+   "source": [
+    "S-0017"
+   ],
+   "quote": null,
+   "behavior": "Read the repository’s instructions and engineering policies",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "CLAUDE.md",
+     "server/domain/engineering.ts"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Read CLAUDE.md, the finish-the-job skill, §96/§97/§113/§117/§121; preflight and duplicate checks run."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-01",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Read CLAUDE.md, the finish-the-job skill, §96/§97/§113/§117/§121; preflight and duplicate checks run.",
+   "lines": "L39-L39"
+  },
+  {
+   "key": "PS-PRES-02",
+   "kind": "CAPABILITY",
+   "title": "The assignment verbatim in a version-controlled document",
+   "subsystem": "pres",
+   "source": [
+    "S-0018"
+   ],
+   "quote": null,
+   "behavior": "The assignment verbatim in a version-controlled document",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/release-01.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts -t \"verbatim\" — Copied from the transcript, SHA-256 pinned in the map."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-02",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts -t \"verbatim\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts -t \"verbatim\"",
+   "note": "Copied from the transcript, SHA-256 pinned in the map.",
+   "lines": "L40-L40"
+  },
+  {
+   "key": "PS-PRES-03",
+   "kind": "CAPABILITY",
+   "title": "A requirements ledger with stable ids linked to source passages",
+   "subsystem": "pres",
+   "source": [
+    "S-0019"
+   ],
+   "quote": null,
+   "behavior": "A requirements ledger with stable ids linked to source passages",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/release-01.map.json",
+     "objectives/programs/planning-system/LEDGER.md",
+     "scripts/program-map-planning-system.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts — Keys PS-*; each cites S-items with line ranges linking into the source."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-03",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts",
+   "note": "Keys PS-*; each cites S-items with line ranges linking into the source.",
+   "lines": "L41-L41"
+  },
+  {
+   "key": "PS-PRES-04",
+   "kind": "CAPABILITY",
+   "title": "A resumable work record: revision, decisions, completed, unresolved, evidence, next actions",
+   "subsystem": "pres",
+   "source": [
+    "S-0020"
+   ],
+   "quote": null,
+   "behavior": "A resumable work record: revision, decisions, completed, unresolved, evidence, next actions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): npx vitest run tests/planningSystemLedger.test.ts -t \"work record\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-04",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts -t \"work record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts -t \"work record\"",
+   "note": "",
+   "lines": "L42-L42"
+  },
+  {
+   "key": "PS-PRES-05",
+   "kind": "CAPABILITY",
+   "title": "Compare the ledger against the assignment to detect omissions before implementing",
+   "subsystem": "pres",
+   "source": [
+    "S-0021"
+   ],
+   "quote": null,
+   "behavior": "Compare the ledger against the assignment to detect omissions before implementing",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/factory/program/map.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts -t \"omits nothing\" — validateRequirementMap refuses an uncited normative item (OMITTED_REQUIREMENT)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-05",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts -t \"omits nothing\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts -t \"omits nothing\"",
+   "note": "validateRequirementMap refuses an uncited normative item (OMITTED_REQUIREMENT).",
+   "lines": "L43-L43"
+  },
+  {
+   "key": "PS-PRES-06",
+   "kind": "CAPABILITY",
+   "title": "Root instructions concise, with pointers",
+   "subsystem": "pres",
+   "source": [
+    "S-0022"
+   ],
+   "quote": null,
+   "behavior": "Root instructions concise, with pointers",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "CLAUDE.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/claudeMdBudget.test.ts — One pointer line added."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-06",
+     "statement": "npx vitest run tests/claudeMdBudget.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/claudeMdBudget.test.ts",
+   "note": "One pointer line added.",
+   "lines": "L44-L44"
+  },
+  {
+   "key": "PS-PRES-07",
+   "kind": "CAPABILITY",
+   "title": "Reload the assignment and reconcile the work record after compaction, interruption or a new session",
+   "subsystem": "pres",
+   "source": [
+    "S-0023"
+   ],
+   "quote": null,
+   "behavior": "Reload the assignment and reconcile the work record after compaction, interruption or a new session",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     ".claude/hooks/restore-objective.mjs",
+     "CLAUDE.md"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/restoreObjective.test.ts — The hook re-injects the owner’s words after compact/resume; CLAUDE.md points a new session at the source and work record."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-07",
+     "statement": "npx vitest run tests/restoreObjective.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/restoreObjective.test.ts",
+   "note": "The hook re-injects the owner’s words after compact/resume; CLAUDE.md points a new session at the source and work record.",
+   "lines": "L45-L45"
+  },
+  {
+   "key": "PS-PRES-08",
+   "kind": "CAPABILITY",
+   "title": "Keep implemented / documented / demonstrated distinct; demonstrate coverage through implementation and evidence",
+   "subsystem": "pres",
+   "source": [
+    "S-0024",
+    "S-0025"
+   ],
+   "quote": null,
+   "behavior": "Keep implemented / documented / demonstrated distinct; demonstrate coverage through implementation and evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/LEDGER.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts -t \"evidence kind\" — Every requirement carries assessment and evidenceKind."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-pres-08",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts -t \"evidence kind\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts -t \"evidence kind\"",
+   "note": "Every requirement carries assessment and evidenceKind.",
+   "lines": "L46-L48"
+  },
+  {
+   "key": "PS-CON-01",
+   "kind": "CAPABILITY",
+   "title": "Use the existing Claude subscription path; no paid model API requirement",
+   "subsystem": "con",
+   "source": [
+    "S-0026"
+   ],
+   "quote": null,
+   "behavior": "Use the existing Claude subscription path; no paid model API requirement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/bins/routing.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\" — Planning reasoning runs in subscription-authenticated sessions through MCP; nothing here calls a paid API."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "note": "Planning reasoning runs in subscription-authenticated sessions through MCP; nothing here calls a paid API.",
+   "lines": "L52-L52"
+  },
+  {
+   "key": "PS-CON-02",
+   "kind": "CAPABILITY",
+   "title": "Opus for consequential reasoning; minimize subscription use where tools, calculations or a verified self-hosted worker suffice",
+   "subsystem": "con",
+   "source": [
+    "S-0027"
+   ],
+   "quote": null,
+   "behavior": "Opus for consequential reasoning; minimize subscription use where tools, calculations or a verified self-hosted worker suffice",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/revisionForecast.ts",
+     "server/services/cheap/runpod.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Calculations deterministic; research on the lane; reviews/revisions on Opus sessions (ACTION_WORK)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "note": "Calculations deterministic; research on the lane; reviews/revisions on Opus sessions (ACTION_WORK).",
+   "lines": "L53-L53"
+  },
+  {
+   "key": "PS-CON-03",
+   "kind": "CAPABILITY",
+   "title": "Do not assume a self-hosted worker or pod is operational",
+   "subsystem": "con",
+   "source": [
+    "S-0028"
+   ],
+   "quote": null,
+   "behavior": "Do not assume a self-hosted worker or pod is operational",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpod.ts",
+     "server/services/cheap/runpodPod.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/runpodLane.test.ts — A slot is used only after the probe passes; the meter reports NOT_CONFIGURED otherwise."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-03",
+     "statement": "npx vitest run tests/runpodLane.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodLane.test.ts",
+   "note": "A slot is used only after the probe passes; the meter reports NOT_CONFIGURED otherwise.",
+   "lines": "L54-L54"
+  },
+  {
+   "key": "PS-CON-04",
+   "kind": "CAPABILITY",
+   "title": "No purchases, outreach, charging, accounts or paid provisioning",
+   "subsystem": "con",
+   "source": [
+    "S-0029"
+   ],
+   "quote": null,
+   "behavior": "No purchases, outreach, charging, accounts or paid provisioning",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — None performed."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-04",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "None performed.",
+   "lines": "L55-L55"
+  },
+  {
+   "key": "PS-CON-05",
+   "kind": "CAPABILITY",
+   "title": "Do not invent a spending allowance, target, deadline, quota, iteration count or threshold",
+   "subsystem": "con",
+   "source": [
+    "S-0030"
+   ],
+   "quote": null,
+   "behavior": "Do not invent a spending allowance, target, deadline, quota, iteration count or threshold",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"a starter plan\" — An unstated target is refused; an unmeasured duration is UNKNOWN, not a default; no deadline invented."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-05",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"a starter plan\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"a starter plan\"",
+   "note": "An unstated target is refused; an unmeasured duration is UNKNOWN, not a default; no deadline invented.",
+   "lines": "L56-L56"
+  },
+  {
+   "key": "PS-CON-06",
+   "kind": "CAPABILITY",
+   "title": "A starter-plan request with no new target is supported directly; no $1 placeholder; no imported budgets",
+   "subsystem": "con",
+   "source": [
+    "S-0031"
+   ],
+   "quote": null,
+   "behavior": "A starter-plan request with no new target is supported directly; no $1 placeholder; no imported budgets",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/planning/revisionForecast.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"starter\" — ContractTerms.targetCents is null for a starter plan; qualification judges evidence and execution only."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-06",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\"",
+   "note": "ContractTerms.targetCents is null for a starter plan; qualification judges evidence and execution only.",
+   "lines": "L57-L57"
+  },
+  {
+   "key": "PS-CON-07",
+   "kind": "CAPABILITY",
+   "title": "The original $10,000 goal is kept separate; not this assignment’s target",
+   "subsystem": "con",
+   "source": [
+    "S-0032"
+   ],
+   "quote": null,
+   "behavior": "The original $10,000 goal is kept separate; not this assignment’s target",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"starter\" — Goal contracts are per goal; a $10,000 figure on a starter contract is refused."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-07",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\"",
+   "note": "Goal contracts are per goal; a $10,000 figure on a starter contract is refused.",
+   "lines": "L58-L58"
+  },
+  {
+   "key": "PS-CON-08",
+   "kind": "CAPABILITY",
+   "title": "Follow repository authorization and release policies; no unnecessary owner approvals",
+   "subsystem": "con",
+   "source": [
+    "S-0033"
+   ],
+   "quote": null,
+   "behavior": "Follow repository authorization and release policies; no unnecessary owner approvals",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "CLAUDE.md",
+     ".github/CANONICAL_BRANCH"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Merged and released by the session (§28)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-con-08",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Merged and released by the session (§28).",
+   "lines": "L59-L59"
+  },
+  {
+   "key": "PS-MAP-01",
+   "kind": "CAPABILITY",
+   "title": "Owner of objectives, constraints and permissions",
+   "subsystem": "map",
+   "source": [
+    "S-0034",
+    "S-0035"
+   ],
+   "quote": null,
+   "behavior": "Owner of objectives, constraints and permissions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/cash/authority.ts",
+     "server/services/goals/decide.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\" — GoalContract (verbatim words + source + terms), commercial authority rows."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-01",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\"",
+   "note": "GoalContract (verbatim words + source + terms), commercial authority rows.",
+   "lines": "L63-L65"
+  },
+  {
+   "key": "PS-MAP-02",
+   "kind": "CAPABILITY",
+   "title": "Owner of queues, leases, dependencies, continuation and recovery",
+   "subsystem": "map",
+   "source": [
+    "S-0036"
+   ],
+   "quote": null,
+   "behavior": "Owner of queues, leases, dependencies, continuation and recovery",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/repos/workQueue.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/workQueue.test.ts — work_items with fenced leases (§19); continuation with dependencies."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-02",
+     "statement": "npx vitest run tests/workQueue.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/workQueue.test.ts",
+   "note": "work_items with fenced leases (§19); continuation with dependencies.",
+   "lines": "L66-L66"
+  },
+  {
+   "key": "PS-MAP-03",
+   "kind": "CAPABILITY",
+   "title": "Owner of discovery, research and evidence storage",
+   "subsystem": "map",
+   "source": [
+    "S-0037"
+   ],
+   "quote": null,
+   "behavior": "Owner of discovery, research and evidence storage",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/research/",
+     "server/repos/research.ts",
+     "server/repos/cashCardFacts.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"raises the planner’s questions\" — Evidence gate, research_claims, card facts."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-03",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"raises the planner’s questions\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"raises the planner’s questions\"",
+   "note": "Evidence gate, research_claims, card facts.",
+   "lines": "L67-L67"
+  },
+  {
+   "key": "PS-MAP-04",
+   "kind": "CAPABILITY",
+   "title": "Owner of planning, quantitative inference and calculations",
+   "subsystem": "map",
+   "source": [
+    "S-0038"
+   ],
+   "quote": null,
+   "behavior": "Owner of planning, quantitative inference and calculations",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/quant/",
+     "server/services/planning/revisionForecast.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/revisionForecast.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-04",
+     "statement": "npx vitest run tests/revisionForecast.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/revisionForecast.test.ts",
+   "note": "",
+   "lines": "L68-L68"
+  },
+  {
+   "key": "PS-MAP-05",
+   "kind": "CAPABILITY",
+   "title": "Owner of reviews, audits, improvement and repair",
+   "subsystem": "map",
+   "source": [
+    "S-0039"
+   ],
+   "quote": null,
+   "behavior": "Owner of reviews, audits, improvement and repair",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/goals/committee.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"independent review\" — Blind review window and planning-defect detector added."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-05",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"independent review\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"independent review\"",
+   "note": "Blind review window and planning-defect detector added.",
+   "lines": "L69-L69"
+  },
+  {
+   "key": "PS-MAP-06",
+   "kind": "CAPABILITY",
+   "title": "Owner of evaluation, regression tests and completion checks",
+   "subsystem": "map",
+   "source": [
+    "S-0040"
+   ],
+   "quote": null,
+   "behavior": "Owner of evaluation, regression tests and completion checks",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/planningReliability/",
+     "docs/COMPLETION-SPEC.md",
+     ".claude/hooks/finish-job.mjs"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningReliabilitySuite.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-06",
+     "statement": "npx vitest run tests/planningReliabilitySuite.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningReliabilitySuite.test.ts",
+   "note": "",
+   "lines": "L70-L70"
+  },
+  {
+   "key": "PS-MAP-07",
+   "kind": "CAPABILITY",
+   "title": "Owner of telemetry, reporting and resource management",
+   "subsystem": "map",
+   "source": [
+    "S-0041"
+   ],
+   "quote": null,
+   "behavior": "Owner of telemetry, reporting and resource management",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/domain/deadlinePlan.ts",
+     "server/services/cheap/gpuStatus.ts",
+     "server/services/operator/resources.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\" — No planning-session meter existed; built on deadlinePlan and gpuStatus."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-07",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "note": "No planning-session meter existed; built on deadlinePlan and gpuStatus.",
+   "lines": "L71-L71"
+  },
+  {
+   "key": "PS-MAP-08",
+   "kind": "CAPABILITY",
+   "title": "Owner of the repository-capable Claude connection",
+   "subsystem": "map",
+   "source": [
+    "S-0042"
+   ],
+   "quote": null,
+   "behavior": "Owner of the repository-capable Claude connection",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/mcp/",
+     "server/services/factory/"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/engineeringPolicy.test.ts — MCP connector + Factory (§27)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-08",
+     "statement": "npx vitest run tests/engineeringPolicy.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/engineeringPolicy.test.ts",
+   "note": "MCP connector + Factory (§27).",
+   "lines": "L72-L72"
+  },
+  {
+   "key": "PS-MAP-09",
+   "kind": "CAPABILITY",
+   "title": "Inspect preflight, duplicate-mechanism, objective restoration and completion controls before replacing them",
+   "subsystem": "map",
+   "source": [
+    "S-0043"
+   ],
+   "quote": null,
+   "behavior": "Inspect preflight, duplicate-mechanism, objective restoration and completion controls before replacing them",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/engineering.ts",
+     ".claude/hooks/"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/finishJob.test.ts — Used, not replaced."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-09",
+     "statement": "npx vitest run tests/finishJob.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/finishJob.test.ts",
+   "note": "Used, not replaced.",
+   "lines": "L74-L74"
+  },
+  {
+   "key": "PS-MAP-10",
+   "kind": "CAPABILITY",
+   "title": "Record per requirement: sufficient, needs extension, broken, or absent",
+   "subsystem": "map",
+   "source": [
+    "S-0044"
+   ],
+   "quote": null,
+   "behavior": "Record per requirement: sufficient, needs extension, broken, or absent",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/LEDGER.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts -t \"assessment\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-10",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts -t \"assessment\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts -t \"assessment\"",
+   "note": "",
+   "lines": "L76-L76"
+  },
+  {
+   "key": "PS-MAP-11",
+   "kind": "CAPABILITY",
+   "title": "Smallest defensible changes; no parallel scheduler, database, evaluator or coordinator",
+   "subsystem": "map",
+   "source": [
+    "S-0045"
+   ],
+   "quote": null,
+   "behavior": "Smallest defensible changes; no parallel scheduler, database, evaluator or coordinator",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts — No table, migration, scheduler or queue added; the meter is a read over existing rows plus one event kind."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-map-11",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts",
+   "note": "No table, migration, scheduler or queue added; the meter is a read over existing rows plus one event kind.",
+   "lines": "L78-L78"
+  },
+  {
+   "key": "PS-REUSE-01",
+   "kind": "CAPABILITY",
+   "title": "Prefect against actual gaps",
+   "subsystem": "reuse",
+   "source": [
+    "S-0046",
+    "S-0047"
+   ],
+   "quote": null,
+   "behavior": "Prefect against actual gaps",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/repos/workQueue.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Not installed: the queue, leases, dependencies, retries and continuation already exist; a second scheduler is refused by rule 6."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-reuse-01",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Not installed: the queue, leases, dependencies, retries and continuation already exist; a second scheduler is refused by rule 6.",
+   "lines": "L82-L84"
+  },
+  {
+   "key": "PS-REUSE-02",
+   "kind": "CAPABILITY",
+   "title": "promptfoo against actual gaps",
+   "subsystem": "reuse",
+   "source": [
+    "S-0048"
+   ],
+   "quote": null,
+   "behavior": "promptfoo against actual gaps",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/planningReliability/",
+     "server/services/cheap/modelBench.ts"
+    ],
+    "evidence": "SUFFICIENT (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Not installed: the reliability bench, hidden cases and the model bench are the evaluation and regression path."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-reuse-02",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Not installed: the reliability bench, hidden cases and the model bench are the evaluation and regression path.",
+   "lines": "L85-L85"
+  },
+  {
+   "key": "PS-REUSE-03",
+   "kind": "CAPABILITY",
+   "title": "SigNoz against actual gaps",
+   "subsystem": "reuse",
+   "source": [
+    "S-0049"
+   ],
+   "quote": null,
+   "behavior": "SigNoz against actual gaps",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/services/cheap/gpuStatus.ts"
+    ],
+    "evidence": "SUFFICIENT (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — Not installed: the gap was a planning meter over Brain’s own rows, not infrastructure tracing; a collector would add a service with no consumer."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-reuse-03",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "Not installed: the gap was a planning meter over Brain’s own rows, not infrastructure tracing; a collector would add a service with no consumer.",
+   "lines": "L86-L86"
+  },
+  {
+   "key": "PS-REUSE-04",
+   "kind": "CAPABILITY",
+   "title": "Candidates, not mandatory; reuse equivalents; no bespoke observability platform",
+   "subsystem": "reuse",
+   "source": [
+    "S-0050",
+    "S-0051"
+   ],
+   "quote": null,
+   "behavior": "Candidates, not mandatory; reuse equivalents; no bespoke observability platform",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-reuse-04",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0051",
+     "question": "The source says \"appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "",
+   "lines": "L88-L90"
+  },
+  {
+   "key": "PS-STATE-01",
+   "kind": "CAPABILITY",
+   "title": "Existing storage; preserve the request, sourced requirements, completion requirements",
+   "subsystem": "state",
+   "source": [
+    "S-0052",
+    "S-0053",
+    "S-0054",
+    "S-0055",
+    "S-0056"
+   ],
+   "quote": null,
+   "behavior": "Existing storage; preserve the request, sourced requirements, completion requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/repos/register.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\" — PLANNING_CONTRACT keeps the words verbatim with their source."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-state-01",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"creates the goal from the raw objective\"",
+   "note": "PLANNING_CONTRACT keeps the words verbatim with their source.",
+   "lines": "L94-L100"
+  },
+  {
+   "key": "PS-STATE-02",
+   "kind": "CAPABILITY",
+   "title": "Preserve evidence, calculations, assumptions, candidates, revisions, findings, repairs, tasks and history",
+   "subsystem": "state",
+   "source": [
+    "S-0057",
+    "S-0058",
+    "S-0059",
+    "S-0060"
+   ],
+   "quote": null,
+   "behavior": "Preserve evidence, calculations, assumptions, candidates, revisions, findings, repairs, tasks and history",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/repos/workQueue.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\" — Append-only planning events; queue rows."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-state-02",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\"",
+   "note": "Append-only planning events; queue rows.",
+   "lines": "L101-L104"
+  },
+  {
+   "key": "PS-STATE-03",
+   "kind": "CAPABILITY",
+   "title": "Every governing requirement traceable; model and reviewer suggestions never silently owner requirements",
+   "subsystem": "state",
+   "source": [
+    "S-0061"
+   ],
+   "quote": null,
+   "behavior": "Every governing requirement traceable; model and reviewer suggestions never silently owner requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\" — Review conditions need a record or a missing prerequisite; contract terms need the owner’s words or an explanation."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-state-03",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\"",
+   "note": "Review conditions need a record or a missing prerequisite; contract terms need the owner’s words or an explanation.",
+   "lines": "L106-L106"
+  },
+  {
+   "key": "PS-STATE-04",
+   "kind": "CAPABILITY",
+   "title": "Assignments and results identify objective, task, plan and revision",
+   "subsystem": "state",
+   "source": [
+    "S-0062"
+   ],
+   "quote": null,
+   "behavior": "Assignments and results identify objective, task, plan and revision",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"dealt for review through the work queue\" — Payloads carry goalId, revisionId, revisionDigest."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-state-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"dealt for review through the work queue\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"dealt for review through the work queue\"",
+   "note": "Payloads carry goalId, revisionId, revisionDigest.",
+   "lines": "L108-L108"
+  },
+  {
+   "key": "PS-STATE-05",
+   "kind": "CAPABILITY",
+   "title": "Results apply to the revision examined; changes invalidate affected checks",
+   "subsystem": "state",
+   "source": [
+    "S-0063"
+   ],
+   "quote": null,
+   "behavior": "Results apply to the revision examined; changes invalidate affected checks",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"a new quote before publication invalidates\" — Reviews bind revision digests; finalize re-reads the evidence basis."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-state-05",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a new quote before publication invalidates\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a new quote before publication invalidates\"",
+   "note": "Reviews bind revision digests; finalize re-reads the evidence basis.",
+   "lines": "L110-L110"
+  },
+  {
+   "key": "PS-COORD-01",
+   "kind": "CAPABILITY",
+   "title": "Preserve the objective, prioritize consequential requirements, assign to existing workers, manage dependencies and concurrency",
+   "subsystem": "coord",
+   "source": [
+    "S-0064",
+    "S-0065",
+    "S-0066",
+    "S-0067",
+    "S-0068"
+   ],
+   "quote": null,
+   "behavior": "Preserve the objective, prioritize consequential requirements, assign to existing workers, manage dependencies and concurrency",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/bins/"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts — planningContinuationOf + bins; independent work proceeds beside a waiting review."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-01",
+     "statement": "npx vitest run tests/planningContinuation.test.ts"
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0067",
+     "question": "The source says \"appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts",
+   "note": "planningContinuationOf + bins; independent work proceeds beside a waiting review.",
+   "lines": "L114-L119"
+  },
+  {
+   "key": "PS-COORD-02",
+   "kind": "CAPABILITY",
+   "title": "Route findings into research, calculation, verification, redesign or engineering repair",
+   "subsystem": "coord",
+   "source": [
+    "S-0069"
+   ],
+   "quote": null,
+   "behavior": "Route findings into research, calculation, verification, redesign or engineering repair",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"return paths\"",
+   "note": "",
+   "lines": "L120-L120"
+  },
+  {
+   "key": "PS-COORD-03",
+   "kind": "CAPABILITY",
+   "title": "Reconcile conflicting findings; reopen selection on a better arrangement or contradicting evidence",
+   "subsystem": "coord",
+   "source": [
+    "S-0070",
+    "S-0071"
+   ],
+   "quote": null,
+   "behavior": "Reconcile conflicting findings; reopen selection on a better arrangement or contradicting evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"one reviewer cannot erase another\" — Stale-on-changed-evidence and EVALUATE_ALTERNATIVE reopen selection."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-03",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"one reviewer cannot erase another\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"one reviewer cannot erase another\"",
+   "note": "Stale-on-changed-evidence and EVALUATE_ALTERNATIVE reopen selection.",
+   "lines": "L121-L122"
+  },
+  {
+   "key": "PS-COORD-04",
+   "kind": "CAPABILITY",
+   "title": "Detect stalled work, repeated ineffective repairs and idle capacity",
+   "subsystem": "coord",
+   "source": [
+    "S-0072"
+   ],
+   "quote": null,
+   "behavior": "Detect stalled work, repeated ineffective repairs and idle capacity",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/selfmodel/originate.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\" — Ineffective repairs per mechanism added; idle capacity is §98’s detector."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\"",
+   "note": "Ineffective repairs per mechanism added; idle capacity is §98’s detector.",
+   "lines": "L123-L123"
+  },
+  {
+   "key": "PS-COORD-05",
+   "kind": "CAPABILITY",
+   "title": "Resume interrupted work without losing history",
+   "subsystem": "coord",
+   "source": [
+    "S-0073"
+   ],
+   "quote": null,
+   "behavior": "Resume interrupted work without losing history",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-05",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\"",
+   "note": "",
+   "lines": "L124-L124"
+  },
+  {
+   "key": "PS-COORD-06",
+   "kind": "CAPABILITY",
+   "title": "Distinguish completed tasks from the requested outcome",
+   "subsystem": "coord",
+   "source": [
+    "S-0074"
+   ],
+   "quote": null,
+   "behavior": "Distinguish completed tasks from the requested outcome",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-06",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\"",
+   "note": "",
+   "lines": "L125-L125"
+  },
+  {
+   "key": "PS-COORD-07",
+   "kind": "CAPABILITY",
+   "title": "Continuation operational in the workflow; every unresolved item has a next action, a blocker or a reason",
+   "subsystem": "coord",
+   "source": [
+    "S-0075",
+    "S-0076"
+   ],
+   "quote": null,
+   "behavior": "Continuation operational in the workflow; every unresolved item has a next action, a blocker or a reason",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-coord-07",
+     "statement": "npx vitest run tests/planningContinuation.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts",
+   "note": "",
+   "lines": "L127-L129"
+  },
+  {
+   "key": "PS-PLAN-01",
+   "kind": "CAPABILITY",
+   "title": "Brain and Opus plan together through the workflow; no plan written from general knowledge",
+   "subsystem": "plan",
+   "source": [
+    "S-0077",
+    "S-0078"
+   ],
+   "quote": null,
+   "behavior": "Brain and Opus plan together through the workflow; no plan written from general knowledge",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"admits the session route\" — Routes through Brain’s parser, Brain’s planner run, checks against records."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-plan-01",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"admits the session route\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"admits the session route\"",
+   "note": "Routes through Brain’s parser, Brain’s planner run, checks against records.",
+   "lines": "L133-L135"
+  },
+  {
+   "key": "PS-PLAN-02",
+   "kind": "CAPABILITY",
+   "title": "Materially different candidates; causal route buyer → offer → acquisition → payment → fulfillment → retained money; complete costs and obligations",
+   "subsystem": "plan",
+   "source": [
+    "S-0079",
+    "S-0080",
+    "S-0081",
+    "S-0082"
+   ],
+   "quote": null,
+   "behavior": "Materially different candidates; causal route buyer → offer → acquisition → payment → fulfillment → retained money; complete costs and obligations",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/goals/pathways.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningChecks.test.ts — CHAIN_LINKS and cashTrace."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-plan-02",
+     "statement": "npx vitest run tests/sessionPlanningChecks.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningChecks.test.ts",
+   "note": "CHAIN_LINKS and cashTrace.",
+   "lines": "L137-L143"
+  },
+  {
+   "key": "PS-PLAN-03",
+   "kind": "CAPABILITY",
+   "title": "Preserve sources; distinguish facts, calculations, estimates, assumptions and unknowns",
+   "subsystem": "plan",
+   "source": [
+    "S-0083",
+    "S-0084",
+    "S-0085",
+    "S-0086",
+    "S-0087",
+    "S-0088"
+   ],
+   "quote": null,
+   "behavior": "Preserve sources; distinguish facts, calculations, estimates, assumptions and unknowns",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\" — Quantity status EVIDENCED/ESTIMATE/ASSUMED/UNKNOWN."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-plan-03",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\"",
+   "note": "Quantity status EVIDENCED/ESTIMATE/ASSUMED/UNKNOWN.",
+   "lines": "L145-L151"
+  },
+  {
+   "key": "PS-PLAN-04",
+   "kind": "CAPABILITY",
+   "title": "Evidence must fit offer, audience, channel and conditions; research consequential gaps; reuse settled evidence",
+   "subsystem": "plan",
+   "source": [
+    "S-0089",
+    "S-0090"
+   ],
+   "quote": null,
+   "behavior": "Evidence must fit offer, audience, channel and conditions; research consequential gaps; reuse settled evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/goals/committee.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 3\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-plan-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 3\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 3\"",
+   "note": "",
+   "lines": "L153-L155"
+  },
+  {
+   "key": "PS-PLAN-05",
+   "kind": "CAPABILITY",
+   "title": "Unknown inputs never become favorable assumptions",
+   "subsystem": "plan",
+   "source": [
+    "S-0091"
+   ],
+   "quote": null,
+   "behavior": "Unknown inputs never become favorable assumptions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\" — Invariant 39."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-plan-05",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 2\"",
+   "note": "Invariant 39.",
+   "lines": "L157-L157"
+  },
+  {
+   "key": "PS-REV-01",
+   "kind": "CAPABILITY",
+   "title": "Independent reviewers and verification tools with distinct responsibilities",
+   "subsystem": "rev",
+   "source": [
+    "S-0092",
+    "S-0093",
+    "S-0095"
+   ],
+   "quote": null,
+   "behavior": "Independent reviewers and verification tools with distinct responsibilities",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/goals/committee.ts",
+     "server/services/planning/revisionForecast.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/investmentCommittee.test.ts — PLAN_REVIEW, six committee roles, deterministic recomputation."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-01",
+     "statement": "npx vitest run tests/investmentCommittee.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/investmentCommittee.test.ts",
+   "note": "PLAN_REVIEW, six committee roles, deterministic recomputation.",
+   "lines": "L161-L170"
+  },
+  {
+   "key": "PS-REV-02",
+   "kind": "CAPABILITY",
+   "title": "Improvers seek better arrangements, economics, lower effort, combinations, reusable assets",
+   "subsystem": "rev",
+   "source": [
+    "S-0094"
+   ],
+   "quote": null,
+   "behavior": "Improvers seek better arrangements, economics, lower effort, combinations, reusable assets",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/goals/portfolio.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planningContinuation.test.ts -t \"unevaluated promising opening\" — EVALUATE_OPENING / EVALUATE_ALTERNATIVE and the portfolio combiner."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-02",
+     "statement": "npx vitest run tests/planningContinuation.test.ts -t \"unevaluated promising opening\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningContinuation.test.ts -t \"unevaluated promising opening\"",
+   "note": "EVALUATE_OPENING / EVALUATE_ALTERNATIVE and the portfolio combiner.",
+   "lines": "L166-L167"
+  },
+  {
+   "key": "PS-REV-03",
+   "kind": "CAPABILITY",
+   "title": "Reviewers produce initial findings independently before seeing each other’s",
+   "subsystem": "rev",
+   "source": [
+    "S-0096"
+   ],
+   "quote": null,
+   "behavior": "Reviewers produce initial findings independently before seeing each other’s",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planReady.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\" — Blind window: reviewsVisibleTo + blindReviewOf on state and context reads."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\"",
+   "note": "Blind window: reviewsVisibleTo + blindReviewOf on state and context reads.",
+   "lines": "L172-L172"
+  },
+  {
+   "key": "PS-REV-04",
+   "kind": "CAPABILITY",
+   "title": "Material objections cite claim, evidence and resolution; unsupported demands never bind",
+   "subsystem": "rev",
+   "source": [
+    "S-0097",
+    "S-0098"
+   ],
+   "quote": null,
+   "behavior": "Material objections cite claim, evidence and resolution; unsupported demands never bind",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\" — conditionProblems."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\"",
+   "note": "conditionProblems.",
+   "lines": "L174-L176"
+  },
+  {
+   "key": "PS-REV-05",
+   "kind": "CAPABILITY",
+   "title": "Improvement proposals carry evidence, added costs and obligations, and consequences",
+   "subsystem": "rev",
+   "source": [
+    "S-0099"
+   ],
+   "quote": null,
+   "behavior": "Improvement proposals carry evidence, added costs and obligations, and consequences",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningChecks.test.ts — An alternative enters only as a revision that passes every check."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-05",
+     "statement": "npx vitest run tests/sessionPlanningChecks.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningChecks.test.ts",
+   "note": "An alternative enters only as a revision that passes every check.",
+   "lines": "L178-L178"
+  },
+  {
+   "key": "PS-REV-06",
+   "kind": "CAPABILITY",
+   "title": "Review during selection and model construction as well as final verification",
+   "subsystem": "rev",
+   "source": [
+    "S-0100"
+   ],
+   "quote": null,
+   "behavior": "Review during selection and model construction as well as final verification",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/goals/committee.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/investmentCommittee.test.ts — Checks at every submit; committee on every reading."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rev-06",
+     "statement": "npx vitest run tests/investmentCommittee.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/investmentCommittee.test.ts",
+   "note": "Checks at every submit; committee on every reading.",
+   "lines": "L180-L180"
+  },
+  {
+   "key": "PS-REP-01",
+   "kind": "CAPABILITY",
+   "title": "Explicit return paths for evidence, calculation, candidate, delivery and plan defects",
+   "subsystem": "rep",
+   "source": [
+    "S-0101",
+    "S-0102",
+    "S-0103",
+    "S-0104",
+    "S-0105",
+    "S-0106"
+   ],
+   "quote": null,
+   "behavior": "Explicit return paths for evidence, calculation, candidate, delivery and plan defects",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"routes the six paths\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rep-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"routes the six paths\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"routes the six paths\"",
+   "note": "",
+   "lines": "L184-L190"
+  },
+  {
+   "key": "PS-REP-02",
+   "kind": "CAPABILITY",
+   "title": "Recurring Brain defect → engineering repair and regression; arrangement work apart from system repair",
+   "subsystem": "rep",
+   "source": [
+    "S-0107",
+    "S-0108"
+   ],
+   "quote": null,
+   "behavior": "Recurring Brain defect → engineering repair and regression; arrangement work apart from system repair",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/improvement.ts",
+     "server/services/improvement/scoreboard.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"hands a Brain defect\" — planningDefectWeaknesses + PLANNING_BRAIN_DEFECT_RATE measured before and after by §87."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rep-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"hands a Brain defect\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"hands a Brain defect\"",
+   "note": "planningDefectWeaknesses + PLANNING_BRAIN_DEFECT_RATE measured before and after by §87.",
+   "lines": "L191-L193"
+  },
+  {
+   "key": "PS-REP-03",
+   "kind": "CAPABILITY",
+   "title": "Preserve valid work, recheck locally; track ineffective strategies; a retry is not a repair",
+   "subsystem": "rep",
+   "source": [
+    "S-0109",
+    "S-0110"
+   ],
+   "quote": null,
+   "behavior": "Preserve valid work, recheck locally; track ineffective strategies; a retry is not a repair",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\" — EXHAUSTED on unchanged inputs (continuation) + ineffectiveRepairs per mechanism."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rep-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"ineffective repair\"",
+   "note": "EXHAUSTED on unchanged inputs (continuation) + ineffectiveRepairs per mechanism.",
+   "lines": "L195-L197"
+  },
+  {
+   "key": "PS-REP-04",
+   "kind": "CAPABILITY",
+   "title": "No manufactured certainty; a bounded experiment where validation is missing",
+   "subsystem": "rep",
+   "source": [
+    "S-0111"
+   ],
+   "quote": null,
+   "behavior": "No manufactured certainty; a bounded experiment where validation is missing",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"owner requirement 2026-11-28\" — CONDITIONAL with a decisive validation; experiments published as not qualifying."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-rep-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"owner requirement 2026-11-28\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0111",
+     "question": "The source says \"where appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"owner requirement 2026-11-28\"",
+   "note": "CONDITIONAL with a decisive validation; experiments published as not qualifying.",
+   "lines": "L199-L199"
+  },
+  {
+   "key": "PS-LEARN-01",
+   "kind": "CAPABILITY",
+   "title": "Capture each plan’s production history; examine the whole process per run",
+   "subsystem": "learn",
+   "source": [
+    "S-0112",
+    "S-0113",
+    "S-0114"
+   ],
+   "quote": null,
+   "behavior": "Capture each plan’s production history; examine the whole process per run",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\" — Planning events + the report’s findings over every revision."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-learn-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\"",
+   "note": "Planning events + the report’s findings over every revision.",
+   "lines": "L203-L207"
+  },
+  {
+   "key": "PS-LEARN-02",
+   "kind": "CAPABILITY",
+   "title": "Controlled variations, labelled synthetic, never market evidence",
+   "subsystem": "learn",
+   "source": [
+    "S-0115"
+   ],
+   "quote": null,
+   "behavior": "Controlled variations, labelled synthetic, never market evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/planningReliability/",
+     "tests/fixtures/rehearsal.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planMetamorphic.test.ts — §125 rehearsal world is synthetic and labelled."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-learn-02",
+     "statement": "npx vitest run tests/planMetamorphic.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planMetamorphic.test.ts",
+   "note": "§125 rehearsal world is synthetic and labelled.",
+   "lines": "L209-L209"
+  },
+  {
+   "key": "PS-LEARN-03",
+   "kind": "CAPABILITY",
+   "title": "Group failures by mechanism and repair shared causes",
+   "subsystem": "learn",
+   "source": [
+    "S-0116"
+   ],
+   "quote": null,
+   "behavior": "Group failures by mechanism and repair shared causes",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/improvement/scoreboard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"groups failures by mechanism\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-learn-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"groups failures by mechanism\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"groups failures by mechanism\"",
+   "note": "",
+   "lines": "L211-L211"
+  },
+  {
+   "key": "PS-LEARN-04",
+   "kind": "CAPABILITY",
+   "title": "Retain reproducing cases; test transfer to unfamiliar requests with held-out cases; measure transferable improvement",
+   "subsystem": "learn",
+   "source": [
+    "S-0117",
+    "S-0118"
+   ],
+   "quote": null,
+   "behavior": "Retain reproducing cases; test transfer to unfamiliar requests with held-out cases; measure transferable improvement",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/planningReliability/",
+     "server/services/evolution/experiments.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planTransfer.test.ts — Hidden cases (brain_operator_add_hidden_case) graded by verdict only."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-learn-04",
+     "statement": "npx vitest run tests/planTransfer.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planTransfer.test.ts",
+   "note": "Hidden cases (brain_operator_add_hidden_case) graded by verdict only.",
+   "lines": "L213-L215"
+  },
+  {
+   "key": "PS-LEARN-05",
+   "kind": "CAPABILITY",
+   "title": "Lifecycle coverage near, next, farther; mechanisms that change with scale",
+   "subsystem": "learn",
+   "source": [
+    "S-0119",
+    "S-0120",
+    "S-0121",
+    "S-0122",
+    "S-0123"
+   ],
+   "quote": null,
+   "behavior": "Lifecycle coverage near, next, farther; mechanisms that change with scale",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/goals/committee.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningChecks.test.ts — Chain links (immediate); recurring obligations, cash timing, capacity (next) in cashTrace and execution capacity. Farther-out scale mechanisms are covered only where a plan names them."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-learn-05",
+     "statement": "npx vitest run tests/sessionPlanningChecks.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningChecks.test.ts",
+   "note": "Chain links (immediate); recurring obligations, cash timing, capacity (next) in cashTrace and execution capacity. Farther-out scale mechanisms are covered only where a plan names them.",
+   "lines": "L217-L223"
+  },
+  {
+   "key": "PS-METER-01",
+   "kind": "CAPABILITY",
+   "title": "Instrument stages: active, queue/external wait, retries/repair, loop",
+   "subsystem": "meter",
+   "source": [
+    "S-0124",
+    "S-0125",
+    "S-0126",
+    "S-0127",
+    "S-0128",
+    "S-0129"
+   ],
+   "quote": null,
+   "behavior": "Instrument stages: active, queue/external wait, retries/repair, loop",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-meter-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "note": "",
+   "lines": "L227-L233"
+  },
+  {
+   "key": "PS-METER-02",
+   "kind": "CAPABILITY",
+   "title": "Progress: satisfied with evidence, remaining with dependencies, blockers and discovered work",
+   "subsystem": "meter",
+   "source": [
+    "S-0130",
+    "S-0131",
+    "S-0132",
+    "S-0133"
+   ],
+   "quote": null,
+   "behavior": "Progress: satisfied with evidence, remaining with dependencies, blockers and discovered work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-meter-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "note": "",
+   "lines": "L235-L238"
+  },
+  {
+   "key": "PS-METER-03",
+   "kind": "CAPABILITY",
+   "title": "Current-plan readiness apart from general planning reliability",
+   "subsystem": "meter",
+   "source": [
+    "S-0134"
+   ],
+   "quote": null,
+   "behavior": "Current-plan readiness apart from general planning reliability",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-meter-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"readiness apart\"",
+   "note": "",
+   "lines": "L240-L240"
+  },
+  {
+   "key": "PS-METER-04",
+   "kind": "CAPABILITY",
+   "title": "Resources, limits, actual charges, subscription, estimated usage apart; no double count",
+   "subsystem": "meter",
+   "source": [
+    "S-0135",
+    "S-0136",
+    "S-0137",
+    "S-0138",
+    "S-0139",
+    "S-0140"
+   ],
+   "quote": null,
+   "behavior": "Resources, limits, actual charges, subscription, estimated usage apart; no double count",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-meter-04",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"keeps actual charges apart\"",
+   "note": "",
+   "lines": "L242-L248"
+  },
+  {
+   "key": "PS-FC-01",
+   "kind": "CAPABILITY",
+   "title": "Forecast from dependencies, remaining work, durations, rework, limits; deadline apart; basis, uncertainty, bottleneck; learn from actuals",
+   "subsystem": "fc",
+   "source": [
+    "S-0141",
+    "S-0142",
+    "S-0143"
+   ],
+   "quote": null,
+   "behavior": "Forecast from dependencies, remaining work, durations, rework, limits; deadline apart; basis, uncertainty, bottleneck; learn from actuals",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts",
+     "server/domain/deadlinePlan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\" — Recorded PLANNING_FORECAST events; bias corrected from ≥3 finished goals."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-fc-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "note": "Recorded PLANNING_FORECAST events; bias corrected from ≥3 finished goals.",
+   "lines": "L252-L256"
+  },
+  {
+   "key": "PS-FC-02",
+   "kind": "CAPABILITY",
+   "title": "Resource-change report; compute-accelerated vs subscription, external, sequential",
+   "subsystem": "fc",
+   "source": [
+    "S-0144",
+    "S-0145",
+    "S-0146"
+   ],
+   "quote": null,
+   "behavior": "Resource-change report; compute-accelerated vs subscription, external, sequential",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-fc-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"with measured durations\"",
+   "note": "",
+   "lines": "L258-L262"
+  },
+  {
+   "key": "PS-FC-03",
+   "kind": "CAPABILITY",
+   "title": "No invented scaling factor; name the smallest calibration",
+   "subsystem": "fc",
+   "source": [
+    "S-0147"
+   ],
+   "quote": null,
+   "behavior": "No invented scaling factor; name the smallest calibration",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-fc-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\"",
+   "note": "",
+   "lines": "L264-L264"
+  },
+  {
+   "key": "PS-FC-04",
+   "kind": "CAPABILITY",
+   "title": "No paid resource change outside owner authority",
+   "subsystem": "fc",
+   "source": [
+    "S-0148"
+   ],
+   "quote": null,
+   "behavior": "No paid resource change outside owner authority",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cheap/runpodPod.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/runpodContinuous.test.ts — The meter only reports; rateRefusal binds the pod."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-fc-04",
+     "statement": "npx vitest run tests/runpodContinuous.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/runpodContinuous.test.ts",
+   "note": "The meter only reports; rateRefusal binds the pod.",
+   "lines": "L266-L266"
+  },
+  {
+   "key": "PS-VIS-01",
+   "kind": "CAPABILITY",
+   "title": "Records connected objective → task → evidence → decision → revision → finding → repair → outcome; directly queryable",
+   "subsystem": "vis",
+   "source": [
+    "S-0149",
+    "S-0150",
+    "S-0151"
+   ],
+   "quote": null,
+   "behavior": "Records connected objective → task → evidence → decision → revision → finding → repair → outcome; directly queryable",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/mcp/planningTools.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\" — brain_planning_report keyed by goal; findings by revision."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-vis-01",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\"",
+   "note": "brain_planning_report keyed by goal; findings by revision.",
+   "lines": "L270-L274"
+  },
+  {
+   "key": "PS-VIS-02",
+   "kind": "CAPABILITY",
+   "title": "Reports: running/waiting/blocked/complete; causes; remaining; repairs; recurring; time and money; finish basis; compute what-if",
+   "subsystem": "vis",
+   "source": [
+    "S-0152",
+    "S-0153",
+    "S-0154",
+    "S-0155",
+    "S-0156",
+    "S-0157",
+    "S-0158",
+    "S-0159",
+    "S-0160"
+   ],
+   "quote": null,
+   "behavior": "Reports: running/waiting/blocked/complete; causes; remaining; repairs; recurring; time and money; finish basis; compute what-if",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-vis-02",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0153",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0154",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0155",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0156",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0157",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0158",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0159",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    },
+    {
+     "item": "S-0160",
+     "question": "The source says \"?\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"the planning meter and forecast\"",
+   "note": "",
+   "lines": "L276-L285"
+  },
+  {
+   "key": "PS-VIS-03",
+   "kind": "CAPABILITY",
+   "title": "Every figure sourced and labelled; structured history, not prose",
+   "subsystem": "vis",
+   "source": [
+    "S-0161",
+    "S-0162"
+   ],
+   "quote": null,
+   "behavior": "Every figure sourced and labelled; structured history, not prose",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-vis-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"reports time per stage\"",
+   "note": "",
+   "lines": "L287-L289"
+  },
+  {
+   "key": "PS-ACC-01",
+   "kind": "CAPABILITY",
+   "title": "Connect the workflow before expanding tests; focused checks per engineering policy",
+   "subsystem": "acc",
+   "source": [
+    "S-0163",
+    "S-0164"
+   ],
+   "quote": null,
+   "behavior": "Connect the workflow before expanding tests; focused checks per engineering policy",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md — typecheck + test:impacted; the full gate once in CI on the merged SHA."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-01",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "typecheck + test:impacted; the full gate once in CI on the merged SHA.",
+   "lines": "L293-L295"
+  },
+  {
+   "key": "PS-ACC-02",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: request preserved, candidates compared, evidence and calculations in decisions",
+   "subsystem": "acc",
+   "source": [
+    "S-0165",
+    "S-0166",
+    "S-0167",
+    "S-0168"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: request preserved, candidates compared, evidence and calculations in decisions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 1\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-02",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 1\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 1\"",
+   "note": "",
+   "lines": "L297-L301"
+  },
+  {
+   "key": "PS-ACC-03",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: independent review and improvement; a consequential finding routed into corrective work",
+   "subsystem": "acc",
+   "source": [
+    "S-0169",
+    "S-0170"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: independent review and improvement; a consequential finding routed into corrective work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-03",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"second reviewer holding the review\"",
+   "note": "",
+   "lines": "L302-L303"
+  },
+  {
+   "key": "PS-ACC-04",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: revision invalidates affected checks; recheck and justified readiness",
+   "subsystem": "acc",
+   "source": [
+    "S-0171",
+    "S-0172"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: revision invalidates affected checks; recheck and justified readiness",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 7\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-04",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 7\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 7\"",
+   "note": "",
+   "lines": "L304-L305"
+  },
+  {
+   "key": "PS-ACC-05",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: interruption recovery",
+   "subsystem": "acc",
+   "source": [
+    "S-0173"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: interruption recovery",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-05",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"control 9\"",
+   "note": "",
+   "lines": "L306-L306"
+  },
+  {
+   "key": "PS-ACC-06",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: traceable timing, progress, resource and outcome reports",
+   "subsystem": "acc",
+   "source": [
+    "S-0174"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: traceable timing, progress, resource and outcome reports",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-06",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"findings are routed and reported\"",
+   "note": "",
+   "lines": "L307-L307"
+  },
+  {
+   "key": "PS-ACC-07",
+   "kind": "CAPABILITY",
+   "title": "Demonstrate: a repair retained and transferred to an unfamiliar request",
+   "subsystem": "acc",
+   "source": [
+    "S-0175"
+   ],
+   "quote": null,
+   "behavior": "Demonstrate: a repair retained and transferred to an unfamiliar request",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "bench/planningReliability/"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/planTransfer.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-07",
+     "statement": "npx vitest run tests/planTransfer.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planTransfer.test.ts",
+   "note": "",
+   "lines": "L308-L308"
+  },
+  {
+   "key": "PS-ACC-08",
+   "kind": "CAPABILITY",
+   "title": "Handles: no numerical target; historical constraints that do not govern",
+   "subsystem": "acc",
+   "source": [
+    "S-0176",
+    "S-0177",
+    "S-0178"
+   ],
+   "quote": null,
+   "behavior": "Handles: no numerical target; historical constraints that do not govern",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"starter\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-08",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"starter\"",
+   "note": "",
+   "lines": "L310-L313"
+  },
+  {
+   "key": "PS-ACC-09",
+   "kind": "CAPABILITY",
+   "title": "Handles: unsupported reviewer requirements",
+   "subsystem": "acc",
+   "source": [
+    "S-0179"
+   ],
+   "quote": null,
+   "behavior": "Handles: unsupported reviewer requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-09",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer’s condition is refused without its record\"",
+   "note": "",
+   "lines": "L314-L314"
+  },
+  {
+   "key": "PS-ACC-10",
+   "kind": "CAPABILITY",
+   "title": "Handles: completed tasks with an unresolved delivery dependency",
+   "subsystem": "acc",
+   "source": [
+    "S-0180"
+   ],
+   "quote": null,
+   "behavior": "Handles: completed tasks with an unresolved delivery dependency",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-10",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"completed tasks with an unresolved delivery dependency\"",
+   "note": "",
+   "lines": "L315-L315"
+  },
+  {
+   "key": "PS-ACC-11",
+   "kind": "CAPABILITY",
+   "title": "Handles: evidence that overturns the preferred candidate",
+   "subsystem": "acc",
+   "source": [
+    "S-0181"
+   ],
+   "quote": null,
+   "behavior": "Handles: evidence that overturns the preferred candidate",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"goes stale when the owner’s objective or a weighed opening’s record changes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-11",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"goes stale when the owner’s objective or a weighed opening’s record changes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"goes stale when the owner’s objective or a weighed opening’s record changes\"",
+   "note": "",
+   "lines": "L316-L316"
+  },
+  {
+   "key": "PS-ACC-12",
+   "kind": "CAPABILITY",
+   "title": "Handles: unavailable workers and stalled work",
+   "subsystem": "acc",
+   "source": [
+    "S-0182"
+   ],
+   "quote": null,
+   "behavior": "Handles: unavailable workers and stalled work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/repos/workQueue.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer that dies loses its review\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-12",
+     "statement": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer that dies loses its review\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/sessionPlanningPath.test.ts -t \"a reviewer that dies loses its review\"",
+   "note": "",
+   "lines": "L317-L317"
+  },
+  {
+   "key": "PS-ACC-13",
+   "kind": "CAPABILITY",
+   "title": "Handles: missing performance data for an ETA or compute comparison",
+   "subsystem": "acc",
+   "source": [
+    "S-0183"
+   ],
+   "quote": null,
+   "behavior": "Handles: missing performance data for an ETA or compute comparison",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/planningCycle.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-13",
+     "statement": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemCycle.test.ts -t \"no performance data\"",
+   "note": "",
+   "lines": "L318-L318"
+  },
+  {
+   "key": "PS-ACC-14",
+   "kind": "CAPABILITY",
+   "title": "No completion on installs, instructions, registered tests or a review pass alone; a requirement-by-requirement completion record",
+   "subsystem": "acc",
+   "source": [
+    "S-0184",
+    "S-0185"
+   ],
+   "quote": null,
+   "behavior": "No completion on installs, instructions, registered tests or a review pass alone; a requirement-by-requirement completion record",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/LEDGER.md",
+     ".claude/hooks/finish-job.mjs"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/planningSystemLedger.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-14",
+     "statement": "npx vitest run tests/planningSystemLedger.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/planningSystemLedger.test.ts",
+   "note": "",
+   "lines": "L320-L322"
+  },
+  {
+   "key": "PS-ACC-15",
+   "kind": "CAPABILITY",
+   "title": "Continue all authorized work; ask only for owner-only needs; final report contents; begin by preserving and mapping",
+   "subsystem": "acc",
+   "source": [
+    "S-0186",
+    "S-0187",
+    "S-0188"
+   ],
+   "quote": null,
+   "behavior": "Continue all authorized work; ask only for owner-only needs; final report contents; begin by preserving and mapping",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no parallel scheduler, database, evaluator or coordinator (assignment, FIRST: MAP AND REUSE)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/planning-system/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/planning-system/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "ps.ps-acc-15",
+     "statement": "objectives/programs/planning-system/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/planning-system/WORK-RECORD.md",
+   "note": "",
+   "lines": "L324-L328"
+  }
+ ],
+ "context": []
+}
