@@ -15,7 +15,7 @@ import {
   throttleUnderPressure,
 } from '../server/db/pressure.ts';
 import { countDatabaseFailure, noteStall, noteStatement, resetInfraCounters, resetStallLog } from '../server/db/infra.ts';
-import { DEFERRABLE_UNDER_PRESSURE, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
+import { DEFERRABLE_UNDER_PRESSURE, researchFunnelPass, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
 
 const fast = (n = MIN_SAMPLES) => Array.from({ length: n }, () => 40);
 const slow = (n = MIN_SAMPLES) => Array.from({ length: n }, () => ENTER_P90_MS + 1);
@@ -228,5 +228,34 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     }
     expect(ran).toEqual([]);
     expect(report.deferred).toEqual(['frontier', 'lens-inquiries', 'improvement-loop', 'historical-memory']);
+  });
+});
+
+describe('the research funnel under pressure is throttled, not shed (production 2026-11-30)', () => {
+  beforeEach(() => {
+    resetInfraCounters();
+    resetPressure();
+  });
+
+  it('runs one goal under SHEDDING, defers inside the interval and says so, and three goals at normal pressure', async () => {
+    expect(DEFERRABLE_UNDER_PRESSURE.has('research-funnel')).toBe(false);
+    const calls: number[] = [];
+    const tick = async (_now: Date, maxGoals: number) => {
+      calls.push(maxGoals);
+    };
+    const normal = { deferred: [] as string[] };
+    await researchFunnelPass(normal, tick);
+    expect(calls).toEqual([3]);
+
+    for (let i = 0; i < ENTER_FAILURES; i++) countDatabaseFailure('STATEMENT_TIMEOUT');
+    expect(databasePressure().state).toBe('SHEDDING');
+    const first = { deferred: [] as string[] };
+    await researchFunnelPass(first, tick);
+    expect(calls).toEqual([3, 1]);
+    expect(first.deferred).toEqual([]);
+    const second = { deferred: [] as string[] };
+    await researchFunnelPass(second, tick);
+    expect(calls).toEqual([3, 1]);
+    expect(second.deferred).toEqual(['research-funnel (throttled)']);
   });
 });
