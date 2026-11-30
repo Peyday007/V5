@@ -779,6 +779,36 @@ async function routingWhy(goalId: string): Promise<void> {
     else distinct += 1;
   }
   console.log(`  verify-independence 7d pairs=${pairs.length} samePrincipal=${same} distinct=${distinct} unknown=${unknown}`);
+  {
+    // The release of the verifier rule and the batched opening reads (Deploy 46354291761 of ba4738a, 04:47Z).
+    const sinceRelease = process.env['DIAG_SINCE'] ?? '2026-11-30T04:47:30.000Z';
+    const recent = await db.all<{ fw: string | null; vw: string | null }>(
+      `SELECT (SELECT l.worker_id FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+                WHERE f.fragment_id = v.fragment_id AND f.work_type = 'RESEARCH_FRAGMENT' AND l.outcome = 'SUCCEEDED'
+                ORDER BY l.claimed_at DESC LIMIT 1) AS fw,
+              (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = v.id AND l.outcome = 'SUCCEEDED'
+                ORDER BY l.claimed_at DESC LIMIT 1) AS vw
+         FROM work_items v
+        WHERE v.work_type = 'RESEARCH_VERIFY' AND v.state = 'SUCCEEDED' AND v.completed_at >= ? AND v.fragment_id IS NOT NULL`,
+      [sinceRelease],
+    );
+    const rs = recent.filter((r) => r.fw && r.fw === r.vw).length;
+    const rd = recent.filter((r) => r.fw && r.vw && r.fw !== r.vw).length;
+    console.log(`  verify-independence since ${sinceRelease} (all projects) pairs=${recent.length} samePrincipal=${rs} distinct=${rd}`);
+    const accepted = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM research_fragments WHERE status = 'ACCEPTED' AND updated_at >= ?", [sinceRelease]);
+    const goalAccepted = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM research_fragments WHERE status = 'ACCEPTED' AND updated_at >= ? AND project_id = ?", [sinceRelease, pid]);
+    console.log(`  accepted-fragments since ${sinceRelease}: all=${accepted?.n ?? 0} goalProject=${goalAccepted?.n ?? 0}`);
+    const lane = await db.all<{ outcome: string | null; n: number | string }>(
+      "SELECT outcome, COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND at >= ? GROUP BY outcome",
+      [sinceRelease],
+    ).catch(() => []);
+    console.log(`  free-lane-capacity-events ${lane.map((l) => `${l.outcome}:${l.n}`).join(' ')}`);
+    const reasons = await db.all<{ r: string; n: number | string }>(
+      "SELECT SUBSTR(COALESCE(reason,''),1,70) AS r, COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND at >= ? GROUP BY SUBSTR(COALESCE(reason,''),1,70) ORDER BY n DESC LIMIT 8",
+      [sinceRelease],
+    ).catch(() => []);
+    for (const r of reasons) console.log(`    lane-reason ${r.n} ${r.r}`);
+  }
   for (const p of pairs.filter((x) => x.fw && x.fw === x.vw).slice(0, 8)) console.log(`    SAME ${p.fragment_id} ${p.fw}`);
   const unrouted = await db.all<{ project_id: string | null; slug: string | null; n: number | string }>(
     `SELECT b.project_id, (SELECT p.slug FROM projects p WHERE p.id = b.project_id) AS slug, COUNT(*) AS n
