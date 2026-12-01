@@ -53,6 +53,8 @@ export const COORDINATION_EVENTS = {
   status: 'COORDINATION_STATUS',
   cadence: 'COORDINATION_CADENCE',
   pass: 'COORDINATION_PASS',
+  /** A routed finding's episode closed: its condition no longer holds; failure memory's detecting check passed. */
+  closed: 'COORDINATION_CLOSED',
 } as const;
 
 /** How often the coordinator re-derives its view and routes what changed. Its report follows the cadence. */
@@ -199,7 +201,7 @@ async function readFailures(nowMs: number): Promise<FailureReading[]> {
   await flushChecks().catch(() => undefined);
   const rows = await getDb().all<{ kind: string; mechanism_id: string | null; cycle: string; goal_id: string | null; classification: string | null; failure_code: string | null; detail: string | null; signature: string; first_at: string; last_at: string }>(
     `SELECT kind, mechanism_id, cycle, goal_id, classification, failure_code, detail, signature, first_at, last_at FROM failure_events
-      WHERE last_at >= ? AND kind IN ('DETECTED', 'INVESTIGATION', 'REPAIRED', 'RESUMED', 'VERIFIED', 'REOPENED', 'FALSE_POSITIVE')
+      WHERE last_at >= ? AND kind IN ('INVESTIGATION', 'REPAIRED', 'RESUMED', 'VERIFIED', 'REOPENED', 'FALSE_POSITIVE')
       ORDER BY last_at DESC LIMIT 4000`,
     [isoDaysAgo(nowMs, HISTORY_DAYS)],
   );
@@ -215,6 +217,37 @@ async function readFailures(nowMs: number): Promise<FailureReading[]> {
     firstAt: r.first_at,
     lastAt: r.last_at,
   }));
+}
+
+/**
+ * The open episode of each routed finding: its latest COORDINATION_FINDING row newer than its latest
+ * COORDINATION_CLOSED row. A finding that cleared and came back is a new episode, routed and escalated again.
+ */
+async function openEpisodes(anchor: string, nowMs: number): Promise<Map<string, { at: string; payload: Record<string, unknown> }>> {
+  const since = isoDaysAgo(nowMs, HISTORY_DAYS);
+  const opened = await anchorEvents(anchor, COORDINATION_EVENTS.finding, since, 3000);
+  const closed = await anchorEvents(anchor, COORDINATION_EVENTS.closed, since, 3000);
+  const lastClose = new Map<string, string>();
+  for (const c of closed) {
+    const k = String(c.entity_id ?? '').replace(/^coord-finding\./, '');
+    if (!lastClose.has(k) || lastClose.get(k)! < c.created_at) lastClose.set(k, c.created_at);
+  }
+  const out = new Map<string, { at: string; payload: Record<string, unknown> }>();
+  for (const o of opened) {
+    const k = String(o.entity_id ?? '').replace(/^coord-finding\./, '');
+    if (lastClose.has(k) && lastClose.get(k)! >= o.created_at) continue;
+    if (!out.has(k) || out.get(k)!.at < o.created_at) out.set(k, { at: o.created_at, payload: parse(o.payload) });
+  }
+  return out;
+}
+
+async function readDuplicateWork(): Promise<NonNullable<CoordinatorReadings['duplicateWork']>> {
+  const rows = await getDb().all<{ work_type: string; payload: string; n: number }>(
+    `SELECT work_type, payload, COUNT(*) AS n FROM work_items WHERE state IN ('QUEUED', 'LEASED') GROUP BY work_type, payload HAVING COUNT(*) > 1 ORDER BY n DESC LIMIT 10`,
+    [],
+  );
+  const { createHash } = await import('node:crypto');
+  return rows.map((r) => ({ workType: r.work_type, count: Number(r.n), fingerprint: createHash('sha256').update(r.payload).digest('hex').slice(0, 12), example: r.payload.slice(0, 120) }));
 }
 
 async function readNotices(anchor: string, nowMs: number): Promise<NoticeReading[]> {
@@ -251,6 +284,7 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
       return (await listVerdicts({ limit: 400 })).filter((v) => v.evaluatorKind === 'REFEREE').map((v) => ({ subjectKind: v.subjectKind, subjectRef: v.subjectRef, verdict: v.verdict, intentId: v.intent?.intentId ?? null, firstDivergence: v.firstDivergence ? JSON.stringify(v.firstDivergence).slice(0, 300) : null, at: v.createdAt }));
     }, missing, 'referee verdicts');
     const failures = await safe([], () => readFailures(nowMs), missing, 'failure memory');
+    const duplicateWork = await safe([], () => readDuplicateWork(), missing, 'duplicate work items');
     const pools = await safe([], async () => {
       const { brainUtilization } = await import('../engineering/watchdog.ts');
       return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting }));
@@ -264,8 +298,9 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     let previous: ReportSnapshot | null = null;
     if (anchor) {
       statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), missing, 'team status events');
-      routed = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.finding, isoDaysAgo(nowMs, HISTORY_DAYS), 2000)).map((r) => [String(r.entity_id ?? '').replace(/^coord-finding\./, ''), r.created_at])), missing, 'routed findings');
-      resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), missing, 'resumptions');
+      routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), missing, 'routed findings');
+      // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
+      resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).filter((r) => !String(parse(r.payload)['outcome'] ?? '').startsWith('refused')).reverse().map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), missing, 'resumptions');
       lastPassAt = await safe(null, async () => (await anchorEvents(anchor, COORDINATION_EVENTS.pass, isoDaysAgo(nowMs, 30), 1))[0]?.created_at ?? null, missing, 'last coordinator pass');
       notices = await safe([], () => readNotices(anchor, nowMs), missing, 'owner notice delivery rows');
       cadence = await safe(EXISTING_OWNER_CADENCE, () => readCadence(anchor), missing, 'cadence');
@@ -275,7 +310,7 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
         return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
       }, missing, 'previous report');
     } else missing.push('anchor project (no project exists)');
-    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence } };
+    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
   }
@@ -284,11 +319,10 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
 // ---------------------------------------------------------------------------------------------- acting
 
 /** Route one finding to its investigator through failure memory, once. Returns whether it was routed now. */
-async function routeFinding(anchor: string, f: Finding): Promise<boolean> {
+async function routeFinding(anchor: string, f: Finding, routed: Record<string, string>): Promise<boolean> {
   if (!f.route || SHOWN_NOT_ROUTED.has(f.code)) return false;
   const entityId = `coord-finding.${f.key}`;
-  const existing = await getDb().get<{ id: string }>(`SELECT id FROM project_events WHERE entity_type = 'PROJECT' AND entity_id = ? AND event_type = ? LIMIT 1`, [entityId, COORDINATION_EVENTS.finding]);
-  if (existing) return false;
+  if (routed[f.key]) return false; // this episode is already with its investigator
   const { reportFailure } = await import('../failureMemory/guard.ts');
   const inv = await reportFailure(
     { cycle: f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' : 'PLANNING') : f.route.cycle, entryPoint: 'MONITORING', goalId: f.goalId, operation: `coordinator:${f.code}`, message: f.detail, failureCode: f.code, classification: f.route.classification, workRef: f.key },
@@ -329,10 +363,32 @@ export interface PassResult {
   at: string;
   routed: string[];
   resumed: string[];
+  closed: string[];
   report: { noticeId: string; created: boolean } | null;
   escalations: string[];
   partial: string[];
   view: CoordinatorView;
+}
+
+/**
+ * Close every routed episode whose condition no longer holds, when every read succeeded (a finding absent because a
+ * read failed is unknown, not cleared): failure memory records the detecting check passing (VERIFIED — the same
+ * definition `verifyRepairs` uses), and the episode is closed so a recurrence is routed afresh.
+ */
+async function closeCleared(anchor: string, view: CoordinatorView, readings: CoordinatorReadings): Promise<string[]> {
+  const live = new Set(view.findings.map((f) => f.key));
+  const episodes = await openEpisodes(anchor, Date.parse(readings.now));
+  const { recordFailureEvent } = await import('../../repos/failureMemory.ts');
+  const out: string[] = [];
+  for (const [key, ep] of episodes) {
+    if (live.has(key)) continue;
+    const code = String(ep.payload['code'] ?? '');
+    if (!code || SHOWN_NOT_ROUTED.has(code)) continue;
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId: (ep.payload['goalId'] as string | null) ?? null, projectId: anchor, mechanismId: (ep.payload['mechanismId'] as string | null) ?? null, checkId: code, failureCode: code, operation: `coordinator:${code}`, detail: `the coordinator's detection of ${code} passes again (condition cleared) — episode routed ${ep.at}`, workRef: key });
+    await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.${key}`, eventType: COORDINATION_EVENTS.closed, payload: { key, code, openedAt: ep.at, closedBecause: 'condition no longer holds on a complete read' } });
+    out.push(key);
+  }
+  return out;
 }
 
 /** Report generation for the period just ended, once; its delivery state line reads the previous report's receipts. */
@@ -350,12 +406,13 @@ async function reportIfDue(anchor: string, view: CoordinatorView, readings: Coor
   return { noticeId, created: recorded.created };
 }
 
-async function escalate(anchor: string, view: CoordinatorView, cadence: Cadence): Promise<string[]> {
+async function escalate(anchor: string, view: CoordinatorView, cadence: Cadence, routed: Record<string, string>): Promise<string[]> {
   const { readOwnerNotice, recordOwnerNotice } = await import('../ownerNotices.ts');
   const out: string[] = [];
   for (const f of view.findings) {
     if (!shouldEscalate(f, view.at, cadence)) continue;
-    const id = escalationNoticeId(f.key);
+    // One escalation per episode: a finding that cleared and recurred is escalated again.
+    const id = escalationNoticeId(`${f.key}.${(routed[f.key] ?? f.since ?? '').replace(/[^0-9]/g, '').slice(0, 12)}`);
     if (await readOwnerNotice(id)) continue;
     const { subject, text } = renderEscalation(f);
     await recordOwnerNotice({ kind: 'ESCALATION', projectId: anchor, noticeId: id, subject, text, detail: { key: f.key, code: f.code, severity: f.severity } });
@@ -374,16 +431,18 @@ export async function coordinatorPass(nowMs = Date.now(), opts: { budgetMs?: num
   const resumed: string[] = [];
   for (const f of view.findings) {
     try {
-      if (await routeFinding(anchor, f)) routed.push(f.key);
+      if (await routeFinding(anchor, f, readings.routed)) routed.push(f.key);
       if (await resumeAffected(anchor, f, nowMs, readings.resumptions)) resumed.push(f.key);
     } catch (error) {
       readings.missing.push(`acting on ${f.key} (${String((error as Error)?.message ?? error).slice(0, 120)})`);
     }
   }
+  const closed = readings.missing.length ? [] : await closeCleared(anchor, view, readings);
   const report = await reportIfDue(anchor, view, readings, previous, nowMs);
-  const escalations = await escalate(anchor, view, readings.cadence);
-  await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.pass', eventType: COORDINATION_EVENTS.pass, payload: { findings: view.findings.length, routed: routed.length, resumed: resumed.length, report: report?.noticeId ?? null, escalations: escalations.length, partial: readings.missing.slice(0, 10) } });
-  return { at: readings.now, routed, resumed, report, escalations, partial: readings.missing, view };
+  const fresh = await openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))).catch(() => readings.routed);
+  const escalations = await escalate(anchor, view, readings.cadence, fresh);
+  await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.pass', eventType: COORDINATION_EVENTS.pass, payload: { findings: view.findings.length, routed: routed.length, resumed: resumed.length, closed: closed.length, report: report?.noticeId ?? null, escalations: escalations.length, partial: readings.missing.slice(0, 10) } });
+  return { at: readings.now, routed, resumed, closed, report, escalations, partial: readings.missing, view };
 }
 
 // --------------------------------------------------------------------------------------- the tick hook
@@ -533,7 +592,9 @@ export async function superviseCoordinator(nowMs = Date.now()): Promise<'OK' | '
     { cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId: null, operation: 'coordinator:COORDINATOR_INACTIVE', message: `no coordinator pass since ${last ?? 'ever'}; the supervisor restarts it`, failureCode: 'COORDINATOR_INACTIVE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', workRef: 'coordinator' },
     { mechanismId: 'M-LOST-HANDOFF', projectId: anchor },
   );
-  resetCoordinatorForTests();
+  // Clear only the schedule memory, never a pass still in flight (a hung one is released by HUNG_MS in the tick).
+  state.lastStartMs = 0;
+  state.lastFailureMs = 0;
   coordinatorTick(nowMs);
   return 'RESTARTED';
 }

@@ -313,6 +313,8 @@ export interface CoordinatorReadings {
   /** Findings this coordinator already routed (finding key → when), and its own resumption requests (finding key → when). */
   routed: Record<string, string>;
   resumptions: Record<string, string>;
+  /** Live work items whose identical payloads appear more than once (from the work queue). */
+  duplicateWork?: { workType: string; count: number; fingerprint: string; example: string }[];
   /** Reads that failed or were skipped: their figures are UNKNOWN, never zero. */
   missing: string[];
   lastPassAt: string | null;
@@ -341,6 +343,8 @@ export type FindingCode =
   | 'STAGNATION'
   | 'IDLE_BESIDE_WORK'
   | 'TEAM_REPORTED_FINDING'
+  | 'CONFLICTING_ASSIGNMENT'
+  | 'DUPLICATED_WORK'
   | 'NO_ELIGIBLE_OWNER';
 
 /** Where each finding goes: the investigating team, the failure-memory mechanism and class that route it. */
@@ -372,6 +376,8 @@ export const FINDING_ROUTES: Record<Exclude<FindingCode, 'NO_ELIGIBLE_OWNER'>, F
   STAGNATION: { owner: 'OPERATOR', mechanismId: 'M-NO-OUTCOME-PROGRESS', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   IDLE_BESIDE_WORK: { owner: 'EXECUTION', mechanismId: 'M-PHANTOM-CAPACITY', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   TEAM_REPORTED_FINDING: { owner: 'FAILURE_MEMORY', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
+  CONFLICTING_ASSIGNMENT: { owner: 'EXECUTION', mechanismId: 'M-WORK-WITHOUT-ROUTE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
+  DUPLICATED_WORK: { owner: 'EXECUTION', mechanismId: 'M-WORK-WITHOUT-ROUTE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
 };
 
 export type FindingStage =
@@ -426,7 +432,9 @@ const minutesBetween = (a: string, b: string): number => (Date.parse(b) - Date.p
  */
 export function findingStage(f: Pick<Finding, 'goalId' | 'code' | 'route'>, routedAt: string | null, failures: readonly FailureReading[], conditionHolds: boolean): FindingStage {
   if (!f.route) return 'NO_ELIGIBLE_OWNER';
-  const mine = failures.filter((x) => x.failureCode === f.code && (x.goalId ?? null) === (f.goalId ?? null));
+  // Only this episode's rows: a finding that cleared and came back is a new episode, and an old VERIFIED is not its answer.
+  const since = routedAt ? Date.parse(routedAt) - 60_000 : 0;
+  const mine = failures.filter((x) => x.failureCode === f.code && (x.goalId ?? null) === (f.goalId ?? null) && Date.parse(x.lastAt) >= since);
   const latestOf = (k: FailureKind): string | null => mine.filter((x) => x.kind === k).map((x) => x.lastAt).sort().at(-1) ?? null;
   const reopened = latestOf('REOPENED');
   const verified = latestOf('VERIFIED');
@@ -492,20 +500,24 @@ export const escalationNoticeId = (key: string): string => `coord-escalation.${k
  * an hour after each period ends, so the report it reads is the one just generated. An interval the scheduler cannot
  * express exactly is rounded to the nearest one it can, and says so.
  */
-export function deliveryCron(intervalMinutes: number): { cron: string; exact: boolean; note: string } {
+export function deliveryCron(intervalMinutes: number): { cron: string; schedules: string[]; exact: boolean; note: string } {
   if (intervalMinutes < 60) {
+    // The scheduler refuses any one task firing less than an hour apart (measured 2026-12-01: "15,45 * * * *" refused,
+    // "the minimum interval is 1 hour"). A sub-hour cadence is therefore several hourly delivery tasks, offset.
     const step = [15, 20, 30].includes(intervalMinutes) ? intervalMinutes : 30;
     const minutes: number[] = [];
     for (let m = 15 % step; m < 60; m += step) minutes.push(m);
-    return { cron: `${minutes.join(',')} * * * *`, exact: step === intervalMinutes, note: step === intervalMinutes ? 'exact' : `rounded to every ${step} minutes` };
+    return { cron: `${minutes.join(',')} * * * *`, schedules: minutes.map((m) => `${m} * * * *`), exact: step === intervalMinutes, note: `${minutes.length} hourly delivery tasks offset by ${step} min${step === intervalMinutes ? '' : ` (rounded to every ${step} minutes)`}` };
   }
   if (intervalMinutes % 60 === 0 && 24 % (intervalMinutes / 60) === 0) {
     const h = intervalMinutes / 60;
-    return { cron: h === 1 ? '15 * * * *' : `15 */${h} * * *`, exact: true, note: 'exact' };
+    const c = h === 1 ? '15 * * * *' : `15 */${h} * * *`;
+    return { cron: c, schedules: [c], exact: true, note: 'exact' };
   }
   const h = Math.max(1, Math.min(24, Math.round(intervalMinutes / 60)));
   const hh = [1, 2, 3, 4, 6, 8, 12, 24].reduce((best, x) => (Math.abs(x - h) < Math.abs(best - h) ? x : best), 1);
-  return { cron: hh === 1 ? '15 * * * *' : hh === 24 ? '15 0 * * *' : `15 */${hh} * * *`, exact: false, note: `rounded to every ${hh} h (the scheduler fires on whole-hour steps)` };
+  const c = hh === 1 ? '15 * * * *' : hh === 24 ? '15 0 * * *' : `15 */${hh} * * *`;
+  return { cron: c, schedules: [c], exact: false, note: `rounded to every ${hh} h (the scheduler fires on whole-hour steps)` };
 }
 
 // --------------------------------------------------------------------------------------- delivery states
@@ -682,20 +694,27 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   }
 
   // ---- planning: silence, stagnation, referee handoff
+  // A commercial goal's planning is that goal's own workflow (COMMERCIAL_GOAL), never a glass-ball workflow: one goal,
+  // the mailer included, is a candidate the planning system serves, not the planning system.
+  const isCommercial = (g: GoalReading) => g.purpose === 'REVENUE_DIRECT';
   const planningGoals = liveGoals.filter((g) => g.hasPlanningContract);
   const planningRows: ObjectiveView['goals'] = [];
   for (const g of planningGoals) {
     const s = planningState(g, now);
-    planningRows.push({ goalId: g.goalId, title: g.title, ...s });
+    const cls: ObjectiveClass = isCommercial(g) ? 'COMMERCIAL_GOAL' : 'PLANNING_SYSTEM';
+    if (!isCommercial(g)) planningRows.push({ goalId: g.goalId, title: g.title, ...s });
     if (s.state === 'STALLED' && /no planning event/.test(s.detail)) {
-      add({ code: 'TEAM_SILENT', severity: 'MEDIUM', objectiveClass: 'PLANNING_SYSTEM', goalId: g.goalId, subject: 'PLANNING', detail: `Planning is silent on live goal "${g.title.slice(0, 80)}": ${s.detail}.`, evidence: [`workstream_events PLANNING_* on ${g.goalId}, last ${g.lastPlanningEventAt}`], nextAction: 'failure memory investigates why the goal\'s continuation stopped; the coordinator requests continuePlanning', resolutionCondition: 'a planning event on the goal within the silence window', blocksObjective: true, since: g.lastPlanningEventAt, handoff: null });
+      add({ code: 'TEAM_SILENT', severity: 'MEDIUM', objectiveClass: cls, goalId: g.goalId, subject: 'PLANNING', detail: `Planning is silent on live goal "${g.title.slice(0, 80)}": ${s.detail}.`, evidence: [`workstream_events PLANNING_* on ${g.goalId}, last ${g.lastPlanningEventAt}`], nextAction: 'failure memory investigates why the goal\'s continuation stopped; the coordinator requests continuePlanning', resolutionCondition: 'a planning event on the goal within the silence window', blocksObjective: true, since: g.lastPlanningEventAt, handoff: null });
     } else if (s.state === 'STALLED') {
-      add({ code: 'STAGNATION', severity: 'MEDIUM', objectiveClass: 'PLANNING_SYSTEM', goalId: g.goalId, subject: 'PLANNING', detail: `Planning on "${g.title.slice(0, 80)}" is active but not advancing: ${s.detail}.`, evidence: [`workstream_events PLANNING_* on ${g.goalId}`], nextAction: 'the operator changes the approach (a different hypothesis or method), not the same pass again', resolutionCondition: 'a new revision, check, review or final on the goal', blocksObjective: true, since: g.lastPlanningProgressAt, handoff: null });
+      add({ code: 'STAGNATION', severity: 'MEDIUM', objectiveClass: cls, goalId: g.goalId, subject: 'PLANNING', detail: `Planning on "${g.title.slice(0, 80)}" is active but not advancing: ${s.detail}.`, evidence: [`workstream_events PLANNING_* on ${g.goalId}`], nextAction: 'the operator changes the approach (a different hypothesis or method), not the same pass again', resolutionCondition: 'a new revision, check, review or final on the goal', blocksObjective: true, since: g.lastPlanningProgressAt, handoff: null });
     }
     if (g.publishedPlanAt) {
-      const v = r.verdicts.filter((x) => x.subjectRef.includes(g.goalId)).sort((a, b) => b.at.localeCompare(a.at))[0];
+      const v = r.verdicts.filter((x) => x.subjectRef.startsWith(`plan:${g.goalId}:`)).sort((a, b) => b.at.localeCompare(a.at))[0];
+      if (v && v.verdict === 'REJECTED') {
+        add({ code: 'REFEREE_REJECTED', severity: 'HIGH', objectiveClass: cls, goalId: g.goalId, subject: v.subjectRef, detail: `The plan published on "${g.title.slice(0, 80)}" at ${g.publishedPlanAt} stands REJECTED by the referee (${v.firstDivergence ?? 'no divergence recorded'}); the coordinator does not count it as progress and cannot overrule the verdict.`, evidence: [`workstream_events PLANNING_FINAL ${g.publishedPlanAt}`, `intent_verdicts REJECTED ${v.subjectRef} ${v.at}`], nextAction: 'the planning team corrects the first divergence and the referee judges the revision', resolutionCondition: 'an ACCEPTED referee verdict for the goal\'s plan', blocksObjective: true, since: v.at, handoff: 'H-PLANNING-REFEREE' });
+      }
       if (!v && minutesBetween(g.publishedPlanAt, now) > HANDOFFS.find((h) => h.id === 'H-PLANNING-REFEREE')!.maxLagMinutes) {
-        add({ code: 'PUBLISHED_UNREFEREED', severity: 'HIGH', objectiveClass: 'PLANNING_SYSTEM', goalId: g.goalId, subject: 'PLAN', detail: `A plan was published on "${g.title.slice(0, 80)}" at ${g.publishedPlanAt} and no referee verdict is recorded for it.`, evidence: [`workstream_events PLANNING_FINAL ${g.publishedPlanAt}`, 'intent_verdicts: none for this goal'], nextAction: 'the referee judges the published plan against its governing intent', resolutionCondition: 'an intent_verdicts REFEREE row for the plan', blocksObjective: false, since: g.publishedPlanAt, handoff: 'H-PLANNING-REFEREE' });
+        add({ code: 'PUBLISHED_UNREFEREED', severity: 'HIGH', objectiveClass: cls, goalId: g.goalId, subject: 'PLAN', detail: `A plan was published on "${g.title.slice(0, 80)}" at ${g.publishedPlanAt} and no referee verdict is recorded for it.`, evidence: [`workstream_events PLANNING_FINAL ${g.publishedPlanAt}`, 'intent_verdicts: none for this goal'], nextAction: 'the referee judges the published plan against its governing intent', resolutionCondition: 'an intent_verdicts REFEREE row for the plan', blocksObjective: false, since: g.publishedPlanAt, handoff: 'H-PLANNING-REFEREE' });
       }
     }
   }
@@ -725,10 +744,19 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   }
 
   // ---- failure memory → improvement → resume → verify (handoffs over every routed defect)
+  // Lifecycle rows (REPAIRED, RESUMED, VERIFIED, REOPENED) are written with cycle SHARED, so a defect's glass ball is
+  // read from its investigation (or detection), never from whichever row happens to be newest.
+  const classOfGroup = (rows: readonly FailureReading[]): ObjectiveClass => {
+    const origin = rows.find((x) => x.kind === 'INVESTIGATION' && x.cycle !== 'SHARED') ?? rows.find((x) => x.cycle !== 'SHARED');
+    const c = origin?.cycle ?? 'SHARED';
+    const goal = rows[0]!.goalId ? liveGoals.find((g) => g.goalId === rows[0]!.goalId) : undefined;
+    if (goal && goal.purpose === 'REVENUE_DIRECT') return 'COMMERCIAL_GOAL';
+    return c === 'RESEARCH' ? 'RESEARCH_SYSTEM' : c === 'PLANNING' ? 'PLANNING_SYSTEM' : 'SUPPORT_INFRASTRUCTURE';
+  };
   const byKey = new Map<string, FailureReading[]>();
   for (const f of r.failures) {
     if (!f.failureCode) continue;
-    const k = `${f.goalId ?? '-'}|${f.mechanismId ?? ''}|${f.failureCode}`;
+    const k = `${f.goalId ?? '-'}|${f.failureCode}`;
     (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(f);
   }
   for (const [k, rows] of byKey) {
@@ -739,7 +767,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     const verified = at('VERIFIED');
     const reopened = at('REOPENED');
     const goalId = rows[0]!.goalId;
-    const cls: ObjectiveClass = rows[0]!.cycle === 'RESEARCH' ? 'RESEARCH_SYSTEM' : rows[0]!.cycle === 'ENGINEERING' ? 'SUPPORT_INFRASTRUCTURE' : 'PLANNING_SYSTEM';
+    const cls = classOfGroup(rows);
     const code = rows[0]!.failureCode!;
     if (verified && (!reopened || verified > reopened)) continue;
     if (repaired && !resumed && minutesBetween(repaired, now) > HANDOFFS.find((h) => h.id === 'H-REPAIR-RESUME')!.maxLagMinutes) {
@@ -783,6 +811,26 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
       add({ code: 'COMPLETE_WITH_OPEN_FINDING', severity: 'HIGH', objectiveClass: e.objectiveClass, goalId: goal, subject: e.eventId, detail: `${e.producer} reported ${goal} DONE while ${open.length} investigation(s) on it are unverified (${open.slice(0, 3).map((x) => x.failureCode).join(', ')}). A completed task is not a resolved finding.`, evidence: [`coordination status ${e.eventId}`, ...open.slice(0, 5).map((x) => `failure_events INVESTIGATION ${x.failureCode} ${x.lastAt}`)], nextAction: 'failure memory carries the open findings to VERIFIED or reports why they stand', resolutionCondition: 'every investigation on the goal VERIFIED or FALSE_POSITIVE', blocksObjective: true, since: e.observedAt, handoff: null });
     }
   }
+  // Conflicting assignments and duplicated work: two teams both RUNNING the same subject.
+  const latestByProducer = new Map<string, TeamStatusEventV1>();
+  for (const e of r.statusEvents) {
+    const pk = `${e.objectiveClass}|${e.subject.kind}|${e.subject.ref}||${e.producer}`;
+    const prev = latestByProducer.get(pk);
+    if (!prev || e.sequence > prev.sequence) latestByProducer.set(pk, e);
+  }
+  const running = new Map<string, TeamStatusEventV1[]>();
+  for (const [pk, e] of latestByProducer) {
+    if (e.status !== 'RUNNING') continue;
+    const k = pk.split('||')[0]!;
+    running.set(k, [...(running.get(k) ?? []), e]);
+  }
+  for (const [k, current] of running) {
+    if (current.length < 2) continue;
+    add({ code: 'CONFLICTING_ASSIGNMENT', severity: 'MEDIUM', objectiveClass: current[0]!.objectiveClass, goalId: current[0]!.subject.kind === 'GOAL' ? current[0]!.subject.ref : null, subject: k, detail: `${current.map((e) => e.producer).join(' and ')} both report RUNNING on ${k.split('|').slice(1).join(' ')}: duplicated or conflicting work.`, evidence: current.map((e) => `coordination status ${e.eventId}`), nextAction: 'the execution owner keeps one owner of the subject; the other releases it', resolutionCondition: 'one producer running the subject', blocksObjective: false, since: null, handoff: null });
+  }
+  for (const d of r.duplicateWork ?? []) {
+    add({ code: 'DUPLICATED_WORK', severity: 'LOW', objectiveClass: 'SUPPORT_INFRASTRUCTURE', goalId: null, subject: `${d.workType}:${d.fingerprint}`, detail: `${d.count} live ${d.workType} work items carry an identical payload: the same work queued more than once.`, evidence: [`work_items ${d.workType} ×${d.count} (${d.example})`], nextAction: 'the execution owner (work queue) investigates why the same work was enqueued twice and cancels the duplicate', resolutionCondition: 'at most one live item per identical payload', blocksObjective: false, since: null, handoff: null });
+  }
   for (const c of reduced.conflicts) {
     add({ code: 'CONFLICTING_REPORTS', severity: 'MEDIUM', objectiveClass: (c.subjectKey.split('|')[0] as ObjectiveClass) ?? 'SUPPORT_INFRASTRUCTURE', goalId: null, subject: c.subjectKey, detail: `${c.a.producer} reports ${c.a.status} and ${c.b.producer} reports ${c.b.status} for ${c.subjectKey.split('|').slice(1).join(' ')}; neither is taken as true.`, evidence: [`coordination status ${c.a.eventId}`, `coordination status ${c.b.eventId}`], nextAction: 'failure memory investigates which report is wrong; the subject stays unresolved meanwhile', resolutionCondition: 'both producers agree, or the authoritative record settles it', blocksObjective: false, since: null, handoff: null });
   }
@@ -819,7 +867,9 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   // ---- objective views
   const ordered = orderFindings(findings);
   const count = (rows: ObjectiveView['goals']) => ({ RUNNING: rows.filter((x) => x.state === 'RUNNING').length, WAITING: rows.filter((x) => x.state === 'WAITING').length, STALLED: rows.filter((x) => x.state === 'STALLED').length, BLOCKED: rows.filter((x) => x.state === 'BLOCKED').length, IDLE: rows.filter((x) => x.state === 'IDLE').length });
-  const verifiedFor = (cycle: string) => failuresOf(null, ['VERIFIED']).filter((x) => x.cycle === cycle && minutesBetween(x.lastAt, now) <= day).map((x) => `repair of ${x.failureCode} verified ${x.lastAt}${x.goalId ? ` on ${x.goalId}` : ''}`);
+  const groupOf = (x: FailureReading) => byKey.get(`${x.goalId ?? '-'}|${x.failureCode}`) ?? [x];
+  const cycleCls = (cycle: string): ObjectiveClass => (cycle === 'RESEARCH' ? 'RESEARCH_SYSTEM' : cycle === 'PLANNING' ? 'PLANNING_SYSTEM' : 'SUPPORT_INFRASTRUCTURE');
+  const verifiedFor = (cycle: string) => failuresOf(null, ['VERIFIED']).filter((x) => x.failureCode && classOfGroup(groupOf(x)) === cycleCls(cycle) && minutesBetween(x.lastAt, now) <= day).map((x) => `repair of ${x.failureCode} verified ${x.lastAt}${x.goalId ? ` on ${x.goalId}` : ''}`);
   const handoffState = (id: string, missedCodes: FindingCode[]): ObjectiveView['handoffs'][number] => {
     const h = HANDOFFS.find((x) => x.id === id)!;
     const missed = ordered.filter((f) => f.handoff === id && missedCodes.includes(f.code));
@@ -889,15 +939,15 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   const cycleDurations = (cycle: string): number[] => {
     const out: number[] = [];
     for (const rows of byKey.values()) {
-      if (rows[0]!.cycle !== cycle) continue;
+      if (classOfGroup(rows) !== cycleCls(cycle)) continue;
       const inv = rows.filter((x) => x.kind === 'INVESTIGATION').map((x) => x.firstAt).sort()[0];
       const ver = rows.filter((x) => x.kind === 'VERIFIED').map((x) => x.lastAt).sort()[0];
       if (inv && ver && ver > inv) out.push(minutesBetween(inv, ver));
     }
     return out;
   };
-  const openDefects = (cycle: string) => [...byKey.values()].filter((rows) => rows[0]!.cycle === cycle && rows.some((x) => x.kind === 'INVESTIGATION' && x.route === 'ENGINEERING_REPAIR') && !rows.some((x) => x.kind === 'VERIFIED')).length;
-  const verified7 = (cycle: string) => r.failures.filter((x) => x.cycle === cycle && x.kind === 'VERIFIED' && minutesBetween(x.lastAt, now) <= 7 * day).length;
+  const openDefects = (cycle: string) => [...byKey.values()].filter((rows) => classOfGroup(rows) === cycleCls(cycle) && rows.some((x) => x.kind === 'INVESTIGATION' && x.route === 'ENGINEERING_REPAIR') && !rows.some((x) => x.kind === 'VERIFIED')).length;
+  const verified7 = (cycle: string) => r.failures.filter((x) => x.kind === 'VERIFIED' && !!x.failureCode && classOfGroup(groupOf(x)) === cycleCls(cycle) && minutesBetween(x.lastAt, now) <= 7 * day).length;
   const timelines: Timeline[] = [
     { id: 'COORDINATOR_INTEGRATION', title: 'Coordinator implementation / integration', kind: 'FACT', statement: r.lastPassAt ? `operating: last coordinator pass ${r.lastPassAt}` : 'not yet operating on this database (no coordinator pass recorded)', basis: 'project_events COORDINATION_PASS', sampleSize: null, missingMeasurement: null },
     { id: 'SCHEDULING_REPAIR', title: 'Scheduling / execution repair', kind: 'UNSUPPORTED', statement: 'no date: the scheduling-repair program records no milestones in Brain\'s rows that this coordinator can read', basis: 'none in Brain', sampleSize: null, missingMeasurement: 'the scheduling program posting its status through the coordination interface (brain_coordinator post_status, producer EXECUTION) with each verified milestone' },

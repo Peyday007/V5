@@ -497,9 +497,5 @@ export async function watchIdleOnTick(nowMs = Date.now()): Promise<IdleReading |
   await watchUtilization({ now: new Date(nowMs) }).catch((error) => {
     console.warn('[watchdog] utilization read failed:', (error as Error).message);
   });
-  // The shared coordinator is supervised here, by the watchdog, not by itself (§129).
-  await import('../coordinator/coordinator.ts')
-    .then(({ superviseCoordinator }) => superviseCoordinator(nowMs))
-    .catch((error) => console.warn('[watchdog] coordinator supervision failed:', (error as Error).message));
   return reading;
 }

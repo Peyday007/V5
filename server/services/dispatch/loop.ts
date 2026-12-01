@@ -1184,8 +1184,23 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
       .finally(() => {
         running = false;
       });
+    superviseCoordinatorFromDispatch();
   }, Math.max(1_000, intervalMs));
   timer.unref?.();
+}
+
+/**
+ * The shared coordinator's independent supervisor (§129). The coordinator runs inside the Russell tick; its supervisor
+ * runs here, on the dispatcher's own interval, so a stalled Russell tick cannot silence both. At most every five
+ * minutes, never awaited, never throws into the dispatch tick.
+ */
+let lastCoordinatorSupervision = 0;
+function superviseCoordinatorFromDispatch(nowMs = Date.now()): void {
+  if (nowMs - lastCoordinatorSupervision < 5 * 60_000) return;
+  lastCoordinatorSupervision = nowMs;
+  void import('../coordinator/coordinator.ts')
+    .then(({ superviseCoordinator }) => superviseCoordinator(nowMs))
+    .catch((error: unknown) => console.warn(`coordinator supervision failed: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
 }
 
 /**

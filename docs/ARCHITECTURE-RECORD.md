@@ -18024,7 +18024,11 @@ writes are append-only `project_events` about its own acts on the owner's anchor
 **Diagnosis stays with its owner.** A finding is routed once to failure memory (`reportFailure`, with the mechanism
 and class `FINDING_ROUTES` names), which investigates and routes it; the improvement loop repairs; failure memory
 verifies. The coordinator follows the finding's lifecycle in failure memory's own rows (`findingStage`: RECORDED →
-ROUTED → ACKNOWLEDGED → REPAIRED → RESUMED → VERIFIED, or REOPENED, or CONDITION_CLEARED), and acts only where its own
+ROUTED → ACKNOWLEDGED → REPAIRED → RESUMED → VERIFIED, or REOPENED, or CONDITION_CLEARED), read from its glass ball's
+investigation row (lifecycle rows are written SHARED). A finding is an **episode**: when its condition no longer holds
+on a complete read (never on a partial one) the coordinator records the detecting check passing in failure memory
+(VERIFIED, the definition `verifyRepairs` uses) and closes the episode (`COORDINATION_CLOSED`); a recurrence is a new
+episode, routed and escalated afresh. A resumption counts only when the planning owner accepted it. It acts only where its own
 handoff is the missing one: a repair delivered with no resumption, a research hand-off planning never consumed, or a
 silent planning team, is resumed through the planning owner (`continuePlanning`) and the resumption recorded. A code
 no owner exists for is NO_ELIGIBLE_OWNER — a capability gap stated, escalated, never dropped and never a new team.
@@ -18057,10 +18061,22 @@ changed since the last report, keeps commercial goals apart as "not glass-ball p
 the full audit. On demand, `brain_coordinator` answers `status` (either glass ball or all), `report`, `audit` and
 `finding` from the same rows, derived afresh.
 
+**The delivery channel, as found and as repaired (2026-12-01).** The owner's delivery task of 2026-11-13
+(`trig_01PKTZnLBoLSjZruTHEErMbt`) was bound to a conversation with no Brain connector, and had answered "Brain report
+not available" every hour while Brain recorded reports nobody received — generation was never delivery. The scheduler
+does not allow a connector to be attached to it, and a task's instructions can be changed only from the conversation
+it posts into. Delivery now runs in a conversation that reaches Brain ("📣 Brain owner reports", 
+`session_01QF5Tk69LyLQTvY71zyqeDz`) by `trig_0132Uefnherqr3nBMjNioER9` at :15 each hour; the old task was disabled
+(not deleted) after the owner was told in its conversation. The $10K operations report keeps going out beside the
+coordinator report because the owner ordered it for that goal; the coordinator's report labels commercial goals as
+"not glass-ball progress".
+
 **Cadence.** The cadence is a row (`COORDINATION_CADENCE`, newest governs). Until one is set it is the owner's
 existing hourly order of 2026-11-13, labelled as such; `set_cadence` takes 30 minutes, hourly or any whole number of
-minutes from 15 to 1,440, records it as the owner's, and returns the delivery task's schedule (`deliveryCron`,
-which says when an interval had to be rounded to one the scheduler can fire).
+minutes from 15 to 1,440, records it as the owner's, and returns the delivery schedules (`deliveryCron`). The scheduler
+refuses any one task firing under an hour apart (measured: "15,45 * * * *" refused), so 30 minutes is two hourly tasks
+offset by 30 minutes — the :15 task enables the :45 one (`trig_01FBRkxAnRxNQMB8kjbNrew2`) when the report states that
+cadence; an interval the scheduler cannot express is rounded and says so.
 
 **Timelines.** Coordinator integration, scheduling repair, planning readiness, research readiness and each commercial
 goal are separate lines. A readiness forecast is built only from measured repair cycles (failure memory's
@@ -18071,9 +18087,9 @@ no governing intent has no readiness date at all. A commercial goal's timeline i
 **Execution and supervision.** The coordinator is one pass of the Russell tick (`coordinator`), the execution
 foundation in production; it adds no scheduler. Its schedule is read from its rows (the last `COORDINATION_PASS`, the
 period's notice), so a restart neither skips nor doubles a pass, and a dependency that completed while it was down is
-simply read on the next pass. It is supervised by the engineering watchdog's pass, not by itself:
+simply read on the next pass. It is supervised from the dispatcher's own interval, not from the tick it runs in:
 `superviseCoordinator` reports a silent coordinator to failure memory (`COORDINATOR_INACTIVE`, route EXECUTION) and
-restarts it — no recovery depends on a reasoning session staying alive. Outside Brain, the owner's delivery task is
+starts a pass — no recovery depends on the Russell tick or a reasoning session staying alive. Outside Brain, the owner's delivery task is
 the last supervisor: a period without a report is announced as "not available" with the reason. The scheduling
 assignment running in parallel (2026-12-01) had not selected Temporal or DBOS when this was built; none is installed
 here, and if it adopts one the coordinator's tick moves with the execution owner.

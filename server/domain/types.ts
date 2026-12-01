@@ -550,6 +550,7 @@ export const EVENT_TYPES = [
   'COORDINATION_STATUS',
   'COORDINATION_CADENCE',
   'COORDINATION_PASS',
+  'COORDINATION_CLOSED',
   /*
    * Queued research ideas taken out of scheduling because the rows show them
    * obsolete — their question withdrawn or answered, their opening closed or a

@@ -102,12 +102,46 @@ describe('objectives stay distinct', () => {
   });
 });
 
+describe('lifecycle rows and commercial goals', () => {
+  it('a repair verified on SHARED lifecycle rows counts for the glass ball its investigation belongs to', () => {
+    const at = (h: number) => iso(T0 - h * 3600_000);
+    const rows = (code: string, invH: number, verH: number) => [
+      { goalId: 'wst_p', mechanismId: 'M-LOST-HANDOFF', failureCode: code, cycle: 'PLANNING', kind: 'INVESTIGATION' as const, classification: 'BROKEN_SOFTWARE_OR_HANDOFF', route: 'ENGINEERING_REPAIR', detail: null, firstAt: at(invH), lastAt: at(invH) },
+      { goalId: 'wst_p', mechanismId: null, failureCode: code, cycle: 'SHARED', kind: 'VERIFIED' as const, classification: null, route: null, detail: null, firstAt: at(verH), lastAt: at(verH) },
+    ];
+    const view = deriveView(readings({ failures: [...rows('A', 30, 5), ...rows('B', 20, 4), ...rows('C', 10, 2)] }));
+    const plan = view.objectives.find((o) => o.objectiveClass === 'PLANNING_SYSTEM')!;
+    expect(plan.verifiedProgress.length).toBe(3);
+    expect(view.timelines.find((t) => t.id === 'PLANNING_READINESS')!.sampleSize).toBe(3);
+  });
+
+  it('a commercial goal\'s stalled planning is that goal\'s problem, not the planning glass ball\'s', () => {
+    const g = { goalId: 'wst_m', title: 'Mailer', purpose: 'REVENUE_DIRECT', projectId: 'p', live: true, paused: false, terms: { targetAmountCents: 1, currency: 'USD', capitalCeilingCents: null, dueAt: null, executionWindowDays: null }, hasPlanningContract: true, lastPlanningEventAt: iso(T0 - 20 * 3600_000), lastPlanningProgressAt: null, lastPlanningWorkAt: null, planningEventsLastDay: 0, publishedPlanAt: null, lastFunnelPassAt: null, lastFunnelReady: 0, lastFunnelReadyAt: null };
+    const view = deriveView(readings({ goals: [g] }));
+    expect(view.findings.find((f) => f.code === 'TEAM_SILENT')!.objectiveClass).toBe('COMMERCIAL_GOAL');
+    expect(view.objectives.find((o) => o.objectiveClass === 'PLANNING_SYSTEM')!.goals).toEqual([]);
+  });
+
+  it('a published plan the referee rejected is a finding on real rows, not counted as progress', () => {
+    const g = { goalId: 'wst_x', title: 'Unfamiliar', purpose: 'CAPABILITY', projectId: 'p', live: true, paused: false, terms: { targetAmountCents: null, currency: null, capitalCeilingCents: null, dueAt: null, executionWindowDays: null }, hasPlanningContract: true, lastPlanningEventAt: iso(T0 - 60_000), lastPlanningProgressAt: iso(T0 - 60_000), lastPlanningWorkAt: iso(T0 - 60_000), planningEventsLastDay: 2, publishedPlanAt: iso(T0 - 7200_000), lastFunnelPassAt: null, lastFunnelReady: 0, lastFunnelReadyAt: null };
+    const view = deriveView(readings({ goals: [g], verdicts: [{ subjectKind: 'PLAN', subjectRef: 'plan:wst_x:rev1', verdict: 'REJECTED', intentId: 'INT-PLANNING-SYSTEM', firstDivergence: 'OUTCOME_NOT_DEMONSTRATED', at: iso(T0 - 3600_000) }] }));
+    expect(view.findings.find((f) => f.code === 'REFEREE_REJECTED')!.goalId).toBe('wst_x');
+  });
+
+  it('two teams both running one subject is a conflicting assignment', () => {
+    const view = deriveView(readings({ statusEvents: [ev({ eventId: 'r1', status: 'RUNNING' }), ev({ eventId: 'r2', producer: 'RESEARCH', status: 'RUNNING' })] }));
+    expect(view.findings.map((f) => f.code)).toContain('CONFLICTING_ASSIGNMENT');
+  });
+});
+
 describe('cadence, delivery and timelines', () => {
   it('30 minutes, hourly and a custom interval each have a delivery schedule; a period has one report id', () => {
     expect(deliveryCron(30)).toMatchObject({ cron: '15,45 * * * *', exact: true });
     expect(deliveryCron(60)).toMatchObject({ cron: '15 * * * *', exact: true });
     expect(deliveryCron(120)).toMatchObject({ cron: '15 */2 * * *', exact: true });
     expect(deliveryCron(90).exact).toBe(false);
+    // The scheduler refuses one task firing under an hour apart: 30 minutes is two hourly tasks, offset.
+    expect(deliveryCron(30).schedules).toEqual(['15 * * * *', '45 * * * *']);
     const a = reportPeriod(T0 + 5 * 60_000, 30);
     const b = reportPeriod(T0 + 25 * 60_000, 30);
     expect(reportNoticeId(a.end)).toBe(reportNoticeId(b.end));
@@ -175,14 +209,14 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
   it('a repair delivered without resumption is resumed through the planning owner; verification closes it', async () => {
     const svc = await import('../server/services/coordinator/coordinator.ts');
     const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
-    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC repair delivered' });
+    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC repair delivered' });
     const later = Date.now() + 2 * H;
     const r = (await svc.coordinatorPass(later))!;
     const f = r.view.findings.find((x) => x.code === 'REPAIR_NOT_RESUMED' && x.goalId === goalId);
     expect(f).toBeDefined();
     expect(r.resumed).toContain(f!.key);
-    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC verified' });
-    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'REPAIR_NOT_RESUMED', detail: 'SYNTHETIC verified' });
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC verified' });
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'REPAIR_NOT_RESUMED', detail: 'SYNTHETIC verified' });
     const view = (await svc.coordinatorPass(later + 15 * 60_000))!.view;
     expect(view.findings.find((x) => x.code === 'REPAIR_NOT_RESUMED' && x.goalId === goalId)).toBeUndefined();
     expect(view.findings.find((x) => x.code === 'MISSED_HANDOFF' && x.goalId === goalId)?.stage ?? 'VERIFIED').toBe('VERIFIED');
@@ -198,6 +232,10 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     const view = (await svc.coordinatorPass(Date.now() + 3 * H))!.view;
     expect(view.findings.find((f) => f.code === 'TEAM_SILENT')).toBeUndefined();
     expect(view.findings.find((f) => f.code === 'MISSED_HANDOFF' && f.goalId === goalId)).toBeUndefined();
+    // The cleared episodes were closed in failure memory (the detecting check passes again), so a recurrence is new.
+    const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+    const verified = await listFailureEvents({ kinds: ['VERIFIED'] });
+    expect(verified.some((e) => e.failureCode === 'TEAM_SILENT')).toBe(true);
   });
 
   it('a report survives a restart between generation and delivery, is offered, delivered once, and a failed one is escalated', async () => {

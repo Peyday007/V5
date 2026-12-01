@@ -160,14 +160,16 @@ export async function undeliveredOwnerNotices(projectIds: string[]): Promise<Own
   }
   // The coordinator's escalations, oldest first, each until delivered; then only its newest routine report (by its
   // period, the id), so an older one is superseded and never queued behind it.
-  const escalations = await getDb().all<{ entity_id: string }>(
-    `SELECT DISTINCT entity_id FROM project_events WHERE project_id IN (${marks}) AND event_type = ? AND created_at >= ? AND payload LIKE ?
-      ORDER BY entity_id ASC LIMIT 20`,
+  const escalations = await getDb().all<{ entity_id: string; first_at: string }>(
+    `SELECT entity_id, MIN(created_at) AS first_at FROM project_events WHERE project_id IN (${marks}) AND event_type = ? AND created_at >= ? AND payload LIKE ?
+      GROUP BY entity_id ORDER BY first_at ASC LIMIT 200`,
     [...projectIds, OWNER_NOTICE_EVENTS.ESCALATION, new Date(Date.now() - 7 * 86_400_000).toISOString(), '%"status":"READY"%'],
   );
   for (const { entity_id } of escalations) {
     const notice = await readOwnerNotice(entity_id);
-    if (notice && !notice.deliveredAt && !notice.failedAt) out.push(notice);
+    // A failed escalation is offered again on the next read (a known failure, not an unknown outcome); the newest
+    // first-recorded twenty undelivered are offered, oldest first, so none is starved by delivered ones.
+    if (notice && !notice.deliveredAt && out.filter((n) => n.kind === 'ESCALATION').length < 20) out.push(notice);
   }
   const coord = await getDb().get<{ entity_id: string }>(
     `SELECT entity_id FROM project_events WHERE project_id IN (${marks}) AND event_type = ? AND payload LIKE ?
