@@ -2271,9 +2271,9 @@ async function main(): Promise<void> {
      * appended), a faithful pass is the ordinary pass the funnel tick runs anyway, and acceptance is judged without
      * deciding any claim. Prints one PROBE line per demonstration; ADMIN: OK only when every probe held.
      */
-    case 'research intent probe': {
+    case 'research enforce': {
       const goal = rest[0];
-      if (!goal) fail('research intent probe needs --subject wst_…');
+      if (!goal) fail('research enforce needs --subject wst_…');
       await administrator();
       const ro = await import('../server/services/research/researchOperation.ts');
       const gate = await import('../server/services/intent/gate.ts');
