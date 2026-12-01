@@ -114,6 +114,14 @@ drift). This file records what the ledger cannot: decisions, what is still open,
 
 ## Unresolved
 
+- **`rehearsalPositive` under load (two causes, one fixed here, one by another session).** Gate failures today:
+  3eba641 (both backends), 37dd4f2 (SQLite), c21590d (Postgres, twice). (1) Load: the failure memory's per-verdict
+  re-reads cost the positive rehearsal research rounds under 3 busy cores — locally it failed on the release tip and
+  passed on ed0557f under the same load; PR #1443 throttles the re-reads and the same load then passed 6/6. (2) A
+  regression on c21590d alone: bisected without load — 2bc537d passes 6/6, c21590d fails 3/6 (the qualifying `audit`
+  candidate reads a 0.0 % lower bound with its evidence on the card); the tip 5e0fc7b (#1447, #1448) passes 6/6. So
+  #1445 introduced it and #1447/#1448 resolved it; no assertion was loosened. The pre-existing note in the
+  planning-system record (0.0 % under load on 2026-11-30) is not explained by either and stays open there.
 - **Production observation of an actual failure-memory repair cycle**: needs a real broken-software blocker to occur;
   none is injected into production (no destructive fault injection authorized). The path is exercised in tests.
 - **Test-guarded mechanisms without a run-time reader** (M-UNKNOWN-EFFECT, M-STALE-RESOURCE-IDENTITY,
@@ -237,3 +245,35 @@ the one implementation and makes no copy.
 - RECIPE_FITS_CARD: its rows are not tied to any goal, and no pod has been created since the release.
 - FIRST_BLOCKED_TRANSITION@RECOVERY: no failure has happened.
 - ACCEPTED_EVIDENCE_CONSUMED@ACCEPTANCE/RESEARCH: no research-cycle verification has completed since the release.
+
+## Release of the check throttle (PR #1443 → e992e75)
+
+- Cause: the terms and monitoring checks re-read the stored goal and its queue on every `continuePlanning`, which
+  `verifyResearch` calls after each verdict; under load the positive rehearsal lost research rounds. Now once per goal
+  per contract version per hour (terms) and once per goal and status per 5 min (monitoring).
+- e992e75: SQLite gate 4/4 passed (incl. the rehearsal); its Postgres suite and Deploy were superseded by #1444.
+- 39b1c3f (contains it): Postgres suite 46590389751 **success**; Deploy 46590480120 superseded by #1445/#1446.
+- c21590d: Postgres suite 46593799406 failed on `rehearsalPositive` twice (re-run included) — the #1445 regression above.
+- 90674d3 (contains it): SQLite 4/4 and Postgres evidence passed in Deploy 46600321131; superseded by #1448.
+- 5e0fc7b: Postgres suite 46601638745 **success**; Deploy 46602839454 SQLite 4/4, Deploy to Fly **success** — the
+  throttle is in production.
+
+### Production reading on 5e0fc7b (LIVE, 2026-12-01T09:10Z, goals.yml 46611737778, artifact `goals`)
+
+`SERVING_REVISION 5e0fc7b08e00eb3231513f77c9dfd62ce3441803`; goal `wst_a5329340d2314da7b898`, `errors: []`:
+
+| field | value |
+|---|---|
+| lessons consulted | 10 mechanisms (M-INHERITED-CONSTRAINT, M-WORK-WITHOUT-ROUTE, M-LOST-HANDOFF, M-NO-OUTCOME-PROGRESS, M-PROGRESS-CONFLATION, M-PRODUCER-CONSUMER, M-QUANTITY-MEANING, M-EVIDENCE-SCOPE, M-DB-CONTENTION, M-MISLEADING-DIAGNOSIS) |
+| checks executed | 148 — 121 allowed, 5 prevented, 5 detected, 0 false positives |
+| prevented | 5 × SCOPE_MATCH_AT_GATE (research claims whose scope did not match their question, refused at the evidence gate) |
+| detected | 2 × PRESSURE_DEFERRAL (database SHEDDING, routed WAIT_AND_RESUME, classified TRANSIENT); 3 × FIRST_BLOCKED_TRANSITION at recovery |
+| investigations | 2: one TRANSIENT (M-DB-CONTENTION, on the goal), one misclassified — see below |
+| overhead | 6.6 s of checking, 12.0 s of investigation over the window read |
+| never invoked on this goal | ACCEPTED_EVIDENCE_CONSUMED@COMPLETION, ORIGINAL_OUTCOME_BOUND@COMPLETION (no plan finalized since the release) |
+
+**A false classification the live reading found, corrected here:** "The database pool had no free connection within
+10000ms: 8/8 connection(s) in use, 16 caller(s) waiting" was investigated as BROKEN_SOFTWARE_OR_HANDOFF (no goal, so
+no engineering candidate was raised). It is contention (M-DB-CONTENTION, R03/R04's family): the transient pattern now
+names pool exhaustion's own wording, with the production message as its test.
+
