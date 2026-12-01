@@ -801,6 +801,12 @@ async function routingWhy(goalId: string): Promise<void> {
       [g, day],
     );
     for (const k of kinds) console.log(`  goal-events ${g} ${k.kind} n24h=${k.n} last=${k.at}`);
+    // Whether the goal tick's planning pass is failing before it reaches the sweep: failure memory records each throw.
+    const failures = await db.all<{ kind: string; operation: string | null; failure_code: string | null; occurrences: number | string; last_at: string; detail: string | null }>(
+      `SELECT kind, operation, failure_code, occurrences, last_at, detail FROM failure_events WHERE goal_id = ? AND last_at >= ? ORDER BY last_at DESC LIMIT 12`,
+      [g, day],
+    );
+    for (const f of failures) console.log(`  goal-failure ${g} ${f.kind} op=${f.operation ?? '-'} code=${f.failure_code ?? '-'} n=${f.occurrences} last=${f.last_at} ${String(f.detail ?? '').slice(0, 300)}`);
   }
   // Who researched and who verified each fragment, from the append-only lease history.
   const pairs = await db.all<{ fragment_id: string; fw: string | null; vw: string | null }>(
