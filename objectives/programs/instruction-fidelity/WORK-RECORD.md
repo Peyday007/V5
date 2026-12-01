@@ -143,6 +143,8 @@ supersession of v1; the report carries both its `structural` reading and the `in
 
 ## Unresolved
 
+- Authority used: No outside contact, customer messaging, spending, account creation or paid service was performed by this assignment (the admin demonstration writes only append-only DEMO- requirement rows and failure-memory events, and resumes the goals' own internal planning and research passes).
+
 - See *Evidence* for what production showed; any item not shown there is open.
 - Remaining unknown: a session could write a *new* `release-NN.md` that is not the owner's words. The registry pins
   existing files by sha256 and a test refuses a changed one, but the authenticity of a newly preserved file rests on
