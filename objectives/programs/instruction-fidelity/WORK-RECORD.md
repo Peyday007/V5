@@ -192,6 +192,43 @@ Production readings (Admin workflow, production machine):
 - **Resumed state:** the starter goal's contract v4 (no $1 target, no inherited $2,000 or $300). Planning is ACTIVE under v2, and research funnel passes are recorded under v2.
 - **Corrected forecast:** see *Forecast* below.
 
+## Forecast
+
+This forecast is for when the **known structural-planning defects** will be cleared. It is DERIVED from the measured
+repair history in `objectives/programs/planning-system/WORK-RECORD.md`. It is not a software ETA and not one business
+plan's date.
+
+- **Known now (public set, 42 cases):** 38 cases are structurally sound. 4 still fail, across 3 mechanisms:
+  - fam-13 and fam-18: the estimator's downside figures do not reconcile (one repair fixes both);
+  - mv-04: the share-of-market volume is read as unestablished;
+  - sc-02: no hired-performer alternative is built when the owner's physical work is excluded.
+- **Production benchmark evidence** (Admin 46671678735, sha 6078b1d): 47/52 at the verdict level, held-out 0.85,
+  0 critical, 10 hidden cases. This is evidence only; there is no threshold.
+- **Measured repair rate:** five repair cycles landed on 2026-12-01 between 07:14Z and 12:29Z, about 63 minutes per
+  landed repair, with 0 regressions.
+  - Single cycles measured: diagnosis to repair took 2.6 minutes; repair to evaluation took 3.4 to 8.3 minutes.
+- **Clearing the 4 known public failures takes 3 repairs.**
+  - Earliest: about 3 × 63 minutes of continuous repair work.
+  - Conservative: allowing for releases, each of which took 30–60 minutes of gate time today.
+  - Range: **2026-12-01 18:30Z to 2026-12-02 18:00Z**.
+- **What this does not cover:** structural failures in the hidden cases at the end-to-end level. The last measurement
+  was 28/50 end to end at 55653d6, before repairs 1–5.
+  - The missing measurement is the next production Evolution eval run at the end-to-end level over the hidden cases.
+    It runs automatically after a release (the smallest safe calibration, already scheduled by the evaluation loop).
+  - New cases that expose new mechanisms move the date later.
+
+## Remaining unknowns
+
+- A session can still write a new `objectives/programs/*/release-NN.md` that is not the owner's words.
+  - The registry pins every existing file by sha256.
+  - Closing this fully needs owner messages delivered through an authenticated owner channel.
+- The starter goal's record still says "at least $1 of profit" and stores a CONTRIBUTION 1 USD target. The contract
+  (v4) no longer carries it, but other readers of the goal record (`readTarget`) still do.
+  - Amending the goal record is a goal-terms change. It goes through the goals tooling against the owner's original
+    starter request, which is not stored verbatim anywhere Brain can read.
+- Research, preflight and Factory release record against the intent but do not refuse; Factory review checks are
+  prompt-only. See *Independent audit* (P1, O5).
+
 ## Next actions
 
 1. Merge into `production`; watch the Postgres suite and Deploy to termination.
