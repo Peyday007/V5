@@ -6,7 +6,8 @@
  *   entry point   planning cycle (sessionPlanning.ts)           research cycle (researchOperation.ts, cash/answers.ts)
  *   ASSIGNMENT    continuePlanning → CONTRACT_TERMS_SOURCED      runResearchFunnel → CONTRACT_TERMS_SOURCED
  *   ACCEPTANCE    verifyResearch / answerResearch →              applyResearchAnswers → PRICE_IS_A_PURCHASE (refuses)
- *                 ACCEPTED_EVIDENCE_CONSUMED                     (the same pass both cycles' research lands through)
+ *                 ACCEPTED_EVIDENCE_CONSUMED                     (the same pass both cycles' research lands through),
+ *                                                                and → ACCEPTED_EVIDENCE_CONSUMED (consumedOnResearchPath)
  *                 gateFragment → SCOPE_MATCH_AT_GATE             gateFragment → SCOPE_MATCH_AT_GATE (the one gate)
  *   MONITORING    continuePlanning → BINLESS_PLANNING_WORK,      runResearchFunnel → OUTCOME_PROGRESS
  *                 DEPENDENCY_STILL_LIVE, OUTCOME_PROGRESS,       runResearchFunnel → PRESSURE_DEFERRAL
@@ -52,6 +53,7 @@ const monitoredAt = new Map<string, number>();
 export function resetFailureMemoryThrottles(): void {
   termsCheckedAt.clear();
   monitoredAt.clear();
+  reportedHandoffs.clear();
 }
 
 /** ASSIGNMENT: every term binding the goal's work is the stored goal's or explained (R22). Both cycles. */
@@ -73,6 +75,50 @@ export async function termsSourcedAtAssignment(cycle: Cycle, goalId: string, pro
 export async function consumedAtAcceptance(cycle: Cycle, input: { goalId: string; projectId: string | null; needId: string; acceptedClaims: number; applied: boolean; unanswered: { state: string; detail: string } | null; submittedUnanswered?: boolean; workRef?: string | null }, entryPoint: 'ACCEPTANCE' | 'COMPLETION' = 'ACCEPTANCE'): Promise<CheckResult | null> {
   const results = await guarded({ cycle, entryPoint, goalId: input.goalId, projectId: input.projectId, operation: entryPoint === 'ACCEPTANCE' ? 'verify_research' : 'finalize_plan', workRef: input.workRef ?? input.needId }, () => [checkAcceptedConsumed(input)]);
   return results[0] ?? null;
+}
+
+/** One accepted-evidence handoff the research path's application pass judged (release 04, F-12). */
+export interface ResearchHandoff {
+  /** The need (or pathway ask) the evidence was gathered for: the work reference a detection names. */
+  ref: string;
+  opportunityId: string | null;
+  /** The opening's field the evidence is owed to; null when it is owed to none (retained for reuse). */
+  field: string | null;
+  claimIds: readonly string[];
+  applied: boolean;
+  /** The reason recorded for not applying it, when one was. */
+  unanswered: { state: string; detail: string } | null;
+}
+
+/** Broken handoffs already written, per process; the rows themselves are the durable record (see below). */
+const reportedHandoffs = new Set<string>();
+
+/**
+ * ACCEPTANCE (research cycle): after `applyResearchAnswers`, each accepted claim set owed to an opening's field either
+ * reached the card or has its reason recorded; otherwise the handoff is broken and DETECTED. Evidence owed to no field
+ * is retained, never a detection. The application pass runs every tick over the same rows, so one broken handoff (the
+ * same need and the same claims) is written once — per process by memory, across restarts by the row already written.
+ */
+export async function consumedOnResearchPath(projectId: string, handoffs: readonly ResearchHandoff[]): Promise<readonly CheckResult[]> {
+  if (handoffs.length === 0) return [];
+  const started = Date.now();
+  const goalId = await goalOfProject(projectId);
+  const out: CheckResult[] = [];
+  for (const h of handoffs) {
+    const result = checkAcceptedConsumed({ needId: h.ref, acceptedClaims: h.claimIds.length, applied: h.applied, unanswered: h.unanswered, expectedField: h.field, opportunityId: h.opportunityId });
+    if (result.outcome === 'DETECTED') {
+      const key = `${h.ref}|${[...h.claimIds].sort().join(',')}`;
+      if (reportedHandoffs.has(key)) continue;
+      const { getDb } = await import('../../db/database.ts');
+      const written = await getDb()
+        .get<{ id: string }>(`SELECT id FROM failure_events WHERE kind = 'DETECTED' AND check_id = 'ACCEPTED_EVIDENCE_CONSUMED' AND work_ref = ? AND detail = ? LIMIT 1`, [h.ref, result.detail])
+        .catch(() => null);
+      reportedHandoffs.add(key);
+      if (written) continue;
+    }
+    out.push(...(await applyChecks({ cycle: 'RESEARCH', entryPoint: 'ACCEPTANCE', goalId, projectId, operation: 'apply_research_answers', workRef: h.ref }, [result], started)));
+  }
+  return out;
 }
 
 /**
