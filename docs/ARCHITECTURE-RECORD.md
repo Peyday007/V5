@@ -18135,3 +18135,31 @@ starts a pass — no recovery depends on the Russell tick or a reasoning session
 the last supervisor: a period without a report is announced as "not available" with the reason. The scheduling
 assignment running in parallel (2026-12-01) had not selected Temporal or DBOS when this was built; none is installed
 here, and if it adopts one the coordinator's tick moves with the execution owner.
+
+**Release 02 — the report describes the execution that actually runs (owner, 2026-12-01,
+`objectives/programs/coordinator/release-02.md`).** Investigated before acting, from production readings and code:
+
+- *The actual execution system.* One Brain process (`northline-brain`, one Fly machine) runs every Brain-side loop;
+  its revision is `BRAIN_REVISION` and its identity the `runtime_liveness` row (`proc_*`). Research runs in the free
+  lane's in-process server workers (`free-lane-a`, `-b`) through `claimWork` on `work_items`/`work_leases`, calling the
+  RunPod GPU pod and the free switchboard; Claude routines also claim research and planning review items through bins.
+  Planning runs in-process (`readGoalPlan`), in the owner's sessions over `/mcp`, and in routines for `PLAN_REVIEW` /
+  `PLAN_VERIFY`. Hermes runs on `northline-operator` and reaches Brain only through `/mcp`. There are no other workers.
+- *What the pools mean.* ROUTINES is leased bins against the configured fleet target (Claude routines, not servers);
+  FREE_LANE is leased items against the controller's target (above it while held); RESEARCH_SLOTS is grant slots (a
+  permission, not workers); FACTORY is stages on routine surfaces. None counts servers. The report now says so per
+  pool, with its reason and the reading's age.
+- *Confirmed reporting defects, repaired:* "Idle or constrained: none" read only the Factory registration table while
+  pools were idle; "one more worker of the scarce class" was concluded from an empty registration table; the plan
+  section printed a days-old assessment with no age and called a repeat a change; the last Hermes summary was printed
+  bare (a historical "tools unavailable" read as the current state); pool reasons and ages were dropped.
+- *Confirmed operational defect, repaired at its owner:* Hermes runs `opr_cdb0ca4e` and `opr_564b26ef` reached Brain's
+  door (initialize HTTP 200 in 179 ms) yet registered none of its Brain tools, and were recorded DONE. The operator app
+  now asks `tools/list` for the operator tools before a run and does not start the model without them; Brain records
+  a run that reached none of its tools FAILED with Hermes' own MCP log and routes it to failure memory
+  (`OPERATOR_TOOLS_UNAVAILABLE`).
+- *The execution chain, observable per glass ball* (`readExecution`, `deriveExecution`): each worker's leases,
+  heartbeat age, completions and failures in the window, queue wait and execution medians, ready vs backoff vs
+  out-of-attempts work, stale leases (unknown, never "running"), and why waiting work is not starting. Starvation
+  (`EXECUTION_STARVATION`) is concluded only when ready work is older than the dispatch expectation (60 min) beside an
+  idle server worker that did that work in the window; a backlog, busy workers or no active path is said as such.

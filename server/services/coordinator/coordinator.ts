@@ -264,6 +264,53 @@ async function readDuplicateWork(): Promise<NonNullable<CoordinatorReadings['dup
   return rows.map((r) => ({ workType: r.work_type, count: Number(r.n), fingerprint: createHash('sha256').update(r.payload).digest('hex').slice(0, 12), example: r.payload.slice(0, 120) }));
 }
 
+/** How far back the execution chain is read: one reporting window. */
+export const EXECUTION_WINDOW_MIN = 60;
+
+/**
+ * The execution chain (release 02): live work per type, state and worker, with heartbeats, backoff, exhausted and
+ * stale leases; leases that ended in the window with their outcome and timings; worker names; and the serving process.
+ * Every executor already writes these rows — the free lane's server workers, routine sessions and the operator alike.
+ */
+export async function readExecution(nowMs: number): Promise<import('../../domain/coordinator.ts').ExecutionReadings> {
+  const now = new Date(nowMs).toISOString();
+  const windowStart = new Date(nowMs - EXECUTION_WINDOW_MIN * 60_000).toISOString();
+  const staleBefore = new Date(nowMs - 15 * 60_000).toISOString();
+  const rows = await getDb().all<{ work_type: string; state: 'QUEUED' | 'LEASED'; worker_id: string | null; n: number; oldest_available: string | null; oldest_created: string | null; last_hb: string | null; backoff: number; exhausted: number; stale: number }>(
+    `SELECT work_type, state, worker_id, COUNT(*) AS n, MIN(available_at) AS oldest_available, MIN(created_at) AS oldest_created, MAX(heartbeat_at) AS last_hb,
+            SUM(CASE WHEN state = 'QUEUED' AND available_at > ? THEN 1 ELSE 0 END) AS backoff,
+            SUM(CASE WHEN state = 'QUEUED' AND available_at <= ? AND attempt_count >= max_attempts THEN 1 ELSE 0 END) AS exhausted,
+            SUM(CASE WHEN state = 'LEASED' AND (heartbeat_at IS NULL OR heartbeat_at < ?) AND (leased_at IS NULL OR leased_at < ?) THEN 1 ELSE 0 END) AS stale
+       FROM work_items WHERE state IN ('QUEUED', 'LEASED') GROUP BY work_type, state, worker_id`,
+    [now, now, staleBefore, staleBefore],
+  );
+  const leases = await getDb().all<{ work_type: string; worker_id: string; outcome: string | null; claimed_at: string; ended_at: string; created_at: string }>(
+    `SELECT wi.work_type, wl.worker_id, wl.outcome, wl.claimed_at, wl.ended_at, wi.created_at
+       FROM work_leases wl JOIN work_items wi ON wi.id = wl.work_item_id
+      WHERE wl.ended_at >= ? AND wl.ended_at <= ? ORDER BY wl.ended_at DESC LIMIT 3000`,
+    [windowStart, now],
+  );
+  const ids = [...new Set([...rows.map((r) => r.worker_id), ...leases.map((l) => l.worker_id)].filter((x): x is string => !!x))];
+  const names = ids.length ? await getDb().all<{ id: string; name: string }>(`SELECT id, name FROM workers WHERE id IN (${ids.map(() => '?').join(', ')})`, ids) : [];
+  let serving: import('../../domain/coordinator.ts').ExecutionReadings['serving'] = null;
+  try {
+    const { processInstanceId } = await import('../infra/incidents.ts');
+    const id = processInstanceId();
+    const row = await getDb().get<{ started_at: string; alive_at: string; readings: string | null }>('SELECT started_at, alive_at, readings FROM runtime_liveness WHERE instance_id = ?', [id]);
+    let revision: string | null = process.env['BRAIN_REVISION'] ?? null;
+    try { revision = revision ?? ((JSON.parse(row?.readings ?? '{}') as { revision?: string }).revision ?? null); } catch { /* env revision stands */ }
+    serving = { revision, instanceId: id, startedAt: row?.started_at ?? null, aliveAt: row?.alive_at ?? null };
+  } catch { serving = null; }
+  return {
+    readAt: now,
+    windowStart,
+    items: rows.map((r) => ({ workType: r.work_type, state: r.state, workerId: r.worker_id, n: Number(r.n), oldestAvailableAt: r.state === 'QUEUED' ? r.oldest_available : null, oldestCreatedAt: r.oldest_created, lastHeartbeatAt: r.last_hb, backoff: Number(r.backoff ?? 0), exhausted: Number(r.exhausted ?? 0), staleLeases: Number(r.stale ?? 0) })),
+    leases: leases.map((l) => ({ workType: l.work_type, workerId: l.worker_id, outcome: l.outcome, claimedAt: l.claimed_at, endedAt: l.ended_at, createdAt: l.created_at })),
+    workerNames: Object.fromEntries(names.map((w) => [w.id, w.name])),
+    serving,
+  };
+}
+
 async function readNotices(anchor: string, nowMs: number): Promise<NoticeReading[]> {
   const { OWNER_NOTICE_EVENTS } = await import('../ownerNotices.ts');
   const out = new Map<string, NoticeReading>();
@@ -299,6 +346,11 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     }, missing, 'referee verdicts');
     const failures = await safe([], () => readFailures(nowMs), missing, 'failure memory');
     const duplicateWork = await safe([], () => readDuplicateWork(), missing, 'duplicate work items');
+    const execution = await safe(null, () => readExecution(nowMs), missing, 'execution chain (work queue, leases, workers)');
+    const operatorRuns = await safe(null, async () => (await getDb().all<{ id: string; state: string; started_at: string; tool_calls: string | null; error: string | null }>(
+      `SELECT id, state, started_at, tool_calls, error FROM operator_runs WHERE started_at >= ? AND state IN ('DONE', 'FAILED') ORDER BY started_at DESC LIMIT 12`,
+      [new Date(nowMs - 6 * 3_600_000).toISOString()],
+    )).map((x) => ({ id: x.id, state: x.state, startedAt: x.started_at, reachedTools: /brain_operator_/.test(x.tool_calls ?? ''), error: x.error })), missing, 'operator runs');
     const pools = await safe([], async () => {
       const { brainUtilization } = await import('../engineering/watchdog.ts');
       return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting }));
@@ -324,7 +376,7 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
         return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
       }, missing, 'previous report');
     } else missing.push('anchor project (no project exists)');
-    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork } };
+    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
   }
@@ -415,7 +467,8 @@ async function reportIfDue(anchor: string, view: CoordinatorView, readings: Coor
   const last = coord[0];
   const lastState = last ? deliveryState(last, readings.now, null, readings.cadence.intervalMinutes + 45) : null;
   const deliveryLine = last && lastState ? `[FACT] Previous report ${last.noticeId}: ${lastState.state}${lastState.at ? ` ${lastState.at}` : ''}${lastState.reason ? ` (${lastState.reason})` : ''}.` : null;
-  const { subject, text } = renderCoordinatorReport(view, { prev: previous, cadence: readings.cadence, periodEnd: period.end, deliveryLine });
+  const poolsAge = readings.pools.length ? 'pools read with this pass' : null;
+  const { subject, text } = renderCoordinatorReport(view, { prev: previous, cadence: readings.cadence, periodEnd: period.end, deliveryLine, serving: readings.execution?.serving ?? null, pools: readings.pools, poolsAge, executionWindowMin: EXECUTION_WINDOW_MIN });
   const recorded = await recordOwnerNotice({ kind: 'COORDINATION', projectId: anchor, noticeId, subject, text, detail: { periodEnd: period.end, intervalMinutes: readings.cadence.intervalMinutes, cadenceSource: readings.cadence.source, snapshot: snapshotOf(view), findings: view.findings.length, partial: readings.missing } });
   return { noticeId, created: recorded.created };
 }
@@ -519,6 +572,10 @@ export async function coordinatorStatus(input: { objective?: string | null; nowM
     at: view.at,
     anchorProjectId: anchor,
     cadence: { ...readings.cadence, deliveryCron: deliveryCron(readings.cadence.intervalMinutes) },
+    serving: readings.execution?.serving ?? null,
+    execution: view.execution,
+    operatorRuns: readings.operatorRuns ?? null,
+    pools: readings.pools,
     objectives: objectives.map((o) => ({ ...o, goals: o.goals.slice(0, 40), findings: o.findings.map(brief) })),
     ownerActions: view.ownerActions,
     timelines: view.timelines,

@@ -72,3 +72,22 @@ then listed no undelivered notice. Owner told in the old conversation; old task 
 ("the minimum interval is 1 hour").
 
 Production evidence: appended below as it is gathered.
+
+## 6. Release 02 — operational reporting of the actual execution system
+
+Owner's words: `release-02.md`. Production readings, 2026-12-01 ~23:10 UTC (brain_operator_capacity, CACHED 255 s):
+ROUTINES 0/12 with 76 waiting and "9 eligible surfaces, 0 active against a target of 12"; FREE_LANE 15 running against
+a 12 target (gpt-oss-20b 13/10 and auto 2/2 "database connections contended; holding"); RESEARCH_SLOTS 67/539 (grant
+caps); FACTORY 0/1; GPU pod 2hqaqvx1997kff RUNNING, 7 in flight, 346 accepted in 24 h. Operator runs (agents.yml
+operator-show run 46770065896): opr_cdb0ca4e (20:55) and opr_564b26ef (22:12) had only `memory` while preflight was
+HTTP 200 in 179 ms; opr_15077551, opr_94e2cf68, opr_bdd97732, opr_bc59b060 reached their tools.
+
+Explanations established before acting: ROUTINES "0/12" is leased bins against a configured fleet target of Claude
+routines — not servers; FREE_LANE "15/12" is server workers over a controller target while held, not a second pool;
+"Idle or constrained: none" and "one more worker" were reporting defects (they read only the empty Factory
+registration table); "no registered Factory workers" is literally true and says nothing about capacity (stages run on
+routine surfaces); the old plan assessment and the Hermes summary were printed without age; Hermes' tool loss is a real,
+intermittent operational failure in its own execution path.
+
+Canonical gate dependency: every Deploy since #1479 (3a3118b) is refused because `tests/tickOverlap.test.ts` still
+expects the dispatcher's old overlap guard; its owner (the scheduling session) has the repair open as PR #1481.

@@ -313,6 +313,10 @@ export interface CoordinatorReadings {
   /** Findings this coordinator already routed (finding key → when), and its own resumption requests (finding key → when). */
   routed: Record<string, string>;
   resumptions: Record<string, string>;
+  /** The execution chain behind the glass balls (release 02); absent when not read. */
+  execution?: ExecutionReadings | null;
+  /** Hermes' recent runs: whether each reached its Brain operator tools (its own rows). */
+  operatorRuns?: { id: string; state: string; startedAt: string; reachedTools: boolean; error: string | null }[] | null;
   /** Live work items whose identical payloads appear more than once (from the work queue). */
   duplicateWork?: { workType: string; count: number; fingerprint: string; example: string }[];
   /** Reads that failed or were skipped: their figures are UNKNOWN, never zero. */
@@ -345,6 +349,9 @@ export type FindingCode =
   | 'TEAM_REPORTED_FINDING'
   | 'CONFLICTING_ASSIGNMENT'
   | 'DUPLICATED_WORK'
+  | 'EXECUTION_STARVATION'
+  | 'STALE_LEASE'
+  | 'OPERATOR_TOOLS_UNAVAILABLE'
   | 'NO_ELIGIBLE_OWNER';
 
 /** Where each finding goes: the investigating team, the failure-memory mechanism and class that route it. */
@@ -378,6 +385,9 @@ export const FINDING_ROUTES: Record<Exclude<FindingCode, 'NO_ELIGIBLE_OWNER'>, F
   TEAM_REPORTED_FINDING: { owner: 'FAILURE_MEMORY', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   CONFLICTING_ASSIGNMENT: { owner: 'EXECUTION', mechanismId: 'M-WORK-WITHOUT-ROUTE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   DUPLICATED_WORK: { owner: 'EXECUTION', mechanismId: 'M-WORK-WITHOUT-ROUTE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
+  EXECUTION_STARVATION: { owner: 'EXECUTION', mechanismId: 'M-WORK-WITHOUT-ROUTE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
+  STALE_LEASE: { owner: 'EXECUTION', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
+  OPERATOR_TOOLS_UNAVAILABLE: { owner: 'IMPROVEMENT', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'ENGINEERING', escalate: false },
 };
 
 export type FindingStage =
@@ -629,6 +639,7 @@ export interface ObjectiveView {
 
 export interface CoordinatorView {
   at: string;
+  execution: ExecutionView[] | null;
   objectives: ObjectiveView[];
   findings: Finding[];
   conflicts: StatusConflict[];
@@ -864,6 +875,22 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     }
   }
 
+  // ---- the execution chain (release 02): starvation only on evidence, stale leases as unknown, operator tool loss
+  const execution = r.execution ? deriveExecution(r.execution) : null;
+  for (const e of execution ?? []) {
+    if (e.waitingBecause && /eligible-work starvation/.test(e.waitingBecause)) {
+      add({ code: 'EXECUTION_STARVATION', severity: 'HIGH', objectiveClass: e.objectiveClass, goalId: null, subject: `starvation:${e.objectiveClass}`, detail: `${e.ready} ready item(s) wait (oldest ${e.oldestReadyWaitMin} min) while ${e.waitingBecause.split('beside ')[1] ?? 'a capable worker'} — executable work beside capable idle capacity.`, evidence: [`work_items ${e.objectiveClass} ready ${e.ready}, oldest ${e.oldestReadyWaitMin} min`, ...e.workers.filter((w) => w.kind === 'SERVER_WORKER').map((w) => `${w.name}: ${w.leasedNow} leased, ${w.completed} done in window`)], nextAction: 'the execution owner (dispatcher / free lane controller) finds why the idle worker does not claim the ready work', resolutionCondition: `no ready ${e.objectiveClass} work older than ${DISPATCH_EXPECTATION_MIN} min beside an idle capable worker`, blocksObjective: true, since: null, handoff: null });
+    }
+    if (e.staleLeases > 0) {
+      add({ code: 'STALE_LEASE', severity: 'MEDIUM', objectiveClass: e.objectiveClass, goalId: null, subject: `stale:${e.objectiveClass}`, detail: `${e.staleLeases} leased ${e.objectiveClass} item(s) have no heartbeat for ${HEARTBEAT_STALE_MIN}+ min: their worker's state is unknown; they are not counted as running.`, evidence: [`work_items LEASED heartbeat older than ${HEARTBEAT_STALE_MIN} min: ${e.staleLeases}`], nextAction: 'the work queue reclaims them at lease expiry; the execution owner investigates a worker that stops heartbeating', resolutionCondition: 'no leased item without a recent heartbeat', blocksObjective: false, since: null, handoff: null });
+    }
+  }
+  const opRuns = r.operatorRuns ?? [];
+  const toolLess = opRuns.filter((x) => !x.reachedTools);
+  if (toolLess.length) {
+    add({ code: 'OPERATOR_TOOLS_UNAVAILABLE', severity: toolLess.length === opRuns.length ? 'HIGH' : 'MEDIUM', objectiveClass: 'SUPPORT_INFRASTRUCTURE', goalId: null, subject: 'operator', detail: `${toolLess.length} of ${opRuns.length} recent Hermes run(s) reached none of its Brain operator tools (${toolLess.slice(0, 3).map((x) => `${x.id} ${x.startedAt}`).join('; ')}); those runs directed nothing.`, evidence: toolLess.slice(0, 5).map((x) => `operator_runs ${x.id} ${x.state}${x.error ? `: ${x.error.slice(0, 120)}` : ''}`), nextAction: 'the operator app verifies its tools are listed before a run (tools/list preflight) and Brain records a tool-less run FAILED; the improvement loop owns any remaining cause', resolutionCondition: 'every recent operator run reaches its Brain tools', blocksObjective: false, since: toolLess[toolLess.length - 1]!.startedAt, handoff: null });
+  }
+
   // ---- objective views
   const ordered = orderFindings(findings);
   const count = (rows: ObjectiveView['goals']) => ({ RUNNING: rows.filter((x) => x.state === 'RUNNING').length, WAITING: rows.filter((x) => x.state === 'WAITING').length, STALLED: rows.filter((x) => x.state === 'STALLED').length, BLOCKED: rows.filter((x) => x.state === 'BLOCKED').length, IDLE: rows.filter((x) => x.state === 'IDLE').length });
@@ -965,6 +992,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   const unknowns = [...r.missing.map((m) => `not read: ${m}`), ...timelines.filter((t) => t.kind === 'UNSUPPORTED').map((t) => `${t.title}: ${t.missingMeasurement ?? t.statement}`)];
   return {
     at: now,
+    execution,
     objectives,
     findings: ordered,
     conflicts: reduced.conflicts,
@@ -1019,13 +1047,14 @@ const intentLabel = (i: IntentReading): string => `${i.intentId} v${i.version} (
  * Render the owner report. Facts, derived conclusions, forecasts and unknowns are labelled; routine detail is kept
  * short and the full audit is one call away. Bad news first: what blocks an objective, then what needs the owner.
  */
-export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: ReportSnapshot | null; cadence: Cadence; periodEnd: string; deliveryLine: string | null }): { subject: string; text: string } {
+export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: ReportSnapshot | null; cadence: Cadence; periodEnd: string; deliveryLine: string | null; serving?: ExecutionReadings['serving']; pools?: PoolReadingLite[] | null; poolsAge?: string | null; executionWindowMin?: number }): { subject: string; text: string } {
   const L: string[] = [];
   const crit = view.findings.filter((f) => f.severity === 'CRITICAL' || f.severity === 'HIGH').length;
   const subject = `BRAIN COORDINATOR — ${opts.periodEnd.slice(0, 16).replace('T', ' ')} UTC — ${view.findings.length} open problem(s)${crit ? `, ${crit} high` : ''}`;
   L.push(subject);
   L.push(`Cadence: every ${opts.cadence.intervalMinutes} min (${opts.cadence.source === 'IMPLEMENTATION_DEFAULT' ? 'implementation default, not an owner requirement' : opts.cadence.source === 'OWNER' ? 'set by the owner' : 'owner-selected, preserved'}). Labels: [FACT] read from rows; [DERIVED] the coordinator's conclusion; [FORECAST] measured projection; [UNKNOWN] not established.`);
   if (opts.deliveryLine) L.push(opts.deliveryLine);
+  L.push(opts.serving ? `[FACT] Serving: revision ${opts.serving.revision ? opts.serving.revision.slice(0, 12) : 'unknown'}, Brain process ${opts.serving.instanceId ?? 'unknown'} (up since ${opts.serving.startedAt ?? '—'}, liveness ${opts.serving.aliveAt ?? '—'}).` : '[UNKNOWN] Serving revision and process not read.');
   L.push('');
   L.push('OWNER ACTION NEEDED');
   L.push(view.ownerActions.length ? view.ownerActions.slice(0, 5).map((a) => `- ${a}`).join('\n') : '- none: every open problem has a responsible owner in Brain');
@@ -1043,6 +1072,9 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
     L.push(o.intents.length ? `Governing: ${o.intents.map(intentLabel).join('; ')}` : '[FACT] Governing: NONE REGISTERED');
     if (o.acceptance[0]) L.push(`Outcome: "${o.acceptance[o.acceptance.length - 1]!.slice(0, 260)}"`);
     if (o.goals.length) L.push(`[FACT] ${o.goals.length} workflow(s): running ${o.counts.RUNNING}, waiting ${o.counts.WAITING}, stalled ${o.counts.STALLED}, blocked ${o.counts.BLOCKED}, idle ${o.counts.IDLE}`);
+    const ex = view.execution?.find((e) => e.objectiveClass === o.objectiveClass);
+    if (ex) for (const line of renderExecution(ex, opts.executionWindowMin ?? 60)) L.push(line);
+    else if (o.objectiveClass !== 'SUPPORT_INFRASTRUCTURE') L.push('[UNKNOWN] Execution: the work queue was not read for this report.');
     L.push(o.verifiedProgress.length ? `[FACT] Verified progress (24 h): ${o.verifiedProgress.slice(0, 4).join('; ')}` : '[FACT] Verified progress (24 h): none');
     const missed = o.handoffs.filter((h) => h.state === 'MISSED');
     if (missed.length) L.push(`[DERIVED] Missed handoffs: ${missed.map((h) => `${h.id} (${h.evidence})`).join('; ')}`);
@@ -1052,6 +1084,12 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
       if (o.findings.length > 5) L.push(`- … ${o.findings.length - 5} more in the full audit`);
     } else L.push('[DERIVED] Problems: none open');
     L.push(`Next: ${o.nextTransition.slice(0, 240)}`);
+  }
+  if (opts.pools && opts.pools.length) {
+    L.push('');
+    L.push(`SHARED CAPACITY [FACT, ${opts.poolsAge ?? 'age unknown'}] — each pool is a different thing; none is a count of servers:`);
+    const meaning: Record<string, string> = { ROUTINES: 'Claude routines (cloud sessions; leased bins / configured fleet target)', FREE_LANE: 'server workers in the Brain process (leased items / controller target)', RESEARCH_SLOTS: 'research grant slots (a permission limit, not workers)', FACTORY: 'Factory stages on routine surfaces' };
+    for (const p of opts.pools) L.push(`- ${p.pool}: ${meaning[p.pool] ?? p.pool} — ${p.waiting} waiting${p.idle ? ', idle beside waiting work (the pool\'s own reading; a starvation is concluded only from the execution lines above)' : ''}`);
   }
   L.push('');
   L.push('TIMELINES');
@@ -1091,4 +1129,151 @@ export function shouldEscalate(f: Finding, nowIso: string, cadence: Cadence): bo
   if (f.route?.escalate) return true;
   // An unresolved critical finding that has outlived two report periods is consequential.
   return f.severity === 'CRITICAL' && f.since != null && minutesBetween(f.since, nowIso) > 2 * cadence.intervalMinutes;
+}
+
+// ------------------------------------------------------------------------------------- execution chain (release 02)
+
+/**
+ * The actual execution behind each glass ball (owner, 2026-12-01, coordinator release 02): which workers hold which
+ * work, their heartbeats, what they finished or failed in the window, queue waits and execution durations, and why
+ * waiting work is not starting. Read from `work_items`, `work_leases` and `workers` — the rows every executor already
+ * writes — and kept per glass ball by work type (RESEARCH_* is research; PLAN_* is planning).
+ */
+export type ExecutorKind = 'SERVER_WORKER' | 'OPERATOR' | 'ROUTINE_OR_EXTERNAL';
+
+export interface ExecutionItemRow { workType: string; state: 'QUEUED' | 'LEASED'; workerId: string | null; n: number; oldestAvailableAt: string | null; oldestCreatedAt: string | null; lastHeartbeatAt: string | null; backoff: number; exhausted: number; staleLeases: number }
+export interface ExecutionLeaseRow { workType: string; workerId: string; outcome: string | null; claimedAt: string; endedAt: string; createdAt: string }
+export interface ExecutionReadings {
+  readAt: string;
+  windowStart: string;
+  items: ExecutionItemRow[];
+  leases: ExecutionLeaseRow[];
+  workerNames: Record<string, string>;
+  serving: { revision: string | null; instanceId: string | null; startedAt: string | null; aliveAt: string | null } | null;
+}
+
+export const executorKind = (name: string | null | undefined): ExecutorKind =>
+  !name ? 'ROUTINE_OR_EXTERNAL' : /^free-lane/.test(name) ? 'SERVER_WORKER' : /operator/.test(name) ? 'OPERATOR' : 'ROUTINE_OR_EXTERNAL';
+
+export const glassBallOfWork = (workType: string): 'PLANNING_SYSTEM' | 'RESEARCH_SYSTEM' | 'SUPPORT_INFRASTRUCTURE' =>
+  /^RESEARCH_/.test(workType) ? 'RESEARCH_SYSTEM' : /^PLAN_/.test(workType) ? 'PLANNING_SYSTEM' : 'SUPPORT_INFRASTRUCTURE';
+
+export interface WorkerReading {
+  workerId: string;
+  name: string;
+  kind: ExecutorKind;
+  leasedNow: number;
+  lastHeartbeatAt: string | null;
+  heartbeatAgeMin: number | null;
+  completed: number;
+  failed: number;
+  other: number;
+  medianExecMin: number | null;
+}
+
+export interface ExecutionView {
+  objectiveClass: 'PLANNING_SYSTEM' | 'RESEARCH_SYSTEM' | 'SUPPORT_INFRASTRUCTURE';
+  workers: WorkerReading[];
+  ready: number;
+  backoff: number;
+  exhausted: number;
+  leased: number;
+  staleLeases: number;
+  oldestReadyWaitMin: number | null;
+  completed: number;
+  failed: number;
+  medianQueueWaitMin: number | null;
+  medianExecMin: number | null;
+  /** Why ready work is not starting, read from the rows; null when nothing ready waits. */
+  waitingBecause: string | null;
+  /** The executor kinds that took this glass ball's work in the window: the path that is actually active. */
+  activePaths: ExecutorKind[];
+}
+
+/** Ready work older than this beside an idle, healthy, capable server worker is an execution defect, not a backlog. */
+export const DISPATCH_EXPECTATION_MIN = 60;
+/** A lease whose heartbeat is older than this is not "running": its state is unknown. */
+export const HEARTBEAT_STALE_MIN = 15;
+
+export function deriveExecution(x: ExecutionReadings): ExecutionView[] {
+  const now = x.readAt;
+  const out: ExecutionView[] = [];
+  for (const cls of ['PLANNING_SYSTEM', 'RESEARCH_SYSTEM', 'SUPPORT_INFRASTRUCTURE'] as const) {
+    const items = x.items.filter((r) => glassBallOfWork(r.workType) === cls);
+    const leases = x.leases.filter((r) => glassBallOfWork(r.workType) === cls);
+    const byWorker = new Map<string, WorkerReading>();
+    const ensure = (id: string): WorkerReading => {
+      const name = x.workerNames[id] ?? id;
+      return byWorker.get(id) ?? byWorker.set(id, { workerId: id, name, kind: executorKind(name), leasedNow: 0, lastHeartbeatAt: null, heartbeatAgeMin: null, completed: 0, failed: 0, other: 0, medianExecMin: null }).get(id)!;
+    };
+    for (const r of items) {
+      if (r.state !== 'LEASED' || !r.workerId) continue;
+      const w = ensure(r.workerId);
+      w.leasedNow += r.n;
+      if (r.lastHeartbeatAt && (!w.lastHeartbeatAt || r.lastHeartbeatAt > w.lastHeartbeatAt)) w.lastHeartbeatAt = r.lastHeartbeatAt;
+    }
+    const execByWorker = new Map<string, number[]>();
+    for (const l of leases) {
+      const w = ensure(l.workerId);
+      const o = (l.outcome ?? '').toUpperCase();
+      if (/COMPLET|DONE|SUCCE/.test(o)) w.completed += 1;
+      else if (/FAIL|ERROR|EXPIRE|LOST/.test(o)) w.failed += 1;
+      else w.other += 1;
+      (execByWorker.get(l.workerId) ?? execByWorker.set(l.workerId, []).get(l.workerId)!).push(minutesBetween(l.claimedAt, l.endedAt));
+    }
+    for (const w of byWorker.values()) {
+      w.medianExecMin = quantiles(execByWorker.get(w.workerId) ?? []).median;
+      w.heartbeatAgeMin = w.lastHeartbeatAt ? Math.round(minutesBetween(w.lastHeartbeatAt, now)) : null;
+    }
+    const queued = items.filter((r) => r.state === 'QUEUED');
+    const backoff = queued.reduce((n, r) => n + r.backoff, 0);
+    const exhausted = queued.reduce((n, r) => n + r.exhausted, 0);
+    const ready = queued.reduce((n, r) => n + r.n, 0) - backoff - exhausted;
+    const oldest = queued.map((r) => r.oldestAvailableAt).filter((v): v is string => !!v && v <= now).sort()[0] ?? null;
+    const workers = [...byWorker.values()].sort((a, b) => b.leasedNow - a.leasedNow || b.completed - a.completed);
+    const completed = workers.reduce((n, w) => n + w.completed, 0);
+    const failed = workers.reduce((n, w) => n + w.failed, 0);
+    const waits = leases.map((l) => minutesBetween(l.createdAt, l.claimedAt)).filter((m) => m >= 0);
+    const execs = leases.map((l) => minutesBetween(l.claimedAt, l.endedAt)).filter((m) => m >= 0);
+    const staleLeases = items.reduce((n, r) => n + r.staleLeases, 0);
+    const oldestReadyWaitMin = oldest ? Math.round(minutesBetween(oldest, now)) : null;
+    let waitingBecause: string | null = null;
+    if (ready > 0) {
+      const healthyIdleServer = workers.filter((w) => w.kind === 'SERVER_WORKER' && w.leasedNow === 0 && (w.completed + w.failed) > 0);
+      if ((oldestReadyWaitMin ?? 0) <= DISPATCH_EXPECTATION_MIN) waitingBecause = `within the dispatch expectation (oldest ready ${oldestReadyWaitMin ?? 0} min ≤ ${DISPATCH_EXPECTATION_MIN} min): a backlog, not a starvation`;
+      else if (healthyIdleServer.length) waitingBecause = `ready work waits ${oldestReadyWaitMin} min beside idle server worker(s) ${healthyIdleServer.map((w) => w.name).join(', ')} that completed this glass ball's work in the window: eligible-work starvation`;
+      else if (workers.some((w) => w.leasedNow > 0)) waitingBecause = `every worker that took this work holds a lease (${workers.filter((w) => w.leasedNow > 0).map((w) => `${w.name} ×${w.leasedNow}`).join(', ')}): busy, not starved`;
+      else waitingBecause = `no worker took this glass ball's work in the window: no active executor (the queue waits for a path to be enabled or to claim it)`;
+    }
+    out.push({
+      objectiveClass: cls,
+      workers,
+      ready: Math.max(0, ready),
+      backoff,
+      exhausted,
+      leased: items.filter((r) => r.state === 'LEASED').reduce((n, r) => n + r.n, 0),
+      staleLeases,
+      oldestReadyWaitMin,
+      completed,
+      failed,
+      medianQueueWaitMin: quantiles(waits).median,
+      medianExecMin: quantiles(execs).median,
+      waitingBecause,
+      activePaths: [...new Set(workers.filter((w) => w.completed + w.failed + w.leasedNow > 0).map((w) => w.kind))],
+    });
+  }
+  return out;
+}
+
+const fmtMin = (m: number | null): string => (m === null ? 'n/a' : m < 60 ? `${Math.round(m)} min` : `${(m / 60).toFixed(1)} h`);
+
+/** The execution lines of one glass ball for the owner report: workers, heartbeats, outcomes, waits, why waiting. */
+export function renderExecution(e: ExecutionView, windowMin: number): string[] {
+  const L: string[] = [];
+  const kinds: Record<ExecutorKind, string> = { SERVER_WORKER: 'server worker in the Brain process', OPERATOR: 'operator (Hermes)', ROUTINE_OR_EXTERNAL: 'Claude routine or external session' };
+  L.push(`[FACT] Execution (work_items / work_leases, last ${windowMin} min): ${e.completed} completed, ${e.failed} failed; ${e.leased} leased now${e.staleLeases ? ` (${e.staleLeases} with no heartbeat for ${HEARTBEAT_STALE_MIN}+ min: state unknown, not counted as running)` : ''}; queue: ${e.ready} ready, ${e.backoff} in backoff, ${e.exhausted} out of attempts; median wait ${fmtMin(e.medianQueueWaitMin)}, median execution ${fmtMin(e.medianExecMin)}.`);
+  L.push(e.activePaths.length ? `[FACT] Active path(s): ${e.activePaths.map((k) => kinds[k]).join('; ')}.` : '[FACT] Active path(s): none took this work in the window.');
+  for (const w of e.workers.slice(0, 6)) L.push(`- ${w.name} (${kinds[w.kind]}): ${w.leasedNow} leased, heartbeat ${w.heartbeatAgeMin === null ? 'n/a' : `${w.heartbeatAgeMin} min ago`}; ${w.completed} done / ${w.failed} failed${w.medianExecMin !== null ? `, median ${fmtMin(w.medianExecMin)}` : ''}`);
+  if (e.waitingBecause) L.push(`[DERIVED] Waiting work: ${e.waitingBecause}.`);
+  return L;
 }

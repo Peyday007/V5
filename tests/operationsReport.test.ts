@@ -140,7 +140,12 @@ describe('the report', () => {
       plan: plan(), planPrev: plan(), planHistory: [], hermesSummary: '', openEngineering: [], persistence: {}, lastKeys: [],
       ownerOpportunities: [], unmeasured: [],
     });
-    expect(r.text).toContain('Capacity pools (brain_operator_capacity): ROUTINES 0 running/12, 1 waiting, IDLE beside waiting work; FREE_LANE 32 running/42, 153 waiting; FACTORY 0 running/2');
+    // Each pool says what it counts (2026-12-01): routines are cloud sessions against a fleet target, the free lane is
+    // server workers against a controller target, and an idle pool is named in "Idle or constrained".
+    expect(r.text).toContain('Capacity pools (brain_operator_capacity');
+    expect(r.text).toContain('- ROUTINES — Claude Code routines (cloud sessions fired by the dispatcher, not Brain server workers): leased bins / configured fleet target: 0 running / 12, 1 waiting, IDLE beside waiting work');
+    expect(r.text).toContain('- FREE_LANE — server workers inside the Brain process');
+    expect(r.text).toMatch(/Idle or constrained: ROUTINES idle beside 1 waiting/);
     expect(r.text).toContain('Cheap screening lane (GPU calls outside the free lane)');
     expect(r.text).toContain('Factory workers (registered-worker table; Factory surfaces are counted in the pools above)');
     // Owner, 2026-11-23: no subscription is proposed while existing capacity sits idle beside work.
@@ -368,5 +373,29 @@ describe('Hermes wakes on a changed constraint, not only on the hour', () => {
       ['gpr_wake', goalId, new Date().toISOString()],
     );
     expect(await changedConstraintSince(later)).toBe(true); // the plan's conclusion changed
+  });
+});
+
+describe('the report says how old its readings are and does not contradict itself (coordinator release 02, 2026-12-01)', () => {
+  it('names the plan assessment\'s age and says when it is the same assessment as last time', () => {
+    const p = plan({ readAt: '2026-11-13T02:00:00.000Z' });
+    const r = renderReport({ hourEnding: '2026-11-13T11:00:00.000Z', now: win(), prev: null, baseline: null, partial: [], plan: p, planPrev: p, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [] });
+    expect(r.text).toContain('plan assessment taken 2026-11-13T02:00:00.000Z, 9 h before this hour\'s end; the same assessment as the previous report, not a fresh evaluation');
+    expect(r.text).toContain('Since last report: no new plan assessment');
+  });
+
+  it('labels the last operator run as historical with its state and start, and states current tool access from the runs', () => {
+    const r = renderReport({ hourEnding: '2026-11-13T11:00:00.000Z', now: win(), prev: null, baseline: null, partial: [], plan: null, planPrev: null, planHistory: [], hermesSummary: 'I cannot invoke the brain_operator_* commands because they are not exposed', hermesLast: { id: 'opr_x', state: 'FAILED', startedAt: '2026-11-13T10:30:00.000Z', error: 'the operator reached none of its Brain operator tools' }, hermesToolAccess: { runs: 5, reached: 3, since: '2026-11-13T05:00:00.000Z' }, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [] });
+    expect(r.text).toContain('Operator tool access (current, from its runs since 2026-11-13T05:00:00.000Z): 3 of 5 run(s) reached its Brain tools — 2 ran without them');
+    expect(r.text).toContain('Last run summary (opr_x, FAILED, started 2026-11-13T10:30:00.000Z, 30 min before this hour\'s end; a historical summary, not the current state)');
+  });
+
+  it('puts idle pools in "Idle or constrained", and never recommends a worker from an empty registration table', () => {
+    const now = win({ pools: [{ pool: 'ROUTINES', waiting: 76, running: 0, capacity: 12, idle: true, because: '76 executable item(s), 0 active against a target of 12' }, { pool: 'FACTORY', waiting: 3, running: 0, capacity: 1, idle: false, because: 'Nothing is queued' }], factory: { ...win().factory, workers: [] }, queues: { ...win().queues, factoryUnits: q({ queued: 3, oldestWaitMin: 120 }) } });
+    const r = renderReport({ hourEnding: '2026-11-13T11:00:00.000Z', now, prev: null, baseline: null, partial: [], plan: null, planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [] });
+    expect(r.text).toMatch(/Idle or constrained: ROUTINES idle beside 76 waiting/);
+    expect(r.text).not.toContain('One more worker of the scarce class');
+    expect(r.text).toContain('no registered Factory workers: this table does not describe Factory capacity');
+    expect(r.bottleneckKeys).toContain('factory:unaccounted');
   });
 });

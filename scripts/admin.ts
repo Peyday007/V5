@@ -1679,6 +1679,14 @@ async function main(): Promise<void> {
         for (const f of o.findings.slice(0, 25)) console.log(`    finding ${f.severity} ${f.code} ${f.goalId ?? '-'} → ${f.owner ?? 'NO OWNER'} ${f.stage} key=${f.key}`);
         console.log(`    next ${o.nextTransition.slice(0, 200)}`);
       }
+      console.log(`  SERVING revision ${st.serving?.revision ?? 'unknown'} process ${st.serving?.instanceId ?? 'unknown'} up ${st.serving?.startedAt ?? '—'} alive ${st.serving?.aliveAt ?? '—'}`);
+      for (const e of st.execution ?? []) {
+        console.log(`  EXECUTION ${e.objectiveClass} done ${e.completed} failed ${e.failed} leased ${e.leased} stale ${e.staleLeases} ready ${e.ready} backoff ${e.backoff} exhausted ${e.exhausted} oldestReady ${e.oldestReadyWaitMin ?? '—'} min medianWait ${e.medianQueueWaitMin ?? '—'} medianExec ${e.medianExecMin ?? '—'} paths ${e.activePaths.join(',') || 'none'}`);
+        for (const w of e.workers.slice(0, 8)) console.log(`    worker ${w.name} ${w.kind} leased ${w.leasedNow} hb ${w.heartbeatAgeMin ?? '—'} min done ${w.completed} failed ${w.failed} medianExec ${w.medianExecMin ?? '—'}`);
+        if (e.waitingBecause) console.log(`    waiting because ${e.waitingBecause}`);
+      }
+      for (const r of st.operatorRuns ?? []) console.log(`  OPERATOR RUN ${r.id} ${r.state} ${r.startedAt} tools ${r.reachedTools ? 'reached' : 'NOT REACHED'}${r.error ? ` error ${r.error.slice(0, 160)}` : ''}`);
+      for (const p of st.pools ?? []) console.log(`  POOL ${p.pool} idle ${p.idle} waiting ${p.waiting}`);
       for (const t of st.timelines) console.log(`  TIMELINE ${t.id} ${t.kind} ${t.statement.slice(0, 200)} (basis ${t.basis}${t.sampleSize != null ? `, n=${t.sampleSize}` : ''})`);
       for (const u of st.unknowns.slice(0, 10)) console.log(`  UNKNOWN ${u.slice(0, 220)}`);
       for (const c of st.refusedClaims) console.log(`  NOT COUNTED ${c.eventId}: ${c.reason}`);

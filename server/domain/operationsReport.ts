@@ -121,7 +121,7 @@ export interface OpsWindow {
    * `models.cheapCallsByModel` are narrower tables — an empty one is not idle
    * capacity, and this is what says so (2026-11-23).
    */
-  pools?: { pool: string; waiting: number; running: number; capacity: number; idle: boolean }[] | null;
+  pools?: { pool: string; waiting: number; running: number; capacity: number; idle: boolean; because?: string; ageSeconds?: number | null; source?: string }[] | null;
   models: {
     researchJobsByModel: Record<string, { done: number; failed: number; avgSeconds: number | null }>;
     cheapCallsByModel: Record<string, { ok: number; failed: number }>;
@@ -219,7 +219,24 @@ export function bottlenecks(now: OpsWindow, plan: PlanReadingFacts | null, persi
   }
   const f = now.queues.factoryUnits;
   const idleWorkers = now.factory.workers.filter((w) => w.availability === 'AVAILABLE' && !w.rateLimited && w.leased < w.maxConcurrency);
-  if (f.queued > 0 && (f.oldestWaitMin ?? 0) >= 60) {
+  const factoryPool = (now.pools ?? []).find((one) => one.pool === 'FACTORY');
+  if (f.queued > 0 && (f.oldestWaitMin ?? 0) >= 60 && now.factory.workers.length === 0) {
+    // No registered worker is not "every worker busy" (2026-12-01): Factory stages run on routine surfaces, read as
+    // the FACTORY pool; a purchase is never recommended from an empty registration table.
+    out.push({
+      key: 'factory:unaccounted',
+      problem: `${f.queued} Factory unit(s) waiting, the oldest ${Math.round(f.oldestWaitMin ?? 0)} min.`,
+      evidence: `No registered Factory workers; FACTORY pool ${factoryPool ? `${factoryPool.running} running / ${factoryPool.capacity}, ${factoryPool.waiting} waiting${factoryPool.because ? ` (${factoryPool.because.slice(0, 120)})` : ''}` : 'not read'}.`,
+      cause: factoryPool?.idle ? 'Surfaces are idle beside waiting work: dispatch or eligibility, not capacity.' : 'Not established: the registration table is empty, so worker capacity is read from the FACTORY pool, not from it.',
+      affects: 'Engineering Hermes commissions, and anything waiting on it.',
+      impact: 'Fixes reach production later.',
+      intervention: 'Read why the FACTORY pool does not start the units (its reason above); no purchase from this reading.',
+      hermesActing: now.hermes.reprioritized > 0 ? `reprioritized ${now.hermes.reprioritized} time(s)` : 'no',
+      ownerNeeded: false,
+      weight: 50,
+      estimate: 'Unquantified until the pool states why the units wait.',
+    });
+  } else if (f.queued > 0 && (f.oldestWaitMin ?? 0) >= 60) {
     const scheduling = idleWorkers.length > 0;
     out.push({
       key: scheduling ? 'factory:scheduling' : 'factory:capacity',
@@ -406,6 +423,12 @@ export interface ReportInput {
   planPrev: PlanReadingFacts | null;
   planHistory: { at: string; reach: number | null; basis: string | null; lowerBound: number | null }[];
   hermesSummary: string | null;
+  /** The last operator run with its state and start, so a historical summary is never read as the current state. */
+  hermesLast?: { id: string; state: string; startedAt: string; error: string | null } | null;
+  /** Of the recent operator runs, how many reached any Brain operator tool (current tool access, from the runs). */
+  hermesToolAccess?: { runs: number; reached: number; since: string } | null;
+  /** The Brain process this report describes: the serving revision and its liveness row. */
+  serving?: { revision: string | null; instanceId: string | null; aliveAt: string | null; startedAt: string | null } | null;
   openEngineering: { title: string; status: string }[];
   persistence: Record<string, number>;
   /** The previous report's bottleneck keys, to say which were resolved and which persist. */
@@ -449,6 +472,8 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   L.push('BRAIN — $10K PLAN OPERATIONS REPORT', `Hour ending: ${r.hourEnding}`);
   if (r.partial.length) L.push(`PARTIAL REPORT — not readable this hour: ${r.partial.join('; ')}. Those figures show as n/a, never as zero.`);
   if (r.recoveredAt) L.push(`Recovered at ${r.recoveredAt} after the hour was missed; queue and worker snapshots are as of then.`);
+  // Which Brain this describes (§130): the serving revision and its process, from runtime_liveness.
+  if (r.serving !== undefined) L.push(r.serving ? `Serving: revision ${r.serving.revision ? r.serving.revision.slice(0, 12) : 'unknown'}, process ${r.serving.instanceId ?? 'unknown'} (up since ${r.serving.startedAt ?? '—'}, alive ${r.serving.aliveAt ?? '—'}).` : 'Serving: revision and process not read.');
   L.push('');
   // The first section is the elimination of bottlenecks (owner, 2026-11-13): what limits the plan,
   // what was removed, what is being worked on now, and what Hermes started by itself.
@@ -458,7 +483,10 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const yes = (Object.entries({ agents: scale.agents, 'stronger model': scale.model, compute: scale.gpu, research: scale.research, capital: scale.capital }) as [string, { call: string }][])
     .filter(([, v]) => v.call === 'YES').map(([k]) => k);
   L.push('$10K PLAN — ACTIVE BOTTLENECK ELIMINATION');
-  L.push(`Plan readiness: ${accepted ? 'QUALIFYING PLAN EXISTS' : `not qualified — ${plan?.acceptance ?? 'no plan reading'}${plan?.reach !== null && plan?.reach !== undefined ? `, best reach ${pct(plan.reach)} (${plan.reachBasis === 'PROBABILITY' ? 'probability' : 'coverage'}; needs ${pct(plan.required)} lower bound)` : ''}`}`);
+  const planAge = plan?.readAt ? Math.round((Date.parse(r.hourEnding) - Date.parse(plan.readAt)) / 3_600_000) : null;
+  const planSame = !!(plan?.readAt && r.planPrev?.readAt && plan.readAt === r.planPrev.readAt);
+  const planWhen = plan ? ` [plan assessment taken ${plan.readAt ?? 'at an unknown time'}${planAge !== null ? `, ${planAge} h before this hour's end` : ''}${planSame ? '; the same assessment as the previous report, not a fresh evaluation' : ''}]` : '';
+  L.push(`Plan readiness: ${accepted ? 'QUALIFYING PLAN EXISTS' : `not qualified — ${plan?.acceptance ?? 'no plan reading'}${plan?.reach !== null && plan?.reach !== undefined ? `, best reach ${pct(plan.reach)} (${plan.reachBasis === 'PROBABILITY' ? 'probability' : 'coverage'}; needs ${pct(plan.required)} lower bound)` : ''}`}${planWhen}`);
   L.push(`Main remaining constraint: ${top[0] ? `${top[0].problem} — ${top[0].intervention}` : 'none identified from the rows'}`);
   L.push(`Constraints eliminated this hour: ${eliminated.length ? eliminated.join(', ') : 'none'}.`);
   L.push(`Work being performed right now: research ${num(q.research.running)} running / ${num(q.research.queued)} queued; Factory ${num(q.factoryUnits.running)} unit(s) running / ${num(q.factoryUnits.queued)} queued; coding agents ${num(q.coding.running)} running.`);
@@ -476,9 +504,9 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
     L.push(`Expected settled (median, not collected): ${plan.settledP50 === null ? '—' : `$${Math.round(plan.settledP50).toLocaleString('en-US')}`}; collected ${usd(plan.collectedCents)}; remaining ${usd(plan.remainingCents)}; deadline in ${plan.daysLeft ?? '—'} days; starting-capital limit ${usd(plan.capitalCeilingCents !== null ? Math.min(plan.capitalCeilingCents, 300_000) : 300_000)}.`);
     L.push(`Confidence: reach ${pct(plan.reach)} as ${plan.reachBasis === 'PROBABILITY' ? 'a probability' : 'coverage of assumed inputs, not a probability'}${plan.lowerBound !== null ? `, lower bound ${pct(plan.lowerBound)}` : ''}; required ${pct(plan.required)}.`);
     L.push(`Failed acceptance conditions: ${plan.shortfalls.length ? plan.shortfalls.slice(0, 5).join(' | ') : 'none recorded'}.`);
-    L.push(`Since last report: ${r.planPrev ? `reach ${pct(r.planPrev.reach)} → ${pct(plan.reach)}, verdict ${r.planPrev.verdict ?? '—'} → ${plan.verdict ?? '—'}` : 'no earlier reading'}.`);
+    L.push(`Since last report: ${planSame ? 'no new plan assessment (the same reading as the previous report)' : r.planPrev ? `reach ${pct(r.planPrev.reach)} → ${pct(plan.reach)}, verdict ${r.planPrev.verdict ?? '—'} → ${plan.verdict ?? '—'}` : 'no earlier reading'}.`);
     L.push(`Next action for acceptance: ${plan.nextTest ? `${plan.nextTest.test} (${plan.nextTest.by}${plan.nextTest.blocker ? `: ${plan.nextTest.blocker}` : ''})` : 'none recorded'}.`);
-  } else L.push('No plan reading exists for the goal.');
+  } else L.push(r.partial.some((m) => m.startsWith('plan reading (')) ? 'Plan reading: n/a (could not be read this hour).' : 'No plan reading exists for the goal.');
   const p = now.pipeline;
   const pp = prev?.pipeline;
   const b = baseline?.pipeline;
@@ -492,7 +520,9 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   L.push(`What Hermes improved: ${h.outcomesResolved > 0 ? `${h.outcomesResolved} engineering change(s) measured as improved` : 'nothing measured as improved this hour'}.`);
   L.push(`What Hermes failed to accomplish: ${h.outcomesNotResolved > 0 ? `${h.outcomesNotResolved} change(s) delivered without effect` : h.runsFailed > 0 ? `${h.runsFailed} run(s) ended without acting` : 'nothing recorded'}.`);
   L.push(`Why: ${h.runsFailed > 0 ? Object.entries(h.failureReasons).map(([k, v]) => `${k} ×${v}`).join(', ') : h.actionsExecuted === 0 ? 'it acted on nothing this hour' : 'see decisions above'}.`);
-  L.push(`Last run summary: ${(r.hermesSummary ?? 'none').replace(/\s+/g, ' ').slice(0, 400)}`);
+  if (r.hermesToolAccess) L.push(`Operator tool access (current, from its runs since ${r.hermesToolAccess.since}): ${r.hermesToolAccess.reached} of ${r.hermesToolAccess.runs} run(s) reached its Brain tools${r.hermesToolAccess.runs > r.hermesToolAccess.reached ? ` — ${r.hermesToolAccess.runs - r.hermesToolAccess.reached} ran without them (routed to failure memory as OPERATOR_TOOLS_UNAVAILABLE)` : ''}.`);
+  const lastAge = r.hermesLast ? Math.round((Date.parse(r.hourEnding) - Date.parse(r.hermesLast.startedAt)) / 60_000) : null;
+  L.push(`Last run summary${r.hermesLast ? ` (${r.hermesLast.id}, ${r.hermesLast.state}, started ${r.hermesLast.startedAt}${lastAge !== null ? `, ${lastAge} min before this hour's end` : ''}; a historical summary, not the current state)` : ''}: ${(r.hermesSummary ?? 'none').replace(/\s+/g, ' ').slice(0, 400)}${r.hermesLast?.error ? ` [run error: ${r.hermesLast.error.slice(0, 200)}]` : ''}`);
   L.push('');
   L.push('PIPELINE PERFORMANCE');
   L.push(`Discovery: ${p.opportunitiesDiscovered} discovered, ${p.opportunitiesQualified} qualified.`);
@@ -509,13 +539,23 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   L.push('RESOURCE UTILIZATION');
   L.push(`Models: ${Object.entries(now.models.researchJobsByModel).map(([m, v]) => `${m} ${v.done} done/${v.failed} failed${v.avgSeconds !== null ? ` ~${Math.round(v.avgSeconds)}s` : ''}`).join('; ') || 'no research model jobs'}.`);
   if (now.pools && now.pools.length > 0) {
-    L.push(`Capacity pools (brain_operator_capacity): ${now.pools.map((one) => `${one.pool} ${one.running} running/${one.capacity}, ${one.waiting} waiting${one.idle ? ', IDLE beside waiting work' : ''}`).join('; ')}. The free lane is where the GPU and the free models do research; the Factory pool is its routine surfaces.`);
+    const POOL_MEANING: Record<string, string> = {
+      ROUTINES: 'Claude Code routines (cloud sessions fired by the dispatcher, not Brain server workers): leased bins / configured fleet target',
+      FREE_LANE: 'server workers inside the Brain process calling the GPU pod and free models: leased research items / controller target (above target while held, never a second pool)',
+      RESEARCH_SLOTS: "research grants: live grant slots / grant caps (a permission limit, not workers)",
+      FACTORY: 'Factory stages on routine surfaces: running bins / running + free surfaces',
+    };
+    const age = now.pools.find((one) => one.ageSeconds != null)?.ageSeconds;
+    L.push(`Capacity pools (brain_operator_capacity${age != null ? `, reading ${age} s old` : ''}${now.pools[0]?.source ? `, ${now.pools[0].source}` : ''}):`);
+    for (const one of now.pools) L.push(`- ${one.pool} — ${POOL_MEANING[one.pool] ?? one.pool}: ${one.running} running / ${one.capacity}${one.running > one.capacity ? ' (over target)' : ''}, ${one.waiting} waiting${one.idle ? ', IDLE beside waiting work' : ''}${one.because ? `. Why: ${one.because.slice(0, 220)}` : ''}`);
   }
   L.push(`Cheap screening lane (GPU calls outside the free lane): ${Object.entries(now.models.cheapCallsByModel).map(([m, v]) => `${m} ${v.ok} ok/${v.failed} failed`).join('; ') || 'no calls recorded'}.`);
   L.push(`Factory workers (registered-worker table; Factory surfaces are counted in the pools above): ${now.factory.workers.map((w) => `${w.name} [${w.modelClass}] ${w.leased}/${w.maxConcurrency}${w.availability !== 'AVAILABLE' ? ` ${w.availability}` : ''}${w.rateLimited ? ' rate-limited' : ''}`).join('; ') || 'none registered'}.`);
   L.push(`Research capacity: ${now.queues.research.running} running, ${now.queues.research.queued} queued.`);
   L.push(`Budget: ${now.money.spendCeilingMicros === null ? 'no spend ceiling recorded' : `held $${((now.money.spendHeldMicros ?? 0) / 1e6).toFixed(2)} of $${(now.money.spendCeilingMicros / 1e6).toFixed(2)} this period`}.`);
-  L.push(`Idle or constrained: ${now.factory.workers.filter((w) => w.availability === 'AVAILABLE' && w.leased === 0).map((w) => `${w.name} idle`).concat(now.factory.workers.filter((w) => w.rateLimited || w.availability !== 'AVAILABLE').map((w) => `${w.name} unavailable`)).join('; ') || 'none'}. Incidents: ${now.incidents.map((i) => `${i.kind} ×${i.count}`).join(', ') || 'none'}.`);
+  const idlePools = (now.pools ?? []).filter((one) => one.idle).map((one) => `${one.pool} idle beside ${one.waiting} waiting`);
+  const constrainedPools = (now.pools ?? []).filter((one) => !one.idle && one.because && /contended|holding|limit|paused|refus/i.test(one.because)).map((one) => `${one.pool} constrained (${one.because!.slice(0, 80)})`);
+  L.push(`Idle or constrained: ${idlePools.concat(constrainedPools).concat(now.factory.workers.filter((w) => w.availability === 'AVAILABLE' && w.leased === 0).map((w) => `${w.name} idle`)).concat(now.factory.workers.filter((w) => w.rateLimited || w.availability !== 'AVAILABLE').map((w) => `${w.name} unavailable`)).join('; ') || (now.pools ? 'none' : 'n/a (capacity pools not read)')}. Incidents: ${now.incidents.map((i) => `${i.kind} ×${i.count}`).join(', ') || 'none'}.`);
   L.push('');
   L.push('MODEL ADEQUACY');
   const research = Object.values(now.models.researchJobsByModel).reduce((s, x) => ({ done: s.done + x.done, failed: s.failed + x.failed }), { done: 0, failed: 0 });
@@ -533,7 +573,7 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const scarce = Object.entries(now.factory.waitingByClass).filter(([cls]) => !allWorkers.some((w) => (w.modelClass === cls || cls === 'ANY') && !w.rateLimited && w.leased < w.maxConcurrency)).map(([cls, n]) => `${cls} (${n} waiting, no free worker)`);
   L.push(`Eligible work waiting: ${fq.queued} unit(s), oldest ${fq.oldestWaitMin === null ? '—' : `${Math.round(fq.oldestWaitMin)} min`}; running ${fq.running}; blocked ${fq.blocked}.`);
   L.push(`Scarce capabilities: ${scarce.join(', ') || 'none'}. Underutilized: ${allWorkers.filter((w) => w.leased === 0 && !w.rateLimited).map((w) => w.name).join(', ') || 'none'} (${freeSlots} free slot(s)).`);
-  L.push(`Routing: ${fq.queued > 0 && freeSlots > 0 ? 'work waits beside free slots — routing or eligibility is refusing them; scheduling is the inefficiency, not capacity' : fq.queued > 0 ? 'every eligible worker is busy; routing is not the cause' : 'nothing waiting'}.`);
+  L.push(`Routing: ${now.factory.workers.length === 0 && fq.queued > 0 ? 'no registered Factory workers: this table does not describe Factory capacity (its stages run on routine surfaces — see the FACTORY pool); no conclusion about busy workers is drawn' : fq.queued > 0 && freeSlots > 0 ? 'work waits beside free slots — routing or eligibility is refusing them; scheduling is the inefficiency, not capacity' : fq.queued > 0 ? 'every eligible worker is busy; routing is not the cause' : 'nothing waiting'}.`);
   L.push(`More parallel workers: ${scale.agents.call} — ${scale.agents.why} Dividing work differently: not measurable from the rows (unit sizes are not recorded against durations). Claude Code capacity as the limit: ${allWorkers.some((w) => w.modelClass === 'STRONGEST') ? (allWorkers.filter((w) => w.modelClass === 'STRONGEST').every((w) => w.leased >= w.maxConcurrency) && (now.factory.waitingByClass['STRONGEST'] ?? 0) > 0 ? 'yes — STRONGEST workers are full with STRONGEST work waiting' : 'no — STRONGEST workers have room or nothing STRONGEST waits') : 'no STRONGEST worker registered'}. Cheaper agents: ${(now.factory.waitingByClass['FAST'] ?? 0) > 0 ? `${now.factory.waitingByClass['FAST']} FAST unit(s) wait and could go to cheaper agents` : 'no FAST work waiting for them'}.`);
   L.push('');
   L.push('INTERVENTION TRACKING');
