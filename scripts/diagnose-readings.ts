@@ -1010,12 +1010,9 @@ async function idleWhy(): Promise<void> {
   const now = new Date();
   const iso = now.toISOString();
   const held = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
-  const rows = await getDb().all<{ id: string; project_id: string; kind: string; purpose: string | null; state: string; lease_generation: number; d_state: string | null; d_kind: string | null; d_next: string | null; d_attempts: number | null; d_max: number | null; d_updated: string | null }>(
-    `SELECT bins.id, bins.project_id, bins.kind, bins.purpose, bins.state, bins.lease_generation,
-            d.state AS d_state, d.last_error_kind AS d_kind, d.next_attempt_at AS d_next, d.attempt_count AS d_attempts,
-            d.max_attempts AS d_max, d.updated_at AS d_updated
+  const heads = await getDb().all<{ id: string; project_id: string; kind: string; purpose: string | null; state: string; lease_generation: number }>(
+    `SELECT bins.id, bins.project_id, bins.kind, bins.purpose, bins.state, bins.lease_generation
        FROM bins
-       LEFT JOIN bin_dispatch d ON d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
       WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
         AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
         AND ${notAdmissionRefusedSql('bins.')}
@@ -1028,6 +1025,14 @@ async function idleWhy(): Promise<void> {
       ORDER BY bins.project_id, bins.id`,
     [iso, iso, iso, iso, new Date(now.getTime() - 15 * 60_000).toISOString(), new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(), ...OPERATOR_RESOLVED_ROUTING_REFUSALS] as never[],
   );
+  const rows: Array<(typeof heads)[number] & { d_state: string | null; d_kind: string | null; d_next: string | null; d_attempts: number | null; d_max: number | null; d_updated: string | null }> = [];
+  for (const head of heads) {
+    const d = await getDb().get<{ state: string; last_error_kind: string | null; next_attempt_at: string | null; attempt_count: number; max_attempts: number; updated_at: string }>(
+      'SELECT state, last_error_kind, next_attempt_at, attempt_count, max_attempts, updated_at FROM bin_dispatch WHERE bin_id = ? AND lease_generation = ? ORDER BY created_at DESC LIMIT 1',
+      [head.id, head.lease_generation],
+    );
+    rows.push({ ...head, d_state: d?.state ?? null, d_kind: d?.last_error_kind ?? null, d_next: d?.next_attempt_at ?? null, d_attempts: d?.attempt_count ?? null, d_max: d?.max_attempts ?? null, d_updated: d?.updated_at ?? null });
+  }
   const bins = new Set(rows.map((r) => r.id));
   console.log(`DIAGNOSE: idle-why ${bins.size} bin(s) the watchdog counts executable at ${iso}`);
   const group = new Map<string, number>();
