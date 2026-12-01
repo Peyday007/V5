@@ -1,9 +1,9 @@
 /**
- * A dispatch tick that never settles no longer stops the dispatcher (§129).
+ * A dispatch tick that never settles is recorded, not silent (§129).
  *
- * The loop never overlaps itself, so a tick whose promise never settled held the guard for ever: nothing fired,
- * nothing re-armed and no liveness moved, in a process that still answered `/healthz`. Past `DISPATCH_TICK_STUCK_MS`
- * the stall is recorded and the next tick starts beside it.
+ * The loop never overlaps itself (`tickOverlap.test.ts`), so a tick whose promise never settled held the guard for
+ * ever: nothing fired and no liveness moved, in a process that still answered `/healthz`. Past
+ * `DISPATCH_TICK_STUCK_MS` the stall is recorded once, and still no second tick starts beside it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('a dispatch tick that never settles', () => {
-  it('is recorded as stuck, and the next tick starts beside it', async () => {
+  it('is recorded once as stuck, and no second tick starts beside it', async () => {
     await freshProject();
     const db = getDb();
     const original = db.all.bind(db);
@@ -40,13 +40,13 @@ describe('a dispatch tick that never settles', () => {
     // Inside the bound the loop waits for the tick it already started.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(callsAfterHang).toBe(0);
-    // Past it, the stall is recorded and another tick runs.
-    await vi.advanceTimersByTimeAsync(DISPATCH_TICK_STUCK_MS);
+    // Past it, the stall is recorded — once, however many timer wakes pass — and the guard still holds.
+    await vi.advanceTimersByTimeAsync(DISPATCH_TICK_STUCK_MS + 30_000);
     vi.useRealTimers();
     await new Promise((resolve) => setTimeout(resolve, 200));
     stopDispatcher();
-    expect(callsAfterHang).toBeGreaterThan(0);
+    expect(callsAfterHang).toBe(0);
     const stuck = await original<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_TICK_STUCK'", []);
-    expect(Number(stuck[0]?.n ?? 0)).toBeGreaterThanOrEqual(1);
+    expect(Number(stuck[0]?.n ?? 0)).toBe(1);
   });
 });

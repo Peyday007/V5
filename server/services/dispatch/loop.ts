@@ -1158,21 +1158,32 @@ export async function dispatchTick(
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
-/** When the tick now holding `running` started, and which tick that is (a later tick's flag is never cleared by an earlier one). */
+/** When the tick now holding `running` started, and whether its stall has been recorded. */
 let runningSince = 0;
-let tickGeneration = 0;
+let stuckRecordedFor = 0;
 
 /**
- * How long one tick may hold the loop before the loop stops waiting for it (§129).
+ * How long one tick may hold the loop before the stall is recorded (§129).
  *
- * The guard below means a tick that never settles — a statement or a fetch with no bound of its own — stopped every
- * later tick in this process, silently, with the process alive and `/healthz` green: nothing fired, nothing re-armed,
- * no liveness moved. Past this bound the stall is recorded and the next tick starts beside it. That is safe because
- * nothing a tick does relies on being alone: every intent is claimed by a compare-and-swap, every fire slot by its
- * generation, and a pass that lost a race changes nothing. A healthy tick takes seconds; production's slowest
- * measured passes take about a minute.
+ * The loop never overlaps itself (`tests/tickOverlap.test.ts`: on a slow database overlapping ticks fill the pool),
+ * so a tick that never settles — a statement or a fetch with no bound of its own — would stop every later tick in
+ * this process silently, with `/healthz` green. It is not restarted here, which would trade one failure for the
+ * pool-exhaustion feedback loop the guard exists to prevent; it is made visible: a DISPATCH_TICK_STUCK event once per
+ * stalled tick, and the runtime liveness this tick no longer moves reads stale in the execution report
+ * (`executionLifecycle().supervision`), where an operator or the next deploy's restart answers it.
  */
 export const DISPATCH_TICK_STUCK_MS = 5 * 60_000;
+
+function noteStuckTick(): void {
+  if (!running || runningSince === 0 || stuckRecordedFor === runningSince) return;
+  if (Date.now() - runningSince < DISPATCH_TICK_STUCK_MS) return;
+  stuckRecordedFor = runningSince;
+  void recordBinEvent({
+    eventType: 'DISPATCH_TICK_STUCK',
+    outcome: 'STALLED',
+    reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; no later tick starts until it does`,
+  }).catch(() => undefined);
+}
 
 /**
  * Start the loop.
@@ -1186,17 +1197,10 @@ export const DISPATCH_TICK_STUCK_MS = 5 * 60_000;
 export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
   if (timer) return;
   timer = setInterval(() => {
-    if (running) {
-      if (Date.now() - runningSince < DISPATCH_TICK_STUCK_MS) return;
-      void recordBinEvent({
-        eventType: 'DISPATCH_TICK_STUCK',
-        outcome: 'SUPERSEDED',
-        reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; the next tick starts beside it`,
-      }).catch(() => undefined);
-    }
+    noteStuckTick();
+    if (running) return;
     running = true;
     runningSince = Date.now();
-    const generation = (tickGeneration += 1);
     void withActivity('dispatch:tick', () => dispatchTick())
       .catch(async (error: unknown) => {
         await recordBinEvent({
@@ -1206,7 +1210,7 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
         });
       })
       .finally(() => {
-        if (generation === tickGeneration) running = false;
+        running = false;
       });
   }, Math.max(1_000, intervalMs));
   timer.unref?.();
@@ -1226,12 +1230,11 @@ export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick
   if (running) return false;
   running = true;
   runningSince = Date.now();
-  const generation = (tickGeneration += 1);
   try {
     await dispatchTick(options);
     return true;
   } finally {
-    if (generation === tickGeneration) running = false;
+    running = false;
   }
 }
 
