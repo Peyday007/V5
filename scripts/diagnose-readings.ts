@@ -433,6 +433,13 @@ async function queryTimes(): Promise<void> {
     }
   };
   await step('idleCounts (ROUTINES pool)', () => watchdog.idleCounts());
+  {
+    const russell = await import('../server/services/russell/loop.ts');
+    await step('  launchableByProject', async () => (await russell.launchableByProject()).length);
+    await step('  nextLaunchable(20)', async () => (await russell.nextLaunchable(20)).length);
+    await time('  candidates QUEUED', "SELECT COUNT(*) AS n FROM russell_candidates WHERE state = 'QUEUED'", []);
+    await time('  candidates QUEUED with a missionSpec', "SELECT COUNT(*) AS n FROM russell_candidates c WHERE c.state = 'QUEUED' AND c.project_id IS NOT NULL AND c.judgment LIKE '%\"missionSpec\"%'", []);
+  }
   await step('researchSlotsFree (RESEARCH_SLOTS pool)', () => watchdog.researchSlotsFree());
   await step('brainUtilization (every pool)', () => watchdog.brainUtilization());
 }
