@@ -294,6 +294,28 @@ Verdict level 36/40, but end-to-end **23/40 structurally sound**; production's 5
   transact (fam-15, ho-03, fam-17); the pathway low corner compounds every low (fam-13, fam-18); wrong blocker or a
   refused viable marketplace (mv-03, mv-04). Hidden-case transfer is measured by the next production Evolution eval.
 
+### Repair cycle 5 — one buyer shown read as an infeasibility (2026-12-01, measured)
+
+- Earliest mechanism (mv-03): the strategy's best case counts a one-off at its single deal; a one-off whose only
+  evidence is one named payer's one order cannot reach the gap, so `plan.ts` filed "cannot reach … at most 4800"
+  (an infeasibility) and named CONVERSION. How many buyers exist is unknown, not refuted, and no close rate could
+  reach the target. Routed: planning logic.
+- Smallest general repair: a one-off with a supported price, no agreement and no evidenced volume, whose strategy
+  falls short, fails the strategy's MARKET_VOLUME link (first) instead of filing an infeasibility.
+- Timing: repair applied 12:21:06Z, full public rerun finished 12:29:23Z, with one crash found and fixed on the
+  way (the next-test lookup expected a member-level failure). Repair→evaluation 8.3 min.
+- Result on the 42 public cases: structurally sound 37 → 38, verdict 40 → 41, **0 regressions**; fixed: mv-03.
+  Hidden transfer: scored by the production Evolution eval on release.
+
+### Known structural failures left explicitly unresolved (with their mechanism and route)
+
+| case | class | mechanism | route |
+|---|---|---|---|
+| fam-13 roofing | ESTIMATES_CONTRADICT | the simulation sweeps an unsized volume across its convention range (held at the centre), so its adverse world collects 4,021 against a 3,000 gap, while the pathway's bound reads the unknown at its floor (200). The verdict (NO_PLAN, MARKET_VOLUME) is right; the two downside figures do not reconcile. | planning logic: an unestablished decisive input must not raise the simulated adverse case; touches every plan's reach, so a cycle of its own |
+| fam-18 property | ESTIMATES_CONTRADICT | the same estimator split on an unmeasured close rate (626 vs 17 against 5,000) | same repair as fam-13 |
+| mv-04 marketplace | UNJUSTIFIED_REFUSAL | 2,300 comparable sales a year across 40 sellers (~190 a month) against 39 needed in 30 days; the planner reads the share as unestablished (cautious 116 of 1,000) and names MARKET_VOLUME. The refusal reason is arguable, and the case's period for "4% of 1,500 visitors" is unstated. | review of the case's expectation and of share-of-market volume |
+| sc-02 physical work | ALTERNATIVES_NOT_COMPARED | the single opening is excluded for the owner's physical work, and no strategy is constructed with an independent performer (the fulfilment link that would change it) | improvement: construct a hired-performer variant before concluding |
+
 ### Coverage map (structural standard and historical failure classes)
 
 Session check codes, grader classes, failure-memory mechanisms and tests were mapped item by item. Gaps found, to be
