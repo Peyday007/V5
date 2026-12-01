@@ -816,6 +816,12 @@ export interface ReadinessInput {
   linkOfField: (field: string) => string | null;
   /** This goal's artifacts bound to a superseded owner-intent version (§128): each keeps the plan from being ready. */
   intentStale?: string[];
+  /**
+   * Per selected opening, the card facts a source or a person established (never Brain's own RECOMMENDATION). A link
+   * the revision still estimates while its card holds such a fact is not a research gap: research skips an established
+   * field, so asking is never scheduled; the next step is a revision that cites the fact or states why it does not apply.
+   */
+  established?: readonly { opportunityId: string; field: string; value: string }[];
 }
 
 export interface ReadinessCandidate {
@@ -827,6 +833,8 @@ export interface ReadinessCandidate {
   decisive: ReadinessQuestion[];
   /** Missing links no open question asks for: research is not scheduled for them. */
   unasked: string[];
+  /** Links the revision estimates although the card already holds an established fact for them: a revision cites it next. */
+  toAdopt: { link: string; field: string; value: string }[];
   /** What the candidate rests on that no criterion judges, stated so it is not hidden. */
   notes: string[];
   p50Min: number | null;
@@ -920,11 +928,18 @@ export function planReadiness(input: ReadinessInput) {
     const own = input.questions.filter((q) => q.opportunityId === o.opportunityId && q.state !== 'EXHAUSTED');
     const decisive = own.filter((q) => { const l = input.linkOfField(q.field); return l === null ? missing.length > 0 : missing.includes(l); });
     const asked = new Set(decisive.map((q) => input.linkOfField(q.field)).filter((l): l is string => !!l));
+    // A link only the revision's estimate leaves open, whose card already holds an established fact: adopted by revision.
+    const estimatedOnly = new Set(rests.flatMap((e) => (e.link && e.link !== 'CONVERSION' && !nonConversion(o.missing).includes(e.link) ? [e.link] : [])));
+    const toAdopt = (input.established ?? []).filter((f) => f.opportunityId === o.opportunityId).flatMap((f) => {
+      const link = input.linkOfField(f.field);
+      return link && estimatedOnly.has(link) && !asked.has(link) ? [{ link, field: f.field, value: f.value }] : [];
+    }).filter((one, i, all) => all.findIndex((x) => x.link === one.link) === i);
+    for (const a of toAdopt) notes.push(`the card establishes ${a.field} (${a.value.slice(0, 80)}) for ${a.link}; the revision still estimates it — the next revision cites it or states why it does not apply`);
     // A question whose field names no link is kept as possibly relevant, but never assumed to ask for a missing link.
-    const unasked = missing.filter((l) => !asked.has(l));
+    const unasked = missing.filter((l) => !asked.has(l) && !toAdopt.some((a) => a.link === l));
     const waits = (q: ReadinessQuestion) => (q.state === 'WAITING' ? reaskMin : 0);
     const research = (quant: number | null) => (decisive.length === 0 ? 0 : quant === null ? null : Math.max(...decisive.map((q) => waits(q) + quant)));
-    const cycle = (rev: number | null, review: number | null) => (rev === null || review === null ? null : (decisive.length ? rev : 0) + review);
+    const cycle = (rev: number | null, review: number | null) => (rev === null || review === null ? null : (decisive.length || toAdopt.length ? rev : 0) + review);
     const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
     const known = unasked.length === 0;
     return {
@@ -934,6 +949,7 @@ export function planReadiness(input: ReadinessInput) {
       missing,
       decisive,
       unasked,
+      toAdopt,
       notes,
       p50Min: known ? sum(research(resolveP50), cycle(revP50, reviewP50)) : null,
       p90Min: known ? sum(research(resolveP90), cycle(revP90, reviewP90)) : null,
@@ -963,12 +979,12 @@ export function planReadiness(input: ReadinessInput) {
           kind: 'FORECAST' as FigureKind,
           confidence: best.answeredChance,
           basis:
-            `${best.selected ? 'the selected opening' : 'candidate'} ${best.opportunityId} (${best.title.slice(0, 80)}): ${best.missing.length ? `${best.missing.join(', ')} missing beyond CONVERSION, ${best.decisive.length} decisive question(s)` : 'chain complete but for CONVERSION'}` +
+            `${best.selected ? 'the selected opening' : 'candidate'} ${best.opportunityId} (${best.title.slice(0, 80)}): ${best.missing.length ? `${best.missing.join(', ')} missing beyond CONVERSION, ${best.decisive.length} decisive question(s)${best.toAdopt.length ? `, ${best.toAdopt.map((a) => a.link).join(', ')} established on the card and awaiting a revision that cites it` : ''}` : 'chain complete but for CONVERSION'}` +
             `; research open→resolved p50 ${resolveP50 === null ? '?' : Math.round(resolveP50)} / p90 ${resolveP90 === null ? '?' : Math.round(resolveP90)} min over ${input.research.resolvedMin.length}, re-ask after ${input.research.reaskHours} h, answer rate ${answerRate === null ? '?' : answerRate.toFixed(2)} over ${ending}` +
             `; evidence → revision p50 ${Math.round(revP50 ?? 0)} / p90 ${Math.round(revP90 ?? 0)} min, revision → review p50 ${Math.round(reviewP50 ?? 0)} / p90 ${Math.round(reviewP90 ?? 0)} min` +
             `; confidence is the measured chance every decisive question gets an answer, not that the answer establishes the link${anyChance !== null && forecastable.length > 1 ? `; at least one of ${forecastable.length} candidates answered: ${anyChance.toFixed(2)} (independence assumed)` : ''}`,
           dependency: null,
-          checkpoint: `the decisive questions on ${best.opportunityId} return (earliest ${at(best.p50Min!)})`,
+          checkpoint: best.decisive.length ? `the decisive questions on ${best.opportunityId} return (earliest ${at(best.p50Min!)})` : `a revision citing the established ${best.toAdopt.map((a) => a.field).join(', ')} on ${best.opportunityId} is checked and reviewed (earliest ${at(best.p50Min!)})`,
         }
       : {
           status: 'NOT_READY' as const,
