@@ -90,6 +90,7 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'SCOPE_MATCH_AT_GATE@ACCEPTANCE': 'scopeMatch',
     'PRESSURE_DEFERRAL@MONITORING': 'arrivalIncidentDuring',
     'FIRST_BLOCKED_TRANSITION@RECOVERY': 'firstBlockedTransition',
+    'RECIPE_FITS_CARD@ASSIGNMENT': 'recipeFitsCard(',
   };
   it('each run-time check is called from the component the catalog names', () => {
     for (const m of MECHANISMS) {
@@ -105,6 +106,15 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     expect(fs.readFileSync('server/services/improvement/loop.ts', 'utf8')).toContain('failureMemoryWeaknesses(');
     expect(fs.readFileSync('server/services/goals/plan.ts', 'utf8')).toContain("entryPoint: 'RECOVERY'");
     expect(fs.readFileSync('server/services/research/researchOperation.ts', 'utf8')).toContain("entryPoint: 'RECOVERY'");
+    // The research-system reopen's operating paths: the planner read a session runs, the operator's goal snapshot, and
+    // every pod creation (bench, diagnosis, upgrade, authorization, the supervisor's restore) go through the same door.
+    expect(fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8')).toContain("operation: 'brain_planner_read'");
+    expect(fs.readFileSync('server/services/operator/snapshot.ts', 'utf8')).toContain("operation: 'operator_snapshot'");
+    for (const script of ['scripts/runpod-bench.ts', 'scripts/runpod-diagnose.ts', 'scripts/runpod-upgrade.ts']) expect(fs.readFileSync(script, 'utf8')).toContain('createPod(');
+    // Held check counts are written before a process closes its database (server shutdown, the admin command), or a
+    // check that ran reads as never invoked (production restarts every few minutes).
+    expect(fs.readFileSync('server/index.ts', 'utf8')).toContain('flushChecks()');
+    expect(fs.readFileSync('scripts/admin.ts', 'utf8')).toContain('flushChecks()');
   });
 });
 

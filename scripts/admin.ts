@@ -3296,6 +3296,9 @@ main()
     console.log('ADMIN: FAIL');
     process.exitCode = 1;
   })
-  .finally(() => {
+  .finally(async () => {
+    // A command that ran a cycle's entry point (e.g. research funnel) leaves its failure-memory check counts held in
+    // memory; they are written before the database closes, or they are lost with the process.
+    await import('../server/repos/failureMemory.ts').then((m) => m.flushChecks()).catch(() => undefined);
     void closeDatabase();
   });

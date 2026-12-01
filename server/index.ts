@@ -496,6 +496,9 @@ function installShutdown(server: Server): void {
         Promise.all([
           settleTokenTouches().catch(() => undefined),
           drainFreeLane({ timeoutMs: 2500 }).catch(() => undefined),
+          // The shared failure memory's held check counts (flushed at most once a minute): a restart every few
+          // minutes dropped most of them, so a check that ran read as never invoked.
+          import('./repos/failureMemory.ts').then((m) => m.flushChecks()).catch(() => undefined),
         ]),
         new Promise((resolve) => setTimeout(resolve, 3000).unref()),
       ]);
