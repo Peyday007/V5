@@ -1,0 +1,754 @@
+{
+ "source": "Brain production, goal wst_a5329340d2314da7b898. The revision is the exact input Brain stored (brain_planning_submit_revision); ids, check, review and publication are as Brain returned them.",
+ "goalId": "wst_a5329340d2314da7b898",
+ "revisionId": "rev_0bf28cd9d414_853351",
+ "digest": "0bf28cd9d414927b66f751d0",
+ "contractDigest": "740e8a5baaf68a5551cf5281",
+ "check": {
+  "problems": [],
+  "trace": {
+   "totalSpentCents": 172046,
+   "committedOpenCents": 0,
+   "preProofCents": 7146,
+   "maxExposureCents": 0,
+   "collectedCents": 234000,
+   "refundsCents": 0,
+   "ownerFundedCents": 0,
+   "netCents": 61954
+  },
+  "financial": "CANDIDATE_ONLY"
+ },
+ "review": {
+  "workItemId": "wki_ea95544a155a4174a1d6",
+  "verdict": "PASS",
+  "revisionId": "rev_0bf28cd9d414_853351",
+  "revisionDigest": "0bf28cd9d414927b66f751d0",
+  "reviewerPrincipal": "wkr_9826789954a34b338620",
+  "authorPrincipal": "wkr_1cdd82cfb2a54faf8edd",
+  "at": "2026-11-30T18:49:23.284Z",
+  "summary": "Independent PASS on rev_0bf28cd9d414_853351: arithmetic recomputed (12x$195=$2,340, net $619.54, spend $1,720.46<=$2,000, pre-proof $71.46<=$300), fulfilment shown by published printer price before orders, refunds below threshold; conversion is what the test decides."
+ },
+ "published": {
+  "at": "2026-11-30T20:15:16.200Z",
+  "qualifies": false,
+  "goalStatus": "EXPERIMENT_NOT_QUALIFYING",
+  "verifiedCurrentAt": "2026-11-30T22:13Z",
+  "staleBecause": []
+ },
+ "contractTerms": {
+  "totalSpendCapCents": 200000,
+  "preProofSpendCapCents": 30000,
+  "ownerPhysicalWork": "FORBIDDEN",
+  "windowDays": null
+ },
+ "revision": {
+  "goalId": "wst_a5329340d2314da7b898",
+  "contractDigest": "740e8a5baaf68a5551cf5281",
+  "parentRevisionId": "rev_d97b0b3bc88d_9ef4e2",
+  "stance": "CONDITIONAL",
+  "strategy": {
+   "title": "Camp Hill Neighbor Card, 2,438-home edition: category-exclusive ad cells on a shared 9x12 EDDM postcard, sold by threshold presale (prints only if 12 of 22 cells are paid, otherwise full refund), printed, posted and dropped by 9x12 Method's All Inclusive service ($1,649), sold first to the five Camp Hill businesses that already asked for a sample",
+   "opportunityIds": [
+    "cop_85c9191756e74782b107"
+   ],
+   "why": "It is the only opening with genuine buyer interest in Brain's own record: the Neighbor Card campaign (Instantly e4d48b2a, 443 Camp Hill leads, 1,275 sends, 19 bounces) drew five genuine requests (Club Pilates and IFR Furniture asked for an example, Compass Health Coaching asked for an example of the card, Gameday Men's Health asked for a call, West Shire Decks asked about the homeowner demographic), none yet answered. The comparable national AI campaign (AI Dispatch, 385 leads) drew zero genuine interest. Delivery is owned end to end by named parties: Brain builds the ads and print file with the card kit already built (fast-cash/launch-2026-11-11/mailer), 9x12 Method prints, bundles, pays EDDM postage and drops the mail at the Post Office, so the owner does no physical work. Nothing is bought before 12 paid cells cover the $1,649 run, so spending before proof is limited to processor fees, and the obligation ends when the cards are delivered: no monthly service, no support contract, no renewal promise. The 4,944-home version of the same card ($2,999 all-inclusive) is over the owner's $2,000 limit, so the edition is resized to the six Camp Hill borough carrier routes. Content unchanged from rev_d97b0b3bc88d_9ef4e2, which an independent reviewer passed; resubmitted so its check basis is recorded under Brain's corrected publication rule (PR #1415)."
+  },
+  "alternatives": [
+   {
+    "title": "Missed-call text-back setup at $1,000 (cop_46482981850f44ab8570), the superseded selection",
+    "why": "Buyers: no genuine interest on record; the nearest measured campaign (AI Dispatch, home-service companies nationally) drew 0 genuine replies from 385 leads. Speed: after payment, A2P 10DLC registration review time is unknown, so delivery and earned profit are later than payment by an unknown span. Acquisition: same channel, colder audience. Delivery: HighLevel is software; Brain cannot operate it, forward a contractor's phone line or complete carrier registration, so an implementation operator (a paid contractor, cost unknown) or the owner would do onboarding, testing and support. Maximum loss on a refund: the HighLevel month, non-refundable A2P fees and the Stripe fee. Ongoing: a monthly platform charge and support for as long as the client stays. It is the second test only if a priced implementer and a monthly continuation fee are established first."
+   },
+   {
+    "title": "One-time Google Business Profile optimization at $300 (cop_13e673c786b240e9afd0)",
+    "why": "Buyers: none on record; Brain's check leaves all eight links open. Delivery: the edits happen inside the client's profile, which Brain cannot operate, so the owner or a contractor does them. Maximum loss small; ongoing obligation none, but the delivery owner is missing."
+   },
+   {
+    "title": "Shopify holiday/January email campaigns at $1,000 (cop_7833dae610d14a429ab7)",
+    "why": "Delivery fits Brain (it writes the emails), but no buyer has asked, 12 reachable buyers are recorded and the season closes in December."
+   },
+   {
+    "title": "Full 4,944-home Neighbor Card (cop_aa5ab4c379be4907ac8c), the same buyers at full size",
+    "why": "Same buyer evidence, but self-drop needs the owner at the Post Office (forbidden) and the all-inclusive 5,000-piece run is $2,999, over the $2,000 total limit."
+   },
+   {
+    "title": "Combination: a second edition (Zone 2, Hampden) after this one delivers",
+    "why": "Reuses the same kit, list and printer. Not counted: one delivered edition establishes one completed transaction, not repeatable demand."
+   }
+  ],
+  "chain": [
+   {
+    "opportunityId": "cop_85c9191756e74782b107",
+    "missing": [
+     "CONVERSION"
+    ]
+   }
+  ],
+  "disagreements": [
+   {
+    "opportunityId": "cop_85c9191756e74782b107",
+    "link": "EXCLUSION",
+    "reason": "Brain's planner left this opening out only because its engine fits a fixed number of openings in one model and ranked others by modelled reach toward the stored $1 target, which the owner said not to optimize around. That is a modelling capacity limit, not evidence against the opening. Its card names a fulfiller that prints, bundles, pays postage and drops the mail, and it is the only opening with genuine buyer requests on record (5 of 443 Camp Hill leads)."
+   },
+   {
+    "opportunityId": "cop_85c9191756e74782b107",
+    "link": "ECONOMICS",
+    "reason": "Established by the fulfiller's own published price, read 2026-11-30: 9x12 Method's All Inclusive 9x12 run is $1,649 for 2,500 homes including EDDM postage and the Post Office drop (src_9x12method); Stripe's 2.9% + 30c is published (src_stripe_pricing). At 12 cells x $195 the run is covered before any cost is committed."
+   },
+   {
+    "opportunityId": "cop_85c9191756e74782b107",
+    "link": "SETTLES_IN_TIME",
+    "reason": "Advertisers pay before printing, through Stripe, whose first payout is 7 days after the first payment (src_stripe_payout); the print run is bought only after the threshold from settled cash. The contract has no window."
+   }
+  ],
+  "excluded": [
+   {
+    "opportunityId": "cop_46482981850f44ab8570",
+    "why": "Missed-call text-back, the superseded selection: no genuine buyer interest on record (AI Dispatch, the nearest measured campaign, 0 genuine of 385); no implementation operator is established for onboarding, call-forwarding or porting, A2P 10DLC registration, configuration, testing and support (HighLevel is software and Brain cannot operate it); registration review time is unknown; and each client is an ongoing monthly service obligation."
+   },
+   {
+    "opportunityId": "cop_b2e4620db6c64d10ad91",
+    "why": "Community postcard slot to HVAC/plumbing (new SCOUT): the card names the owner as fulfiller personally (owner physical work forbidden) and carries no price."
+   },
+   {
+    "opportunityId": "cop_3db2c862f290437c9dac",
+    "why": "Shared postcard slot to direct-mail advertisers (new SCOUT): the card names the owner as fulfiller personally and carries no price; direct-mail agencies are competitors more than buyers."
+   },
+   {
+    "opportunityId": "cop_aea0e6976ad74503b90e",
+    "why": "Lead-safe certification booking broker (new SCOUT): no price on the card, a certified technician does on-site work, and the same family reads NOT_VIABLE in Brain's planner."
+   },
+   {
+    "opportunityId": "cop_b4c8fbed724549d9a7f7",
+    "why": "Rush lead-safe certification to nonresidential lessors (new SCOUT): no price on the card and the same family reads NOT_VIABLE in Brain's planner."
+   },
+   {
+    "opportunityId": "cop_da7dd95471724dcfa462",
+    "why": "Lead-safe certification presale to self-storage lessors (new SCOUT): no price on the card and the same family reads NOT_VIABLE in Brain's planner."
+   },
+   {
+    "opportunityId": "cop_aa5ab4c379be4907ac8c",
+    "why": "Community card ad-slot resale (4,944-home self-drop version): Brain's committee failed it because the owner delivers every slot; its fixed cost (about $2,294 self-dropped, $2,999 all-inclusive for 5,000) is above the owner's $2,000 total limit. The selected opening is the same buyer evidence resized to 2,438 homes with a printer that drops the mail."
+   },
+   {
+    "opportunityId": "cop_dd4fbd8858cf48b8b561",
+    "why": "Rush lead-safe certification: Brain's planner reads it NOT_VIABLE (cannot net the target at prices buyers are shown to pay)."
+   },
+   {
+    "opportunityId": "cop_13e673c786b240e9afd0",
+    "why": "One-time GBP optimization at $300: Brain's check leaves all eight links unestablished on this goal, Brain cannot operate a client's Business Profile itself, so the owner or a contractor would do the edits, and no buyer in Brain's record has asked for it."
+   },
+   {
+    "opportunityId": "cop_85b24ac574514934a2bc",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_0ffbca423d0e4c00a468",
+    "why": "AI-fulfilled writing and data gigs on Upwork: freelance-marketplace selling is retired (ARCHITECTURE-RECORD section 76), and SETTLES_IN_TIME is unestablished."
+   },
+   {
+    "opportunityId": "cop_de66788c1d27476db19b",
+    "why": "Philadelphia lead-safe certification broker: B_EVIDENCED only; ECONOMICS unestablished and delivery needs a certified technician on site."
+   },
+   {
+    "opportunityId": "cop_9a469fef884242fa96e5",
+    "why": "9x12 shared postcard co-op on L&B Printing: the same mechanism as the selected opening, but its printer ships to the owner for an EDDM drop (owner physical work) and CURRENT_DEMAND and ECONOMICS are open; the selected opening's fulfiller drops the mail itself."
+   },
+   {
+    "opportunityId": "cop_7833dae610d14a429ab7",
+    "why": "Shopify holiday/January email campaigns at $1,000: Brain can write the emails, but CURRENT_DEMAND, CONVERSION and FULFILMENT are unestablished, only 12 reachable buyers are recorded, no buyer has asked, and the season closes in December."
+   },
+   {
+    "opportunityId": "cop_8c7d44dc3b304d39ab7d",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_95f4e414395941378344",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_ab060bdf4b404fd18971",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_71089534344b42f3860e",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_128f6c2d9e294643af85",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_eda3bd485c8c46a59bbd",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_01f3459f27eb4b9ca0fe",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_ce45ede50467485fa0de",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_090c05284dde420dab82",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_75c914cec20a4866b6f8",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_19049af518e44fb1b493",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_57954768f4c643379b43",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_079da7c1c58c44b78242",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_b7f8f218d0864a6289bd",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_6c6788fab8fb4a36a2fb",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_32d23b66f30748df8bf5",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_30d3f3015abb405ca04a",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_4a9cbb6f2e0e4c038223",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_5ce582c3f6dd433bb827",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_c27f500a33024485b258",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_171c0a34094c4186a044",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_cd8028778f1c4c66a921",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_ec16a6130ed241519c71",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_6c508ec81d0e43bc937f",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_33f4d83e874b40a5982e",
+    "why": "Not chosen for the starter: no measured buyer interest in Brain's record, unlike the selected card (5 genuine sample requests from 443 Camp Hill businesses); it stays in the $10K goal's optimization."
+   },
+   {
+    "opportunityId": "cop_b91a72a44e094b31ae70",
+    "why": "Fixed-price AI chat/FAQ setup: ECONOMICS unestablished (direct cost only MECHANISM-tier, p50 $433) and no buyer has asked for it; it would also carry the same ongoing-support burden as text-back."
+   },
+   {
+    "opportunityId": "cop_eb44f6521c8f4ae8ba4f",
+    "why": "Lead-safe certification booking for Philadelphia landlords: the named fulfiller (Lead Safe Resources) publishes its own fee from $79 and sells the same certification directly to the same landlords, so a booking resale has no evidenced margin a landlord would pay over the fulfiller's own price; no landlord demand for a booking intermediary is on record."
+   },
+   {
+    "opportunityId": "cop_257f5b63f7024b6894ee",
+    "why": "CCR preparation resale for small community water systems: Brain's recorded fulfiller is OWNER (the owner would prepare the reports), which the standing no-owner-delivery rule rules out, and its time to first cash, required capital, fulfilment, conversion rates and a dated buying signal are all open, parked research questions on the card; nothing on record could make it a faster or safer first sale than the Neighbor Card edition."
+   },
+   {
+    "opportunityId": "cop_2dbdffc3ab2047c7b6cc",
+    "why": "CCR preparation for small water systems with EPA's free iWriter tool and a $50-per-report data-entry subcontractor: the same buyer family as cop_257f5b63f7024b6894ee, whose buying signal, conversion and time to first cash are open research questions; no water system in Brain's record has asked for it, and the subcontractor is named only by price, not as a party that has agreed to the work."
+   },
+   {
+    "opportunityId": "cop_0aa7ad339edb42d69223",
+    "why": "Shared-postcard slot resale through an existing operator (Lets Promote Local or similar): the operator's $300-$599 slot price is what the advertiser would pay that operator directly, so reselling it leaves no evidenced margin; the Camp Hill edition captures the same buyers with Brain owning the card and the margin."
+   },
+   {
+    "opportunityId": "cop_7a945c387f9c4002b82d",
+    "why": "Recurring GBP management through Merchynt's Paige: the same fulfiller and buyers as cop_13e673c786b240e9afd0, carried as that opening's follow-on; with no GBP buyer on record it cannot precede a first sale, and it adds a $99/month per-profile obligation."
+   },
+   {
+    "opportunityId": "cop_ef7fbffd5c664935bd36",
+    "why": "Brain's recorded fulfiller for this opening is OWNER: the owner would deliver the work personally, which the standing rule against owner delivery work (ARCHITECTURE-RECORD section 91) and the owner's 'little involvement from me' rule out."
+   }
+  ],
+  "members": [
+   {
+    "opportunityId": "cop_85c9191756e74782b107",
+    "deals": 12,
+    "dealsMax": 22,
+    "price": 19500,
+    "directCost": 13742,
+    "capital": 164900,
+    "settlesDay": 14,
+    "contacts": 560,
+    "ownerHours": 1.75,
+    "capacity": 22
+   }
+  ],
+  "execution": {
+   "legs": [
+    {
+     "opportunityId": "cop_85c9191756e74782b107",
+     "stepIds": [
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7"
+     ],
+     "startDay": 1,
+     "lastContactDay": 12,
+     "contactsPerDay": 47,
+     "maxOrders": 22,
+     "priceCents": 19500,
+     "targetCents": 100,
+     "deliveryDay": 26,
+     "settlesDay": 14
+    }
+   ]
+  },
+  "steps": [
+   {
+    "id": "s1",
+    "kind": "OTHER",
+    "label": "Owner: grant Brain standing CONTACT_BUYER, QUOTE_AND_INVOICE and ACCEPT_PAYMENT authority for this edition; create the Stripe account and set BRAIN_BILLING_PROVIDER=stripe and STRIPE_SECRET_KEY; state the legal name the agreement uses (none of this is authorized in this session)",
+    "day": 0,
+    "ownerHours": 0.75,
+    "performer": "OWNER",
+    "costCents": 0,
+    "dependsOn": null,
+    "evidence": [
+     "stripeFee"
+    ]
+   },
+   {
+    "id": "s2",
+    "kind": "OFFER",
+    "label": "Brain rebuilds the edition from the existing kit (fast-cash/launch-2026-11-11/mailer/build): six whole Camp Hill borough carrier routes C002, C013, C020, C024, C037, C039 = 2,438 homes; 22 cells; standard cell $195, double $345, Back Premium $395, Front Feature $425; one business per category; ad design included; threshold 12 cells paid by day 14 or a full refund within 2 business days; no founding-price lock and no results guarantee; renders the sample card, rate card and order form",
+    "day": 1,
+    "ownerHours": 0.25,
+    "performer": "BRAIN",
+    "costCents": 0,
+    "dependsOn": "s1",
+    "evidence": [
+     "price",
+     "routeHomes"
+    ]
+   },
+   {
+    "id": "s3",
+    "kind": "SELL",
+    "label": "Stage 1 (day 1): Brain answers the five unanswered genuine replies (Club Pilates, IFR Furniture, Compass Health Coaching, Gameday Men's Health, West Shire Decks) from the same Instantly thread with the sample card, the homeowner demographic (USPS median household income for the routes) and a Stripe payment link; Gameday's call request is answered by email with an offer of a call",
+    "day": 1,
+    "ownerHours": 0,
+    "performer": "BRAIN",
+    "costCents": 0,
+    "priceCents": 19500,
+    "dependsOn": "s2",
+    "evidence": [
+     "warmRequests",
+     "price"
+    ]
+   },
+   {
+    "id": "s4",
+    "kind": "REACH",
+    "label": "Stage 2 (days 3-12): Brain mails the edition to the qualified buyers already on the list: consumer-facing businesses that serve Camp Hill homes (storefront or service area within about 10 miles of 17011), one per category, from the 443 MX-checked Neighbor Card leads and the 117 local prospects, skipping every business that refused or asked to be removed; about 47 contacts a day",
+    "day": 3,
+    "ownerHours": 0,
+    "performer": "BRAIN",
+    "costCents": 0,
+    "dependsOn": "s3",
+    "evidence": [
+     "warmRequests",
+     "bounceRate"
+    ]
+   },
+   {
+    "id": "s5",
+    "kind": "COLLECT",
+    "label": "Advertisers pay $195 a cell by card through Stripe Payment Links; nothing is bought for the edition before the threshold",
+    "day": 3,
+    "ownerHours": 0,
+    "performer": "BRAIN",
+    "costCents": 7146,
+    "dependsOn": "s3",
+    "evidence": [
+     "stripeFee",
+     "daysToCash"
+    ]
+   },
+   {
+    "id": "s6",
+    "kind": "TEST",
+    "label": "Day 14 threshold: 12 or more cells paid -> print; fewer -> refund every advertiser within 2 business days (Stripe keeps its fees)",
+    "day": 14,
+    "ownerHours": 0,
+    "performer": "BRAIN",
+    "costCents": 0,
+    "dependsOn": "s5",
+    "evidence": [
+     "cellsSold",
+     "refundFees"
+    ]
+   },
+   {
+    "id": "s7",
+    "kind": "DELIVER",
+    "label": "Brain builds each ad from the advertiser's logo, offer and contact details and emails the proof for written approval; Brain assembles the print-ready CMYK 300 DPI file; the owner places the 9x12 Method All Inclusive order for 2,500 cards ($1,649, Stripe checkout) and approves its digital proof; 9x12 Method prints (4-6 days), bundles, pays EDDM postage and drops the cards at the Camp Hill Post Office (2-3 days); homes receive them about 3-5 business days after the drop",
+    "day": 15,
+    "ownerHours": 0.75,
+    "performer": "Fulfiller: 9x12 Method Printing publishes that it prints the card, bundles with USPS facing slips, pays EDDM Retail post",
+    "costCents": 164900,
+    "dependsOn": "s6",
+    "evidence": [
+     "printerCost",
+     "printTurnaround"
+    ]
+   },
+   {
+    "id": "s8",
+    "kind": "OTHER",
+    "label": "Brain records delivery: the printer's drop confirmation, and in-home confirmation from at least two advertisers inside the routes; the contribution counts as earned only then",
+    "day": 26,
+    "ownerHours": 0,
+    "performer": "BRAIN",
+    "costCents": 0,
+    "dependsOn": "s7",
+    "evidence": [
+     "inHomeDays"
+    ]
+   }
+  ],
+  "cash": [
+   {
+    "day": 3,
+    "kind": "RECEIPT",
+    "amountCents": 39000,
+    "label": "2 cells paid (stage 1)",
+    "settlesDay": 10,
+    "stepId": "s5"
+   },
+   {
+    "day": 6,
+    "kind": "RECEIPT",
+    "amountCents": 78000,
+    "label": "4 cells paid",
+    "settlesDay": 10,
+    "stepId": "s5"
+   },
+   {
+    "day": 9,
+    "kind": "RECEIPT",
+    "amountCents": 58500,
+    "label": "3 cells paid",
+    "settlesDay": 11,
+    "stepId": "s5"
+   },
+   {
+    "day": 12,
+    "kind": "RECEIPT",
+    "amountCents": 58500,
+    "label": "3 cells paid, threshold reached",
+    "settlesDay": 14,
+    "stepId": "s5"
+   },
+   {
+    "day": 10,
+    "kind": "FEE",
+    "amountCents": 3573,
+    "label": "Stripe fees on 6 cells, netted from the first payout",
+    "settlesDay": 10,
+    "stepId": "s5"
+   },
+   {
+    "day": 11,
+    "kind": "FEE",
+    "amountCents": 1787,
+    "label": "Stripe fees on 3 cells",
+    "settlesDay": 11,
+    "stepId": "s5"
+   },
+   {
+    "day": 14,
+    "kind": "FEE",
+    "amountCents": 1786,
+    "label": "Stripe fees on 3 cells",
+    "settlesDay": 14,
+    "stepId": "s5"
+   },
+   {
+    "day": 15,
+    "kind": "SPEND",
+    "amountCents": 164900,
+    "label": "9x12 Method All Inclusive, 2,500 cards: print, bundling, EDDM postage and Post Office drop, bought after the threshold from settled cash",
+    "settlesDay": 15,
+    "stepId": "s7"
+   }
+  ],
+  "proofDay": 14,
+  "quantities": [
+   {
+    "name": "warmRequests",
+    "value": 5,
+    "unit": "genuine requests for a sample or call from 443 Camp Hill leads",
+    "status": "ESTIMATE",
+    "sources": [],
+    "needs": "measured in the owner's Instantly workspace (campaign e4d48b2a-67f4-4f16-9c2b-8e34b0629fc1, read 2026-11-30): a request for a sample is not a purchase; whether they buy at the new price and size is what the test measures"
+   },
+   {
+    "name": "bounceRate",
+    "value": 1.5,
+    "unit": "percent of sends",
+    "status": "ESTIMATE",
+    "sources": [],
+    "needs": "19 bounces of 1,275 sends on the same list, read from Instantly 2026-11-30"
+   },
+   {
+    "name": "price",
+    "value": 195,
+    "unit": "USD per standard cell, 2,438 homes",
+    "status": "ESTIMATE",
+    "sources": [
+     "src_missoula",
+     "src_9x12tools"
+    ],
+    "needs": "comparables are other operators' asking prices ($150 per spot to 2,500 homes; a $477 median asking price), not willingness to buy from us; the threshold presale measures that"
+   },
+   {
+    "name": "printerCost",
+    "value": 1649,
+    "unit": "USD for 2,500 cards, postage and Post Office drop included",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_9x12method"
+    ],
+    "needs": null
+   },
+   {
+    "name": "printTurnaround",
+    "value": 6,
+    "unit": "days to print (4-6), then 2-3 days to the Post Office",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_9x12method"
+    ],
+    "needs": null
+   },
+   {
+    "name": "inHomeDays",
+    "value": 5,
+    "unit": "business days after the drop (3-5, the vendor's experience)",
+    "status": "ESTIMATE",
+    "sources": [
+     "src_9x12method"
+    ],
+    "needs": "holiday mail volume may lengthen it; confirmed by advertisers inside the routes"
+   },
+   {
+    "name": "routeHomes",
+    "value": 2438,
+    "unit": "residential deliveries on six whole Camp Hill borough routes",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_usps_routes"
+    ],
+    "needs": null
+   },
+   {
+    "name": "stripeFee",
+    "value": 5.96,
+    "unit": "USD per $195 card payment",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_stripe_pricing"
+    ],
+    "needs": null
+   },
+   {
+    "name": "refundFees",
+    "value": 5.96,
+    "unit": "USD lost per refunded $195 payment (Stripe keeps the fee)",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_stripe_refund"
+    ],
+    "needs": null
+   },
+   {
+    "name": "daysToCash",
+    "value": 7,
+    "unit": "days from first payment to first payout",
+    "status": "EVIDENCED",
+    "sources": [
+     "src_stripe_payout"
+    ],
+    "needs": null
+   },
+   {
+    "name": "cellsSold",
+    "value": null,
+    "unit": "paid cells by the threshold day",
+    "status": "UNKNOWN",
+    "sources": [],
+    "needs": "measured by the presale; no published close rate applies to this list"
+   },
+   {
+    "name": "maxLossIfThresholdMissed",
+    "value": 66,
+    "unit": "USD (fees on at most 11 refunded cells)",
+    "status": "ESTIMATE",
+    "sources": [
+     "src_stripe_refund"
+    ],
+    "needs": null
+   },
+   {
+    "name": "maxLossAfterPrintOrder",
+    "value": 1721,
+    "unit": "USD (the $1,649 run plus fees, if the cards were never delivered and every advertiser were refunded)",
+    "status": "ESTIMATE",
+    "sources": [
+     "src_9x12method",
+     "src_stripe_refund"
+    ],
+    "needs": "the printer's reprint and refund policy is unread; its digital proof before printing and card checkout limit the error cases"
+   },
+   {
+    "name": "ownerHours",
+    "value": 1.75,
+    "unit": "hours in all: authority and Stripe 0.75, edition sign-off 0.25, print order and proof 0.75",
+    "status": "ESTIMATE",
+    "sources": [],
+    "needs": "measured on the first edition"
+   },
+   {
+    "name": "printerPolicy",
+    "value": null,
+    "unit": "reprint or refund terms for a printer or USPS failure",
+    "status": "UNKNOWN",
+    "sources": [],
+    "needs": "read 9x12 Method's terms before the order; if it gives no remedy for its own defects, order only after the threshold covers the run twice over, or stop"
+   }
+  ],
+  "sources": [
+   {
+    "id": "src_9x12method",
+    "url": "https://9x12method.com/9x12-postcard-printing/",
+    "claim": "9x12 card, 2,500 homes, All Inclusive $1,649 including USPS EDDM Retail postage and the drop-off at the Post Office; All Inclusive takes 4 to 6 days to print and 2 to 3 days to the Post Office; checkout by Stripe with a digital proof before printing; ad design service $25 per ad",
+    "population": "buyers of 9x12 EDDM printing and mailing",
+    "matchesBuyer": true,
+    "dated": null,
+    "opportunityId": "cop_85c9191756e74782b107"
+   },
+   {
+    "id": "src_missoula",
+    "url": "https://www.makingsenseofcents.com/2026/10/how-to-make-1000-with-a-direct-mail-side-hustle.html",
+    "claim": "A shared-postcard operator charges $150 to $300 per spot per mailing to about 2,500 homes",
+    "population": "local businesses buying spots on shared postcards",
+    "matchesBuyer": false,
+    "dated": "2026-10-01",
+    "opportunityId": "cop_85c9191756e74782b107"
+   },
+   {
+    "id": "src_9x12tools",
+    "url": "https://www.9x12tools.com/blog/how-much-to-charge-per-ad-spot",
+    "claim": "The median advertised asking price for a mid-size spot across 76 operator sites is $477 (asking prices, not sales)",
+    "population": "shared-postcard operators' advertised prices",
+    "matchesBuyer": false,
+    "dated": null,
+    "opportunityId": "cop_85c9191756e74782b107"
+   },
+   {
+    "id": "src_usps_routes",
+    "url": "https://gis.usps.com/arcgis/rest/services/EDDM/selectZIP/GPServer/routes/execute?f=json&ZIP=17011&Rte_Box=R&UserName=EDDM",
+    "claim": "USPS EDDM residential counts for ZIP 17011 carrier routes C002 (439), C013 (391), C020 (315), C024 (380), C037 (472) and C039 (441), together 2,438 homes",
+    "population": "Camp Hill 17011 households",
+    "matchesBuyer": true,
+    "dated": "2026-11-11",
+    "opportunityId": "cop_85c9191756e74782b107"
+   },
+   {
+    "id": "src_stripe_pricing",
+    "url": "https://stripe.com/pricing",
+    "claim": "2.9% + 30c per successful domestic card transaction",
+    "population": "US Stripe accounts",
+    "matchesBuyer": true,
+    "dated": null,
+    "opportunityId": null
+   },
+   {
+    "id": "src_stripe_payout",
+    "url": "https://support.stripe.com/questions/getting-started-with-stripe-through-a-third-party-platform",
+    "claim": "The first payout for a new account is made seven days after the first successful payment",
+    "population": "new Stripe accounts",
+    "matchesBuyer": true,
+    "dated": null,
+    "opportunityId": null
+   },
+   {
+    "id": "src_stripe_refund",
+    "url": "https://support.stripe.com/questions/understanding-fees-for-refunded-payments",
+    "claim": "When a payment is refunded, Stripe does not return the original processing fee",
+    "population": "US Stripe accounts",
+    "matchesBuyer": true,
+    "dated": null,
+    "opportunityId": null
+   }
+  ],
+  "validation": {
+   "proof": "12 or more cells paid by advertisers by day 14 (proof of demand that covers the $1,649 run); success is the edition delivered to the homes and accepted by the advertisers, with the contribution then earned",
+   "decides": [
+    "CONVERSION"
+   ],
+   "threshold": {
+    "paid": 12,
+    "of": 560,
+    "reach": 560
+   },
+   "continue": [
+    "Stage 0, before any send: the sending domains pass a placement check and the list bounce rate stays under 3%; otherwise fix deliverability first",
+    "Stage 1, by day 3: at least one of the five warm leads pays, or at least two ask for the order form or details -> continue to stage 2",
+    "Day 7: at least 3 cells paid, or at least 6 qualified conversations (a business inside the area asking price, proof, demographic or terms) -> continue",
+    "Day 12: at least 8 cells paid -> final push to every open conversation"
+   ],
+   "stop": [
+    "Stage 1 adjustment: none of the five warm leads responds positively by day 3 -> change the offer once (size or price) before stage 2",
+    "Day 7: fewer than 3 cells and fewer than 6 qualified conversations -> pause outreach and refund the few paid cells",
+    "Day 14: fewer than 12 cells paid -> refund every advertiser within 2 business days and end the edition (loss: Stripe fees, about $66 at most)",
+    "Bounce rate above 3% or any spam complaint -> pause sending until the cause is fixed",
+    "Complaints after printing are handled by cause: a printer or USPS fault goes to the printer's remedy; an ad error of ours is refunded for that ad or given free space next edition; a results complaint receives no refund under the agreement"
+   ]
+  },
+  "reach": null,
+  "constraints": [],
+  "resolves": [
+   "CONVERSION"
+  ],
+  "answers": [],
+  "noPlan": null,
+  "ownerAction": {
+   "kind": "AUTHORIZE_CONTACT",
+   "gap": "Selling the edition needs the owner's authority to contact buyers, quote and accept payment for it, and a Stripe account (STRIPE_SECRET_KEY missing); placing the $1,649 print order after the threshold is the owner's spending decision. None is authorized in this session.",
+   "attempted": {
+    "research": [],
+    "inference": []
+   }
+  }
+ }
+}
