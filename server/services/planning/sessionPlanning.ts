@@ -1754,6 +1754,49 @@ function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): 
   return out;
 }
 
+/** How many times one review or verification item is moved to a fresh bin before it is left to a person. */
+export const MAX_JUDGE_REISSUES = 2;
+
+/*
+ * A review or verification item whose bin ended without it is stranded: the item stays QUEUED, continuation counts it
+ * as pending, and no worker can be handed it, because the bin that carries it is terminal. Production, 2026-12-01 (goal
+ * wst_2e937999ee3e4a83a7bb): six PLAN_VERIFY items sat a day after their bins used all six attempts NEEDS_HUMAN — the
+ * attempts spent on the researcher's own sessions being fired at them and turned away (since fixed at the lease and the
+ * fire). Each such item moves to a fresh bin with the same independence; the old bin keeps its history, the move is a
+ * PLANNING_CONTINUATION event, and an item is moved at most MAX_JUDGE_REISSUES times.
+ */
+export async function reissueStrandedJudges(goalId: string, projectId: string): Promise<string[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ id: string; work_type: string; payload: unknown; bin_id: string; title: string }>(
+    `SELECT w.id, w.work_type, w.payload, w.bin_id, b.title FROM work_items w JOIN bins b ON b.id = w.bin_id
+      WHERE w.project_id = ? AND w.work_type IN (?, ?) AND w.state = 'QUEUED' AND b.state IN ('NEEDS_HUMAN', 'CANCELLED', 'FAILED')`,
+    [projectId, PLAN_VERIFY_WORK, PLAN_REVIEW_WORK],
+  );
+  if (!rows.length) return [];
+  const prior = (await events(goalId, PLANNING_EVENTS.continuation)).map((e) => e.detail).filter((d) => d['phase'] === 'REISSUED');
+  const moved: string[] = [];
+  for (const row of rows) {
+    const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as Record<string, unknown>;
+    if (p['goalId'] !== goalId) continue;
+    const times = prior.filter((d) => d['itemId'] === row.id).length;
+    if (times >= MAX_JUDGE_REISSUES) continue;
+    const independentOf = String((row.work_type === PLAN_VERIFY_WORK ? p['researcherPrincipal'] : p['authorPrincipal']) ?? '') || null;
+    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
+    const now = new Date().toISOString();
+    const changed = await getDb().run(`UPDATE work_items SET bin_id = ?, updated_at = ? WHERE id = ? AND bin_id = ? AND state = 'QUEUED'`, [binId, now, row.id, row.bin_id]);
+    if (!changed.changes) continue;
+    await recordWorkstreamEvent({
+      workstreamId: goalId,
+      kind: PLANNING_EVENTS.continuation,
+      summary: `${row.work_type} ${row.id} moved from terminal bin ${row.bin_id} to ${binId} (re-issue ${times + 1} of ${MAX_JUDGE_REISSUES})`,
+      detail: { phase: 'REISSUED', itemId: row.id, fromBin: row.bin_id, toBin: binId, reissue: times + 1 },
+      actorRef: 'session-planning',
+    });
+    moved.push(row.id);
+  }
+  return moved;
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -1846,6 +1889,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
   if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
+  if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
