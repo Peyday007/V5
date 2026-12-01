@@ -606,9 +606,26 @@ const getAssignmentTool: McpTool = {
     // the same answer, and it is the same answer as an item belonging to
     // somebody else. Invariant 23 at this boundary too.
     if (!view) throw notFoundError();
-    return { projectId: item.projectId, value: { assignment: view } };
+    /*
+     * Worker instructions carry the objective they serve (research-system release 03 §3): the research system's own
+     * governing intent — id, version, digest, source and the owner's words — and says when the fragment was dispatched
+     * under a superseded one. The words are context for the
+     * worker; the enforcement is at dispatch (`createFragments`) and acceptance (`acceptanceTransition`), never this prompt.
+     */
+    const objective = await assignmentObjective(item.fragmentId ?? null);
+    return { projectId: item.projectId, value: { assignment: view, governingObjective: objective } };
   },
 };
+
+async function assignmentObjective(fragmentId: string | null) {
+  const gate = await import('../services/intent/gate.ts');
+  const g = await gate.governing(gate.RESEARCH_INTENT).catch(() => null);
+  if (!g) return { intentId: gate.RESEARCH_INTENT, held: 'the governing research objective cannot be read: evidence from this work is held at acceptance until it can' };
+  // The stamp the fragment was dispatched under (written once, at creation); never refreshed by reading the assignment.
+  const stamp = fragmentId ? await (await import('../services/research/submission.ts')).fragmentIntentStamp(fragmentId) : null;
+  if (stamp && stamp.intentId === g.intentId && stamp.digest !== g.digest) return { intentId: g.intentId, version: g.version, digest: g.digest, source: g.sourceLocator, ownerWords: g.verbatim, stale: `this fragment was dispatched under ${stamp.intentId} v${stamp.version}; its evidence will be held at acceptance — it is redone under the governing objective` };
+  return { intentId: g.intentId, version: g.version, digest: g.digest, source: g.sourceLocator, ownerWords: g.verbatim };
+}
 
 const checkpointTool: McpTool = {
   name: 'brain_checkpoint_work',

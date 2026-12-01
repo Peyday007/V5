@@ -192,8 +192,11 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     const svc = await import('../server/services/coordinator/coordinator.ts');
     const r = (await svc.coordinatorPass(Date.now()))!;
     const codes = r.view.findings.map((f) => f.code);
-    expect(codes).toEqual(expect.arrayContaining(['TEAM_SILENT', 'MISSED_HANDOFF', 'NO_GOVERNING_INTENT']));
-    expect(r.routed.length).toBeGreaterThanOrEqual(3);
+    expect(codes).toEqual(expect.arrayContaining(['TEAM_SILENT', 'MISSED_HANDOFF']));
+    // The research glass ball is governed by its own registered intent (INT-RESEARCH-SYSTEM), so it is no gap.
+    expect(codes).not.toContain('NO_GOVERNING_INTENT');
+    expect(r.view.objectives.find((o) => o.objectiveClass === 'RESEARCH_SYSTEM')!.intents.map((i) => i.intentId)).toContain('INT-RESEARCH-SYSTEM');
+    expect(r.routed.length).toBeGreaterThanOrEqual(2);
     // Routed exactly once: a second pass in the same period routes nothing new and records no second report.
     svc.resetCoordinatorForTests();
     const again = (await svc.coordinatorPass(Date.now()))!;

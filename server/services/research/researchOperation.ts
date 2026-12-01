@@ -22,6 +22,10 @@ import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type 
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
+/** A pass the instruction referee held before dispatch (the reason is in its detail). */
+export const FUNNEL_HELD_EVENT = 'RESEARCH_FUNNEL_HELD';
+/** A goal's research resumed under a corrected objective; the superseded pass is history. */
+export const FUNNEL_CORRECTED_EVENT = 'RESEARCH_FUNNEL_CORRECTED';
 export const FUNNEL_EVERY_MS = 60 * 60_000;
 /** How often the Russell pass looks for due goals at all: the per-goal reads are not repeated every 30-second tick. */
 export const FUNNEL_TICK_EVERY_MS = 5 * 60_000;
@@ -275,6 +279,12 @@ export interface FunnelPassResult {
   audited?: string[];
   /** The governing owner intent the pass answered (§128). */
   intent?: unknown;
+  /** Why the referee held the pass (nothing was dispatched), when it did. */
+  held?: { code: string | null; reason: string | null };
+  handedOver?: string[];
+  withheld?: { id: string; why: string }[];
+  /** The previous pass answered another (or no) objective; this one re-derived its conclusions. */
+  corrected?: boolean;
 }
 
 /**
@@ -282,19 +292,54 @@ export interface FunnelPassResult {
  * condition is now met (both through the reconsideration owner), and append the pass. Skips when the last pass is
  * younger than `FUNNEL_EVERY_MS` and nothing it read has changed.
  */
-export async function runResearchFunnel(goalId: string, now: Date = new Date(), deps: { reconsider?: (projectId: string, opportunityId: string, changeRef: string) => Promise<boolean> } = {}): Promise<FunnelPassResult> {
+export async function runResearchFunnel(
+  goalId: string,
+  now: Date = new Date(),
+  deps: {
+    reconsider?: (projectId: string, opportunityId: string, changeRef: string) => Promise<boolean>;
+    /** Probe seams (Admin `research intent probe`): judge the pass against another objective, purpose or carried header. */
+    intentId?: string;
+    purpose?: string;
+    carries?: import('../../domain/instructionFidelity.ts').IntentHeader | null;
+  } = {},
+): Promise<FunnelPassResult> {
   const projectId = await goalProject(goalId);
   if (!projectId) return { goalId, recorded: false, reason: 'the goal names no project' };
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22).
   await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
-  // Instruction fidelity, ASSIGNMENT (§128): the research objective and allocation answer the governing owner intent —
-  // research serves the plan; research completion is never the plan itself.
+  /*
+   * Instruction fidelity (§128, research-system release 03): this glass ball's own objective governs the pass — the
+   * research-system intent, not the planner's — and the referee's decision is enforced before the pass is dispatched.
+   * A refusal, an unreadable objective or a referee that cannot answer holds this goal's pass with its reason; every
+   * other goal's pass continues. What the pass optimizes is read from the goal's own words, so a goal whose stated end
+   * is an intermediate milestone (clear a queue, finish research, a score) is held rather than optimized.
+   */
   const gate = await import('../intent/gate.ts');
-  await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', operation: 'research_funnel', goalId, projectId }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `goal ${goalId} terms` }], producer: 'runResearchFunnel' }).catch(() => null);
+  const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
+  const intentId = deps.intentId ?? gate.RESEARCH_INTENT;
+  const purpose = deps.purpose ?? (await goalWords(goalId));
+  const ctx = { cycle: 'RESEARCH' as const, entryPoint: 'ASSIGNMENT' as const, stage: 'BEFORE_WORK' as const, operation: 'research_funnel', goalId, projectId };
+  const dispatch = await gate.transition(
+    ctx,
+    { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `goal ${goalId}: its stored words and terms` }], producer: 'research funnel', ...(deps.carries !== undefined ? { intent: deps.carries } : {}) },
+    intentId,
+    { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestoneOf(purpose), ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
+  );
+  if (!dispatch.allowed) return held(goalId, dispatch, intentId);
+  const header = dispatch.intent!;
   const inputs = await funnelInputs(goalId, now);
   if (!inputs) return { goalId, recorded: false, reason: 'no inputs' };
   if (inputs.candidates.length === 0) return { goalId, recorded: false, reason: 'no live discoveries' };
+  /*
+   * After an owner correction: the previous pass was produced under another instruction (or none). Its conclusions
+   * (what it deferred, rejected and handed over) are not carried into this pass — this pass derives them again under
+   * the governing objective — and the supersession is recorded once, with why. The superseded pass stays as history.
+   */
+  const prevIntent = ((inputs.previous as { intent?: { intentId?: string; version?: number; digest?: string } | null } | null)?.intent ?? null);
+  const corrected = Boolean(inputs.previous) && (!prevIntent || prevIntent.intentId !== header.intentId || prevIntent.version !== header.version || prevIntent.digest !== header.digest);
+  if (corrected) await recordCorrection(goalId, projectId, prevIntent, header, inputs.previous!.at);
+  const previous = corrected ? null : inputs.previous;
   const pass = runFunnel(inputs.candidates, inputs.capacity);
   const at = now.toISOString();
   // The audit budget is what the pass left unspent, in questions: auditing never displaces decisive research.
@@ -302,8 +347,8 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   const auditBudget = Math.max(1, Math.floor(Math.max(0, inputs.capacity.minutes - pass.spentMinutes) / perQuestion));
   // Seeded by the day, so the day's sample is stable and each audited opening is reconsidered at most once a day.
   const audit = auditSample(pass.entries, Math.min(auditBudget, MAX_AUDITS_PER_PASS), `${goalId}:${at.slice(0, 10)}`).map((e) => e.candidate.id);
-  const deferredBefore = (inputs.previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
-  const changed = new Set(inputs.candidates.filter((c) => inputs.previous && !inputs.previous.deferred.some((d) => d.id === c.id) && !inputs.previous.rejected.some((r) => r.id === c.id)).map((c) => c.id));
+  const deferredBefore = (previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
+  const changed = new Set(inputs.candidates.filter((c) => previous && !previous.deferred.some((d) => d.id === c.id) && !previous.rejected.some((r) => r.id === c.id)).map((c) => c.id));
   const reopen = reconsiderDeferred(deferredBefore, { cut: pass.cut, changedIds: changed }).map((r) => r.id);
   const reconsider =
     deps.reconsider ??
@@ -316,22 +361,88 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   const audited: string[] = [];
   for (const id of audit) if (await reconsider(projectId, id, `funnel-audit:${goalId}:${at.slice(0, 10)}`).catch(() => false)) audited.push(id);
   const record = passRecord(pass, audit, at);
+  /*
+   * Plan handoff (qualification → planning), enforced before it is recorded. Deterministic first: an opening with no
+   * payer or no transaction mechanism is a signal, not a qualified opportunity, and is withheld with that reason. Then
+   * the referee judges the handoff itself; if it refuses (or cannot answer), nothing is handed over this pass. Only
+   * what is handed over enters the pass's `ready`, which is what the report, the forecast and planning read.
+   */
+  const handoff = await handoffTransition(goalId, projectId, record.ready, intentId);
+  record.ready = handoff.handed;
   await recordWorkstreamEvent({
     workstreamId: goalId,
     kind: FUNNEL_EVENT,
-    summary: `Research funnel: ${pass.shape.ADVANCE} advanced, ${pass.shape.WAIT} waiting, ${pass.shape.DEFER} deferred, ${pass.shape.REJECT} rejected, ${pass.shape.READY} ready; ${audit.length} audited, ${reopened.length} reopened`,
-    detail: { ...record, cutBecause: pass.cutBecause, capacity: inputs.capacity, reopened, auditedReconsidered: audited } as unknown as Record<string, unknown>,
+    summary: `Research funnel: ${pass.shape.ADVANCE} advanced, ${pass.shape.WAIT} waiting, ${pass.shape.DEFER} deferred, ${pass.shape.REJECT} rejected, ${handoff.handed.length} handed to planning (${handoff.withheld.length} withheld); ${audit.length} audited, ${reopened.length} reopened`,
+    detail: { ...record, cutBecause: pass.cutBecause, capacity: inputs.capacity, reopened, auditedReconsidered: audited, intent: header, withheld: handoff.withheld, handoffHeld: handoff.held, correctedFrom: corrected ? prevIntent : undefined } as unknown as Record<string, unknown>,
     actorRef: 'brain:research-funnel',
   });
   // Failure memory, MONITORING: passes that ready nothing new while rejected and deferred work grows (R29).
   const recent = (await workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 10)).map((e) => ({ at: (e.detail as { at?: string }).at ?? e.createdAt, ready: ((e.detail['ready'] as string[] | undefined) ?? []), rejected: ((e.detail['rejected'] as unknown[] | undefined) ?? []), deferred: ((e.detail['deferred'] as unknown[] | undefined) ?? []) }));
   await memory.researchMonitoring(goalId, projectId, recent);
-  // Plan handoff: openings READY_FOR_PLANNING go to the planner as research, never as a plan (P03). Recorded so the
-  // handoff is judged by the same gate as a plan, and the planning report sees what research handed over.
-  await gate.bindArtifact('SPECIFICATION', `research:${goalId}`).catch(() => null);
-  const ready = inputs.candidates.filter((c) => c.stage === 'READY_FOR_PLANNING').map((c) => c.id);
-  if (ready.length) await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'plan_handoff', goalId, projectId }, { kind: 'RESEARCH_HANDOFF', subject: 'PLAN_CONSTRUCTION', evidence: ready.slice(0, 20).map((id) => ({ kind: 'RESEARCH_COMPLETED' as const, ref: id })), producer: 'runResearchFunnel' }).catch(() => null);
-  return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited, intent: (await gate.intentHeaders().catch(() => ({ governing: null }))).governing };
+  await gate.bindArtifact('SPECIFICATION', `research:${goalId}`, [], intentId).catch(() => null);
+  return { goalId, recorded: true, reason: corrected ? 'pass recorded under the corrected objective' : 'pass recorded', shape: pass.shape, reopened, audited, intent: header, handedOver: handoff.handed, withheld: handoff.withheld, corrected };
+}
+
+/** The goal's own words: what the referee reads to judge what a pass would optimize. Never another goal's. */
+async function goalWords(goalId: string): Promise<string> {
+  const row = await getDb().get<{ title: string | null; intent: string | null }>('SELECT title, intent FROM workstreams WHERE id = ?', [goalId]).catch(() => undefined);
+  return [row?.title, row?.intent].filter(Boolean).join(' — ');
+}
+
+/** A pass the referee held: recorded on the goal with its reason, nothing dispatched; the next tick asks again. */
+async function held(goalId: string, t: import('../intent/gate.ts').TransitionDecision, intentId: string): Promise<FunnelPassResult> {
+  await recordWorkstreamEvent({
+    workstreamId: goalId,
+    kind: FUNNEL_HELD_EVENT,
+    summary: `Research funnel held by the instruction referee: ${t.code}: ${(t.reason ?? '').slice(0, 300)}`,
+    detail: { code: t.code, reason: t.reason, intentId, intent: t.intent, at: new Date().toISOString() },
+    actorRef: 'brain:research-funnel',
+  }).catch(() => null);
+  return { goalId, recorded: false, reason: `held by the instruction referee: ${t.code}: ${t.reason}`, held: { code: t.code, reason: t.reason }, intent: t.intent };
+}
+
+/** Record once that a goal's earlier research answered a superseded (or no) objective; its rows stay as history. */
+async function recordCorrection(goalId: string, projectId: string, from: unknown, to: import('../../domain/instructionFidelity.ts').IntentHeader, supersededAt: string): Promise<void> {
+  await recordWorkstreamEvent({
+    workstreamId: goalId,
+    kind: FUNNEL_CORRECTED_EVENT,
+    summary: `Research resumed under ${to.intentId} v${to.version}: the previous pass (${supersededAt}) answered ${from ? `${(from as { intentId?: string }).intentId} v${(from as { version?: number }).version}` : 'no stamped objective'}; its conclusions are re-derived, not carried`,
+    detail: { from, to, supersededPassAt: supersededAt },
+    actorRef: 'brain:research-funnel',
+  }).catch(() => null);
+  try {
+    const { recordFailureEvent } = await import('../../repos/failureMemory.ts');
+    await recordFailureEvent({ mechanismId: 'M-INSTRUCTION-DRIFT', kind: 'INVALIDATED', cycle: 'RESEARCH', entryPoint: 'MONITORING', checkId: 'INTENT_SUPERSEDED', goalId, projectId, operation: 'research_funnel', failureCode: 'STALE_INTENT', resourceRef: `research:${goalId}:pass:${supersededAt}`, workRef: `research:${goalId}`, detail: `the research pass of ${supersededAt} answered ${from ? JSON.stringify(from).slice(0, 200) : 'no stamped objective'}; ${to.intentId} v${to.version} governs; its conclusions are re-derived` });
+  } catch (error) {
+    console.warn(`research funnel: recording a correction for ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  }
+}
+
+/**
+ * The qualification → planning handoff, held to its checks before it happens. Returns what is handed over and what is
+ * withheld, each with why. A referee that refuses or cannot answer holds the whole handoff (nothing is handed over).
+ */
+export async function handoffTransition(goalId: string, projectId: string, ready: readonly string[], intentId: string): Promise<{ handed: string[]; withheld: { id: string; why: string }[]; held: string | null }> {
+  if (!ready.length) return { handed: [], withheld: [], held: null };
+  const rows = await getDb().all<{ id: string; payer: string | null; mechanism: string | null }>(`SELECT id, payer, mechanism FROM cash_opportunities WHERE id IN (${ready.map(() => '?').join(',')})`, [...ready]).catch(() => [] as { id: string; payer: string | null; mechanism: string | null }[]);
+  const withheld: { id: string; why: string }[] = [];
+  const eligible: string[] = [];
+  for (const id of ready) {
+    const r = rows.find((x) => x.id === id);
+    if (!r) withheld.push({ id, why: 'its row cannot be read: not handed over' });
+    else if (!r.payer?.trim()) withheld.push({ id, why: 'no payer is established or marked unknown: a signal, not a qualified opportunity' });
+    else if (!r.mechanism?.trim()) withheld.push({ id, why: 'no transaction mechanism: a signal, not a qualified opportunity' });
+    else eligible.push(id);
+  }
+  if (!eligible.length) return { handed: [], withheld, held: null };
+  const gate = await import('../intent/gate.ts');
+  const t = await gate.transition(
+    { cycle: 'RESEARCH', entryPoint: 'COMPLETION', stage: 'COMPLETION', operation: 'plan_handoff', goalId, projectId },
+    { kind: 'RESEARCH_HANDOFF', subject: 'RESEARCH_OUTCOME', evidence: eligible.slice(0, 20).map((i) => ({ kind: 'SOURCED_FACT' as const, ref: `opening ${i} READY on its evidence card` })), producer: 'research funnel handoff' },
+    intentId,
+  );
+  if (!t.allowed) return { handed: [], withheld: [...withheld, ...eligible.map((id) => ({ id, why: `handoff held by the instruction referee: ${t.code}: ${t.reason}` }))], held: `${t.code}: ${t.reason}` };
+  return { handed: eligible, withheld, held: null };
 }
 
 /** The Russell pass: every live targeted goal whose last funnel pass is older than the interval. */
@@ -385,7 +496,16 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
     db.all<Record<string, unknown>>(`SELECT source_key, status, consecutive_failures, last_error, last_success_at FROM knowledge_sources ORDER BY consecutive_failures DESC LIMIT 200`).catch(() => []),
     researchQuestionMinutes(now),
   ]);
-  const passes = funnelEvents.map((e) => ({ ...(e.detail as unknown as FunnelPassRecord), at: (e.detail as { at?: string }).at ?? e.createdAt }));
+  const allPasses = funnelEvents.map((e) => ({ ...(e.detail as unknown as FunnelPassRecord & { intent?: { digest?: string } | null }), at: (e.detail as { at?: string }).at ?? e.createdAt }));
+  /*
+   * Only passes made under the governing research objective count toward what is ready, the rate and the forecast
+   * (research-system release 03 §4: after a correction, conflicting derived conclusions are invalidated and their history
+   * kept). A pass stamped with another objective — or, before release 03, with none — stays listed as superseded history.
+   */
+  const gate = await import('../intent/gate.ts');
+  const researchHeader = (await gate.intentHeaders(gate.RESEARCH_INTENT).catch(() => ({ governing: null }))).governing;
+  const passes = allPasses.filter((p) => researchHeader && p.intent?.digest === researchHeader.digest);
+  const supersededPasses = allPasses.length - passes.length;
   /*
    * A fragment's timing as its work items measured it: created (queued), leased (started), completed — the last
    * attempt's. Production, 2026-11-30: research_fragments rows carried no started/completed times, so the report read
@@ -413,9 +533,10 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
     decisions,
     needs,
     sources: sources.map((s) => ({ sourceKey: String(s['source_key']), status: String(s['status']), consecutiveFailures: n(s['consecutive_failures']), lastError: (s['last_error'] as string | null) ?? null, lastSuccessAt: (s['last_success_at'] as string | null) ?? null })),
-    funnel: passes,
+    // History is read whole (a malformed record stays a visible defect); readiness is counted below from `passes`.
+    funnel: allPasses,
     readings,
-    outcomes: outcomesOf(passes, opps, decisions, needs, minutes.median),
+    outcomes: outcomesOf(allPasses, opps, decisions, needs, minutes.median),
     gpu: ((g) => (g ? { ...g, status: g.status ?? 'UNKNOWN' } : null))(await gpuReading()),
     repairs: repairs.map((r) => {
       const before = json<{ value?: number | null } | null>(r['baseline'], null);
@@ -430,12 +551,53 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'RESEARCH', goalId });
-  // Instruction fidelity (§128): the governing owner intent, version and digest — the same the planning report shows —
-  // and the report's own completion claim judged: finished research is research done, never a plan.
-  const gate = await import('../intent/gate.ts');
-  const completion = await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_report', goalId, projectId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `${finished} finished fragment(s)` }], producer: 'researchReport' }).catch(() => null);
-  const intent = { ...(await gate.reportIntentBlock(goalId)), researchCompletionIsAPlan: false, reportClaims: completion ? { researchCompletion: { verdict: completion.verdict, setAsideAsNotAPlan: completion.setAside } } : null };
+  /*
+   * Instruction fidelity (§128, research-system release 03): this report answers the research system's own objective.
+   * What it may claim is judged, not asserted: one goal's report is one example, so it cannot claim the research system
+   * works (P13), finished work is activity, not a benefit to the objective (P14), and completed research is never a plan
+   * (P03). The verdicts are computed from the same policies the referee enforces; the report states them instead of
+   * making the claim. The latest held pass and any correction are shown with their reasons.
+   */
+  const { judgeClaim } = await import('../../domain/instructionFidelity.ts');
+  const researchIntent = await gate.governing(gate.RESEARCH_INTENT).catch(() => null);
+  const systemClaim = judgeClaim(
+    { kind: 'PROGRESS', subject: 'RESEARCH_OUTCOME', intent: researchHeader, evidence: [{ kind: 'ACTIVITY_COUNT', ref: `${finished} finished fragments` }, { kind: 'RESEARCH_COMPLETED', ref: 'research completed on this goal' }], producer: 'research report', scope: { system: true, examples: [goalId] } },
+    researchIntent,
+  );
+  // This goal's own progress claim, judged by the shared gate (and recorded): handed-over openings under the governing
+  // objective are an observed outcome; activity alone is refused as progress (P14) and the report then claims none.
+  const handedNow = readyFromPasses(passes).map((r) => r.opportunityId);
+  const progress = await gate.intentGate(
+    { cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_report', goalId, projectId },
+    { kind: 'PROGRESS', subject: 'RESEARCH_OUTCOME', evidence: handedNow.length ? handedNow.slice(0, 20).map((id) => ({ kind: 'OUTCOME_OBSERVED' as const, ref: `opening ${id} handed to planning under ${researchHeader?.intentId ?? '?'}` })) : [{ kind: 'ACTIVITY_COUNT' as const, ref: `${finished} finished fragments` }], producer: 'research report', scope: { system: false, examples: [goalId] } },
+    gate.RESEARCH_INTENT,
+  ).catch(() => null);
+  const [lastHeld] = await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, SINCE_EVER, 1).catch(() => []);
+  const corrections = await workstreamEventsOfKind(goalId, FUNNEL_CORRECTED_EVENT, SINCE_EVER, 5).catch(() => []);
+  const intent = {
+    ...(await gate.reportIntentBlock(goalId, gate.RESEARCH_INTENT)),
+    researchCompletionIsAPlan: false,
+    passesUnderGoverningObjective: passes.length,
+    supersededPasses,
+    lastHeld: lastHeld ? { at: lastHeld.createdAt, ...(lastHeld.detail as Record<string, unknown>) } : null,
+    corrections: corrections.map((e) => ({ at: e.createdAt, summary: e.summary })),
+    reportClaims: {
+      systemWorks: { verdict: systemClaim.verdict, refusedBecause: systemClaim.violations.map((v) => `${v.code}: ${v.detail}`), setAside: systemClaim.setAside },
+      goalProgress: progress ? { verdict: progress.verdict, handedOver: handedNow.length, refusedBecause: progress.violations.map((v) => `${v.code}: ${v.detail}`) } : { verdict: 'UNJUDGED', handedOver: handedNow.length, refusedBecause: ['the gate could not answer: no progress is claimed'] },
+    },
+  };
   const toolkit = await toolkitOf(projectId, now, { needs, decisions, claims: meter, timing, passes });
+  /*
+   * A refused progress claim is not displayed as progress (release 03 §3: "a report field … is not enforcement"):
+   * when the gate refuses this goal's progress claim, or cannot answer, the forecast and the ready rate are withheld
+   * with the refusal as their reason, instead of being shown beside a verdict that says they do not stand.
+   */
+  if (!progress || progress.verdict !== 'PASS') {
+    const why = progress ? progress.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the gate could not answer';
+    const withheld = { value: null, kind: 'UNKNOWN', source: `withheld: this goal's progress claim was refused (${why.slice(0, 300)})` };
+    const dr = (toolkit as { decisionReady?: Record<string, unknown> }).decisionReady;
+    if (dr) Object.assign(dr, { perDayLast7: withheld, forecastDaysForAdvancing: withheld });
+  }
   const models = await opportunityModels(meter, readings[0] ?? null);
   // The planning handoff (release 02, item 8): each opening ready for planning carries all eleven structural links,
   // each ESTABLISHED (a sourced fact), ESTIMATE or explicitly UNKNOWN — never silently assumed.

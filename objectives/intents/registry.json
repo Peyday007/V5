@@ -151,6 +151,27 @@
       ]
     },
     {
+      "intentId": "INT-RESEARCH-SYSTEM",
+      "versions": [
+        {
+          "source": "objectives/programs/research-system/release-01.md",
+          "sourceSha256": "817c1298091869952cd12232f5188e8d81fa2ef7128943717b83c5b9386c5396",
+          "verbatim": "Make Brain exceptionally efficient at discovering, investigating, verifying, quantifying and combining commercially valuable opportunities throughout the global economy.\n\nMaximize actionable economic value discovered relative to research time, compute, capital and required owner involvement.\n\nThe system must:\n\n- Discover opportunities across industries, countries, markets and monetization mechanisms.\n- Rapidly identify which discoveries deserve deeper investigation.\n- Avoid wasting expensive research on commercially irrelevant information.\n- Avoid systematically overlooking unconventional or uncertain opportunities.\n- Convert promising discoveries into evidence-backed commercial opportunity models.\n- Combine opportunities into optimized arrangements.\n- Supply the planning system with existing knowledge and newly requested research.\n- Continuously improve its research capabilities.\n- Make its entire operation transparent, measurable and inspectable.\n\nThe immediate commercial priority is fast cash generation with efficient capital use, minimal asset ownership, minimal physical involvement and maximum utilization of existing resources.\n\nThese are optimization preferences, not invented hard exclusions.\n\nDo not restrict discovery to familiar industries, countries, business models or previously researched opportunities.\n\nDo not invent revenue targets, spending limits or deadlines.",
+          "actor": "owner",
+          "createdAt": "2026-11-30T09:59:54.424Z",
+          "sourceLocator": "objectives/programs/research-system/release-01.md (research-system assignment, section 1 PRIMARY OBJECTIVE; received 2026-11-30T09:59:54Z, session_01QF5Tk6d2rxbRSH5dsBbo32; registered by research-system release 03)",
+          "observableOutcome": "research outcomes: Brain discovers, investigates, verifies, quantifies and combines commercially valuable opportunities across industries, countries, markets and monetization mechanisms, and supplies evidence-backed opportunity models and explicit unresolved questions onward, with actionable economic value discovered measured against research time, compute, capital and owner involvement; no single opportunity, example, invented target, spending limit or deadline stands in for that outcome",
+          "scope": {
+            "cycles": [
+              "RESEARCH"
+            ],
+            "goalId": null
+          },
+          "digest": "1e5ad32df3f043fb72ab5ca93b5f19248ee6658f85d63e500e80b36377701db9"
+        }
+      ]
+    },
+    {
       "intentId": "INT-COORDINATOR",
       "versions": [
         {

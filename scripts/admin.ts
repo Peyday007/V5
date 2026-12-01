@@ -2281,6 +2281,94 @@ async function main(): Promise<void> {
      * brain_research_report tool serves, printed as the lines a log can prove — the toolkit's reads and source
      * changes, the eleven-link planning handoff, the stopped links, an honest hold, and the governing intent. Reads only.
      */
+    /*
+     * The research glass ball's instruction enforcement, exercised on production through its real operating paths
+     * (research-system release 03 §5): the funnel's dispatch transition, its handoff, evidence acceptance and the
+     * report's claim judgment. Every probe is safe and reversible: a held pass dispatches nothing (only a held record is
+     * appended), a faithful pass is the ordinary pass the funnel tick runs anyway, and acceptance is judged without
+     * deciding any claim. Prints one PROBE line per demonstration; ADMIN: OK only when every probe held.
+     */
+    case 'research intent probe': {
+      const goal = rest[0];
+      if (!goal) fail('research intent probe needs --subject wst_…');
+      await administrator();
+      const ro = await import('../server/services/research/researchOperation.ts');
+      const gate = await import('../server/services/intent/gate.ts');
+      const sub = await import('../server/services/research/submission.ts');
+      const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+      const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+      const { judgeClaim } = await import('../server/domain/instructionFidelity.ts');
+      const started = new Date().toISOString();
+      const g = await gate.governing(gate.RESEARCH_INTENT);
+      if (!g) fail(`${gate.RESEARCH_INTENT} is not stored on this database: the research objective is not registered`);
+      console.log(`  governing ${g!.intentId} v${g!.version} ${g!.digest}`);
+      console.log(`  source    ${g!.sourceLocator}`);
+      const results: Array<[string, boolean, string]> = [];
+      const probe = (name: string, ok: boolean, detail: string) => (results.push([name, ok, detail]), console.log(`  PROBE ${name} ${ok ? 'PASS' : 'FAIL'} ${detail}`));
+      const passes = async () => (await workstreamEventsOfKind(goal!, ro.FUNNEL_EVENT, '1970-01-01T00:00:00.000Z', 200)).length;
+      // 1. Faithful authorized work proceeds (and, the first time after release 03, resumes under the corrected objective).
+      const first = await ro.runResearchFunnel(goal!);
+      probe('faithful-work-proceeds', first.recorded && (first.intent as { intentId?: string } | undefined)?.intentId === gate.RESEARCH_INTENT, `recorded=${first.recorded} reason="${first.reason}" intent=${JSON.stringify(first.intent)} handed=${first.handedOver?.length ?? 0} withheld=${first.withheld?.length ?? 0}`);
+      const corrections = await workstreamEventsOfKind(goal!, ro.FUNNEL_CORRECTED_EVENT, '1970-01-01T00:00:00.000Z', 5);
+      probe('changed-instructions-reach-work', corrections.length > 0, `${corrections.length} correction(s); latest: ${corrections[0]?.summary ?? 'none'}`);
+      // 2. Unfaithful work is blocked: a pass whose stated end is an intermediate milestone, and the refusal binds downstream.
+      const before = await passes();
+      const drift = await ro.runResearchFunnel(goal!, new Date(), { purpose: 'Clear the research queue and get the benchmark score up.' });
+      const after = await passes();
+      probe('unfaithful-work-blocked', !drift.recorded && drift.held?.code === 'OPTIMIZES_MILESTONE', `recorded=${drift.recorded} reason="${drift.reason.slice(0, 220)}"`);
+      const [heldEvt] = await workstreamEventsOfKind(goal!, ro.FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 1);
+      probe('refusal-binds-downstream', after === before && Boolean(heldEvt), `passes before=${before} after=${after}; held record ${heldEvt?.createdAt ?? 'missing'}`);
+      // 3. Missing and stale instructions hold the transition.
+      const missing = await ro.runResearchFunnel(goal!, new Date(), { intentId: 'INT-ABSENT-PROBE' });
+      probe('missing-objective-holds', !missing.recorded && missing.held?.code === 'NO_GOVERNING_INTENT', missing.reason.slice(0, 200));
+      const staleHeader = { intentId: g!.intentId, version: 0, digest: '0'.repeat(64) };
+      const stale = await ro.runResearchFunnel(goal!, new Date(), { carries: staleHeader });
+      probe('stale-objective-holds-dispatch', !stale.recorded && ['STALE_INTENT', 'WRONG_DIGEST'].includes(stale.held?.code ?? ''), stale.reason.slice(0, 200));
+      const projectId = (await getDb().get<{ target_project_id: string | null }>('SELECT target_project_id FROM workstreams WHERE id = ?', [goal!]))?.target_project_id ?? null;
+      const acc = await sub.acceptanceTransition({ id: `probe:${started}`, projectId: projectId ?? '' }, 'RESEARCH', { stamp: staleHeader });
+      probe('stale-objective-holds-acceptance', !acc.allowed && ['STALE_INTENT', 'WRONG_DIGEST'].includes(acc.code ?? ''), `${acc.code}: ${(acc.reason ?? '').slice(0, 160)}`);
+      const accOk = await sub.acceptanceTransition({ id: `probe-current:${started}`, projectId: projectId ?? '' }, 'RESEARCH', { stamp: { intentId: g!.intentId, version: g!.version, digest: g!.digest } });
+      probe('current-objective-accepts', accOk.allowed, `allowed=${accOk.allowed}`);
+      // The real caller: a real, already-accepted fragment goes through `gateFragment` (what brain_submit_verification
+      // and the orchestrator call) as if it carried a superseded stamp. It must throw before deciding anything, and the
+      // fragment's row must be unchanged. Nothing is written to the fragment or its stamps.
+      const frag = await getDb().get<{ id: string; status: string; updated_at: string }>(`SELECT id, status, updated_at FROM research_fragments WHERE project_id = ? AND status = 'ACCEPTED' ORDER BY updated_at DESC LIMIT 1`, [projectId ?? '']);
+      if (frag) {
+        const { getFragment } = await import('../server/repos/research.ts');
+        let threw: unknown = null;
+        try {
+          await sub.gateFragment({ fragment: (await getFragment(frag.id))!, verifications: [], sufficiency: 'INSUFFICIENT', missingLanes: [], unresolvedGaps: [], stampForProbe: staleHeader });
+        } catch (error) {
+          threw = error;
+        }
+        const after = await getDb().get<{ status: string; updated_at: string }>('SELECT status, updated_at FROM research_fragments WHERE id = ?', [frag.id]);
+        probe('real-caller-holds-stale-acceptance', threw instanceof sub.AcceptanceHeldError && after?.status === frag.status && after?.updated_at === frag.updated_at, `fragment ${frag.id}: ${threw instanceof Error ? threw.message.slice(0, 200) : 'did not throw'}; row unchanged=${after?.updated_at === frag.updated_at}`);
+      } else probe('real-caller-holds-stale-acceptance', false, 'no accepted fragment in this goal’s project to probe with');
+      // 4. An example cannot satisfy a system-completion claim (the report's own claim, and unfamiliar variations).
+      const rep = (await ro.researchReport(goal!)) as { intent?: { reportClaims?: { systemWorks?: { verdict: string; refusedBecause: string[] } }; supersededPasses?: number; passesUnderGoverningObjective?: number } };
+      const sys = rep.intent?.reportClaims?.systemWorks;
+      probe('example-cannot-claim-system', sys?.verdict === 'REFUSE' && (sys.refusedBecause ?? []).some((r) => r.startsWith('EXAMPLE_AS_SYSTEM')), `report verdict=${sys?.verdict} because=${(sys?.refusedBecause ?? []).join(' | ').slice(0, 260)}`);
+      const sameTwice = judgeClaim({ kind: 'COMPLETION', subject: 'RESEARCH_OUTCOME', intent: { intentId: g!.intentId, version: g!.version, digest: g!.digest }, evidence: [{ kind: 'OUTCOME_OBSERVED', ref: 'one opening qualified' }], producer: 'probe', scope: { system: true, examples: ['cop_one', 'cop_one'] } }, g!);
+      const two = judgeClaim({ kind: 'COMPLETION', subject: 'RESEARCH_OUTCOME', intent: { intentId: g!.intentId, version: g!.version, digest: g!.digest }, evidence: [{ kind: 'OUTCOME_OBSERVED', ref: 'qualified openings on two unlike goals' }], producer: 'probe', scope: { system: true, examples: ['wst_a', 'wst_b'] } }, g!);
+      const activity = judgeClaim({ kind: 'PROGRESS', subject: 'RESEARCH_OUTCOME', intent: { intentId: g!.intentId, version: g!.version, digest: g!.digest }, evidence: [{ kind: 'ACTIVITY_COUNT', ref: '400 fragments done' }], producer: 'probe' }, g!);
+      probe('unfamiliar-variations', sameTwice.verdict === 'REFUSE' && two.verdict === 'PASS' && activity.verdict === 'REFUSE', `one example repeated=${sameTwice.verdict}; two unlike objectives=${two.verdict}; activity as progress=${activity.verdict} (${activity.violations[0]?.code ?? '-'})`);
+      // 5. Corrected work proceeds after the earlier rejections, and restart/resume preserves the objective.
+      const again = await ro.runResearchFunnel(goal!);
+      probe('corrected-work-proceeds', again.recorded, `recorded=${again.recorded} reason="${again.reason}"`);
+      const stamped = (await workstreamEventsOfKind(goal!, ro.FUNNEL_EVENT, '1970-01-01T00:00:00.000Z', 10)).map((e) => (e.detail as { intent?: { digest?: string } }).intent?.digest ?? null);
+      const current = stamped.filter((d) => d === g!.digest).length;
+      probe('objective-preserved-across-processes', current >= 2, `${current} of the last ${stamped.length} passes carry ${g!.digest.slice(0, 12)} (written by this process and by the server's own tick); superseded passes kept=${rep.intent?.supersededPasses ?? '?'}`);
+      // 6. The failure system detected and recorded every hold.
+      // A PREVENTED hold did its job; a DETECTED divergence (the milestone drift) is also investigated and routed by
+      // the failure memory's own `reportFailure` to the owner of the defective interpretation.
+      const events = await listFailureEvents({ sinceIso: started, goalId: goal!, mechanismIds: ['M-INSTRUCTION-DRIFT'], limit: 200 });
+      const prevented = events.filter((e) => e.kind === 'PREVENTED').length;
+      const detected = events.filter((e) => e.kind === 'DETECTED').length;
+      probe('failure-memory-detects-and-routes', prevented >= 2 && detected >= 1, `${prevented} PREVENTED and ${detected} DETECTED (investigated and routed) M-INSTRUCTION-DRIFT event(s) on ${goal} since ${started}`);
+      const failed = results.filter((r) => !r[1]);
+      if (failed.length) fail(`${failed.length} probe(s) failed: ${failed.map((r) => r[0]).join(', ')}`);
+      break;
+    }
     case 'research report': {
       const goal = rest[0];
       if (!goal) fail('research report needs --subject wst_…');

@@ -25,8 +25,9 @@ and append-only rows do not already give (restart-safe schedule derived from row
 ## 2. Governing objectives (read from `owner_intents`, never imported across)
 
 - PLANNING_SYSTEM — `INT-PLANNING-SYSTEM` v2, `INT-PLANNER-READINESS` v2.
-- RESEARCH_SYSTEM — **no registered intent** at build time (the research audit of 2026-12-01 found the same). Shown as
-  finding NO_GOVERNING_INTENT, owner REFEREE; matched automatically by `INT-RESEARCH*` once registered.
+- RESEARCH_SYSTEM — `INT-RESEARCH-SYSTEM` v1, registered by the research session (PR #1477, merged 2026-12-01
+  during this work); the coordinator matched it by id with no change. Before that merge it showed NO_GOVERNING_INTENT
+  (owner REFEREE), as the research audit of 2026-12-01 had found.
 - COMMERCIAL_GOAL — each live REVENUE_DIRECT goal's own row; `INT-FINANCIAL-90` only binds a goal that asks for it.
 - SUPPORT_INFRASTRUCTURE — `INT-INSTRUCTION-FIDELITY`, `INT-INSTRUCTION-REFEREE`, `INT-COORDINATOR`.
 
