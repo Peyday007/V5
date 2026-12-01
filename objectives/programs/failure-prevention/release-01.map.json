@@ -1,0 +1,3104 @@
+{
+ "source": {
+  "path": "objectives/programs/failure-prevention/release-01.md",
+  "sha256": "4dc03b8a318d504e617096f3c311ab0eabba30388727753b480932a9b2bd32d1"
+ },
+ "requirements": [
+  {
+   "key": "FP-SCOPE-01",
+   "kind": "CAPABILITY",
+   "title": "One shared, permanent failure-prevention and recovery mechanism, integrated into both the planning and the research cycle in this assignment — no standalone module",
+   "subsystem": "scope",
+   "source": [
+    "S-0001",
+    "S-0004"
+   ],
+   "quote": null,
+   "behavior": "One shared, permanent failure-prevention and recovery mechanism, integrated into both the planning and the research cycle in this assignment — no standalone module",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts",
+     "server/services/failureMemory/cycles.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts — One catalog + one table + one guard; called from the planning and research entry points listed in cycles.ts."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-scope-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts",
+   "note": "One catalog + one table + one guard; called from the planning and research entry points listed in cycles.ts.",
+   "lines": "L1-L9"
+  },
+  {
+   "key": "FP-OUT-01",
+   "kind": "CAPABILITY",
+   "title": "Prevent established mechanisms where detectable; detect emerging failures; investigate, repair, verify, resume and retain the lesson",
+   "subsystem": "out",
+   "source": [
+    "S-0002"
+   ],
+   "quote": null,
+   "behavior": "Prevent established mechanisms where detectable; detect emerging failures; investigate, repair, verify, resume and retain the lesson",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-out-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "",
+   "lines": "L5-L5"
+  },
+  {
+   "key": "FP-OUT-02",
+   "kind": "CAPABILITY",
+   "title": "The owner does not notice faults, write repair prompts, advance stages or shuttle information",
+   "subsystem": "out",
+   "source": [
+    "S-0003"
+   ],
+   "quote": null,
+   "behavior": "The owner does not notice faults, write repair prompts, advance stages or shuttle information",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/guard.ts",
+     "server/services/improvement/loop.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\" — Detection → investigation → improvement candidate → resume, with no person in the path."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-out-02",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\"",
+   "note": "Detection → investigation → improvement candidate → resume, with no person in the path.",
+   "lines": "L7-L7"
+  },
+  {
+   "key": "FP-PRES-01",
+   "kind": "CAPABILITY",
+   "title": "Read the instructions and policies; preserve the assignment in the objective/work-record structure with coverage, references, unresolved items and evidence",
+   "subsystem": "pres",
+   "source": [
+    "S-0005"
+   ],
+   "quote": null,
+   "behavior": "Read the instructions and policies; preserve the assignment in the objective/work-record structure with coverage, references, unresolved items and evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/release-01.md",
+     "objectives/programs/failure-prevention/LEDGER.md",
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failurePreventionLedger.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-pres-01",
+     "statement": "npx vitest run tests/failurePreventionLedger.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failurePreventionLedger.test.ts",
+   "note": "",
+   "lines": "L13-L13"
+  },
+  {
+   "key": "FP-PRES-02",
+   "kind": "CAPABILITY",
+   "title": "Inspect canonical code and actual callers; historical incidents are seed evidence; reuse verified repairs and tests",
+   "subsystem": "pres",
+   "source": [
+    "S-0006"
+   ],
+   "quote": null,
+   "behavior": "Inspect canonical code and actual callers; historical incidents are seed evidence; reuse verified repairs and tests",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\" — Each mechanism links its existing repair revision and regression tests; every linked test file is checked to exist."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-pres-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\"",
+   "note": "Each mechanism links its existing repair revision and regression tests; every linked test file is checked to exist.",
+   "lines": "L15-L15"
+  },
+  {
+   "key": "FP-PRES-03",
+   "kind": "CAPABILITY",
+   "title": "Concise root instructions; detailed records outside; resume from the preserved assignment",
+   "subsystem": "pres",
+   "source": [
+    "S-0007"
+   ],
+   "quote": null,
+   "behavior": "Concise root instructions; detailed records outside; resume from the preserved assignment",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "CLAUDE.md",
+     "objectives/programs/failure-prevention/WORK-RECORD.md",
+     ".claude/hooks/restore-objective.mjs"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/claudeMdBudget.test.ts — One pointer added to CLAUDE.md item 11."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-pres-03",
+     "statement": "npx vitest run tests/claudeMdBudget.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/claudeMdBudget.test.ts",
+   "note": "One pointer added to CLAUDE.md item 11.",
+   "lines": "L17-L17"
+  },
+  {
+   "key": "FP-PRES-04",
+   "kind": "CAPABILITY",
+   "title": "No new revenue target, deadline, budget or financial threshold; goal constraints and permissions kept separate",
+   "subsystem": "pres",
+   "source": [
+    "S-0008"
+   ],
+   "quote": null,
+   "behavior": "No new revenue target, deadline, budget or financial threshold; goal constraints and permissions kept separate",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"carries no goal\" — The catalog holds no goal field; goal scope exists only on run-time rows."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-pres-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"carries no goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"carries no goal\"",
+   "note": "The catalog holds no goal field; goal scope exists only on run-time rows.",
+   "lines": "L19-L19"
+  },
+  {
+   "key": "FP-REUSE-01",
+   "kind": "CAPABILITY",
+   "title": "Inspect and extend incidents.ts, repos/engineering.ts, domain/engineering.ts and its preflight/evidence tools",
+   "subsystem": "reuse",
+   "source": [
+    "S-0009",
+    "S-0010",
+    "S-0011",
+    "S-0012"
+   ],
+   "quote": null,
+   "behavior": "Inspect and extend incidents.ts, repos/engineering.ts, domain/engineering.ts and its preflight/evidence tools",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/engineering.ts",
+     "server/mcp/engineeringTools.ts",
+     "scripts/engineering.ts",
+     "server/services/infra/incidents.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\" — Preflight, MCP preflight and the Factory envelope carry knownFailures; the CLI gains `failures`. incidents.ts stays the infra-outage owner (M-DB-CONTENTION links it); engineering_evidence stays per-property proof — neither holds a failure mechanism, so failure_events was added (see decisions)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-reuse-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\"",
+   "note": "Preflight, MCP preflight and the Factory envelope carry knownFailures; the CLI gains `failures`. incidents.ts stays the infra-outage owner (M-DB-CONTENTION links it); engineering_evidence stays per-property proof — neither holds a failure mechanism, so failure_events was added (see decisions).",
+   "lines": "L23-L26"
+  },
+  {
+   "key": "FP-REUSE-02",
+   "kind": "CAPABILITY",
+   "title": "Inspect server/services/memory/*",
+   "subsystem": "reuse",
+   "source": [
+    "S-0013"
+   ],
+   "quote": null,
+   "behavior": "Inspect server/services/memory/*",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — Assessed: the owner’s conversation-history memory (§historical memory), scoped to one person, not a technical failure record; not reused, not duplicated."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-reuse-02",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "Assessed: the owner’s conversation-history memory (§historical memory), scoped to one person, not a technical failure record; not reused, not duplicated.",
+   "lines": "L27-L27"
+  },
+  {
+   "key": "FP-REUSE-03",
+   "kind": "CAPABILITY",
+   "title": "Extend improvement.ts, loop.ts, scoreboard.ts and planningCycle.ts",
+   "subsystem": "reuse",
+   "source": [
+    "S-0014",
+    "S-0015",
+    "S-0016"
+   ],
+   "quote": null,
+   "behavior": "Extend improvement.ts, loop.ts, scoreboard.ts and planningCycle.ts",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/loop.ts",
+     "server/domain/improvement.ts",
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\" — failureMemoryWeaknesses beside the statistical detectors; planningCycle routing unchanged (its BRAIN_DEFECT path is kept)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-reuse-03",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\"",
+   "note": "failureMemoryWeaknesses beside the statistical detectors; planningCycle routing unchanged (its BRAIN_DEFECT path is kept).",
+   "lines": "L28-L30"
+  },
+  {
+   "key": "FP-REUSE-04",
+   "kind": "CAPABILITY",
+   "title": "Planning/research continuation, evidence acceptance and completion paths",
+   "subsystem": "reuse",
+   "source": [
+    "S-0017"
+   ],
+   "quote": null,
+   "behavior": "Planning/research continuation, evidence acceptance and completion paths",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/cash/answers.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-reuse-04",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts",
+   "note": "",
+   "lines": "L31-L31"
+  },
+  {
+   "key": "FP-REUSE-05",
+   "kind": "CAPABILITY",
+   "title": "Existing queue, leases, engineering workers, regression benches and release controls",
+   "subsystem": "reuse",
+   "source": [
+    "S-0018"
+   ],
+   "quote": null,
+   "behavior": "Existing queue, leases, engineering workers, regression benches and release controls",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/loop.ts",
+     "server/repos/workQueue.ts",
+     "scripts/release-wait.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\" — Repairs go through the improvement loop → Factory; no new queue or worker."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-reuse-05",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "Repairs go through the improvement loop → Factory; no new queue or worker.",
+   "lines": "L32-L32"
+  },
+  {
+   "key": "FP-SHARED-01",
+   "kind": "CAPABILITY",
+   "title": "One shared failure memory with goal-scoped application; a general lesson protects both cycles; one goal’s terms never another’s",
+   "subsystem": "shared",
+   "source": [
+    "S-0019"
+   ],
+   "quote": null,
+   "behavior": "One shared failure memory with goal-scoped application; a general lesson protects both cycles; one goal’s terms never another’s",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-shared-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\"",
+   "note": "",
+   "lines": "L34-L34"
+  },
+  {
+   "key": "FP-SHARED-02",
+   "kind": "CAPABILITY",
+   "title": "No duplicate database, scheduler, coordinator or observability platform; add only missing structure",
+   "subsystem": "shared",
+   "source": [
+    "S-0020"
+   ],
+   "quote": null,
+   "behavior": "No duplicate database, scheduler, coordinator or observability platform; add only missing structure",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/db/migrations/166_failure_memory.sql",
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\" — One table in the existing database; no scheduler (checks run inside existing ticks and calls)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-shared-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0020",
+     "question": "The source says \"reasonably\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\"",
+   "note": "One table in the existing database; no scheduler (checks run inside existing ticks and calls).",
+   "lines": "L36-L36"
+  },
+  {
+   "key": "FP-REPO-01",
+   "kind": "CAPABILITY",
+   "title": "Assess temporal/dbos, inspect_ai, Prefect, promptfoo, SigNoz against an actual unmet requirement; use the cheapest adequate existing component",
+   "subsystem": "repo",
+   "source": [
+    "S-0021",
+    "S-0022",
+    "S-0023",
+    "S-0024",
+    "S-0025"
+   ],
+   "quote": null,
+   "behavior": "Assess temporal/dbos, inspect_ai, Prefect, promptfoo, SigNoz against an actual unmet requirement; use the cheapest adequate existing component",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — None adopted: no durable-execution gap was demonstrated (leases, continuation and append-only rows already resume), and the existing benches/tests cover evaluation."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-repo-01",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "None adopted: no durable-execution gap was demonstrated (leases, continuation and append-only rows already resume), and the existing benches/tests cover evaluation.",
+   "lines": "L40-L45"
+  },
+  {
+   "key": "FP-CON-01",
+   "kind": "CAPABILITY",
+   "title": "Preserve subscription Claude access and RunPod paths; no paid model API; lookup and checks need no model call or GPU",
+   "subsystem": "con",
+   "source": [
+    "S-0026"
+   ],
+   "quote": null,
+   "behavior": "Preserve subscription Claude access and RunPod paths; no paid model API; lookup and checks need no model call or GPU",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "SUFFICIENT (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\" — Matching and checks are deterministic code; no model call in the module."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-con-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "SUFFICIENT",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\"",
+   "note": "Matching and checks are deterministic code; no model call in the module.",
+   "lines": "L47-L47"
+  },
+  {
+   "key": "FP-CON-02",
+   "kind": "CAPABILITY",
+   "title": "No new purchases, accounts, customer contact or compute spending; apply existing authority",
+   "subsystem": "con",
+   "source": [
+    "S-0027"
+   ],
+   "quote": null,
+   "behavior": "No new purchases, accounts, customer contact or compute spending; apply existing authority",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — None performed."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-con-02",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "None performed.",
+   "lines": "L49-L49"
+  },
+  {
+   "key": "FP-REC-01",
+   "kind": "CAPABILITY",
+   "title": "Durable records in existing storage: stable mechanism IDs and individual observations",
+   "subsystem": "rec",
+   "source": [
+    "S-0028",
+    "S-0029"
+   ],
+   "quote": null,
+   "behavior": "Durable records in existing storage: stable mechanism IDs and individual observations",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/repos/failureMemory.ts",
+     "server/db/migrations/166_failure_memory.sql"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\"",
+   "note": "",
+   "lines": "L53-L54"
+  },
+  {
+   "key": "FP-REC-02",
+   "kind": "CAPABILITY",
+   "title": "Boundary, capability, operation, signatures; original evidence and provenance",
+   "subsystem": "rec",
+   "source": [
+    "S-0030",
+    "S-0031"
+   ],
+   "quote": null,
+   "behavior": "Boundary, capability, operation, signatures; original evidence and provenance",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\"",
+   "note": "",
+   "lines": "L55-L56"
+  },
+  {
+   "key": "FP-REC-03",
+   "kind": "CAPABILITY",
+   "title": "Confirmed/suspected/unknown cause; applicable code, configuration, environment and goal scope",
+   "subsystem": "rec",
+   "source": [
+    "S-0032",
+    "S-0033"
+   ],
+   "quote": null,
+   "behavior": "Confirmed/suspected/unknown cause; applicable code, configuration, environment and goal scope",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/repos/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-03",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\"",
+   "note": "",
+   "lines": "L57-L58"
+  },
+  {
+   "key": "FP-REC-04",
+   "kind": "CAPABILITY",
+   "title": "Invariant; prevention/detection check and responsible component",
+   "subsystem": "rec",
+   "source": [
+    "S-0034",
+    "S-0035"
+   ],
+   "quote": null,
+   "behavior": "Invariant; prevention/detection check and responsible component",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\"",
+   "note": "",
+   "lines": "L59-L60"
+  },
+  {
+   "key": "FP-REC-05",
+   "kind": "CAPABILITY",
+   "title": "Reproduction, regression and changed-context tests; repair revision and verification evidence",
+   "subsystem": "rec",
+   "source": [
+    "S-0036",
+    "S-0037"
+   ],
+   "quote": null,
+   "behavior": "Reproduction, regression and changed-context tests; repair revision and verification evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-05",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\"",
+   "note": "",
+   "lines": "L61-L62"
+  },
+  {
+   "key": "FP-REC-06",
+   "kind": "CAPABILITY",
+   "title": "Recurrence history, status, owner intervention; conditions for invalidation, reconsideration or reopening",
+   "subsystem": "rec",
+   "source": [
+    "S-0038",
+    "S-0039"
+   ],
+   "quote": null,
+   "behavior": "Recurrence history, status, owner intervention; conditions for invalidation, reconsideration or reopening",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts",
+     "server/repos/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\" — REPAIRED/VERIFIED/REOPENED rows; every mechanism names reopenWhen."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-06",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "REPAIRED/VERIFIED/REOPENED rows; every mechanism names reopenWhen.",
+   "lines": "L63-L64"
+  },
+  {
+   "key": "FP-REC-07",
+   "kind": "CAPABILITY",
+   "title": "Observations, hypotheses, confirmed causes, repairs and demonstrated prevention distinct; contradictory evidence kept",
+   "subsystem": "rec",
+   "source": [
+    "S-0040"
+   ],
+   "quote": null,
+   "behavior": "Observations, hypotheses, confirmed causes, repairs and demonstrated prevention distinct; contradictory evidence kept",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/db/migrations/166_failure_memory.sql"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\" — Append-only rows (invariant 17)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-rec-07",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\"",
+   "note": "Append-only rows (invariant 17).",
+   "lines": "L66-L66"
+  },
+  {
+   "key": "FP-MATCH-01",
+   "kind": "CAPABILITY",
+   "title": "Matching by operation, resource, configuration, failure code, lineage and evidence — not text similarity",
+   "subsystem": "match",
+   "source": [
+    "S-0041"
+   ],
+   "quote": null,
+   "behavior": "Matching by operation, resource, configuration, failure code, lineage and evidence — not text similarity",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-match-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\"",
+   "note": "",
+   "lines": "L68-L68"
+  },
+  {
+   "key": "FP-MATCH-02",
+   "kind": "CAPABILITY",
+   "title": "Model-assisted matching only as a suggestion; never certifies a cause",
+   "subsystem": "match",
+   "source": [
+    "S-0042"
+   ],
+   "quote": null,
+   "behavior": "Model-assisted matching only as a suggestion; never certifies a cause",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\" — certified only when code and operation both match a CONFIRMED mechanism; no model call used."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-match-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"similar words with nothing structural\"",
+   "note": "certified only when code and operation both match a CONFIRMED mechanism; no model call used.",
+   "lines": "L70-L70"
+  },
+  {
+   "key": "FP-MATCH-03",
+   "kind": "CAPABILITY",
+   "title": "Retrieve applicable lessons at the relevant decision; never load all history or run every regression",
+   "subsystem": "match",
+   "source": [
+    "S-0043"
+   ],
+   "quote": null,
+   "behavior": "Retrieve applicable lessons at the relevant decision; never load all history or run every regression",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"retrieves the lessons for one decision\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-match-03",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"retrieves the lessons for one decision\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"retrieves the lessons for one decision\"",
+   "note": "",
+   "lines": "L72-L72"
+  },
+  {
+   "key": "FP-PREV-01",
+   "kind": "CAPABILITY",
+   "title": "Engineering preflight: related incidents, existing fixes, affected paths, relevant regression evidence",
+   "subsystem": "prev",
+   "source": [
+    "S-0044",
+    "S-0045"
+   ],
+   "quote": null,
+   "behavior": "Engineering preflight: related incidents, existing fixes, affected paths, relevant regression evidence",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/engineering.ts",
+     "server/mcp/engineeringTools.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"shows the mechanisms a change touches\"",
+   "note": "",
+   "lines": "L76-L77"
+  },
+  {
+   "key": "FP-PREV-02",
+   "kind": "CAPABILITY",
+   "title": "Assignment/preparation: capabilities, permissions, environment, compatible configuration, dependencies",
+   "subsystem": "prev",
+   "source": [
+    "S-0046"
+   ],
+   "quote": null,
+   "behavior": "Assignment/preparation: capabilities, permissions, environment, compatible configuration, dependencies",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\" — CONTRACT_TERMS_SOURCED in both cycles; authority at preflight; recipe/hardware and pod identity stay test guards (TEST_GUARDED)."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-02",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\"",
+   "note": "CONTRACT_TERMS_SOURCED in both cycles; authority at preflight; recipe/hardware and pod identity stay test guards (TEST_GUARDED).",
+   "lines": "L78-L78"
+  },
+  {
+   "key": "FP-PREV-03",
+   "kind": "CAPABILITY",
+   "title": "Result acceptance: what evidence establishes, source applicability, uncertain effects",
+   "subsystem": "prev",
+   "source": [
+    "S-0047"
+   ],
+   "quote": null,
+   "behavior": "Result acceptance: what evidence establishes, source applicability, uncertain effects",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "server/services/cash/answers.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-03",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\"",
+   "note": "",
+   "lines": "L79-L79"
+  },
+  {
+   "key": "FP-PREV-04",
+   "kind": "CAPABILITY",
+   "title": "Progress monitoring: accepted output, unresolved decisive requirements, unavailable workers, ineffective repeated approaches",
+   "subsystem": "prev",
+   "source": [
+    "S-0048"
+   ],
+   "quote": null,
+   "behavior": "Progress monitoring: accepted output, unresolved decisive requirements, unavailable workers, ineffective repeated approaches",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/planning/planningMeter.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\"",
+   "note": "",
+   "lines": "L80-L80"
+  },
+  {
+   "key": "FP-PREV-05",
+   "kind": "CAPABILITY",
+   "title": "Completion/release: original outcome, actual evidence consumption, integrated verification",
+   "subsystem": "prev",
+   "source": [
+    "S-0049"
+   ],
+   "quote": null,
+   "behavior": "Completion/release: original outcome, actual evidence consumption, integrated verification",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-05",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\"",
+   "note": "",
+   "lines": "L81-L81"
+  },
+  {
+   "key": "FP-PREV-06",
+   "kind": "CAPABILITY",
+   "title": "Deterministic invariants enforced in code; judgment grounded and independently checked; no memo-only lessons",
+   "subsystem": "prev",
+   "source": [
+    "S-0050"
+   ],
+   "quote": null,
+   "behavior": "Deterministic invariants enforced in code; judgment grounded and independently checked; no memo-only lessons",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-06",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\"",
+   "note": "",
+   "lines": "L83-L83"
+  },
+  {
+   "key": "FP-PREV-07",
+   "kind": "CAPABILITY",
+   "title": "Detect before owner-facing: incompatible configuration, stale identity, lost handoffs, unsourced constraints, impossible transitions, stalled work, misleading readiness",
+   "subsystem": "prev",
+   "source": [
+    "S-0051"
+   ],
+   "quote": null,
+   "behavior": "Detect before owner-facing: incompatible configuration, stale identity, lost handoffs, unsourced constraints, impossible transitions, stalled work, misleading readiness",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-prev-07",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"terms, routes, dependencies\"",
+   "note": "",
+   "lines": "L85-L85"
+  },
+  {
+   "key": "FP-REACT-01",
+   "kind": "CAPABILITY",
+   "title": "An unfamiliar failure initiates investigation with no historical match",
+   "subsystem": "react",
+   "source": [
+    "S-0052"
+   ],
+   "quote": null,
+   "behavior": "An unfamiliar failure initiates investigation with no historical match",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/guard.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/goals/plan.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"an unfamiliar failure in a research pass\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unfamiliar failure in a research pass\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unfamiliar failure in a research pass\"",
+   "note": "",
+   "lines": "L89-L89"
+  },
+  {
+   "key": "FP-REACT-02",
+   "kind": "CAPABILITY",
+   "title": "Preserve the goal and useful work; distinguish transient, capability/configuration, broken software/handoff, invalid evidence, negative findings, missing information/owner authority",
+   "subsystem": "react",
+   "source": [
+    "S-0053",
+    "S-0054",
+    "S-0055",
+    "S-0056",
+    "S-0057",
+    "S-0058",
+    "S-0059"
+   ],
+   "quote": null,
+   "behavior": "Preserve the goal and useful work; distinguish transient, capability/configuration, broken software/handoff, invalid evidence, negative findings, missing information/owner authority",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\"",
+   "note": "",
+   "lines": "L91-L97"
+  },
+  {
+   "key": "FP-REACT-03",
+   "kind": "CAPABILITY",
+   "title": "Research missing diagnostics; trace the first blocked transition; smallest defensible repair, reroute or redesign",
+   "subsystem": "react",
+   "source": [
+    "S-0060"
+   ],
+   "quote": null,
+   "behavior": "Research missing diagnostics; trace the first blocked transition; smallest defensible repair, reroute or redesign",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\" — firstBlockedTransition and a route per class."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-03",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\"",
+   "note": "firstBlockedTransition and a route per class.",
+   "lines": "L99-L99"
+  },
+  {
+   "key": "FP-REACT-04",
+   "kind": "CAPABILITY",
+   "title": "Existing engineering workers repair; verify the failed journey and regressions; resume the goal; unaffected work continues",
+   "subsystem": "react",
+   "source": [
+    "S-0061"
+   ],
+   "quote": null,
+   "behavior": "Existing engineering workers repair; verify the failed journey and regressions; resume the goal; unaffected work continues",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/loop.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-04",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "",
+   "lines": "L101-L101"
+  },
+  {
+   "key": "FP-REACT-05",
+   "kind": "CAPABILITY",
+   "title": "No unchanged retries, masked outages, fabricated evidence, suppressed findings or loosened criteria",
+   "subsystem": "react",
+   "source": [
+    "S-0062"
+   ],
+   "quote": null,
+   "behavior": "No unchanged retries, masked outages, fabricated evidence, suppressed findings or loosened criteria",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-05",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\"",
+   "note": "",
+   "lines": "L103-L103"
+  },
+  {
+   "key": "FP-REACT-06",
+   "kind": "CAPABILITY",
+   "title": "Unanswered research is not a defect; MISSING/ADVERSE_EVIDENCE never conceals a broken connection",
+   "subsystem": "react",
+   "source": [
+    "S-0063"
+   ],
+   "quote": null,
+   "behavior": "Unanswered research is not a defect; MISSING/ADVERSE_EVIDENCE never conceals a broken connection",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/cycles.ts",
+     "server/services/planning/sessionPlanning.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-06",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\"",
+   "note": "",
+   "lines": "L105-L105"
+  },
+  {
+   "key": "FP-REACT-07",
+   "kind": "CAPABILITY",
+   "title": "A confirmed current-goal blocker is actionable without recurrence on three goals; thresholds kept for prioritization",
+   "subsystem": "react",
+   "source": [
+    "S-0064"
+   ],
+   "quote": null,
+   "behavior": "A confirmed current-goal blocker is actionable without recurrence on three goals; thresholds kept for prioritization",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/improvement/loop.ts",
+     "server/domain/improvement.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-07",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\""
+    }
+   ],
+   "ambiguities": [
+    {
+     "item": "S-0064",
+     "question": "The source says \"where appropriate\".",
+     "interpretation": "Brain judges fitness per case from evidence and records the judgment; no fixed rule is implied, and an example is never a whitelist."
+    }
+   ],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\"",
+   "note": "",
+   "lines": "L107-L107"
+  },
+  {
+   "key": "FP-REACT-08",
+   "kind": "CAPABILITY",
+   "title": "A repair strategy without progress is reassessed; no unbounded retry or self-editing loop",
+   "subsystem": "react",
+   "source": [
+    "S-0065"
+   ],
+   "quote": null,
+   "behavior": "A repair strategy without progress is reassessed; no unbounded retry or self-editing loop",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\" — MAX_SAME_INPUT_ATTEMPTS → REASSESS_STRATEGY; the loop’s MAX_ATTEMPTS and method-inadequacy judgment bound repairs."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-08",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"never repeats an unchanged input\"",
+   "note": "MAX_SAME_INPUT_ATTEMPTS → REASSESS_STRATEGY; the loop’s MAX_ATTEMPTS and method-inadequacy judgment bound repairs.",
+   "lines": "L109-L109"
+  },
+  {
+   "key": "FP-REACT-09",
+   "kind": "CAPABILITY",
+   "title": "Surface a genuine owner-only blocker only after authorized remedies; name it exactly; continue independent work",
+   "subsystem": "react",
+   "source": [
+    "S-0066"
+   ],
+   "quote": null,
+   "behavior": "Surface a genuine owner-only blocker only after authorized remedies; name it exactly; continue independent work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-react-09",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"classifies the six kinds\"",
+   "note": "",
+   "lines": "L111-L111"
+  },
+  {
+   "key": "FP-LEARN-01",
+   "kind": "CAPABILITY",
+   "title": "After a repair, link it to mechanism, check, test and affected paths",
+   "subsystem": "learn",
+   "source": [
+    "S-0067"
+   ],
+   "quote": null,
+   "behavior": "After a repair, link it to mechanism, check, test and affected paths",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/guard.ts",
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-learn-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "",
+   "lines": "L115-L115"
+  },
+  {
+   "key": "FP-LEARN-02",
+   "kind": "CAPABILITY",
+   "title": "Verify a changed-context case and a valid case that must not be blocked; reuse evidence; retain across sessions and goals",
+   "subsystem": "learn",
+   "source": [
+    "S-0068"
+   ],
+   "quote": null,
+   "behavior": "Verify a changed-context case and a valid case that must not be blocked; reuse evidence; retain across sessions and goals",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-learn-02",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\"",
+   "note": "",
+   "lines": "L117-L117"
+  },
+  {
+   "key": "FP-LEARN-03",
+   "kind": "CAPABILITY",
+   "title": "No permanent blacklist after one failure; scoped lessons with reopening conditions",
+   "subsystem": "learn",
+   "source": [
+    "S-0069"
+   ],
+   "quote": null,
+   "behavior": "No permanent blacklist after one failure; scoped lessons with reopening conditions",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-learn-03",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps observation, hypothesis\"",
+   "note": "",
+   "lines": "L119-L119"
+  },
+  {
+   "key": "FP-LEARN-04",
+   "kind": "CAPABILITY",
+   "title": "Track whether a check is invoked and a repair reaches its consumer; a rule with no reader is a defect",
+   "subsystem": "learn",
+   "source": [
+    "S-0070"
+   ],
+   "quote": null,
+   "behavior": "Track whether a check is invoked and a repair reaches its consumer; a rule with no reader is a defect",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/repos/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\" — Integration audit test + neverInvoked in the report."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-learn-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\"",
+   "note": "Integration audit test + neverInvoked in the report.",
+   "lines": "L121-L121"
+  },
+  {
+   "key": "FP-SEED-01",
+   "kind": "CAPABILITY",
+   "title": "Seed eight families and thirty observations at their evidence level; cascades not counted as independent",
+   "subsystem": "seed",
+   "source": [
+    "S-0071",
+    "S-0072",
+    "S-0073"
+   ],
+   "quote": null,
+   "behavior": "Seed eight families and thirty observations at their evidence level; cascades not counted as independent",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-01",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\"",
+   "note": "",
+   "lines": "L125-L167"
+  },
+  {
+   "key": "FP-SEED-02",
+   "kind": "CAPABILITY",
+   "title": "Primary sources: incident documents, both work records, PR #1424/#1432, planningCycle.ts history",
+   "subsystem": "seed",
+   "source": [
+    "S-0074",
+    "S-0075",
+    "S-0076",
+    "S-0077",
+    "S-0078",
+    "S-0079",
+    "S-0080",
+    "S-0081"
+   ],
+   "quote": null,
+   "behavior": "Primary sources: incident documents, both work records, PR #1424/#1432, planningCycle.ts history",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\" — Each observation cites its source; the three incident documents are checked to exist."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\"",
+   "note": "Each observation cites its source; the three incident documents are checked to exist.",
+   "lines": "L171-L178"
+  },
+  {
+   "key": "FP-SEED-03",
+   "kind": "CAPABILITY",
+   "title": "Reconcile the 5db905c snapshot against current code",
+   "subsystem": "seed",
+   "source": [
+    "S-0082"
+   ],
+   "quote": null,
+   "behavior": "Reconcile the 5db905c snapshot against current code",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — Branch based on ed0557f (canonical, after 5db905c); reconciliation in the work record."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-03",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "Branch based on ed0557f (canonical, after 5db905c); reconciliation in the work record.",
+   "lines": "L180-L180"
+  },
+  {
+   "key": "FP-SEED-04",
+   "kind": "CAPABILITY",
+   "title": "R18–R21 are owner reports, R29 needs diagnosis; historical documents are not live state",
+   "subsystem": "seed",
+   "source": [
+    "S-0083"
+   ],
+   "quote": null,
+   "behavior": "R18–R21 are owner reports, R29 needs diagnosis; historical documents are not live state",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"keeps all thirty observations\"",
+   "note": "",
+   "lines": "L182-L184"
+  },
+  {
+   "key": "FP-SEED-05",
+   "kind": "CAPABILITY",
+   "title": "The planningDefectWeaknesses limitation: inspect other detectors, choose the smallest extension",
+   "subsystem": "seed",
+   "source": [
+    "S-0084"
+   ],
+   "quote": null,
+   "behavior": "The planningDefectWeaknesses limitation: inspect other detectors, choose the smallest extension",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/improvement.ts",
+     "server/domain/failureMemory.ts",
+     "server/services/improvement/loop.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\" — originate.ts GOAL_CONSTRAINT needs 5 days; the smallest extension is a second intake for confirmed current-goal blockers."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-05",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"a confirmed broken-software blocker\"",
+   "note": "originate.ts GOAL_CONSTRAINT needs 5 days; the smallest extension is a second intake for confirmed current-goal blockers.",
+   "lines": "L186-L187"
+  },
+  {
+   "key": "FP-SEED-06",
+   "kind": "CAPABILITY",
+   "title": "A recent window never erases permanent lessons; prevalence separate from retained knowledge",
+   "subsystem": "seed",
+   "source": [
+    "S-0085"
+   ],
+   "quote": null,
+   "behavior": "A recent window never erases permanent lessons; prevalence separate from retained knowledge",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-seed-06",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\"",
+   "note": "",
+   "lines": "L189-L189"
+  },
+  {
+   "key": "FP-VER-01",
+   "kind": "CAPABILITY",
+   "title": "Through the actual entry points: a relevant historical lesson retrieved and its check executed",
+   "subsystem": "ver",
+   "source": [
+    "S-0086",
+    "S-0087"
+   ],
+   "quote": null,
+   "behavior": "Through the actual entry points: a relevant historical lesson retrieved and its check executed",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"sets up a goal through the planning path\"",
+   "note": "",
+   "lines": "L193-L194"
+  },
+  {
+   "key": "FP-VER-02",
+   "kind": "CAPABILITY",
+   "title": "A known bad condition prevented",
+   "subsystem": "ver",
+   "source": [
+    "S-0088"
+   ],
+   "quote": null,
+   "behavior": "A known bad condition prevented",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/answers.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-02",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\"",
+   "note": "",
+   "lines": "L195-L195"
+  },
+  {
+   "key": "FP-VER-03",
+   "kind": "CAPABILITY",
+   "title": "A valid condition allowed",
+   "subsystem": "ver",
+   "source": [
+    "S-0089"
+   ],
+   "quote": null,
+   "behavior": "A valid condition allowed",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/cash/answers.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-03",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a valid answer is allowed\"",
+   "note": "",
+   "lines": "L196-L196"
+  },
+  {
+   "key": "FP-VER-04",
+   "kind": "CAPABILITY",
+   "title": "A previously unseen variant detected and handled",
+   "subsystem": "ver",
+   "source": [
+    "S-0090"
+   ],
+   "quote": null,
+   "behavior": "A previously unseen variant detected and handled",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/research/researchOperation.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-04",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"an unseen producer/consumer break\"",
+   "note": "",
+   "lines": "L197-L197"
+  },
+  {
+   "key": "FP-VER-05",
+   "kind": "CAPABILITY",
+   "title": "A corrected result actually consumed downstream",
+   "subsystem": "ver",
+   "source": [
+    "S-0091"
+   ],
+   "quote": null,
+   "behavior": "A corrected result actually consumed downstream",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/cash/answers.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-05",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "",
+   "lines": "L198-L198"
+  },
+  {
+   "key": "FP-VER-06",
+   "kind": "CAPABILITY",
+   "title": "Restart/resume preserves the goal and the lesson",
+   "subsystem": "ver",
+   "source": [
+    "S-0092"
+   ],
+   "quote": null,
+   "behavior": "Restart/resume preserves the goal and the lesson",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/repos/failureMemory.ts",
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-06",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\"",
+   "note": "",
+   "lines": "L199-L199"
+  },
+  {
+   "key": "FP-VER-07",
+   "kind": "CAPABILITY",
+   "title": "The same lesson protects both cycles without leaking task-specific requirements",
+   "subsystem": "ver",
+   "source": [
+    "S-0093"
+   ],
+   "quote": null,
+   "behavior": "The same lesson protects both cycles without leaking task-specific requirements",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-07",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the same lesson protects the research cycle\"",
+   "note": "",
+   "lines": "L200-L200"
+  },
+  {
+   "key": "FP-VER-08",
+   "kind": "CAPABILITY",
+   "title": "A serious one-goal blocker reaches corrective work",
+   "subsystem": "ver",
+   "source": [
+    "S-0094"
+   ],
+   "quote": null,
+   "behavior": "A serious one-goal blocker reaches corrective work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/improvement/loop.ts",
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-08",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"the repair is delivered, the goal resumes\"",
+   "note": "",
+   "lines": "L201-L201"
+  },
+  {
+   "key": "FP-VER-09",
+   "kind": "CAPABILITY",
+   "title": "Unanswerable research remains honestly unresolved",
+   "subsystem": "ver",
+   "source": [
+    "S-0095"
+   ],
+   "quote": null,
+   "behavior": "Unanswerable research remains honestly unresolved",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/sessionPlanning.ts",
+     "server/services/failureMemory/cycles.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-09",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"unanswerable research remains honestly unresolved\"",
+   "note": "",
+   "lines": "L202-L202"
+  },
+  {
+   "key": "FP-VER-10",
+   "kind": "CAPABILITY",
+   "title": "Existing tests and real evidence first; synthetic injection isolated and labelled; no destructive faults or new costs",
+   "subsystem": "ver",
+   "source": [
+    "S-0096"
+   ],
+   "quote": null,
+   "behavior": "Existing tests and real evidence first; synthetic injection isolated and labelled; no destructive faults or new costs",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "tests/failureMemoryJourney.test.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts — Faults only in the test’s throwaway database, each labelled SYNTHETIC."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-ver-10",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts",
+   "note": "Faults only in the test’s throwaway database, each labelled SYNTHETIC.",
+   "lines": "L204-L204"
+  },
+  {
+   "key": "FP-VIS-01",
+   "kind": "CAPABILITY",
+   "title": "Extend existing reports: lessons consulted and checks executed",
+   "subsystem": "vis",
+   "source": [
+    "S-0097",
+    "S-0098"
+   ],
+   "quote": null,
+   "behavior": "Extend existing reports: lessons consulted and checks executed",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/planning/planningMeter.ts",
+     "server/services/research/researchOperation.ts",
+     "scripts/engineering.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\" — brain_planning_report, brain_research_report and `npm run engineering -- report|failures`."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-01",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\"",
+   "note": "brain_planning_report, brain_research_report and `npm run engineering -- report|failures`.",
+   "lines": "L208-L209"
+  },
+  {
+   "key": "FP-VIS-02",
+   "kind": "CAPABILITY",
+   "title": "Prevented, detected, repaired, recurring and unresolved failures",
+   "subsystem": "vis",
+   "source": [
+    "S-0099"
+   ],
+   "quote": null,
+   "behavior": "Prevented, detected, repaired, recurring and unresolved failures",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-02",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\"",
+   "note": "",
+   "lines": "L210-L210"
+  },
+  {
+   "key": "FP-VIS-03",
+   "kind": "CAPABILITY",
+   "title": "Evidence of resumed useful work",
+   "subsystem": "vis",
+   "source": [
+    "S-0100"
+   ],
+   "quote": null,
+   "behavior": "Evidence of resumed useful work",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/services/failureMemory/guard.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-03",
+     "statement": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemoryJourney.test.ts -t \"a restart preserves the goal\"",
+   "note": "",
+   "lines": "L211-L211"
+  },
+  {
+   "key": "FP-VIS-04",
+   "kind": "CAPABILITY",
+   "title": "Owner intervention",
+   "subsystem": "vis",
+   "source": [
+    "S-0101"
+   ],
+   "quote": null,
+   "behavior": "Owner intervention",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\"",
+   "note": "",
+   "lines": "L212-L212"
+  },
+  {
+   "key": "FP-VIS-05",
+   "kind": "CAPABILITY",
+   "title": "Lookup, checking and repair overhead",
+   "subsystem": "vis",
+   "source": [
+    "S-0102"
+   ],
+   "quote": null,
+   "behavior": "Lookup, checking and repair overhead",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts",
+     "server/repos/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-05",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\"",
+   "note": "",
+   "lines": "L213-L213"
+  },
+  {
+   "key": "FP-VIS-06",
+   "kind": "CAPABILITY",
+   "title": "False positives and invalidated lessons",
+   "subsystem": "vis",
+   "source": [
+    "S-0103"
+   ],
+   "quote": null,
+   "behavior": "False positives and invalidated lessons",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/domain/failureMemory.ts"
+    ],
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\" — FALSE_POSITIVE / INVALIDATED / REOPENED kinds counted; none recorded yet."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-06",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "EXTENDED",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"counts consulted lessons\"",
+   "note": "FALSE_POSITIVE / INVALIDATED / REOPENED kinds counted; none recorded yet.",
+   "lines": "L214-L214"
+  },
+  {
+   "key": "FP-VIS-07",
+   "kind": "CAPABILITY",
+   "title": "Measure outcome improvement, not incident volume or quiet logs",
+   "subsystem": "vis",
+   "source": [
+    "S-0104"
+   ],
+   "quote": null,
+   "behavior": "Measure outcome improvement, not incident volume or quiet logs",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — The report states that counts are not outcome; the planning/research reports’ own outcome measures (readiness, satisfied requirements, answer rate) are the measure."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-07",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "The report states that counts are not outcome; the planning/research reports’ own outcome measures (readiness, satisfied requirements, answer rate) are the measure.",
+   "lines": "L216-L216"
+  },
+  {
+   "key": "FP-VIS-08",
+   "kind": "CAPABILITY",
+   "title": "An early grounded estimate from the map and measured durations",
+   "subsystem": "vis",
+   "source": [
+    "S-0105"
+   ],
+   "quote": null,
+   "behavior": "An early grounded estimate from the map and measured durations",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-08",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "",
+   "lines": "L218-L218"
+  },
+  {
+   "key": "FP-VIS-09",
+   "kind": "CAPABILITY",
+   "title": "Prioritize the shared path, both integrations and consequential families; keep the full scope visible",
+   "subsystem": "vis",
+   "source": [
+    "S-0106"
+   ],
+   "quote": null,
+   "behavior": "Prioritize the shared path, both integrations and consequential families; keep the full scope visible",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/LEDGER.md",
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-vis-09",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "",
+   "lines": "L220-L220"
+  },
+  {
+   "key": "FP-FIN-01",
+   "kind": "CAPABILITY",
+   "title": "Follow engineering and release policies; preserve other sessions’ work; keep both cycles moving",
+   "subsystem": "fin",
+   "source": [
+    "S-0107"
+   ],
+   "quote": null,
+   "behavior": "Follow engineering and release policies; preserve other sessions’ work; keep both cycles moving",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-fin-01",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "",
+   "lines": "L224-L224"
+  },
+  {
+   "key": "FP-FIN-02",
+   "kind": "CAPABILITY",
+   "title": "Complete, connect both cycles, verify the released behavior, update the records",
+   "subsystem": "fin",
+   "source": [
+    "S-0108"
+   ],
+   "quote": null,
+   "behavior": "Complete, connect both cycles, verify the released behavior, update the records",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md — Release and production verification recorded in the work record."
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-fin-02",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "Release and production verification recorded in the work record.",
+   "lines": "L226-L226"
+  },
+  {
+   "key": "FP-FIN-03",
+   "kind": "CAPABILITY",
+   "title": "The final report: implemented/reused, where both integrations run, protections demonstrated, unfamiliar-failure handling observed, unresolved, revision/evidence/time/cost, owner-only action",
+   "subsystem": "fin",
+   "source": [
+    "S-0109",
+    "S-0110",
+    "S-0111",
+    "S-0112",
+    "S-0113",
+    "S-0114",
+    "S-0115",
+    "S-0116"
+   ],
+   "quote": null,
+   "behavior": "The final report: implemented/reused, where both integrations run, protections demonstrated, unfamiliar-failure handling observed, unresolved, revision/evidence/time/cost, owner-only action",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "objectives/programs/failure-prevention/WORK-RECORD.md"
+    ],
+    "evidence": "PROCESS (DOCUMENTED): objectives/programs/failure-prevention/WORK-RECORD.md"
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-fin-03",
+     "statement": "objectives/programs/failure-prevention/WORK-RECORD.md"
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "DOCUMENTED",
+   "evidence": "objectives/programs/failure-prevention/WORK-RECORD.md",
+   "note": "",
+   "lines": "L228-L235"
+  },
+  {
+   "key": "FP-FIN-04",
+   "kind": "CAPABILITY",
+   "title": "Completion means connected and demonstrated at the operating boundaries — not a document, module or self-reported DONE",
+   "subsystem": "fin",
+   "source": [
+    "S-0117"
+   ],
+   "quote": null,
+   "behavior": "Completion means connected and demonstrated at the operating boundaries — not a document, module or self-reported DONE",
+   "inputs": [],
+   "outputs": [],
+   "constraints": [
+    "Extend the existing owner; no duplicate database, scheduler, coordinator or observability platform (assignment, REUSE EXISTING OWNERS)."
+   ],
+   "dependsOn": [],
+   "interactsWith": [],
+   "existing": {
+    "paths": [
+     "server/services/failureMemory/cycles.ts",
+     "tests/failurePreventionLedger.test.ts"
+    ],
+    "evidence": "PROCESS (IMPLEMENTED_TESTED): npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+   },
+   "missingWork": "",
+   "paths": [],
+   "verification": [
+    {
+     "kind": "PROBE",
+     "probe": "fp.fp-fin-04",
+     "statement": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\""
+    }
+   ],
+   "ambiguities": [],
+   "assessment": "PROCESS",
+   "evidenceKind": "IMPLEMENTED_TESTED",
+   "evidence": "npx vitest run tests/failureMemory.test.ts -t \"each run-time check is called\"",
+   "note": "",
+   "lines": "L237-L237"
+  }
+ ],
+ "context": []
+}

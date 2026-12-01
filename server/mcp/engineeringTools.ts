@@ -202,9 +202,11 @@ const preflightTool: McpTool = {
         ...actor(principal),
       });
     }
+    const { consultAtPreflight } = await import('../services/failureMemory/guard.ts');
+    const failureHistory = await consultAtPreflight({ known: envelope.knownFailures, humanAuthorityRequired: envelope.humanAuthorityRequired, taskRef });
     return {
       projectId,
-      value: { ...envelope, currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
+      value: { ...envelope, failureHistory, currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
     };
   },
 };

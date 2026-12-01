@@ -6849,6 +6849,10 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<void>
     await continuePlanning(goalId);
   } catch (error) {
     console.warn(`goal ${goalId}: planning continuation failed: ${String((error as Error)?.message ?? error)}`);
+    // Failure memory, RECOVERY: an unfamiliar failure is investigated, not only logged. The goal and its recorded work
+    // are untouched; its next pass resumes it, and a broken-software route reaches engineering on this one goal.
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId, operation: 'continue_planning', message: String((error as Error)?.message ?? error) });
   }
   // The forecast is recorded when it changes (at most hourly), so a later finish measures how far off it was (§113).
   if (now.getTime() - (lastForecast.get(goalId) ?? 0) >= PLANNING_FORECAST_MS) {

@@ -284,7 +284,14 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     reliability: await reliabilityReading(),
     gpuBenchmark: LAST_RECORDED_GPU_BENCH,
   };
-  return planningMeter(input);
+  const meter = planningMeter(input);
+  // Failure memory, MONITORING: nothing exhausted is counted as satisfied (R23); and the memory's section of the report.
+  const exhausted = meter.progress.exhausted ?? [];
+  await (await import('../failureMemory/cycles.ts')).reportProgressHonest(goalId, meter.progress.satisfied.map((x) => x.mechanism), [...exhausted.map((x) => x.key), ...exhausted.map((x) => String(x.stillUnresolved))]);
+  const { listFailureEvents } = await import('../../repos/failureMemory.ts');
+  const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
+  const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'PLANNING', goalId });
+  return { ...meter, failureMemory };
 }
 
 /**

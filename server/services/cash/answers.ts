@@ -363,7 +363,24 @@ export async function applyResearchAnswers(projectId: string): Promise<ResearchA
      * open need beside a DONE mission otherwise reads as research in progress.
      */
     let claim: ResearchClaim | null = null;
-    for (const candidate of assessed.supporting) {
+    /*
+     * Failure memory, ACCEPTANCE (R18/R20, §116): a price is what a buyer pays a supplier. A bounty, grant, prize,
+     * rebate or wage the gate accepted as true is still not a price, and is refused here — the one pass every research
+     * answer reaches the card through, in both the planning and the research cycle.
+     */
+    const { purchasesOnly } = await import('../failureMemory/cycles.ts');
+    const screened = await purchasesOnly({ projectId, field: assessed.field, claims: assessed.supporting });
+    if (screened.refused.length > 0 && screened.allowed.length === 0) {
+      out.unanswered.push({
+        needId: assessed.need.id,
+        opportunityId: assessed.opportunity.id,
+        field: assessed.field,
+        state: 'NO_SUPPORT',
+        detail: `The research finished and its ${screened.refused.length} gated claim(s) state money that is not a purchase: ${screened.refused[0]!.detail}. What buyers pay stays unknown.`,
+      });
+      continue;
+    }
+    for (const candidate of screened.allowed) {
       if (
         await applyOne({
           opportunity: assessed.opportunity,

@@ -26,6 +26,7 @@
 
 import { fileURLToPath } from 'node:url';
 import { DEPENDENCY_QUESTIONS } from './improvement.ts';
+import { relatedFailures } from './failureMemory.ts';
 
 /* ------------------------------------------------------------------------- */
 /* Vocabulary                                                                 */
@@ -438,6 +439,12 @@ export interface Preflight {
    * it, what it displaces, who takes that work and whether they measurably can.
    */
   dependencyCheck: { required: boolean; questions: string[]; why: string } | null;
+  /**
+   * The shared failure memory's lessons for the paths this change touches (`domain/failureMemory.ts`): each
+   * mechanism's invariant, existing fix, regression and changed-context tests, and what would reopen it — so a repair
+   * starts from what Brain already learned instead of rediscovering it.
+   */
+  knownFailures: ReturnType<typeof relatedFailures>;
   parallelismAdvice: string;
   doneWhen: string;
   humanAuthorityRequired: boolean;
@@ -572,6 +579,11 @@ export function preflight(input: PreflightInput): Preflight {
     : null;
   if (dependencyCheck) reasons.push('§87: a workflow change answers the dependency check before it ships.');
 
+  const knownFailures = relatedFailures(paths);
+  if (knownFailures.length > 0) {
+    reasons.push(`Failure memory: this change touches ${knownFailures.length} recorded failure mechanism(s) (${knownFailures.map((k) => k.mechanismId).join(', ')}); keep their invariants and run their regression tests.`);
+  }
+
   const outcome = input.intendedOutcome ?? 'PRODUCTION_WORKING';
   reasons.push(`Rule 5: done means ${DONE_TEXT[outcome]}.`);
 
@@ -586,6 +598,7 @@ export function preflight(input: PreflightInput): Preflight {
     existingEvidence: [...(input.provenProperties ?? [])],
     duplicateCheck,
     dependencyCheck,
+    knownFailures,
     parallelismAdvice:
       'Independent work (no dependency, disjoint owned paths, separate branches) runs concurrently when a surface is free; do not serialize it.',
     doneWhen: DONE_TEXT[outcome],
@@ -877,6 +890,8 @@ export interface BinEngineeringEnvelope {
   mechanismHint: string;
   parallelism: string;
   consult: string[];
+  /** The failure memory's lessons for the bin's paths: what broke here before, its fix and its tests. */
+  knownFailures: ReturnType<typeof relatedFailures>;
 }
 
 export const ENGINEERING_POLICY_VERSION = 1;
@@ -918,6 +933,7 @@ export function factoryEnvelope(input: {
       'Before creating a scheduler, queue, verifier, auth layer, retry system or orchestration mechanism, call ' +
       'brain_duplicate_mechanism_check — Brain almost certainly has an owner to extend.',
     parallelism: 'Units in one bin are independent by construction; implement them concurrently.',
+    knownFailures: relatedFailures(input.paths),
     consult: [
       'brain_engineering_preflight before starting',
       'brain_evidence_lookup before proving anything again',
