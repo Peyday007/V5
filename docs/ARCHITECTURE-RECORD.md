@@ -18042,6 +18042,10 @@ by re-enqueueing an executor's PENDING workflows — docs.dbos.dev/production/wo
 7. *A watchdog blind to a dispatcher that keeps deferring.* A recorded deferral is the dispatcher's decision for 2 h
    of the intent's life (`DEFERRAL_TRUSTED_MS`); an intent never sent after that counts as executable again.
 
+**Execution defects enter the shared failure memory.** The watchdog's idle-with-work finding and an abandoned dispatch
+tick each open an ENGINEERING investigation through `reportFailure` (coalesced per operation and hour), so they are
+classified and routed like any other defect rather than only recorded as an intervention.
+
 **The execution report.** `brain_operator_capacity` carries `execution` (`executionLifecycle`, MEASURED): routine work
 ready / due / awaiting arrival / running / recovering, each deferral with its refusal, disposition (BLOCKED for an
 operator's write, WAITING otherwise), next attempt and the owner of the next transition; queue work ready / backoff /
