@@ -135,6 +135,10 @@ describe('the failure memory at the planning and research entry points', () => {
     expect(accepted.failureMemory).toMatchObject({ outcome: 'PASS' });
     expect(accepted.input.after?.kind).toBe('EVIDENCE');
     expect((await events(`kind = 'ALLOWED' AND check_id = 'PRICE_IS_A_PURCHASE'`, [])).length).toBeGreaterThan(0);
+    // The planning cycle's acceptance is recorded as the planning cycle's: the shared gate's scope check and the shared
+    // answer pass's price check both run on this path, labelled PLANNING (production read them as never invoked).
+    const planningAcceptance = await events(`goal_id = ? AND kind = 'CHECKED' AND cycle = 'PLANNING' AND entry_point = 'ACCEPTANCE'`, [goalA]);
+    expect(planningAcceptance.map((e) => e.check_id)).toEqual(expect.arrayContaining(['SCOPE_MATCH_AT_GATE', 'PRICE_IS_A_PURCHASE']));
   }, 240_000);
 
   it('unanswerable research remains honestly unresolved, never forced into success or into a software failure', async () => {
@@ -244,6 +248,10 @@ describe('the failure memory at the planning and research entry points', () => {
     const inv = await events(`goal_id = ? AND kind = 'INVESTIGATION' AND entry_point = 'RECOVERY'`, [goalB]);
     expect(inv).toHaveLength(1);
     expect(inv[0]).toMatchObject({ mechanism_id: null, classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'RESEARCH' });
+    // The investigation says whether its diagnosis started from the component's own report: this one is an exception's
+    // text alone (no code, no resource), so the first blocked transition was not read from the resource.
+    const transition = await events(`goal_id = ? AND check_id = 'FIRST_BLOCKED_TRANSITION'`, [goalB]);
+    expect(transition.map((e) => e.kind)).toEqual(expect.arrayContaining(['CHECKED', 'DETECTED']));
     const { detectWeaknesses } = await import('../server/services/improvement/loop.ts');
     expect((await detectWeaknesses(new Date())).some((w) => w.key.startsWith(`FAILURE:${goalB}:UNFAMILIAR:`))).toBe(true);
   }, 240_000);
@@ -263,6 +271,11 @@ describe('the failure memory at the planning and research entry points', () => {
     expect(report.failureMemory.resumedWork).toHaveLength(1);
     expect(report.failureMemory.verified).toBeGreaterThan(0);
     expect(report.failureMemory.lessonsConsulted).toEqual(expect.arrayContaining(['M-INHERITED-CONSTRAINT', 'M-PRODUCER-CONSUMER']));
+    // Every check this goal's planning path reached is counted as invoked — none of these stays in `neverInvoked`:
+    // the report itself is read against the database's pressure (M-DB-CONTENTION, §63).
+    for (const id of ['PRESSURE_DEFERRAL@MONITORING/PLANNING', 'SCOPE_MATCH_AT_GATE@ACCEPTANCE/PLANNING', 'PRICE_IS_A_PURCHASE@ACCEPTANCE/PLANNING']) {
+      expect(report.failureMemory.neverInvoked, id).not.toContain(id);
+    }
     const { researchReport } = await import('../server/services/research/researchOperation.ts');
     const research = await researchReport(goalA);
     expect(research.failureMemory.checksExecuted).toBeGreaterThan(0);

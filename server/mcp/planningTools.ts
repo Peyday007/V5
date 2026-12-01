@@ -101,13 +101,26 @@ const contextTool: McpTool = {
     "The goal contract, the stored goal's terms, the goal-linked openings with their card facts, the exclusions, the " +
     'open check problems, the revision history (stale ones marked) and the last review — what the next decision needs. ' +
     '`fulfilers` gives each opening to account for its recorded fulfiller, never shortened: a DELIVER step names a ' +
-    'provider exactly as it appears there.',
-  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'], additionalProperties: false },
+    'provider exactly as it appears there. With `need_id`, only that research question and every claim submitted for it, ' +
+    'whole: what a verifier judges, never cut to fit the full context.',
+  inputSchema: { type: 'object', properties: { goal_id: { type: 'string' }, need_id: { type: 'string', description: 'One research question (cnd_...): returns it with its submitted claims, uncut.' } }, required: ['goal_id'], additionalProperties: false },
   annotations: { title: 'Planning: context', ...READ_ONLY },
   run: async (args, { principal }) => {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
+    /*
+     * A verifier's question, alone. The full context is fitted to the app's result budget and keeps only the first
+     * questions, so a verifier reading it for a later question saw none of the claims it was to judge — production,
+     * 2026-12-01: four sessions in a row released PLAN_VERIFY wki_883c… ("planning_context cuts questions to 17 … none
+     * of its four claims can be read") and the bin used all six attempts.
+     */
+    const needId = typeof args['need_id'] === 'string' && args['need_id'] ? String(args['need_id']) : null;
+    if (needId) {
+      const { openQuestions } = await import('../services/planning/sessionPlanning.ts');
+      const question = (await openQuestions(goalId)).find((q) => q.needId === needId) ?? null;
+      return { projectId, value: { goalId, needId, question } };
+    }
     const { planningContext, blindReviewOf } = await import('../services/planning/sessionPlanning.ts');
     const { reviewsVisibleTo } = await import('../domain/planReady.ts');
     const blind = await blindReviewOf(goalId, principal.id);

@@ -891,8 +891,8 @@ export const PLAN_VERIFY_WORK = 'PLAN_VERIFY';
 const verifyCorrelation = (needId: string, attempt: number) => `plan-verify:${needId}:${attempt}`;
 
 const VERIFY_INSTRUCTIONS =
-        'Independent verification of research submitted for one planning question. Read brain_planning_context for goalId (the question ' +
-        'and each submitted claim: text, source URL, excerpt, locator). Open each source yourself; answer brain_planning_verify_research ' +
+        'Independent verification of research submitted for one planning question. Read brain_planning_context with goal_id and need_id ' +
+        '(that question and each submitted claim, uncut: text, source URL, excerpt, locator). Open each source yourself; answer brain_planning_verify_research ' +
         'with need_id, one verdict per claim (supportsClaim, and scopeMatch geography/timeframe/population/definitions: MATCH, MISMATCH, ' +
         'UNKNOWN, NOT_APPLICABLE or UNSTATED, each with its basis) and sufficiency; then brain_complete_work. The researcher may not ' +
         'verify its own research: release the item if that is you.';
@@ -1021,10 +1021,11 @@ export async function verifyResearch(input: {
     sufficiency: input.sufficiency,
     missingLanes: [],
     unresolvedGaps: [],
+    cycle: 'PLANNING',
   });
   await transitionMission({ missionId: String(submitted.detail['missionId']), from: 'RUNNING', to: 'DONE', terminalReason: null, waitingOn: null });
   const goal = await liveGoal(input.goalId);
-  const applied = await applyResearchAnswers((goal.target?.projectId ?? goal.projectId)!);
+  const applied = await applyResearchAnswers((goal.target?.projectId ?? goal.projectId)!, 'PLANNING');
   // What was applied changes the evidence the rerun below reads: its knowledge memo is dropped once, here, never per
   // write (rehearsal, 2026-11-30: a verified close rate stayed "not established" on the rerun this triggers).
   if (applied.applied.length > 0) (await import('../quant/knowledge.ts')).forgetKnowledge((goal.target?.projectId ?? goal.projectId)!);
@@ -1759,7 +1760,10 @@ function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): 
 }
 
 /** How many times one review or verification item is moved to a fresh bin before it is left to a person. */
-export const MAX_JUDGE_REISSUES = 2;
+// Three, because a re-issue can land while the defect that stranded the item is still deployed: production, 2026-12-01,
+// the first re-issue of each verify bin was spent in sixteen minutes on verifiers that could not read the claims
+// (brain_planning_context cut to its first questions), before the need_id read that answers it shipped.
+export const MAX_JUDGE_REISSUES = 3;
 
 /*
  * A review or verification item whose bin ended without it is stranded: the item stays QUEUED, continuation counts it
@@ -1785,7 +1789,7 @@ export async function reissueStrandedJudges(goalId: string, projectId: string): 
     const times = prior.filter((d) => d['itemId'] === row.id).length;
     if (times >= MAX_JUDGE_REISSUES) continue;
     const independentOf = String((row.work_type === PLAN_VERIFY_WORK ? p['researcherPrincipal'] : p['authorPrincipal']) ?? '') || null;
-    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
+    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: row.work_type === PLAN_VERIFY_WORK ? VERIFY_INSTRUCTIONS : String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
     const now = new Date().toISOString();
     const changed = await getDb().run(`UPDATE work_items SET bin_id = ?, updated_at = ? WHERE id = ? AND bin_id = ? AND state = 'QUEUED'`, [binId, now, row.id, row.bin_id]);
     if (!changed.changes) continue;

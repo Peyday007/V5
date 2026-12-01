@@ -220,7 +220,7 @@ export const MECHANISMS: readonly Mechanism[] = [
     paths: ['server/db/', 'server/services/infra/', 'server/services/factory/scheduler.ts', 'server/services/identity/'], scope: 'GENERAL', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'],
     causeStatus: 'SUSPECTED', cause: 'Hypothesis: a long-held lock from the Factory tick exhausted connections; the lock holder was never identified (R04), and the lost OAuth response is "apparently" (R03).',
     invariant: '§63/§64: under pressure Brain defers optional work itself and says so; an outage is recorded (infra_incidents), never charged to a worker.',
-    checks: [{ id: 'PRESSURE_DEFERRAL', entryPoint: 'MONITORING', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'], kind: 'DETECTS', owner: 'server/services/infra/incidents.ts' }],
+    checks: [{ id: 'PRESSURE_DEFERRAL', entryPoint: 'MONITORING', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'], kind: 'DETECTS', owner: 'server/services/failureMemory/cycles.ts' }],
     tests: { regression: ['tests/airynDurability.test.ts', 'tests/connectionReliability.test.ts'], changedContext: [], mustAllow: [] },
     repair: { revision: 'same-SHA restart restored service; pressure deferral and incident recording added later (§63)', verification: LOCK }, status: 'DETECTED', ownerIntervention: null,
     reopenWhen: ['an incident with the same surface after the deferral is active', 'the lock holder is identified (cause becomes CONFIRMED)'],
@@ -643,6 +643,47 @@ export function checkOutcomeProgress(passes: readonly { at: string; satisfied: n
     return { ...base, outcome: 'DETECTED', classification: 'NEGATIVE_RESEARCH_FINDING', detail: `no newly satisfied requirement over ${minPasses} passes while exhausted grew ${first.exhausted} → ${last.exhausted}: the strategy is reassessed (cause not established)`, evidence: { first, last } };
   }
   return { ...base, outcome: 'PASS', detail: `no change over ${minPasses} passes and nothing newly exhausted` };
+}
+
+/**
+ * SCOPE_MATCH_AT_GATE — the evidence gate refused every claim whose scope did not match the question (§14, invariant
+ * 34). The gate enforces it; this records what it refused, so the lesson is counted where it acted. Pure.
+ */
+export function checkScopeAtGate(judgements: readonly { claimId: string; accepted: boolean; failedCondition: string | null }[]): CheckResult {
+  const base = { checkId: 'SCOPE_MATCH_AT_GATE', mechanismId: 'M-EVIDENCE-SCOPE' };
+  if (judgements.length === 0) return { ...base, outcome: 'NOT_APPLICABLE', detail: 'no claim was judged' };
+  const refused = judgements.filter((j) => !j.accepted && j.failedCondition === 'SCOPE_MATCH').map((j) => j.claimId);
+  const leaked = judgements.filter((j) => j.accepted && j.failedCondition === 'SCOPE_MATCH').map((j) => j.claimId);
+  if (leaked.length) return { ...base, outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${leaked.length} claim(s) accepted although their scope failed: ${leaked.slice(0, 5).join(', ')}`, evidence: { leaked } };
+  if (refused.length) return { ...base, outcome: 'PREVENTED', classification: 'INVALID_EVIDENCE_OR_REASONING', detail: `${refused.length} claim(s) refused at the gate: scope does not match the question`, evidence: { refused } };
+  return { ...base, outcome: 'PASS', detail: `${judgements.length} claim(s) judged, none refused for scope` };
+}
+
+/**
+ * PRESSURE_DEFERRAL — the database is answering (state NORMAL), or Brain is shedding optional work and says why
+ * (§63). Under pressure the cycle's timings measure contention, not its work: a forecast read then is slowed by the
+ * database. Pure over the `db/pressure.ts` reading.
+ */
+export function checkPressureDeferral(reading: { state: string; reason?: string | null; since?: string | null; p90Ms?: number | null; failures?: number }): CheckResult {
+  const base = { checkId: 'PRESSURE_DEFERRAL', mechanismId: 'M-DB-CONTENTION' };
+  if (reading.state === 'NORMAL') return { ...base, outcome: 'PASS', detail: `database answering (p90 ${reading.p90Ms ?? 'unknown'} ms)` };
+  return {
+    ...base,
+    outcome: 'DETECTED',
+    classification: 'TRANSIENT_INFRASTRUCTURE',
+    detail: `database ${reading.state} since ${reading.since ?? 'unknown'}: ${reading.reason ?? 'no reason recorded'}; optional work deferred, and this pass's timings include contention`,
+    evidence: { state: reading.state, p90Ms: reading.p90Ms ?? null, failures: reading.failures ?? null, since: reading.since ?? null },
+  };
+}
+
+/**
+ * FIRST_BLOCKED_TRANSITION — a diagnosis names what the failing component reported (a code or the resource), not only
+ * a symptom's text (M-MISLEADING-DIAGNOSIS). Pure.
+ */
+export function checkFirstBlockedTransition(r: Pick<FailureReport, 'failureCode' | 'resource' | 'message'>): CheckResult {
+  const base = { checkId: 'FIRST_BLOCKED_TRANSITION', mechanismId: 'M-MISLEADING-DIAGNOSIS' };
+  if (r.failureCode || r.resource) return { ...base, outcome: 'PASS', detail: `named by the component: ${[r.failureCode, r.resource].filter(Boolean).join(' on ')}` };
+  return { ...base, outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `diagnosed from the message alone (no code or resource read): ${r.message.slice(0, 160)}` };
 }
 
 // ---------------------------------------------------------------------------------- investigation

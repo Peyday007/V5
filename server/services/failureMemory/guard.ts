@@ -16,6 +16,7 @@
  *    that detected it verifies (or reopens) the repair.
  */
 import {
+  checkFirstBlockedTransition,
   investigate,
   failureCodeOf,
   mechanism,
@@ -86,6 +87,13 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
     const prior = await priorInvestigations(r.goalId, failureCode, r.operation).catch(() => 0);
     const inv = investigate({ ...r, failureCode, priorSameInput: prior });
     const mechanismId = extra.mechanismId ?? inv.matches.find((m) => m.certified)?.mechanismId ?? null;
+    // FIRST_BLOCKED_TRANSITION (M-MISLEADING-DIAGNOSIS): did the diagnosis start from what the component reported?
+    // Recorded directly, never through applyChecks, so judging an investigation cannot open another one.
+    const transition = checkFirstBlockedTransition(r);
+    const tbase = { mechanismId: transition.mechanismId, cycle: r.cycle, entryPoint: r.entryPoint, checkId: transition.checkId, goalId: r.goalId, projectId: extra.projectId ?? null, operation: r.operation, workRef: r.workRef ?? null };
+    noteCheck({ ...tbase, kind: 'CHECKED', overheadMs: 0 });
+    if (transition.outcome === 'PASS') noteCheck({ ...tbase, kind: 'ALLOWED' });
+    else await recordFailureEvent({ ...tbase, kind: 'DETECTED', classification: transition.classification ?? null, causeStatus: mechanism(transition.mechanismId)?.causeStatus ?? 'UNKNOWN', failureCode: transition.checkId, detail: `${transition.detail} — first blocked transition as reported: ${inv.firstBlockedTransition}`, signature: {} });
     await recordCoalesced(`INVESTIGATION|${r.goalId ?? ''}|${mechanismId ?? ''}|${failureCode}|${r.operation}`, {
       kind: 'INVESTIGATION',
       mechanismId,

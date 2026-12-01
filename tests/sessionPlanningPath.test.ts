@@ -382,7 +382,23 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect((await evaluateContract((await getBin(item.binId!))!)).satisfied).toBe(true);
   }, 240_000);
 
-  it('a verification whose bin used every attempt is moved to a fresh bin with the same independence, at most twice, keeping the old bin (production, 2026-12-01: six PLAN_VERIFY items stranded under NEEDS_HUMAN bins)', async () => {
+  it('a verifier reads its one question with every submitted claim uncut, however large the full context is (production, 2026-12-01: "planning_context cuts questions to 17 … none of its four claims can be read")', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { PLANNING_TOOLS } = await import('../server/mcp/planningTools.ts');
+    const tool = PLANNING_TOOLS.find((t) => t.name === 'brain_planning_context')!;
+    const principal = { type: 'WORKER', id: 'wkr_verifier_ctx', memberships: [{ active: true, projectId: world.projectId, scopes: ['project:read'] }] } as never;
+    const open = await svc.openQuestions(goalId);
+    const withClaims = open.find((q) => q.submitted.length > 0) ?? open[0]!;
+    const out = (await tool.run({ goal_id: goalId, need_id: withClaims.needId }, { principal } as never)) as unknown as { value: { needId: string; question: { needId: string; submitted: { claimId: string; sourceUrl: string; evidenceExcerpt: string }[] } | null; compacted?: unknown } };
+    expect(out.value.needId).toBe(withClaims.needId);
+    expect(out.value.question?.needId).toBe(withClaims.needId);
+    expect(out.value.question?.submitted.map((c) => c.claimId)).toEqual(withClaims.submitted.map((c) => c.claimId));
+    expect(out.value.compacted).toBeUndefined();
+    // And the verification item tells the verifier to read it this way.
+    expect((await import('../server/services/planning/sessionPlanning.ts')).PLAN_VERIFY_WORK).toBe('PLAN_VERIFY');
+  }, 240_000);
+
+  it('a verification whose bin used every attempt is moved to a fresh bin with the same independence, at most three times, keeping the old bin (production, 2026-12-01: six PLAN_VERIFY items stranded under NEEDS_HUMAN bins)', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { createWorker } = await import('../server/repos/identity.ts');
     const { getWorkItem } = await import('../server/repos/workQueue.ts');
@@ -412,11 +428,13 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
 
     await strand();
     expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([itemId]);
-    // The cap: a third stranding is left for a person rather than looping.
+    await strand();
+    expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([itemId]);
+    // The cap: a fourth stranding is left for a person rather than looping.
     const last = await strand();
     expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([]);
     expect((await getWorkItem(itemId))!.binId).toBe(last);
-    expect(svc.MAX_JUDGE_REISSUES).toBe(2);
+    expect(svc.MAX_JUDGE_REISSUES).toBe(3);
   }, 240_000);
 
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {

@@ -319,6 +319,8 @@ export async function gateFragment(input: {
   sufficiency: 'SUFFICIENT' | 'INSUFFICIENT';
   missingLanes: string[];
   unresolvedGaps: string[];
+  /** Which cycle's acceptance this is, for the failure memory's record (the planning cycle's verifyResearch says so). */
+  cycle?: 'PLANNING' | 'RESEARCH';
 }): Promise<GateResult> {
   const { fragment } = input;
 
@@ -390,6 +392,9 @@ export async function gateFragment(input: {
       rejectionReason: unread.reason ?? unresolvedRetrievalReason(unread.state),
     });
   }
+
+  // Failure memory, ACCEPTANCE: what the gate refused for scope is recorded where it acted (M-EVIDENCE-SCOPE, §14).
+  await (await import('../failureMemory/cycles.ts')).scopeAtAcceptance(input.cycle ?? 'RESEARCH', fragment.projectId, gate.claims, fragment.id);
 
   const passed = fragmentPasses(gate);
   const at = new Date().toISOString();

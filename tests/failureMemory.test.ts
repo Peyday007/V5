@@ -73,6 +73,30 @@ describe('the seeded catalog', () => {
   });
 });
 
+describe('the three checks connected to their operating paths (scope at the gate, database pressure, first blocked transition)', () => {
+  it('records what the gate refused for scope, and flags a scope failure that was accepted anyway', async () => {
+    const { checkScopeAtGate } = await import('../server/domain/failureMemory.ts');
+    expect(checkScopeAtGate([]).outcome).toBe('NOT_APPLICABLE');
+    expect(checkScopeAtGate([{ claimId: 'a', accepted: true, failedCondition: null }]).outcome).toBe('PASS');
+    expect(checkScopeAtGate([{ claimId: 'a', accepted: false, failedCondition: 'SCOPE_MATCH' }])).toMatchObject({ outcome: 'PREVENTED', classification: 'INVALID_EVIDENCE_OR_REASONING' });
+    expect(checkScopeAtGate([{ claimId: 'a', accepted: false, failedCondition: 'SOURCE_QUALITY' }]).outcome).toBe('PASS');
+    expect(checkScopeAtGate([{ claimId: 'a', accepted: true, failedCondition: 'SCOPE_MATCH' }])).toMatchObject({ outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF' });
+  });
+  it('passes while the database answers, and names contention (not the work) when it sheds load', async () => {
+    const { checkPressureDeferral } = await import('../server/domain/failureMemory.ts');
+    expect(checkPressureDeferral({ state: 'NORMAL', p90Ms: 40 }).outcome).toBe('PASS');
+    const shed = checkPressureDeferral({ state: 'SHEDDING', reason: '12 statement(s) the database could not answer', since: '2026-11-30T19:33:00.000Z', p90Ms: 9000, failures: 12 });
+    expect(shed).toMatchObject({ outcome: 'DETECTED', classification: 'TRANSIENT_INFRASTRUCTURE' });
+    expect(shed.detail).toMatch(/timings include contention/);
+  });
+  it('a diagnosis that read a code or resource passes; one from the message alone is detected', async () => {
+    const { checkFirstBlockedTransition } = await import('../server/domain/failureMemory.ts');
+    expect(checkFirstBlockedTransition({ failureCode: 'HOST_FULL', message: 'start refused' }).outcome).toBe('PASS');
+    expect(checkFirstBlockedTransition({ resource: 'runpod_pod', message: 'x' }).outcome).toBe('PASS');
+    expect(checkFirstBlockedTransition({ message: 'x is not iterable' }).outcome).toBe('DETECTED');
+  });
+});
+
 describe('an active reader for every rule (a stored rule nobody reads is an integration defect)', () => {
   /** The call each run-time check's owner makes. */
   const READER: Record<string, string> = {
@@ -87,9 +111,9 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'ORIGINAL_OUTCOME_BOUND@COMPLETION': 'planningCompletion',
     'PRICE_IS_A_PURCHASE@ACCEPTANCE': 'purchasesOnly',
     'AUTHORITY_AT_PREFLIGHT@PREFLIGHT': 'humanAuthorityRequired',
-    'SCOPE_MATCH_AT_GATE@ACCEPTANCE': 'scopeMatch',
-    'PRESSURE_DEFERRAL@MONITORING': 'arrivalIncidentDuring',
-    'FIRST_BLOCKED_TRANSITION@RECOVERY': 'firstBlockedTransition',
+    'SCOPE_MATCH_AT_GATE@ACCEPTANCE': 'scopeAtAcceptance(',
+    'PRESSURE_DEFERRAL@MONITORING': 'pressureCheck(',
+    'FIRST_BLOCKED_TRANSITION@RECOVERY': 'checkFirstBlockedTransition(',
     'RECIPE_FITS_CARD@ASSIGNMENT': 'recipeFitsCard(',
   };
   it('each run-time check is called from the component the catalog names', () => {
