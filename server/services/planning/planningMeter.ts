@@ -497,6 +497,9 @@ async function readinessOf(
   const { intentHeaders } = await import('../intent/gate.ts');
   const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  // Release 03: a PASS the instruction gate refused when it was recorded is no approval for readiness.
+  const refusedPass = latestReview?.verdict === 'PASS' && (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.review, '1970-01-01T00:00:00.000Z', 500))
+    .some((e) => (e.detail['review'] as { revisionId?: string; at?: string } | undefined)?.revisionId === latestReview.revisionId && (e.detail['review'] as { at?: string }).at === latestReview.at && (e.detail['intent'] as { verdict?: string } | null | undefined)?.verdict === 'REFUSE');
   // A published plan or contract of this goal bound to a superseded intent version is not ready, whatever it checked.
   const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
   // Established card facts on the selected openings (a source or a person, never Brain's own RECOMMENDATION).
@@ -528,7 +531,7 @@ async function readinessOf(
         }
       : null,
     checkProblems: check && cur && check.revisionId === cur.revisionId ? check.problems.length : null,
-    review: latestReview?.verdict ?? null,
+    review: refusedPass ? 'REFUSED_PASS (instruction gate)' : latestReview?.verdict ?? null,
     openings,
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },

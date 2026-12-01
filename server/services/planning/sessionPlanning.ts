@@ -1778,9 +1778,9 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   if (refereed.verdict === 'REJECTED' && refereed.firstDivergence) {
     throw new PlanningRefusal(`instruction referee REJECTED this review: ${refereed.firstDivergence.code} — ${refereed.firstDivergence.detail}; the revision is rerun against the governing intent`, 'planning:review');
   }
-  if (input.verdict === 'PASS' && gate.verdict === 'REFUSE') {
-    throw new PlanningRefusal(`instruction gate REFUSED this PASS: ${gate.violations.map((v) => `${v.code} — ${v.detail}`).join('; ').slice(0, 600)}; record REVISE naming the defect, or review a revision that resolves it`, 'planning:review');
-  }
+  // A PASS the shared policies refuse is still the reviewer's recorded judgment, but it is never approval anything can
+  // use: the readiness report reads it as not passed (`planningMeter.readinessOf`), and finalization blocks on the same
+  // refusal.
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.review, summary: `Review of ${rev.revisionId} by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}`, detail: { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent, intentStamp: reviewStamp, referee: refereed ? { verdict: refereed.verdict, firstDivergence: refereed.firstDivergence } : null }, actorRef: actorOf(input.reviewer) });
   // A completed review is not the end of the goal's planning: what it leaves is queued (`continuePlanning`).
   await continuePlanning(input.goalId).catch(() => null);
