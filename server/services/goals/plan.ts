@@ -6882,11 +6882,11 @@ const lastContinuation = new Map<string, number>();
  * landed, new evidence), and a stop waits for its independent challenge. Only goals a planning session contracted;
  * a failure here is logged and never thrown into the pass.
  */
-async function continueSessionPlanning(goalId: string, now: Date): Promise<void> {
-  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return;
+async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_DUE' | 'NOT_PLANNED' | 'RAN'> {
+  if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
   lastContinuation.set(goalId, now.getTime());
   const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
-  if (!planned) return;
+  if (!planned) return 'NOT_PLANNED';
   try {
     const { continuePlanning } = await import('../planning/sessionPlanning.ts');
     await continuePlanning(goalId);
@@ -6903,7 +6903,21 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<void>
     const { recordPlanningForecast } = await import('../planning/planningMeter.ts');
     await recordPlanningForecast(goalId, now).catch((error: unknown) => console.warn(`goal ${goalId}: planning forecast failed: ${String((error as Error)?.message ?? error)}`));
   }
+  return 'RAN';
 }
+
+/**
+ * How many planning continuations a pass throttled under database pressure still runs.
+ *
+ * Continuation is recovery, not optional discovery: it re-queues the work a planning session left, resumes a held
+ * search whose condition cleared and sends a stop to its challenge. Production, 2026-12-01: the database read
+ * SHEDDING for most of the day (the free lane shrank on "Brain database saturated" over a thousand times), the goal
+ * pass ran throttled, and a throttled pass skipped every goal's continuation — so the planning glass ball advanced
+ * only through a worker's own call while the one pass meant to catch a missed wakeup was switched off by the very
+ * pressure it should outlast. Three per pass, least recently continued first, so every contracted goal is reached in
+ * turn whatever the order of plan readings.
+ */
+export const THROTTLED_CONTINUATIONS = 3;
 /** How often a planning goal's forecast is re-read for recording; it is appended only when it changed. */
 export const PLANNING_FORECAST_MS = 60 * 60_000;
 const lastForecast = new Map<string, number>();
@@ -6951,6 +6965,21 @@ export async function advanceGoalPlans(
   let busy = false;
   let onEvidence = 0;
   let resumed = 0;
+  if (options.maxReads !== undefined) {
+    // Throttled under pressure (§63): the continuation keeps an operating path, bounded, least recently continued first.
+    const turn = goals
+      .filter((row) => !row.paused_at)
+      .filter((row) => {
+        const due = effectiveDueAtOfRow(row, now);
+        return !(due !== null && Date.parse(due) <= now.getTime());
+      })
+      .sort((a, b) => (lastContinuation.get(a.id) ?? 0) - (lastContinuation.get(b.id) ?? 0));
+    let continued = 0;
+    for (const row of turn) {
+      if (continued >= THROTTLED_CONTINUATIONS) break;
+      if ((await continueSessionPlanning(row.id, now)) === 'RAN') continued += 1;
+    }
+  }
   for (const row of goals) {
     const { id, target_project_id: projectId, paused_at: pausedAt } = row;
     // Before commercial execution starts the deadline is a full window away, never past (§119).

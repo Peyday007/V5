@@ -10,7 +10,8 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
-import { createCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
+import { createCandidate, deriveMissionSpecReady, recordJudgment } from '../server/repos/russellCandidates.ts';
+import { getDb } from '../server/db/database.ts';
 import { launchMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { nextLaunchable } from '../server/services/russell/loop.ts';
 
@@ -72,5 +73,46 @@ describe('the launch window', () => {
     expect(ids).toContain(failed.id);
     expect(ids).not.toContain(done.id);
     expect(ids).toHaveLength(2);
+  });
+});
+
+describe('the launch window reads readiness from its column, not the judgment (§129)', () => {
+  it('launches a legacy row once derived, records readiness on write, and reads judgments only for the window', async () => {
+    const legacy = await queued('legacy', 'MUST_DO', true);
+    const unspecified = await queued('unspecified', 'MUST_DO', false);
+    // Written before the column existed: NULL, so the predicate falls back to the judgment.
+    await getDb().run('UPDATE russell_candidates SET mission_spec_ready = NULL WHERE id IN (?, ?)', [legacy.id, unspecified.id]);
+    expect((await nextLaunchable(5)).map((entry) => entry.candidateId)).toEqual([legacy.id]);
+
+    expect(await deriveMissionSpecReady(50)).toBeGreaterThanOrEqual(2);
+    const rows = await getDb().all<{ id: string; mission_spec_ready: number | null }>(
+      'SELECT id, mission_spec_ready FROM russell_candidates WHERE id IN (?, ?)',
+      [legacy.id, unspecified.id],
+    );
+    expect(Object.fromEntries(rows.map((row) => [row.id, Number(row.mission_spec_ready)]))).toEqual({ [legacy.id]: 1, [unspecified.id]: 0 });
+    expect(await deriveMissionSpecReady(50)).toBe(0);
+
+    // A write records it directly.
+    const fresh = await queued('fresh', 'MUST_DO', true);
+    const row = await getDb().get<{ mission_spec_ready: number }>('SELECT mission_spec_ready FROM russell_candidates WHERE id = ?', [fresh.id]);
+    expect(Number(row?.mission_spec_ready)).toBe(1);
+
+    // The window itself never selects a judgment; only the chosen rows' are read, by id.
+    const db = getDb();
+    const original = db.all.bind(db);
+    const seen: string[] = [];
+    db.all = (async (sql: string, params?: unknown[]) => {
+      seen.push(sql);
+      return original(sql, params as never);
+    }) as typeof db.all;
+    try {
+      const ids = (await nextLaunchable(5)).map((entry) => entry.candidateId);
+      expect(ids).toEqual(expect.arrayContaining([legacy.id, fresh.id]));
+    } finally {
+      db.all = original;
+    }
+    const windowSql = seen.find((sql) => sql.includes('ROW_NUMBER()'))!;
+    expect(windowSql).not.toMatch(/c\.judgment,/);
+    expect(seen.some((sql) => /SELECT id, judgment FROM russell_candidates WHERE id IN/.test(sql))).toBe(true);
   });
 });

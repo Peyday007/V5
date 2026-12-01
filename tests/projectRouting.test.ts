@@ -46,8 +46,14 @@ import {
 } from '../server/repos/identity.ts';
 import {
   bindRoutineWorker,
+  claimRoutineFireSlot,
   createAccount,
   createRoutine,
+  getRoutine,
+  recordRoutineCheckIn,
+  recordRoutineFire,
+  recordRoutineNoShow,
+  recordWorkerArrival,
   setRoutineState,
 } from '../server/repos/fleet.ts';
 import {
@@ -588,5 +594,61 @@ describe('the refusal says nothing about projects the caller cannot see', () => 
     // Ben's project is real and Ana may not have it; the other id never existed.
     // Byte-identical, so neither answer says which of the two it was.
     expect(await ask(ben.projectId)).toBe(await ask('prj_0123456789abcdef0123'));
+  });
+});
+
+describe('the re-arm watermark moves only on a write that can change a routing answer (2026-12-01)', () => {
+  /*
+   * Production, 2026-12-01 15:22-15:33Z: every fire, arrival and no-show
+   * stamped `fleet_routines.updated_at`, the column the re-arm reads as "the
+   * fleet changed", so each tick re-read and re-routed up to two hundred
+   * intents held for bins no Routine's worker may be given — 1,934 skip
+   * stamps and 4,096 single-bin reads in eleven minutes on a saturated
+   * database. A fire cannot answer NO_SURFACE_SERVES_THIS_PROJECT; a
+   * membership grant can.
+   */
+  it('does not re-route an operator-held intent after fires, arrivals and no-shows, and does after a membership grant', async () => {
+    const busy = await operation('busy');
+    const bin = await readyBin(seeded);
+    await dispatchTick({ burst: 1, projectIds: [seeded] });
+    const [deferred] = await listDispatchesForBin(bin.id);
+    expect(deferred!.lastErrorKind).toBe('NO_SURFACE_SERVES_THIS_PROJECT');
+    while (new Date().toISOString() <= deferred!.updatedAt) {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+
+    let asked = 0;
+    const routesNow = async (candidate: Bin) => {
+      asked += 1;
+      return (await route(candidate)).ok;
+    };
+    // First pass after the deferral: any earlier fleet write is older than it, so nothing is asked.
+    await rearmSurfaceDeferredIntents({ kinds: OPERATOR_RESOLVED_ROUTING_REFUSALS, routesNow });
+    const baseline = asked;
+
+    // The operational traffic of a busy surface on another project.
+    const routine = (await getRoutine(busy.routineId))!;
+    expect(await claimRoutineFireSlot({ routineId: routine.id, expectedGeneration: routine.fireGeneration })).toBe(true);
+    await recordRoutineFire({ routineId: routine.id, ok: true });
+    await recordRoutineNoShow(routine.id);
+    await recordRoutineCheckIn(routine.id);
+    await recordWorkerArrival(busy.workerId);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+
+    expect(await rearmSurfaceDeferredIntents({ kinds: OPERATOR_RESOLVED_ROUTING_REFUSALS, routesNow })).toBe(0);
+    expect(asked).toBe(baseline);
+
+    // The write that does answer it: the busy surface's worker is given the project.
+    await grantMembership({
+      projectId: seeded,
+      principalType: 'WORKER',
+      principalId: busy.workerId,
+      role: 'MEMBER',
+      scopes: SCOPES,
+      grantedByType: 'SYSTEM',
+      grantedById: 'test',
+    });
+    expect(await rearmSurfaceDeferredIntents({ kinds: OPERATOR_RESOLVED_ROUTING_REFUSALS, routesNow })).toBe(1);
+    expect(asked).toBe(baseline + 1);
   });
 });

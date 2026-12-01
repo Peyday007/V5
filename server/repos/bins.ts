@@ -2010,26 +2010,28 @@ export async function listDispatchableBinHeads(
   options: { onlyWithoutIntent?: boolean } = {},
 ): Promise<BinHead[]> {
   const now = binNow();
-  // The page is taken exactly as `listDispatchableBins` takes it, and only then
-  // filtered, so which bins are considered in a tick does not change.
+  /*
+   * The bins that already hold an intent at their generation are left out *before* the page is taken, never after.
+   *
+   * It used to take the page exactly as `listDispatchableBins` takes it and filter it afterwards. Production,
+   * 2026-12-01 21:33Z (dispatch-diagnose `idle-why`): about a thousand READY bins in thirty planning-evaluation
+   * projects held PENDING intents deferred on NO_SURFACE_SERVES_THIS_PROJECT, and they ranked first — so every tick's
+   * 200-row page was all of them, the filter left nothing, and 61 lower-ranked bins (Factory plans, Brain-improvement
+   * research, grunt work) never earned an intent, were never routed and never fired, while the ROUTINES pool read
+   * "58 executable, 9 eligible, 0 active: capacity is unexplainedly idle". The order among the bins without an intent
+   * is unchanged; `idx_bin_dispatch_intent` (bin_id, lease_generation) answers the exclusion.
+   */
+  const withoutIntent = options.onlyWithoutIntent
+    ? ' AND NOT EXISTS (SELECT 1 FROM bin_dispatch held WHERE held.bin_id = bins.id AND held.lease_generation = bins.lease_generation)'
+    : '';
   const rows = await getDb().all<BinRow>(
     `SELECT ${BIN_HEAD_COLUMNS} FROM bins
-      WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+      WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}${withoutIntent}
       ORDER BY priority DESC, ${liveGoalBinFirstSql('')}, created_at, rowid
       LIMIT ?`,
     [now, now, now, now, Math.min(500, Math.max(1, limit))],
   );
-  const heads = rows.map(mapBinHead);
-  if (!options.onlyWithoutIntent || heads.length === 0) return heads;
-  const holding = new Set<string>();
-  const pairs = heads.map(() => '(bin_id = ? AND lease_generation = ?)').join(' OR ');
-  for (const row of await getDb().all<{ bin_id: string }>(
-    `SELECT bin_id FROM bin_dispatch WHERE ${pairs}`,
-    heads.flatMap((head) => [head.id, head.leaseGeneration]),
-  )) {
-    holding.add(row.bin_id);
-  }
-  return heads.filter((head) => !holding.has(head.id));
+  return rows.map(mapBinHead);
 }
 
 /**

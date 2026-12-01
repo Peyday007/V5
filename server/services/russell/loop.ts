@@ -93,6 +93,7 @@ import {
   createCandidate,
   getCandidate,
   overriddenWithoutSpec,
+  deriveMissionSpecReady,
   recordJudgment,
 } from '../../repos/russellCandidates.ts';
 import { getDb } from '../../db/database.ts';
@@ -1989,6 +1990,12 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * left them, and `attachMissionSpec` refuses anything that is not already
      * `QUEUED` by a named person.
      */
+    // Queued candidates written before `mission_spec_ready` existed are derived a batch per tick (§129), so the launch
+    // window stops reading their judgments; nothing about any candidate's state changes.
+    await runPass(report, 'mission-spec-ready', async () => {
+      await deriveMissionSpecReady(200);
+    });
+
     await runPass(report, 'overridden', async () => {
       for (const waiting of await overriddenWithoutSpec(cycle.maxLaunchesPerCycle)) {
         if (await specifyOverriddenCandidate(waiting.id)) report.planning.push(waiting.id);
@@ -3111,7 +3118,8 @@ async function missionsAwaitingWriteback(limit: number): Promise<RussellMission[
  */
 const LAUNCHABLE_CANDIDATES = `russell_candidates c
       WHERE c.state = 'QUEUED' AND c.project_id IS NOT NULL
-        AND c.judgment LIKE '%"missionSpec"%'
+        -- The stored readiness when derived (§129); the judgment is read only for a row not yet derived.
+        AND COALESCE(c.mission_spec_ready, CASE WHEN c.judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END) = 1
         AND NOT EXISTS (
           -- The idea's latest mission, as launch() itself reads it
           -- (latestMissionForCandidate: highest attempt, then newest).
@@ -3235,17 +3243,21 @@ export async function nextLaunchable(limit: number): Promise<
     ? `CASE c.project_id ${budgets.map(() => 'WHEN ? THEN ?').join(' ')} ELSE 0 END`
     : '0';
   const budgetParams = budgets.flatMap((one) => [one.projectId, one.free]);
-  const rows = await getDb().all<{
+  /*
+   * The window is ranked on ids and keys only, and each chosen row's judgment is read afterwards by primary key.
+   * Selecting `c.judgment` inside the window read every queued candidate's judgment to keep twenty of them
+   * (production 2026-12-01: 162 s for `nextLaunchable(20)` over 6,872 queued candidates, §129).
+   */
+  const ranked = await getDb().all<{
     id: string;
-    judgment: string;
     project_id: string | null;
     follow_on_of_mission_id: string | null;
     fits: number | string;
   }>(
-    `SELECT w.id, w.judgment, w.project_id, w.follow_on_of_mission_id,
+    `SELECT w.id, w.project_id, w.follow_on_of_mission_id,
             CASE WHEN w.rn <= w.budget THEN 1 ELSE 0 END AS fits
        FROM (
-         SELECT c.id, c.judgment, c.project_id, c.follow_on_of_mission_id,
+         SELECT c.id, c.project_id, c.follow_on_of_mission_id,
                 ${goalFirstSql('c')} AS k_goal,
                 CASE c.priority
                   WHEN 'MUST_DO' THEN 0 WHEN 'BIG_MOVE' THEN 1 WHEN 'WORTH_DOING' THEN 2
@@ -3273,6 +3285,16 @@ export async function nextLaunchable(limit: number): Promise<
       LIMIT ?`,
     [...budgetParams, Math.max(1, limit)],
   );
+  const judgments = new Map<string, string>();
+  if (ranked.length > 0) {
+    for (const row of await getDb().all<{ id: string; judgment: string }>(
+      `SELECT id, judgment FROM russell_candidates WHERE id IN (${ranked.map(() => '?').join(', ')})`,
+      ranked.map((row) => row.id),
+    )) {
+      judgments.set(row.id, row.judgment);
+    }
+  }
+  const rows = ranked.map((row) => ({ ...row, judgment: judgments.get(row.id) ?? '{}' }));
 
   const out: {
     candidateId: string;

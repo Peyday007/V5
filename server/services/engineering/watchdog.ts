@@ -65,6 +65,12 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // the fifteen-minute window above held for a fraction of them and the
   // ROUTINES pool read "686 executable, 0 active against a target of 12:
   // capacity is unexplainedly idle" over work no Routine may be given.
+  //
+  // And, generally, a bin whose current intent the dispatcher deferred with a recorded refusal waits on that decision
+  // until its `next_attempt_at` — an audit role no surface's next session could take (NO_ELIGIBLE_AUDIT_SESSION),
+  // nothing claimable, an account at its target — not on idle capacity. One rule shared with the dispatcher rather
+  // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
+  // bounded by its own time, so a bin wrongly deferred is counted again the moment it is due and still not fired.
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -76,7 +82,10 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
            WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))`,
+             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?)`,
     [
       iso,
       iso,
@@ -85,6 +94,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       unroutedSince,
       new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
+      iso,
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
@@ -329,8 +339,178 @@ export async function brainUtilization(now = new Date()): Promise<PoolReading[]>
   pools.push(await researchSlotPool(now));
   const factory = await factoryPool(now);
   if (factory) pools.push(factory);
+  lastExecution = await executionLifecycle(now, counts.executableWork).catch(() => lastExecution);
   lastUtilization = { pools, readAt: now.toISOString() };
   return pools;
+}
+
+/* ------------------------------------------------------------------------- */
+/* The execution lifecycle, as the rows say it is (§129)                      */
+/* ------------------------------------------------------------------------- */
+
+/** Who moves a deferred intent on, by the kind of refusal it waits on. */
+type DeferralWait = 'OPERATOR' | 'CAPACITY' | 'WORK_STATE' | 'PROVIDER';
+
+/**
+ * Every unfinished piece of work in one disposition — ready, running, waiting, recovering, blocked — with the reason
+ * waiting work cannot run beside free capacity and who owns its next transition. Every figure is MEASURED from rows at
+ * `readAt`; nothing here is a forecast, and a count of attempts or documents is never shown as progress.
+ */
+export interface ExecutionLifecycle {
+  readAt: string;
+  basis: 'MEASURED';
+  routineWork: {
+    /** Dispatchable bins the dispatcher holds no deferral for: its next tick creates or fires their intent. */
+    ready: number;
+    /** Intents due now (PENDING, next attempt passed): the next dispatch tick routes them. */
+    dueIntents: number;
+    /** Fires sent in the last 30 min whose session has not arrived. */
+    awaitingArrival: number;
+    /** Bins held under a live lease. */
+    running: number;
+    /** Bins whose lease expired: recovering — the next claim takes them over at a new generation, and the old holder is fenced. */
+    recovering: number;
+    /** Deferred intents by refusal: blocked (OPERATOR) or waiting (the rest), each until its next attempt. */
+    deferred: Array<{ refusal: string; waits: DeferralWait; disposition: 'BLOCKED' | 'WAITING'; intents: number; nextAttemptAt: string | null; nextTransitionOwner: string }>;
+  };
+  queueWork: {
+    ready: number;
+    backoff: number;
+    running: number;
+    /** Leased items whose lease expired: claimable again by the claim predicate; the old holder's writes fail STALE_GENERATION. */
+    recovering: number;
+    /** Accepted and recorded (SUCCEEDED) in the last 24 h, by work type — useful throughput, not attempts. */
+    succeeded24h: Record<string, number>;
+    failed24h: number;
+    /** Median minutes from creation to lease, and from lease to completion, over the last 24 h's successes. */
+    queueWaitMedianMin: number | null;
+    executionMedianMin: number | null;
+  };
+  supervision: {
+    /** Newest liveness any instance's dispatch tick wrote. */
+    dispatchAliveAt: string | null;
+    /** The Russell loop's last completed tick. */
+    russellLastRanAt: string | null;
+    /** True when either is older than its bound: supervision itself has stopped and a person should know. */
+    stale: boolean;
+    reason: string;
+  };
+}
+
+let lastExecution: ExecutionLifecycle | null = null;
+
+/** The last execution lifecycle this process read, taken with the pools. */
+export function cachedExecution(): ExecutionLifecycle | null {
+  return lastExecution;
+}
+
+const DISPATCH_ALIVE_BOUND_MS = 5 * 60_000;
+const RUSSELL_ALIVE_BOUND_MS = 15 * 60_000;
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const value = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+  return Math.round(value * 10) / 10;
+}
+
+export async function executionLifecycle(now = new Date(), ready?: number): Promise<ExecutionLifecycle> {
+  const iso = now.toISOString();
+  const db = getDb();
+  const { REFUSAL_WAIT } = await import('../dispatch/router.ts');
+  const n = (row: { n: number | string } | null | undefined) => Number(row?.n ?? 0);
+
+  const deferredRows = await db.all<{ kind: string | null; n: number | string; next_at: string | null }>(
+    `SELECT last_error_kind AS kind, COUNT(*) AS n, MIN(next_attempt_at) AS next_at FROM bin_dispatch
+      WHERE state = 'PENDING' AND next_attempt_at > ? GROUP BY last_error_kind`,
+    [iso],
+  );
+  const deferred = deferredRows
+    .map((row) => {
+      const refusal = row.kind ?? 'BACKOFF';
+      const routing = (REFUSAL_WAIT as Record<string, 'OPERATOR' | 'CAPACITY' | undefined>)[refusal];
+      const waits: DeferralWait = routing ?? (refusal === 'NO_CLAIMABLE_WORK' || refusal === 'NO_ELIGIBLE_AUDIT_SESSION' ? 'WORK_STATE' : 'PROVIDER');
+      const nextTransitionOwner =
+        waits === 'OPERATOR'
+          ? 'an operator write (a membership, a Routine binding or a fleet change); the re-arm pass wakes the intent on it'
+          : waits === 'CAPACITY'
+            ? 'the dispatcher, when an eligible surface has headroom'
+            : waits === 'WORK_STATE'
+              ? 'the packet runner, as the work becomes claimable; the dispatcher asks again at the next attempt'
+              : 'the dispatcher, at the next attempt after the provider backoff';
+      return { refusal, waits, disposition: waits === 'OPERATOR' ? ('BLOCKED' as const) : ('WAITING' as const), intents: Number(row.n), nextAttemptAt: row.next_at, nextTransitionOwner };
+    })
+    .sort((a, b) => b.intents - a.intents);
+
+  const due = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_dispatch WHERE state = 'PENDING' AND next_attempt_at <= ?", [iso]);
+  const sent = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_dispatch WHERE state = 'SENT' AND sent_at > ?", [new Date(now.getTime() - 30 * 60_000).toISOString()]);
+  const binRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);
+  const binStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
+
+  const qReady = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at <= ?", [iso]);
+  const qBackoff = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at > ?", [iso]);
+  const qRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);
+  const qStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
+  const since = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
+  // `lease_expires_at` bounds the range on (state, lease_expires_at); `completed_at` decides it.
+  const done = await db.all<{ work_type: string; created_at: string; leased_at: string | null; completed_at: string | null }>(
+    `SELECT work_type, created_at, leased_at, completed_at FROM work_items
+      WHERE state = 'SUCCEEDED' AND lease_expires_at > ? AND completed_at > ?
+      LIMIT 5000`,
+    [since, since],
+  );
+  const succeeded24h: Record<string, number> = {};
+  const waits: number[] = [];
+  const runs: number[] = [];
+  for (const row of done) {
+    succeeded24h[row.work_type] = (succeeded24h[row.work_type] ?? 0) + 1;
+    if (row.leased_at) waits.push((Date.parse(row.leased_at) - Date.parse(row.created_at)) / 60_000);
+    if (row.leased_at && row.completed_at) runs.push((Date.parse(row.completed_at) - Date.parse(row.leased_at)) / 60_000);
+  }
+  const failed = await db.get<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM work_items WHERE state = 'FAILED' AND lease_expires_at > ? AND updated_at > ?",
+    [since, since],
+  );
+
+  const alive = await db.get<{ at: string | null }>('SELECT MAX(alive_at) AS at FROM runtime_liveness');
+  const russell = await db.get<{ at: string | null }>('SELECT MAX(last_ran_at) AS at FROM russell_cycle');
+  const dispatchAliveAt = alive?.at ?? null;
+  const russellLastRanAt = russell?.at ?? null;
+  const lag = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
+  const problems = [
+    lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
+    lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick since ${russellLastRanAt ?? 'ever'}` : '',
+  ].filter(Boolean);
+
+  return {
+    readAt: iso,
+    basis: 'MEASURED',
+    routineWork: {
+      ready: ready ?? 0,
+      dueIntents: n(due),
+      awaitingArrival: n(sent),
+      running: n(binRunning),
+      recovering: n(binStale),
+      deferred,
+    },
+    queueWork: {
+      ready: n(qReady),
+      backoff: n(qBackoff),
+      running: n(qRunning),
+      recovering: n(qStale),
+      succeeded24h,
+      failed24h: n(failed),
+      queueWaitMedianMin: median(waits),
+      executionMedianMin: median(runs),
+    },
+    supervision: {
+      dispatchAliveAt,
+      russellLastRanAt,
+      stale: problems.length > 0,
+      reason: problems.length ? problems.join('; ') : 'dispatch and Russell supervision both ran within their bounds',
+    },
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -375,6 +555,7 @@ export function cachedUtilization(nowMs = Date.now()): { pools: PoolReading[]; r
 export function forgetUtilization(): void {
   lastUtilization = null;
   liveUtilization = null;
+  lastExecution = null;
 }
 
 /**

@@ -17991,3 +17991,46 @@ Nobody overrules a verdict: a correction is a new verdict on the corrected work.
 
 Pinned by `tests/instructionFidelity.test.ts`, `tests/instructionFidelityJourney.test.ts` and
 `tests/instructionFidelityLedger.test.ts`.
+
+## 129. One execution foundation: the rows Brain already keeps, repaired where production showed them breaking.
+
+**Owner's assignment, 2026-12-01 ("Dependable scheduling, execution and recovery").** Useful, authorized work must
+reach an eligible worker, execute, deliver its result to its consumer and advance what depends on it, for the planning
+and the research glass balls alike; ordinary interruptions recover by themselves.
+
+**The decision: retain and repair; adopt no workflow engine.** Evaluated against Temporal (server cluster or Temporal
+Cloud) and DBOS Transact (a Postgres-backed library whose workflows run inside the process that started them, recovered
+by re-enqueueing an executor's PENDING workflows — docs.dbos.dev/production/workflow-recovery, read 2026-12-01).
+- Brain's workers are remote Claude sessions and free-lane slots that *claim* work through MCP; neither engine runs a
+  step in a process it does not own, so both would sit beside the queue rather than replace it, and Brain's admission,
+  routing, independence and owner-directed priority (§19, §23, §84, §118) would still be Brain's code.
+- Temporal needs a cluster or a paid cloud account — infrastructure and spending this assignment does not authorize.
+- DBOS adds a second scheduler and a second set of tables on the database already measured as the bottleneck (§61, §63).
+- Every guarantee the assignment names already has one owner in rows: atomic claim with a fenced lease generation
+  (`workQueue.ts` `OWNED`, `bins.ts` `assignNextBin`); expired-lease takeover by the claim predicate itself (an expired
+  LEASED row is claimable, and its old holder's writes fail STALE_GENERATION); a durable dispatch outbox
+  (`bin_dispatch`, one intent per bin and generation, CAS fire slots); arrival, refusal and no-show classification
+  (§51, §53, `infra_incidents`); effects with stable idempotency keys and UNKNOWN outcomes (§20, §25, §26); dependency
+  readiness recomputed from rows by the packet runner and the planning continuation (no stored "wakeup" to lose); and
+  boot redrive (`recoverDispatchAtBoot`). The failures production showed were defects inside these owners, not a missing
+  foundation.
+
+**What broke, and the repair (each reproduced by a test that fails without it).**
+1. *Work that never reached a worker.* `listDispatchableBinHeads` took the 200-row page and then dropped bins already
+   holding an intent. Production 2026-12-01 21:33Z: ~1,000 READY bins in thirty planning-evaluation projects held
+   intents deferred on NO_SURFACE_SERVES_THIS_PROJECT and ranked first, so 61 bins (Factory plans, Brain-improvement
+   research, grunt work) never earned an intent; the ROUTINES pool read "58 executable, 9 eligible, 0 active". The
+   exclusion is now in the SQL, before the limit (`tests/databaseLoad.test.ts`).
+2. *A watchdog counting what the dispatcher had declined.* The watchdog restated the dispatcher's refusals as a list,
+   which fell behind it. It now reads one rule: a bin whose current intent is PENDING with a recorded refusal and a
+   future `next_attempt_at` waits on that decision; once due and unfired it counts again (`tests/brainUtilization.test.ts`).
+3. *Repeated impossible routing.* `fleet_routines.updated_at` is the re-arm watermark, and every fire, arrival and
+   no-show stamped it, so each tick re-routed up to 200 operator-held intents (1,934 skip stamps and 4,096 bin reads in
+   eleven minutes, 2026-12-01 15:22–15:33Z). Those counters no longer move it; routing writes still do
+   (`tests/projectRouting.test.ts`).
+4. *Recovery switched off by the pressure it should outlast.* A goal pass throttled under SHEDDING skipped every
+   goal's planning continuation. It now continues up to three contracted goals per throttled pass, least recently
+   continued first (`tests/planningContinuationUnderPressure.test.ts`).
+
+**Observation.** `dispatch-diagnose` reading `idle-why` lists the bins the watchdog counts executable beside their
+current intent (state, refusal, next attempt), so "idle capacity" is always one reading away from its cause.

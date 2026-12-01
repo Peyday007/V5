@@ -264,7 +264,7 @@ export async function recordJudgment(input: {
   const result = await getDb().run(
     `UPDATE russell_candidates
         SET state = ?, priority = ?, ordinal = ?, confidence = ?, reason = ?,
-            judgment = ?, supporting = ?, contradicting = ?, updated_at = ?
+            judgment = ?, mission_spec_ready = ?, supporting = ?, contradicting = ?, updated_at = ?
       WHERE id = ? AND state <> 'MERGED'`,
     [
       input.state,
@@ -273,6 +273,7 @@ export async function recordJudgment(input: {
       input.confidence ?? null,
       input.reason,
       toJson(input.judgment ?? {}),
+      missionSpecReady(input.judgment ?? {}),
       toJson(input.supporting ?? []),
       toJson(input.contradicting ?? []),
       nowIso(),
@@ -375,7 +376,7 @@ export async function attachMissionSpec(input: {
   };
   const result = await getDb().run(
     `UPDATE russell_candidates
-        SET judgment = ?, updated_at = ?
+        SET judgment = ?, mission_spec_ready = 1, updated_at = ?
       WHERE id = ? AND state = 'QUEUED' AND override_user_id IS NOT NULL`,
     [toJson(judgment), nowIso(), input.candidateId],
   );
@@ -396,7 +397,7 @@ export async function overriddenWithoutSpec(limit: number): Promise<{ id: string
       WHERE state = 'QUEUED'
         AND override_user_id IS NOT NULL
         AND project_id IS NOT NULL
-        AND judgment NOT LIKE '%"missionSpec"%'
+        AND COALESCE(mission_spec_ready, CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END) = 0
       ORDER BY updated_at, id
       LIMIT ?`,
     [Math.max(1, limit)],
@@ -513,4 +514,30 @@ export async function transitionCandidate(input: {
     [input.to, nowIso(), input.candidateId, input.from],
   );
   return result.changes === 1;
+}
+
+/**
+ * Whether a judgment carries a compiled mission specification — the one fact the launch window asks of it, stored
+ * beside it so the window never reads the judgment to ask (§129). The same test `nextLaunchable` applied as SQL.
+ */
+export function missionSpecReady(judgment: Record<string, unknown>): 0 | 1 {
+  return judgment['missionSpec'] !== undefined ? 1 : 0;
+}
+
+/**
+ * Derive the column for queued rows written before it existed, a bounded batch at a time, so no migration rewrites
+ * the table at boot. Each row is read and written by primary key; a row a writer changed in between is simply
+ * written again by its own writer. Returns how many rows were derived.
+ */
+export async function deriveMissionSpecReady(limit = 200): Promise<number> {
+  const rows = await getDb().all<{ id: string; ready: number | string }>(
+    `SELECT id, CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END AS ready FROM russell_candidates
+      WHERE state = 'QUEUED' AND mission_spec_ready IS NULL
+      LIMIT ?`,
+    [Math.max(1, limit)],
+  );
+  for (const row of rows) {
+    await getDb().run('UPDATE russell_candidates SET mission_spec_ready = ? WHERE id = ? AND mission_spec_ready IS NULL', [Number(row.ready), row.id]);
+  }
+  return rows.length;
 }

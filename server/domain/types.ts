@@ -6248,6 +6248,8 @@ export interface RussellCandidateRow {
   override_at: string | null;
   superseded_decision: string | null;
   follow_on_of_mission_id: string | null;
+  /** 1 when `judgment` carries a compiled `missionSpec`, 0 when not, NULL until derived (§129). */
+  mission_spec_ready?: number | null;
   created_at: string;
   updated_at: string;
 }
