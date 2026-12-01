@@ -234,3 +234,29 @@ pass (8 times in 2.5 h): repeated events, no state change.
   loads the scenario engine — 13.9 s locally against 4.9 s for the same read warm — so on a loaded CI shard it
   crosses the 30 s default. This is load sensitivity in a test bound, not a planning-correctness defect (R111): the
   test's assertions are unchanged; only that one test's bound is set to 90 s with the measurement cited beside it.
+- PR #1432 (test bound) → 5db905c; Deploy 46545812944 **success**; production serves 5db905c (`SERVING_REVISION`).
+
+### A40 re-bench on the corrected recipe (cheap-lane 46540555236, SHA 2c42419) — LIVE
+
+`READY qwen3-32b-awq-a40 after 164s` (before the correction: `NOT READY … after 3021s`). WINNER `gpu:qwen3-32b-awq-a40`:
+quality 0.90, tool 0.98, director 0.88, $0.0008/task, median 27 s, at $0.59/h (A40, SECURE). Pod deleted after 55.8 min
+(≈ $0.55). Root cause confirmed by the fix: `--kv-cache-dtype fp8` cannot run on Ampere (no fp8e4nv); bf16 KV serves.
+Not yet measured: concurrency scaling on the A40 and production serving with this recipe as primary (separate calibration).
+
+### Authenticated live report on 5db905c (goals.yml 46550792037, 2026-12-01T01:07Z) — plan-outcome inputs
+
+| measure | value (MEASURED unless marked) |
+|---|---|
+| plan | published CONDITIONAL experiment; Brain planner NEEDS_EVIDENCE (22:07Z), status CANDIDATE_ONLY, p = none |
+| research questions | 217 over 57 openings: 150 OPEN, 38 RESOLVED, 29 WITHDRAWN |
+| answer rate | resolved 21 / 24 h, 31 / 72 h, 34 / 7 d; asked 79 / 24 h, 136 / 72 h |
+| time to answer | open→resolved p50 110 min, p90 816 min |
+| missions | 3 RUNNING, 3 FAILED, 6 DONE |
+| known-work drain | FORECAST 2026-12-02T17:06Z (12:06 Detroit), pools ROUTINES 12, FREE_LANE 60 (pool fix live) |
+| PLAN_VERIFY | queued 354 min behind 106 research items on FREE_LANE |
+| outcome forecast | UNKNOWN as a date: questions are asked ~4× faster than answered (79 vs 21 / 24 h), so the open set grows; no goal has yet reached a qualifying plan (0 of 3 needed for a base rate) |
+
+Plan readiness is **not** proven by these corrections. Earliest point a qualifying verdict can be read (ESTIMATE): after
+PLAN_VERIFY runs, bounded by the known-work drain ≈ 2026-12-02 12:06 Detroit, and only if research has raised an opening
+to the 90 % bound by then — which no measurement yet supports. Owner-only: CONTACT_BUYER authority and a Stripe key
+for the business goal's execution (not for these corrections).
