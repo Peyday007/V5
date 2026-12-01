@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { currentVersion, evaluatorConformance, headerOf, milestoneOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
+import { contractWeakenings, currentVersion, evaluatorConformance, headerOf, milestoneOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
 import { finishGate, registryIntents } from '../scripts/intent.ts';
 import { PLANNING_GOAL, PLANNING_GOAL_SOURCE, SUPERSEDED_READINESS } from '../server/domain/planningCycle.ts';
 import { EVOLUTION_SUITES } from '../server/domain/evolutionSuites.ts';
@@ -42,6 +42,30 @@ describe('1. before work begins', () => {
     const v = refereeVerdict({ kind: 'SPECIFICATION', ref: 'spec', carries: headerOf(planner), requirements: [req({})] }, planner);
     expect(v.verdict).toBe('REJECTED');
     expect(v.firstDivergence?.stage).toBe('BEFORE_WORK');
+  });
+});
+
+describe('1b. before work: an owner-stated term is never dropped or weakened, whatever the explanation', () => {
+  const read = { targetCents: 1_000_000, windowDays: 60, totalSpendCapCents: 200_000, exclusions: ['GAMBLING'], ownerPhysicalWork: 'FORBIDDEN' };
+  const same = { targetCents: 1_000_000, windowDays: 60, totalSpendCapCents: 200_000, preProofSpendCapCents: null, exclusions: ['GAMBLING'], ownerPhysicalWork: 'FORBIDDEN' };
+  it('accepts the owner\'s terms carried as stated, or tightened', () => {
+    expect(contractWeakenings(same, read)).toEqual([]);
+    expect(contractWeakenings({ ...same, windowDays: 45, totalSpendCapCents: 100_000 }, read)).toEqual([]);
+  });
+  it('refuses a dropped target, a loosened cap or window, a dropped exclusion and lifted physical-work ban', () => {
+    const codes = (t: object) => contractWeakenings({ ...same, ...t }, read).map((v) => v.code);
+    expect(codes({ targetCents: null })).toEqual(['OMITTED_OWNER_TERM']);
+    expect(codes({ targetCents: 500_000 })).toEqual(['WEAKENED_OWNER_TERM']);
+    expect(codes({ windowDays: 90 })).toEqual(['WEAKENED_OWNER_TERM']);
+    expect(codes({ totalSpendCapCents: 300_000 })).toEqual(['WEAKENED_OWNER_TERM']);
+    expect(codes({ exclusions: [] })).toEqual(['OMITTED_OWNER_TERM']);
+    expect(codes({ ownerPhysicalWork: 'ALLOWED' })).toEqual(['WEAKENED_OWNER_TERM']);
+  });
+  it('establishContract applies it to the owner\'s verbatim words before anything is written', () => {
+    const src = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
+    const i = src.indexOf('contractWeakenings(input.terms');
+    expect(i).toBeGreaterThan(0);
+    expect(i).toBeLessThan(src.indexOf('const digest = contractDigest({ goalId: input.goalId'));
   });
 });
 
