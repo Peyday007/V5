@@ -7,8 +7,10 @@
  *   ASSIGNMENT    continuePlanning → CONTRACT_TERMS_SOURCED      runResearchFunnel → CONTRACT_TERMS_SOURCED
  *   ACCEPTANCE    verifyResearch / answerResearch →              applyResearchAnswers → PRICE_IS_A_PURCHASE (refuses)
  *                 ACCEPTED_EVIDENCE_CONSUMED                     (the same pass both cycles' research lands through)
+ *                 gateFragment → SCOPE_MATCH_AT_GATE             gateFragment → SCOPE_MATCH_AT_GATE (the one gate)
  *   MONITORING    continuePlanning → BINLESS_PLANNING_WORK,      runResearchFunnel → OUTCOME_PROGRESS
- *                 DEPENDENCY_STILL_LIVE, OUTCOME_PROGRESS
+ *                 DEPENDENCY_STILL_LIVE, OUTCOME_PROGRESS,       runResearchFunnel → PRESSURE_DEFERRAL
+ *                 PRESSURE_DEFERRAL
  *                 planningReport → EXHAUSTED_NOT_SATISFIED
  *   COMPLETION    finalizePlan → ORIGINAL_OUTCOME_BOUND,         researchReport → STRUCTURAL_ZERO
  *                 ACCEPTED_EVIDENCE_CONSUMED
@@ -24,7 +26,9 @@ import {
   checkDependenciesLive,
   checkExhaustedNotSatisfied,
   checkOutcomeProgress,
+  checkPressureDeferral,
   checkPriceIsPurchase,
+  checkScopeAtGate,
   checkStructuralZero,
   checkTermsSourced,
   type CheckResult,
@@ -68,6 +72,21 @@ export async function purchasesOnly<T extends { id: string; claim: string }>(inp
   return { allowed: results.filter((r) => r.result.outcome !== 'PREVENTED').map((r) => r.claim), refused: results.filter((r) => r.result.outcome === 'PREVENTED').map((r) => r.result) };
 }
 
+/**
+ * ACCEPTANCE (both cycles): what the evidence gate refused for scope (§14). Called by `gateFragment`, the single place
+ * a fragment's claims are accepted or refused, so every acceptance path records it.
+ */
+export async function scopeAtAcceptance(cycle: Cycle, projectId: string, judgements: readonly { claimId: string; accepted: boolean; failedCondition: string | null }[], workRef: string | null = null): Promise<void> {
+  const goalId = await goalOfProject(projectId);
+  await guarded({ cycle, entryPoint: 'ACCEPTANCE', goalId, projectId, operation: 'gate_fragment', workRef }, () => [checkScopeAtGate(judgements)]);
+}
+
+/** The database pressure reading a MONITORING pass judges its own timings against (§63). */
+async function pressureCheck() {
+  const { databasePressure } = await import('../../db/pressure.ts');
+  return checkPressureDeferral(databasePressure());
+}
+
 /** Which goal a project's research serves, when exactly one live goal targets it (else none: no goal is guessed). */
 export async function goalOfProject(projectId: string): Promise<string | null> {
   const { getDb } = await import('../../db/database.ts');
@@ -105,6 +124,7 @@ export async function planningMonitoring(goalId: string, projectId: string, afte
       checkBinlessWork(mine.map((r) => ({ id: r.id, state: r.state, binId: r.bin_id, workType: r.work_type }))),
       checkDependenciesLive(refs.map((r) => ({ ...r, itemState: states.get(r.ref) ?? null }))),
       checkOutcomeProgress(progressFromStates(history.map((e) => ({ at: e.createdAt, unfinished: (e.detail['unfinished'] as { key: string }[] | undefined) ?? [], exhausted: (e.detail['exhausted'] as { key: string }[] | undefined) ?? [] })))),
+      await pressureCheck(),
     ];
   });
 }
@@ -126,15 +146,19 @@ export function progressFromStates(states: readonly { at: string; unfinished: re
   return out;
 }
 
-/** MONITORING (planning report): no key is both satisfied and exhausted (R23). */
+/**
+ * MONITORING (planning report): no key is both satisfied and exhausted (R23), and the report's timings and forecast
+ * are read against the database's pressure at the moment it was built (§63: a slow report is contention, not work).
+ */
 export async function reportProgressHonest(goalId: string, satisfied: readonly string[], exhausted: readonly string[]): Promise<void> {
-  await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, operation: 'planning_report' }, () => [checkExhaustedNotSatisfied(satisfied, exhausted)]);
+  await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, operation: 'planning_report' }, async () => [checkExhaustedNotSatisfied(satisfied, exhausted), await pressureCheck()]);
 }
 
 /** MONITORING (research): outcome progress across the funnel's recorded passes (R29). */
 export async function researchMonitoring(goalId: string, projectId: string, passes: readonly { at: string; ready: readonly string[]; rejected: readonly unknown[]; deferred: readonly unknown[] }[]): Promise<void> {
-  await guarded({ cycle: 'RESEARCH', entryPoint: 'MONITORING', goalId, projectId, operation: 'research_funnel' }, () => [
+  await guarded({ cycle: 'RESEARCH', entryPoint: 'MONITORING', goalId, projectId, operation: 'research_funnel' }, async () => [
     checkOutcomeProgress(passes.map((p) => ({ at: p.at, satisfied: p.ready.length, exhausted: p.rejected.length + p.deferred.length }))),
+    await pressureCheck(),
   ]);
 }
 
