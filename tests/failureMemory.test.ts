@@ -115,6 +115,11 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'PRESSURE_DEFERRAL@MONITORING': 'pressureCheck(',
     'FIRST_BLOCKED_TRANSITION@RECOVERY': 'checkFirstBlockedTransition(',
     'RECIPE_FITS_CARD@ASSIGNMENT': 'recipeFitsCard(',
+    'INTENT_GATE@ASSIGNMENT': 'intentGate(',
+    'INTENT_GATE@COMPLETION': 'intentGate(',
+    'INTENT_GATE@PREFLIGHT': 'intentGate(',
+    'REQUIREMENT_PROVENANCE@ACCEPTANCE': 'validateRequirement(',
+    'INTENT_AUDIT@COMPLETION': 'auditAndRoute(',
   };
   it('each run-time check is called from the component the catalog names', () => {
     for (const m of MECHANISMS) {

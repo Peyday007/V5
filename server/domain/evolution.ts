@@ -159,8 +159,12 @@ export interface BenchSuite {
   description: string;
   primaryMetric: string;
   direction: Direction;
-  /** An absolute target, or a factor of the first production baseline ever recorded. */
-  target: number | { baselineFactor: number };
+  /**
+   * An absolute target, a factor of the first production baseline ever recorded, or null: no threshold — the suite's
+   * results are evidence and a comparison between variants, and nothing is "below target" (§128: a numerical planner
+   * threshold needs an owner sentence stating it).
+   */
+  target: number | { baselineFactor: number } | null;
   /** A difference no larger than this is noise: absolute units, or relative to the baseline value. */
   noise: { absolute: number } | { relative: number };
   guards: Guard[];
@@ -243,6 +247,7 @@ export function noiseBound(suite: Pick<BenchSuite, 'noise'>, base: number): numb
 
 /** The target value, given the first production baseline ever recorded for the suite. */
 export function targetValue(suite: Pick<BenchSuite, 'target'>, firstBaseline: number | null): number | null {
+  if (suite.target === null) return null;
   if (typeof suite.target === 'number') return suite.target;
   return firstBaseline === null ? null : firstBaseline * suite.target.baselineFactor;
 }

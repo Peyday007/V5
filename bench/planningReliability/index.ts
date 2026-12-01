@@ -12,7 +12,7 @@
  * template, so the verdicts cannot depend on which (`tests/benchLoop.test.ts`).
  *
  * Metrics (over every case run, public and hidden):
- *   accuracy          — passed ÷ cases run (primary, higher is better; target 0.90)
+ *   accuracy          — passed ÷ cases run (primary, higher is better; evidence only — no threshold, §128)
  *   wilsonLow/High    — the Wilson 95% interval of that proportion over its denominator
  *   criticalFailures  — cases failed with a critical class (a guard: tolerance 0)
  *   passed, cases, errors

@@ -71,7 +71,9 @@ export const EVOLUTION_SUITES: readonly BenchSuite[] = [
     },
   },
   {
-    // The completion standard (docs/COMPLETION-SPEC.md, §114): planning reliability, never a financial-outcome reading.
+    // Evidence about the planner, never its definition of ready (§128). The owner's correction of 2026-12-01
+    // (INT-PLANNER-READINESS v2) superseded "accuracy ≥ 0.90": readiness is the structural standard, so this suite has
+    // no target. Its results stay visible and still compare variants; its critical-failure guard still may not regress.
     name: 'planningReliability',
     capabilityClass: 'REASONING',
     description:
@@ -81,7 +83,7 @@ export const EVOLUTION_SUITES: readonly BenchSuite[] = [
       'Passed cases ÷ cases run, reported with its Wilson 95% interval.',
     primaryMetric: 'accuracy',
     direction: 'HIGHER',
-    target: 0.9,
+    target: null,
     noise: { absolute: 0.03 },
     guards: [{ metric: 'criticalFailures', direction: 'LOWER', tolerance: 0 }],
     measures: {

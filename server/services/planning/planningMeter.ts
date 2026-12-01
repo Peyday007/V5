@@ -295,9 +295,15 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const structural = await structuralReadinessNow(now).catch((error: unknown) => ({ error: `structural readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   // Superseded for the planning-system objective (release 02 §2): kept as history of this goal's plan, never a gate.
   const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
+  // Instruction fidelity (§128): the governing owner intent, its version and digest, and any conflict — a requirement
+  // refused for its source, an artifact bound to a superseded version. The report's own claims are judged too: progress
+  // rests on satisfied mechanisms, never on exhausted research; readiness is the structural standard.
+  const gate = await import('../intent/gate.ts');
+  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
+  const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
   // The Agent Toolkit Team's handoff to planning (release 03): links missing, research per link, findings with provenance.
   const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
-  return { ...meter, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness } };
+  return { ...meter, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(
@@ -419,10 +425,40 @@ async function readinessOf(
     if (!cases || passed === null) return null;
     const ran = parse(resultRow.cases_json ?? '[]') as unknown as { id?: unknown }[];
     const failures = Object.fromEntries(Object.entries(m).filter(([k, v]) => /^failures\.[A-Z_]+$/.test(k) && typeof v === 'number').map(([k, v]) => [k.slice('failures.'.length), v as number]));
-    return { passed, cases, critical: n('criticalFailures') ?? 0, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => { const id = String(c.id ?? ''); return id.startsWith('hidden:') || hiddenIds.has(id); }).length : 0, heldOut: n('accuracy.heldOut'), failures };
+    return { passed, cases, critical: n('criticalFailures') ?? 0, endToEnd: n('e2e.passed') !== null, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => { const id = String(c.id ?? ''); return id.startsWith('hidden:') || hiddenIds.has(id); }).length : 0, heldOut: n('accuracy.heldOut'), failures };
   })();
+  // The structural standard's inputs: open failure-memory mechanisms in planning, the rubric's failing classes, repairs
+  // in progress, and measured repair cycles — all read from rows (§128). No threshold is read from anywhere.
+  const { listFailureEvents } = await import('../../repos/failureMemory.ts');
+  const { failureMemoryReport, mechanism } = await import('../../domain/failureMemory.ts');
+  const { repairCycleSamples } = await import('../../domain/instructionFidelity.ts');
+  const planningEvents = (await listFailureEvents({ limit: 5000 }).catch(() => [])).filter((e) => e.cycle === 'PLANNING' || e.cycle === 'SHARED');
+  const fm = failureMemoryReport(planningEvents.filter((e) => e.cycle === 'PLANNING' || e.cycle === 'SHARED'), { cycle: 'PLANNING' });
+  const openByMech = new Map<string, number>();
+  for (const u of fm.unresolved) if (u.mechanismId) openByMech.set(u.mechanismId, (openByMech.get(u.mechanismId) ?? 0) + 1);
+  const CRITICAL_CLASSES = new Set(['FALSE_EXECUTABLE', 'CONSTRAINT_VIOLATED', 'UNSOUND_ECONOMICS', 'UNCERTAINTY_AS_FAVOURABLE', 'OWNER_LABOR_EXCEEDED', 'OBJECTIVE_CHANGE_IGNORED', 'NON_PURCHASE_PRICE', 'PAYER_POPULATION_INFLATED', 'ACCEPTANCE_UNFEASIBLE']);
+  const knownFailures = [
+    // Critical: a mechanism whose family changes what a plan concludes (scope drift, outcome confusion, meaning of
+    // evidence); infrastructure and capacity mechanisms are reported, not counted as structural planning defects.
+    ...[...openByMech].map(([id, n]) => ({ mechanismId: id, title: mechanism(id)?.title ?? id, open: n, critical: (mechanism(id)?.families ?? []).some((f) => f === 'F01' || f === 'F02' || f === 'F07') })),
+    ...Object.entries(result?.failures ?? {}).filter(([, n]) => n > 0).map(([cls, n]) => ({ mechanismId: `rubric:${cls}`, title: `planningReliability ${cls}`, open: n, critical: CRITICAL_CLASSES.has(cls) })),
+  ];
+  // A repair in progress is an investigation routed to engineering (an improvement candidate exists for it); a gate
+  // refusal is not one — it prevented a defect, it is not repairing one.
+  const candidates = await getDb().all<{ id: string; weakness_key: string; created_at: string; delivered_at: string | null; decision: string | null }>(
+    `SELECT id, weakness_key, created_at, delivered_at, decision FROM improvement_candidates WHERE weakness_key LIKE 'FAILURE:%' OR owner_component LIKE '%planning%' OR owner_component LIKE '%goals%'`,
+  ).catch(() => []);
+  const repairsInProgress = candidates.filter((c) => !c.delivered_at && !c.decision).map((c) => ({ ref: `improvement_candidates:${c.id}`, mechanismId: /^FAILURE:[^:]*:([^:]+):/.exec(c.weakness_key)?.[1] ?? null, since: c.created_at }));
+  // Calibration, gathered automatically from what already happened: each delivered planning repair's proposal →
+  // delivery time, beside the failure memory's detection → verification cycles.
+  const deliveredMin = candidates.filter((c) => c.delivered_at).map((c) => Math.max(0, (Date.parse(c.delivered_at!) - Date.parse(c.created_at)) / 60_000)).filter((x) => Number.isFinite(x));
+  const { intentHeaders } = await import('../intent/gate.ts');
+  const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  // A published plan or contract of this goal bound to a superseded intent version is not ready, whatever it checked.
+  const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
   return planReadiness({
+    intentStale,
     now: now.toISOString(),
     contract: terms
       ? {
@@ -451,7 +487,7 @@ async function readinessOf(
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
     cycle: { revisionToReviewMin, evidenceToRevisionMin },
-    planner: { result, hiddenCases: hiddenIds.size },
+    planner: { result, hiddenCases: hiddenIds.size, intent: plannerIntent, knownFailures, repairsInProgress, repairCycleMin: [...repairCycleSamples(planningEvents), ...deliveredMin] },
     linkOfField,
   });
 }

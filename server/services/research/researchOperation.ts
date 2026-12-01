@@ -273,6 +273,8 @@ export interface FunnelPassResult {
   shape?: FunnelPass['shape'];
   reopened?: string[];
   audited?: string[];
+  /** The governing owner intent the pass answered (§128). */
+  intent?: unknown;
 }
 
 /**
@@ -286,6 +288,10 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22).
   await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
+  // Instruction fidelity, ASSIGNMENT (§128): the research objective and allocation answer the governing owner intent —
+  // research serves the plan; research completion is never the plan itself.
+  const gate = await import('../intent/gate.ts');
+  await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', operation: 'research_funnel', goalId, projectId }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `goal ${goalId} terms` }], producer: 'runResearchFunnel' }).catch(() => null);
   const inputs = await funnelInputs(goalId, now);
   if (!inputs) return { goalId, recorded: false, reason: 'no inputs' };
   if (inputs.candidates.length === 0) return { goalId, recorded: false, reason: 'no live discoveries' };
@@ -320,7 +326,12 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   // Failure memory, MONITORING: passes that ready nothing new while rejected and deferred work grows (R29).
   const recent = (await workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 10)).map((e) => ({ at: (e.detail as { at?: string }).at ?? e.createdAt, ready: ((e.detail['ready'] as string[] | undefined) ?? []), rejected: ((e.detail['rejected'] as unknown[] | undefined) ?? []), deferred: ((e.detail['deferred'] as unknown[] | undefined) ?? []) }));
   await memory.researchMonitoring(goalId, projectId, recent);
-  return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited };
+  // Plan handoff: openings READY_FOR_PLANNING go to the planner as research, never as a plan (P03). Recorded so the
+  // handoff is judged by the same gate as a plan, and the planning report sees what research handed over.
+  await gate.bindArtifact('SPECIFICATION', `research:${goalId}`).catch(() => null);
+  const ready = inputs.candidates.filter((c) => c.stage === 'READY_FOR_PLANNING').map((c) => c.id);
+  if (ready.length) await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'plan_handoff', goalId, projectId }, { kind: 'RESEARCH_HANDOFF', subject: 'PLAN_CONSTRUCTION', evidence: ready.slice(0, 20).map((id) => ({ kind: 'RESEARCH_COMPLETED' as const, ref: id })), producer: 'runResearchFunnel' }).catch(() => null);
+  return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited, intent: (await gate.intentHeaders().catch(() => ({ governing: null }))).governing };
 }
 
 /** The Russell pass: every live targeted goal whose last funnel pass is older than the interval. */
@@ -419,13 +430,18 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'RESEARCH', goalId });
+  // Instruction fidelity (§128): the governing owner intent, version and digest — the same the planning report shows —
+  // and the report's own completion claim judged: finished research is research done, never a plan.
+  const gate = await import('../intent/gate.ts');
+  const completion = await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_report', goalId, projectId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `${finished} finished fragment(s)` }], producer: 'researchReport' }).catch(() => null);
+  const intent = { ...(await gate.reportIntentBlock(goalId)), researchCompletionIsAPlan: false, reportClaims: completion ? { researchCompletion: { verdict: completion.verdict, setAsideAsNotAPlan: completion.setAside } } : null };
   const toolkit = await toolkitOf(projectId, now, { needs, decisions, claims: meter, timing, passes });
   const models = await opportunityModels(meter, readings[0] ?? null);
   // The planning handoff (release 02, item 8): each opening ready for planning carries all eleven structural links,
   // each ESTABLISHED (a sourced fact), ESTIMATE or explicitly UNKNOWN — never silently assumed.
   const readyIds = new Set(meter.found.readyForPlanning.map((r) => r.opportunityId));
   const planningHandoff = models.filter((m) => readyIds.has(m.opportunityId)).map((m) => handoffLinks(m));
-  return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff };
+  return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff, intent };
 }
 
 /**

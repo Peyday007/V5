@@ -1,0 +1,160 @@
+# Instruction-fidelity control plane — work record
+
+The owner's assignment, verbatim: `release-01.md` (committed before any implementation). Requirements, each mapped
+to its owner, enforcement point and completion evidence: `LEDGER.md` (generated; `tests/instructionFidelityLedger.test.ts`).
+Architecture: §128 in `docs/ARCHITECTURE-RECORD.md`.
+
+## Revision
+
+- Branch `claude/instruction-fidelity-control-yhfrkg`, based on canonical `production` at `c21590d`.
+- Released revision and production verification: under *Evidence*.
+
+## Resuming
+
+1. Re-read `release-01.md` (the owner's words), then this record, then `LEDGER.md`.
+2. `npm run intent -- verify` (the registry against the owner files) and `npm run intent -- corpus` (the 15 mutations
+   and the controls).
+3. Read production: admin `intent show`; admin `intent demonstrate <planning goal> [research goal]`.
+4. Reconcile *Unresolved* against production before deciding anything is done.
+
+## Root cause
+
+**How a derived model interpretation became an owner requirement.**
+
+1. `docs/COMPLETION-SPEC.md` v1 (2026-11-21) was written by a model session. Its header read "**Status:**
+   authoritative. Owner's critical correction" and its §1 put "Target: at least 90% PLANNING RELIABILITY" in a quote
+   block, typographically identical to an owner quotation. Nothing in the repository distinguished the owner's words
+   from that reading: no owner release file for 2026-11-21 exists, and the 90% the owner had stated concerned the
+   probability of reaching a financial target in a money goal (`RECOMMENDATION_POLICY.requiredProbability`).
+2. `docs/ARCHITECTURE-RECORD.md` §114 repeated the label ("Owner's critical correction, 2026-11-21 … at least 90%
+   planning reliability").
+3. **Paths that trusted it:** `server/domain/planningCycle.ts` `planReadiness` — criterion `PLANNER_RELIABILITY`
+   "planning reliability ≥ 0.90 …", source "docs/COMPLETION-SPEC.md §4 (owner, 2026-11-21)", and the hard-coded
+   `accuracy >= 0.9` / `Math.ceil(0.9 * cases)`; `server/domain/evolutionSuites.ts` `planningReliability` `target: 0.9`,
+   which `server/services/operator/director.ts` `capabilityDeficiencies` turned into CAPABILITY_BELOW_TARGET work and
+   `server/services/evolution/experiments.ts` wrote into Factory variant objectives; `bench/planningReliability/index.ts`
+   ("target 0.90"); `brain_planning_report` (`planningMeter.readinessOf`) which reported MET/NOT_MET against it and
+   forecast "planner repairs that lift N more case(s)"; `CLAUDE.md` item 10; the planning-system ledger rows that cite
+   COMPLETION-SPEC; `tests/planReadiness.test.ts` and `tests/planningReliabilitySuite.test.ts` which pinned 0.90.
+4. **Why the existing ledgers did not reject it.** The finish-the-job ledger and the program ledgers preserve the
+   owner's sentences verbatim and check that each is *cited* and has *evidence*; neither checks that a requirement's
+   statement means what its source says. A ledger can cite every sentence while a row's requirement is the opposite
+   ("preserve every source sentence while changing its meaning").
+5. **Why the failure memory did not reject it.** Its drift checks (`CONTRACT_TERMS_SOURCED`, `M-INHERITED-CONSTRAINT`,
+   `M-ANSWER-DRIFT`) compare a goal contract's terms with the stored goal record and bind a plan to the current
+   contract digest. Nothing compared a *requirement* with the *owner's words*, and nothing bound a specification, test
+   or forecast to a version of those words, so a superseded or invented standard stayed live.
+6. The other examples share the gap: the $1 placeholder and the inherited $2,000 (R22) were terms with no owner
+   source; the deployment ETA (R30) was a date of a different kind answering a planning question; the Stripe
+   precondition, the conditional plan counted done and research-as-plan were proxies no policy named; the
+   assistant-written revision was "Brain's plan" because nothing recorded who constructed it.
+
+## Decisions
+
+- **One owner, `server/domain/instructionFidelity.ts` + `server/services/intent/gate.ts`.** Pure policy and rubric
+  in the domain; rows and recording in the service; every cycle calls the same `intentGate` / `proposeRequirement`.
+- **Intents only from owner release files.** The only way to create an OWNER intent is a version in
+  `objectives/intents/registry.json` whose text is byte-for-byte in a preserved `objectives/programs/*/release-NN.md`
+  whose sha256 is pinned. The owner's messages reach those files through the UserPromptSubmit hook and the session
+  that preserves them; models cannot add an intent through any tool or API.
+- **Hash chain instead of database triggers.** A Postgres trigger needs a dollar-quoted body, which this repository's
+  migration runner forbids (CLAUDE.md conventions); immutability is the repository's insert-only API plus a digest
+  chain verified on every read, so an edit made outside Brain makes that intent govern nothing (journey test).
+- **Intents, after the independent audit.** `INT-PLANNER-READINESS` v1 is only the planning-system sentence that
+  defined the planning outcome ("It must continue useful, authorized work until it produces a supported, executable
+  plan … or establishes a genuine blocker …"); v2 (the correction) supersedes it as the definition, restating its
+  surviving content as the stronger structural standard. The planning-system process sentence is its own intent
+  (`INT-PLANNING-SYSTEM` v1) and keeps governing — the audit (C1) showed superseding it was over-broad. The owner's
+  prior 90% is `INT-FINANCIAL-90` v1 (brain-architecture line 219, goal-scoped by its own words). The 0.90 reading is
+  recorded as the refused DERIVED interpretation `HIST-PLANNER-RELIABILITY-090`. Artifacts bound to v1 and resting on
+  that interpretation are invalidated on boot: COMPLETION-SPEC v1, the suite's 0.9 target, the readiness criterion,
+  the planning-system ledger's readiness claims, the report's 0.90 forecast, and every stored planningReliability
+  evolution experiment opened against the target.
+- **Spec Kit / OPA-Conftest** compared, not installed (§128): the program structure already is constitution →
+  specification → plan → tasks; the missing *analyze* step is `auditIntent`; the policies are data evaluated by one
+  deterministic function in-process, where the decisions are made.
+- **Structural reading of a revision** (`services/intent/planning.ts`) from its own fields. A session-authored revision
+  is ASSISTANT; the final plan records `producer`. Finalization refuses a critical structural defect.
+- **Readiness** has no threshold; benchmark results are evidence. The suite keeps its critical-failure guard.
+
+## Independent audit
+
+An independent agent read `release-01.md` first and judged the diff without this record. Round 1 (on `b736a6d`):
+**FAIL**. Round 2 (on `60214ad`): **FAIL** for the code and for live verification (not yet released). Each finding
+went back to this implementation; the table states what the code now does — RESOLVED, PARTIAL or OPEN — after round 2's
+corrections (commit after `60214ad`).
+
+| finding | state | what the code does now |
+|---|---|---|
+| O1 provenance not applied to governing requirements | PARTIAL | `establishContract` refuses any contract number not stated in the owner's words for the goal (the quoted words and the goal record created from the owner's objective). OPEN: those words reach Brain through the caller (MCP) and the goal record; program ledgers and Factory acceptance conditions are not validated through `validateRequirement` |
+| O2 stale artifacts keep governing | PARTIAL | goals' planning and research work are bound per goal and resumed on invalidation; a contract bound to a superseded intent now blocks finalization, and a stale PLAN/SPECIFICATION binding keeps the goal's plan NOT_READY (`INTENT_CURRENT`). There is no stored re-derivation: a requirement on an old version is STALE and the gate judges against the current version |
+| O3 calibration only described | RESOLVED | repair-cycle samples are gathered automatically from rows that already exist: failure-memory detection → verification, and each delivered planning repair's proposal → delivery (`improvement_candidates`) |
+| O4 audit not run / not routed | PARTIAL | `auditAndRoute` runs on every finalization the gate passed and routes WEAKENED / CONFLICT / UNAUTHORIZED findings on stored requirements as DETECTED → investigation → improvement loop. It is not run on engineering implementations |
+| O5 Factory plan/review prompt-only | OPEN | the intent and the proxy rule are in every plan and review prompt; nothing parses a review for intent findings |
+| O6 stored 0.9 results | PARTIAL | planningReliability evolution experiments are bound and invalidated; deficiency and improvement-candidate rows from the old target are not |
+| U1 MIN_REPAIR_SAMPLES | kept | the planning cycle's existing minimum, a forecast method choice, named in the forecast |
+| U2/W1 chain subset | PARTIAL | payer, reach, demand, offer, price, payment, fulfilment and settlement are required; every other owner link not examined is reported (CHAIN_LINKS_UNEXAMINED), never assumed |
+| U3 criteria sourced to COMPLETION-SPEC | OPEN | `USABLE_CHAIN` / `NO_ESTIMATE_AS_EVIDENCE` remain current-plan checks labelled DERIVED, not stored requirements |
+| P1 research/engineering cannot refuse | PARTIAL | relabelled DETECTS (honest); refusal happens where a claim is made (contract, requirement, review evidence, finalization, finish checker). Research dispatch, handoff, preflight and Factory release record against the same intent and do not block |
+| P2 evidence kinds self-labelled | OPEN for callers | on the planning operating paths Brain's code assigns evidence kinds; `brain_intent_judge_claim` takes the caller's labels and is a check, never a certificate |
+| P3 posted price | PARTIAL | the reading claims no price basis it did not read; price nature stays with PRICE_IS_A_PURCHASE / NON_PURCHASE_PRICE |
+| P4 assistant plan published | PARTIAL | the published event says who constructed it and records `producer`; an assistant plan is never called Brain's. It still publishes |
+| P5 finish checker | PARTIAL | a ledger is bound to its intent by its own words (stale → refused); only the production host or `scripts/intent-live-proof.mjs` (a production run's own log) counts as production; a ledger asking for production needs production evidence. OPEN: an assignment absent from the registry binds to nothing, and a requirement not worded as production/live can close on tests |
+| P6 review/revision record-only | by design | approval is never evidence; finalization re-judges |
+| P7 readiness inputs | RESOLVED | planning events only; critical by family; repairs in progress are undelivered improvement candidates, not observations |
+| C1 non-conflicting sentence superseded | RESOLVED | the planning-system process and continuation obligation are `INT-PLANNING-SYSTEM`; the owner's own release 02 (2026-12-01T07:10:36Z) superseded v1 with v2 ("… correct defects and continue until no known critical structural defect remains"), so the obligation governs in the owner's newer words |
+| C2 cents vs dollars | RESOLVED | owner units (CTRL-07) |
+| C3 conditional rule | PARTIAL | the finalize path never qualifies a CONDITIONAL plan (existing qualification); P12 guards other claimants |
+| W2 a model can write a release file | OPEN | see Unresolved |
+| W3 append-only by convention | OPEN | detection on read; Postgres triggers need dollar-quoted bodies the runner forbids |
+| W4 / N1 / N2 / NEW-1 threshold and Stripe re-import | RESOLVED for the probes | any numeric planner-readiness criterion needs the owner's own sentence; a DERIVED prose requirement's criterion is read from its words (`criterionFromProse`, numbers in words included). AUD-01..06 refused |
+| W5 one proof carries every unknown | RESOLVED | each unknown needs its own `needs` |
+| NEW-2 registry versions rewritten | noted | restructured once before the first release (C1); immutable from the first release |
+| NEW-3 goal record as owner's words | OPEN | the goal record is created from the owner's objective, but a session can edit it |
+| NEW-4 reads seed intents | kept | an empty database is seeded through the same verified path as boot |
+
+## Merged with the parallel planning-system session (#1447)
+
+The owner sent the planning-system session an interim correction a minute before this assignment
+(`objectives/programs/planning-system/release-02.md`). #1447 built its structural readiness: `structuralReadiness` in
+`server/domain/planningCycle.ts`, read by `structuralReadinessNow` in `planningMeter.ts` — the complete rubric case by
+case, mechanisms, repairs in the pipeline and a forecast from measured repair throughput. That is section G's governing
+reading (`brain_planning_report.structural`); the per-goal `readiness` is kept as history (`governs: false`) and carries
+this control plane's no-threshold criteria. Release 02's goal is registered as `INT-PLANNING-SYSTEM` v2, an owner
+supersession of v1; the report carries both its `structural` reading and the `intent` block.
+
+## Completed
+
+- Assignment preserved verbatim (`release-01.md`, commit before implementation); ledger generated (50 requirements
+  over 225 source items, every item cited).
+- Migration 167 / pg 158: `owner_intents`, `intent_requirements`, `intent_bindings`; boot seeding with verification.
+- Domain: intents and hash chain, requirement provenance (structured and prose), contract-term provenance, 12 proxy
+  policies, the structural rubric, `judgeClaim`, bindings and invalidation, `auditIntent`, `structuralReadiness`,
+  `repairCycleSamples`; the corpus (15 owner mutations, 6 audit bypasses, 7 controls).
+- Refusing integration: contract (term provenance), review (approval never evidence), finalization (policies,
+  structural defects, stale contract binding, then the routed audit), requirement provenance, finish checker INTENT row.
+  Recording integration (DETECTS, same intent): context, candidates, research answers, revision, continuation, both
+  reports, research funnel, handoff, evidence acceptance, opportunity creation, packet completion, engineering preflight
+  (MCP and CLI), Factory envelope and prompts, Factory completion. Failure memory: `M-INSTRUCTION-DRIFT`.
+- Surfaces: `brain_intent_status`, `brain_intent_propose_requirement`, `brain_intent_judge_claim`,
+  `brain_intent_audit`; `GET /api/intents`; admin `intent show` / `intent demonstrate`; `npm run intent`.
+- Readiness rebuilt; `planningReliability` target removed; COMPLETION-SPEC v1 and §114 marked superseded; CLAUDE.md
+  item 10 replaced.
+
+## Unresolved
+
+- See *Evidence* for what production showed; any item not shown there is open.
+- Remaining unknown: a session could write a *new* `release-NN.md` that is not the owner's words. The registry pins
+  existing files by sha256 and a test refuses a changed one, but the authenticity of a newly preserved file rests on
+  the UserPromptSubmit hook's transcript copy (`owner-words.md`), which is outside the database. Closing it fully needs
+  the owner's message to be signed or delivered through an authenticated owner channel.
+
+## Evidence
+
+(Filled from production after release: Postgres suite, Deploy, admin `intent show`, admin `intent demonstrate`.)
+
+## Next actions
+
+1. Merge into `production`; watch the Postgres suite and Deploy to termination.
+2. Admin `intent show` and `intent demonstrate` on two live goals; record the output here.
+3. Re-run the independent audit against the released tree.

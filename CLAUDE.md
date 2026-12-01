@@ -110,13 +110,17 @@ compaction. These rules answer each of those.
 9. **Keep this file small.** It is loaded into every session's context. Detail
    goes in `docs/ARCHITECTURE-RECORD.md`; `tests/claudeMdBudget.test.ts` refuses
    a CLAUDE.md over budget.
-10. **What "done" means for commercial planning is `docs/COMPLETION-SPEC.md`**
-    (§114): ≥ 90% planning reliability on unfamiliar objectives (suite
-    `planningReliability`), never a goal's 90% financial-reach ACCEPTED verdict.
+10. **An owner's words are a record, not a memory** (§128). The governing owner intents are
+    `owner_intents` (snapshot `objectives/intents/registry.json`; `npm run intent -- verify`). A
+    requirement governs only when it quotes one verbatim and current; a model's text is never OWNER;
+    deployment, queue clearance, research completion, reviewer approval, a benchmark score or a
+    financial probability never stands in for the outcome. Planner readiness is the structural
+    standard of `INT-PLANNER-READINESS` — no numerical threshold (COMPLETION-SPEC v1's 0.90 is superseded).
 11. **A long assignment lives in `objectives/programs/<name>/`**: the owner's
     text verbatim (`release-NN.md`), its generated ledger (`LEDGER.md`, every
     source item cited, checked by a test) and `WORK-RECORD.md`. On resume, read
     the record and reconcile it before acting. Current:
+    `objectives/programs/instruction-fidelity/` (governs the others' readiness claims),
     `objectives/programs/research-system/`, built on
     `objectives/programs/planning-system/`; the failure memory both use:
     `objectives/programs/failure-prevention/`.
@@ -311,7 +315,7 @@ There must be no workflow where the user has to remember "now go update the data
     time to revenue and whether it can be done, and a goal's constraint binds
     that goal, only while it runs.
 
-## 8–127. The architecture record
+## 8–128. The architecture record
 
 Sections 8 onward — why each subsystem is shaped as it is, and the production
 defects that shaped it — are in **`docs/ARCHITECTURE-RECORD.md`**, verbatim and
@@ -440,6 +444,7 @@ resolves. Read the section for the area you are changing before you change it
 - §125. A rehearsal runs the real pipeline on a synthetic outside world, and what it cannot finish is a defect in the pipeline.
 - §126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
 - §127. A finding names the work that answers it, a reviewer judges before it reads another's verdict, and a forecast never guesses a duration.
+- §128. An owner's words are a versioned record, a requirement quotes them, and no proxy stands in for the outcome they ask for.
 
 ## Conventions
 

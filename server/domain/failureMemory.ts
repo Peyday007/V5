@@ -440,6 +440,29 @@ export const MECHANISMS: readonly Mechanism[] = [
     repair: null, status: 'UNDIAGNOSED', ownerIntervention: null,
     reopenWhen: ['an investigation establishes the cause'],
   }),
+  M({
+    id: 'M-INSTRUCTION-DRIFT', title: 'An owner instruction kept in text but turned into a proxy objective (§128)', families: ['F01', 'F02'],
+    boundary: 'owner instruction → specification → implementation → evaluation → report', capability: 'delivering what the owner asked, not a convenient proxy',
+    operations: ['establish_contract', 'submit_revision', 'record_review', 'finalize_plan', 'planning_report', 'research_funnel', 'research_report', 'engineering_preflight', 'factory_envelope', 'finish_check'],
+    signature: { failureCodes: ['STALE_INTENT', 'WRONG_DIGEST', 'NEGATED_SOURCE', 'UNSOURCED_VALUE', 'OWNER_LABEL_ON_NON_OWNER_TEXT', 'DEPLOYMENT_AS_OUTCOME', 'QUEUE_AS_READINESS', 'RESEARCH_AS_PLAN', 'APPROVAL_AS_EVIDENCE', 'BENCHMARK_AS_STRUCTURE', 'FINANCIAL_PROBABILITY_AS_READINESS', 'PLACEHOLDER_AS_REQUIREMENT', 'ASSISTANT_PLAN_AS_BRAIN', 'EXECUTION_AUTH_FOR_PLANNING', 'ESTIMATE_AS_EVIDENCE', 'CONDITIONAL_AS_PROVEN'], resources: ['owner_intents', 'intent_requirements', 'intent_bindings', 'goal_contract'], configKeys: ['planningReliability.target'], lineage: ['owner_intents → intent_requirements → intent_bindings'] },
+    paths: ['server/domain/instructionFidelity.ts', 'server/services/intent/', 'docs/COMPLETION-SPEC.md', 'server/domain/planningCycle.ts', 'server/domain/evolutionSuites.ts', PLAN, FUNNEL, ENG, '.claude/hooks/finish-job.mjs'], scope: 'GENERAL', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'],
+    causeStatus: 'CONFIRMED',
+    cause: 'A model-written document (COMPLETION-SPEC v1, §114) labelled its own reading "owner" and was trusted by planReadiness (PLANNER_RELIABILITY ≥ 0.90) and the planningReliability suite target; nothing required a requirement to quote the owner verbatim, nothing tied an artifact to a version of the owner\'s words, and the failure memory checked contract terms against the stored goal, never requirements against the owner\'s words. The same gap produced the $1 placeholder, the inherited $2,000, the deployment ETA, the Stripe precondition and the conditional plan counted as done.',
+    invariant: 'A requirement governs only when it quotes an owner intent verbatim and current; a claim is judged against the governing intent\'s version and digest; deployment, queue clearance, research completion, reviewer approval, a benchmark score, a financial probability, a placeholder, an estimate or a conditional experiment never stands in for the requested outcome.',
+    checks: [
+      { id: 'INTENT_GATE', entryPoint: 'ASSIGNMENT', cycles: ['PLANNING'], kind: 'ENFORCED', owner: PLAN },
+      { id: 'INTENT_GATE', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'ENFORCED', owner: PLAN },
+      // Research and engineering record their decisions (DETECTS): they carry no plan or completion claim to refuse;
+      // refusal is at the contract, review evidence, finalization, requirement provenance and the finish checker.
+      { id: 'INTENT_GATE', entryPoint: 'ASSIGNMENT', cycles: ['RESEARCH'], kind: 'DETECTS', owner: FUNNEL },
+      { id: 'INTENT_GATE', entryPoint: 'PREFLIGHT', cycles: ['ENGINEERING'], kind: 'DETECTS', owner: 'server/mcp/engineeringTools.ts' },
+      { id: 'INTENT_AUDIT', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'DETECTS', owner: PLAN },
+      { id: 'REQUIREMENT_PROVENANCE', entryPoint: 'ACCEPTANCE', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'], kind: 'ENFORCED', owner: 'server/services/intent/gate.ts' },
+    ],
+    tests: { regression: ['tests/instructionFidelity.test.ts'], changedContext: ['tests/instructionFidelityJourney.test.ts'], mustAllow: ['tests/instructionFidelity.test.ts'] },
+    repair: { revision: 'instruction-fidelity control plane (objectives/programs/instruction-fidelity)', verification: 'tests/instructionFidelity.test.ts' }, status: 'PREVENTED', ownerIntervention: null,
+    reopenWhen: ['a requirement governs without a verbatim current quotation', 'a report or DONE claim carries a superseded intent digest', 'a numerical planner threshold returns without an owner sentence stating it', 'the corpus (npm run intent -- corpus) misses a mutation'],
+  }),
 ];
 
 export function mechanism(id: string): Mechanism | undefined {

@@ -5,6 +5,7 @@
  * middleware come last so every route above them can throw freely and still
  * produce `{ error, detail? }` instead of an HTML stack trace.
  */
+import { intentsRouter } from './intents.ts';
 import { Router } from 'express';
 import { adminRouter } from './admin.ts';
 import { workRouter } from './work.ts';
@@ -75,6 +76,7 @@ export function createApiRouter(): Router {
    */
   router.use(registerRouter);
   router.use(goalsRouter);
+  router.use(intentsRouter);
 
   /*
    * The conversation entrance. `requirePerson` at every route, so a worker is
