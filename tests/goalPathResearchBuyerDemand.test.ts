@@ -127,3 +127,32 @@ describe('EVIDENCE.BUYER_PRICE: path research asks for the buyer and the demand 
     expect(all.length).toBeGreaterThan(0);
   });
 });
+
+describe('the current revision\'s own openings: the evidence its estimates stand in for is asked', () => {
+  it('reproduces the failure: an opening a session selected, which Brain\'s planner never weighed, gets no question while its price and route size are estimates', async () => {
+    const selected = await opening('9x12 postcard slot resale');
+    const crowd = await Promise.all(Array.from({ length: MAX_OPEN_PATH_QUESTIONS + 2 }, (_, i) => opening(`Other opening ${i}`)));
+    // Without the revision's openings: the pass knows only Brain's planner's openings, and the selected one is never asked.
+    await researchGoalPaths({ reading: reading(crowd.map((id) => considered(id, ['OFFER_AND_PRICE'], 50_000))), projectId, now, dryRun: true });
+    expect(await askedOn(selected)).toEqual([]);
+    // With them: asked first and outside the shared cap, for exactly the links its estimates stand in for.
+    await researchGoalPaths({
+      reading: reading(crowd.map((id) => considered(id, ['OFFER_AND_PRICE'], 50_000))),
+      projectId,
+      now,
+      planOpenings: [{ opportunityId: selected, title: '9x12 postcard slot resale', links: ['OFFER_AND_PRICE', 'MARKET_VOLUME'] }],
+    });
+    const asked = await askedOn(selected);
+    expect(asked).toEqual(expect.arrayContaining([`question:${selected}:revenueRange`, `question:${selected}:buyerVolume`]));
+    // A second pass deduplicates: nothing is raised twice.
+    await researchGoalPaths({ reading: reading([]), projectId, now, planOpenings: [{ opportunityId: selected, title: '9x12 postcard slot resale', links: ['OFFER_AND_PRICE', 'MARKET_VOLUME'] }] });
+    expect((await askedOn(selected)).length).toBe(asked.length);
+  });
+
+  it('an estimated figure already established on the card from a source is not asked again', async () => {
+    const selected = await opening('Shared mailer slots');
+    await recordCardFact({ projectId, opportunityId: selected, field: 'revenueRange', kind: 'EVIDENCE', value: '$195 per slot, 2,438 homes', claimId: 'clm_price', decidedBy: 'BRAIN' });
+    await researchGoalPaths({ reading: reading([]), projectId, now, planOpenings: [{ opportunityId: selected, title: 'Shared mailer slots', links: ['OFFER_AND_PRICE'] }] });
+    expect(await askedOn(selected)).not.toContain(`question:${selected}:revenueRange`);
+  });
+});
