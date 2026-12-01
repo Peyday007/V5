@@ -1022,7 +1022,9 @@ async function ask(
       // On the GPU slot the error that reaches here is the fallback's: the GPU's
       // own failure was swallowed when the call fell back. When the GPU's own
       // calls are failing, that is the cause, and the reason says so.
-      onFail(modelCallFailure(message, gpuDown(model)));
+      const down = gpuDown(model);
+      const detail = down ? `GPU slot's own calls failing; the fallback then said: ${message}` : message;
+      onFail(`model call failed [${classifyRouteFailure(message, { gpuDown: down })}]: ${redactSecrets(detail).slice(0, 200)}`);
       continue;
     }
     const parsed = firstJson(text);
@@ -1664,17 +1666,13 @@ export function meteredIo(
     }) as Completer,
     fetchSource: async (url) => {
       usage.networkBytesOut += utf8Bytes(url);
-      const page = await io.fetchSource(url).catch((error: unknown) => {
-        throw markErrorOrigin(error, 'source fetch');
-      });
+      const page = await io.fetchSource(url);
       usage.networkBytesIn += utf8Bytes(page?.readable ? page.text : '');
       return page;
     },
     search: async (query) => {
       usage.networkBytesOut += utf8Bytes(query);
-      const found = await io.search(query).catch((error: unknown) => {
-        throw markErrorOrigin(error, 'web search');
-      });
+      const found = await io.search(query);
       usage.networkBytesIn += utf8Bytes(found);
       return found;
     },
@@ -1719,28 +1717,6 @@ export const NOT_REACHED_BACKOFF_MS = [1_000, 3_000, 9_000];
  * cooled for up to an hour. A pool that is full for seconds is a reason to wait
  * seconds, so the call waits and asks again; past the backoff it throws as before.
  */
-/**
- * Where a thrown error came from, when it came from somewhere that is not the model: a Brain tool (`call`), a
- * source fetch or a web search (`meteredIo`). Every model call goes through `ask`, which turns a completer's throw
- * into "model call failed […]", so a `threw:` reason is never the model's provider speaking, and none is refunded or counted against a
- * route as one (review F1). The item loop writes the origin into the reason (`threw: … [from brain_get_assignment]`,
- * after the message so a reader of the message is unchanged), so the rows say which call failed. Exported for tests.
- */
-const ERROR_ORIGIN = new WeakMap<object, string>();
-export function markErrorOrigin<T>(error: T, origin: string): T {
-  if (typeof error === 'object' && error !== null && !ERROR_ORIGIN.has(error)) ERROR_ORIGIN.set(error, origin);
-  return error;
-}
-export function errorOrigin(error: unknown): string | null {
-  return typeof error === 'object' && error !== null ? (ERROR_ORIGIN.get(error) ?? null) : null;
-}
-/** The reason an item records for an exception: its origin first when one is known. Pure. Exported for tests. */
-export function thrownReason(error: unknown): string {
-  const message = String((error as Error)?.message ?? error).slice(0, 300);
-  const origin = errorOrigin(error);
-  return origin ? `threw: ${message} [from ${origin}]` : `threw: ${message}`;
-}
-
 async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const found = findTool(tool);
   if (!found) throw new Error(`no tool ${tool}`);
@@ -1762,7 +1738,7 @@ async function call(ctx: Ctx, tool: string, args: Record<string, unknown>): Prom
     // A refusal decided before anything committed leaves the lease as untouched as it was.
     const category = (error as { category?: unknown } | null)?.category;
     if (effect && held.state === 'working' && typeof category === 'string' && DEFINITE_REFUSALS.has(category)) held.touched = before;
-    throw markErrorOrigin(error, tool);
+    throw error;
   } finally {
     if (ctx.usage) ctx.usage.dbMs += Date.now() - started;
   }
@@ -2595,125 +2571,6 @@ const transientStrikes = new Map<string, number>();
  */
 export const MAX_REFUNDED_RELEASES = 6;
 
-/**
- * The reason `ask` records when its completer throws: the route cause, decided
- * with the GPU's state in hand, as a `[tag]`, then the provider's own words.
- * This is the only form a model provider's failure reaches an item in — `ask`
- * catches every completer throw — so a GPU route that "timed out during
- * initialization" while its pod cold-started is recorded as
- * "model call failed [broken GPU]: model runpod/… timed out during initialization".
- * Pure. Exported so tests reproduce production's own text rather than retype it.
- */
-export function modelCallFailure(message: string, gpuSlotDown = false): string {
-  const detail = gpuSlotDown ? `GPU slot's own calls failing; the fallback then said: ${message}` : message;
-  return `model call failed [${classifyRouteFailure(message, { gpuDown: gpuSlotDown })}]: ${redactSecrets(detail).slice(0, 200)}`;
-}
-
-/**
- * Route causes that are the model's provider not answering, so the item is
- * refunded and the route's breaker (which counts every "model call failed")
- * bounds the outage. Production, 2026-11-18 to 11-25: RESEARCH_FRAGMENT items
- * reached ATTEMPTS_EXHAUSTED because a failed call was judged a provider outage
- * only when its words matched `PROVIDER_BUSY`. A GPU route `ask` had already
- * tagged "broken GPU" — "runpod returned FAILED", "CUDA out of memory", a pod
- * not running, or the GPU slot down with the fallback's words carrying no
- * timeout — counted as an ordinary transient miss, spent the item's strikes and
- * refund ceiling, and was then charged against the work. `ask`'s tag is the
- * fact; the item reads it rather than re-guessing from the text. Credentials and
- * task routing stay charged: those are configuration, and refunding them would
- * cycle an item for ever on a route that will never answer it.
- */
-const PROVIDER_OUTAGE_CAUSES: ReadonlySet<RouteFailureCause> = new Set(['broken GPU', 'provider availability']);
-
-/** What `modelCallFailure` writes before the fallback's words when the GPU slot's own calls are failing. */
-const GPU_SLOT_DOWN_PREFIX = "GPU slot's own calls failing; the fallback then said: ";
-
-/**
- * The route cause the failing provider's own words establish, for the refund. Pure. Exported for tests.
- *
- * `ask` tags a failure "broken GPU" whenever the GPU slot's recent calls are failing, whatever the provider
- * that actually answered said: on that slot the words are the free fallback's (`modelCallFailure`). The tag is
- * right for the route breaker, which judges the route, but it is not evidence that this call met an outage —
- * a fallback answering "HTTP 401" or "model not found" under a down GPU is configuration, and refunding it on
- * the GPU's state alone cycled the item without the item's ceiling (review F3: a refund only for an origin
- * proven to be the model's provider). So the refund reads the words: the tag when the words carry none, the
- * words themselves when the tag was decided from the slot's state.
- */
-export function providerOwnCause(why: string): RouteFailureCause | null {
-  if (!/^model call failed/.test(why)) return null;
-  const words = why.replace(/^model call failed(?: \[[^\]]+\])?: /, '');
-  if (words.startsWith(GPU_SLOT_DOWN_PREFIX)) return classifyRouteFailure(words.slice(GPU_SLOT_DOWN_PREFIX.length));
-  return causeOfReason(why);
-}
-
-/**
- * The stable class of a failed item's reason, so the row that ends an item says which kind of failure ended
- * it. Review F3: 1,292 RESEARCH_FRAGMENT items reached ATTEMPTS_EXHAUSTED in seven days and nothing in
- * `work_items` said why — the charged failure wrote one sentence for every cause ("free lane (model) produced
- * no answer Brain accepted for this RESEARCH_FRAGMENT"; production rows of 2026-11-04/05 read exactly that), so
- * the dominant reason could not be read, and three repairs were aimed at a cause the rows never named.
- * Ordered most specific first. Pure. Exported for tests.
- */
-export type ItemFailureClass =
-  | 'ANSWER_REFUSED'
-  | 'NO_JSON'
-  | 'NO_READABLE_SOURCE'
-  | 'MODEL_CALL_FAILED'
-  | 'BRAIN_UNAVAILABLE'
-  | 'LEASE_LOST'
-  | 'INDEPENDENCE_LOST'
-  | 'THREW'
-  | 'OTHER';
-
-export function itemFailureClass(why: string): ItemFailureClass {
-  if (BRAIN_UNAVAILABLE.test(why)) return 'BRAIN_UNAVAILABLE';
-  if (LEASE_LOST.test(why)) return 'LEASE_LOST';
-  if (INDEPENDENCE_LOST.test(why)) return 'INDEPENDENCE_LOST';
-  if (/^model call failed/.test(why)) return 'MODEL_CALL_FAILED';
-  if (/^the answer did not survive/.test(why)) return 'ANSWER_REFUSED';
-  if (/^no readable source among/.test(why)) return 'NO_READABLE_SOURCE';
-  if (/^(?:no JSON|the model returned no usable JSON)/.test(why)) return 'NO_JSON';
-  if (/^threw: /.test(why)) return 'THREW';
-  return 'OTHER';
-}
-
-/**
- * The detail a charged failure writes to the item's row (`result_summary` when it is the last attempt): the
- * sentence it always wrote, so a reader of that sentence is unchanged, then the class and the reason itself,
- * secrets cut out. Bounded well inside the queue's summary limit. Pure. Exported for tests.
- */
-export function chargedFailureDetail(model: string, workType: string, why: string): string {
-  const head = `free lane (${model}) produced no answer Brain accepted for this ${workType}`;
-  return `${head} [${itemFailureClass(why)}]: ${redactSecrets(why)}`.slice(0, 600);
-}
-
-/**
- * How a failed item's reason is read: whether it was the model's answer, a
- * transient miss, a provider (route) outage, Brain's own database, or web
- * search refusing. The item loop's one classification, fed to `refundsFailure`. Pure.
- */
-export function classifyItemFailure(input: {
-  ok: boolean;
-  why: string;
-  workType: string;
-  touched: boolean;
-  webSearchRefusing: boolean;
-  searchStarved: boolean;
-}): { answeredWithoutJson: boolean; transient: boolean; brainUnavailable: boolean; providerFailure: boolean; searchOutage: boolean } {
-  const { ok, why, workType } = input;
-  if (ok) return { answeredWithoutJson: false, transient: false, brainUnavailable: false, providerFailure: false, searchOutage: false };
-  const answeredWithoutJson = workType === 'RESEARCH_VERIFY' && /^no JSON in a [1-9]\d*-character reply/.test(why);
-  const transient = /^(model call failed|no JSON)/.test(why) && !answeredWithoutJson;
-  const brainUnavailable = BRAIN_UNAVAILABLE.test(why);
-  const modelCallFailed = /^model call failed/.test(why);
-  const cause = modelCallFailed ? providerOwnCause(why) : null;
-  const providerFailure =
-    (modelCallFailed && (PROVIDER_BUSY.test(why) || (cause !== null && PROVIDER_OUTAGE_CAUSES.has(cause)))) || brainUnavailable;
-  const searchOutage =
-    workType === 'RESEARCH_FRAGMENT' && ((/^no readable source among/.test(why) && input.webSearchRefusing) || input.searchStarved);
-  return { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage };
-}
-
 /** Refunded hand-backs this item has had before the current claim, from its own row. Pure. */
 export function refundedReleasesSoFar(claimed: Pick<ClaimedWork, 'leaseGeneration' | 'attemptNumber'>): number {
   return Math.max(0, claimed.leaseGeneration - claimed.attemptNumber);
@@ -3226,21 +3083,10 @@ export interface TakeInput {
  */
 export function keepLeaseAlive(renew: () => Promise<unknown>, everyMs: number): () => void {
   let stopped = false;
-  /*
-   * When the renewal now in flight started, or null. A beat is skipped only while the one before it is still
-   * younger than a beat: a renewal that has had a whole interval without an answer is a heartbeat that did not
-   * reach Brain, exactly like one that threw, and the next beat asks again. It used to be a plain flag, so one
-   * renewal that never settled — a connection acquired and never answered while Brain's pool was saturated, the
-   * window a GPU cold start sits in — silently suppressed every later beat, and the lease ran out under a job
-   * still working (LEASE_EXPIRED, then ATTEMPTS_EXHAUSTED on its last attempt). Overlapping renewals are safe:
-   * each is the queue's guarded UPDATE on this exact lease generation, and none can take the item back.
-   */
-  let inFlightSince: number | null = null;
+  let inFlight = false;
   const timer = setInterval(() => {
-    if (stopped) return;
-    if (inFlightSince !== null && Date.now() - inFlightSince < Math.max(1, everyMs)) return;
-    const mine = Date.now();
-    inFlightSince = mine;
+    if (stopped || inFlight) return;
+    inFlight = true;
     renew()
       .catch((error) => {
         const message = String((error as Error)?.message ?? error).slice(0, 200);
@@ -3254,8 +3100,7 @@ export function keepLeaseAlive(renew: () => Promise<unknown>, everyMs: number): 
         console.warn('[free-lane] lease heartbeat refused:', message);
       })
       .finally(() => {
-        // Only the newest renewal clears the mark: a stale one settling late must not hide a younger one in flight.
-        if (inFlightSince === mine) inFlightSince = null;
+        inFlight = false;
       });
   }, Math.max(1, everyMs));
   timer.unref?.();
@@ -3517,9 +3362,7 @@ export function recordRouteOutcome(model: string, outcome: { ok: boolean; why?: 
     return false;
   }
   const why = outcome.why ?? '';
-  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why)) {
-    return routeHold(model, now) === null;
-  }
+  if (!/^model call failed/.test(why) && !BRAIN_UNAVAILABLE.test(why)) return routeHold(model, now) === null;
   const cause = causeOfReason(why) ?? classifyRouteFailure(why);
   // Brain's own database being busy says nothing about the model route.
   if (cause === 'database') return routeHold(model, now) === null;
@@ -3838,10 +3681,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   try {
     ok = await answerItem(ctx);
   } catch (error) {
+    const message = String((error as Error)?.message ?? error).slice(0, 300);
+    console.warn(`[free-lane] ${one.workType} ${one.workItemId} threw:`, message);
     // The failure is the exception, not the default "no usable JSON" (2026-11-05: every
-    // failed audit read that way and the cause was unreadable from the rows), with where it came from.
-    ctx.why = thrownReason(error);
-    console.warn(`[free-lane] ${one.workType} ${one.workItemId}`, ctx.why);
+    // failed audit read that way and the cause was unreadable from the rows).
+    ctx.why = `threw: ${message}`;
   } finally {
     stopHeartbeat();
     // From here the item's own path settles its lease; the shutdown no longer may.
@@ -3868,14 +3712,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * It fails now — counted against the model — and this model leaves the item
    * to another one. An empty reply or a failed call is still transient.
    */
-  const { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage } = classifyItemFailure({
-    ok,
-    why: ctx.why,
-    workType: one.workType,
-    touched: held.touched,
-    webSearchRefusing: webSearchRefusing(),
-    searchStarved: ctx.searchStarved === true,
-  });
+  const answeredWithoutJson = !ok && one.workType === 'RESEARCH_VERIFY' && /^no JSON in a [1-9]\d*-character reply/.test(ctx.why);
+  const transient = !ok && /^(model call failed|no JSON)/.test(ctx.why) && !answeredWithoutJson;
   if (answeredWithoutJson) {
     const key = cooldownKey(worker.model, one.workItemId);
     cooldown.set(key, Date.now() + 60 * 60_000);
@@ -3899,6 +3737,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * spent their attempts, and six packets parked "an audit work item finished
    * without recording anything". Treated as a provider outage: refunded, cooled.
    */
+  const brainUnavailable = !ok && BRAIN_UNAVAILABLE.test(ctx.why);
+  const providerFailure = !ok && ((/^model call failed/.test(ctx.why) && PROVIDER_BUSY.test(ctx.why)) || brainUnavailable);
   /*
    * Nor does a fragment that found no readable source while web search was
    * refusing. Production 0ba2eb30, 2026-11-18 01:00–01:45Z: DuckDuckGo refused
@@ -3908,6 +3748,10 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * without a report. Refunded and cooled like a provider outage, so research
    * resumes with its work when search answers again.
    */
+  const searchOutage =
+    !ok &&
+    one.workType === 'RESEARCH_FRAGMENT' &&
+    ((/^no readable source among/.test(ctx.why) && webSearchRefusing()) || ctx.searchStarved === true);
   const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
   const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: refundedReleasesSoFar(one) });
   // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
@@ -3948,8 +3792,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
-        // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
-        detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
+        detail: `free lane (${worker.model}) produced no answer Brain accepted for this ${one.workType}`,
       });
     } catch {
       // Lease already gone: the queue's expiry returns it.
