@@ -717,7 +717,7 @@ export interface Investigation {
   independentWorkContinues: true;
 }
 
-const TRANSIENT = /\b(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|SQLITE_BUSY|database is locked|too many clients|pool (?:is )?exhausted|connection terminated|503|502|504|rate limit|429)\b/i;
+const TRANSIENT = /\b(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|SQLITE_BUSY|database is locked|too many clients|pool (?:is )?exhausted|no free connection|caller\(s\) waiting|connection terminated|503|502|504|rate limit|429)\b/i;
 const AUTHORITY = /\b(?:MISSING_AUTHORITY|not authori[sz]ed|forbidden|permission denied|403|requires? (?:the )?owner|secret|credential|login)\b/i;
 const CAPABILITY = /\b(?:not supported|unsupported|incompatible|no such (?:model|recipe|gpu)|capability|not configured|NOT_CONFIGURED|fp8|cuda)\b/i;
 const EVIDENCE = /\b(?:gate|unsourced|scope does not match|not accepted|rejected|INSUFFICIENT|invalid evidence|QUOTE_NOT_IN_SOURCE)\b/i;
