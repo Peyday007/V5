@@ -472,8 +472,9 @@ const reportTool: McpTool = {
     const goalId = requiredString(args, 'goal_id');
     const projectId = await goalProject(goalId);
     await authorize(principal, projectId, 'READ', 'project:read');
-    const { planningReport } = await import('../services/planning/planningMeter.ts');
-    return { projectId, value: (await planningReport(goalId)) as unknown as Record<string, unknown> };
+    // Within the connector's 60 s: past 45 s the last completed report is returned with its age while the read finishes.
+    const { boundedPlanningReport } = await import('../services/planning/planningMeter.ts');
+    return { projectId, value: (await boundedPlanningReport(goalId)) as unknown as Record<string, unknown> };
   },
 };
 
