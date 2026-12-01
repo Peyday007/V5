@@ -254,7 +254,13 @@ export async function establishContract(input: {
   // it — never a stand-in, a placeholder or another goal's figure, explained or not. Refused before anything is written.
   const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
   // The owner's words for this goal: what the contract quotes, and the goal record created from the owner's objective.
-  const unsourced = contractTermViolations(input.terms, await ownerWordsFor(input.goalId, input.words, input.source), { ...(input.explanations ?? {}) } as Record<string, string>);
+  const verbatimWords = await ownerWordsFor(input.goalId, input.words, input.source);
+  const unsourced = contractTermViolations(input.terms, verbatimWords, { ...(input.explanations ?? {}) } as Record<string, string>);
+  // The referee before work: a term the owner's verbatim words state is never dropped or loosened, explained or not.
+  if (verbatimWords.trim()) {
+    const { contractWeakenings } = await import('../../domain/instructionFidelity.ts');
+    unsourced.push(...contractWeakenings(input.terms, await readContractTerms(verbatimWords)));
+  }
   if (unsourced.length) {
     await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'establish_contract', goalId: input.goalId }, unsourced, `establishContract (${input.actor.kind} ${input.actor.id})`).catch(() => null);
     throw new PlanningRefusal(`instruction fidelity: ${unsourced.map((v) => `${v.code} — ${v.detail}`).join('; ')}; a term the owner did not state is null`, 'planning:contract');

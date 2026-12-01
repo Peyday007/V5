@@ -288,3 +288,21 @@ Repairs:
 - The finish gate counts a semantic judgment only when the evaluator's own transcript proves it. The transcript must be
   a subagent's, not the session's. In its own tool calls the agent must have read the owner's release file and not this
   work record, and must have run the command itself.
+
+### Second independent audit (after the repair): DIVERGES, then repaired
+
+A fresh subagent audited the repaired code under the same independence rules and recorded **DIVERGES**. Its first
+divergence was in requirement 1: `establishContract` let the implementer drop or weaken a term the owner stated by
+attaching any explanation. The cases were:
+
+- `wordMismatches` and `contractMismatches` skip a term that has an explanation;
+- `contractTermViolations` skips a term set to null.
+
+Repair: `contractWeakenings` (in the domain module) is applied in `establishContract` to the owner's verbatim words,
+before anything is written. A term those words state cannot be dropped. It also cannot be loosened: a lower target, a
+longer window, a higher spending cap or owner-hours limit, a removed exclusion, or owner physical work no longer
+forbidden are all refused. No explanation lifts this; only the owner's words change what the owner said.
+
+The auditor also judged preflight to be advisory. It returns `refused` with the first divergence, but the engineering
+connector as a whole is advisory to a session. What actually stops the work is the transitions downstream:
+finalization, release and DONE.
