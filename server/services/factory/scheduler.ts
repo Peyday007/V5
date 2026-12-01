@@ -325,6 +325,27 @@ export function chooseWorker(
 }
 
 /**
+ * How many queued units could actually start together.
+ *
+ * Walks the candidates in scheduling order and counts each one whose owned
+ * paths overlap neither a running lane nor a unit already counted — the same
+ * test `decide()` applies when it assigns. A candidate that overlaps is not
+ * independent demand: it would be refused on overlap anyway, so counting it
+ * opened lanes the graph could never fill.
+ */
+export function independentDemand(ordered: SchedulableUnit[], live: LiveLane[]): number {
+  const held = live.map((lane) => lane.ownedPaths);
+  let count = 0;
+  for (const unit of ordered) {
+    if (unit.attempt >= unit.maxAttempts) continue;
+    if (held.some((paths) => pathsOverlap(paths, unit.ownedPaths))) continue;
+    held.push(unit.ownedPaths);
+    count += 1;
+  }
+  return count;
+}
+
+/**
  * The decision.
  *
  * Never launches extra lanes onto work that is inherently sequential: a unit
@@ -342,7 +363,7 @@ export function decide(snapshot: SchedulerSnapshot): SchedulerDecision {
   const tuned = tuneLaneTarget(
     snapshot.laneTarget,
     snapshot.evidence,
-    ordered.length,
+    independentDemand(ordered, snapshot.live),
     availableSlots,
   );
 
