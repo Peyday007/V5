@@ -188,7 +188,8 @@ describe('the gate', () => {
     await play({ title: 'Needs stock up front', priceCents: 1_200_000, days: 7, capitalCents: 400_000, hours: 3, costCents: 2_000 });
     const id = await goal(1_000_000, 50_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
-    expect(gateVerdict(reading)).toBe('NOT_VIABLE');
+    // Not viable either way: with one buyer shown the shortfall reads as unresearched volume (NEEDS_EVIDENCE, #1459).
+    expect(['NOT_VIABLE', 'NEEDS_EVIDENCE']).toContain(gateVerdict(reading));
     expect(reading.strategies[0]!.constraintsFailed.join(' ')).toMatch(/more than the 500 the owner said this goal may commit/);
   });
 
@@ -462,7 +463,9 @@ describe("a goal's own resources, combinations and reach (2026-10-28)", () => {
     await oneOff({ title: 'Machinery finder fee', priceCents: 500_000, fulfilledBy: { who: 'The dealer handles the sale', kind: 'EVIDENCE' } });
     const reading = (await readGoalPlan({ goalId: await goal(1_000_000), evaluations: 4_000 }))!;
     const singles = reading.strategies.filter((one) => one.key.startsWith('only_'));
-    expect(singles.every((one) => one.constraintsFailed.some((why) => /cannot reach/.test(why)))).toBe(true);
+    // Alone, neither reaches: either it cannot reach at the prices shown, or — one buyer shown and nobody has looked for
+    // others — the shortfall is the market's volume to research (planning-system release 02, repair cycle 5, #1459).
+    expect(singles.every((one) => one.constraintsFailed.some((why) => /cannot reach/.test(why)) || one.links.some((l) => l.link === 'MARKET_VOLUME' && !l.ok))).toBe(true);
     const combined = reading.strategies.find((one) => one.key.startsWith('combine_'))!;
     expect(combined.opportunityIds).toHaveLength(2);
     expect(combined.constraintsFailed.join(' ')).not.toMatch(/cannot reach/);
@@ -826,14 +829,16 @@ describe('Brain keeps looking until a plan is realistic, and digs into what it h
     expect(sale.test.blocker).toMatch(/^This sale waits for authorization\. Terms: sells "/);
     // A $400 sale cannot make a $10K plan viable: the goal's own step stays Brain's
     // planning work, never the authorization (owner, 2026-11-07).
-    expect(gateVerdict(reading)).toBe('NOT_VIABLE');
+    // Not viable either way: with one buyer shown the shortfall reads as unresearched volume (NEEDS_EVIDENCE, #1459).
+    expect(['NOT_VIABLE', 'NEEDS_EVIDENCE']).toContain(gateVerdict(reading));
     if (reading.adoption.source === 'RECONSTRUCTED') {
       // One plan (C-6): the adopted reconstruction's first step is the goal's step, never the sale's authorization.
       expect(reading.nextTest?.test.startsWith(reading.steps[0]!.label)).toBe(true);
       expect(reading.nextTest?.blocker ?? '').not.toMatch(/This sale waits for authorization/);
     } else {
       expect(reading.nextTest?.by).toBe('BRAIN');
-      expect(reading.nextTest?.test).toMatch(/^Discover, construct and research openings/);
+      // Brain's own research step: discover more openings, or (one buyer shown, #1459) establish how many buyers exist.
+      expect(reading.nextTest?.test).toMatch(/^(Discover, construct and research openings|Establish how many buyers)/);
     }
     // The goal pursues it now, without a RECOMMENDABLE verdict, so its money limits bind it.
     expect(reading.verdict).not.toBe('RECOMMENDABLE');
