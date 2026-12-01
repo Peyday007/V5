@@ -772,6 +772,36 @@ async function routingWhy(goalId: string): Promise<void> {
     [pid],
   );
   for (const j of judges) console.log(`  judge ${JSON.stringify(j)}`);
+  // What `closeJudgedVerifications` sees for each open verification: its own claims' fragments and the question's
+  // latest submission (2026-12-01: four items stayed QUEUED after #1453 shipped; the sweep's inputs were not readable).
+  for (const j of judges.filter((x) => x['work_type'] === 'PLAN_VERIFY')) {
+    const row = await db.get<{ payload: string }>('SELECT payload FROM work_items WHERE id = ?', [String(j['item'])]);
+    const p = JSON.parse(String(row?.payload ?? '{}')) as { goalId?: string; needId?: string; attempt?: number; claimIds?: string[] };
+    const claimIds = p.claimIds ?? [];
+    const own = claimIds.length
+      ? await db.all<{ id: string; status: string }>(`SELECT DISTINCT f.id, f.status FROM research_claims c JOIN research_fragments f ON f.id = c.fragment_id WHERE c.id IN (${claimIds.map(() => '?').join(', ')})`, claimIds)
+      : [];
+    const subs = await db.all<{ created_at: string; detail: string }>(
+      `SELECT created_at, detail FROM workstream_events WHERE workstream_id = ? AND kind = ? AND detail LIKE ? AND detail LIKE ? ORDER BY created_at DESC LIMIT 3`,
+      [p.goalId ?? '', 'PLANNING_RESEARCH', `%"needId":"${p.needId ?? ''}"%`, '%"phase":"SUBMITTED"%'],
+    );
+    const latest = [];
+    for (const s of subs) {
+      const fid = String((JSON.parse(s.detail) as { fragmentId?: string }).fragmentId ?? '');
+      const st = (await db.get<{ status: string }>('SELECT status FROM research_fragments WHERE id = ?', [fid]))?.status ?? 'MISSING';
+      latest.push(`${s.created_at} ${fid} ${st}`);
+    }
+    const need = await db.get<{ state: string }>('SELECT state FROM cash_needs WHERE id = ?', [p.needId ?? '']).catch(() => null);
+    console.log(`  verify-inputs ${JSON.stringify({ item: j['item'], needId: p.needId, attempt: p.attempt, needState: need?.state ?? null, own, latestSubmissions: latest })}`);
+  }
+  const goals = [...new Set((await db.all<{ payload: string }>(`SELECT payload FROM work_items WHERE project_id = ? AND work_type = 'PLAN_VERIFY' AND state = 'QUEUED'`, [pid])).map((r) => String((JSON.parse(r.payload) as { goalId?: string }).goalId ?? '')))];
+  for (const g of goals) {
+    const kinds = await db.all<{ kind: string; at: string; n: number | string }>(
+      `SELECT kind, MAX(created_at) AS at, COUNT(*) AS n FROM workstream_events WHERE workstream_id = ? AND created_at >= ? GROUP BY kind ORDER BY kind`,
+      [g, day],
+    );
+    for (const k of kinds) console.log(`  goal-events ${g} ${k.kind} n24h=${k.n} last=${k.at}`);
+  }
   // Who researched and who verified each fragment, from the append-only lease history.
   const pairs = await db.all<{ fragment_id: string; fw: string | null; vw: string | null }>(
     `SELECT v.fragment_id,
