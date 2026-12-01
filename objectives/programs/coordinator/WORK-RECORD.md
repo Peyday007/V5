@@ -50,4 +50,24 @@ coordinator resumption → verification; dependency completing while the coordin
 restart between generation and delivery; SUBMITTED / DELIVERED / FAILED receipts; failed delivery escalated; cadence;
 supervisor restart of a silent coordinator.
 
+Independent evaluation (2026-12-01, a separate agent given the assignment and the code, not this record) found:
+lifecycle rows written SHARED hid verified progress; routed findings never closed; refused resumptions counted;
+routing/escalation once per key forever; escalation starvation; supervision inside the supervised tick; commercial
+goals counted as planning work; two competing reports; 30-minute cadence ineffective. Each was repaired in the second
+commit (tests in `tests/coordinator.test.ts`), except the two reports, kept deliberately (the $10K report is the
+owner's own order for that goal; the coordinator report marks commercial goals as not glass-ball progress).
+
+## 5. The owner channel, as found
+
+`trig_01PKTZnLBoLSjZruTHEErMbt` (owner's hourly report, 2026-11-13) was bound to a conversation without the Brain
+connector and answered "Brain report for this hour not available: … tools aren't available in this session" at
+19:16, 20:15 and 21:15 UTC on 2026-12-01 (its run results), while Brain held the undelivered report
+`ops-report.20261201T20`. The scheduler refused attaching a connector ("connectors parameter is not available for this
+organization") and refuses prompt edits outside the target conversation. Repair: conversation "📣 Brain owner reports
+— coordinator + operations" (`session_01QF5Tk69LyLQTvY71zyqeDz`, reaches Brain as worker-05), delivery task
+`trig_0132Uefnherqr3nBMjNioER9` (15 * * * *); first delivery 21:45 UTC delivered `ops-report.20261201T20` and Brain
+then listed no undelivered notice. Owner told in the old conversation; old task disabled, not deleted. Offset task
+`trig_01FBRkxAnRxNQMB8kjbNrew2` (45 * * * *, disabled) exists for a 30-minute cadence, because "15,45 * * * *" was refused
+("the minimum interval is 1 hour").
+
 Production evidence: appended below as it is gathered.

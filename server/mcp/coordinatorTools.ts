@@ -62,7 +62,7 @@ const coordinatorTool: McpTool = {
       if (action === 'set_cadence') {
         const r = await svc.setCadence({ intervalMinutes: args['interval_minutes'], setBy: by, basis: optionalString(args, 'basis') ?? 'set through brain_coordinator' });
         if ('refused' in r) throw invalidInput(r.refused);
-        return { projectId, value: { cadence: r.cadence, deliveryCron: r.deliveryCron } };
+        return { projectId, value: { cadence: r.cadence, deliveryCron: r.deliveryCron, deliveryAction: r.deliveryAction } };
       }
       const r = await svc.postTeamStatus(args['event'], by);
       if ('refused' in r) throw invalidInput(`status refused: ${r.refused.join('; ')}`);

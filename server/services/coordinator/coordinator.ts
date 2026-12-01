@@ -107,13 +107,27 @@ export async function readCadence(anchor: string): Promise<Cadence> {
  * Set the reporting cadence (30 minutes, hourly, or any whole number of minutes in range). Append-only: the newest row
  * governs, every earlier one stays. Only a person's request is recorded as OWNER; nothing in Brain sets one by itself.
  */
-export async function setCadence(input: { intervalMinutes: unknown; setBy: string; basis: string }): Promise<{ cadence: Cadence; deliveryCron: ReturnType<typeof deliveryCron> } | { refused: string }> {
+/**
+ * The owner's delivery tasks (2026-12-01): `trig_0132Uefnherqr3nBMjNioER9` at :15 hourly, and the offset
+ * `trig_01FBRkxAnRxNQMB8kjbNrew2` at :45, enabled only for a 30-minute cadence (the scheduler refuses one task firing
+ * under an hour apart). Recorded here so the session that sets a cadence is told the one scheduler change it implies.
+ */
+export const DELIVERY_TASKS = { hourly: 'trig_0132Uefnherqr3nBMjNioER9', halfHourOffset: 'trig_01FBRkxAnRxNQMB8kjbNrew2' } as const;
+
+export function deliveryActionFor(minutes: number): string {
+  if (minutes === 30) return `enable the offset delivery task ${DELIVERY_TASKS.halfHourOffset} (update_trigger enabled=true); ${DELIVERY_TASKS.hourly} stays at "15 * * * *"`;
+  if (minutes === 60) return `keep ${DELIVERY_TASKS.hourly} at "15 * * * *" and ${DELIVERY_TASKS.halfHourOffset} disabled`;
+  const c = deliveryCron(minutes);
+  return `set ${DELIVERY_TASKS.hourly}'s schedule to "${c.schedules[0]}" (update_trigger cron_expression) and keep ${DELIVERY_TASKS.halfHourOffset} disabled${c.exact ? '' : `; ${c.note}`}`;
+}
+
+export async function setCadence(input: { intervalMinutes: unknown; setBy: string; basis: string }): Promise<{ cadence: Cadence; deliveryCron: ReturnType<typeof deliveryCron>; deliveryAction: string } | { refused: string }> {
   const v = validateInterval(input.intervalMinutes);
   if (!v.ok) return { refused: v.reason };
   const anchor = await coordinatorAnchor();
   if (!anchor) return { refused: 'no project to record the cadence on' };
   await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.cadence', eventType: COORDINATION_EVENTS.cadence, payload: { intervalMinutes: v.minutes, source: 'OWNER', setBy: input.setBy.slice(0, 120), basis: input.basis.slice(0, 500) } });
-  return { cadence: await readCadence(anchor), deliveryCron: deliveryCron(v.minutes) };
+  return { cadence: await readCadence(anchor), deliveryCron: deliveryCron(v.minutes), deliveryAction: deliveryActionFor(v.minutes) };
 }
 
 // ------------------------------------------------------------------------------------------ team status
