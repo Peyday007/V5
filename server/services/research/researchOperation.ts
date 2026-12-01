@@ -297,7 +297,7 @@ export async function runResearchFunnel(
   now: Date = new Date(),
   deps: {
     reconsider?: (projectId: string, opportunityId: string, changeRef: string) => Promise<boolean>;
-    /** Probe seams (Admin `research intent probe`): judge the pass against another objective, purpose or carried header. */
+    /** Probe seams (Admin `research enforce`): judge the pass against another objective, purpose or carried header. */
     intentId?: string;
     purpose?: string;
     carries?: import('../../domain/instructionFidelity.ts').IntentHeader | null;
