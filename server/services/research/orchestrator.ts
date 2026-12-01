@@ -75,7 +75,7 @@ import { selectRelevantSegments } from '../sources/ingest.ts';
 import { classifyBlock, fragmentPasses, isUnresolvedRetrievalReason, unresolvedRetrievalReason, type GateResult } from './gate.ts';
 import { getDb } from '../../db/database.ts';
 import { guidanceFor } from './guidance.ts';
-import { gateFragment, recordFragmentClaims, type ClaimVerification } from './submission.ts';
+import { AcceptanceHeldError, gateFragment, recordFragmentClaims, type ClaimVerification } from './submission.ts';
 // One ledger builder, so a packet filed by a worker and one filed in process
 // carry the same evidence trail rather than two similar ones.
 import { appendLedger } from './filing.ts';
@@ -841,6 +841,9 @@ async function runBundle(input: {
       );
     } catch (error) {
       if (error instanceof ResearchCancelled) throw error;
+      // Acceptance held by the instruction referee is not this fragment's failure: nothing was decided, no attempt is
+      // spent, and the next run asks again (the hold is already recorded with its reason).
+      if (error instanceof AcceptanceHeldError) continue;
       // One fragment failing inside a shared job is that fragment's problem.
       const message = error instanceof Error ? error.message : String(error);
       await blockFragment(fragment.id, { blockedReason: message });

@@ -35,8 +35,11 @@ import {
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
 
-import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from './registry.ts';
-export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry };
+import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry } from './registry.ts';
+export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry };
+
+/** The binding-ref prefix a research fragment is stamped under when it is dispatched. */
+export const FRAGMENT_STAMP = 'research-fragment:';
 
 let cache: { at: number; intents: OwnerIntent[] } | null = null;
 const CACHE_MS = 30_000;
@@ -59,6 +62,9 @@ export async function storedIntents(): Promise<{ intents: OwnerIntent[]; broken:
 let seeding: Promise<unknown> | null = null;
 async function intentsCached(): Promise<OwnerIntent[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.intents;
+  // A read while a seed is writing would see part of the registry (four of eight intents, in a test) and cache it:
+  // a governing objective would then read as absent for the cache's lifetime. Wait for the seed to finish first.
+  if (inFlightSeed) await inFlightSeed.catch(() => null);
   const began = generation;
   let { intents } = await storedIntents();
   // A database that never ran the boot seed (a bench, a test, a fresh restore) is seeded from the registry once:
@@ -86,8 +92,8 @@ export async function governing(intentId: string = PLANNER_INTENT): Promise<Owne
 }
 
 /** The header every report shows: the governing intent and the intent the policies come from. */
-export async function intentHeaders(): Promise<{ governing: IntentHeader | null; policySource: IntentHeader | null }> {
-  const [g, f] = await Promise.all([governing(PLANNER_INTENT), governing(FIDELITY_INTENT)]);
+export async function intentHeaders(intentId: string = PLANNER_INTENT): Promise<{ governing: IntentHeader | null; policySource: IntentHeader | null }> {
+  const [g, f] = await Promise.all([governing(intentId), governing(FIDELITY_INTENT)]);
   return { governing: g ? headerOf(g) : null, policySource: f ? headerOf(f) : null };
 }
 
@@ -95,7 +101,20 @@ export async function intentHeaders(): Promise<{ governing: IntentHeader | null;
  * Write the registry's intents at boot. Idempotent: a version already stored is checked, never rewritten; a version
  * the database lacks is inserted after its chain verifies against the owner's file. Returns what it did.
  */
+let inFlightSeed: Promise<unknown> | null = null;
+
 export async function seedOwnerIntents(root: string = process.cwd()): Promise<{ inserted: string[]; invalidated: number; problems: string[] }> {
+  const run = seedOwnerIntentsOnce(root);
+  inFlightSeed = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightSeed === run) inFlightSeed = null;
+    forgetIntentCache();
+  }
+}
+
+async function seedOwnerIntentsOnce(root: string): Promise<{ inserted: string[]; invalidated: number; problems: string[] }> {
   if (!fs.existsSync(path.join(root, REGISTRY_PATH))) return { inserted: [], invalidated: 0, problems: [`${REGISTRY_PATH} not present`] };
   const reg = readRegistry(root);
   const { intents, problems } = chainsFromRegistry(reg, root);
@@ -142,7 +161,9 @@ export async function seedOwnerIntents(root: string = process.cwd()): Promise<{ 
 export async function recordInvalidations(): Promise<number> {
   const { intents } = await storedIntents();
   const refused = new Set((await listRequirements()).filter((r) => r.decision === 'REFUSED').map((r) => r.proposal.requirementId));
-  const states = bindingStates(await listBindings(), intents, refused).filter((s) => s.state === 'STALE');
+  // A research fragment's stamp is enforced where its evidence is accepted (a stale stamp holds acceptance), so it is
+  // not swept here: a supersession must not write one event per in-flight fragment.
+  const states = bindingStates((await listBindings()).filter((b) => !b.artifactRef.startsWith(FRAGMENT_STAMP)), intents, refused).filter((s) => s.state === 'STALE');
   if (!states.length) return 0;
   const { getDb } = await import('../../db/database.ts');
   const { recordFailureEvent } = await import('../../repos/failureMemory.ts');
@@ -193,6 +214,60 @@ export async function intentGate(ctx: GateContext, claim: Omit<Claim, 'intent'> 
     console.warn(`instruction fidelity: recording ${ctx.operation}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
   }
   return decision;
+}
+
+/**
+ * A lifecycle transition held to the referee's decision before it happens (research-system release 03 §3). The one
+ * enforcing entry point both glass balls use: the claim is judged by `intentGate` (and, when a subject is given, by the
+ * referee), and the caller proceeds only on `allowed`. A refusal, an unreadable governing objective, or a gate that
+ * cannot answer all hold the transition — a held transition is recorded in the failure memory with its reason, and the
+ * caller records it on its own subject too. Nothing here throws: other independent work continues.
+ */
+export interface TransitionDecision {
+  allowed: boolean;
+  /** Why it was held (the first divergence), or null when allowed. */
+  reason: string | null;
+  code: string | null;
+  intent: IntentHeader | null;
+  decision: GateDecision | null;
+  verdict: import('../../domain/instructionFidelity.ts').RefereeVerdict | null;
+}
+
+export async function transition(
+  ctx: GateContext & { stage: import('../../domain/instructionFidelity.ts').LifecycleStage },
+  claim: Omit<Claim, 'intent'> & { intent?: IntentHeader | null },
+  intentId: string,
+  subject?: Omit<import('../../domain/instructionFidelity.ts').RefereeSubject, 'carries'> & { carries?: IntentHeader | null },
+): Promise<TransitionDecision> {
+  try {
+    const g = await governing(intentId).catch(() => null);
+    if (!g) {
+      const reason = `the governing objective ${intentId} cannot be read: the transition is held`;
+      await recordHold(ctx, 'NO_GOVERNING_INTENT', reason);
+      return { allowed: false, reason, code: 'NO_GOVERNING_INTENT', intent: null, decision: null, verdict: null };
+    }
+    const decision = await intentGate(ctx, claim, intentId);
+    const verdict = subject ? await referee(ctx, { ...subject, carries: subject.carries === undefined ? (claim.intent === undefined ? headerOf(g) : claim.intent) : subject.carries }, intentId) : null;
+    const first = decision.verdict === 'REFUSE' ? decision.violations[0] : verdict?.verdict === 'REJECTED' ? verdict.firstDivergence : null;
+    if (!first) return { allowed: true, reason: null, code: null, intent: headerOf(g), decision, verdict };
+    return { allowed: false, reason: first.detail, code: first.code, intent: headerOf(g), decision, verdict };
+  } catch (error) {
+    const reason = `the instruction referee could not answer (${String((error as Error)?.message ?? error).slice(0, 160)}): the transition is held`;
+    await recordHold(ctx, 'REFEREE_UNAVAILABLE', reason).catch(() => null);
+    return { allowed: false, reason, code: 'REFEREE_UNAVAILABLE', intent: null, decision: null, verdict: null };
+  }
+}
+
+async function recordHold(ctx: GateContext, code: string, detail: string): Promise<void> {
+  try {
+    const { applyChecks } = await import('../failureMemory/guard.ts');
+    await applyChecks(
+      { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },
+      [{ checkId: 'INTENT_GATE', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: 'PREVENTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${ctx.operation} held: ${code}: ${detail}`.slice(0, 1500) }],
+    );
+  } catch (error) {
+    console.warn(`instruction fidelity: recording a hold on ${ctx.operation}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  }
 }
 
 /**
@@ -253,7 +328,10 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
   const { intents, broken } = await storedIntents();
   const reqs = await listRequirements();
   const refused = new Set(reqs.filter((r) => r.decision === 'REFUSED').map((r) => r.proposal.requirementId));
-  const bindings = bindingStates(await listBindings(filter.artifactRef ? { artifactRef: filter.artifactRef } : {}), intents, refused);
+  const allBindings = await listBindings(filter.artifactRef ? { artifactRef: filter.artifactRef } : {});
+  // Per-fragment stamps are counted, not listed (there is one per research fragment whose assignment was read).
+  const stamps = bindingStates(allBindings.filter((b) => b.artifactRef.startsWith(FRAGMENT_STAMP)), intents, refused);
+  const bindings = bindingStates(filter.artifactRef ? allBindings : allBindings.filter((b) => !b.artifactRef.startsWith(FRAGMENT_STAMP)), intents, refused);
   const ids = [...new Set(intents.map((i) => i.intentId))];
   const governingNow = ids.map((id) => currentVersion(intents.filter((i) => i.intentId === id))!).filter(Boolean);
   return {
@@ -267,6 +345,7 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
     }),
     bindings: bindings.map((b) => ({ kind: b.binding.artifactKind, ref: b.binding.artifactRef, intent: b.binding.intent, state: b.state, reason: b.reason })),
     conflicts: bindings.filter((b) => b.state === 'STALE').map((b) => ({ artifact: `${b.binding.artifactKind}:${b.binding.artifactRef}`, reason: b.reason })),
+    fragmentStamps: { current: stamps.filter((b) => b.state !== 'STALE').length, stale: stamps.filter((b) => b.state === 'STALE').length },
   };
 }
 

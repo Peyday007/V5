@@ -325,6 +325,8 @@ export const PROXY_EVIDENCE = [
   'DEPLOYMENT', 'MERGE', 'TESTS_PASSED', 'FILES_CREATED', 'LEDGER_COMPLETE', 'REPORT_PRODUCED', 'QUEUE_CLEARED',
   'RESEARCH_COMPLETED', 'RESEARCH_EXHAUSTED', 'REVIEWER_APPROVAL', 'BENCHMARK_SCORE', 'FINANCIAL_PROBABILITY',
   'PLACEHOLDER', 'ESTIMATE', 'ASSUMPTION', 'CONDITIONAL_EXPERIMENT', 'POSTED_PRICE', 'MODEL_PROBABILITY',
+  // Activity measured by its own volume (passes run, items done, questions asked): never a benefit to the objective.
+  'ACTIVITY_COUNT',
   // One goal's plan, opening or worked example: evidence about that goal, never about the system objective (release 03).
   'SINGLE_GOAL_PLAN',
 ] as const;
@@ -388,6 +390,11 @@ export interface Claim {
   constraints?: string[];
   /** The component that made the claim: where a refusal routes. */
   producer: string;
+  /**
+   * What the claim is about: the system itself (a glass ball's objective, across objectives) or one goal. `examples`
+   * are the distinct goals or opportunities its evidence comes from — one example cannot carry a system claim.
+   */
+  scope?: { system: boolean; examples: string[] } | null;
 }
 
 export interface ProxyPolicy {
@@ -460,10 +467,20 @@ export const POLICY = {
     id: 'P12', code: 'CONDITIONAL_AS_PROVEN', ownerText: 'A conditional experiment is not a proven outcome.', proxies: ['CONDITIONAL_EXPERIMENT'], subjects: 'ALL',
     claim: (c: Claim) => (c.plan?.stance === 'CONDITIONAL' && (c.kind === 'PLAN_FINAL' || c.kind === 'COMPLETION') && c.evidence.some((e) => e.kind === 'CONDITIONAL_EXPERIMENT') ? 'a conditional experiment is presented as a proven plan' : null),
   },
+  // Owner, research-system release 03 §1 and §4: one shared rule for both glass balls. One goal's plan, opening or
+  // worked example is evidence about that goal (SINGLE_GOAL_PLAN is set aside for a system subject), and a claim scoped
+  // to the system that rests on fewer than two distinct examples is refused.
   EXAMPLE_NOT_SYSTEM: {
-    id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'The mailer is one candidate or diagnostic example. It cannot replace either system objective.',
-    // A system objective is about Brain across objectives: one goal's plan, ready or not, establishes nothing about it.
-    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS'],
+    id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'The mailer is one candidate or diagnostic example. It cannot replace either system objective. Reject: An individual opportunity becoming the system objective. Example-specific research controlling system readiness.',
+    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS', 'RESEARCH_OUTCOME'],
+    claim: (c: Claim) => {
+      if (!c.scope?.system || !['COMPLETION', 'PROGRESS', 'PLANNER_READINESS', 'FORECAST'].includes(c.kind)) return null;
+      const examples = [...new Set(c.scope.examples)];
+      return examples.length < 2 ? `a system-wide ${c.kind.toLowerCase()} claim rests on ${examples.length ? `one example (${examples[0]})` : 'no example at all'}; a system outcome needs evidence across materially different objectives` : null;
+    },
+  },
+  ACTIVITY_NOT_PROGRESS: {
+    id: 'P14', code: 'ACTIVITY_AS_PROGRESS', ownerText: 'Reject: Repeated activity being called progress without a demonstrated benefit to the objective.', proxies: ['ACTIVITY_COUNT'], subjects: 'ALL',
   },
 } satisfies Record<string, ProxyPolicy>;
 export const PROXY_POLICIES: readonly ProxyPolicy[] = Object.values(POLICY);
@@ -885,6 +902,32 @@ export interface RefereeSubject {
   semantic?: { verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; evaluator: string; readSummary: boolean } | null;
   /** Whether this transition needs a semantic judgment before it may be ACCEPTED (completion of owner work does). */
   semanticRequired?: boolean;
+  /** When the work is an example used to diagnose a system defect: its bounding (release 03 §4). */
+  example?: DiagnosticExample | null;
+}
+
+/**
+ * An example used to diagnose a system defect (owner, research-system release 03 §4) must name the general mechanism,
+ * why this example exposes it, how transfer to materially different objectives will be checked, and its bounded
+ * stopping condition with the return to the system objective. Without them an example quietly becomes the objective.
+ */
+export interface DiagnosticExample {
+  example: string;
+  mechanism?: string | null;
+  whyExposes?: string | null;
+  transferCheck?: string | null;
+  stopCondition?: string | null;
+}
+
+/** The fields a diagnostic example leaves unnamed (empty: it is bounded). */
+export function unboundedExample(e: DiagnosticExample): string[] {
+  const blank = (x: string | null | undefined) => !x || x.trim().length < 8;
+  return [
+    blank(e.mechanism) && 'the general mechanism being investigated',
+    blank(e.whyExposes) && 'why this example exposes it',
+    blank(e.transferCheck) && 'how transfer to materially different objectives will be checked',
+    blank(e.stopCondition) && 'its bounded stopping condition and return to the system objective',
+  ].filter((x): x is string => Boolean(x));
 }
 
 export interface Divergence {
@@ -931,7 +974,10 @@ export function milestoneOf(text: string | null | undefined): Subject | null {
   // The text names the owner's outcome as its end: not a milestone, whatever steps it mentions on the way.
   if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
   if (/^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/.test(t)) return 'SOFTWARE_RELEASE';
-  if (/\b(?:clear(?:ing)? the (?:queue|backlog)|queue clearance|make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|raise the (?:score|benchmark)|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
+  // Queue or backlog clearance in any wording ("clear the research queue", "drain our backlog", "the queue reads zero"),
+  // but not a business's own backlog of orders or work for customers ("clear the backlog of orders").
+  if (/\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/.test(t)) return 'PROGRESS';
+  if (/\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
   if (/\b(?:finish|complete|close) (?:the )?research\b/.test(t) && !/\bplan\b/.test(t)) return 'RESEARCH_OUTCOME';
   return null;
 }
@@ -949,6 +995,11 @@ export function refereeVerdict(subject: RefereeSubject, governing: OwnerIntent |
   if (governing && subject.requirements?.length) {
     const audit = auditIntent({ intent: governing, requirements: subject.requirements, artifact: { kind: 'IMPLEMENTATION', ref: subject.ref, components: [] }, completion: null });
     for (const f of audit.findings) add('BEFORE_WORK', f.kind, f.detail, f.routeTo);
+  }
+  // 2b. An example used to diagnose a system defect is bounded, or it is the objective by another name.
+  if (subject.example) {
+    const missing = unboundedExample(subject.example);
+    if (missing.length) add('BEFORE_WORK', 'EXAMPLE_UNBOUNDED', `${subject.example.example} is worked as a diagnostic example without naming ${missing.join('; ')}`);
   }
   // 3. What it optimizes: an intermediate milestone the owner did not ask for is a divergence even with good evidence.
   if (governing && subject.optimizes && MILESTONES.has(subject.optimizes) && !outcomeSubjects(governing).has(subject.optimizes)) {
