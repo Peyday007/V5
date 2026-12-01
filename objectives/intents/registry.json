@@ -126,6 +126,29 @@
           "digest": "c2dcf875dbd069be6e23414382b6275a0e59142b9d4c1b07301fc3de5001ebab"
         }
       ]
+    },
+    {
+      "intentId": "INT-INSTRUCTION-REFEREE",
+      "versions": [
+        {
+          "source": "objectives/programs/instruction-fidelity/release-02.md",
+          "sourceSha256": "cc32139855cc125e29c9a9d394334b5176b10b3865112ae7fcd382bfabf2f992",
+          "verbatim": "REFEREE OWNERSHIP AND ENFORCEMENT\n\nThe instruction-fidelity control plane is both the instructor and the independent referee for instruction compliance. Do not create a separate referee system.\n\nIts responsibility does not end after producing a specification. It must enforce semantic fidelity throughout the entire lifecycle:\n\n1. Before work begins:\n   - compare the derived requirements with the verbatim owner intent;\n   - reject omissions, unauthorized additions, weakened requirements, inherited constraints and proxy substitutions.\n\n2. During execution:\n   - require every specification, task, plan, revision, review and repair to carry the governing intent ID, version and digest;\n   - reject artifacts produced against a stale or different intent;\n   - detect when the work is optimizing an intermediate milestone instead of the owner’s outcome.\n\n3. During review:\n   - ensure reviewers receive the original owner intent directly;\n   - ensure reviewers judge the result against that intent and its authorized structural standard;\n   - prevent reviewers from treating their own approval, a benchmark, deployment or completed research as outcome evidence.\n\n4. At completion:\n   - independently compare the original instruction, derived requirements, delivered behavior and claimed evidence;\n   - issue ACCEPTED only when the requested observable outcome is demonstrated;\n   - issue REJECTED with the exact first divergence when it is not;\n   - block DONE, finalization and release claims while rejected.\n\n5. After a correction:\n   - supersede the defective interpretation;\n   - invalidate dependent artifacts;\n   - route the failure for repair;\n   - rerun the affected work;\n   - verify the corrected path before resuming completion.\n\nThe implementer, coordinator, planner, internal reviewer and improver cannot overrule the instruction referee or certify their own compliance.\n\nThe instruction referee may use deterministic policy checks and an independent semantic auditor. Deterministic violations block immediately. Semantic judgments must be performed by an evaluator that reads the verbatim owner intent independently of the implementer’s summary.\n\nThe planning evaluator remains responsible for plan quality. It is subordinate to the instruction referee: the instruction referee confirms that the planning evaluator is applying the owner-authorized definition of structural soundness.\n\nNo lifecycle transition may proceed merely because the instruction exists in a document. It proceeds only after the referee confirms that the work still means and pursues the same thing.",
+          "actor": "owner",
+          "createdAt": "2026-12-01T17:52:45.334Z",
+          "sourceLocator": "objectives/programs/instruction-fidelity/release-02.md (REFEREE OWNERSHIP AND ENFORCEMENT; session_01QF5Tk92rsSRMTeiZE84mLe)",
+          "observableOutcome": "the instruction-fidelity control plane referees every lifecycle transition (before work, execution, review, completion, correction): ACCEPTED only when the requested observable outcome is demonstrated, REJECTED with the exact first divergence otherwise, blocking DONE, finalization and release while rejected, demonstrated on production",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "853ebf64e3058bd8a129c2ced70a8bafc7c2bcfa559834f9eb044d66d8af6dee"
+        }
+      ]
     }
   ],
   "bindings": [

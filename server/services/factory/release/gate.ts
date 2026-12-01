@@ -36,6 +36,11 @@ export interface GateInput {
   /** Files the campaign changed relative to its base, per the forge. Null when unreadable. */
   changedFiles: string[] | null;
   changedFilesTruncated: boolean;
+  /**
+   * The instruction referee's latest verdict on this campaign (§128, release 02). REJECTED refuses the release with its
+   * first divergence; nothing the implementer or its reviewer recorded overrules it. Undefined: not consulted (tests).
+   */
+  referee?: { verdict: 'ACCEPTED' | 'REJECTED'; firstDivergence: { code: string; detail: string } | null } | null;
 }
 
 export interface GateDecision {
@@ -122,5 +127,7 @@ export function decideRelease(input: GateInput): GateDecision {
       );
     }
   }
+  if (input.referee === null) reasons.push('The instruction referee has not judged this campaign; a release is not claimed unjudged.');
+  else if (input.referee?.verdict === 'REJECTED') reasons.push(`The instruction referee REJECTED this campaign: ${input.referee.firstDivergence?.code ?? 'REJECTED'} — ${input.referee.firstDivergence?.detail ?? 'no detail'}`);
   return { eligible: reasons.length === 0, reasons, excludedPathsTouched: excluded };
 }

@@ -36,7 +36,7 @@ describe('owner intents in the database', () => {
     const gate = await import('../server/services/intent/gate.ts');
     const seeded = await gate.seedOwnerIntents();
     expect(seeded.problems).toEqual([]);
-    expect(seeded.inserted).toEqual(['INT-PLANNER-READINESS v1', 'INT-PLANNER-READINESS v2', 'INT-PLANNING-SYSTEM v1', 'INT-PLANNING-SYSTEM v2', 'INT-FINANCIAL-90 v1', 'INT-INSTRUCTION-FIDELITY v1']);
+    expect(seeded.inserted).toEqual(['INT-PLANNER-READINESS v1', 'INT-PLANNER-READINESS v2', 'INT-PLANNING-SYSTEM v1', 'INT-PLANNING-SYSTEM v2', 'INT-FINANCIAL-90 v1', 'INT-INSTRUCTION-FIDELITY v1', 'INT-INSTRUCTION-REFEREE v1']);
     const reg = gate.readRegistry();
     const { intents } = await gate.storedIntents();
     for (const decl of reg.intents) decl.versions.forEach((v, i) => expect(intents.find((x) => x.intentId === decl.intentId && x.version === i + 1)?.digest).toBe(v.digest));
@@ -88,6 +88,35 @@ describe('owner intents in the database', () => {
     const rows = await listFailureEvents({ mechanismIds: ['M-INSTRUCTION-DRIFT'] });
     expect(rows.filter((e) => e.kind === 'PREVENTED' && e.checkId === 'INTENT_GATE').length).toBeGreaterThanOrEqual(2);
     expect(rows.some((e) => e.kind === 'CHECKED' && e.checkId === 'INTENT_GATE' && e.cycle === 'RESEARCH')).toBe(true);
+  });
+
+  it('the referee keeps every verdict, routes a rejection with its first divergence, and refuses self-certified semantics', async () => {
+    const gate = await import('../server/services/intent/gate.ts');
+    const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+    const all = (await gate.storedIntents()).intents;
+    const v1 = all.find((i) => i.intentId === gate.PLANNER_INTENT && i.version === 1)!;
+    const gov = (await gate.governing(gate.PLANNER_INTENT))!;
+    const ctx = { cycle: 'PLANNING' as const, entryPoint: 'COMPLETION' as const, operation: 'finalize_plan', stage: 'COMPLETION' as const };
+    // A plan produced against the superseded intent is REJECTED as stale, kept, and routed in the failure memory.
+    const stale = await gate.referee(ctx, { kind: 'PLAN', ref: 'plan:g1:rev_old', carries: headerOf(v1), claim: null });
+    expect(stale).toMatchObject({ verdict: 'REJECTED', firstDivergence: { code: 'STALE_INTENT', stage: 'EXECUTION' } });
+    expect((await gate.latestRefereeVerdict('plan:g1:rev_old'))?.verdict).toBe('REJECTED');
+    const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+    const routed = await listFailureEvents({ mechanismIds: ['M-INSTRUCTION-DRIFT'] });
+    expect(routed.some((e) => JSON.stringify(e).includes('STALE_INTENT') && JSON.stringify(e).includes('plan:g1:rev_old'))).toBe(true);
+    // After the correction the rerun work carries the governing intent and is ACCEPTED; the rejection stays as history.
+    const fixed = await gate.referee(ctx, { kind: 'PLAN', ref: 'plan:g1:rev_old', carries: headerOf(gov), claim: null });
+    expect(fixed.verdict).toBe('ACCEPTED');
+    const { listVerdicts } = await import('../server/repos/intents.ts');
+    expect((await listVerdicts({ subjectRef: 'plan:g1:rev_old' })).map((v) => v.verdict)).toEqual(['ACCEPTED', 'REJECTED']);
+    // Semantic fidelity is never self-certified; an independent DIVERGES judgment makes the next verdict REJECTED.
+    expect(await gate.recordSemanticVerdict({ subjectKind: 'RELEASE', subjectRef: 'campaign:c1', producer: 'svc-a/s1', evaluator: 'svc-a', verdict: 'FAITHFUL', divergence: null, readSummary: false })).toMatchObject({ recorded: false });
+    expect(await gate.recordSemanticVerdict({ subjectKind: 'RELEASE', subjectRef: 'campaign:c1', producer: 'svc-a/s1', evaluator: 'svc-b', verdict: 'FAITHFUL', divergence: null, readSummary: true })).toMatchObject({ recorded: false });
+    expect(await gate.recordSemanticVerdict({ subjectKind: 'RELEASE', subjectRef: 'campaign:c1', producer: 'svc-a/s1', evaluator: 'svc-b', verdict: 'DIVERGES', divergence: 'ships a dashboard instead of the refusal', readSummary: false })).toMatchObject({ recorded: true });
+    const release = await gate.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', stage: 'COMPLETION' }, { kind: 'RELEASE', ref: 'campaign:c1', carries: headerOf(gov), claim: null });
+    expect(release.firstDivergence).toMatchObject({ code: 'SEMANTIC_DIVERGENCE', detail: 'ships a dashboard instead of the refusal' });
+    // The planning evaluator applies the owner's structural standard, as the referee confirms.
+    expect((await gate.refereePlanningEvaluator()).verdict).toBe('ACCEPTED');
   });
 
   it('a stored version edited outside the repository breaks its chain and governs nothing; a restart keeps the rest', async () => {

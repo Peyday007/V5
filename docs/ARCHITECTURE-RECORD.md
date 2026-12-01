@@ -17961,5 +17961,33 @@ process; the decision points are in-process TypeScript inside the transactions t
 typed fields, and a second policy language and binary would be a second owner of the same rules. The policies are
 data (`PROXY_POLICIES`) evaluated deterministically by one function, which is the property Conftest was named for.
 
+**The referee (release 02, `objectives/programs/instruction-fidelity/release-02.md`, intent
+`INT-INSTRUCTION-REFEREE`).** The same control plane is the referee; there is no second system. `refereeVerdict`
+(`server/domain/instructionFidelity.ts`) judges one subject at one lifecycle transition against the governing intent
+and returns ACCEPTED, or REJECTED with every divergence and the exact first one, ordered BEFORE_WORK → EXECUTION →
+REVIEW → COMPLETION: the requirements against the verbatim words (`auditIntent`); the intent the artifact carries
+(unbound, stale, wrong digest); whether it optimizes an intermediate milestone the outcome does not ask for (read only
+from the outcome's positive clauses); the claim's evidence (`judgeClaim` — approval, benchmark, deployment and research
+never demonstrate); and an independent semantic judgment. `referee()` (`server/services/intent/gate.ts`) keeps every
+verdict in `intent_verdicts` (append-only), routes a rejection through the failure memory (check `INTENT_REFEREE`,
+M-INSTRUCTION-DRIFT → investigation → improvement loop) and reruns a goal's planning when its work was produced against
+another intent version. It is enforced where a transition happens:
+
+- revisions and reviews are stamped with the governing intent header; a review work item carries the verbatim intent
+  and the structural standard (`reviewIntentSection`), never a summary;
+- `finalizePlan` publishes only on the referee's ACCEPTED of the plan (`plan:<goal>:<revision>`);
+- the Factory release gate (`decideRelease`) refuses a campaign the referee has not judged or REJECTED;
+- the finish checker's INTENT row (`npm run intent -- finish-gate`) refuses DONE unless the referee ACCEPTS the ledger
+  — which requires production evidence and an independent semantic judgment of the current intent
+  (`npm run intent -- semantic`, refused for the session itself or for an evaluator that read its summary);
+- semantic judgments are rows of their own (evaluator_kind SEMANTIC; MCP `brain_intent_referee` `record_semantic`,
+  refused for the subject's producer, which is read from the subject rather than taken from the caller);
+- the planning evaluator is subordinate: `evaluatorConformance` confirms its definition of structural soundness is the
+  owner's governing text, it carries no numerical threshold, and the superseded records do not govern it — shown in
+  every planning report's intent block and admin `intent referee`.
+
+Nobody overrules a verdict: a correction is a new verdict on the corrected work. Pinned by
+`tests/instructionReferee.test.ts` and the journey test.
+
 Pinned by `tests/instructionFidelity.test.ts`, `tests/instructionFidelityJourney.test.ts` and
 `tests/instructionFidelityLedger.test.ts`.

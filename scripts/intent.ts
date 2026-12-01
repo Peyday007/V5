@@ -10,13 +10,17 @@
  *   finish-gate --ledger L.json [--intent-header H.json]
  *                         the finish checker's DONE gate: the registry verifies, the ledger's intent binding (if any)
  *                         is the governing version and digest, and no requirement asking for a production or live
- *                         outcome is closed by proxy evidence alone (tests, a PR, a deploy run, a file)
+ *                         outcome is closed by proxy evidence alone (tests, a PR, a deploy run, a file) — and the
+ *                         instruction referee's verdict on the DONE claim: ACCEPTED, or REJECTED with its first divergence
+ *   semantic --session S --evaluator E --verdict FAITHFUL|DIVERGES [--divergence T] [--intent ID] [--read-summary]
+ *                         record an independent evaluator's semantic judgment of a session's work against the verbatim
+ *                         intent (refused when the evaluator is the session itself)
  *
  * No database is opened: the registry is the repository snapshot of the authoritative record, and production serves
  * the same digests (admin `intent show`, `brain_intent_status`).
  */
 import fs from 'node:fs';
-import { auditIntent, currentVersion, headerOf, judgeClaim, nextIntentVersion, type Claim, type EvidenceKind, type IntentHeader, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
+import { auditIntent, currentVersion, headerOf, judgeClaim, nextIntentVersion, refereeVerdict, type Claim, type EvidenceKind, type IntentHeader, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
 import { runCorpus } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from '../server/services/intent/registry.ts';
 
@@ -65,7 +69,11 @@ export function ledgerIntent(ledger: { requirements: { text: string }[] }, inten
   return best ? { bound: best.bound, current: best.current } : null;
 }
 
-export function finishGate(ledger: { requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null }, intents: readonly OwnerIntent[], problems: string[]) {
+/** An independent evaluator's semantic judgment of a session's work, kept beside its finish ledger. */
+export interface SemanticJudgment { session: string; evaluator: string; verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; readSummary: boolean; intent: IntentHeader | null; at: string }
+export const semanticPath = (root: string, session: string) => `${root}/.claude/finish-job/${session}.semantic.json`;
+
+export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
   // The intent the ledger answers: declared, or read from its own words.
   const found = ledgerIntent(ledger, intents);
@@ -93,7 +101,20 @@ export function finishGate(ledger: { requirements: { id: string; text: string; e
   }
   // A ledger that asks for any production or live outcome is DONE only with production evidence somewhere in it.
   if (ledger.requirements.some((r) => LIVE.test(r.text)) && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
-  return { verdict: refusals.length ? ('REFUSE' as const) : ('PASS' as const), intent: current ? headerOf(current) : declared, bound: declared, refusals };
+  /*
+   * The instruction referee on the DONE claim (release 02): the ledger must carry the governing intent, its evidence
+   * must demonstrate the requested outcome (a deploy, a merge, tests or a file never does), and an evaluator that read
+   * the verbatim intent — not this session's summary, and not this session — must have judged the work faithful. A
+   * judgment of another intent version is not a judgment of this one.
+   */
+  let referee: ReturnType<typeof refereeVerdict> | null = null;
+  if (declared) {
+    const s = ledger.semantic && ledger.semantic.intent?.digest === current?.digest && ledger.semantic.evaluator !== ledger.sessionId ? ledger.semantic : null;
+    const evidence = ledger.requirements.flatMap((r) => kindsOf(r)).map((kind) => ({ kind, ref: 'ledger' }));
+    referee = refereeVerdict({ kind: 'DONE_CLAIM', ref: `ledger:${ledger.sessionId ?? 'session'}`, carries: declared, claim: { kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', evidence, producer: `session ${ledger.sessionId ?? '?'}` }, semantic: s ? { verdict: s.verdict, divergence: s.divergence, evaluator: s.evaluator, readSummary: s.readSummary } : null, semanticRequired: true }, current);
+    if (referee.verdict === 'REJECTED' && referee.firstDivergence) refusals.push(`REFEREE REJECTED at ${referee.firstDivergence.stage}: ${referee.firstDivergence.code} — ${referee.firstDivergence.detail}`);
+  }
+  return { verdict: refusals.length ? ('REFUSE' as const) : ('PASS' as const), intent: current ? headerOf(current) : declared, bound: declared, refusals, referee: referee ? { verdict: referee.verdict, firstDivergence: referee.firstDivergence } : null };
 }
 
 function main(): number {
@@ -147,9 +168,25 @@ function main(): number {
     const ledger = JSON.parse(fs.readFileSync(flag('ledger')!, 'utf8'));
     const header = flag('intent-header');
     if (header) ledger.intent = JSON.parse(fs.readFileSync(header, 'utf8'));
+    if (ledger.sessionId && ledger.semantic === undefined && fs.existsSync(semanticPath(root, ledger.sessionId))) ledger.semantic = JSON.parse(fs.readFileSync(semanticPath(root, ledger.sessionId), 'utf8'));
     const r = finishGate(ledger, intents, problems);
     console.log(JSON.stringify(r, null, 2));
     return r.verdict === 'PASS' ? 0 : 1;
+  }
+  if (cmd === 'semantic') {
+    const session = flag('session');
+    const evaluator = flag('evaluator');
+    const verdict = flag('verdict');
+    if (!session || !evaluator || (verdict !== 'FAITHFUL' && verdict !== 'DIVERGES')) return (console.log('semantic needs --session, --evaluator and --verdict FAITHFUL|DIVERGES'), 2);
+    if (evaluator === session) return (console.log('refused: the evaluator is the session whose work it judges; semantic fidelity is never self-certified'), 1);
+    if (argv.includes('--read-summary')) return (console.log("refused: an evaluator that read the implementer's summary is not independent"), 1);
+    const id = flag('intent') ?? FIDELITY_INTENT;
+    const intent = currentVersion(intents.filter((i) => i.intentId === id));
+    if (!intent) return (console.log(`no intent ${id}`), 1);
+    const j: SemanticJudgment = { session, evaluator, verdict, divergence: flag('divergence') ?? null, readSummary: false, intent: headerOf(intent), at: new Date().toISOString() };
+    fs.writeFileSync(semanticPath(root, session), `${JSON.stringify(j, null, 2)}\n`);
+    console.log(JSON.stringify(j, null, 2));
+    return 0;
   }
   console.log('usage: npm run intent -- snapshot | verify | corpus | judge --file C.json | audit --file A.json | finish-gate --ledger L.json [--intent-header H.json]');
   return 2;

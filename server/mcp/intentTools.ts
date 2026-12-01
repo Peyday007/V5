@@ -127,4 +127,58 @@ const auditTool: McpTool = {
   },
 };
 
-export const INTENT_TOOLS: readonly McpTool[] = [statusTool, proposeTool, judgeTool, auditTool];
+const refereeTool: McpTool = {
+  name: 'brain_intent_referee',
+  title: 'Instruction referee',
+  description:
+    'The instruction referee (§128, release 02). action "verdicts": the referee\'s verdicts for a subject (subject_ref, ' +
+    'e.g. plan:<goal>:<revision>, campaign:<id>, planning-evaluator) — ACCEPTED, or REJECTED with the exact first ' +
+    'divergence; a REJECTED latest verdict blocks finalization, release and DONE. action "record_semantic": record your ' +
+    'independent semantic judgment (FAITHFUL or DIVERGES with the first divergence) of a subject against the governing ' +
+    'owner intent\'s verbatim words, read by you directly — refused when you are its producer or read the implementer\'s ' +
+    'summary. action "evaluator": whether the planning evaluator applies the owner-authorized structural standard. ' +
+    'Nobody overrules a verdict through this tool; a correction is a new verdict.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project_id: PROJECT_ID,
+      action: { type: 'string', enum: ['verdicts', 'record_semantic', 'evaluator'] },
+      subject_ref: { type: 'string' },
+      subject_kind: { type: 'string', enum: ['PLAN', 'REVISION', 'REVIEW', 'TASK', 'SPECIFICATION', 'REPAIR', 'RELEASE', 'DONE_CLAIM', 'RESEARCH'] },
+      producer: { type: 'string', description: 'Who produced the subject (its author principal).' },
+      verdict: { type: 'string', enum: ['FAITHFUL', 'DIVERGES'] },
+      divergence: { type: 'string', description: 'The first point where the work stops meaning what the owner said (required for DIVERGES).' },
+      read_summary: { type: 'boolean', description: 'True if you read the implementer\'s summary of the intent instead of only its words.' },
+      intent_id: { type: 'string' },
+    },
+    required: ['project_id', 'action'],
+    additionalProperties: false,
+  },
+  annotations: { ...MUTATING, title: 'Instruction referee' },
+  async run(args, { principal }) {
+    const projectId = requiredString(args, 'project_id');
+    const action = requiredString(args, 'action');
+    const gate = await import('../services/intent/gate.ts');
+    if (action === 'verdicts') {
+      await authorize(principal, projectId, 'READ', 'project:read');
+      const { listVerdicts } = await import('../repos/intents.ts');
+      return { projectId, value: { verdicts: await listVerdicts({ subjectRef: requiredString(args, 'subject_ref'), limit: 50 }) } };
+    }
+    if (action === 'evaluator') {
+      await authorize(principal, projectId, 'READ', 'project:read');
+      return { projectId, value: (await gate.refereePlanningEvaluator()) as unknown as Record<string, unknown> };
+    }
+    if (action === 'record_semantic') {
+      await authorize(principal, projectId, 'WRITE', 'operator:act');
+      const verdict = requiredString(args, 'verdict');
+      if (verdict !== 'FAITHFUL' && verdict !== 'DIVERGES') throw invalidInput('"verdict" is FAITHFUL or DIVERGES.');
+      const divergence = typeof args['divergence'] === 'string' && args['divergence'].trim() ? args['divergence'] : null;
+      if (verdict === 'DIVERGES' && !divergence) throw invalidInput('a DIVERGES judgment names its first divergence.');
+      const r = await gate.recordSemanticVerdict({ subjectKind: (typeof args['subject_kind'] === 'string' ? args['subject_kind'] : 'TASK') as never, subjectRef: requiredString(args, 'subject_ref'), producer: requiredString(args, 'producer'), evaluator: principal.id, verdict, divergence, readSummary: args['read_summary'] === true }, typeof args['intent_id'] === 'string' ? args['intent_id'] : undefined);
+      return { projectId, value: r as unknown as Record<string, unknown> };
+    }
+    throw invalidInput('"action" is verdicts, record_semantic or evaluator.');
+  },
+};
+
+export const INTENT_TOOLS: readonly McpTool[] = [statusTool, proposeTool, judgeTool, auditTool, refereeTool];
