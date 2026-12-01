@@ -101,6 +101,48 @@ async function events(goalId: string, kind: string) {
   return (await workstreamEventsOfKind(goalId, kind, SINCE_EVER, 500)).reverse();
 }
 
+/**
+ * The owner's words for a goal's contract numbers (§128): the quoted words when they are the owner's message verbatim
+ * (a "condensed" or "summarised" restatement is not), and the goal record's objective as created from the owner's words.
+ * The goal's title is a summary and never counts.
+ */
+async function ownerWordsFor(goalId: string, words: string, source: GoalContract['source']): Promise<string> {
+  const goal = await liveGoal(goalId);
+  const note = JSON.stringify(source ?? {});
+  const verbatim = source?.kind === 'OWNER_MESSAGE' && !/condens|summar|paraphras|restat|its terms/i.test(note);
+  return [verbatim ? words : '', goal.intent ?? ''].join('\n');
+}
+
+/**
+ * A live contract recorded before §128 may carry a stand-in target or an inherited limit. On the goal's continuation
+ * Brain re-establishes it with those terms null — append-only: the old version stays as history and the revisions built
+ * on it are invalidated, so the planning resumes against what the owner actually set. Returns what it changed.
+ */
+export async function correctContractDrift(goalId: string): Promise<{ from: number; to: number; nulled: string[] } | null> {
+  const prior = await currentContract(goalId);
+  if (!prior) return null;
+  const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
+  const explanations = (prior.explanations ?? {}) as Record<string, string>;
+  const bad = contractTermViolations(prior.terms, await ownerWordsFor(goalId, prior.words, prior.source), explanations);
+  if (!bad.length) return null;
+  const byLabel: Record<string, keyof ContractTerms> = { target: 'targetCents', total: 'totalSpendCapCents', 'pre-proof': 'preProofSpendCapCents', window: 'windowDays' };
+  const nulled = [...new Set(bad.map((v) => byLabel[v.detail.split(' ')[1] ?? ''] ).filter((k): k is keyof ContractTerms => !!k))];
+  if (!nulled.length) return null;
+  const terms = { ...prior.terms } as ContractTerms;
+  const why: Record<string, string> = { ...explanations };
+  for (const k of nulled) {
+    (terms as unknown as Record<string, unknown>)[k] = null;
+    why[k] = `instruction fidelity (§128): the owner did not set this for this goal (it was ${k === 'targetCents' ? 'a stand-in' : 'carried over from elsewhere'}); null until the owner states it — INT-PLANNER-READINESS v2, INT-PLANNING-SYSTEM ("Do not insert a $1 placeholder target or import historical budgets")`;
+  }
+  if (nulled.includes('totalSpendCapCents') && terms.exposureCapCents === prior.terms.totalSpendCapCents) {
+    terms.exposureCapCents = null;
+    why['exposureCapCents'] = why['totalSpendCapCents']!;
+  }
+  const res = await establishContract({ goalId, words: prior.words, source: prior.source, terms, explanations: why as GoalContract['explanations'], actor: { kind: 'OPERATOR', id: 'brain:instruction-fidelity', model: null } });
+  await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'correct_contract_drift', goalId }, bad, `contract v${prior.version} → v${res.contract.version}`).catch(() => null);
+  return { from: prior.version, to: res.contract.version, nulled };
+}
+
 /** The instruction-fidelity gate (§128), loaded lazily so the planning module's import graph stays as it is. */
 const fidelity = () => import('../intent/gate.ts');
 const intentBlock = async (goalId: string) => (await fidelity()).reportIntentBlock(goalId).catch(() => null);
@@ -212,8 +254,7 @@ export async function establishContract(input: {
   // it — never a stand-in, a placeholder or another goal's figure, explained or not. Refused before anything is written.
   const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
   // The owner's words for this goal: what the contract quotes, and the goal record created from the owner's objective.
-  const goalRecord = await liveGoal(input.goalId);
-  const unsourced = contractTermViolations(input.terms, [input.words, goalRecord.title, goalRecord.intent ?? '', goalRecord.outcome ?? ''].join('\n'));
+  const unsourced = contractTermViolations(input.terms, await ownerWordsFor(input.goalId, input.words, input.source), { ...(input.explanations ?? {}) } as Record<string, string>);
   if (unsourced.length) {
     await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'establish_contract', goalId: input.goalId }, unsourced, `establishContract (${input.actor.kind} ${input.actor.id})`).catch(() => null);
     throw new PlanningRefusal(`instruction fidelity: ${unsourced.map((v) => `${v.code} — ${v.detail}`).join('; ')}; a term the owner did not state is null`, 'planning:contract');
@@ -2014,6 +2055,8 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
  * (no stop point yet): that work is the session's in hand.
  */
 export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
+  // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
+  await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };

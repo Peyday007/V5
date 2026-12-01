@@ -788,8 +788,24 @@ export function structuralReadiness(input: StructuralReadinessInput) {
  * is refused, whatever explanation accompanies it — "No numerical target became a $1 placeholder", "No current budget
  * became an inherited $2,000 budget". A term the words do not state stays null.
  */
-export function contractTermViolations(terms: { targetCents: number | null; totalSpendCapCents: number | null; preProofSpendCapCents: number | null; exposureCapCents?: number | null; windowDays: number | null }, ownerWords: string): Violation[] {
+/** An explanation that admits the figure is a stand-in the owner did not set. */
+export const STAND_IN_EXPLANATION = /set no (?:numerical |revenue )?target|no (?:numerical |revenue )?target was set|placeholder|stand-in|planner needs a (?:positive|number|target)|nominal/i;
+/** An explanation that admits the figure was carried over from elsewhere (another goal, an earlier limit). */
+export const INHERITED_EXPLANATION = /established limit|another goal|other goal|previous goal|earlier goal|historical|carried over|inherited|standing limit|the \$?10,?000 goal/i;
+
+export function contractTermViolations(terms: { targetCents: number | null; totalSpendCapCents: number | null; preProofSpendCapCents: number | null; exposureCapCents?: number | null; windowDays: number | null }, ownerWords: string, explanations: Partial<Record<string, string>> = {}): Violation[] {
   const out: Violation[] = [];
+  // The explanation is read first: a figure explained as a stand-in or as an inherited limit is not the owner's
+  // requirement for this goal, whatever else mentions the number (a goal title written from it, a condensed restatement).
+  const where0 = 'server/services/planning/sessionPlanning.ts (establishContract)';
+  for (const [k, label] of [['targetCents', 'target'], ['totalSpendCapCents', 'total spend cap'], ['preProofSpendCapCents', 'pre-proof spend cap'], ['windowDays', 'window']] as const) {
+    const v = terms[k];
+    const why = explanations[k] ?? '';
+    if (v === null || v === undefined || !why) continue;
+    if (STAND_IN_EXPLANATION.test(why)) out.push(V(POLICY.PLACEHOLDER_NOT_REQUIREMENT.code, `contract ${label} ${v} is explained as a stand-in ("${why.slice(0, 120)}"); a term the owner did not set is null`, where0, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
+    else if (INHERITED_EXPLANATION.test(why)) out.push(V(POLICY.HISTORICAL_NOT_CURRENT.code, `contract ${label} ${v} is explained as carried over ("${why.slice(0, 120)}"); a limit from elsewhere is not this goal's`, where0, POLICY.HISTORICAL_NOT_CURRENT));
+  }
+  const flagged = new Set(out.map((v) => v.detail.split(' ')[1]));
   const sentences = sentencesOf(ownerWords);
   const stated = (n: number) => sentences.some((s) => numbersIn(s).includes(n) && !negatesNumber(s, n));
   const where = 'server/services/planning/sessionPlanning.ts (establishContract)';
@@ -797,12 +813,12 @@ export function contractTermViolations(terms: { targetCents: number | null; tota
   const money: ['targetCents' | 'totalSpendCapCents' | 'preProofSpendCapCents', string][] = [['targetCents', 'target'], ['totalSpendCapCents', 'total spend cap'], ['preProofSpendCapCents', 'pre-proof spend cap']];
   for (const [k, label] of money) {
     const v = terms[k];
-    if (v === null || v === undefined) continue;
+    if (v === null || v === undefined || flagged.has(label.split(' ')[0]!)) continue;
     if (!stated(dollars(v))) {
       const pol = k === 'targetCents' ? POLICY.PLACEHOLDER_NOT_REQUIREMENT : POLICY.HISTORICAL_NOT_CURRENT;
       out.push(V(pol.code, `contract ${label} ${dollars(v)} dollars is not stated in the owner's words for this goal`, where, pol));
     }
   }
-  if (terms.windowDays !== null && !stated(terms.windowDays)) out.push(V('UNSOURCED_VALUE', `contract window ${terms.windowDays} days is not stated in the owner's words for this goal`, where, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
+  if (terms.windowDays !== null && !flagged.has('window') && !stated(terms.windowDays)) out.push(V('UNSOURCED_VALUE', `contract window ${terms.windowDays} days is not stated in the owner's words for this goal`, where, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
   return out;
 }
