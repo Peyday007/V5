@@ -154,13 +154,12 @@ export async function planRelease(input: {
     // The instruction referee judges the release before the gate reads it: the campaign is held to the governing owner
     // intent, and an independent semantic evaluator's DIVERGES verdict on it refuses the release (§128, release 02).
     const fidelity = await import('../../intent/gate.ts');
-    const { envelopeIntent } = await import('../../intent/registry.ts');
     // Its semantic judgment is the campaign's independent review — a reviewer whose bin carried the verbatim owner intent
     // (envelopeIntent) — and a later SEMANTIC row overrides nothing it did not see; no review, no judgment, no release.
     const { milestoneOf } = await import('../../../domain/instructionFidelity.ts');
     const review = latestReview(view);
     const semantic = review && review.independence !== 'UNKNOWN' ? { verdict: review.verdict === 'PASS' ? ('FAITHFUL' as const) : ('DIVERGES' as const), divergence: review.verdict === 'PASS' ? null : review.summary.slice(0, 400) || `review verdict ${review.verdict}`, evaluator: `factory reviewer ${review.reviewerSessionId ?? review.id}`, readSummary: false } : undefined;
-    const refVerdict = await fidelity.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', projectId: campaign.projectId, workRef: campaign.id, stage: 'COMPLETION' }, { kind: 'RELEASE', ref: fidelity.refereeRef.campaign(campaign.id), carries: envelopeIntent().governing, claim: null, optimizes: milestoneOf(view.changeRequest.objective), ...(semantic ? { semantic } : {}), semanticRequired: true }).catch(() => null);
+    const refVerdict = await fidelity.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', projectId: campaign.projectId, workRef: campaign.id, stage: 'COMPLETION' }, { kind: 'RELEASE', ref: fidelity.refereeRef.campaign(campaign.id), carries: (await (await import('../../../repos/intents.ts')).listBindings({ artifactRef: fidelity.refereeRef.campaign(campaign.id) }))[0]?.intent ?? null, claim: null, optimizes: milestoneOf(view.changeRequest.objective), ...(semantic ? { semantic } : {}), semanticRequired: true }).catch(() => null);
     const decision = decideRelease({
       referee: refVerdict ? { verdict: refVerdict.verdict, firstDivergence: refVerdict.firstDivergence } : null,
       campaign,
