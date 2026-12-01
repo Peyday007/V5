@@ -316,14 +316,38 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   // rests on satisfied mechanisms, never on exhausted research; readiness is the structural standard.
   lap('readiness');
   const gate = await import('../intent/gate.ts');
-  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
-  const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
+  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }, gate.PLANNING_SYSTEM_INTENT).catch(() => null);
+  // The system claim the report would make (release 03): "the planner is ready" is shown only when the referee's gate
+  // passes it on the structural rubric's own evidence — never on this goal's plan, its reviewer or a score. A refused or
+  // unjudged claim is not shown as READY; the reason is.
+  let structuralShown = structural;
+  let readinessClaim: { verdict: string; violations: { code: string; detail: string }[] } | null = null;
+  if (!('error' in structural) && structural.forecast.status === 'READY') {
+    // What the readiness rests on, named for what it is: the structural rubric across several cases is about the planner;
+    // a result resting on one case — one goal's plan — is evidence about that goal only (P13, EXAMPLE_AS_SYSTEM).
+    const evaluated = structural.baseline?.cases ?? 0;
+    const evidence = evaluated >= 2
+      ? [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability: ${evaluated} case(s) (${structural.forecast.basis.slice(0, 200)})` }]
+      : [{ kind: 'SINGLE_GOAL_PLAN' as const, ref: `planningReliability rests on ${evaluated} case(s)` }];
+    const claim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'report_planner_ready', goalId }, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence, producer: 'planningReport' }, gate.PLANNING_SYSTEM_INTENT).catch(() => null);
+    readinessClaim = claim ? { verdict: claim.verdict, violations: claim.violations.map((v) => ({ code: v.code, detail: v.detail })) } : null;
+    if (!claim || claim.verdict !== 'PASS') {
+      const why = claim ? claim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict';
+      structuralShown = { ...structural, forecast: { ...structural.forecast, status: 'HELD' as never, basis: `the readiness claim is held by the instruction referee (${why}); ${structural.forecast.basis}` } };
+    }
+  }
+  const intent = { ...(await gate.reportIntentBlock(goalId, gate.PLANNING_SYSTEM_INTENT)), reportClaims: { progress: progressClaim ? { verdict: progressClaim.verdict, setAside: progressClaim.setAside } : null, plannerReady: readinessClaim } };
   // The Agent Toolkit Team's handoff to planning (release 03): links missing, research per link, findings with provenance.
   lap('intent');
   const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   lap('researchHandoff');
   const timing = { totalMs: stages.reduce((sum, x) => sum + x.ms, 0), stages, provenance: 'MEASURED' as const };
-  return { ...meter, timing, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+  // A progress claim the gate refused, or could not judge, is not shown as progress (release 03): the satisfied
+  // mechanisms are withheld with the reason, and what is unresolved stays visible.
+  const progressShown = progressClaim && progressClaim.verdict === 'PASS'
+    ? meter.progress
+    : { ...meter.progress, satisfied: [], withheld: { count: meter.progress.satisfied.length, reason: progressClaim ? progressClaim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict on the progress claim' } };
+  return { ...meter, progress: progressShown, timing, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(
@@ -342,8 +366,8 @@ async function researchHandoffOf(
   const exhaustedNeeds = new Set((continuation?.actions ?? []).filter((a) => a.kind === 'RESEARCH_QUESTION' && a.state === 'EXHAUSTED' && a.subject).map((a) => a.subject!));
   const handoff = await readResearchHandoff({ goalId, projectId, now, revisions: state.revisions, openingIds, linksMissing, exhaustedNeeds });
   // Every finding handed to planning carries the governing owner intent it was judged under (instruction fidelity, §128).
-  const { intentHeaders } = await import('../intent/gate.ts');
-  const intent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
+  // Release 03: the planning glass ball's own governing intent (INT-PLANNING-SYSTEM), not a default.
+  const intent = await planningIntentHeader();
   const findings = handoff.findings.map((f) => ({ ...f, intent }));
   // What the handoff means for when this goal's plan is ready (the plan's own reading; the planner's timeline is `structural`).
   const timeline = 'error' in readiness ? null : { planForecast: readiness.currentPlan.forecast, note: 'this goal\'s plan only; the planner\'s structural-readiness timeline is the report\'s `structural` section' };
@@ -476,11 +500,13 @@ async function readinessOf(
   // Calibration, gathered automatically from what already happened: each delivered planning repair's proposal →
   // delivery time, beside the failure memory's detection → verification cycles.
   const deliveredMin = candidates.filter((c) => c.delivered_at).map((c) => Math.max(0, (Date.parse(c.delivered_at!) - Date.parse(c.created_at)) / 60_000)).filter((x) => Number.isFinite(x));
-  const { intentHeaders } = await import('../intent/gate.ts');
-  const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
+  const plannerIntent = await planningIntentHeader();
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  // Release 03: a PASS the instruction gate refused when it was recorded is no approval for readiness.
+  const refusedPass = latestReview?.verdict === 'PASS' && (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.review, '1970-01-01T00:00:00.000Z', 500))
+    .some((e) => (e.detail['review'] as { revisionId?: string; at?: string } | undefined)?.revisionId === latestReview.revisionId && (e.detail['review'] as { at?: string }).at === latestReview.at && (e.detail['intent'] as { verdict?: string } | null | undefined)?.verdict === 'REFUSE');
   // A published plan or contract of this goal bound to a superseded intent version is not ready, whatever it checked.
-  const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
+  const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId, (await import('../intent/gate.ts')).PLANNING_SYSTEM_INTENT).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
   // Established card facts on the selected openings (a source or a person, never Brain's own RECOMMENDATION).
   const { cardFactsFor } = await import('../../repos/cashCardFacts.ts');
   const established = (await Promise.all([...selected].map(async (id) => (await cardFactsFor(id).catch(() => [])).filter((f) => f.value !== null && f.kind !== 'RECOMMENDATION').map((f) => ({ opportunityId: id, field: f.field, value: String(f.value) }))))).flat();
@@ -510,7 +536,7 @@ async function readinessOf(
         }
       : null,
     checkProblems: check && cur && check.revisionId === cur.revisionId ? check.problems.length : null,
-    review: latestReview?.verdict ?? null,
+    review: refusedPass ? 'REFUSED_PASS (instruction gate)' : latestReview?.verdict ?? null,
     openings,
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
@@ -599,4 +625,12 @@ export async function boundedPlanningReport(goalId: string, boundMs = 45_000, re
   const kept = reportsKept.get(goalId);
   if (kept) return { freshness: { state: 'KEPT' as const, readAt: kept.at, note: `a fresh read is still running past ${Math.round(boundMs / 1000)} s; this is the last completed report, read at ${kept.at}` }, ...kept.report };
   return { freshness: { state: 'READING' as const, note: `the first read of this goal's report is still running past ${Math.round(boundMs / 1000)} s; ask again shortly and the completed report is returned` }, goalId };
+}
+
+/** The planning glass ball's governing intent header (INT-PLANNING-SYSTEM), or null when it cannot be read. */
+async function planningIntentHeader() {
+  const gate = await import('../intent/gate.ts');
+  const { headerOf } = await import('../../domain/instructionFidelity.ts');
+  const g = await gate.governing(gate.PLANNING_SYSTEM_INTENT).catch(() => null);
+  return g ? headerOf(g) : null;
 }

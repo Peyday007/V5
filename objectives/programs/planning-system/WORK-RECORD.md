@@ -371,3 +371,57 @@ settlement follow-up; report `bench/researchToolkit/planning-report.json`):
 | characters into the worker's context | 202,741 | 41,976 | 46,781 |
 | elapsed | 2.4–3.3 s | 0.6–1.6 s | 0.6–0.7 s |
 | load-bearing passages retained | all (full text) | 2 of 4 | **4 of 4** |
+
+## Release 03 (instruction team) — the shared instruction referee attached to this glass ball (owner, 2026-12-01)
+
+Owner text: `release-03.md` (verbatim). Glass ball: **planning**. Governing goal: **INT-PLANNING-SYSTEM v2**,
+the verbatim AUTHORITATIVE GOAL of `release-02.md`. It is already registered through `owner_intents`; nothing is
+inherited from the mailer, the $10,000 goal or any example. The research glass ball's objective is its own session's to
+register; the mechanism here (`server/services/intent/gate.ts`, `server/domain/instructionFidelity.ts`) is the
+shared one both use.
+
+### Transitions and what enforces them (implemented; synthetic evidence in `tests/sessionPlanningPath.test.ts` "release 03")
+
+| transition | enforcement (before it happens) | on REJECTED / no verdict |
+|---|---|---|
+| owner objective → contract (derived requirements) | `contractWeakenings` + `refereeHold(establish_contract, BEFORE_WORK)` | contract not written; PLANNING_HELD |
+| work selection → continuation dispatch | `refereeHold(dispatch_continuation)`; item carries owner intent verbatim, keyed by intent digest | not queued; waiting items kept |
+| revision → review dispatch | `refereeHold(dispatch_review)` on stamp + aim (`milestoneOf`) + the revision's claim (shared policies); stale queued items cancelled | no item; `reviewHeld` |
+| research → verification dispatch | `refereeHold(dispatch_verification)`; item carries owner intent; keyed by goal + intent | no item |
+| evidence acceptance | `refereeHold(accept_research, REVIEW)` on the submission's stamp | refused before the evidence gate |
+| review | referee + gate; no verdict, any rejection, or a PASS the policies refuse | not recorded |
+| stop (completion by stop) | `refereeHold(record_stop_review, COMPLETION)` on PASS | stop not passed |
+| finalization | referee + evaluator conformance (release 02) | blocker |
+| report: planner READY | `intentGate` PLANNER_READINESS on structural evidence; P13 refuses one goal's plan | status HELD with reason |
+| report: progress | `intentGate` PROGRESS | satisfied mechanisms withheld with reason |
+
+Every planning call reads INT-PLANNING-SYSTEM through `sessionPlanning.fidelity()` (independent audit's first
+divergence: the defaults had been INT-PLANNER-READINESS). An unavailable referee holds the transition, records
+PLANNING_HELD, and reports to the failure memory under M-INSTRUCTION-DRIFT.
+
+Defects the probes found and repaired: an intent read begun before a correction re-cached the superseded version
+(generation guard in `gate.ts`); a verification item was reused across goals and across a correction (its key now
+carries the goal and the intent).
+
+### Independent evaluation
+
+The first audit (fresh subagent; it read the release files and the code, not this record) judged commit 8a2ee017
+**DIVERGES**, and recorded that through `npm run intent -- semantic`. Its first divergence was the wrong governing
+intent; it ranked nine gaps. Each gap and its resolution:
+
+1. Wrong intent: repaired.
+2. Digest-only dispatch: repaired; the aim and the claim are now judged.
+3. Submit gate advisory: repaired; review dispatch is held on the claim.
+4. Review recorded with no verdict, on other rejections, or on a refused PASS: repaired.
+5. Contract kept on an unreadable intent: repaired.
+6. Continuation, stop review and re-issued verify items carried no intent: repaired.
+7. Report fields were advisory: repaired.
+8. P13 is emitted by no server path: it is reachable through `brain_intent_judge_claim`. Stated.
+9. Stale review items were never cancelled: repaired.
+
+Remaining, stated:
+
+- Research question raising (`pathResearch` → `startNeedWork`) carries no owner intent. It is research work selection,
+  shared with the research glass ball; route: `server/services/goals/pathResearch.ts`.
+- Finalization relies on the independent review (which receives the owner's words verbatim) as its semantic judgment.
+- The intent cache is per process for 30 s.

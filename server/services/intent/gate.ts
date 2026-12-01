@@ -35,8 +35,8 @@ import {
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
 
-import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from './registry.ts';
-export { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry };
+import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from './registry.ts';
+export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry };
 
 let cache: { at: number; intents: OwnerIntent[] } | null = null;
 const CACHE_MS = 30_000;
@@ -59,6 +59,7 @@ export async function storedIntents(): Promise<{ intents: OwnerIntent[]; broken:
 let seeding: Promise<unknown> | null = null;
 async function intentsCached(): Promise<OwnerIntent[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.intents;
+  const began = generation;
   let { intents } = await storedIntents();
   // A database that never ran the boot seed (a bench, a test, a fresh restore) is seeded from the registry once:
   // the same verified path as boot, never a default.
@@ -68,10 +69,15 @@ async function intentsCached(): Promise<OwnerIntent[]> {
     seeding = null;
     ({ intents } = await storedIntents());
   }
-  cache = { at: Date.now(), intents };
+  // A read that began before an owner correction (`forgetIntentCache`) must not put the superseded versions back: the
+  // next transition would carry the old instruction for the cache's lifetime (release 03, found by its own probe).
+  if (generation === began) cache = { at: Date.now(), intents };
   return intents;
 }
+/** Bumped by every forget: a load is cached only when no forget happened while it read. */
+let generation = 0;
 export function forgetIntentCache(): void {
+  generation += 1;
   cache = null;
 }
 
@@ -265,10 +271,13 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
 }
 
 /** The compact block every planning, research and engineering report carries. */
-export async function reportIntentBlock(scopeRef?: string) {
-  const headers = await intentHeaders().catch(() => ({ governing: null, policySource: null }));
+export async function reportIntentBlock(scopeRef?: string, intentId: string = PLANNER_INTENT) {
+  // The glass ball's own governing intent (release 03): a planning report names INT-PLANNING-SYSTEM, not a default.
+  const headers = await Promise.all([governing(intentId), governing(FIDELITY_INTENT)])
+    .then(([gv, f]) => ({ governing: gv ? headerOf(gv) : null, policySource: f ? headerOf(f) : null }))
+    .catch(() => ({ governing: null, policySource: null }));
   const status = await fidelityStatus().catch(() => null);
-  const g = status?.governing.find((x) => x.intentId === PLANNER_INTENT) ?? null;
+  const g = status?.governing.find((x) => x.intentId === intentId) ?? null;
   // This goal's own work bound to an intent version: what it actually answers, not only the Brain-wide header.
   const mine = scopeRef ? (status?.bindings ?? []).filter((b) => b.ref.includes(scopeRef)) : [];
   return {
