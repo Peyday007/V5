@@ -244,21 +244,33 @@ export async function gpuReading(now: Date = new Date()): Promise<MeterInput['gp
 
 /** The whole report for one goal. */
 export async function planningReport(goalId: string, now: Date = new Date(), options: { poolReadBoundMs?: number } = {}) {
+  // Where a report's time goes, per stage (production 2026-12-01: the live report took minutes, past the connector's 60 s).
+  const stages: { stage: string; ms: number }[] = [];
+  let mark = Date.now();
+  const lap = (stage: string) => {
+    const at = Date.now();
+    stages.push({ stage, ms: at - mark });
+    mark = at;
+  };
   const goal = await getWorkstream(goalId);
   if (!goal) throw new Error(`no goal ${goalId}`);
   const projectId = goal.target?.projectId ?? goal.projectId ?? null;
   const { planningState, planningContinuation } = await import('./sessionPlanning.ts');
   const state = await planningState(goalId);
+  lap('state');
   let continuationError: string | null = null;
   const continuation = await planningContinuation(goalId).catch((error: unknown) => {
     continuationError = String((error as Error)?.message ?? error).slice(0, 300);
     return null;
   });
+  lap('continuation');
   const items = projectId ? await goalItems(goalId, projectId) : [];
   const events = (await getDb().all<{ kind: string; created_at: string }>(`SELECT kind, created_at FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%'`, [goalId])).map((e) => ({ kind: e.kind, at: e.created_at }));
   const { samples, queueSamples } = await planningDurationSamples(now);
+  lap('itemsEventsSamples');
   const { routed, byRevision } = await routedFindings(goalId);
   const pools = await poolsNow(options.poolReadBoundMs);
+  lap('routedPools');
   const windowDays = state.contract?.terms.windowDays ?? null;
   const subscription = Number(process.env['BRAIN_CLAUDE_SUBSCRIPTION_USD_PER_MONTH'] ?? '');
   const finalStance = (state.final ?? state.staleFinal)?.plan?.stance ?? null;
@@ -285,25 +297,33 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     gpuBenchmark: LAST_RECORDED_GPU_BENCH,
   };
   const meter = planningMeter(input);
+  lap('meterInputs');
   // Failure memory, MONITORING: nothing exhausted is counted as satisfied (R23); and the memory's section of the report.
   const exhausted = meter.progress.exhausted ?? [];
   await (await import('../failureMemory/cycles.ts')).reportProgressHonest(goalId, meter.progress.satisfied.map((x) => x.mechanism), [...exhausted.map((x) => x.key), ...exhausted.map((x) => String(x.stillUnresolved))]);
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
+  lap('failureMemoryProgress');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'PLANNING', goalId });
   // The governing reading (release 02): the planner's structural readiness against the owner's planning goal.
+  lap('failureMemory');
   const structural = await structuralReadinessNow(now).catch((error: unknown) => ({ error: `structural readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   // Superseded for the planning-system objective (release 02 §2): kept as history of this goal's plan, never a gate.
+  lap('structural');
   const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   // Instruction fidelity (§128): the governing owner intent, its version and digest, and any conflict — a requirement
   // refused for its source, an artifact bound to a superseded version. The report's own claims are judged too: progress
   // rests on satisfied mechanisms, never on exhausted research; readiness is the structural standard.
+  lap('readiness');
   const gate = await import('../intent/gate.ts');
   const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
   const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
   // The Agent Toolkit Team's handoff to planning (release 03): links missing, research per link, findings with provenance.
+  lap('intent');
   const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
-  return { ...meter, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+  lap('researchHandoff');
+  const timing = { totalMs: stages.reduce((sum, x) => sum + x.ms, 0), stages, provenance: 'MEASURED' as const };
+  return { ...meter, timing, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(
@@ -543,4 +563,36 @@ export async function recordPlanningForecast(goalId: string, now: Date = new Dat
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_FORECAST_EVENT, summary: `Forecast UNKNOWN: ${f.knownWork.source}`.slice(0, 400), detail: { ...base, predicts: null, knownWork: f.knownWork, outcome: f.outcome }, actorRef: 'brain:planning-meter' });
   }
   return { recorded: true, forecastMin: knownMin };
+}
+
+/**
+ * The planning report within a caller's time limit (the connector waits 60 s; production 2026-12-01 took minutes).
+ * The full read always runs to completion and is kept per goal in this process; a call that would outlast `boundMs`
+ * returns the last completed report with its age instead, or says the first read is still running — never a
+ * fabricated or partial report.
+ */
+const reportsKept = new Map<string, { at: string; report: Awaited<ReturnType<typeof planningReport>> }>();
+const reportsRunning = new Map<string, Promise<Awaited<ReturnType<typeof planningReport>>>>();
+
+export async function boundedPlanningReport(goalId: string, boundMs = 45_000, read: (goalId: string) => Promise<Awaited<ReturnType<typeof planningReport>>> = planningReport) {
+  let running = reportsRunning.get(goalId);
+  if (!running) {
+    const started = new Date().toISOString();
+    running = read(goalId)
+      .then((report) => {
+        reportsKept.set(goalId, { at: started, report });
+        return report;
+      })
+      .finally(() => reportsRunning.delete(goalId));
+    reportsRunning.set(goalId, running);
+  }
+  const timeout = new Promise<'TIMEOUT'>((resolve) => setTimeout(() => resolve('TIMEOUT'), boundMs).unref?.());
+  const result = await Promise.race([running.then((report) => ({ report }), (error: unknown) => ({ error })), timeout]);
+  if (result !== 'TIMEOUT') {
+    if ('error' in result) throw result.error;
+    return { freshness: { state: 'CURRENT' as const }, ...result.report };
+  }
+  const kept = reportsKept.get(goalId);
+  if (kept) return { freshness: { state: 'KEPT' as const, readAt: kept.at, note: `a fresh read is still running past ${Math.round(boundMs / 1000)} s; this is the last completed report, read at ${kept.at}` }, ...kept.report };
+  return { freshness: { state: 'READING' as const, note: `the first read of this goal's report is still running past ${Math.round(boundMs / 1000)} s; ask again shortly and the completed report is returned` }, goalId };
 }

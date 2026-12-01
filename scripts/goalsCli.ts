@@ -743,6 +743,7 @@ async function report(): Promise<void> {
   // A one-shot process holds no earlier pool reading: wait for a live one rather than report capacity UNKNOWN.
   const r = await planningReport(goalId, new Date(), { poolReadBoundMs: 150_000 });
   console.log(`REPORT_JSON ${JSON.stringify(r)}`);
+  console.log(`  timing      report ${Math.round((Date.now() - started) / 1000)}s; ${r.timing.stages.map((x) => `${x.stage} ${(x.ms / 1000).toFixed(1)}s`).join(', ')}`);
   const { getDb } = await import('../server/db/database.ts');
   const events = await getDb().all<{ kind: string; summary: string; created_at: string }>(
     `SELECT kind, summary, created_at FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%' ORDER BY created_at DESC LIMIT 40`,
