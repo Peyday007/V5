@@ -95,6 +95,19 @@ export function resetSavedReadStats(): void {
   inFlight.clear();
 }
 
+/**
+ * One read, recorded against the project it was made for (a SOURCE_READ project event): whether the saved snapshot or
+ * the network answered, and how much text. The research report counts reuse, network reads and characters from these
+ * rows. Fire-and-forget: recording never delays or fails the read.
+ */
+function noteRead(options: SavedReadOptions, read: { urlKey: string; snapshotId: string | null; from: 'SAVED' | 'NETWORK' | 'UNREADABLE'; chars: number; changed: boolean; reason?: string | null }): void {
+  if (!options.projectId) return;
+  const projectId = options.projectId;
+  void import('../../repos/events.ts')
+    .then((m) => m.recordEvent({ projectId, entityType: 'source', entityId: read.snapshotId, eventType: 'SOURCE_READ', payload: { ...read, caller: options.caller, workItemId: options.workItemId ?? null } }))
+    .catch(() => undefined);
+}
+
 /** Read one public source, from its saved snapshot when that is fresh enough. Never throws. */
 export async function readSourceSaved(url: string, options: SavedReadOptions): Promise<SavedSourceRead> {
   const key = urlKeyOf(url);
@@ -108,6 +121,7 @@ export async function readSourceSaved(url: string, options: SavedReadOptions): P
   const saved = await currentSnapshot(key).catch(() => null);
   if (saved && maxAge > 0 && now - Date.parse(saved.lastCheckedAt) <= maxAge) {
     savedReadStats.reused += 1;
+    noteRead(options, { urlKey: key, snapshotId: saved.id, from: 'SAVED', chars: saved.text.length, changed: false });
     return fromSnapshot(saved, {
       snapshotId: saved.id,
       reused: true,
@@ -125,7 +139,10 @@ export async function readSourceSaved(url: string, options: SavedReadOptions): P
   const run = (async (): Promise<SavedSourceRead> => {
     savedReadStats.fetched += 1;
     const { attempts: _attempts, ...fresh } = await read(url);
-    if (!fresh.readable) return { ...fresh, saved: null };
+    if (!fresh.readable) {
+      noteRead(options, { urlKey: key, snapshotId: null, from: 'UNREADABLE', chars: 0, changed: false, reason: fresh.reason ?? null });
+      return { ...fresh, saved: null };
+    }
     try {
       const { snapshot, created, superseded } = await saveSnapshot({
         urlKey: key,
@@ -146,6 +163,14 @@ export async function readSourceSaved(url: string, options: SavedReadOptions): P
       const previous = superseded ?? (saved && saved.sha256 !== fresh.sha256 ? saved : null);
       if (previous) savedReadStats.changed += 1;
       else if (!created) savedReadStats.confirmed += 1;
+      noteRead(options, { urlKey: key, snapshotId: snapshot.id, from: 'NETWORK', chars: fresh.text.length, changed: Boolean(previous) });
+      // A changed page moves what rested on it: claims judged, openings reopened, goals told (sources/changes.ts).
+      if (previous) {
+        const diff = diffExcerpt(previous.text, fresh.text, 1200);
+        void import('./changes.ts')
+          .then((m) => m.propagateSourceChange({ urlKey: key, previous: { snapshotId: previous.id, text: previous.text }, current: { snapshotId: snapshot.id, text: fresh.text }, diff }))
+          .catch(() => undefined);
+      }
       return {
         ...fresh,
         saved: {
@@ -160,8 +185,12 @@ export async function readSourceSaved(url: string, options: SavedReadOptions): P
             : {}),
         },
       };
-    } catch {
+    } catch (error) {
       savedReadStats.saveFailed += 1;
+      // A save that fails is the toolkit failing, not the page: investigated in the shared failure memory.
+      void import('../failureMemory/guard.ts')
+        .then((g) => g.reportFailure({ cycle: 'RESEARCH', entryPoint: 'ACCEPTANCE', goalId: null, operation: 'source_snapshot_save', message: String((error as Error)?.message ?? error), classification: null, workRef: options.workItemId ?? null }))
+        .catch(() => undefined);
       return { ...fresh, saved: null };
     }
   })().finally(() => inFlight.delete(key));
