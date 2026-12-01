@@ -329,7 +329,18 @@ export class AcceptanceHeldError extends Error {
 export async function fragmentIntentStamp(fragmentId: string) {
   const { listBindings } = await import('../../repos/intents.ts');
   const rows = await listBindings({ artifactRef: `research-fragment:${fragmentId}` }).catch(() => []);
-  return rows.length ? rows[rows.length - 1]!.intent : null;
+  // The stamp written at dispatch (`createFragments`) is the one that counts; nothing re-stamps a fragment later.
+  return rows.length ? rows[0]!.intent : null;
+}
+
+/** Whether a fragment was created after this database began stamping fragments (so it should carry a stamp). */
+async function createdAfterStamping(fragmentId: string): Promise<boolean> {
+  const { getDb } = await import('../../db/database.ts');
+  const row = await getDb().get<{ created_at: string | null; first: string | null }>(
+    `SELECT f.created_at AS created_at, (SELECT MIN(created_at) FROM intent_bindings WHERE artifact_ref LIKE 'research-fragment:%') AS first FROM research_fragments f WHERE f.id = ?`,
+    [fragmentId],
+  ).catch(() => undefined);
+  return Boolean(row?.created_at && row.first && row.created_at > row.first);
 }
 
 /** The acceptance transition, judged against the accepting cycle's objective with the fragment's own stamp. */
@@ -339,10 +350,13 @@ export async function acceptanceTransition(fragment: Pick<ResearchFragment, 'id'
   const intentId = cycle === 'PLANNING' ? gate.PLANNER_INTENT : gate.RESEARCH_INTENT;
   // A fragment stamped under another cycle's objective (a planning question verified by research, or the reverse) is
   // judged by its own cycle's objective; only a stamp of the same intent can be stale.
-  const carries = stamp && stamp.intentId === intentId ? stamp : undefined;
+  let carries: import('../../domain/instructionFidelity.ts').IntentHeader | null | undefined = stamp && stamp.intentId === intentId ? stamp : undefined;
+  // Unstamped: a fragment created before this database stamped any fragment predates the stamping and is judged
+  // against the governing objective; one created after it carries none — UNBOUND, and its acceptance is held.
+  if (!stamp && opts.stamp === undefined && cycle === 'RESEARCH' && (await createdAfterStamping(fragment.id))) carries = null;
   return gate.transition(
     { cycle, entryPoint: 'ACCEPTANCE', stage: 'EXECUTION', operation: 'evidence_acceptance', projectId: fragment.projectId, workRef: fragment.id },
-    { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `fragment ${fragment.id}` }], producer: 'gateFragment', ...(carries ? { intent: carries } : {}) },
+    { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `fragment ${fragment.id}` }], producer: 'gateFragment', ...(carries !== undefined ? { intent: carries } : {}) },
     intentId,
   );
 }
@@ -355,6 +369,8 @@ export async function gateFragment(input: {
   unresolvedGaps: string[];
   /** Which cycle's acceptance this is, for the failure memory's record (the planning cycle's verifyResearch says so). */
   cycle?: 'PLANNING' | 'RESEARCH';
+  /** Probe seam (Admin `research intent probe`): judge acceptance as if the fragment carried this stamp. */
+  stampForProbe?: import('../../domain/instructionFidelity.ts').IntentHeader | null;
 }): Promise<GateResult> {
   const { fragment } = input;
 
@@ -365,7 +381,7 @@ export async function gateFragment(input: {
    * produced under a superseded objective, an unreadable objective, a referee that cannot answer — holds acceptance:
    * nothing is decided, the reason is recorded, and the verifier is told; the fragment's other work is untouched.
    */
-  const acceptance = await acceptanceTransition(fragment, input.cycle ?? 'RESEARCH');
+  const acceptance = await acceptanceTransition(fragment, input.cycle ?? 'RESEARCH', input.stampForProbe !== undefined ? { stamp: input.stampForProbe } : {});
   if (!acceptance.allowed) throw new AcceptanceHeldError(fragment.id, acceptance.code, acceptance.reason);
 
   const verdicts: VerificationInput['verdicts'] = new Map();

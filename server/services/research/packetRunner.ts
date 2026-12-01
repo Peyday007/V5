@@ -2725,10 +2725,20 @@ async function advanceOnce(orchestrationId: string): Promise<AdvanceResult> {
     fragments,
     repairableNow: repairs.mintable.map((entry) => entry.fragment),
   });
-  // Instruction fidelity, research completion (§128): a COMPLETE packet is research done — recorded against the
-  // governing owner intent with its completion set aside as "not a plan" (P03), never counted as a planning outcome.
-  if (outcome === 'COMPLETE') {
-    await (await import('../intent/gate.ts')).intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_completion', projectId: orchestration.projectId, workRef: orchestration.id }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `packet ${orchestration.id}` }], producer: 'packetRunner' }).catch(() => null);
+  /*
+   * Instruction fidelity at research completion (§128, research-system release 03 §3), enforced before the packet is
+   * marked COMPLETE: judged against the research system's objective, with its completion set aside as research done,
+   * never a plan (P03). A refusal, an unreadable objective or a referee that cannot answer holds the completion — the
+   * packet keeps its current status, says why, and the next advance asks again; nothing downstream reads it as done.
+   */
+  if (outcome === 'COMPLETE' && orchestration.status !== 'COMPLETE') {
+    const gate = await import('../intent/gate.ts');
+    const t = await gate.transition(
+      { cycle: 'RESEARCH', entryPoint: 'COMPLETION', stage: 'COMPLETION', operation: 'research_completion', projectId: orchestration.projectId, workRef: orchestration.id },
+      { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `packet ${orchestration.id}` }], producer: 'advancePacket' },
+      gate.RESEARCH_INTENT,
+    );
+    if (!t.allowed) return { orchestrationId, status: orchestration.status, enqueued: [], waitingOn: `the instruction referee: ${t.code}: ${t.reason}` };
   }
   /*
    * A packet that stops here for a person says what the person is deciding.

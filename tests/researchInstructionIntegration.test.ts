@@ -16,7 +16,9 @@ import { createWorkstream, getWorkstream, recordWorkstreamEvent, workstreamEvent
 import { setTarget } from '../server/services/goals/target.ts';
 import { getDb } from '../server/db/database.ts';
 import { FUNNEL_CORRECTED_EVENT, FUNNEL_EVENT, FUNNEL_HELD_EVENT, handoffTransition, researchReport, runResearchFunnel } from '../server/services/research/researchOperation.ts';
-import { acceptanceTransition } from '../server/services/research/submission.ts';
+import { AcceptanceHeldError, acceptanceTransition, fragmentIntentStamp, gateFragment } from '../server/services/research/submission.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { FragmentDispatchHeld, createFragments, createOrchestration, getFragment } from '../server/repos/research.ts';
 import * as gate from '../server/services/intent/gate.ts';
 import { judgeClaim, refereeVerdict, unboundedExample, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
 import { listFailureEvents } from '../server/repos/failureMemory.ts';
@@ -136,6 +138,50 @@ describe('the evidence acceptance transition', () => {
     // A planning session's verification is judged by the planner's objective, not research's.
     const planning = await acceptanceTransition({ id: 'frg_plan', projectId }, 'PLANNING', { stamp: null });
     expect(planning.intent?.intentId).toBe(gate.PLANNER_INTENT);
+  });
+});
+
+describe('fragment dispatch and acceptance on real rows', () => {
+  async function fragments(n: number) {
+    const layer = await getDb().all<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]);
+    const run = await createRun({ projectId, layerId: layer[0]!.id, runType: 'FOUNDATION', provider: 'WORKER' });
+    const o = await createOrchestration({ projectId, layerId: layer[0]!.id, runId: run.id, title: 'pricing', assignment: 'pricing', provider: 'WORKER' });
+    return createFragments(Array.from({ length: n }, (_, i) => ({ orchestrationId: o.id, projectId, layerId: layer[0]!.id, fragmentIndex: i, fragmentKey: `f${i}`, question: `What does buyer ${i} pay?`, requiredEvidence: [], acceptableSourceTypes: [], excludedSourceTypes: [], completionCriteria: [], dependsOn: [], minIndependentSources: 1 })));
+  }
+
+  it('stamps each fragment at dispatch, accepts it under that objective, and holds an unstamped later one as unbound', async () => {
+    const [a, b] = await fragments(2);
+    const h = await research();
+    expect(await fragmentIntentStamp(a!.id)).toEqual({ intentId: h.intentId, version: h.version, digest: h.digest });
+    expect((await acceptanceTransition(a!, 'RESEARCH')).allowed).toBe(true);
+    // A fragment created after stamping began that carries no stamp is unbound: its acceptance is held.
+    await getDb().run('DELETE FROM intent_bindings WHERE artifact_ref = ?', [`research-fragment:${b!.id}`]);
+    await getDb().run('UPDATE research_fragments SET created_at = ? WHERE id = ?', [new Date(Date.now() + 60_000).toISOString(), b!.id]);
+    const unbound = await acceptanceTransition(b!, 'RESEARCH');
+    expect(unbound.allowed).toBe(false);
+    expect(unbound.code).toBe('UNBOUND_CLAIM');
+    // Through the real caller: gateFragment throws before deciding anything, and the row is untouched.
+    const before = await getFragment(b!.id);
+    await expect(gateFragment({ fragment: before!, verifications: [], sufficiency: 'INSUFFICIENT', missingLanes: [], unresolvedGaps: [] })).rejects.toBeInstanceOf(AcceptanceHeldError);
+    expect((await getFragment(b!.id))!.status).toBe(before!.status);
+  });
+
+  it('an unreadable research objective holds fragment dispatch and acceptance; restoring it lets both proceed', async () => {
+    const [a] = await fragments(1);
+    const saved = await getDb().all<Record<string, unknown>>("SELECT * FROM owner_intents WHERE intent_id = 'INT-RESEARCH-SYSTEM'");
+    await getDb().run("DELETE FROM owner_intents WHERE intent_id = 'INT-RESEARCH-SYSTEM'");
+    gate.forgetIntentCache();
+    await expect(fragments(1)).rejects.toBeInstanceOf(FragmentDispatchHeld);
+    const held = await acceptanceTransition(a!, 'RESEARCH');
+    expect(held).toMatchObject({ allowed: false, code: 'NO_GOVERNING_INTENT' });
+    const prevented = await listFailureEvents({ mechanismIds: ['M-INSTRUCTION-DRIFT'], kinds: ['PREVENTED'] });
+    expect(prevented.some((e) => /fragment_dispatch held: NO_GOVERNING_INTENT/.test(String(e.detail ?? '')))).toBe(true);
+    // The correction is the owner's record coming back: the same work proceeds.
+    await gate.seedOwnerIntents();
+    gate.forgetIntentCache();
+    expect(saved.length).toBe(1);
+    expect((await fragments(1)).length).toBe(1);
+    expect((await acceptanceTransition(a!, 'RESEARCH')).allowed).toBe(true);
   });
 });
 

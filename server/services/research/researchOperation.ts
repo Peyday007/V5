@@ -587,6 +587,17 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
     },
   };
   const toolkit = await toolkitOf(projectId, now, { needs, decisions, claims: meter, timing, passes });
+  /*
+   * A refused progress claim is not displayed as progress (release 03 §3: "a report field … is not enforcement"):
+   * when the gate refuses this goal's progress claim, or cannot answer, the forecast and the ready rate are withheld
+   * with the refusal as their reason, instead of being shown beside a verdict that says they do not stand.
+   */
+  if (!progress || progress.verdict !== 'PASS') {
+    const why = progress ? progress.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the gate could not answer';
+    const withheld = { value: null, kind: 'UNKNOWN', source: `withheld: this goal's progress claim was refused (${why.slice(0, 300)})` };
+    const dr = (toolkit as { decisionReady?: Record<string, unknown> }).decisionReady;
+    if (dr) Object.assign(dr, { perDayLast7: withheld, forecastDaysForAdvancing: withheld });
+  }
   const models = await opportunityModels(meter, readings[0] ?? null);
   // The planning handoff (release 02, item 8): each opening ready for planning carries all eleven structural links,
   // each ESTABLISHED (a sourced fact), ESTIMATE or explicitly UNKNOWN — never silently assumed.

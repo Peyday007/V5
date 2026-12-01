@@ -2296,6 +2296,21 @@ async function main(): Promise<void> {
       probe('stale-objective-holds-acceptance', !acc.allowed && ['STALE_INTENT', 'WRONG_DIGEST'].includes(acc.code ?? ''), `${acc.code}: ${(acc.reason ?? '').slice(0, 160)}`);
       const accOk = await sub.acceptanceTransition({ id: `probe-current:${started}`, projectId: projectId ?? '' }, 'RESEARCH', { stamp: { intentId: g!.intentId, version: g!.version, digest: g!.digest } });
       probe('current-objective-accepts', accOk.allowed, `allowed=${accOk.allowed}`);
+      // The real caller: a real, already-accepted fragment goes through `gateFragment` (what brain_submit_verification
+      // and the orchestrator call) as if it carried a superseded stamp. It must throw before deciding anything, and the
+      // fragment's row must be unchanged. Nothing is written to the fragment or its stamps.
+      const frag = await getDb().get<{ id: string; status: string; updated_at: string }>(`SELECT id, status, updated_at FROM research_fragments WHERE project_id = ? AND status = 'ACCEPTED' ORDER BY updated_at DESC LIMIT 1`, [projectId ?? '']);
+      if (frag) {
+        const { getFragment } = await import('../server/repos/research.ts');
+        let threw: unknown = null;
+        try {
+          await sub.gateFragment({ fragment: (await getFragment(frag.id))!, verifications: [], sufficiency: 'INSUFFICIENT', missingLanes: [], unresolvedGaps: [], stampForProbe: staleHeader });
+        } catch (error) {
+          threw = error;
+        }
+        const after = await getDb().get<{ status: string; updated_at: string }>('SELECT status, updated_at FROM research_fragments WHERE id = ?', [frag.id]);
+        probe('real-caller-holds-stale-acceptance', threw instanceof sub.AcceptanceHeldError && after?.status === frag.status && after?.updated_at === frag.updated_at, `fragment ${frag.id}: ${threw instanceof Error ? threw.message.slice(0, 200) : 'did not throw'}; row unchanged=${after?.updated_at === frag.updated_at}`);
+      } else probe('real-caller-holds-stale-acceptance', false, 'no accepted fragment in this goal’s project to probe with');
       // 4. An example cannot satisfy a system-completion claim (the report's own claim, and unfamiliar variations).
       const rep = (await ro.researchReport(goal!)) as { intent?: { reportClaims?: { systemWorks?: { verdict: string; refusedBecause: string[] } }; supersededPasses?: number; passesUnderGoverningObjective?: number } };
       const sys = rep.intent?.reportClaims?.systemWorks;
