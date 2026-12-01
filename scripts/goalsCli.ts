@@ -519,7 +519,10 @@ async function printSearching(reading: PlanReading): Promise<void> {
   );
   console.log(`  digging     ${needs.length} research question(s) on openings it holds`);
   const trace: string[] = [];
-  await researchGoalPaths({ reading, projectId: reading.target.projectId, dryRun: true, trace });
+  // The revision's own openings too, as the live passes ask them (sessionPlanning raiseQuestions, plan.ts advance).
+  const planOpenings = await (await import('../server/services/planning/sessionPlanning.ts')).revisionPlanOpenings(reading.goalId).catch(() => []);
+  for (const one of planOpenings) console.log(`  revision    ${one.opportunityId} rests on estimates for ${one.links.join(', ') || 'nothing'}`);
+  await researchGoalPaths({ reading, projectId: reading.target.projectId, dryRun: true, trace, planOpenings });
   for (const line of trace) console.log(`    next: ${line}`);
   // Grouped by what became of each: whether its research is running, done, or
   // ended without an answer — and the reason it gave — so a stall is readable.
