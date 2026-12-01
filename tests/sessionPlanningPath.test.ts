@@ -382,6 +382,43 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect((await evaluateContract((await getBin(item.binId!))!)).satisfied).toBe(true);
   }, 240_000);
 
+  it('a verification whose bin used every attempt is moved to a fresh bin with the same independence, at most twice, keeping the old bin (production, 2026-12-01: six PLAN_VERIFY items stranded under NEEDS_HUMAN bins)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { getBin } = await import('../server/repos/bins.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const researcher = await createWorker({ name: `stranded-researcher-${Date.now()}`, displayName: 'Researcher', createdByType: 'HUMAN', createdById: world.userId } as never);
+    const open = await svc.openQuestions(goalId);
+    const q = open.find((one) => one.opportunityId === opp) ?? open[0]!;
+    const statement = 'Independent dental practices pay $790 for a year-end bookkeeping clean-up.';
+    const sub = await svc.answerResearch({ goalId, needId: q.needId, actor: { kind: 'APP_SESSION', id: `${researcher.id}/app-session-9`, model: 'm' }, method: 'search', claims: [{ claim: statement, sourceUrl: 'https://example.test/dental/price-survey-2', sourceTitle: 'Price survey', sourcePublisher: 'Dental Business Review', sourceDate: '2026-10-01', evidenceExcerpt: statement, evidenceLocator: 'Table 3', primarySource: true }] });
+    const itemId = (sub as unknown as { verifyItem: { id: string } }).verifyItem.id;
+    const strand = async () => {
+      const binId = (await getWorkItem(itemId))!.binId!;
+      await getDb().run(`UPDATE bins SET state = 'NEEDS_HUMAN', attempt_count = max_attempts WHERE id = ?`, [binId]);
+      return binId;
+    };
+
+    const first = await strand();
+    expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([itemId]);
+    const after = (await getWorkItem(itemId))!;
+    expect(after.state).toBe('QUEUED');
+    expect(after.binId).not.toBe(first);
+    const fresh = (await getBin(after.binId!))!;
+    expect(fresh.state).toBe('READY');
+    expect(fresh.manifest.independentOf).toEqual([researcher.id]);
+    expect((await getBin(first))!.state).toBe('NEEDS_HUMAN');
+
+    await strand();
+    expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([itemId]);
+    // The cap: a third stranding is left for a person rather than looping.
+    const last = await strand();
+    expect(await svc.reissueStrandedJudges(goalId, world.projectId)).toEqual([]);
+    expect((await getWorkItem(itemId))!.binId).toBe(last);
+    expect(svc.MAX_JUDGE_REISSUES).toBe(2);
+  }, 240_000);
+
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { getWorkstream, updateWorkstream } = await import('../server/repos/register.ts');

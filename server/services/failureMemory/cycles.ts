@@ -1,0 +1,171 @@
+/**
+ * The failure memory at each operating entry point of the two cycles: what each entry point reads from its own rows,
+ * which deterministic checks it runs, and the one guard every result is recorded through (`guard.ts`). The callers are
+ * the cycles' own code paths — nothing here is scheduled separately:
+ *
+ *   entry point   planning cycle (sessionPlanning.ts)           research cycle (researchOperation.ts, cash/answers.ts)
+ *   ASSIGNMENT    continuePlanning → CONTRACT_TERMS_SOURCED      runResearchFunnel → CONTRACT_TERMS_SOURCED
+ *   ACCEPTANCE    verifyResearch / answerResearch →              applyResearchAnswers → PRICE_IS_A_PURCHASE (refuses)
+ *                 ACCEPTED_EVIDENCE_CONSUMED                     (the same pass both cycles' research lands through)
+ *   MONITORING    continuePlanning → BINLESS_PLANNING_WORK,      runResearchFunnel → OUTCOME_PROGRESS
+ *                 DEPENDENCY_STILL_LIVE, OUTCOME_PROGRESS
+ *                 planningReport → EXHAUSTED_NOT_SATISFIED
+ *   COMPLETION    finalizePlan → ORIGINAL_OUTCOME_BOUND,         researchReport → STRUCTURAL_ZERO
+ *                 ACCEPTED_EVIDENCE_CONSUMED
+ *   RECOVERY      the goal tick's continuation failure,          the funnel tick's per-goal failure
+ *                 → reportFailure                                → reportFailure
+ *
+ * Every function here returns normally whatever happens: the memory is recorded beside the work, never in its way —
+ * except PRICE_IS_A_PURCHASE, whose refusal the caller enforces.
+ */
+import {
+  checkAcceptedConsumed,
+  checkBinlessWork,
+  checkDependenciesLive,
+  checkExhaustedNotSatisfied,
+  checkOutcomeProgress,
+  checkPriceIsPurchase,
+  checkStructuralZero,
+  checkTermsSourced,
+  type CheckResult,
+  type Cycle,
+} from '../../domain/failureMemory.ts';
+import { applyChecks, guarded } from './guard.ts';
+
+/** ASSIGNMENT: every term binding the goal's work is the stored goal's or explained (R22). Both cycles. */
+export async function termsSourcedAtAssignment(cycle: Cycle, goalId: string, projectId: string | null, operation: string): Promise<void> {
+  await guarded({ cycle, entryPoint: 'ASSIGNMENT', goalId, projectId, operation }, async () => {
+    const svc = await import('../planning/sessionPlanning.ts');
+    const { contractMismatches } = await import('../../domain/sessionPlanning.ts');
+    const contract = await svc.currentContract(goalId);
+    if (!contract) return [checkTermsSourced({ goalId, mismatches: [], contract: false })];
+    const stored = await svc.storedTerms(goalId);
+    return [checkTermsSourced({ goalId, mismatches: contractMismatches(contract.terms, stored, contract.explanations), contract: true })];
+  });
+}
+
+/** ACCEPTANCE: accepted research reaches the card, or the reason it does not is stated (R07 shape). Both cycles. */
+export async function consumedAtAcceptance(cycle: Cycle, input: { goalId: string; projectId: string | null; needId: string; acceptedClaims: number; applied: boolean; unanswered: { state: string; detail: string } | null; submittedUnanswered?: boolean; workRef?: string | null }, entryPoint: 'ACCEPTANCE' | 'COMPLETION' = 'ACCEPTANCE'): Promise<CheckResult | null> {
+  const results = await guarded({ cycle, entryPoint, goalId: input.goalId, projectId: input.projectId, operation: entryPoint === 'ACCEPTANCE' ? 'verify_research' : 'finalize_plan', workRef: input.workRef ?? input.needId }, () => [checkAcceptedConsumed(input)]);
+  return results[0] ?? null;
+}
+
+/**
+ * ACCEPTANCE, enforced: a field that says what buyers pay takes only a purchase (§116, R18/R20). Returns the claims that may be applied;
+ * each refused one is recorded PREVENTED. Called by the one application pass every research answer goes through.
+ */
+export async function purchasesOnly<T extends { id: string; claim: string }>(input: { projectId: string; goalId?: string | null; field: string; claims: readonly T[]; cycle?: Cycle }): Promise<{ allowed: T[]; refused: CheckResult[] }> {
+  const { PRICE_SHOWN_FIELDS } = await import('../cash/construct.ts');
+  if (!PRICE_SHOWN_FIELDS.includes(input.field) || input.claims.length === 0) return { allowed: [...input.claims], refused: [] };
+  const { paymentNatureOf } = await import('../../domain/paymentNature.ts');
+  const started = Date.now();
+  const results = input.claims.map((c) => {
+    const reading = paymentNatureOf(c.claim);
+    return { claim: c, result: checkPriceIsPurchase({ field: input.field, priceField: true, claimId: c.id, nature: reading.nature, cue: reading.cue }) };
+  });
+  const goalId = input.goalId === undefined ? await goalOfProject(input.projectId) : input.goalId;
+  await applyChecks({ cycle: input.cycle ?? 'RESEARCH', entryPoint: 'ACCEPTANCE', goalId, projectId: input.projectId, operation: 'apply_research_answers' }, results.map((r) => r.result), started);
+  return { allowed: results.filter((r) => r.result.outcome !== 'PREVENTED').map((r) => r.claim), refused: results.filter((r) => r.result.outcome === 'PREVENTED').map((r) => r.result) };
+}
+
+/** Which goal a project's research serves, when exactly one live goal targets it (else none: no goal is guessed). */
+export async function goalOfProject(projectId: string): Promise<string | null> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ id: string }>(`SELECT id FROM workstreams WHERE target_project_id = ? AND archived_at IS NULL AND cancelled_at IS NULL LIMIT 2`, [projectId]).catch(() => []);
+  return rows.length === 1 ? rows[0]!.id : null;
+}
+
+interface ContinuationView {
+  status: string;
+  actions: readonly { key: string; kind: string; state: string; dependency?: { kind: string; ref: string } }[];
+}
+
+/**
+ * MONITORING (planning): after each continuation pass — queued planning work every routine can be handed (R05), each
+ * waiting action on live work (R15), and outcome progress across the recorded passes (R23/R29).
+ */
+export async function planningMonitoring(goalId: string, projectId: string, after: ContinuationView): Promise<void> {
+  await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, projectId, operation: 'continue_planning' }, async () => {
+    const { getDb } = await import('../../db/database.ts');
+    const items = await getDb().all<{ id: string; work_type: string; state: string; bin_id: string | null; payload: unknown }>(
+      `SELECT id, work_type, state, bin_id, payload FROM work_items WHERE project_id = ? AND work_type IN ('PLAN_REVIEW', 'PLAN_VERIFY', 'PLAN_CONTINUE') AND state IN ('QUEUED', 'LEASED')`,
+      [projectId],
+    );
+    const mine = items.filter((r) => {
+      const p = (typeof r.payload === 'string' ? JSON.parse(r.payload || '{}') : (r.payload ?? {})) as { goalId?: string };
+      return p.goalId === goalId;
+    });
+    const refs = after.actions.filter((a) => (a.state === 'WAITING' || a.state === 'IN_PROGRESS') && a.dependency?.kind === 'WORK_ITEM').map((a) => ({ actionKey: a.key, ref: a.dependency!.ref }));
+    const states = refs.length
+      ? new Map((await getDb().all<{ id: string; state: string }>(`SELECT id, state FROM work_items WHERE id IN (${refs.map(() => '?').join(', ')})`, refs.map((r) => r.ref))).map((r) => [r.id, r.state]))
+      : new Map<string, string>();
+    const { workstreamEventsOfKind } = await import('../../repos/register.ts');
+    const history = (await workstreamEventsOfKind(goalId, 'PLANNING_CONTINUATION', '1970-01-01T00:00:00.000Z', 200)).filter((e) => e.detail['phase'] === 'STATE').reverse();
+    return [
+      checkBinlessWork(mine.map((r) => ({ id: r.id, state: r.state, binId: r.bin_id, workType: r.work_type }))),
+      checkDependenciesLive(refs.map((r) => ({ ...r, itemState: states.get(r.ref) ?? null }))),
+      checkOutcomeProgress(progressFromStates(history.map((e) => ({ at: e.createdAt, unfinished: (e.detail['unfinished'] as { key: string }[] | undefined) ?? [], exhausted: (e.detail['exhausted'] as { key: string }[] | undefined) ?? [] })))),
+    ];
+  });
+}
+
+/**
+ * Outcome progress per recorded continuation state: an action key that was unfinished and has since left both lists
+ * was resolved (satisfied); one that moved to exhausted was spent. Pure.
+ */
+export function progressFromStates(states: readonly { at: string; unfinished: readonly { key: string }[]; exhausted: readonly { key: string }[] }[]): { at: string; satisfied: number; exhausted: number }[] {
+  const seen = new Set<string>();
+  const out: { at: string; satisfied: number; exhausted: number }[] = [];
+  for (const s of [...states].sort((a, b) => a.at.localeCompare(b.at))) {
+    const now = new Set(s.unfinished.map((u) => u.key));
+    const spent = new Set(s.exhausted.map((x) => x.key));
+    for (const k of now) seen.add(k);
+    const satisfied = [...seen].filter((k) => !now.has(k) && !spent.has(k)).length;
+    out.push({ at: s.at, satisfied, exhausted: spent.size });
+  }
+  return out;
+}
+
+/** MONITORING (planning report): no key is both satisfied and exhausted (R23). */
+export async function reportProgressHonest(goalId: string, satisfied: readonly string[], exhausted: readonly string[]): Promise<void> {
+  await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, operation: 'planning_report' }, () => [checkExhaustedNotSatisfied(satisfied, exhausted)]);
+}
+
+/** MONITORING (research): outcome progress across the funnel's recorded passes (R29). */
+export async function researchMonitoring(goalId: string, projectId: string, passes: readonly { at: string; ready: readonly string[]; rejected: readonly unknown[]; deferred: readonly unknown[] }[]): Promise<void> {
+  await guarded({ cycle: 'RESEARCH', entryPoint: 'MONITORING', goalId, projectId, operation: 'research_funnel' }, () => [
+    checkOutcomeProgress(passes.map((p) => ({ at: p.at, satisfied: p.ready.length, exhausted: p.rejected.length + p.deferred.length }))),
+  ]);
+}
+
+/** COMPLETION (research report): a figure that reads zero over non-zero activity is a broken producer (R07). */
+export async function researchReportHonest(goalId: string, readings: readonly { name: string; value: number | null; activity: number }[]): Promise<void> {
+  await guarded({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', goalId, operation: 'research_report' }, () => [checkStructuralZero(readings)]);
+}
+
+/**
+ * COMPLETION (planning): the plan is bound to the current statement of the owner's objective (R08/R30 — enforced by
+ * finalizePlan's own blocker, recorded here), and no research the gate accepted for the plan's openings was left
+ * unconsumed.
+ */
+export async function planningCompletion(goalId: string, projectId: string | null, input: { blockers: readonly string[]; revisionPresent: boolean; openings: readonly string[] }): Promise<void> {
+  await guarded({ cycle: 'PLANNING', entryPoint: 'COMPLETION', goalId, projectId, operation: 'finalize_plan' }, async () => {
+    const superseded = input.blockers.find((b) => /superseded contract|does not bind this exact revision and current contract/.test(b));
+    const out: CheckResult[] = [
+      input.revisionPresent
+        ? superseded
+          ? { checkId: 'ORIGINAL_OUTCOME_BOUND', mechanismId: 'M-ANSWER-DRIFT', outcome: 'PREVENTED', classification: 'INVALID_EVIDENCE_OR_REASONING', detail: `publication refused: ${superseded}` }
+          : { checkId: 'ORIGINAL_OUTCOME_BOUND', mechanismId: 'M-ANSWER-DRIFT', outcome: 'PASS', detail: 'the revision is bound to the current contract' }
+        : { checkId: 'ORIGINAL_OUTCOME_BOUND', mechanismId: 'M-ANSWER-DRIFT', outcome: 'NOT_APPLICABLE', detail: 'no current revision' },
+    ];
+    const { workstreamEventsOfKind } = await import('../../repos/register.ts');
+    const verified = (await workstreamEventsOfKind(goalId, 'PLANNING_RESEARCH', '1970-01-01T00:00:00.000Z', 500)).filter((e) => e.detail['phase'] === 'VERIFIED' && input.openings.includes(String(e.detail['opportunityId'])));
+    const latest = new Map<string, Record<string, unknown>>();
+    for (const e of verified.sort((a, b) => a.createdAt.localeCompare(b.createdAt))) latest.set(String(e.detail['needId']), e.detail);
+    for (const [needId, d] of latest) {
+      const accepted = ((d['claims'] as { accepted: boolean }[] | undefined) ?? []).filter((c) => c.accepted).length;
+      out.push(checkAcceptedConsumed({ needId, acceptedClaims: accepted, applied: !!d['answered'], unanswered: (d['unanswered'] as { state: string; detail: string } | null) ?? null }));
+    }
+    return out;
+  });
+}

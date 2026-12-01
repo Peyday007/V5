@@ -825,7 +825,10 @@ export async function answerResearch(input: {
   if (input.unanswered) {
     const detail = { phase: 'UNANSWERED', needId: q.needId, opportunityId: q.opportunityId, field: q.field, executor: input.actor, method: input.method, orchestrationId: null, fragmentId: null, missionId: null, claims: [] as { claimId: string; sourced: boolean; validationState: string; validationDetail: string | null; accepted: boolean }[], wasParked: q.parked };
     await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research without an answer for ${q.field} on ${q.opportunityId}`, detail, actorRef: actorOf(input.actor) });
-    return detail;
+    // Failure memory, ACCEPTANCE: research that found nothing is an honest open question, never a software defect.
+    const { consumedAtAcceptance } = await import('../failureMemory/cycles.ts');
+    const failureMemory = await consumedAtAcceptance('PLANNING', { goalId: input.goalId, projectId, needId: q.needId, acceptedClaims: 0, applied: false, unanswered: null, submittedUnanswered: true });
+    return { ...detail, failureMemory: failureMemory ? { outcome: failureMemory.outcome, classification: failureMemory.classification ?? null, detail: failureMemory.detail } : null };
   }
   if (input.claims.length === 0) throw new PlanningRefusal('submit at least one claim, or mark the question unanswered', 'planning:research');
   const { getNeed, setNeedCandidate } = await import('../../repos/cashPortfolio.ts');
@@ -1024,6 +1027,9 @@ export async function verifyResearch(input: {
   const answered = applied.applied.find((a) => a.needId === input.needId) ?? null;
   const unanswered = applied.unanswered.find((a) => a.needId === input.needId) ?? null;
   const claims = (await listClaimsForFragment(fragment.id)).map((c) => ({ claimId: c.id, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));
+  // Failure memory, ACCEPTANCE: accepted evidence reached the card, or why not is stated; neither is a broken handoff.
+  const { consumedAtAcceptance } = await import('../failureMemory/cycles.ts');
+  const consumption = await consumedAtAcceptance('PLANNING', { goalId: input.goalId, projectId: (goal.target?.projectId ?? goal.projectId) ?? null, needId: input.needId, acceptedClaims: claims.filter((c) => c.accepted).length, applied: !!answered, unanswered: unanswered ? { state: unanswered.state, detail: unanswered.detail } : null });
   const factAfter = (await cardFactsFor(opportunityId)).find((f) => f.field === field) ?? null;
   // The affected planning reruns on what the gate decided.
   const rerun = await runBrain({ goalId: input.goalId, actor: input.verifier });
@@ -1035,6 +1041,7 @@ export async function verifyResearch(input: {
     input: { field, before: factBefore ? { value: factBefore.value, kind: factBefore.kind } : null, after: factAfter ? { value: factAfter.value, kind: factAfter.kind } : null },
     missing: { before: before?.missing ?? null, after: after?.missing ?? null },
     rerun: { completed: rerun.completed, verdict: rerun.verdict, at: rerun.at },
+    failureMemory: consumption ? { checkId: consumption.checkId, outcome: consumption.outcome, classification: consumption.classification ?? null, detail: consumption.detail } : null,
   };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research for ${field} on ${opportunityId} ${answered ? 'ACCEPTED by the evidence gate' : 'not accepted'}; planner rerun`, detail, actorRef: actorOf(input.verifier) });
   await closeMootVerifications(input.goalId, input.needId, principalOf(input.verifier.id));
@@ -1633,6 +1640,8 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     if (why) blockers.push(why);
     if (review.verdict !== 'PASS') blockers.push(`the review verdict is ${review.verdict}`);
   }
+  // Failure memory, COMPLETION: bound to the current objective (R08/R30), and no accepted evidence left unconsumed (R07).
+  await (await import('../failureMemory/cycles.ts')).planningCompletion(input.goalId, state.contract ? ((await liveGoal(input.goalId)).target?.projectId ?? null) : null, { blockers, revisionPresent: !!rev, openings: rev?.strategy.opportunityIds ?? [] });
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers };
   // Publish against the evidence actually checked, never a newly blessed snapshot.
   const basis = state.currentCheck!.basis!;
@@ -1745,6 +1754,49 @@ function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): 
   return out;
 }
 
+/** How many times one review or verification item is moved to a fresh bin before it is left to a person. */
+export const MAX_JUDGE_REISSUES = 2;
+
+/*
+ * A review or verification item whose bin ended without it is stranded: the item stays QUEUED, continuation counts it
+ * as pending, and no worker can be handed it, because the bin that carries it is terminal. Production, 2026-12-01 (goal
+ * wst_2e937999ee3e4a83a7bb): six PLAN_VERIFY items sat a day after their bins used all six attempts NEEDS_HUMAN — the
+ * attempts spent on the researcher's own sessions being fired at them and turned away (since fixed at the lease and the
+ * fire). Each such item moves to a fresh bin with the same independence; the old bin keeps its history, the move is a
+ * PLANNING_CONTINUATION event, and an item is moved at most MAX_JUDGE_REISSUES times.
+ */
+export async function reissueStrandedJudges(goalId: string, projectId: string): Promise<string[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ id: string; work_type: string; payload: unknown; bin_id: string; title: string }>(
+    `SELECT w.id, w.work_type, w.payload, w.bin_id, b.title FROM work_items w JOIN bins b ON b.id = w.bin_id
+      WHERE w.project_id = ? AND w.work_type IN (?, ?) AND w.state = 'QUEUED' AND b.state IN ('NEEDS_HUMAN', 'CANCELLED', 'FAILED')`,
+    [projectId, PLAN_VERIFY_WORK, PLAN_REVIEW_WORK],
+  );
+  if (!rows.length) return [];
+  const prior = (await events(goalId, PLANNING_EVENTS.continuation)).map((e) => e.detail).filter((d) => d['phase'] === 'REISSUED');
+  const moved: string[] = [];
+  for (const row of rows) {
+    const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as Record<string, unknown>;
+    if (p['goalId'] !== goalId) continue;
+    const times = prior.filter((d) => d['itemId'] === row.id).length;
+    if (times >= MAX_JUDGE_REISSUES) continue;
+    const independentOf = String((row.work_type === PLAN_VERIFY_WORK ? p['researcherPrincipal'] : p['authorPrincipal']) ?? '') || null;
+    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
+    const now = new Date().toISOString();
+    const changed = await getDb().run(`UPDATE work_items SET bin_id = ?, updated_at = ? WHERE id = ? AND bin_id = ? AND state = 'QUEUED'`, [binId, now, row.id, row.bin_id]);
+    if (!changed.changes) continue;
+    await recordWorkstreamEvent({
+      workstreamId: goalId,
+      kind: PLANNING_EVENTS.continuation,
+      summary: `${row.work_type} ${row.id} moved from terminal bin ${row.bin_id} to ${binId} (re-issue ${times + 1} of ${MAX_JUDGE_REISSUES})`,
+      detail: { phase: 'REISSUED', itemId: row.id, fromBin: row.bin_id, toBin: binId, reissue: times + 1 },
+      actorRef: 'session-planning',
+    });
+    moved.push(row.id);
+  }
+  return moved;
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -1834,6 +1886,10 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
+  const memory = await import('../failureMemory/cycles.ts');
+  // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
+  if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
+  if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
@@ -1910,6 +1966,8 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   if (!lastState || lastState['status'] !== after.status || lastState['stopKey'] !== after.stopKey || JSON.stringify(lastState['resumeWhen']) !== JSON.stringify(after.resumeWhen)) {
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.continuation, summary: `Planning ${after.status}: ${after.reason}`.slice(0, 400), detail: stateDetail, actorRef: 'brain:session-planning' });
   }
+  // Failure memory, MONITORING: stranded work (R05), waits on work that is gone (R15), outcome progress (R23/R29).
+  await memory.planningMonitoring(goalId, projectId, after);
   return { continuation: strip(after), queued };
 }
 
