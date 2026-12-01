@@ -574,8 +574,28 @@ export const BRAIN_CALL_BUDGET_MS = 45_000;
 
 /** Planner runs in progress, per goal: a later call waits on the one already running instead of starting another. */
 const runningReads = new Map<string, Promise<BrainRunSummary>>();
-/** When each running read began, so a read that began before the latest contribution is never joined. */
+/**
+ * When each running read began reading — after any earlier planner call it waited behind — so a read that began before
+ * the latest contribution or applied research answer is never joined. A read still waiting has not read anything yet:
+ * it will read whatever has been applied by then, so it is joined.
+ */
 const readStarted = new WeakMap<Promise<BrainRunSummary>, string>();
+/**
+ * How many times research answers have been applied to each goal's cards (`verifyResearch`). A planner read that began
+ * on an earlier generation cannot have seen the latest answers. Joining such a read made which evidence a reading weighed depend on machine speed: on an idle
+ * machine each answer's rerun finished inside its call budget, so the next answer's rerun started fresh; under CPU load
+ * the rerun outlived its budget and every later answer's rerun — and the session's next read — joined it, so a whole
+ * round of answers was never read and the questions Brain raised came from evidence already superseded (rehearsal on
+ * loaded CI runners, Deploy 46576689501 and Postgres suite 46593799406: the fit-out kit's and the audit pack's direct
+ * costs were never asked, and the search ended without its qualifying plan).
+ */
+const evidenceGeneration = new Map<string, number>();
+/** The goal's evidence generation each running read began on (counted, so two events in one millisecond still order). */
+const readGeneration = new WeakMap<Promise<BrainRunSummary>, number>();
+/** Research answers were applied to this goal's cards: no planner read that began before now is joined. */
+export function noteEvidenceApplied(goalId: string): void {
+  evidenceGeneration.set(goalId, (evidenceGeneration.get(goalId) ?? 0) + 1);
+}
 /**
  * The planner call itself, per goal, which outlives a read that timed out: it holds the process's one scenario slot
  * until it ends, so the next read waits for it (bounded) rather than being refused as busy.
@@ -633,17 +653,22 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
   if (pending) {
     const began = readStarted.get(pending);
     const lastContribution = (await events(input.goalId, PLANNING_EVENTS.contribution)).pop();
-    if (began && lastContribution && began < lastContribution.createdAt) pending = undefined;
+    const generation = readGeneration.get(pending);
+    if (began && ((lastContribution && began < lastContribution.createdAt) || (generation !== undefined && generation < (evidenceGeneration.get(input.goalId) ?? 0)))) pending = undefined;
   }
   if (!pending) {
-    const at = new Date().toISOString();
+    let at = new Date().toISOString();
     const limit = input.timeoutMs ?? BRAIN_RUN_TIMEOUT_MS;
+    let self: Promise<BrainRunSummary> | undefined;
     pending = (async (): Promise<BrainRunSummary> => {
       let summary: BrainRunSummary;
       try {
         const { readGoalPlan } = await import('../goals/plan.ts');
         const previous = plannerCalls.get(input.goalId);
         if (previous) await Promise.race([previous, new Promise((r) => setTimeout(r, limit).unref?.())]);
+        // The read begins here, on the evidence as it now stands: the time a caller compares against is this one.
+        at = new Date().toISOString();
+        if (self) { readStarted.set(self, at); readGeneration.set(self, evidenceGeneration.get(input.goalId) ?? 0); }
         const call = readGoalPlan({ goalId: input.goalId, persist: true, evaluations: input.evaluations ?? 400 });
         const settled = call.then(() => undefined, () => undefined);
         plannerCalls.set(input.goalId, settled);
@@ -664,8 +689,8 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: summary.completed ? `Brain planner read: ${summary.verdict}` : `Brain planner FAILED: ${summary.error}`, detail: { summary }, actorRef: actorOf(input.actor) });
       return summary;
     })();
+    self = pending;
     runningReads.set(input.goalId, pending);
-    readStarted.set(pending, at);
     const mine = pending;
     void mine.finally(() => { if (runningReads.get(input.goalId) === mine) runningReads.delete(input.goalId); });
   }
@@ -1077,6 +1102,8 @@ export async function verifyResearch(input: {
   // What was applied changes the evidence the rerun below reads: its knowledge memo is dropped once, here, never per
   // write (rehearsal, 2026-11-30: a verified close rate stayed "not established" on the rerun this triggers).
   if (applied.applied.length > 0) (await import('../quant/knowledge.ts')).forgetKnowledge((goal.target?.projectId ?? goal.projectId)!);
+  // …and a planner read that began before this point is not joined by the rerun below, or by any later read.
+  if (applied.applied.length > 0) noteEvidenceApplied(input.goalId);
   const answered = applied.applied.find((a) => a.needId === input.needId) ?? null;
   const unanswered = applied.unanswered.find((a) => a.needId === input.needId) ?? null;
   const claims = (await listClaimsForFragment(fragment.id)).map((c) => ({ claimId: c.id, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));

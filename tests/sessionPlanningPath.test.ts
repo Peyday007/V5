@@ -238,6 +238,33 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(fresh.at >= contribution.createdAt).toBe(true);
   }, 180_000);
 
+  it('a read begun before research answers were applied is not joined, however long it runs: which evidence a reading weighs never depends on machine speed (rehearsal on loaded CI runners, 2026-12-01)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const plan = await import('../server/services/goals/plan.ts');
+    const real = plan.readGoalPlan;
+    // The read stands for one that outlives its call budget on a loaded machine: it is held until the test releases it.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const spy = vi.spyOn(plan, 'readGoalPlan').mockImplementationOnce(async (input) => { await held; return real(input); });
+    try {
+      const slow = await svc.runBrain({ goalId, actor: AUTHOR, budgetMs: 0 });
+      expect(slow.running).toBe(true);
+      await new Promise((r) => setTimeout(r, 5));
+      const applied = new Date().toISOString();
+      svc.noteEvidenceApplied(goalId);
+      const next = svc.runBrain({ goalId, actor: AUTHOR });
+      release();
+      const reading = await next;
+      expect(reading.completed).toBe(true);
+      // Joined, it would be the slow read's reading, begun before the answers; a fresh read begins after them.
+      expect(reading.at >= applied).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  }, 180_000);
+
   it('control 1: a feasible, fully evidenced objective returns a complete plan that is reviewed and published', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     // Claiming every link established where Brain's planner holds the route as a hypothesis is refused until each
