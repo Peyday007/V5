@@ -546,7 +546,7 @@ export function deadlineIn(text) {
   return short(text.slice(start, end < 0 ? undefined : end).trim(), 240);
 }
 
-const AUTO_IDS = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY', 'INTENT'];
+const AUTO_IDS = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY'];
 
 /** Kinds the ledger's own ids are measured as; an owner requirement is REQUIREMENT. */
 const ID_KIND = { 'GIT-COMMIT': 'GIT', 'GIT-PUSH': 'GIT', MERGE: 'MERGE', CI: 'CI', DEPLOY: 'DEPLOY' };
