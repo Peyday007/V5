@@ -2168,6 +2168,8 @@ async function main(): Promise<void> {
       console.log(`  decision ready ${t.decisionReady.ready.value} per day ${t.decisionReady.perDayLast7.value ?? 'UNKNOWN'} forecast days ${t.decisionReady.forecastDaysForAdvancing.value ?? 'UNKNOWN'}`);
       for (const h of r['planningHandoff'] ?? []) console.log(`  handoff ${h.opportunityId} established=${h.established}/11 unknown=${JSON.stringify(h.unknown)} ${h.links.map((l: any) => `${l.link}:${l.status}`).join(', ')}`);
       for (const s of (r['blockers']?.stoppedOpportunities ?? []).filter((o: any) => /HOLD/.test(o.stoppedBy)).slice(0, 3)) console.log(`  held ${s.opportunityId} ${String(s.stoppedBy).slice(0, 160)}`);
+      const g = r['consumed']?.gpu;
+      if (g) console.log(`  gpu ${g.status} usdPerHour=${g.usdPerHour?.value ?? '—'} todayUsd=${g.calendarDayUtcUsd?.value ?? '—'} rolling24hUsd=${g.rolling24hUsd?.value ?? '—'} costPerQualifiedOpportunity=${r['efficiency']?.costPerQualifiedOpportunity?.value ?? '—'}`);
       console.log(`  bottleneck ${r['bottleneck']?.stage} — ${r['bottleneck']?.why}`);
       const i = r['intent']?.governing;
       if (i) console.log(`  governing intent ${i.intentId} v${i.version} ${i.digest}`);
