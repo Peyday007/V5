@@ -1161,28 +1161,54 @@ let running = false;
 /** When the tick now holding `running` started, and whether its stall has been recorded. */
 let runningSince = 0;
 let stuckRecordedFor = 0;
+/** The tick that holds `running`, and whether it has settled (an abandoned tick settling late must not clear another's flag). */
+let current: Promise<unknown> | null = null;
+let currentSettled = true;
 
 /**
- * How long one tick may hold the loop before the stall is recorded (§129).
+ * How long one tick may hold the loop before its stall is recorded, and before the loop stops waiting for it (§129).
  *
  * The loop never overlaps itself (`tests/tickOverlap.test.ts`: on a slow database overlapping ticks fill the pool),
- * so a tick that never settles — a statement or a fetch with no bound of its own — would stop every later tick in
- * this process silently, with `/healthz` green. It is not restarted here, which would trade one failure for the
- * pool-exhaustion feedback loop the guard exists to prevent; it is made visible: a DISPATCH_TICK_STUCK event once per
- * stalled tick, and the runtime liveness this tick no longer moves reads stale in the execution report
- * (`executionLifecycle().supervision`), where an operator or the next deploy's restart answers it.
+ * so a tick that never settles — a fetch or an await with no bound of its own — stopped every later tick in this
+ * process, silently, with `/healthz` green. A slow tick is not that: every statement is bounded by the database's
+ * `statement_timeout`, and production's slowest dispatch passes take about a minute. So the stall is recorded at
+ * five minutes (DISPATCH_TICK_STUCK), and at twenty — four times anything a bounded statement can take — the tick is
+ * abandoned (DISPATCH_TICK_ABANDONED) and the next one starts. Nothing a tick does relies on being alone: intents are
+ * claimed by a compare-and-swap and fire slots by their generation, so the abandoned tick, if it ever wakes, loses
+ * every race it enters.
  */
 export const DISPATCH_TICK_STUCK_MS = 5 * 60_000;
+export const DISPATCH_TICK_ABANDON_MS = 20 * 60_000;
 
 function noteStuckTick(): void {
-  if (!running || runningSince === 0 || stuckRecordedFor === runningSince) return;
-  if (Date.now() - runningSince < DISPATCH_TICK_STUCK_MS) return;
-  stuckRecordedFor = runningSince;
-  void recordBinEvent({
-    eventType: 'DISPATCH_TICK_STUCK',
-    outcome: 'STALLED',
-    reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; no later tick starts until it does`,
-  }).catch(() => undefined);
+  if (!running || runningSince === 0) return;
+  const held = Date.now() - runningSince;
+  if (held >= DISPATCH_TICK_STUCK_MS && stuckRecordedFor !== runningSince) {
+    stuckRecordedFor = runningSince;
+    void recordBinEvent({
+      eventType: 'DISPATCH_TICK_STUCK',
+      outcome: 'STALLED',
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled`,
+    }).catch(() => undefined);
+  }
+  if (held >= DISPATCH_TICK_ABANDON_MS) {
+    void recordBinEvent({
+      eventType: 'DISPATCH_TICK_ABANDONED',
+      outcome: 'ABANDONED',
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
+    }).catch(() => undefined);
+    running = false;
+  }
+}
+
+/** A settled tick releases the loop only if it is still the one holding it. */
+function settle(tick: Promise<unknown>): void {
+  if (tick === current) {
+    currentSettled = true;
+    running = false;
+  } else {
+    running = !currentSettled;
+  }
 }
 
 /**
@@ -1201,7 +1227,8 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
     if (running) return;
     running = true;
     runningSince = Date.now();
-    void withActivity('dispatch:tick', () => dispatchTick())
+    currentSettled = false;
+    const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick())
       .catch(async (error: unknown) => {
         await recordBinEvent({
           eventType: 'DISPATCH_TICK_FAILED',
@@ -1211,7 +1238,9 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
       })
       .finally(() => {
         running = false;
+        settle(tick);
       });
+    current = tick;
   }, Math.max(1_000, intervalMs));
   timer.unref?.();
 }
@@ -1230,11 +1259,14 @@ export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick
   if (running) return false;
   running = true;
   runningSince = Date.now();
+  currentSettled = false;
+  const tick = dispatchTick(options);
+  current = tick;
   try {
-    await dispatchTick(options);
+    await tick;
     return true;
   } finally {
-    running = false;
+    settle(tick);
   }
 }
 

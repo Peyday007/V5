@@ -39,7 +39,11 @@ Every figure below is labelled MEASURED (read from production rows or workflow l
    Repair: `mission_spec_ready` column (both chains), derived in batches of 200 per tick; the window reads judgments
    only for the rows it keeps.
 6. **Supervision could stop silently.** A dispatch tick that never settles held the loop's guard for ever. Repair:
-   recorded as DISPATCH_TICK_STUCK after 5 min and the next tick starts beside it (CAS makes overlap safe).
+   the loop still never overlaps a *slow* tick (`tests/tickOverlap.test.ts`); a tick held 5 min is recorded once
+   (DISPATCH_TICK_STUCK), and one held 20 min — four times anything a statement bounded by `statement_timeout` can take
+   — is abandoned (DISPATCH_TICK_ABANDONED) and the next tick starts; a late-settling abandoned tick cannot clear its
+   replacement's guard. The execution report reads this instance's own liveness, so a healthy second instance cannot
+   hide a stalled one.
 7. **Owner could not see the operating state.** MEASURED: `brain_operator_capacity` returned "Brain holds no earlier
    reading" for 36+ min after a restart (full read 311–336 s). Repair: the measured `execution` lifecycle beside the
    pools; items 5 and the stranded-bin fix shorten the read.
@@ -55,7 +59,7 @@ Every figure below is labelled MEASURED (read from production rows or workflow l
 | missed research wakeup | `advanceIdlePackets`: 4 h idle window, no-op retry after 1 h |
 | missed planning wakeup | `continueSessionPlanning`: 5 min per goal at normal pressure; under SHEDDING one throttled pass per 20 min, ≤3 goals each |
 | operator-held routing | wakes on the fleet/membership write that answers it (re-arm), backstop 6 h |
-| stuck dispatch tick | 5 min |
+| stuck dispatch tick | recorded at 5 min; abandoned and the loop resumes at 20 min |
 | supervision stopped | `execution.supervision.stale` when dispatch liveness > 5 min or Russell tick > 15 min old |
 
 ## 4. Owner interventions (UNKNOWN to Brain how to resolve without a person)
@@ -77,3 +81,12 @@ Every figure below is labelled MEASURED (read from production rows or workflow l
   readings with no bin both executable and intent-less (minutes); the readiness backfill completing (6,872 rows / 200
   per 30 s tick ≈ 17 min); one SHEDDING episode with continuations recorded (depends on load, UNKNOWN); one deploy
   restart with the boot redrive and no stranded bins (next deploy).
+
+## 6. Independent evaluation (2026-12-01, a separate agent that read release-01.md and the diff, not this record)
+
+Verdict on release 1 from code: REJECT for DONE, ACCEPT WITH CONDITIONS as a partial release. Conditions and what was
+done: throughput query fixed (completed_at, index, test); this record's item 6 corrected; the stuck tick is now
+abandoned past a hung bound; §129 lists every shipped change. Also fixed from its findings: failed fires no longer
+move the re-arm watermark; supervision reads this instance's own liveness; long-deferred intents count again.
+Open from its findings: section 5 (execution defects routed through failure memory and resumed after repair) and
+section 8 journeys proven on production.

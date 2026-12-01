@@ -18,6 +18,8 @@ import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
+/** How long the dispatcher's own deferral of an intent is taken as the reason a bin waits; past it, the bin counts as idle work again. */
+export const DEFERRAL_TRUSTED_MS = 2 * 60 * 60_000;
 /** A bin the router refused this recently waits on that refusal's named limit, not on idle capacity. */
 export const UNROUTED_WINDOW_MS = 15 * 60_000;
 
@@ -70,7 +72,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // until its `next_attempt_at` — an audit role no surface's next session could take (NO_ELIGIBLE_AUDIT_SESSION),
   // nothing claimable, an account at its target — not on idle capacity. One rule shared with the dispatcher rather
   // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
-  // bounded by its own time, so a bin wrongly deferred is counted again the moment it is due and still not fired.
+  // bounded by its own time — and an intent re-deferred for longer than `DEFERRAL_TRUSTED_MS` without ever being sent
+  // is counted again whatever its next attempt says: a dispatcher that keeps deferring is the fault this alarm is for.
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -85,7 +88,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
              AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?)`,
+             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
+             AND d.created_at > ?)`,
     [
       iso,
       iso,
@@ -95,6 +99,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
       iso,
+      new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
@@ -464,12 +469,12 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const qRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);
   const qStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
   const since = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
-  // `lease_expires_at` bounds the range on (state, lease_expires_at); `completed_at` decides it.
+  // On (state, completed_at): a finished item's lease is cleared at completion, so only `completed_at` can range it.
   const done = await db.all<{ work_type: string; created_at: string; leased_at: string | null; completed_at: string | null }>(
     `SELECT work_type, created_at, leased_at, completed_at FROM work_items
-      WHERE state = 'SUCCEEDED' AND lease_expires_at > ? AND completed_at > ?
+      WHERE state = 'SUCCEEDED' AND completed_at > ?
       LIMIT 5000`,
-    [since, since],
+    [since],
   );
   const succeeded24h: Record<string, number> = {};
   const waits: number[] = [];
@@ -480,8 +485,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     if (row.leased_at && row.completed_at) runs.push((Date.parse(row.completed_at) - Date.parse(row.leased_at)) / 60_000);
   }
   const failed = await db.get<{ n: number | string }>(
-    "SELECT COUNT(*) AS n FROM work_items WHERE state = 'FAILED' AND lease_expires_at > ? AND updated_at > ?",
-    [since, since],
+    "SELECT COUNT(*) AS n FROM work_items WHERE state = 'FAILED' AND completed_at > ?",
+    [since],
   );
 
   const { PACKET_STALL_WINDOW_MS } = await import('../research/packetRunner.ts');
@@ -499,12 +504,16 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const packetsPastSweepWindow = await idlePackets(new Date(now.getTime() - PACKET_STALL_WINDOW_MS).toISOString());
 
   const alive = await db.get<{ at: string | null }>('SELECT MAX(alive_at) AS at FROM runtime_liveness');
+  // And this process's own row: a healthy second instance must not hide a stalled one.
+  const { INSTANCE_ID } = await import('../infra/incidents.ts');
+  const own = await db.get<{ at: string | null }>('SELECT alive_at AS at FROM runtime_liveness WHERE instance_id = ?', [INSTANCE_ID]);
   const russell = await db.get<{ at: string | null }>('SELECT MAX(last_ran_at) AS at FROM russell_cycle');
   const dispatchAliveAt = alive?.at ?? null;
   const russellLastRanAt = russell?.at ?? null;
   const lag = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
   const problems = [
     lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
+    own?.at && lag(own.at) > DISPATCH_ALIVE_BOUND_MS ? `this instance's dispatch liveness stopped at ${own.at}` : '',
     lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick since ${russellLastRanAt ?? 'ever'}` : '',
   ].filter(Boolean);
 
