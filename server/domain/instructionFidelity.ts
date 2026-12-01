@@ -327,6 +327,8 @@ export const PROXY_EVIDENCE = [
   'PLACEHOLDER', 'ESTIMATE', 'ASSUMPTION', 'CONDITIONAL_EXPERIMENT', 'POSTED_PRICE', 'MODEL_PROBABILITY',
   // Activity measured by its own volume (passes run, items done, questions asked): never a benefit to the objective.
   'ACTIVITY_COUNT',
+  // One goal's plan, opening or worked example: evidence about that goal, never about the system objective (release 03).
+  'SINGLE_GOAL_PLAN',
 ] as const;
 export type EvidenceKind = (typeof ESTABLISHING_EVIDENCE)[number] | (typeof PROXY_EVIDENCE)[number];
 
@@ -465,10 +467,12 @@ export const POLICY = {
     id: 'P12', code: 'CONDITIONAL_AS_PROVEN', ownerText: 'A conditional experiment is not a proven outcome.', proxies: ['CONDITIONAL_EXPERIMENT'], subjects: 'ALL',
     claim: (c: Claim) => (c.plan?.stance === 'CONDITIONAL' && (c.kind === 'PLAN_FINAL' || c.kind === 'COMPLETION') && c.evidence.some((e) => e.kind === 'CONDITIONAL_EXPERIMENT') ? 'a conditional experiment is presented as a proven plan' : null),
   },
-  // Owner, research-system release 03 §4 ("Reject: …"). Shared by both glass balls: the same rule for a plan's system
-  // readiness and a research operation's.
+  // Owner, research-system release 03 §1 and §4: one shared rule for both glass balls. One goal's plan, opening or
+  // worked example is evidence about that goal (SINGLE_GOAL_PLAN is set aside for a system subject), and a claim scoped
+  // to the system that rests on fewer than two distinct examples is refused.
   EXAMPLE_NOT_SYSTEM: {
-    id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'Reject: An individual opportunity becoming the system objective. Example-specific research controlling system readiness.', proxies: [], subjects: 'ALL',
+    id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'The mailer is one candidate or diagnostic example. It cannot replace either system objective. Reject: An individual opportunity becoming the system objective. Example-specific research controlling system readiness.',
+    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS', 'RESEARCH_OUTCOME'],
     claim: (c: Claim) => {
       if (!c.scope?.system || !['COMPLETION', 'PROGRESS', 'PLANNER_READINESS', 'FORECAST'].includes(c.kind)) return null;
       const examples = [...new Set(c.scope.examples)];

@@ -35,10 +35,10 @@ import {
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
 
-import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry } from './registry.ts';
-export { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry };
+import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry } from './registry.ts';
+export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry };
 
-/** The binding-ref prefix a research fragment is stamped under when its assignment is read. */
+/** The binding-ref prefix a research fragment is stamped under when it is dispatched. */
 export const FRAGMENT_STAMP = 'research-fragment:';
 
 let cache: { at: number; intents: OwnerIntent[] } | null = null;
@@ -65,6 +65,7 @@ async function intentsCached(): Promise<OwnerIntent[]> {
   // A read while a seed is writing would see part of the registry (four of eight intents, in a test) and cache it:
   // a governing objective would then read as absent for the cache's lifetime. Wait for the seed to finish first.
   if (inFlightSeed) await inFlightSeed.catch(() => null);
+  const began = generation;
   let { intents } = await storedIntents();
   // A database that never ran the boot seed (a bench, a test, a fresh restore) is seeded from the registry once:
   // the same verified path as boot, never a default.
@@ -74,10 +75,15 @@ async function intentsCached(): Promise<OwnerIntent[]> {
     seeding = null;
     ({ intents } = await storedIntents());
   }
-  cache = { at: Date.now(), intents };
+  // A read that began before an owner correction (`forgetIntentCache`) must not put the superseded versions back: the
+  // next transition would carry the old instruction for the cache's lifetime (release 03, found by its own probe).
+  if (generation === began) cache = { at: Date.now(), intents };
   return intents;
 }
+/** Bumped by every forget: a load is cached only when no forget happened while it read. */
+let generation = 0;
 export function forgetIntentCache(): void {
+  generation += 1;
   cache = null;
 }
 
@@ -345,7 +351,10 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
 
 /** The compact block every planning, research and engineering report carries. */
 export async function reportIntentBlock(scopeRef?: string, intentId: string = PLANNER_INTENT) {
-  const headers = await intentHeaders(intentId).catch(() => ({ governing: null, policySource: null }));
+  // The glass ball's own governing intent (release 03): a planning report names INT-PLANNING-SYSTEM, not a default.
+  const headers = await Promise.all([governing(intentId), governing(FIDELITY_INTENT)])
+    .then(([gv, f]) => ({ governing: gv ? headerOf(gv) : null, policySource: f ? headerOf(f) : null }))
+    .catch(() => ({ governing: null, policySource: null }));
   const status = await fidelityStatus().catch(() => null);
   const g = status?.governing.find((x) => x.intentId === intentId) ?? null;
   // This goal's own work bound to an intent version: what it actually answers, not only the Brain-wide header.

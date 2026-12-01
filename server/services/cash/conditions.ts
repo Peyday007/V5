@@ -68,6 +68,29 @@ export function questionKey(opportunityId: string, field: string): string {
   return `question:${opportunityId}:${field}`;
 }
 
+/** A quantity's name reduced to the characters a key may carry: lower case, letters and digits joined by '-'. */
+export function quantitySlug(quantity: string): string {
+  return quantity.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'quantity';
+}
+
+/**
+ * The question a plan revision's own ESTIMATE raises on its opening: the field the answer lands on, and the exact
+ * quantity the revision estimates. Distinct from `questionKey` because the field may already hold a broader fact that
+ * does not establish this quantity (production, 2026-12-01: the selected postcard edition's price and route homes were
+ * estimates while the card held a US-wide price and a county buyer count, so the field question was never raised).
+ * The field stays the last segment, so every reader that takes the field from the key still finds it.
+ */
+export function estimateQuestionKey(opportunityId: string, field: string, quantity: string): string {
+  return `question:${opportunityId}:estimate=${quantitySlug(quantity)}:${field}`;
+}
+
+/** The field an estimate question was raised for, rebuilt from its key and compared, never inferred from prose. */
+export function estimateQuestionField(opportunityId: string, requestKey: string): string | null {
+  const m = /^question:[^:]+:estimate=([a-z0-9-]+):([A-Za-z0-9_]+)$/.exec(requestKey);
+  if (!m) return null;
+  return estimateQuestionKey(opportunityId, m[2]!, m[1]!) === requestKey ? m[2]! : null;
+}
+
 /**
  * Does this need's completion condition actually hold?
  *
@@ -92,6 +115,8 @@ export async function readNeedCondition(need: CashNeed): Promise<NeedVerificatio
   }
 
   if (need.requestKey.startsWith('question:') && need.opportunityId) {
+    // The field may already hold a broader fact; only research that establishes this exact quantity settles it.
+    if (estimateQuestionField(need.opportunityId, need.requestKey)) return null;
     const opportunity = await getOpportunity(need.opportunityId);
     if (!opportunity) return null;
     for (const field of evidenceCard(opportunity).fields) {

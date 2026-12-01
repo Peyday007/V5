@@ -33,7 +33,7 @@ import { closeNeed, raiseNeed } from '../cash/needs.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
-import { questionKey } from '../cash/conditions.ts';
+import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
 import { diveOwnsItsQuestions } from '../cash/operate.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
@@ -206,7 +206,7 @@ export async function researchGoalPaths(input: {
    * being sold is; every question is still deduplicated, re-asked only after a failed asking, and asked at most
    * MAX_ASKINGS times.
    */
-  planOpenings?: readonly { opportunityId: string; title: string; links: readonly ChainLink[] }[];
+  planOpenings?: readonly { opportunityId: string; title: string; links: readonly ChainLink[]; estimates?: readonly { name: string; link: ChainLink }[] }[];
 }): Promise<string[]> {
   const spare = Math.max(0, Math.trunc(input.spare ?? 0));
   const openingCap = PATH_RESEARCH_OPENINGS + spare;
@@ -385,15 +385,27 @@ export async function researchGoalPaths(input: {
         note(`${one.title.slice(0, 60)} ${field}: not asked — ${measured.decision.toLowerCase().replace(/_/g, ' ')}: ${measured.reason}`);
         continue;
       }
-      const key = questionKey(opportunity.id, field);
+      let key = questionKey(opportunity.id, field);
+      let nextStep = ask;
       // Already established from a source or by a person: asking again would
       // be settled the instant it was raised and re-raised on the next read.
       const known = await cardFact(opportunity.id, field);
       if (known && known.value !== null && known.kind !== 'RECOMMENDATION') {
-        note(`${one.title.slice(0, 60)} ${field}: already established (${String(known.value).slice(0, 40)})`);
-        continue;
+        /*
+         * …unless the plan under review still estimates a quantity this field stands for: then the recorded fact did
+         * not establish that quantity (it is broader, or about another population, place or time), and the exact
+         * quantity is asked under its own key (production, 2026-12-01: the selected postcard edition's price and route
+         * homes were estimates while the card held a US-wide price and a county buyer count, so neither was ever asked).
+         */
+        const link = linkOfField(field);
+        const estimate = (planned.get(opportunity.id)?.estimates ?? []).find((e) => e.link === link);
+        if (!estimate) {
+          note(`${one.title.slice(0, 60)} ${field}: already established (${String(known.value).slice(0, 40)})`);
+          continue;
+        }
+        key = estimateQuestionKey(opportunity.id, field, estimate.name);
+        nextStep = `The plan under review estimates "${estimate.name}" for "${opportunity.title.slice(0, 120)}". The card's ${field} ("${String(known.value).slice(0, 160)}") does not establish that exact quantity. Find a dated, published source that states it for this opening's own buyers, place and timeframe, or say that none exists. ${ask}`;
       }
-      let nextStep = ask;
       if (keys.has(key)) {
         // Already asked. Ask again only when that research ended without an
         // answer a while ago — and never the same way: production held 161
@@ -424,7 +436,7 @@ export async function researchGoalPaths(input: {
         });
         if (!closed.ok) continue;
         keys.delete(key);
-        nextStep = differentMethod(ask, stale.occurrence + 1, ended.reason);
+        nextStep = differentMethod(nextStep, stale.occurrence + 1, ended.reason);
       }
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
@@ -442,7 +454,7 @@ export async function researchGoalPaths(input: {
         recommendedPath: nextStep,
         setupEffort: 'One bounded look.',
         nextStep,
-        completionCondition: `The ${field} is recorded on this card.`,
+        completionCondition: key === questionKey(opportunity.id, field) ? `The ${field} is recorded on this card.` : `A source establishing the exact quantity the plan estimates is recorded as this card's ${field}.`,
         blocksState: 'EXECUTING',
         requestKey: key,
         blockerKey: parseBlockerKey(`FIELD:${field}`),

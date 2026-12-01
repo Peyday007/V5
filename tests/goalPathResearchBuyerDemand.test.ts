@@ -155,4 +155,29 @@ describe('the current revision\'s own openings: the evidence its estimates stand
     await researchGoalPaths({ reading: reading([]), projectId, now, planOpenings: [{ opportunityId: selected, title: 'Shared mailer slots', links: ['OFFER_AND_PRICE'] }] });
     expect(await askedOn(selected)).not.toContain(`question:${selected}:revenueRange`);
   });
+
+  it('a broader fact on the card does not settle the exact quantity the revision still estimates: that quantity is asked under its own key (production, 2026-12-01)', async () => {
+    const { estimateQuestionField, estimateQuestionKey, readNeedCondition } = await import('../server/services/cash/conditions.ts');
+    const selected = await opening('9x12 postcard slot resale');
+    // What production held: a US-wide trade price and a county buyer count, while the plan estimates its own price and route homes.
+    await recordCardFact({ projectId, opportunityId: selected, field: 'revenueRange', kind: 'EVIDENCE', value: 'Market (US shared-postcard trade, not Philadelphia-specific)', claimId: 'clm_us', decidedBy: 'BRAIN' });
+    await recordCardFact({ projectId, opportunityId: selected, field: 'buyerVolume', kind: 'EVIDENCE', value: 'Buyer volume, Philadelphia County PA', claimId: 'clm_county', decidedBy: 'BRAIN' });
+    const plan = [{ opportunityId: selected, title: '9x12 postcard slot resale', links: ['OFFER_AND_PRICE', 'MARKET_VOLUME'] as ChainLink[], estimates: [{ name: 'price', link: 'OFFER_AND_PRICE' as ChainLink }, { name: 'routeHomes', link: 'MARKET_VOLUME' as ChainLink }] }];
+    await researchGoalPaths({ reading: reading([]), projectId, now, planOpenings: plan });
+    const asked = await askedOn(selected);
+    const priceKey = estimateQuestionKey(selected, 'revenueRange', 'price');
+    const homesKey = estimateQuestionKey(selected, 'buyerVolume', 'routeHomes');
+    expect(asked).toEqual(expect.arrayContaining([priceKey, homesKey]));
+    // The plain field questions stay unasked: the field is established; only the exact quantity is open.
+    expect(asked).not.toContain(`question:${selected}:revenueRange`);
+    // The answer lands on the field, and the recorded broader fact does not settle the question.
+    expect(estimateQuestionField(selected, priceKey)).toBe('revenueRange');
+    expect(estimateQuestionField('cop_other', priceKey)).toBeNull();
+    const need = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === priceKey)!;
+    expect(need.nextStep).toMatch(/estimates "price"/);
+    expect(await readNeedCondition(need)).toBeNull();
+    // A second pass deduplicates.
+    await researchGoalPaths({ reading: reading([]), projectId, now, planOpenings: plan });
+    expect((await askedOn(selected)).length).toBe(asked.length);
+  });
 });

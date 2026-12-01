@@ -306,3 +306,17 @@ forbidden are all refused. No explanation lifts this; only the owner's words cha
 The auditor also judged preflight to be advisory. It returns `refused` with the first divergence, but the engineering
 connector as a whole is advisory to a session. What actually stops the work is the transitions downstream:
 finalization, release and DONE.
+
+### Third independent audit: DIVERGES, then repaired
+
+A third fresh subagent recorded **DIVERGES**. Its first divergence was in requirement 2, *reject artifacts produced
+against a stale or different intent*. The Factory release referee passed the header that governs at the moment of
+judging (`envelopeIntent().governing`), so a campaign could never be stale. It also found that live production proof
+for these steps was present (Admin 46734793245).
+
+Repair: `ensureCampaign` stamps a campaign once, when it is created, with the header its bins carry. Release judges
+the campaign against that stamp. An unstamped campaign is UNBOUND, and one from a superseded version is STALE; both
+are refused.
+
+Remaining limit: a Factory campaign's semantic judgment is its independent review. That reviewer's bin carried the
+verbatim intent, but the review is a reviewer's PASS and not a separate auditor.

@@ -8,6 +8,11 @@ import { nextIntentVersion, sha256, type Binding, type OwnerIntent, type Require
 
 /** The intent that governs what "a good plan" and "planner readiness" mean, in all three cycles. */
 export const PLANNER_INTENT = 'INT-PLANNER-READINESS';
+/**
+ * The planning glass ball's own goal (planning-system release 02, "the sole goal of this planning glass ball"): every
+ * planning transition is judged against it, so a correction to that goal reaches planning work (release 03).
+ */
+export const PLANNING_SYSTEM_INTENT = 'INT-PLANNING-SYSTEM';
 /** The intent the proxy policies and this control plane are sourced from. */
 export const FIDELITY_INTENT = 'INT-INSTRUCTION-FIDELITY';
 /** The research glass ball's own objective (research-system release 01 §1): what research is for, distinct from the planner's. */

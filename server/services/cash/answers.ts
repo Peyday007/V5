@@ -80,7 +80,7 @@ import { listAllocations, listTasks, listWorkflows } from '../../repos/labor.ts'
 import { evidenceCard } from './card.ts';
 import { NEED_RESEARCHABLE_ENGINE_FIELDS } from './engineCard.ts';
 import { EXECUTION_EVIDENCE_FIELDS, executionEvidenceValue, type ExecutionEvidenceField } from '../planning/revisionModel.ts';
-import { questionKey } from './conditions.ts';
+import { estimateQuestionField, questionKey } from './conditions.ts';
 import { closeNeed } from './needs.ts';
 import { DELIVERABLE_CAPABILITY_PREFIX, readCapabilities } from './capabilities.ts';
 import { formatMoney, readMoneyFigures } from './figures.ts';
@@ -434,6 +434,9 @@ function fieldOf(need: CashNeed, opportunity: CashOpportunity): string | null {
   for (const key of EXECUTION_EVIDENCE_FIELDS) {
     if (questionKey(opportunity.id, key) === need.requestKey) return key;
   }
+  // A plan revision's own estimate, asked of the field its answer lands on (`estimateQuestionKey`).
+  const estimated = need.requestKey ? estimateQuestionField(opportunity.id, need.requestKey) : null;
+  if (estimated && (evidenceCard(opportunity).fields.some((one) => one.key === estimated) || (NEED_RESEARCHABLE_ENGINE_FIELDS as readonly string[]).includes(estimated))) return estimated;
   return null;
 }
 
