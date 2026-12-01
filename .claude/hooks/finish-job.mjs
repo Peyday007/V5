@@ -1134,9 +1134,11 @@ export function cli(argv) {
     return { code: 0, out: `FINISH-JOB DISMISSED: ${flags.reason}` };
   }
 
-  const auto = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY'].includes(id);
+  // INTENT is judged from `autoMarks` like the repository checks (§128), so its production evidence can be waited on
+  // or blocked like theirs; refusing the id left a ledger whose production outcome is pending unable to park at all.
+  const auto = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY', 'INTENT'].includes(id);
   const req = l.requirements.find((r) => r.id === id);
-  if (!req && !auto) return fail(`no requirement ${id}. Ids: ${l.requirements.map((r) => r.id).join(', ')}, GIT-COMMIT, GIT-PUSH, MERGE, CI, DEPLOY.`);
+  if (!req && !auto) return fail(`no requirement ${id}. Ids: ${l.requirements.map((r) => r.id).join(', ')}, GIT-COMMIT, GIT-PUSH, MERGE, CI, DEPLOY, INTENT.`);
   const mark = req ?? (l.autoMarks[id] ??= {});
 
   if (cmd === 'evidence') {

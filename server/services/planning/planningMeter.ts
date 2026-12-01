@@ -321,9 +321,13 @@ async function researchHandoffOf(
   const linksMissing = 'error' in readiness ? [] : readiness.candidates.filter((c) => c.selected).map((c) => ({ opportunityId: c.opportunityId, links: c.missing }));
   const exhaustedNeeds = new Set((continuation?.actions ?? []).filter((a) => a.kind === 'RESEARCH_QUESTION' && a.state === 'EXHAUSTED' && a.subject).map((a) => a.subject!));
   const handoff = await readResearchHandoff({ goalId, projectId, now, revisions: state.revisions, openingIds, linksMissing, exhaustedNeeds });
+  // Every finding handed to planning carries the governing owner intent it was judged under (instruction fidelity, §128).
+  const { intentHeaders } = await import('../intent/gate.ts');
+  const intent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
+  const findings = handoff.findings.map((f) => ({ ...f, intent }));
   // What the handoff means for when this goal's plan is ready (the plan's own reading; the planner's timeline is `structural`).
   const timeline = 'error' in readiness ? null : { planForecast: readiness.currentPlan.forecast, note: 'this goal\'s plan only; the planner\'s structural-readiness timeline is the report\'s `structural` section' };
-  return { ...handoff, timeline };
+  return { ...handoff, findings, intent, timeline };
 }
 
 /** Classes a plan would be executed wrongly on (bench/planningReliability/grade.ts CRITICAL), read here without importing the bench. */
