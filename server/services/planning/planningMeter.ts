@@ -295,7 +295,29 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const structural = await structuralReadinessNow(now).catch((error: unknown) => ({ error: `structural readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   // Superseded for the planning-system objective (release 02 §2): kept as history of this goal's plan, never a gate.
   const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
-  return { ...meter, failureMemory, structural, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness } };
+  // The Agent Toolkit Team's handoff to planning (release 03): links missing, research per link, findings with provenance.
+  const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
+  return { ...meter, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness } };
+}
+
+async function researchHandoffOf(
+  goalId: string,
+  projectId: string | null,
+  state: Awaited<ReturnType<typeof import('./sessionPlanning.ts')['planningState']>>,
+  continuation: { actions: readonly { kind: string; state: string; subject?: string }[] } | null,
+  readiness: Awaited<ReturnType<typeof readinessOf>> | { error: string },
+  now: Date,
+) {
+  const { readResearchHandoff } = await import('./researchHandoff.ts');
+  const { accountForIds } = await import('./sessionPlanning.ts');
+  const cur = state.current;
+  const openingIds = [...new Set([...(await accountForIds(goalId).catch(() => [] as string[])), ...(cur?.strategy.opportunityIds ?? []), ...((cur?.chain ?? []).map((c) => c.opportunityId))])];
+  const linksMissing = 'error' in readiness ? [] : readiness.candidates.filter((c) => c.selected).map((c) => ({ opportunityId: c.opportunityId, links: c.missing }));
+  const exhaustedNeeds = new Set((continuation?.actions ?? []).filter((a) => a.kind === 'RESEARCH_QUESTION' && a.state === 'EXHAUSTED' && a.subject).map((a) => a.subject!));
+  const handoff = await readResearchHandoff({ goalId, projectId, now, revisions: state.revisions, openingIds, linksMissing, exhaustedNeeds });
+  // What the handoff means for when this goal's plan is ready (the plan's own reading; the planner's timeline is `structural`).
+  const timeline = 'error' in readiness ? null : { planForecast: readiness.currentPlan.forecast, note: 'this goal\'s plan only; the planner\'s structural-readiness timeline is the report\'s `structural` section' };
+  return { ...handoff, timeline };
 }
 
 /** Classes a plan would be executed wrongly on (bench/planningReliability/grade.ts CRITICAL), read here without importing the bench. */

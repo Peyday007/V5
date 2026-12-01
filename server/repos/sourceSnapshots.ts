@@ -33,6 +33,7 @@ function map(row: SourceSnapshotRow): SourceSnapshot {
     retrievedAt: row.retrieved_at,
     lastCheckedAt: row.last_checked_at,
     checkCount: Number(row.check_count),
+    servedCount: Number(row.served_count ?? 0),
     supersedesId: row.supersedes_id,
     supersededAt: row.superseded_at,
     caller: row.caller,
@@ -138,4 +139,9 @@ export async function saveSnapshot(input: SnapshotInput): Promise<{ snapshot: So
     if (moved.changes > 0) superseded = before;
   }
   return { snapshot, created, superseded };
+}
+
+/** One read answered from this snapshot without the network: counted, never fatal to the read. */
+export async function noteServed(id: string): Promise<void> {
+  await getDb().run('UPDATE source_snapshots SET served_count = served_count + 1 WHERE id = ?', [id]);
 }

@@ -11981,6 +11981,7 @@ export interface SourceSnapshotRow {
   retrieved_at: string;
   last_checked_at: string;
   check_count: number;
+  served_count: number | string;
   supersedes_id: string | null;
   superseded_at: string | null;
   caller: string;
@@ -12004,6 +12005,8 @@ export interface SourceSnapshot {
   retrievedAt: string;
   lastCheckedAt: string;
   checkCount: number;
+  /** Reads answered from this snapshot without the network (migration 167 / pg 158). */
+  servedCount: number;
   supersedesId: string | null;
   supersededAt: string | null;
   caller: string;

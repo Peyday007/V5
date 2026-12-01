@@ -20,7 +20,7 @@ import { readSource, type AccessDeps, type SourceRead } from './access.ts';
 import type { SourceFetch } from './fetchForWorker.ts';
 import { diffExcerpt } from '../feeds/watch.ts';
 import { normalizeUrl } from '../research/sources.ts';
-import { currentSnapshot, saveSnapshot } from '../../repos/sourceSnapshots.ts';
+import { currentSnapshot, noteServed, saveSnapshot } from '../../repos/sourceSnapshots.ts';
 import type { SourceSnapshot } from '../../domain/types.ts';
 
 /** How long a saved text answers without a refresh, unless the caller says otherwise. */
@@ -108,6 +108,7 @@ export async function readSourceSaved(url: string, options: SavedReadOptions): P
   const saved = await currentSnapshot(key).catch(() => null);
   if (saved && maxAge > 0 && now - Date.parse(saved.lastCheckedAt) <= maxAge) {
     savedReadStats.reused += 1;
+    void noteServed(saved.id).catch(() => undefined);
     return fromSnapshot(saved, {
       snapshotId: saved.id,
       reused: true,
