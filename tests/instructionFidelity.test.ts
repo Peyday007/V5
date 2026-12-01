@@ -213,6 +213,28 @@ describe('F. integration points share the one gate', () => {
   });
 });
 
+describe('the live contract drift (production, starter goal contract v3, 2026-12-01)', () => {
+  it('refuses a $1 stand-in target and $2,000 / $300 limits carried over from another goal, even when a goal title repeats them', async () => {
+    const { contractTermViolations } = await import('../server/domain/instructionFidelity.ts');
+    const terms = { targetCents: 100, totalSpendCapCents: 200_000, preProofSpendCapCents: 30_000, windowDays: null };
+    const explanations = {
+      targetCents: "The owner set no revenue target. Brain's planner needs a positive amount to plan against",
+      totalSpendCapCents: "The owner's established limit: $2,000 total spending, including fees",
+      preProofSpendCapCents: "The owner's established limit: $300 before proof.",
+    };
+    const words = 'Starter operating plan: select a strong, actionable offer we can begin pursuing now and collect the first customer payment, at least $1 of profit. $2,000 total, $300 before proof.';
+    const v = contractTermViolations(terms, words, explanations);
+    expect(v.map((x) => x.code).sort()).toEqual(['HISTORICAL_AS_CURRENT', 'HISTORICAL_AS_CURRENT', 'PLACEHOLDER_AS_REQUIREMENT']);
+    // The owner stating the figures for this goal, with no stand-in explanation, is accepted.
+    expect(contractTermViolations({ targetCents: 300_000, totalSpendCapCents: 50_000, preProofSpendCapCents: 20_000, windowDays: 30 }, 'Collect $3,000 in customer payments within 30 days, $500 total, $200 before paid proof.', {})).toEqual([]);
+  });
+  it('Brain corrects a drifted contract on the goal\'s continuation, before the work resumes', () => {
+    const src = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
+    expect(src).toContain('await correctContractDrift(goalId)');
+    expect(src).toMatch(/condens\|summar/);
+  });
+});
+
 describe('G. structural readiness has no numerical planner threshold', () => {
   it('neither the suite, nor the readiness criteria, nor the completion spec\'s authority carry "accuracy ≥ 0.90" as readiness', async () => {
     const { EVOLUTION_SUITES } = await import('../server/domain/evolutionSuites.ts');
