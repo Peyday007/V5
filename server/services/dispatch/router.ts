@@ -43,6 +43,7 @@ export type RoutingRefusal =
   | 'NO_SURFACE_SERVES_THIS_FAMILY'
   | 'NO_SURFACE_SERVES_THIS_REPOSITORY'
   | 'NO_SURFACE_SERVES_THIS_PROJECT'
+  | 'NO_INDEPENDENT_SURFACE'
   | 'PINNED_SURFACE_UNAVAILABLE'
   | 'ACCOUNT_TARGETS_REACHED'
   /**
@@ -94,6 +95,7 @@ export const REFUSAL_WAIT: Record<RoutingRefusal, RefusalWait> = {
   // worker, or registering a surface for it — all of them operator writes, none
   // of them anything a clock resolves.
   NO_SURFACE_SERVES_THIS_PROJECT: 'OPERATOR',
+  NO_INDEPENDENT_SURFACE: 'OPERATOR',
   NO_CAPABLE_SURFACE: 'OPERATOR',
   NO_ROUTINES_REGISTERED: 'OPERATOR',
   ALL_SURFACES_INELIGIBLE: 'OPERATOR',
@@ -146,6 +148,7 @@ export const REFUSAL_SCOPE: Record<RoutingRefusal, 'FLEET' | 'BIN'> = {
   NO_SURFACE_SERVES_THIS_FAMILY: 'BIN',
   NO_SURFACE_SERVES_THIS_REPOSITORY: 'BIN',
   NO_SURFACE_SERVES_THIS_PROJECT: 'BIN',
+  NO_INDEPENDENT_SURFACE: 'BIN',
   PINNED_SURFACE_UNAVAILABLE: 'BIN',
 };
 
@@ -643,6 +646,7 @@ export function routeBin(input: RoutingInput): RoutingResult {
   let sawRoutable = false;
   let sawCapable = false;
   let sawServesProject = false;
+  let sawIndependent = false;
   let sawServesFamily = false;
   let sawServesRepository = false;
   let sawRateLimited: string | null = null;
@@ -697,6 +701,18 @@ export function routeBin(input: RoutingInput): RoutingResult {
       continue;
     }
     sawServesProject = true;
+    /*
+     * Independence, asked where the assigner asks it (`services/bins/routing.ts`, NOT_INDEPENDENT): a plan review or
+     * research verification is never fired at a Routine bound to the worker whose work it judges. Production,
+     * 2026-11-30: PLAN_VERIFY items for goal wst_2e937999ee3e4a83a7bb sat QUEUED for a day; the researcher's worker
+     * owns four of the twelve Routines that serve the project, so the fire could pick one of them, the assigner then
+     * refused its session, and the work was never handed to the eight Routines that could take it.
+     */
+    if (bin.completionContract === 'PLAN_REVIEW_V1' && routine.workerId !== null && (bin.manifest?.independentOf ?? []).includes(routine.workerId)) {
+      considered.push({ routineId: routine.id, verdict: 'its worker produced the work this bin judges' });
+      continue;
+    }
+    sawIndependent = true;
     /*
      * Whether its worker may be handed this family at all, asked **before**
      * capabilities.
@@ -857,6 +873,17 @@ export function routeBin(input: RoutingInput): RoutingResult {
           'worker the project with `npm run admin -- access grant`, and bind a Routine to it ' +
           'with `fleet bind-worker` — a Routine bound to no worker serves no project at all. ' +
           'The work waits and is put back by that write.',
+        considered,
+        retryAt: null,
+      };
+    }
+    if (!sawIndependent) {
+      return {
+        ok: false,
+        refusal: 'NO_INDEPENDENT_SURFACE',
+        reason:
+          'Every Routine that serves this project is bound to the worker whose work this bin judges, and an ' +
+          'independent review cannot be done by its author. Bind a Routine of another worker that holds the project.',
         considered,
         retryAt: null,
       };
