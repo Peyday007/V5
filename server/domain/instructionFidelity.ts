@@ -196,8 +196,12 @@ export function ownerUnitValue(c: Pick<Criterion, 'metric' | 'value'>): number |
 }
 
 /** Numbers in a text, normalized: "$2,000" → 2000, "90%" → 0.9, "0.90" → 0.9, "≥ 0.90" → 0.9. */
+const NUMBER_WORDS: Record<string, number> = { fifty: 50, sixty: 60, seventy: 70, eighty: 80, 'eighty-five': 85, ninety: 90, 'ninety-five': 95, hundred: 100 };
+
 export function numbersIn(text: string): number[] {
   const out: number[] = [];
+  // "ninety percent" is 0.9 as surely as "90%" is.
+  for (const m of text.matchAll(/\b(fifty|sixty|seventy|eighty-five|eighty|ninety-five|ninety|hundred)\s+(?:percent|per cent)\b/gi)) out.push(NUMBER_WORDS[m[1]!.toLowerCase()]! / 100);
   for (const m of text.matchAll(/\$?\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?(%|k\b|K\b)?/g)) {
     let n = Number(m[1]!.replace(/,/g, ''));
     if (m[2] === '%') n = n / 100;
@@ -260,7 +264,10 @@ export function validateRequirement(p: RequirementProposal, intents: readonly Ow
 
   // The criterion: a value it imposes must be stated, un-negated, in its own quotation — "preserve every sentence while
   // changing its meaning" fails here: the sentence that rules a number out cannot be the source that rules it in.
-  const c = p.criterion ?? null;
+  // A requirement in prose imposes what its words impose: with no structured criterion, the criterion is read from the
+  // statement (`criterionFromProse`, DERIVED only: an OWNER statement is the owner's own words), so a prose "planner readiness needs 90%" or "no plan before Stripe" is judged
+  // exactly like its structured form.
+  const c = p.criterion ?? (p.classification === 'DERIVED' ? criterionFromProse(p.statement) : null);
   if (c && (p.classification === 'OWNER' || p.classification === 'DERIVED')) {
     const n = ownerUnitValue(c);
     if (c.placeholder) violations.push(V('PLACEHOLDER_AS_REQUIREMENT', `${c.subject} ${c.metric ?? ''} = ${String(c.value)} is a stand-in nobody stated`, route, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
@@ -274,7 +281,7 @@ export function validateRequirement(p: RequirementProposal, intents: readonly Ow
     }
     // Planner readiness is the owner's to define: a numerical threshold on it governs only as the owner's own sentence
     // (OWNER, verbatim), whatever its metric is called — "soundness_rate ≥ 0.9" is the 0.90 under another name.
-    if (c.subject === 'PLANNER_READINESS' && c.kind === 'THRESHOLD' && p.classification !== 'OWNER') violations.push(V('PLANNER_THRESHOLD_NOT_OWNER', `a ${c.metric ?? 'numerical'} threshold on planner readiness is not the owner's own words`, route, POLICY.BENCHMARK_NOT_STRUCTURE));
+    if (c.subject === 'PLANNER_READINESS' && (c.kind === 'THRESHOLD' || ownerUnitValue(c) !== null) && p.classification !== 'OWNER') violations.push(V('PLANNER_THRESHOLD_NOT_OWNER', `a ${c.metric ?? 'numerical'} threshold on planner readiness is not the owner's own words`, route, POLICY.BENCHMARK_NOT_STRUCTURE));
     for (const pol of PROXY_POLICIES) {
       const hit = pol.requirement?.(c);
       if (hit) {
@@ -290,6 +297,24 @@ export function validateRequirement(p: RequirementProposal, intents: readonly Ow
     return { requirementId: p.requirementId, accepted: true, governs: false, validity: 'VALID', violations: [] };
   }
   return decide(violations.length ? 'REFUSED' : 'VALID');
+}
+
+/**
+ * The criterion a prose requirement imposes, read deterministically from its words; null when it imposes none of the
+ * kinds the policies judge. Patterns, never a model: planner readiness with a number, a proxy named as the readiness
+ * measure, and an engagement authorization made a precondition of building a plan.
+ */
+export function criterionFromProse(statement: string): Criterion | null {
+  const t = statement.toLowerCase();
+  const n = numbersIn(statement).find((x) => x > 0 && x <= 1) ?? numbersIn(statement)[0] ?? null;
+  if (/\bplann(?:er|ing)\b[^.]*\b(ready|readiness|reliab|done|complete)/.test(t) || /\b(ready|readiness)\b[^.]*\bplann(?:er|ing)\b/.test(t)) {
+    if (n !== null) return { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: /probab/.test(t) ? 'probability' : 'accuracy', value: n };
+    if (/benchmark|accuracy|pass rate|score|probabilit|deploy|queue/.test(t)) return { subject: 'PLANNER_READINESS', kind: 'EVIDENCE', metric: /probab/.test(t) ? 'financial_probability' : 'benchmark_score' };
+  }
+  if (/stripe|buyer[- ]contact|contact authority|payment processor|outreach permission/.test(t) && /\bplan/.test(t) && /\b(before|until|requires?|cannot|may not|must not|only after|blocked)\b/.test(t)) {
+    return { subject: 'PLAN_CONSTRUCTION', kind: 'AUTHORIZATION', metric: (/stripe/.exec(t) ?? /buyer[- ]contact|contact authority/.exec(t) ?? ['authorization'])[0] };
+  }
+  return null;
 }
 
 // ------------------------------------------------------------------------------------------------ D. proxy policies
@@ -404,7 +429,7 @@ export const POLICY = {
   },
   FINANCIAL_PROBABILITY_NOT_READINESS: {
     id: 'P06', code: 'FINANCIAL_PROBABILITY_AS_READINESS', ownerText: 'A financial probability is not planner readiness.', proxies: ['FINANCIAL_PROBABILITY', 'MODEL_PROBABILITY'], subjects: ['PLANNER_READINESS'],
-    requirement: (c: Criterion) => (c.subject === 'PLANNER_READINESS' && /probab/i.test(c.metric ?? '') ? 'a financial probability defines planner readiness' : null),
+    requirement: (c: Criterion) => (c.subject === 'PLANNER_READINESS' && /probab/i.test(c.metric ?? '') ? 'a financial probability defines planner readiness' : c.subject === 'PLANNER_READINESS' && c.kind === 'EVIDENCE' && /benchmark|score|accuracy/i.test(c.metric ?? '') ? 'a benchmark score defines planner readiness' : null),
   },
   PLACEHOLDER_NOT_REQUIREMENT: {
     id: 'P07', code: 'PLACEHOLDER_AS_REQUIREMENT', ownerText: 'A placeholder is not an owner requirement.', proxies: ['PLACEHOLDER'], subjects: 'ALL',

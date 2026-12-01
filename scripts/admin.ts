@@ -1673,6 +1673,11 @@ async function main(): Promise<void> {
       // 3–4. one live planning goal and one live research goal, the same intent version and digest.
       const { planningReport } = await import('../server/services/planning/planningMeter.ts');
       const { researchReport } = await import('../server/services/research/researchOperation.ts');
+      // Each goal's own work is bound to the governing intent by its continuation and funnel pass.
+      const { continuePlanning: cp0 } = await import('../server/services/planning/sessionPlanning.ts');
+      const { runResearchFunnel: rf0 } = await import('../server/services/research/researchOperation.ts');
+      await cp0(planningGoal).catch(() => null);
+      await rf0(researchGoal).catch(() => null);
       const pr = await planningReport(planningGoal);
       const rr = await researchReport(researchGoal);
       const ph = pr.intent?.governing ?? null;
@@ -1680,6 +1685,10 @@ async function main(): Promise<void> {
       console.log(`  planning report ${planningGoal}: intent ${ph?.intentId} v${ph?.version} ${ph?.digest}; conflicts ${pr.intent?.conflicts.length ?? 0}; readiness planner ${'error' in pr.readiness ? pr.readiness.error : `${pr.readiness.planner.status}: ${pr.readiness.planner.measured}`}`);
       console.log(`  research report ${researchGoal}: intent ${rh?.intentId} v${rh?.version} ${rh?.digest}; conflicts ${rr.intent?.conflicts.length ?? 0}`);
       expect(!!ph && !!rh && ph.digest === rh.digest && ph.version === rh.version && ph.digest === gov?.digest, 'planning and research reports carry the same governing intent version and digest');
+      const pBound = (pr.intent?.bound ?? []).find((b) => b.ref === `planning:${planningGoal}`);
+      const rBound = (rr.intent?.bound ?? []).find((b) => b.ref === `research:${researchGoal}`);
+      console.log(`  bound: planning:${planningGoal} → ${pBound?.intent.intentId} v${pBound?.intent.version} ${pBound?.intent.digest} ${pBound?.state}; research:${researchGoal} → ${rBound?.intent.intentId} v${rBound?.intent.version} ${rBound?.intent.digest} ${rBound?.state}`);
+      expect(!!pBound && !!rBound && pBound.state === 'CURRENT' && rBound.state === 'CURRENT' && pBound.intent.digest === gov?.digest && rBound.intent.digest === gov?.digest, 'each goal\'s own work is bound to the same current intent version and digest');
       // 5. an unauthorized derived requirement is refused.
       const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
       const bad = await gate.proposeRequirement({ requirementId: `DEMO-UNAUTH-${stamp}`, intentId: gov!.intentId, intentVersion: gov!.version, classification: 'DERIVED', statement: 'Planner readiness is accuracy ≥ 0.90 on the planningReliability suite.', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'restates the 0.90 figure the sentence names', acceptanceEvidence: 'evolution_results accuracy', forbiddenSubstitutes: [], affectedComponents: ['admin intent demonstrate'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'admin-demonstration' } }, { cycle: 'PLANNING' });

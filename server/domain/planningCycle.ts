@@ -814,6 +814,8 @@ export interface ReadinessInput {
   };
   /** Field → the chain link its answer establishes, where known. */
   linkOfField: (field: string) => string | null;
+  /** This goal's artifacts bound to a superseded owner-intent version (§128): each keeps the plan from being ready. */
+  intentStale?: string[];
 }
 
 export interface ReadinessCandidate {
@@ -889,6 +891,7 @@ export function planReadiness(input: ReadinessInput) {
     if (input.checkProblems === null) unmet.push('CHECKED_AND_REVIEWED: not checked');
     else if (input.checkProblems > 0) unmet.push(`CHECKED_AND_REVIEWED: ${input.checkProblems} check problem(s)`);
     if (input.review !== 'PASS') unmet.push(`CHECKED_AND_REVIEWED: independent review ${input.review ?? 'not yet recorded'}`);
+    for (const s of input.intentStale ?? []) unmet.push(`INTENT_CURRENT: ${s}`);
   }
   const ready = !!cur && unmet.length === 0;
 

@@ -1742,6 +1742,9 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     intentDecision = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow })).catch(() => null);
     if (!intentDecision) blockers.push('the instruction-fidelity gate could not be read; a plan is not finalized unjudged');
     else for (const v of intentDecision.violations) blockers.push(`instruction fidelity (${intentDecision.intent?.intentId ?? 'no intent'} v${intentDecision.intent?.version ?? '-'}): ${v.code} — ${v.detail}`);
+    // A contract bound to a superseded intent version governs nothing: re-establish it against the current one first.
+    const block = await (await fidelity()).reportIntentBlock(input.goalId).catch(() => null);
+    for (const b of (block?.bound ?? []).filter((x) => x.state === 'STALE' && x.ref.startsWith(`goal-contract:${input.goalId}:v${state.contract?.version ?? 0}`))) blockers.push(`instruction fidelity: the contract is bound to a superseded intent (${b.reason}); re-establish it`);
     // The independent audit (E) runs on every finalization the gate passed, from the owner's words and the stored
     // requirements; its findings are routed (DETECTED → investigation → the improvement loop) to the component that owns
     // the defective interpretation.

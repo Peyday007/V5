@@ -41,7 +41,7 @@ export function registryIntents(root = process.cwd()) {
 const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'MERGE', workflow: 'DEPLOYMENT', file: 'FILES_CREATED', http: 'PRODUCTION_DEMONSTRATION' };
 const LIVE = /\bproduction\b|\blive\b|\bdemonstrat|\bresume\b|\bserves\b/i;
 /** A command reads production when it reads the production host or a production workflow run's own output. */
-const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.sh|actions\/runs\/\d+\/logs/i;
+const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.sh/i;
 
 const normLine = (t: string) => t.normalize('NFKC').replace(/^[^:]{0,80}:\s(?=[-\d])/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 

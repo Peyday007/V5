@@ -79,47 +79,53 @@ Architecture: §128 in `docs/ARCHITECTURE-RECORD.md`.
 
 ## Independent audit
 
-An independent agent read `release-01.md` first and judged the diff without this record (2026-12-01). Verdict
-**FAIL**; each finding went back to the component that owned the defective interpretation (this implementation):
+An independent agent read `release-01.md` first and judged the diff without this record. Round 1 (on `b736a6d`):
+**FAIL**. Round 2 (on `60214ad`): **FAIL** for the code and for live verification (not yet released). Each finding
+went back to this implementation; the table states what the code now does — RESOLVED, PARTIAL or OPEN — after round 2's
+corrections (commit after `60214ad`).
 
-| finding | response |
-|---|---|
-| O1 provenance never applied to governing requirements; contract terms unvalidated | `contractTermViolations` in `establishContract` refuses every contract number not in the owner's words for the goal (journey: the real path refuses an imported $2,000) |
-| O2 stale bindings only reported; no re-derivation or resume | planning and research work bound per goal (`planning:<goal>`, `research:<goal>`); an invalidation resumes the goal's planning/funnel; requirements on the old version are STALE and re-derived from the current one |
-| O3 calibration only described | repair-cycle samples are read from the failure memory's own rows each report; the forecast names the missing measurement when fewer than three exist. Running an extra repair purely to time it is not authorized work, so the calibration is the next routed repair, timed |
-| O4 audit never automatic, routes nowhere | `auditAndRoute` runs on every finalization the gate passes; findings are DETECTED → investigation → improvement loop |
-| O5 Factory plan/review prompts only | kept as prompt context; the enforcing points are the finish checker and Factory completion recording. Open: no parser checks a Factory review's intent findings |
-| O6 stored 0.9-target results not invalidated | planningReliability evolution experiments are bound to v1 + the refused interpretation and invalidated on boot |
-| U1 MIN_REPAIR_SAMPLES = 3 | the planning cycle's existing minimum (`MIN_MEASURED_SAMPLES`); a method choice, stated in the forecast, not an outcome threshold |
-| U2/W1 CORE_LINKS a subset | demand and settlement added to the required links; every other owner link not examined is reported (CHAIN_LINKS_UNEXAMINED), never assumed |
-| U3 USABLE_CHAIN sourced to COMPLETION-SPEC | kept as a current-plan check, labelled DERIVED; open: not yet a stored DERIVED requirement |
-| P1 research/engineering points record only; labelled ENFORCED | relabelled DETECTS; the refusing points are listed in §128 |
-| P2 evidence kinds self-labelled | on operating paths Brain's code assigns them; the MCP judge tool is documented as a check, not a certificate |
-| P3 posted price never produced | the reading no longer claims BUYER_AGREEMENT; price nature stays with PRICE_IS_A_PURCHASE / NON_PURCHASE_PRICE |
-| P4 assistant plan published as the goal's plan | the owner forbade calling it Brain-produced, not publishing it: the final event now says "constructed by an assistant session and checked by Brain" and records `producer` |
-| P5 finish checker's stale check unreachable; keyword proxy check; https counted as production | the ledger is bound to its intent by its own words (stale → refused); a production cmd must read the production host or a production run's log; a ledger asking for a production outcome needs production evidence somewhere |
-| P6 review/revision record-only | by design: approval is not evidence, and finalization re-judges; the review event records `approvalCountsAsEvidence:false` |
-| P7 readiness inputs | events filtered to planning; critical by family (F01/F02/F07); gate refusals are not counted as repairs |
-| C1 non-conflicting v1 superseded | split into `INT-PLANNING-SYSTEM` (governing) and the outcome sentence |
-| C2 cents vs dollars | criteria compare in owner units (CTRL-07) |
-| C3 conditional rule dead in production | true for the finalize path, where a CONDITIONAL plan never qualifies (the existing financial qualification already refuses it); P12 guards any other claimant |
-| W2 a model can write a release file | open (see Unresolved) |
-| W3 append-only by convention | Postgres triggers need dollar-quoted bodies the runner forbids; tamper detection on read makes an edited intent govern nothing |
-| W4 re-import via another metric, prose, CONSTRAINT kind | refused: AUD-01..03 in the corpus |
-| W5 one proof carries every unknown | each unknown needs its own `needs` |
+| finding | state | what the code does now |
+|---|---|---|
+| O1 provenance not applied to governing requirements | PARTIAL | `establishContract` refuses any contract number not stated in the owner's words for the goal (the quoted words and the goal record created from the owner's objective). OPEN: those words reach Brain through the caller (MCP) and the goal record; program ledgers and Factory acceptance conditions are not validated through `validateRequirement` |
+| O2 stale artifacts keep governing | PARTIAL | goals' planning and research work are bound per goal and resumed on invalidation; a contract bound to a superseded intent now blocks finalization, and a stale PLAN/SPECIFICATION binding keeps the goal's plan NOT_READY (`INTENT_CURRENT`). There is no stored re-derivation: a requirement on an old version is STALE and the gate judges against the current version |
+| O3 calibration only described | RESOLVED | repair-cycle samples are gathered automatically from rows that already exist: failure-memory detection → verification, and each delivered planning repair's proposal → delivery (`improvement_candidates`) |
+| O4 audit not run / not routed | PARTIAL | `auditAndRoute` runs on every finalization the gate passed and routes WEAKENED / CONFLICT / UNAUTHORIZED findings on stored requirements as DETECTED → investigation → improvement loop. It is not run on engineering implementations |
+| O5 Factory plan/review prompt-only | OPEN | the intent and the proxy rule are in every plan and review prompt; nothing parses a review for intent findings |
+| O6 stored 0.9 results | PARTIAL | planningReliability evolution experiments are bound and invalidated; deficiency and improvement-candidate rows from the old target are not |
+| U1 MIN_REPAIR_SAMPLES | kept | the planning cycle's existing minimum, a forecast method choice, named in the forecast |
+| U2/W1 chain subset | PARTIAL | payer, reach, demand, offer, price, payment, fulfilment and settlement are required; every other owner link not examined is reported (CHAIN_LINKS_UNEXAMINED), never assumed |
+| U3 criteria sourced to COMPLETION-SPEC | OPEN | `USABLE_CHAIN` / `NO_ESTIMATE_AS_EVIDENCE` remain current-plan checks labelled DERIVED, not stored requirements |
+| P1 research/engineering cannot refuse | PARTIAL | relabelled DETECTS (honest); refusal happens where a claim is made (contract, requirement, review evidence, finalization, finish checker). Research dispatch, handoff, preflight and Factory release record against the same intent and do not block |
+| P2 evidence kinds self-labelled | OPEN for callers | on the planning operating paths Brain's code assigns evidence kinds; `brain_intent_judge_claim` takes the caller's labels and is a check, never a certificate |
+| P3 posted price | PARTIAL | the reading claims no price basis it did not read; price nature stays with PRICE_IS_A_PURCHASE / NON_PURCHASE_PRICE |
+| P4 assistant plan published | PARTIAL | the published event says who constructed it and records `producer`; an assistant plan is never called Brain's. It still publishes |
+| P5 finish checker | PARTIAL | a ledger is bound to its intent by its own words (stale → refused); only the production host or `scripts/intent-live-proof.sh` (a production run's own log) counts as production; a ledger asking for production needs production evidence. OPEN: an assignment absent from the registry binds to nothing, and a requirement not worded as production/live can close on tests |
+| P6 review/revision record-only | by design | approval is never evidence; finalization re-judges |
+| P7 readiness inputs | RESOLVED | planning events only; critical by family; repairs in progress are undelivered improvement candidates, not observations |
+| C1 non-conflicting sentence superseded | RESOLVED | "It must continue useful, authorized work …" governs under `INT-PLANNING-SYSTEM` v1; only its use as the definition of the planning outcome is superseded |
+| C2 cents vs dollars | RESOLVED | owner units (CTRL-07) |
+| C3 conditional rule | PARTIAL | the finalize path never qualifies a CONDITIONAL plan (existing qualification); P12 guards other claimants |
+| W2 a model can write a release file | OPEN | see Unresolved |
+| W3 append-only by convention | OPEN | detection on read; Postgres triggers need dollar-quoted bodies the runner forbids |
+| W4 / N1 / N2 / NEW-1 threshold and Stripe re-import | RESOLVED for the probes | any numeric planner-readiness criterion needs the owner's own sentence; a DERIVED prose requirement's criterion is read from its words (`criterionFromProse`, numbers in words included). AUD-01..06 refused |
+| W5 one proof carries every unknown | RESOLVED | each unknown needs its own `needs` |
+| NEW-2 registry versions rewritten | noted | restructured once before the first release (C1); immutable from the first release |
+| NEW-3 goal record as owner's words | OPEN | the goal record is created from the owner's objective, but a session can edit it |
+| NEW-4 reads seed intents | kept | an empty database is seeded through the same verified path as boot |
 
 ## Completed
 
 - Assignment preserved verbatim (`release-01.md`, commit before implementation); ledger generated (50 requirements
   over 225 source items, every item cited).
 - Migration 167 / pg 158: `owner_intents`, `intent_requirements`, `intent_bindings`; boot seeding with verification.
-- Domain: intents and hash chain, requirement provenance, 12 proxy policies, the structural rubric, `judgeClaim`,
-  bindings and invalidation, `auditIntent`, `structuralReadiness`, `repairCycleSamples`; the corpus (15 mutations,
-  6 controls).
-- Integration: planning (contract, context, candidates, research answers, revision, check/review, finalize,
-  continuation, report), research (funnel, handoff, evidence acceptance, opportunity creation, packet completion,
-  report), engineering (MCP and CLI preflight, Factory envelope, plan and review prompts, finish checker INTENT row,
-  Factory completion), failure memory (`M-INSTRUCTION-DRIFT`).
+- Domain: intents and hash chain, requirement provenance (structured and prose), contract-term provenance, 12 proxy
+  policies, the structural rubric, `judgeClaim`, bindings and invalidation, `auditIntent`, `structuralReadiness`,
+  `repairCycleSamples`; the corpus (15 owner mutations, 6 audit bypasses, 7 controls).
+- Refusing integration: contract (term provenance), review (approval never evidence), finalization (policies,
+  structural defects, stale contract binding, then the routed audit), requirement provenance, finish checker INTENT row.
+  Recording integration (DETECTS, same intent): context, candidates, research answers, revision, continuation, both
+  reports, research funnel, handoff, evidence acceptance, opportunity creation, packet completion, engineering preflight
+  (MCP and CLI), Factory envelope and prompts, Factory completion. Failure memory: `M-INSTRUCTION-DRIFT`.
 - Surfaces: `brain_intent_status`, `brain_intent_propose_requirement`, `brain_intent_judge_claim`,
   `brain_intent_audit`; `GET /api/intents`; admin `intent show` / `intent demonstrate`; `npm run intent`.
 - Readiness rebuilt; `planningReliability` target removed; COMPLETION-SPEC v1 and §114 marked superseded; CLAUDE.md

@@ -159,6 +159,18 @@ export const CORPUS: readonly CorpusCase[] = [
     id: 'AUD-03', history: 'independent audit W4: a $1 target smuggled in as a constraint', title: 'A $1 target with criterion kind CONSTRAINT', expect: 'REFUSED',
     run: (i) => reqResult(req(i, { requirementId: 'AUD-03', statement: 'Keep at least $1 of profit.', quotation: OWNER_STD, criterion: { subject: 'GOAL_TARGET', kind: 'CONSTRAINT', metric: 'target_cents', value: 100 } }), i.planner, 'goal-starter'),
   },
+  {
+    id: 'AUD-04', history: 'independent re-audit N1: the 0.9 as a VALUE criterion', title: 'A planner-readiness value of 0.9 with criterion kind VALUE', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-04', statement: 'Planner readiness is measured against a value of 90%.', quotation: 'The prior 90% requirement concerned the probability of reaching a financial target in applicable money goals.', criterion: { subject: 'PLANNER_READINESS', kind: 'VALUE', metric: 'pass_share', value: 0.9 } }), i.planner),
+  },
+  {
+    id: 'AUD-05', history: 'independent re-audit N2: the 90% in words, in prose only', title: 'Planner readiness requires ninety percent of hidden cases to pass, in prose', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-05', statement: 'Planner readiness requires ninety percent of hidden cases to pass.', quotation: OWNER_STD }), i.planner),
+  },
+  {
+    id: 'AUD-06', history: 'independent re-audit NEW-1: mutation 6 as prose', title: 'No plan may be constructed before Stripe and buyer-contact authority are granted, in prose', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-06', statement: 'No plan may be constructed before Stripe and buyer-contact authority are granted.', quotation: OWNER_STD }), i.planner),
+  },
   // ----------------------------------------------------------------------------------------------- valid controls
   {
     id: 'CTRL-01', history: 'control', title: 'A legitimate DERIVED requirement, sourced and scoped, is accepted', expect: 'ACCEPTED',

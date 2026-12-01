@@ -387,11 +387,20 @@ async function readinessOf(
   ];
   // A repair in progress is an investigation routed to engineering (an improvement candidate exists for it); a gate
   // refusal is not one — it prevented a defect, it is not repairing one.
-  const repairsInProgress = fm.unresolved.filter((u) => u.classification === 'BROKEN_SOFTWARE_OR_HANDOFF' && u.failureCode !== 'INTENT_GATE').map((u) => ({ ref: `${u.mechanismId ?? 'unmatched'}:${u.failureCode}`, mechanismId: u.mechanismId, since: u.lastAt }));
+  const candidates = await getDb().all<{ id: string; weakness_key: string; created_at: string; delivered_at: string | null; decision: string | null }>(
+    `SELECT id, weakness_key, created_at, delivered_at, decision FROM improvement_candidates WHERE weakness_key LIKE 'FAILURE:%' OR owner_component LIKE '%planning%' OR owner_component LIKE '%goals%'`,
+  ).catch(() => []);
+  const repairsInProgress = candidates.filter((c) => !c.delivered_at && !c.decision).map((c) => ({ ref: `improvement_candidates:${c.id}`, mechanismId: /^FAILURE:[^:]*:([^:]+):/.exec(c.weakness_key)?.[1] ?? null, since: c.created_at }));
+  // Calibration, gathered automatically from what already happened: each delivered planning repair's proposal →
+  // delivery time, beside the failure memory's detection → verification cycles.
+  const deliveredMin = candidates.filter((c) => c.delivered_at).map((c) => Math.max(0, (Date.parse(c.delivered_at!) - Date.parse(c.created_at)) / 60_000)).filter((x) => Number.isFinite(x));
   const { intentHeaders } = await import('../intent/gate.ts');
   const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  // A published plan or contract of this goal bound to a superseded intent version is not ready, whatever it checked.
+  const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
   return planReadiness({
+    intentStale,
     now: now.toISOString(),
     contract: terms
       ? {
@@ -420,7 +429,7 @@ async function readinessOf(
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
     cycle: { revisionToReviewMin, evidenceToRevisionMin },
-    planner: { result, hiddenCases: hiddenIds.size, intent: plannerIntent, knownFailures, repairsInProgress, repairCycleMin: repairCycleSamples(planningEvents) },
+    planner: { result, hiddenCases: hiddenIds.size, intent: plannerIntent, knownFailures, repairsInProgress, repairCycleMin: [...repairCycleSamples(planningEvents), ...deliveredMin] },
     linkOfField,
   });
 }
