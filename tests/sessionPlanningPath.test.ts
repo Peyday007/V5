@@ -976,13 +976,17 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     const open = await svc.openQuestions(g);
     const q = open.find((one) => one.opportunityId === opp2) ?? open[0]!;
     expect(q).toBeDefined();
-    const governing = (await gate.intentHeaders()).governing!;
+    const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+    // This glass ball's own goal governs its transitions: INT-PLANNING-SYSTEM (release 02's sole goal), not another intent.
+    const planningIntent = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+    expect(planningIntent.intentId).toBe('INT-PLANNING-SYSTEM');
+    const governing = headerOf(planningIntent);
     const sent = (await svc.answerResearch({ goalId: g, needId: q.needId, actor: AUTHOR, method: 'registry read', claims: [claim('The registry lists 1,310 independent veterinary clinics.')] })) as unknown as { intent: unknown; verifyItem: { id: string } };
     expect(sent.intent).toEqual(governing);
     const { getWorkItem } = await import('../server/repos/workQueue.ts');
     const item = await getWorkItem(sent.verifyItem.id);
     expect((item?.payload as { ownerIntent?: { digest: string; verbatim: string } }).ownerIntent?.digest).toBe(governing.digest);
-    expect(String((item?.payload as { instructions?: string }).instructions)).toContain((await gate.governing())!.verbatim.slice(0, 60));
+    expect(String((item?.payload as { instructions?: string }).instructions)).toContain(planningIntent.verbatim.slice(0, 60));
   }, 180_000);
 
   it('a revision that carries no intent is not handed to a reviewer: the dispatch is held, recorded and routed', async () => {
@@ -1002,7 +1006,7 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     const { nextIntentVersion } = await import('../server/domain/instructionFidelity.ts');
     const { insertIntent } = await import('../server/repos/intents.ts');
     const q = (await svc.openQuestions(g)).find((one) => one.submitted.length > 0)!;
-    const prior = (await gate.governing())!;
+    const prior = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
     // The owner corrects the instruction: a new version of the same intent, chained to the old.
     const corrected = nextIntentVersion({ intentId: prior.intentId, verbatim: `${prior.verbatim} (corrected in test)`, sourceLocator: 'tests/sessionPlanningPath.test.ts (release 03 probe)', actor: 'owner', actorKind: 'OWNER', createdAt: new Date().toISOString(), scope: prior.scope, observableOutcome: prior.observableOutcome }, prior);
     await insertIntent(corrected);
@@ -1020,10 +1024,15 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect(((await getWorkItem(again.verifyItem.id))?.payload as { ownerIntent?: { version: number } }).ownerIntent?.version).toBe(corrected.version);
     const judged = await svc.verifyResearch({ goalId: g, needId: q.needId, verifier: REVIEWER, verdicts: again.claims.map((c) => ({ claimId: c.claimId, supportsClaim: true, scopeMatch: match, note: 'registry read' })), sufficiency: 'SUFFICIENT' });
     expect(judged.phase).toBe('VERIFIED');
+    // The continuation handed out after the correction carries the corrected words; none still waiting carries the old.
+    await svc.continuePlanning(g);
+    const { getDb } = await import('../server/db/database.ts');
+    const waiting = await getDb().all<{ payload: string }>(`SELECT payload FROM work_items WHERE work_type = 'PLAN_CONTINUE' AND state = 'QUEUED' AND correlation_id LIKE ?`, [`plan-continue:${g}:%`]);
+    for (const w of waiting) expect((JSON.parse(w.payload) as { ownerIntent?: { digest: string } }).ownerIntent?.digest).toBe(corrected.digest);
     // Restart: the governing objective is read back from the record, not from memory.
     await openDb(dbFile);
     gate.forgetIntentCache();
-    expect((await gate.governing())?.digest).toBe(corrected.digest);
+    expect((await gate.governing(gate.PLANNING_SYSTEM_INTENT))?.digest).toBe(corrected.digest);
   }, 240_000);
 
   it('one goal\'s plan cannot stand for the system objective, whatever the example; structural evidence can', async () => {
@@ -1037,7 +1046,37 @@ describe('the instruction referee governs planning transitions (release 03)', ()
       expect(v.violations[0]!.code).toBe('EXAMPLE_AS_SYSTEM');
     }
     expect(judgeClaim({ kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', intent: header as never, evidence: [{ kind: 'STRUCTURAL_CHECK', ref: 'planningReliability e2e' }], producer: 'probe' }, g0).verdict).toBe('PASS');
-    // A goal's own plan may still be judged as that goal's plan.
-    expect(judgeClaim({ kind: 'PROGRESS', subject: 'PROGRESS', intent: header as never, evidence: [{ kind: 'SINGLE_GOAL_PLAN', ref: 'one goal' }], producer: 'probe' }, g0).verdict).toBe('REFUSE');
   });
+
+  it('unfaithful work is held at dispatch for what it aims at and what it claims, not only for its stamp', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+    const current = headerOf((await gate.governing(gate.PLANNING_SYSTEM_INTENT))!);
+    // Carries the current intent, but aims at a milestone the owner did not ask for.
+    expect(await svc.refereeHold(g, 'probe_milestone', 'EXECUTION', { kind: 'REVISION', ref: `probe:${g}:milestone`, carries: current, optimizes: 'SOFTWARE_RELEASE' })).toMatch(/OPTIMIZES_MILESTONE/);
+    // Carries the current intent, but claims a queue-clearance date as the plan's readiness.
+    expect(await svc.refereeHold(g, 'probe_claim', 'EXECUTION', { kind: 'REVISION', ref: `probe:${g}:claim`, carries: current }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [], dateKind: 'QUEUE_CLEARANCE', producer: 'probe' })).toMatch(/instruction gate REFUSED .*QUEUE_AS_READINESS/);
+    // The faithful version of the same work proceeds.
+    expect(await svc.refereeHold(g, 'probe_faithful', 'EXECUTION', { kind: 'REVISION', ref: `probe:${g}:faithful`, carries: current, optimizes: 'PLAN_CONSTRUCTION' }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [], producer: 'probe' })).toBeNull();
+  }, 60_000);
+
+  it('an unreadable governing objective holds the transition with its reason and routes the failure; other work continues once it is readable', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    await getDb().run('ALTER TABLE owner_intents RENAME TO owner_intents_unreadable');
+    gate.forgetIntentCache();
+    try {
+      const held = await svc.refereeHold(g, 'probe_unreadable', 'EXECUTION', { kind: 'TASK', ref: `probe:${g}:unreadable`, carries: null });
+      expect(held).toMatch(/reached no verdict|NO_GOVERNING_INTENT|UNBOUND/);
+    } finally {
+      await getDb().run('ALTER TABLE owner_intents_unreadable RENAME TO owner_intents');
+      gate.forgetIntentCache();
+    }
+    const fm = await (await import('../server/repos/failureMemory.ts')).listFailureEvents({ goalId: g, limit: 500 });
+    expect(fm.some((e) => /probe_unreadable/.test(JSON.stringify(e)))).toBe(true);
+    const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+    expect(await svc.refereeHold(g, 'probe_after', 'EXECUTION', { kind: 'TASK', ref: `probe:${g}:after`, carries: headerOf((await gate.governing(gate.PLANNING_SYSTEM_INTENT))!) })).toBeNull();
+  }, 60_000);
 });

@@ -316,14 +316,14 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   // rests on satisfied mechanisms, never on exhausted research; readiness is the structural standard.
   lap('readiness');
   const gate = await import('../intent/gate.ts');
-  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
+  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }, gate.PLANNING_SYSTEM_INTENT).catch(() => null);
   // The system claim the report would make (release 03): "the planner is ready" is shown only when the referee's gate
   // passes it on the structural rubric's own evidence — never on this goal's plan, its reviewer or a score. A refused or
   // unjudged claim is not shown as READY; the reason is.
   let structuralShown = structural;
   let readinessClaim: { verdict: string; violations: { code: string; detail: string }[] } | null = null;
   if (!('error' in structural) && structural.forecast.status === 'READY') {
-    const claim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'report_planner_ready', goalId }, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability ${structural.forecast.basis}` }], producer: 'planningReport' }).catch(() => null);
+    const claim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'report_planner_ready', goalId }, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability ${structural.forecast.basis}` }], producer: 'planningReport' }, gate.PLANNING_SYSTEM_INTENT).catch(() => null);
     readinessClaim = claim ? { verdict: claim.verdict, violations: claim.violations.map((v) => ({ code: v.code, detail: v.detail })) } : null;
     if (!claim || claim.verdict !== 'PASS') {
       const why = claim ? claim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict';
@@ -336,7 +336,12 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   lap('researchHandoff');
   const timing = { totalMs: stages.reduce((sum, x) => sum + x.ms, 0), stages, provenance: 'MEASURED' as const };
-  return { ...meter, timing, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+  // A progress claim the gate refused, or could not judge, is not shown as progress (release 03): the satisfied
+  // mechanisms are withheld with the reason, and what is unresolved stays visible.
+  const progressShown = progressClaim && progressClaim.verdict === 'PASS'
+    ? meter.progress
+    : { ...meter.progress, satisfied: [], withheld: { count: meter.progress.satisfied.length, reason: progressClaim ? progressClaim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict on the progress claim' } };
+  return { ...meter, progress: progressShown, timing, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(

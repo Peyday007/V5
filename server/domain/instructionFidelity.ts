@@ -463,7 +463,7 @@ export const POLICY = {
   EXAMPLE_NOT_SYSTEM: {
     id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'The mailer is one candidate or diagnostic example. It cannot replace either system objective.',
     // A system objective is about Brain across objectives: one goal's plan, ready or not, establishes nothing about it.
-    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS', 'PROGRESS'],
+    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS'],
   },
 } satisfies Record<string, ProxyPolicy>;
 export const PROXY_POLICIES: readonly ProxyPolicy[] = Object.values(POLICY);

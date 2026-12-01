@@ -35,8 +35,8 @@ import {
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
 
-import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from './registry.ts';
-export { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry };
+import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from './registry.ts';
+export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry };
 
 let cache: { at: number; intents: OwnerIntent[] } | null = null;
 const CACHE_MS = 30_000;
