@@ -15,7 +15,7 @@ import { REVISION_SCHEMA } from '../domain/sessionPlanning.ts';
 
 export { REVISION_SCHEMA };
 
-async function goalProject(goalId: string): Promise<string> {
+export async function goalProject(goalId: string): Promise<string> {
   const goal = await getWorkstream(goalId);
   if (!goal?.projectId) throw notFoundError();
   return goal.projectId;
@@ -26,7 +26,7 @@ async function goalProject(goalId: string): Promise<string> {
  * PLAN_CONTINUE item (the planning work a continuation queued), which authorizes this goal's planning writes and
  * nothing else (like a PLAN_REVIEW lease authorizes one review).
  */
-async function authorizePlanningWrite(principal: Principal, projectId: string, goalId: string): Promise<void> {
+export async function authorizePlanningWrite(principal: Principal, projectId: string, goalId: string): Promise<void> {
   if (decideProjectAccess(principal, projectId, 'WRITE', 'operator:act').allowed) return;
   await authorize(principal, projectId, 'WRITE', 'queue:complete');
   const { leasedContinuationFor } = await import('../services/planning/sessionPlanning.ts');
