@@ -74,3 +74,21 @@ describe('figures across sources (release 02, item 9)', () => {
     expect(JSON.stringify(usd)).not.toContain('74');
   });
 });
+
+describe('decision-ready openings are read from the funnel passes', () => {
+  it('counts each opening once, at the first pass that found it ready (screening never says READY)', async () => {
+    const { readyFromPasses } = await import('../server/services/research/researchOperation.ts');
+    const passes = [
+      { at: '2026-12-01T09:16:17.181Z', ready: ['cop_a', 'cop_b'] },
+      { at: '2026-11-30T09:16:17.181Z', ready: ['cop_a'] },
+      { at: '2026-11-29T09:16:17.181Z' },
+    ];
+    expect(readyFromPasses(passes)).toEqual([
+      { opportunityId: 'cop_a', at: '2026-11-30T09:16:17.181Z' },
+      { opportunityId: 'cop_b', at: '2026-12-01T09:16:17.181Z' },
+    ]);
+    const reading = toolkitReading({ now, reads: [], changes: [], needs: [], decisions: [], claims: [], decisionValue: new Map(), answered: new Map(), ready: readyFromPasses(passes), taskMinutes: [] } as never);
+    expect(reading.decisionReady.ready.value).toBe(2);
+    expect(reading.decisionReady.perDayLast7.value).toBeCloseTo(2 / 7);
+  });
+});

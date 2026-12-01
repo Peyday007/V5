@@ -2785,18 +2785,22 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     if (best < target.remainingCents / 100) {
       const ifResearchHolds = awaitingDive.length > 0 ? reachOf(new Set(awaitingDive.map(({ one }) => one))) : best;
       if (ifResearchHolds >= target.remainingCents / 100) pendingDives = awaitingDive.map(({ one }) => one.opportunity.title);
-      else if (oneBuyerShown.length > 0) {
-        /*
-         * One named payer's one order is the only buyer shown, and nobody has looked for others: whether more
-         * buyers exist is unknown, not refuted, so the shortfall is the market's volume to research — never an
-         * infeasibility, and never the close rate, which no answer could make reach (planning-system release
-         * 02, mv-03: one $4,800 purchase order against $15,000 read "cannot reach" and named CONVERSION).
-         */
-        const at = links.findIndex((one) => one.link === 'MARKET_VOLUME');
-        const volume = { link: 'MARKET_VOLUME' as ChainLink, ok: false, basis: `at most ${Math.round(best)} of the ${target.remainingCents / 100} ${target.currency} still needed from ${oneBuyerShown.map(({ one }) => `"${one.opportunity.title.slice(0, 50)}"`).join(', ')}, where one buyer is shown and nobody has established whether others buy` };
-        links.splice(at, 1);
-        links.unshift(volume);
-      } else constraintsFailed.push(`cannot reach the ${target.remainingCents / 100} ${target.currency} still needed${net ? ' (net of direct costs)' : ''} at prices buyers are shown to pay, even if every buyer it offers to agreed (at most ${Math.round(best)})`);
+      else {
+        if (oneBuyerShown.length > 0) {
+          /*
+           * One named payer's one order is the only buyer shown, and nobody has looked for others: whether more
+           * buyers exist is unknown, not refuted, so the decisive gap is the market's volume — never the close rate,
+           * which no answer could make reach (planning-system release 02, mv-03: one $4,800 purchase order against
+           * $15,000 named CONVERSION). The reach at shown prices still fails below: no second sale is assumed (§81).
+           */
+          const at = links.findIndex((one) => one.link === 'MARKET_VOLUME');
+          const volume = { link: 'MARKET_VOLUME' as ChainLink, ok: false, basis: `at most ${Math.round(best)} of the ${target.remainingCents / 100} ${target.currency} still needed from ${oneBuyerShown.map(({ one }) => `"${one.opportunity.title.slice(0, 50)}"`).join(', ')}, where one buyer is shown and nobody has established whether others buy` };
+          links.splice(at, 1);
+          links.unshift(volume);
+        }
+        // At prices buyers are shown to pay it still cannot reach: never assume a second sale (§81).
+        constraintsFailed.push(`cannot reach the ${target.remainingCents / 100} ${target.currency} still needed${net ? ' (net of direct costs)' : ''} at prices buyers are shown to pay, even if every buyer it offers to agreed (at most ${Math.round(best)})`);
+      }
     }
     bestReach = Math.max(bestReach, best);
     /*

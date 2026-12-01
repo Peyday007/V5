@@ -444,6 +444,13 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff, intent };
 }
 
+/** Each opening the funnel found ready, once, at the first pass that found it so (pure). */
+export function readyFromPasses(passes: ReadonlyArray<{ at: string; ready?: string[] }>): Array<{ opportunityId: string; at: string }> {
+  const first = new Map<string, string>();
+  for (const p of passes) for (const id of p.ready ?? []) if (!first.has(id) || Date.parse(p.at) < Date.parse(first.get(id)!)) first.set(id, p.at);
+  return [...first].map(([opportunityId, at]) => ({ opportunityId, at }));
+}
+
 /**
  * The agent toolkit's part of the report (release 02, item 14), read from rows: SOURCE_READ and SAVED_SOURCE_CHANGED
  * project events, the open needs, the screening decisions, the claims and the card facts.
@@ -485,7 +492,10 @@ async function toolkitOf(
   for (const f of facts) answered.set(f.opportunity_id, (answered.get(f.opportunity_id) ?? new Set()).add(f.field));
   const latest = ctx.passes[0];
   const decisionValue = new Map<string, number>((latest?.advanced ?? []).map((a) => [a.id, a.decisionValue] as [string, number]));
-  const ready = ctx.decisions.filter((d) => /READY|QUALIF/i.test(d.verdict)).map((d) => ({ opportunityId: d.opportunityId, at: d.decidedAt }));
+  // Readiness is what the funnel records (a pass's `ready` list), not a screening verdict — screening says PRIORITIZE,
+  // HOLD or REJECT and never READY. Each opening counts once, at the first pass that found it ready (production,
+  // 2026-12-01: the verdict read gave 0 beside a report listing one opening ready for planning).
+  const ready = readyFromPasses(ctx.passes);
   const taskMinutes = [...ctx.timing.values()]
     .filter((t) => t.startedAt && t.completedAt)
     .map((t) => (Date.parse(t.completedAt!) - Date.parse(t.startedAt!)) / 60_000)

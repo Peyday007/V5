@@ -2155,6 +2155,36 @@ async function main(): Promise<void> {
      * administrator, runs that goal's pass now — the same `runResearchFunnel` the tick runs — and prints what it
      * screened, advanced, deferred, rejected, audited and reopened.
      */
+    /*
+     * The research glass ball read on production (research-system release 02): the same `researchReport` the
+     * brain_research_report tool serves, printed as the lines a log can prove — the toolkit's reads and source
+     * changes, the eleven-link planning handoff, the stopped links, an honest hold, and the governing intent. Reads only.
+     */
+    case 'research report': {
+      const goal = rest[0];
+      if (!goal) fail('research report needs --subject wst_…');
+      const { researchReport } = await import('../server/services/research/researchOperation.ts');
+      const started = Date.now();
+      const r = (await researchReport(goal!)) as Record<string, any>;
+      const t = r['toolkit'];
+      console.log(`  research report ${goal} read in ${((Date.now() - started) / 1000).toFixed(1)} s`);
+      console.log(`  funnel passes ${r['funnel']?.passes} latest ${r['funnel']?.latest?.at ?? 'none'} shape ${JSON.stringify(r['funnel']?.latest?.shape ?? null)}`);
+      console.log(`  toolkit reads network=${t.reads.network.value} saved=${t.reads.saved.value} unreadable=${t.reads.unreadable.value} batchedCalls=${t.reads.batchedCalls.value} charsRead=${t.reads.charsRead.value} charsReturned=${t.reads.charsReturned.value} figureContradictions=${t.reads.figureContradictions.value}`);
+      console.log(`  toolkit claims accepted=${t.claims.accepted.value} rejected=${t.claims.rejected.value} contradicted=${t.claims.contradicted.value} staleFromSourceChange=${t.claims.staleFromSourceChange.value}`);
+      for (const c of t.sourceChanges.slice(0, 10)) console.log(`  source changed ${c.at} ${c.urlKey} retained=${c.retained} invalidated=${c.invalidated} unjudged=${c.unjudged} reopened=${c.reopened.length}`);
+      console.log(`  questions open=${t.questions.open} undirected=${t.questions.undirected}`);
+      for (const q of t.questions.list.slice(0, 5)) console.log(`  question ${q.opportunityId} link=${q.link} decision="${q.decision}" expectedValue=${q.expectedValue} why="${q.whyEvidenceInsufficient}"`);
+      for (const s of t.stoppedByLink) console.log(`  stopped by link ${s.link}: ${s.count}`);
+      console.log(`  decision ready ${t.decisionReady.ready.value} per day ${t.decisionReady.perDayLast7.value ?? 'UNKNOWN'} forecast days ${t.decisionReady.forecastDaysForAdvancing.value ?? 'UNKNOWN'}`);
+      for (const h of r['planningHandoff'] ?? []) console.log(`  handoff ${h.opportunityId} established=${h.established}/11 unknown=${JSON.stringify(h.unknown)} ${h.links.map((l: any) => `${l.link}:${l.status}`).join(', ')}`);
+      for (const s of (r['blockers']?.stoppedOpportunities ?? []).filter((o: any) => /HOLD/.test(o.stoppedBy)).slice(0, 3)) console.log(`  held ${s.opportunityId} ${String(s.stoppedBy).slice(0, 160)}`);
+      const g = r['consumed']?.gpu;
+      if (g) console.log(`  gpu ${g.status} usdPerHour=${g.usdPerHour?.value ?? '—'} todayUsd=${g.calendarDayUtcUsd?.value ?? '—'} rolling24hUsd=${g.rolling24hUsd?.value ?? '—'} costPerQualifiedOpportunity=${r['efficiency']?.costPerQualifiedOpportunity?.value ?? '—'}`);
+      console.log(`  bottleneck ${r['bottleneck']?.stage} — ${r['bottleneck']?.why}`);
+      const i = r['intent']?.governing;
+      if (i) console.log(`  governing intent ${i.intentId} v${i.version} ${i.digest}`);
+      break;
+    }
     case 'research funnel': {
       const { FUNNEL_EVENT, FUNNEL_EVERY_MS, runResearchFunnel } = await import('../server/services/research/researchOperation.ts');
       const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
