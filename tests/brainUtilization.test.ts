@@ -219,6 +219,15 @@ describe('the most important work fires first', () => {
     // A capacity refusal resolves by itself, so that bin is still executable work beside the fleet.
     await markDispatchDeferred(intent.id, { refusal: 'ACCOUNT_TARGETS_REACHED', message: 'test', retryAfterMs: 0 });
     expect((await idleCounts(anHourOn)).executableWork).toBe(beforeRefusal);
+    /*
+     * And any refusal the dispatcher deferred the intent on waits on that decision until its time, not as idle
+     * capacity (2026-12-01): an audit role no surface's next session could take was counted executable beside the
+     * very dispatcher that had just, correctly, declined to fire it.
+     */
+    await markDispatchDeferred(intent.id, { refusal: 'NO_ELIGIBLE_AUDIT_SESSION', message: 'test', retryAfterMs: 30 * 60_000 });
+    expect((await idleCounts()).executableWork).toBe(beforeRefusal - 1);
+    // Once it is due and still not fired, it is executable work again.
+    expect((await idleCounts(anHourOn)).executableWork).toBe(beforeRefusal);
     await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [unserved]);
     await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [intent.id]);
     const older = await make('older, ordinary', 5);

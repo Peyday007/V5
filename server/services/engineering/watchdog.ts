@@ -65,6 +65,12 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // the fifteen-minute window above held for a fraction of them and the
   // ROUTINES pool read "686 executable, 0 active against a target of 12:
   // capacity is unexplainedly idle" over work no Routine may be given.
+  //
+  // And, generally, a bin whose current intent the dispatcher deferred with a recorded refusal waits on that decision
+  // until its `next_attempt_at` — an audit role no surface's next session could take (NO_ELIGIBLE_AUDIT_SESSION),
+  // nothing claimable, an account at its target — not on idle capacity. One rule shared with the dispatcher rather
+  // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
+  // bounded by its own time, so a bin wrongly deferred is counted again the moment it is due and still not fired.
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -76,7 +82,10 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
            WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))`,
+             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?)`,
     [
       iso,
       iso,
@@ -85,6 +94,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       unroutedSince,
       new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
+      iso,
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
