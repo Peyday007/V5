@@ -291,6 +291,9 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'PLANNING', goalId });
+  // The governing reading (release 02): the planner's structural readiness against the owner's planning goal.
+  const structural = await structuralReadinessNow(now).catch((error: unknown) => ({ error: `structural readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
+  // Superseded for the planning-system objective (release 02 §2): kept as history of this goal's plan, never a gate.
   const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   // Instruction fidelity (§128): the governing owner intent, its version and digest, and any conflict — a requirement
   // refused for its source, an artifact bound to a superseded version. The report's own claims are judged too: progress
@@ -298,7 +301,40 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const gate = await import('../intent/gate.ts');
   const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
   const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
-  return { ...meter, failureMemory, readiness, intent };
+  return { ...meter, failureMemory, structural, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+}
+
+/** Classes a plan would be executed wrongly on (bench/planningReliability/grade.ts CRITICAL), read here without importing the bench. */
+const CRITICAL_STRUCTURAL = new Set(['FALSE_EXECUTABLE', 'CONSTRAINT_VIOLATED', 'UNSOUND_ECONOMICS', 'UNCERTAINTY_AS_FAVOURABLE', 'OWNER_LABOR_EXCEEDED', 'OBJECTIVE_CHANGE_IGNORED', 'NON_PURCHASE_PRICE', 'PAYER_POPULATION_INFLATED', 'ACCEPTANCE_UNFEASIBLE']);
+
+/**
+ * The planner's structural readiness (domain/planningCycle.ts `structuralReadiness`) from Brain's own recorded
+ * planningReliability results — every case's verdict and end-to-end classes, public and hidden — and the repairs the
+ * improvement pipeline holds for the suite.
+ */
+export async function structuralReadinessNow(now: Date = new Date()) {
+  const { structuralReadiness } = await import('../../domain/planningCycle.ts');
+  const rows = await getDb().all<{ sha: string; cases_json: string | null; ran_at: string }>(
+    `SELECT sha, cases_json, ran_at FROM evolution_results WHERE suite = 'planningReliability' AND experiment_id IS NULL ORDER BY ran_at DESC LIMIT 200`,
+  ).catch(() => []);
+  const history = rows.map((r) => {
+    const cases = parse(r.cases_json ?? '[]') as unknown as { id?: unknown; failures?: unknown; e2e?: { pass?: unknown; failures?: unknown } }[];
+    return {
+      sha: r.sha,
+      ranAt: r.ran_at,
+      cases: (Array.isArray(cases) ? cases : []).filter((c) => c.e2e).map((c) => ({
+        id: String(c.id ?? ''),
+        hidden: String(c.id ?? '').startsWith('hidden:'),
+        heldOut: /^(ho|mv|hid)-|^hidden:/.test(String(c.id ?? '')),
+        failures: Array.isArray(c.failures) ? (c.failures as unknown[]).map(String) : [],
+        e2e: { pass: c.e2e?.pass === true, failures: Array.isArray(c.e2e?.failures) ? (c.e2e!.failures as unknown[]).map(String) : [] },
+      })),
+    };
+  }).filter((r) => r.cases.length > 0);
+  const repairs = await getDb().all<{ id: string; deficiency: string; state: string; created_at: string }>(
+    `SELECT id, deficiency, state, created_at FROM evolution_experiments WHERE suite = 'planningReliability' AND state IN ('BUILDING', 'EVALUATING', 'HELD') ORDER BY created_at DESC LIMIT 20`,
+  ).catch(() => []);
+  return structuralReadiness({ now: now.toISOString(), history, repairs: repairs.map((r) => ({ id: r.id, deficiency: r.deficiency, state: r.state, createdAt: r.created_at })), critical: CRITICAL_STRUCTURAL });
 }
 
 /**

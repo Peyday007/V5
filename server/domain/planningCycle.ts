@@ -19,7 +19,7 @@
  * usage is never an invoice; a flat subscription is never divided into per-goal charges nobody billed.
  */
 import { estimateKind, schedule, type DurationSample, type PlanTask } from './deadlinePlan.ts';
-import { structuralReadiness } from './instructionFidelity.ts';
+import { structuralReadiness as intentStructuralReadiness } from './instructionFidelity.ts';
 
 // ------------------------------------------------------------------------------------- figures
 
@@ -852,7 +852,7 @@ export function planReadiness(input: ReadinessInput) {
 
   // --- the planner: the owner's structural standard. The benchmark result is evidence; no number is a threshold.
   const res = input.planner.result;
-  const structural = structuralReadiness({
+  const structural = intentStructuralReadiness({
     now: input.now,
     intent: input.planner.intent ?? null,
     knownFailures: input.planner.knownFailures ?? [],
@@ -1000,4 +1000,160 @@ export function estimateLink(name: string): string | null {
 
 function money(cents: number | null): string {
   return cents === null ? 'unstated' : `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}
+
+// ------------------------------------------------------------------------------------ structural readiness
+//
+// The planning system's governing objective (owner, 2026-12-01, objectives/programs/planning-system/release-02.md):
+// readiness is structural soundness of the plans Brain produces for unfamiliar objectives — judged case by case by the
+// complete rubric (the verdict level AND the end-to-end execution level of docs/COMPLETION-SPEC.md §3/§3a), with no
+// percentage finish line. A case is structurally sound only when it passes both; every remaining failure is a known
+// structural defect, grouped by its mechanism. The forecast is measured from Brain's own recorded evaluation history:
+// how often a repair lands, how many failing cases each fixes, and how often a case regresses.
+
+export const PLANNING_GOAL =
+  'Brain must reliably produce structurally sound, executable and defensible plans for unfamiliar objectives without requiring the owner to discover and repair obvious reasoning failures. Brain must preserve the exact objective, research important unknowns, compare meaningful strategies and combinations, expose assumptions, reconcile the economics and execution chain, assign delivery to available capabilities, review and improve the plan, correct defects and continue until no known critical structural defect remains.';
+export const PLANNING_GOAL_SOURCE = 'owner correction 2026-12-01T07:10:36Z, objectives/programs/planning-system/release-02.md';
+
+/** Records kept as history that may not govern the planning-system objective (release-02, IMMEDIATE CORRECTION 2). */
+export const SUPERSEDED_READINESS = [
+  'universal planner accuracy ≥ 0.90',
+  'the postcard plan’s readiness date',
+  'financial-goal probability',
+  'deployment and queue-clearance forecasts',
+  'Stripe or buyer-contact authorization',
+  'any completion claim derived from those',
+] as const;
+
+export interface StructuralCase {
+  id: string;
+  hidden: boolean;
+  heldOut?: boolean;
+  /** Verdict-level failure classes. */
+  failures: readonly string[];
+  /** End-to-end level: pass and its classes (VERDICT_INCORRECT when the verdict failed). */
+  e2e: { pass: boolean; failures: readonly string[] };
+}
+
+export interface StructuralResult {
+  sha: string;
+  ranAt: string;
+  cases: readonly StructuralCase[];
+}
+
+export interface StructuralInput {
+  now: string;
+  /** Recorded planningReliability results, any order. */
+  history: readonly StructuralResult[];
+  /** Repairs in the improvement pipeline for this suite (evolution experiments): id, what it repairs, state. */
+  repairs: readonly { id: string; deficiency: string; state: string; createdAt: string }[];
+  /** Critical classes (a plan that would be executed wrongly). */
+  critical: ReadonlySet<string>;
+}
+
+/** The structural failure classes of one case: its end-to-end classes, with the verdict classes behind VERDICT_INCORRECT. */
+export function structuralClasses(c: StructuralCase): string[] {
+  if (c.e2e.pass) return [];
+  const e2e = c.e2e.failures.filter((f) => f !== 'VERDICT_INCORRECT');
+  return [...new Set([...c.failures, ...e2e, ...(c.e2e.failures.length === 0 ? ['UNCLASSIFIED'] : [])])];
+}
+
+/** Readiness of the planner against the structural standard, with its measured repair throughput. Pure. */
+export function structuralReadiness(input: StructuralInput) {
+  const history = [...input.history].sort((a, b) => a.ranAt.localeCompare(b.ranAt));
+  const latest = history.at(-1) ?? null;
+  const failing = (latest?.cases ?? []).filter((c) => !c.e2e.pass);
+  const byMechanism = new Map<string, string[]>();
+  for (const c of failing) for (const k of structuralClasses(c)) byMechanism.set(k, [...(byMechanism.get(k) ?? []), c.id]);
+  const mechanisms = [...byMechanism.entries()]
+    .map(([mechanism, cases]) => ({ mechanism, critical: input.critical.has(mechanism), cases }))
+    .sort((a, b) => Number(b.critical) - Number(a.critical) || b.cases.length - a.cases.length);
+  const criticalCases = failing.filter((c) => structuralClasses(c).some((k) => input.critical.has(k))).length;
+
+  // --- throughput, from consecutive recorded results: a case that failed and now passes was repaired; one that
+  // passed and now fails regressed. Cases new to the set are neither.
+  const events: { at: string; fixed: number; regressed: number; sinceMin: number }[] = [];
+  let lastFixAt: string | null = history[0]?.ranAt ?? null;
+  for (let i = 1; i < history.length; i++) {
+    const before = new Map(history[i - 1]!.cases.map((c) => [c.id, c.e2e.pass] as const));
+    let fixed = 0;
+    let regressed = 0;
+    for (const c of history[i]!.cases) {
+      const was = before.get(c.id);
+      if (was === false && c.e2e.pass) fixed += 1;
+      if (was === true && !c.e2e.pass) regressed += 1;
+    }
+    if (fixed > 0 || regressed > 0) {
+      events.push({ at: history[i]!.ranAt, fixed, regressed, sinceMin: lastFixAt ? minutesBetween(lastFixAt, history[i]!.ranAt) : 0 });
+      if (fixed > 0) lastFixAt = history[i]!.ranAt;
+    }
+  }
+  const fixes = events.filter((e) => e.fixed > 0);
+  const intervals = fixes.map((e) => e.sinceMin).filter((m) => m > 0);
+  const fixedPerRepair = fixes.length ? fixes.reduce((s, e) => s + e.fixed, 0) / fixes.length : null;
+  const totalFixed = events.reduce((s, e) => s + e.fixed, 0);
+  const totalRegressed = events.reduce((s, e) => s + e.regressed, 0);
+  const regressionShare = totalFixed + totalRegressed > 0 ? totalRegressed / (totalFixed + totalRegressed) : null;
+  const evalGapMin = history.slice(1).map((r, i) => minutesBetween(history[i]!.ranAt, r.ranAt));
+
+  const remaining = failing.length;
+  const at = (min: number) => new Date(Date.parse(input.now) + min * 60_000).toISOString();
+  const enough = fixes.length >= MIN_MEASURED_SAMPLES && fixedPerRepair !== null && fixedPerRepair > 0 && regressionShare !== null && regressionShare < 1;
+  const forecast = !latest
+    ? { status: 'UNKNOWN' as const, earliest: null, expected: null, conservative: null, kind: 'UNKNOWN' as FigureKind, basis: 'no planningReliability result recorded', dependency: 'an Evolution eval', checkpoint: 'the next Evolution eval' }
+    : remaining === 0
+      ? { status: 'READY' as const, earliest: latest.ranAt, expected: latest.ranAt, conservative: latest.ranAt, kind: 'MEASURED' as FigureKind, basis: `every one of ${latest.cases.length} evaluated case(s) passes the complete structural rubric (sha ${latest.sha.slice(0, 7)})`, dependency: null, checkpoint: 'the next Evolution eval keeps it so (fresh unfamiliar cases included)' }
+      : enough
+        ? (() => {
+            const net = 1 - regressionShare!;
+            const repairsNeeded = remaining / fixedPerRepair!;
+            const best = Math.max(...fixes.map((e) => e.fixed));
+            const p25 = quantile(intervals, 0.25) ?? 0;
+            const p50 = quantile(intervals, 0.5) ?? 0;
+            const p90 = quantile(intervals, 0.9) ?? p50;
+            return {
+              status: 'NOT_READY' as const,
+              earliest: at(Math.ceil(remaining / best) * p25),
+              expected: at((repairsNeeded / net) * p50),
+              conservative: at((repairsNeeded / net) * p90),
+              kind: 'FORECAST' as FigureKind,
+              basis:
+                `${remaining} structurally failing case(s) across ${mechanisms.length} mechanism(s); measured over ${history.length} recorded result(s): ${fixes.length} repair(s) landed, ` +
+                `${fixedPerRepair!.toFixed(1)} case(s) fixed per repair (best ${best}), interval between repairs p25 ${Math.round(p25)} / p50 ${Math.round(p50)} / p90 ${Math.round(p90)} min (n ${intervals.length}), ` +
+                `regression share ${(regressionShare! * 100).toFixed(0)}% (${totalRegressed} regressed against ${totalFixed} fixed); evaluation every ${Math.round(quantile(evalGapMin, 0.5) ?? 0)} min (p50). ` +
+                'Assumes repairs keep landing at the measured rate against these mechanisms; new cases that expose new mechanisms move it later.',
+              dependency: null,
+              checkpoint: 'the next recorded Evolution eval (each one updates this)',
+            };
+          })()
+        : {
+            status: 'NOT_READY' as const,
+            earliest: null,
+            expected: null,
+            conservative: null,
+            kind: 'UNKNOWN' as FigureKind,
+            basis: `${remaining} structurally failing case(s); repair throughput not yet measured: ${fixes.length} repair(s) in ${history.length} recorded result(s) (need ${MIN_MEASURED_SAMPLES})`,
+            dependency: 'focused repair-and-evaluation cycles that land and are recorded (each recorded eval is one sample)',
+            checkpoint: 'the next recorded Evolution eval after a repair',
+          };
+
+  return {
+    goal: { text: PLANNING_GOAL, source: PLANNING_GOAL_SOURCE },
+    superseded: SUPERSEDED_READINESS,
+    baseline: latest
+      ? {
+          sha: latest.sha,
+          ranAt: latest.ranAt,
+          cases: latest.cases.length,
+          sound: latest.cases.length - remaining,
+          failing: failing.map((c) => ({ id: c.id, hidden: c.hidden, classes: structuralClasses(c) })),
+          criticalCases,
+          unfamiliar: { cases: latest.cases.filter((c) => c.hidden || c.heldOut).length, failing: failing.filter((c) => c.hidden || c.heldOut).length },
+        }
+      : null,
+    mechanisms,
+    repairs: input.repairs,
+    throughput: { results: history.length, repairs: fixes.length, fixedPerRepair, regressionShare, intervalsMin: intervals, events: events.slice(-10) },
+    forecast,
+  };
 }

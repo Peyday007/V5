@@ -556,6 +556,10 @@ export const EVENT_TYPES = [
   'GOAL_OBJECTIVE_PLAN_READ',
   // A watched page's text changed: a change row and a re-read were recorded, never a fact (feeds/watch.ts, §65).
   'WATCHED_SOURCE_CHANGED',
+  // One saved-source read by a research worker: from the saved snapshot or the network, and how much text (§126).
+  'SOURCE_READ',
+  // A saved source's text changed: dependent claims judged, openings reopened, goals told (sources/changes.ts).
+  'SAVED_SOURCE_CHANGED',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

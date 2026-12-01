@@ -1697,9 +1697,9 @@
    "interactsWith": [],
    "existing": {
     "paths": [
-     "server/domain/instructionFidelity.ts",
      "server/domain/planningCycle.ts",
-     "server/services/planning/planningMeter.ts"
+     "server/services/planning/planningMeter.ts",
+     "server/domain/instructionFidelity.ts"
     ],
     "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/planReadiness.test.ts -t \"forecasts clearing the known structural failures\""
    },
@@ -1716,7 +1716,7 @@
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
    "evidence": "npx vitest run tests/planReadiness.test.ts -t \"forecasts clearing the known structural failures\"",
-   "enforcement": "structuralReadiness + repairCycleSamples from failure_events",
+   "enforcement": "planningCycle.structuralReadiness (planning-system release 02, #1447) governs brain_planning_report.structural; per-goal planReadiness adds failure-memory mechanisms and measured repair cycles",
    "note": "",
    "lines": "L219-L229"
   },

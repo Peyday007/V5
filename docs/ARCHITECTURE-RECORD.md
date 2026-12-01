@@ -17894,8 +17894,8 @@ specification, test, forecast or claim to a version of what the owner said. The 
   `objectives/intents/registry.json`; its digests are the ones production stores (`npm run intent -- verify`,
   `GET /api/intents`, `brain_intent_status`, admin `intent show`). Governing now: `INT-PLANNER-READINESS` v2 (the
   correction; it supersedes v1, the planning-system assignment's outcome sentence — the earlier owner definition of the
-  planning outcome, which v2 restates as a stronger standard), `INT-PLANNING-SYSTEM` v1 (the planning-system process
-  sentence, not in conflict, still governing), `INT-FINANCIAL-90` v1 (the owner's prior 90% — brain-architecture line
+  planning outcome, which v2 restates as a stronger standard), `INT-PLANNING-SYSTEM` v2 (the planning-system goal
+  in the owner's release 02, superseding v1, the earlier planning-system outcome paragraph), `INT-FINANCIAL-90` v1 (the owner's prior 90% — brain-architecture line
   219, "if a goal explicitly requires a defensible 90% likelihood" — which governs only the money goals that require it)
   and `INT-INSTRUCTION-FIDELITY` v1 (this assignment, the policies' source). The 0.90 reading is stored as what it was:
   a DERIVED interpretation of `INT-FINANCIAL-90` (`HIST-PLANNER-RELIABILITY-090`), refused, so everything resting on
@@ -17943,7 +17943,8 @@ specification, test, forecast or claim to a version of what the owner said. The 
   READY_FOR_PLANNING handoff, packet completion and `brain_research_report`. Engineering: preflight (MCP and CLI), the
   Factory envelope and its plan and review prompts, the finish checker's `INTENT` row (`scripts/intent.ts
   finish-gate`), and Factory merge/deploy completion. Every report shows the governing intent id, version and digest.
-- **Readiness.** `planReadiness` applies the structural standard — complete rubric run, unfamiliar and hidden cases
+- **Readiness.** The governing reading is the planning-system release 02's `structuralReadiness` (`planningCycle.ts`, #1447:
+  the complete rubric case by case and measured repair throughput). `planReadiness` (per goal, kept as history) applies the structural standard — complete rubric run, unfamiliar and hidden cases
   tested, known critical structural defects, repairs in progress, measured repair cycles, and a date range for
   clearing them or the exact missing measurement and its smallest calibration. The `planningReliability` suite has no
   target; its results are evidence. COMPLETION-SPEC v1 is marked superseded and kept as history and as the rubric.

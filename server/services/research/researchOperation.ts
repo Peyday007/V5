@@ -435,7 +435,73 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
   const gate = await import('../intent/gate.ts');
   const completion = await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_report', goalId, projectId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `${finished} finished fragment(s)` }], producer: 'researchReport' }).catch(() => null);
   const intent = { ...(await gate.reportIntentBlock(goalId)), researchCompletionIsAPlan: false, reportClaims: completion ? { researchCompletion: { verdict: completion.verdict, setAsideAsNotAPlan: completion.setAside } } : null };
-  return { ...meter, opportunityModels: await opportunityModels(meter, readings[0] ?? null), failureMemory, intent };
+  const toolkit = await toolkitOf(projectId, now, { needs, decisions, claims: meter, timing, passes });
+  const models = await opportunityModels(meter, readings[0] ?? null);
+  // The planning handoff (release 02, item 8): each opening ready for planning carries all eleven structural links,
+  // each ESTABLISHED (a sourced fact), ESTIMATE or explicitly UNKNOWN — never silently assumed.
+  const readyIds = new Set(meter.found.readyForPlanning.map((r) => r.opportunityId));
+  const planningHandoff = models.filter((m) => readyIds.has(m.opportunityId)).map((m) => handoffLinks(m));
+  return { ...meter, opportunityModels: models, failureMemory, toolkit, planningHandoff, intent };
+}
+
+/**
+ * The agent toolkit's part of the report (release 02, item 14), read from rows: SOURCE_READ and SAVED_SOURCE_CHANGED
+ * project events, the open needs, the screening decisions, the claims and the card facts.
+ */
+async function toolkitOf(
+  projectId: string,
+  now: Date,
+  ctx: { needs: NeedRow[]; decisions: DecisionRow[]; claims: unknown; timing: Map<string, { queuedAt: string | null; startedAt: string | null; completedAt: string | null }>; passes: FunnelPassRecord[] },
+) {
+  const { toolkitReading } = await import('../../domain/researchMeter.ts');
+  const db = getDb();
+  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const events = await db
+    .all<{ event_type: string; payload: string; created_at: string }>(
+      `SELECT event_type, payload, created_at FROM project_events WHERE project_id = ? AND event_type IN ('SOURCE_READ', 'SAVED_SOURCE_CHANGED') AND created_at >= ? ORDER BY created_at DESC LIMIT 20000`,
+      [projectId, since],
+    )
+    .catch(() => []);
+  const reads = events.filter((e) => e.event_type === 'SOURCE_READ').map((e) => ({ at: e.created_at, ...json<Record<string, unknown>>(e.payload, {}) }));
+  const changes = events
+    .filter((e) => e.event_type === 'SAVED_SOURCE_CHANGED')
+    .map((e) => {
+      const p = json<Record<string, unknown>>(e.payload, {});
+      return { at: e.created_at, urlKey: String(p['urlKey'] ?? ''), retained: (p['retained'] as string[]) ?? [], invalidated: (p['invalidated'] as string[]) ?? [], unjudged: (p['unjudged'] as string[]) ?? [], reopened: (p['reopened'] as Array<{ opportunityId: string }>) ?? [] };
+    });
+  const claimRows = await db
+    .all<Record<string, unknown>>(
+      `SELECT c.accepted, c.contradiction_state FROM research_claims c JOIN research_orchestrations o ON o.id = c.orchestration_id WHERE o.project_id = ? ORDER BY c.created_at DESC LIMIT 5000`,
+      [projectId],
+    )
+    .catch(() => []);
+  const facts = await db
+    .all<{ opportunity_id: string; field: string }>(
+      `SELECT f.opportunity_id, f.field FROM cash_card_facts f JOIN research_claims c ON c.id = f.claim_id WHERE f.project_id = ? AND f.kind = 'EVIDENCE' AND c.accepted = 1 AND c.invalidation_met_at IS NULL`,
+      [projectId],
+    )
+    .catch(() => []);
+  const answered = new Map<string, Set<string>>();
+  for (const f of facts) answered.set(f.opportunity_id, (answered.get(f.opportunity_id) ?? new Set()).add(f.field));
+  const latest = ctx.passes[0];
+  const decisionValue = new Map<string, number>((latest?.advanced ?? []).map((a) => [a.id, a.decisionValue] as [string, number]));
+  const ready = ctx.decisions.filter((d) => /READY|QUALIF/i.test(d.verdict)).map((d) => ({ opportunityId: d.opportunityId, at: d.decidedAt }));
+  const taskMinutes = [...ctx.timing.values()]
+    .filter((t) => t.startedAt && t.completedAt)
+    .map((t) => (Date.parse(t.completedAt!) - Date.parse(t.startedAt!)) / 60_000)
+    .filter((m) => Number.isFinite(m) && m >= 0);
+  return toolkitReading({
+    now: now.toISOString(),
+    reads: reads as never,
+    changes,
+    needs: ctx.needs,
+    decisions: ctx.decisions,
+    claims: claimRows.map((c) => ({ accepted: Number(c['accepted'] ?? 0), contradiction_state: String(c['contradiction_state'] ?? 'UNCHALLENGED') })) as never,
+    decisionValue,
+    answered,
+    ready,
+    taskMinutes,
+  });
 }
 
 /**
@@ -443,6 +509,31 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
  * is advancing — each dimension read off its engine card, with how it scales from the plan's allocation. Bounded so
  * the report stays readable; every other opening's model is the same read on demand.
  */
+/** The eleven links (release 02, item 8) read from an opportunity model's own dimensions. */
+const LINK_DIMENSIONS: ReadonlyArray<[string, string[]]> = [
+  ['payer', ['payer']],
+  ['reachable buyer', ['access']],
+  ['problem and demand', ['why']],
+  ['capture mechanism', ['monetize']],
+  ['offer and price', ['payment']],
+  ['market volume', ['capacity']],
+  ['acquisition path', ['acquisition']],
+  ['fulfilment', ['fulfilment']],
+  ['costs and capacity', ['costs', 'capital']],
+  ['payment and settlement', ['timeToPayment']],
+  ['obligations and exposure', ['obligations', 'exposure']],
+];
+
+export function handoffLinks(model: { opportunityId: string; title: string; dimensions: Array<{ key: string; status: string; resolveBy: string | null }> }) {
+  const byKey = new Map(model.dimensions.map((d) => [d.key, d]));
+  const links = LINK_DIMENSIONS.map(([link, keys]) => {
+    const dims = keys.map((k) => byKey.get(k)).filter((d): d is NonNullable<typeof d> => Boolean(d));
+    const status = dims.length === 0 || dims.some((d) => d.status === 'UNKNOWN') ? 'UNKNOWN' : dims.every((d) => d.status === 'FACT') ? 'ESTABLISHED' : 'ESTIMATE';
+    return { link, status, resolveBy: dims.find((d) => d.status !== 'FACT')?.resolveBy ?? null };
+  });
+  return { opportunityId: model.opportunityId, title: model.title, links, unknown: links.filter((l) => l.status === 'UNKNOWN').map((l) => l.link), established: links.filter((l) => l.status === 'ESTABLISHED').length };
+}
+
 async function opportunityModels(meter: ReturnType<typeof researchMeter>, reading: PlanReadingRecord | null) {
   const ids = [...new Set([...meter.found.readyForPlanning.map((r) => r.opportunityId), ...meter.researching.why.map((w) => w.opportunityId)])].slice(0, 12);
   if (ids.length === 0) return [];

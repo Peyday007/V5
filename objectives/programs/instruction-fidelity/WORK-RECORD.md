@@ -102,7 +102,7 @@ corrections (commit after `60214ad`).
 | P5 finish checker | PARTIAL | a ledger is bound to its intent by its own words (stale → refused); only the production host or `scripts/intent-live-proof.mjs` (a production run's own log) counts as production; a ledger asking for production needs production evidence. OPEN: an assignment absent from the registry binds to nothing, and a requirement not worded as production/live can close on tests |
 | P6 review/revision record-only | by design | approval is never evidence; finalization re-judges |
 | P7 readiness inputs | RESOLVED | planning events only; critical by family; repairs in progress are undelivered improvement candidates, not observations |
-| C1 non-conflicting sentence superseded | RESOLVED | "It must continue useful, authorized work …" governs under `INT-PLANNING-SYSTEM` v1; only its use as the definition of the planning outcome is superseded |
+| C1 non-conflicting sentence superseded | RESOLVED | the planning-system process and continuation obligation are `INT-PLANNING-SYSTEM`; the owner's own release 02 (2026-12-01T07:10:36Z) superseded v1 with v2 ("… correct defects and continue until no known critical structural defect remains"), so the obligation governs in the owner's newer words |
 | C2 cents vs dollars | RESOLVED | owner units (CTRL-07) |
 | C3 conditional rule | PARTIAL | the finalize path never qualifies a CONDITIONAL plan (existing qualification); P12 guards other claimants |
 | W2 a model can write a release file | OPEN | see Unresolved |
@@ -112,6 +112,16 @@ corrections (commit after `60214ad`).
 | NEW-2 registry versions rewritten | noted | restructured once before the first release (C1); immutable from the first release |
 | NEW-3 goal record as owner's words | OPEN | the goal record is created from the owner's objective, but a session can edit it |
 | NEW-4 reads seed intents | kept | an empty database is seeded through the same verified path as boot |
+
+## Merged with the parallel planning-system session (#1447)
+
+The owner sent the planning-system session an interim correction a minute before this assignment
+(`objectives/programs/planning-system/release-02.md`). #1447 built its structural readiness: `structuralReadiness` in
+`server/domain/planningCycle.ts`, read by `structuralReadinessNow` in `planningMeter.ts` — the complete rubric case by
+case, mechanisms, repairs in the pipeline and a forecast from measured repair throughput. That is section G's governing
+reading (`brain_planning_report.structural`); the per-goal `readiness` is kept as history (`governs: false`) and carries
+this control plane's no-threshold criteria. Release 02's goal is registered as `INT-PLANNING-SYSTEM` v2, an owner
+supersession of v1; the report carries both its `structural` reading and the `intent` block.
 
 ## Completed
 
