@@ -478,6 +478,17 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     await getDb().run(`UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?`, [newerFragment]);
     expect(await svc.closeJudgedVerifications(goalId, world.projectId)).toContain(older);
     expect((await getWorkItem(older))!.state).toBe('CANCELLED');
+
+    // The goal tick runs the same sweep on its own while the continuation is deferred under database pressure, for
+    // every goal with a queued judge item, at most once per JUDGE_SWEEP_MS.
+    const tick = await submit(4);
+    const tickClaim = ((await getWorkItem(tick))!.payload['claimIds'] as string[])[0]!;
+    const tickFragment = (await getDb().get<{ fragment_id: string }>(`SELECT fragment_id FROM research_claims WHERE id = ?`, [tickClaim]))!.fragment_id;
+    await getDb().run(`UPDATE research_fragments SET status = 'BLOCKED' WHERE id = ?`, [tickFragment]);
+    const at = new Date(Date.now() + 60 * 60_000);
+    expect((await svc.sweepPlanningJudges(at)).cancelled).toContain(tick);
+    expect((await getWorkItem(tick))!.state).toBe('CANCELLED');
+    expect(await svc.sweepPlanningJudges(new Date(at.getTime() + 1000))).toEqual({ cancelled: [], reissued: [] });
   }, 240_000);
 
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {

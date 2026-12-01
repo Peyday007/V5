@@ -6919,6 +6919,12 @@ export async function advanceGoalPlans(
       WHERE w.target_metric IS NOT NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
       ORDER BY last_read_at, w.created_at, w.id`,
   );
+  // The planning judge sweep runs under pressure too: it only cancels moot and moves stranded review/verification
+  // items, and the continuation that also runs it is skipped while the database sheds (sessionPlanning.ts).
+  {
+    const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
+    await sweepPlanningJudges(now).catch((e) => console.warn(`planning judge sweep failed: ${String((e as Error)?.message ?? e)}`));
+  }
   let read = 0;
   let outcomes = 0;
   let asked = 0;
