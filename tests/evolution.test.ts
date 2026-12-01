@@ -254,3 +254,22 @@ describe('a verified cycle compared alternatives first', () => {
     ]);
   });
 });
+
+describe('a recorded case keeps its structural classes (planning-system release 02)', () => {
+  it('keeps verdict failure classes and the end-to-end result, classes only, and drops anything else', async () => {
+    const { parseBenchResult } = await import('../server/domain/evolution.ts');
+    const parsed = parseBenchResult({
+      suite: 'planningReliability', sha: 'abc1234', ref: null, metrics: { accuracy: 0.5 }, ranAt: '2026-12-01T00:00:00Z',
+      cases: [
+        { id: 'fam-02', pass: true, failures: [], e2e: { pass: false, failures: ['ESTIMATES_CONTRADICT'], reason: 'its adverse case…' } },
+        { id: 'hidden:hid-01', pass: false, failures: ['FALSE_EXECUTABLE', 'not a class'], e2e: { pass: false, failures: ['VERDICT_INCORRECT'] } },
+        { id: 'old', pass: true },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.result.cases[0]).toEqual({ id: 'fam-02', pass: true, score: 1, ms: 0, failures: [], e2e: { pass: false, failures: ['ESTIMATES_CONTRADICT'] } });
+    expect(parsed.result.cases[1]!.failures).toEqual(['FALSE_EXECUTABLE']);
+    expect(parsed.result.cases[2]).toEqual({ id: 'old', pass: true, score: 1, ms: 0 });
+  });
+});
