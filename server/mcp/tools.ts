@@ -56,6 +56,7 @@ import { DEADLINE_TOOLS } from './deadlineTools.ts';
 import { OPERATOR_TOOLS } from './operatorTools.ts';
 import { PLANNING_TOOLS } from './planningTools.ts';
 import { OWNER_NOTICE_TOOLS } from './ownerNoticeTools.ts';
+import { COORDINATOR_TOOLS } from './coordinatorTools.ts';
 import { INTENT_TOOLS } from './intentTools.ts';
 import { fetchSourceTool } from './sourceTools.ts';
 import { activeBinForWorker, confinementFor } from '../repos/bins.ts';
@@ -1079,6 +1080,7 @@ export const TOOLS: readonly McpTool[] = [
   // The owner's own Claude Code conversation reads the notices Brain records for it (owner,
   // 2026-11-13). Same array, same reason: project:read to read, checkpoints:write to mark delivered.
   ...OWNER_NOTICE_TOOLS,
+  ...COORDINATOR_TOOLS,
   // The instruction-fidelity control plane (§128): the governing owner intent, requirement provenance, the proxy gate
   // and the independent audit. Same array, same reason.
   ...INTENT_TOOLS,
