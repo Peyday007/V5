@@ -478,7 +478,7 @@ const HELP = `Usage: npm run admin -- <area> <command> [...] [--admin someone@ex
   brain-only show [<bin_…> …] | on | off   (Claude routines take only Brain-improvement work, §84)
   utilization show | run   (every capacity pool: waiting, running, capacity, idle beside work, §98)
   deadline  history | plan --text-b64 <json> | record --text-b64 <json>   (§113: measured estimates, staffing, learning)
-  intent    show | demonstrate <planning goal> [research goal]   (§128: governing owner intents; live fidelity verification)
+  intent    show | demonstrate <planning goal> [research goal] | resume <planning goal> [research goal]   (§128)
   free-lane show | run [ticks]             (free models do the displaced research, §85)
   sources   show [hours] | compare [n]     (how research reads public pages, and what each route recovered)
   capacity  show | adopt <user|email> <trig_…>
@@ -1655,6 +1655,27 @@ async function main(): Promise<void> {
       for (const r of st.requirements.slice(-20)) console.log(`  REQUIREMENT ${r.validity.padEnd(7)} ${r.requirementId} (${r.classification}, ${r.intent}) ${r.violations.map((v: { code: string }) => v.code).join(',')}`);
       break;
     }
+    case 'intent resume': {
+      // §128: resume both glass balls under the governing intent — a drifted contract is corrected first.
+      const planningGoal = rest[0];
+      const researchGoal: string = rest[1] ?? planningGoal ?? "";
+      if (!planningGoal || !researchGoal) throw new Error('intent resume <planning goal id> [research goal id]');
+      const failures: string[] = [];
+      const expect = (ok: boolean, what: string) => { console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
+      const { continuePlanning: cp0 } = await import('../server/services/planning/sessionPlanning.ts');
+      const { runResearchFunnel: rf0 } = await import('../server/services/research/researchOperation.ts');
+      // 10. resume both goals' useful work under the corrected objective (a drifted contract is corrected first).
+      const before = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
+      const cont = await cp0(planningGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      const fun = await rf0(researchGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      const after = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
+      console.log(`  contract of ${planningGoal}: v${before?.version} target ${before?.terms.targetCents} total ${before?.terms.totalSpendCapCents} pre-proof ${before?.terms.preProofSpendCapCents} → v${after?.version} target ${after?.terms.targetCents} total ${after?.terms.totalSpendCapCents} pre-proof ${after?.terms.preProofSpendCapCents}`);
+      console.log(`  planning resumed: ${'error' in cont ? cont.error : `${cont.continuation.status} — ${cont.continuation.reason.slice(0, 200)}; queued research ${cont.queued.research.length}; intent ${JSON.stringify(cont.intent ?? null)}`}`);
+      console.log(`  research resumed: ${'error' in fun ? fun.error : `${fun.recorded ? 'pass recorded' : fun.reason}; intent ${JSON.stringify((fun as { intent?: unknown }).intent ?? null)}`}`);
+      expect(!('error' in cont) && !('error' in fun), 'both goals continued under the governing intent');
+      if (failures.length) throw new Error(`intent resume: ${failures.join('; ')}`);
+      break;
+    }
     case 'intent demonstrate': {
       // §128 live verification, nondestructive: reads two live goals, proposes one refused and one valid requirement
       // (append-only rows, tagged DEMO-), judges a stale completion claim and a proxy DONE, and resumes both goals.
@@ -1673,18 +1694,7 @@ async function main(): Promise<void> {
       // 3–4. one live planning goal and one live research goal, the same intent version and digest.
       const { planningReport } = await import('../server/services/planning/planningMeter.ts');
       const { researchReport } = await import('../server/services/research/researchOperation.ts');
-      // Each goal's own work is bound to the governing intent by its continuation and funnel pass.
-      const { continuePlanning: cp0 } = await import('../server/services/planning/sessionPlanning.ts');
-      const { runResearchFunnel: rf0 } = await import('../server/services/research/researchOperation.ts');
-      // 10. resume both goals' useful work under the corrected objective (a drifted contract is corrected first).
-      const before = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
-      const cont = await cp0(planningGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
-      const fun = await rf0(researchGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
-      const after = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
-      console.log(`  contract of ${planningGoal}: v${before?.version} target ${before?.terms.targetCents} total ${before?.terms.totalSpendCapCents} pre-proof ${before?.terms.preProofSpendCapCents} → v${after?.version} target ${after?.terms.targetCents} total ${after?.terms.totalSpendCapCents} pre-proof ${after?.terms.preProofSpendCapCents}`);
-      console.log(`  planning resumed: ${'error' in cont ? cont.error : `${cont.continuation.status} — ${cont.continuation.reason.slice(0, 200)}; queued research ${cont.queued.research.length}; intent ${JSON.stringify(cont.intent ?? null)}`}`);
-      console.log(`  research resumed: ${'error' in fun ? fun.error : `${fun.recorded ? 'pass recorded' : fun.reason}; intent ${JSON.stringify((fun as { intent?: unknown }).intent ?? null)}`}`);
-      expect(!('error' in cont) && !('error' in fun), 'both goals continued under the governing intent');
+      // Each goal's own work was bound to the governing intent by its continuation and funnel pass (`intent resume`).
       const pr = await planningReport(planningGoal);
       const rr = await researchReport(researchGoal);
       const ph = pr.intent?.governing ?? null;
