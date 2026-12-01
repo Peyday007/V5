@@ -750,11 +750,29 @@ async function report(): Promise<void> {
   );
   for (const e of events.reverse()) console.log(`  event       ${e.created_at} ${e.kind} ${e.summary.slice(0, 220)}`);
   await outcomeInputs(goalId).catch((error: unknown) => console.log(`  outcome     unreadable: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
-  // Readiness against the recorded criteria (COMPLETION-SPEC §4 planner; §2/§3b + contract current plan).
+  // The governing reading (release 02): the planner's structural readiness against the owner's planning goal.
+  const st = r.structural;
+  if ('error' in st) console.log(`  structural  ${st.error}`);
+  else {
+    console.log(`  structural  goal "${st.goal.text}" [${st.goal.source}]`);
+    console.log(`  structural  superseded (history, not governing): ${st.superseded.join('; ')}`);
+    const b = st.baseline;
+    console.log(`  structural  baseline ${b ? `${b.sound}/${b.cases} cases structurally sound, ${b.cases - b.sound} failing (${b.criticalCases} with a critical class); unfamiliar ${b.unfamiliar.cases - b.unfamiliar.failing}/${b.unfamiliar.cases} sound; sha ${b.sha.slice(0, 7)} at ${b.ranAt}` : 'no recorded result'}`);
+    for (const m of st.mechanisms) console.log(`  structural  mechanism ${m.mechanism}${m.critical ? ' (critical)' : ''}: ${m.cases.length} case(s) ${m.cases.slice(0, 12).join(', ')}${m.cases.length > 12 ? ' …' : ''}`);
+    for (const x of st.repairs) console.log(`  structural  repair ${x.id} ${x.state} since ${x.createdAt}: ${x.deficiency.slice(0, 160)}`);
+    const t = st.throughput;
+    console.log(`  structural  throughput ${t.results} recorded result(s), ${t.repairs} repair(s) landed, fixed/repair ${t.fixedPerRepair === null ? '?' : t.fixedPerRepair.toFixed(1)}, regression share ${t.regressionShare === null ? '?' : (t.regressionShare * 100).toFixed(0) + '%'}, intervals ${t.intervalsMin.map((m) => Math.round(m)).join('/') || 'none'} min`);
+    const f = st.forecast;
+    console.log(`  structural  forecast ${f.status} (${f.kind}) earliest=${f.earliest ?? '—'} expected=${f.expected ?? '—'} conservative=${f.conservative ?? '—'}`);
+    console.log(`  structural  basis ${f.basis.slice(0, 700)}`);
+    if (f.dependency) console.log(`  structural  dependency ${f.dependency}`);
+    if (f.checkpoint) console.log(`  structural  checkpoint ${f.checkpoint}`);
+  }
+  // Superseded readiness of this goal's own plan: history only (release 02).
   const rd = r.readiness;
   if ('error' in rd) console.log(`  readiness   ${rd.error}`);
   else {
-    for (const c of rd.criteria) console.log(`  readiness   criterion ${c.id}: ${c.text} [${c.source}]`);
+    console.log('  readiness   (superseded by structural readiness, owner correction 2026-12-01; history only, never a gate)');
     console.log(`  readiness   planner ${rd.planner.status}: ${rd.planner.measured}${rd.planner.dependency ? `; needs ${rd.planner.dependency}` : ''}${rd.planner.checkpoint ? `; next ${rd.planner.checkpoint}` : ''}`);
     const f = rd.currentPlan.forecast;
     console.log(`  readiness   plan ${f.status} (${f.kind}) revision=${rd.currentPlan.revisionId ?? 'none'} earliest=${f.earliest ?? '—'} latest=${f.latest ?? '—'} confidence=${f.confidence === null ? '—' : f.confidence.toFixed(2)}`);

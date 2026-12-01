@@ -403,3 +403,26 @@ describe('R-PORTFOLIO-COST: research on an unfunded deal does not claim to chang
     for (const r of mine) expect(r.changesPlan).toBe(r.variable === 'directCost');
   });
 });
+
+describe('written agreements already held count toward the pathway (planning-system release 02, cycle 1)', () => {
+  // Reproduced from 11 of 14 ESTIMATES_CONTRADICT bench cases: three signed $900 retainers against a $2,000 gap netted
+  // ~$10 at the pathway's low corner, because only new deals at the measured close were counted.
+  const retainer = modelled(opening({ id: 'cop_dental', title: 'Monthly bookkeeping retainer', payer: 'Dental practices', reachableChannel: 'existing clients', offerScope: 'monthly books', priceCents: 90_000 }), {
+    price: evidence(900), directCost: evidence(450), daysToCash: evidence(7), close: unknown(0.02, 0.5), agreed: true, agreedValue: 2700, agreedDeals: 3,
+  });
+  it('the signed value, less the cost of delivering it, is in every corner whose settlement lands inside the days left', () => {
+    const p = pathwayOf(retainer, null, { ...ctx, remaining: 2000 });
+    // Net: 2,700 agreed less 3 × 450 still to deliver = 1,350, before any new deal.
+    expect(p.contribution.p10).toBeGreaterThanOrEqual(1350);
+    expect(p.gross.p10).toBeGreaterThanOrEqual(2700);
+  });
+  it('agreements that settle after the deadline count nowhere', () => {
+    const late = pathwayOf({ ...retainer, daysToCash: evidence(40) }, null, { ...ctx, remaining: 2000, daysLeft: 19 });
+    expect(late.contribution.p10).toBe(0);
+    expect(late.gross.p50).toBe(0);
+  });
+  it('no agreements: the contribution is exactly the new deals, as before', () => {
+    const none = pathwayOf({ ...retainer, agreed: false, agreedValue: 0, agreedDeals: 0 }, null, { ...ctx, remaining: 2000 });
+    expect(none.contribution.p10).toBeLessThan(1350);
+  });
+});

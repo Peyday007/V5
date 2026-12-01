@@ -260,3 +260,50 @@ Plan readiness is **not** proven by these corrections. Earliest point a qualifyi
 PLAN_VERIFY runs, bounded by the known-work drain ≈ 2026-12-02 12:06 Detroit, and only if research has raised an opening
 to the 90 % bound by then — which no measurement yet supports. Owner-only: CONTACT_BUYER authority and a Stripe key
 for the business goal's execution (not for these corrections).
+
+## Release 02 — the planning glass ball's governing goal (owner correction, 2026-12-01T07:10:36Z)
+
+Recorded verbatim: `objectives/programs/planning-system/release-02.md`. Governing goal (`PLANNING_GOAL`,
+`server/domain/planningCycle.ts`, shown in the production report as `structural.goal`): structurally sound, executable
+and defensible plans for unfamiliar objectives, judged by the complete rubric (verdict AND end-to-end), with no
+percentage finish line. **Superseded, kept as history, never governing**: the universal ≥ 0.90 planner accuracy, the
+postcard plan's readiness date, financial-goal probability, deployment/queue forecasts, Stripe/contact authority, and any
+completion claim derived from them (`SUPERSEDED_READINESS`; the earlier `readiness` section is now `governs: false`).
+
+### Structural baseline (local public run on e976805, 2026-12-01 07:10Z; 40 public cases)
+
+Verdict level 36/40, but end-to-end **23/40 structurally sound**; production's 50-case result (public + 10 hidden,
+55653d6) was 42/50 verdict and 28/50 end to end. Mechanisms on the public set:
+
+| mechanism | cases |
+|---|---|
+| ESTIMATES_CONTRADICT (economics do not reconcile) | 14: fam-02, 03, 08, 12, 13, 14, 16, 17, 18, ho-02, 03, 09, 14, 16 |
+| UNSUPPORTED_REACH | 2: fam-15, ho-03 |
+| UNJUSTIFIED_REFUSAL | 2: mv-03, mv-04 |
+
+### Repair cycle 1 — signed agreements ignored by the pathway contribution (measured)
+
+- Earliest mechanism: `contributionOf` (server/services/goals/pathways.ts) counted only new deals at the measured
+  close, so an opening whose written agreements already covered the gap netted ~$0 at the low corner while the
+  simulation's adverse case collected the agreements. 11 of the 14 contradicting cases rest on agreements.
+- Repair: `agreedContribution` adds the agreements' value (gross) and value less delivery cost (net, `agreedToward`,
+  the reading the engine and gate share) at each corner whose settlement lands inside the days left.
+- Result: **23 → 33 / 40 structurally sound, 10 fixed, 0 regressed**, verdict level unchanged (36/40).
+- Timing: diagnosis → repair 2.6 min (07:14:35 → 07:17:12Z); repair → evaluated 3.4 min (bench 147 s on 3 workers).
+- Remaining public failures (7, three mechanisms): reach/collections counted from openings the reading says cannot
+  transact (fam-15, ho-03, fam-17); the pathway low corner compounds every low (fam-13, fam-18); wrong blocker or a
+  refused viable marketplace (mv-03, mv-04). Hidden-case transfer is measured by the next production Evolution eval.
+
+### Coverage map (structural standard and historical failure classes)
+
+Session check codes, grader classes, failure-memory mechanisms and tests were mapped item by item. Gaps found, to be
+closed by later cycles: alternatives are not required for executable plans; settlement and continuing obligations are
+not steps; a posted price, a single payer and a substituted milestone have no session check; reviewer quality and
+improver search are unchecked; no bench case for inherited terms, assistant-written plans, physical work, software
+fulfiller with unowned human delivery, conditional-as-proven, or a reviewer approving an incomplete plan.
+
+### Release evidence
+
+PR #1445 (scheduling fix) merged as c21590d, but Deploy 46593840069 was refused: the Postgres suite failed on
+`rehearsalPositive` ("the search completes"), the same load-sensitive search that failed SQLite on 37dd4f2. It blocks
+releases (3 of the last 6 deploys), so it is being repaired in parallel on `claude/rehearsal-load-determinism`.

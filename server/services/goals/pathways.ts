@@ -60,6 +60,7 @@
 import { commercialRealityOf } from './commercialReality.ts';
 import { fulfillerParty } from '../../domain/operatingModel.ts';
 import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
+import { agreedToward } from '../cash/towardTarget.ts';
 import { payerNounWords } from '../cash/volume.ts';
 import type { VariableProvenance } from '../../domain/scenario.ts';
 import type { GoalPortfolio } from './portfolio.ts';
@@ -802,8 +803,12 @@ export function pathwayOf(
   // The quantity transforms the strategy (§93): a share that needs more prospects a day than the channel reaches is a channel problem, so the channel is what changes.
   if (fit.lever.variable === 'CHANNEL') gaps.push('REACH_SHORTFALL');
   const moves = constructMoves({ one, gaps, fit, revenuePerDeal, fulfilmentCost, net, remaining: input.remaining, daysLeft: input.daysLeft, currency: input.currency, constructed, permissionsMissing: input.permissionsMissing, produces, paysOnce: !!judged?.paysOnce || !!judged?.competitiveAward, daysToCash: lowOf(daysToCash) });
-  const contribution = contributionOf({ net: quantNet, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') });
-  const gross = contributionOf({ net: revenuePerDeal, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') });
+  // Written agreements already held are deals won, not deals to win: they count beside the new ones (planning-system
+  // release 02, 2026-12-01 — 11 of 14 ESTIMATES_CONTRADICT cases: the pathway netted ~0 while signed agreements
+  // covered the gap, because only new deals at the measured close were counted).
+  const agreed = agreedContribution(one, daysToCash, input.daysLeft, gaps.includes('CLOSED'));
+  const contribution = withAgreed(contributionOf({ net: quantNet, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.net);
+  const gross = withAgreed(contributionOf({ net: revenuePerDeal, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.gross);
   const notExecutable: string[] = [];
   const blocking: GapKind[] = ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED', 'NOT_A_PURCHASE', 'ONE_PAYER_REPEATS'];
   for (const gap of gaps) if (blocking.includes(gap)) notExecutable.push(GAP_LABEL[gap]);
@@ -1229,6 +1234,28 @@ function fitOf(input: {
  * size moves; a plan's outcome distribution is the quant engine's simulated
  * worlds alone (`composeGoalReadings`), and the render says so.
  */
+/**
+ * What the agreements already held bring, at each corner: their value (gross) and their value less the direct cost of
+ * delivering them (net, `agreedToward` — the one reading the engine and the gate share). Counted at a corner only when
+ * that corner's settlement lands inside the days left; an unknown settlement is not counted at the low corner. Pure.
+ */
+export function agreedContribution(one: ModelledOpportunity, daysToCash: PathFact, daysLeft: number, closed: boolean): { net: { p10: number; p50: number; p90: number }; gross: { p10: number; p50: number; p90: number } } {
+  const none = { p10: 0, p50: 0, p90: 0 };
+  if (closed || !(one.agreedDeals > 0) || !(one.agreedValue > 0)) return { net: none, gross: none };
+  const inside = (settle: number | null) => settle !== null && settle <= daysLeft;
+  const settles = { p10: inside(highOf(daysToCash)), p50: inside(mid(daysToCash)), p90: inside(lowOf(daysToCash)) };
+  const netHigh = Math.max(0, agreedToward(one, true, 'HIGH'));
+  const netLow = Math.max(0, agreedToward(one, true, 'LOW'));
+  return {
+    net: { p10: settles.p10 ? netHigh : 0, p50: settles.p50 ? netHigh : 0, p90: settles.p90 ? netLow : 0 },
+    gross: { p10: settles.p10 ? one.agreedValue : 0, p50: settles.p50 ? one.agreedValue : 0, p90: settles.p90 ? one.agreedValue : 0 },
+  };
+}
+
+function withAgreed(c: { p10: number; p50: number; p90: number }, a: { p10: number; p50: number; p90: number }) {
+  return { p10: c.p10 + a.p10, p50: c.p50 + a.p50, p90: c.p90 + a.p90 };
+}
+
 function contributionOf(input: {
   net: PathFact;
   conversion: PathFact;
