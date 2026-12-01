@@ -642,6 +642,10 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
         summary = await summarize(reading, at);
       } catch (err) {
         summary = { completed: false, error: err instanceof Error ? err.message : String(err), verdict: null, summary: null, acceptance: null, considered: [], integrity: [], steps: [], nextTest: null, openings: [], excluded: [], questions: [], scope: null, at };
+        // RECOVERY: a planner read that failed or never answered is investigated in the shared failure memory; the goal
+        // is not discarded — its next call or scheduled pass reads again.
+        const { reportFailure } = await import('../failureMemory/guard.ts');
+        await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId: input.goalId, operation: 'brain_planner_read', message: summary.error ?? 'the planner failed', classification: null });
       }
       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: summary.completed ? `Brain planner read: ${summary.verdict}` : `Brain planner FAILED: ${summary.error}`, detail: { summary }, actorRef: actorOf(input.actor) });
       return summary;

@@ -793,6 +793,22 @@ export function creationPlan(
  * keep it only when RunPod prices it within the ceiling — a dearer one is
  * deleted at once and the next type is tried.
  */
+/**
+ * RECIPE_FITS_CARD (M-CONFIG-HARDWARE in `domain/failureMemory.ts`) for one pod about to be created. The check is pure
+ * and always enforced; it is recorded in the shared memory (`failureMemory/guard.ts`) where this process holds Brain's
+ * database (the supervisor's restore), and only enforced where it does not (a cheap-lane runner's bench or upgrade).
+ */
+export async function recipeFitsCard(recipe: PodRecipe, podName: string) {
+  const { checkRecipeFitsCard } = await import('../../domain/failureMemory.ts');
+  const fit = checkRecipeFitsCard({ recipeKey: recipe.key, args: recipe.args, gpus: recipe.gpus, ampere: AMPERE_GPUS });
+  const { activeDatabaseConfig } = await import('../../db/database.ts');
+  if (activeDatabaseConfig()) {
+    const { applyChecks } = await import('../failureMemory/guard.ts');
+    await applyChecks({ cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', goalId: null, operation: 'pod_create', workRef: podName }, [fit]);
+  }
+  return fit;
+}
+
 export async function createPod(input: {
   apiKey: string;
   vllmKey: string;
@@ -802,6 +818,9 @@ export async function createPod(input: {
   model?: string;
   fetchImpl?: Fetch;
 }): Promise<EnsureResult> {
+  // The shared failure memory's lesson, run where every pod is made: a recipe its cards cannot run is never created.
+  const fit = await recipeFitsCard(input.recipe, input.name);
+  if (fit.outcome === 'PREVENTED') throw new Error(fit.detail);
   const call = caller(input.apiKey, input.fetchImpl);
   const log: string[] = [];
   const plan = creationPlan(input.recipe, input.maxUsdPerHour, await gpuPrices(input.apiKey, input.fetchImpl));

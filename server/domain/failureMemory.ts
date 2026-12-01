@@ -407,9 +407,10 @@ export const MECHANISMS: readonly Mechanism[] = [
     paths: ['server/services/cheap/runpodRestore.ts'], scope: 'GENERAL', cycles: ['RESEARCH'],
     causeStatus: 'CONFIRMED', cause: '--kv-cache-dtype fp8 on Ampere (no fp8e4nv).',
     invariant: 'No recipe that can land on an Ampere card asks for an FP8 KV cache.',
-    checks: [{ id: 'RECIPE_FITS_CARD', entryPoint: 'ASSIGNMENT', cycles: ['RESEARCH'], kind: 'TEST_GUARD', owner: 'tests/planningSystemCycle.test.ts' }],
-    tests: { regression: ['tests/planningSystemCycle.test.ts'], changedContext: [], mustAllow: ['tests/planningSystemCycle.test.ts'] },
-    repair: { revision: 'PR #1424 (19cd124)', verification: 'cheap-lane 46540555236: READY after 164 s' }, status: 'TEST_GUARDED', ownerIntervention: null,
+    // Run at every pod creation (bench, diagnose, upgrade, authorize, the supervisor's restore all go through createPod).
+    checks: [{ id: 'RECIPE_FITS_CARD', entryPoint: 'ASSIGNMENT', cycles: ['RESEARCH'], kind: 'ENFORCED', owner: 'server/services/cheap/runpodRestore.ts' }],
+    tests: { regression: ['tests/planningSystemCycle.test.ts', TEST], changedContext: [], mustAllow: ['tests/planningSystemCycle.test.ts'] },
+    repair: { revision: 'PR #1424 (19cd124); enforced at pod creation by the research-system reopen', verification: 'cheap-lane 46540555236: READY after 164 s' }, status: 'PREVENTED', ownerIntervention: null,
     reopenWhen: ['a recipe failing startup on a card class it lists', 'a vLLM release that supports fp8e4nv on Ampere (invalidates the restriction)'],
   }),
   M({
@@ -560,6 +561,28 @@ export function checkPriceIsPurchase(input: { field: string; priceField: boolean
   if (!input.priceField) return { ...base, outcome: 'NOT_APPLICABLE', detail: `${input.field} does not say what buyers pay` };
   if (input.nature === 'PURCHASE') return { ...base, outcome: 'PASS', detail: `claim ${input.claimId} states a purchase` };
   return { ...base, outcome: 'PREVENTED', classification: 'INVALID_EVIDENCE_OR_REASONING', detail: `claim ${input.claimId} states a ${input.nature.toLowerCase().replace(/_/g, ' ')}${input.cue ? ` ("${input.cue}")` : ''}, not a purchase — not what a buyer pays a supplier: refused for ${input.field}`, evidence: { claimId: input.claimId, nature: input.nature, cue: input.cue } };
+}
+
+/**
+ * RECIPE_FITS_CARD — a pod recipe asks only for what every card it may land on can run (M-CONFIG-HARDWARE): no FP8
+ * KV cache where an Ampere card (no fp8e4nv) is in its list. Run at pod creation; a refusal creates nothing and costs
+ * nothing, where the failure it prevents costs a 40-minute restart loop (cheap-lane 46512048832). `ampere` is the
+ * provider client's own list (runpodRestore.AMPERE_GPUS), never a copy.
+ */
+export function checkRecipeFitsCard(input: { recipeKey: string; args: readonly string[]; gpus: readonly string[]; ampere: ReadonlySet<string> }): CheckResult {
+  const base = { checkId: 'RECIPE_FITS_CARD', mechanismId: 'M-CONFIG-HARDWARE' };
+  const at = input.args.indexOf('--kv-cache-dtype');
+  const kv = at >= 0 ? (input.args[at + 1] ?? '') : '';
+  const fp8 = kv.toLowerCase().startsWith('fp8');
+  const ampere = input.gpus.filter((g) => input.ampere.has(g));
+  if (!fp8 || ampere.length === 0) return { ...base, outcome: 'PASS', detail: `recipe ${input.recipeKey}: ${fp8 ? 'FP8 KV cache on non-Ampere cards only' : 'no FP8 KV cache'}` };
+  return {
+    ...base,
+    outcome: 'PREVENTED',
+    classification: 'CAPABILITY_CONFIGURATION_MISMATCH',
+    detail: `recipe ${input.recipeKey} asks for --kv-cache-dtype ${kv} and may land on ${ampere.join(', ')}, which has no fp8e4nv: refused before any pod is created`,
+    evidence: { recipe: input.recipeKey, kvCacheDtype: kv, ampere },
+  };
 }
 
 /** CONTRACT_TERMS_SOURCED — every term binding the goal is stated by the stored goal or explained. `mismatches` from contractMismatches. */
