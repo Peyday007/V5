@@ -394,6 +394,9 @@ export interface ExecutionLifecycle {
     /** True when either is older than its bound: supervision itself has stopped and a person should know. */
     stale: boolean;
     reason: string;
+    /** The planning glass ball's recovery pass (`continuePlanning`) in this process: when it last ran, and on how many goals in the last hour. */
+    planningContinuationLastAt: string | null;
+    planningContinuationsLastHour: number;
   };
 }
 
@@ -483,6 +486,9 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick since ${russellLastRanAt ?? 'ever'}` : '',
   ].filter(Boolean);
 
+  const { planningContinuationsRan } = await import('../goals/plan.ts');
+  const continued = planningContinuationsRan();
+  const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
   return {
     readAt: iso,
     basis: 'MEASURED',
@@ -509,6 +515,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       russellLastRanAt,
       stale: problems.length > 0,
       reason: problems.length ? problems.join('; ') : 'dispatch and Russell supervision both ran within their bounds',
+      planningContinuationLastAt: continued[0]?.at ?? null,
+      planningContinuationsLastHour: continued.filter((one) => one.at > hourAgo).length,
     },
   };
 }
