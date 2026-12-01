@@ -27,24 +27,53 @@ passage establishes, and writing claims.
    Keep `leaseId`/`leaseGeneration`. Read `requiredEvidence` (lane ids), `repairReason`
    (what an earlier attempt already searched — do not repeat it), `unreachableHosts`
    and `readableRoutes`.
-2. **Find candidates.** A few broad `WebSearch` queries, then narrower ones per lane.
-   Prefer primary pages (the publisher's own pricing, terms, posting, registry).
-3. **Read in one batch, by question.**
+2. **Know the decision before reading anything.** State, from the assignment and the
+   research report (`brain_research_report` → `toolkit.questions.list`), five things:
+   the opening or arrangement affected; the decision it can change (its screening
+   verdict, or the plan that rests on it); the structural link it addresses (payer,
+   reachable buyer, demand, capture mechanism, offer and price, volume, acquisition,
+   fulfilment, costs and capacity, payment and settlement, obligations and exposure);
+   the expected value of resolving it; and why the evidence Brain already holds is
+   insufficient. A question that names none of these is curiosity, not research:
+   report it (`brain_report_blocker`) instead of reading for it.
+3. **Reuse before you download.** Search what Brain holds first: `brain_search_evidence`
+   for registered passages, the assignment's coverage (accepted shared findings), and
+   the saved store — `brain_fetch_source` answers from a snapshot confirmed within
+   `max_age_hours` with no network read. Reuse a finding only when its geography,
+   population, timeframe, definitions and mechanism match this question; otherwise it
+   is a different claim. Fetch only what is still unanswered.
+4. **Find candidates.** A few broad `WebSearch` queries, then narrower ones per lane.
+   Prefer primary pages (the publisher's own pricing, terms, posting, registry). PDF,
+   DOCX and scanned pages go through the same `brain_fetch_source` call (Brain's document
+   pipeline converts them); never another fetcher or converter.
+5. **Read in one batch, by question.**
    `brain_fetch_source({work_item_id, urls:[…≤8], query:"<the fragment's question, condensed to its lanes>"})`.
    You get per source: `excerpts` (with `qualifier:true` on a caveat kept beside its
    sentence), `figures`, `saved` provenance, and `figuresCompared` across sources with
    `divergent:true` where they disagree. A page another fragment read today costs no
    network read (`reads.fromSaved`). Use `full:true` only if the excerpts lack what
    you need.
-4. **Judge, then claim.** For each lane: the strongest passage, quoted verbatim from an
+6. **Judge, then claim.** For each lane: the strongest passage, quoted verbatim from an
    excerpt, its `source_url` (the `finalUrl`), `retrieved_at` (the returned
    `retrievedAt`), publisher and date. Keep qualifications in the claim text. Where
    sources diverge, submit both figures with their sources — never an average. Where a
    lane has nothing, a `NEGATIVE_EXISTENCE` claim naming where you looked. An
    unreadable page is a claim with `retrieval_state` set, never an inferred page.
-5. **Submit and finish.** `brain_submit_claims` once, then `brain_complete_work` with a
-   one-line summary. Heartbeat (`brain_heartbeat_work`) if work runs past half the lease;
-   release (`brain_release_work`) rather than abandon if you must stop.
+   Two sources that state different figures for the same thing are a contradiction:
+   `brain_report_contradiction` names both claims; Brain's figure comparison
+   (`figuresCompared`, `divergent:true`) has already flagged them and never averages.
+7. **Submit and finish — or block honestly.** `brain_submit_claims` once, then
+   `brain_complete_work` with a one-line summary. Heartbeat (`brain_heartbeat_work`) if
+   work runs past half the lease; release (`brain_release_work`) rather than abandon if
+   you must stop. When the evidence cannot be had (every route unreadable, the question
+   unanswerable from published pages), `brain_fail_work` / `brain_report_blocker` with the
+   reason — never a claim that pretends otherwise.
+8. **You do not approve your own findings.** The evidence gate judges each claim and an
+   independent verifier (another principal, PLAN/RESEARCH_VERIFY) confirms it; a claim
+   reaches an opening's card, a screening decision and a plan only through them. A
+   saved page that later changes is re-judged automatically: claims whose quoted passage
+   is gone are marked stale, their openings reopened and the planning goal told
+   (`server/services/sources/changes.ts`).
 
 ## Rules this keeps
 

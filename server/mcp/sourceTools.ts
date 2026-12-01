@@ -126,6 +126,7 @@ export const fetchSourceTool: McpTool = {
 
     const filter: FigureFilter = { min: numberArg(args, 'figure_min'), max: numberArg(args, 'figure_max'), unit: typeof args['figure_unit'] === 'string' ? (args['figure_unit'] as string) : undefined };
     const full = args['full'] === true || !query;
+    const started = Date.now();
     const reads = await mapLimited(urls, CONCURRENCY, read);
     const firstByHash = new Map<string, string>();
     let charsAvailable = 0;
@@ -184,6 +185,18 @@ export const fetchSourceTool: McpTool = {
     };
     // What the worker actually receives, measured rather than estimated.
     value.reads.payloadChars = JSON.stringify(value).length;
+    // One SOURCE_READ summary per call, for the glass ball: what the batch cost and what it flagged (release 02).
+    void import('../repos/events.ts')
+      .then((m) =>
+        m.recordEvent({
+          projectId: item.projectId,
+          entityType: 'work_item',
+          entityId: item.id,
+          eventType: 'SOURCE_READ',
+          payload: { batch: { ...value.reads, elapsedMs: Date.now() - started, query: Boolean(query), contradictions: (figuresCompared ?? []).filter((c) => (c as { divergent?: boolean }).divergent).length }, workItemId: item.id },
+        }),
+      )
+      .catch(() => undefined);
     return { projectId: item.projectId, value };
   },
 };

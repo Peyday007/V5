@@ -70,9 +70,6 @@ describe('the saved-source store', () => {
     expect(saved?.projectId).toBe('p1');
     expect(saved?.workItemId).toBe('w1');
     expect(savedReadStats).toMatchObject({ fetched: 1, reused: 1 });
-    // The saved read is counted on the snapshot itself, so a goal's saved-versus-network reads can be reported (release 03).
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect((await currentSnapshot('https://acme.test/pricing'))?.servedCount).toBe(1);
   });
 
   it('opens a URL asked for by several workers at once only once', async () => {

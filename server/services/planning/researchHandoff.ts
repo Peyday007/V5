@@ -61,11 +61,21 @@ export async function readResearchHandoff(input: {
   const { urlKeyOf } = await import('../sources/snapshots.ts');
   const keys = [...new Set(claimRows.map((c) => (c.source_url ? urlKeyOf(c.source_url) : null)).filter((k): k is string => !!k))];
   const snaps = keys.length
-    ? await getDb().all<{ id: string; url_key: string; retrieved_at: string; superseded_at: string | null; served_count: number | string | null }>(
-        `SELECT id, url_key, retrieved_at, superseded_at, served_count FROM source_snapshots WHERE url_key IN (${keys.map(() => '?').join(',')}) ORDER BY retrieved_at`,
+    ? await getDb().all<{ id: string; url_key: string; retrieved_at: string; superseded_at: string | null }>(
+        `SELECT id, url_key, retrieved_at, superseded_at FROM source_snapshots WHERE url_key IN (${keys.map(() => '?').join(',')}) ORDER BY retrieved_at`,
         keys,
       ).catch(() => [])
     : [];
+  const readRows = input.projectId
+    ? await getDb().all<{ entity_id: string | null; payload: string }>(`SELECT entity_id, payload FROM project_events WHERE project_id = ? AND event_type = 'SOURCE_READ' ORDER BY created_at DESC LIMIT 5000`, [input.projectId]).catch(() => [])
+    : [];
+  const readCounts: Record<string, number> = {};
+  const savedBySnapshot = new Map<string, number>();
+  for (const r of readRows) {
+    const from = String((parse(r.payload) as { from?: unknown } | null)?.from ?? '');
+    readCounts[from] = (readCounts[from] ?? 0) + 1;
+    if (from === 'SAVED' && r.entity_id) savedBySnapshot.set(r.entity_id, (savedBySnapshot.get(r.entity_id) ?? 0) + 1);
+  }
   const versionsOf = new Map<string, typeof snaps>();
   for (const s of snaps) versionsOf.set(s.url_key, [...(versionsOf.get(s.url_key) ?? []), s]);
   const { figuresIn, compareFigures } = await import('../sources/excerpts.ts');
@@ -78,7 +88,7 @@ export async function readResearchHandoff(input: {
       id: c.id,
       needId: needOfOrchestration.get(c.orchestration_id)!,
       url: c.source_url,
-      snapshot: read ? { id: read.id, retrievedAt: read.retrieved_at, superseded: !!read.superseded_at, versions: versions.length, servedCount: Number(read.served_count ?? 0) } : null,
+      snapshot: read ? { id: read.id, retrievedAt: read.retrieved_at, superseded: !!read.superseded_at, versions: versions.length, servedCount: savedBySnapshot.get(read.id) ?? 0 } : null,
       passage: c.evidence_excerpt,
       locator: c.evidence_locator,
       sourceDate: c.source_date,
@@ -102,10 +112,10 @@ export async function readResearchHandoff(input: {
       if (cmp.divergent) conflicts.push({ needId, unit: cmp.unit, low: cmp.low, high: cmp.high, urls: [...new Set(cmp.sources.map((s) => s.url))] });
     }
   }
-  // Reads behind this goal's sources: network reads saved, and reads answered from the saved store.
-  const network = snaps.length;
-  const saved = snaps.reduce((n, s) => n + Number(s.served_count ?? 0), 0);
-  const unreadable = claims.filter((c) => c.retrieval !== null && c.retrieval !== 'RETRIEVED').length;
+  // Reads on this goal's project, as `readSourceSaved` records each one (SOURCE_READ: SAVED, NETWORK or UNREADABLE).
+  const network = readCounts.NETWORK ?? 0;
+  const saved = readCounts.SAVED ?? 0;
+  const unreadable = (readCounts.UNREADABLE ?? 0) + claims.filter((c) => c.retrieval !== null && c.retrieval !== 'RETRIEVED').length;
   return researchHandoff({
     now: input.now.toISOString(),
     goalId: input.goalId,
