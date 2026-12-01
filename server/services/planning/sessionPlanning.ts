@@ -1923,6 +1923,36 @@ function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): 
   return out;
 }
 
+/*
+ * The judge sweep on its own, for every goal with a queued review or verification item: cancel the moot ones, move the
+ * stranded ones. `continuePlanning` runs it too, but the goal tick skips `continuePlanning` while the database sheds
+ * (§63), and production sheds for hours (2026-12-01: four moot PLAN_VERIFY items stayed QUEUED six hours after the fix
+ * shipped, the continuation last run 06:09). This is one indexed read plus a few rows per stranded item — it removes
+ * work rather than adding it — so the tick runs it under pressure as well, at most every JUDGE_SWEEP_MS.
+ */
+export const JUDGE_SWEEP_MS = 5 * 60 * 1000;
+let lastJudgeSweep = 0;
+export async function sweepPlanningJudges(now: Date = new Date()): Promise<{ cancelled: string[]; reissued: string[] }> {
+  if (now.getTime() - lastJudgeSweep < JUDGE_SWEEP_MS) return { cancelled: [], reissued: [] };
+  lastJudgeSweep = now.getTime();
+  const { getDb } = await import('../../db/database.ts');
+  const rows = await getDb().all<{ project_id: string; payload: unknown }>(
+    `SELECT project_id, payload FROM work_items WHERE work_type IN (?, ?) AND state = 'QUEUED'`,
+    [PLAN_VERIFY_WORK, PLAN_REVIEW_WORK],
+  );
+  const pairs = new Map<string, string>();
+  for (const r of rows) {
+    const p = (typeof r.payload === 'string' ? JSON.parse(r.payload || '{}') : (r.payload ?? {})) as { goalId?: string };
+    if (p.goalId) pairs.set(p.goalId, r.project_id);
+  }
+  const out = { cancelled: [] as string[], reissued: [] as string[] };
+  for (const [goalId, projectId] of pairs) {
+    out.cancelled.push(...(await closeJudgedVerifications(goalId, projectId).catch(() => [])));
+    out.reissued.push(...(await reissueStrandedJudges(goalId, projectId).catch(() => [])));
+  }
+  return out;
+}
+
 /** How many times one review or verification item is moved to a fresh bin before it is left to a person. */
 // Three, because a re-issue can land while the defect that stranded the item is still deployed: production, 2026-12-01,
 // the first re-issue of each verify bin was spent in sixteen minutes on verifiers that could not read the claims
