@@ -13,6 +13,7 @@ import {
   INITIAL_LANE_TARGET,
   MAX_LANE_TARGET,
   decide,
+  independentDemand,
   tuneLaneTarget,
   type SchedulableUnit,
   type SchedulerEvidence,
@@ -239,5 +240,51 @@ describe('A03: Development-stage minutes saved', () => {
     });
     expect(decision.laneTarget).toBe(4);
     expect(decision.assignments).toHaveLength(1);
+  });
+});
+
+describe('demand is the independent work, not every queued unit', () => {
+  const shared = ['s1', 's2', 's3', 's4', 's5'].map((key) => unit(key, ['src/shared/**']));
+  const independent = ['x', 'y', 'z'].map((key) => unit(key, [`src/${key}/**`]));
+
+  it('counts overlapping candidates once, and none that overlap a running lane', () => {
+    expect(independentDemand([...shared, ...independent], [])).toBe(4);
+    expect(
+      independentDemand([...shared, ...independent], [{ unitId: 'r', workerId: 'w1', ownedPaths: ['src/shared/x.ts'] }]),
+    ).toBe(3);
+    expect(independentDemand([{ ...independent[0]!, attempt: 4, maxAttempts: 4 }], [])).toBe(0);
+  });
+
+  it('does not open lanes for overlapping units the graph could never fill', () => {
+    const decision = decide({
+      at: AT,
+      campaignId: 'c1',
+      laneTarget: INITIAL_LANE_TARGET,
+      candidates: [...shared, ...independent],
+      live: [],
+      slots: sixSlots,
+      evidence,
+      implementedBy: {},
+    });
+    expect(decision.laneTarget).toBe(4);
+    expect(decision.laneTargetReason).toMatch(/^4 independent unit\(s\)/);
+    expect(decision.assignments).toHaveLength(4);
+    expect(decision.refusals.filter((r) => /lane target/.test(r.reason))).toEqual([]);
+  });
+
+  it('adds running lanes to the independent queue, never the overlapping remainder', () => {
+    const decision = decide({
+      at: AT,
+      campaignId: 'c1',
+      laneTarget: INITIAL_LANE_TARGET,
+      candidates: [...shared, ...independent],
+      live: [{ unitId: 'r', workerId: 'w1', ownedPaths: ['src/r/**'] }],
+      slots: [slot({ freeSlots: 8 })],
+      evidence,
+      implementedBy: {},
+    });
+    // 4 independent queued + 1 running = 5, not 8 queued + 1 running = 9.
+    expect(decision.laneTarget).toBe(5);
+    expect(decision.assignments).toHaveLength(4);
   });
 });
