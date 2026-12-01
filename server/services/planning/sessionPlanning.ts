@@ -1009,8 +1009,8 @@ async function closeMootVerifications(goalId: string, needId: string, verifierPr
 export async function closeJudgedVerifications(goalId: string, projectId: string): Promise<string[]> {
   const { getDb } = await import('../../db/database.ts');
   const { cancelWork } = await import('../../repos/workQueue.ts');
-  const rows = await getDb().all<{ id: string; payload: unknown }>(
-    `SELECT id, payload FROM work_items WHERE project_id = ? AND work_type = ? AND state = 'QUEUED'`,
+  const rows = await getDb().all<{ id: string; payload: unknown; created_at: string }>(
+    `SELECT id, payload, created_at FROM work_items WHERE project_id = ? AND work_type = ? AND state = 'QUEUED'`,
     [projectId, PLAN_VERIFY_WORK],
   );
   const cancelled: string[] = [];
@@ -1018,6 +1018,22 @@ export async function closeJudgedVerifications(goalId: string, projectId: string
     const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as Record<string, unknown>;
     if (p['goalId'] !== goalId) continue;
     const needId = String(p['needId'] ?? '');
+    // `verifyResearch` reads only the question's latest submission, so an item whose claims belong to an earlier one
+    // can never be completed by them (production, 2026-12-01: four items stayed queued after #1446, each holding an
+    // earlier submission's claims while the latest was already judged — the attempt numbers that should have replaced
+    // them are counted inside a 500-event window). The latest submission is read here without that window.
+    const latest = await getDb().get<{ detail: string }>(
+      `SELECT detail FROM workstream_events WHERE workstream_id = ? AND kind = ? AND detail LIKE ? AND detail LIKE ? ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [goalId, PLANNING_EVENTS.research, `%"needId":"${needId}"%`, '%"phase":"SUBMITTED"%'],
+    );
+    const latestFragment = latest ? String((typeof latest.detail === 'string' ? JSON.parse(latest.detail) : latest.detail)['fragmentId'] ?? '') : '';
+    if (latestFragment) {
+      const status = (await getDb().get<{ status: string }>(`SELECT status FROM research_fragments WHERE id = ?`, [latestFragment]))?.status;
+      if (status === 'ACCEPTED' || status === 'BLOCKED') {
+        if ((await cancelWork(row.id, `moot: ${needId} cannot be verified — its latest research was already judged (${status})`)).ok) cancelled.push(row.id);
+        continue;
+      }
+    }
     // The item's own claims name the fragment it verifies — read from the rows, never from a bounded event window, so
     // an item is cancelled only on a positive finding that its research was judged, never on a submission not seen.
     const claimIds = Array.isArray(p['claimIds']) ? (p['claimIds'] as unknown[]).map(String) : [];

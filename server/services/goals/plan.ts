@@ -259,6 +259,12 @@ export interface PlanAcceptance {
      */
     unsupported?: string[];
     /**
+     * The reach the engine computed while a counted member cannot transact (no way to the buyer, no offer and price,
+     * nobody to fulfil it): coverage over an assumption, kept here and never stated as `reach` (planning-system
+     * release 02, repair 2 — fam-15, ho-03: reach 1.000 and 0.711 from openings the same reading said cannot transact).
+     */
+    untransactableReach?: number | null;
+    /**
      * What the candidate would reach if the unmeasured assumptions its plan
      * tests held (invariant 39): reported beside `reach`, never as it. Absent
      * when the candidate rests on no assumed move.
@@ -1640,6 +1646,20 @@ export function withLegSupport(candidate: PlanAcceptance['candidate'], legs: rea
   return { ...candidate, unsupported: legs.filter((l) => own.has(l.opportunityId) && !l.supported).map((l) => l.opportunityId) };
 }
 
+/** Links without which a member cannot transact at all: no way to the buyer, no offer and price, nobody to fulfil it. */
+const TRANSACT_LINKS: ReadonlySet<ChainLink> = new Set(['REACHABLE_BUYER', 'OFFER_AND_PRICE', 'FULFILMENT']);
+
+/**
+ * A candidate holding a member that cannot transact states no reach: the engine's figure for it is coverage over the
+ * assumption that the missing link holds, so it moves to `untransactableReach` and the member is listed unsupported. Pure.
+ */
+export function withoutUntransactableReach(candidate: PlanAcceptance['candidate'], considered: readonly Pick<ConsideredOpening, 'opportunityId' | 'missing'>[]): PlanAcceptance['candidate'] {
+  if (!candidate || candidate.reach === null) return candidate;
+  const broken = candidate.opportunityIds.filter((id) => (considered.find((c) => c.opportunityId === id)?.missing ?? []).some((l) => TRANSACT_LINKS.has(l)));
+  if (broken.length === 0) return candidate;
+  return { ...candidate, reach: null, reachBasis: null, untransactableReach: candidate.reach, unsupported: [...new Set([...(candidate.unsupported ?? []), ...broken])] };
+}
+
 /** The one named blocker of legs that lack nothing structural: the permissions and providers they wait on. Pure. */
 export function permissionBlocker(legs: readonly LegFeasibility[] | null): string | null {
   const missing = [...new Set((legs ?? []).flatMap((l) => l.permissions))];
@@ -1750,7 +1770,7 @@ export function judgeAcceptance(input: {
               reachBasis: leadingRun ? input.portfolio!.basis : null,
             }
           : null;
-  const candidate = withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null);
+  const candidate = withoutUntransactableReach(withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null), input.considered);
   const bestLegs = judge(bestIds);
   const bestUnsupported = !!bestLegs?.some((l) => !l.supported);
   // An alternative's construction is not the best combination's: the engine's assurance and interval are the best one's.
@@ -1978,6 +1998,9 @@ export function heldDistribution(acceptance: Pick<PlanAcceptance, 'accepted' | '
     return found ? { ids: [...acceptance.accepted.opportunityIds], distribution: found } : null;
   }
   if (!c || c.opportunityIds.length === 0) return null;
+  // A candidate holding a member that cannot transact has no outcome: its settled worlds assume the missing buyer,
+  // offer or fulfiller (release 02, repair 3 — fam-17: "collects $9,000" from a job nobody can install).
+  if (c.untransactableReach !== undefined) return null;
   if (c.source === 'RECONSTRUCTED') {
     const held = reconstruction ? (reconstruction.established ?? reconstruction.best) : null;
     return held && held.feasible ? { ids: [...c.opportunityIds], distribution: held } : null;

@@ -108,7 +108,13 @@ export const fetchSourceTool: McpTool = {
     const hours = numberArg(args, 'max_age_hours');
     const maxAgeMs = hours === undefined ? undefined : Math.max(0, hours) * 3_600_000;
     const read = (url: string): Promise<SavedSourceRead> =>
-      readSourceSaved(url, { caller: 'brain_fetch_source', maxAgeMs, projectId: item.projectId, workItemId: item.id });
+      readSourceSaved(url, { caller: 'brain_fetch_source', maxAgeMs, projectId: item.projectId, workItemId: item.id }).catch(async (error: unknown) => {
+        // A toolkit failure (not an unreadable page, which the read reports itself) is a defect in Brain: it goes to the
+        // shared failure memory with its work item, so it is investigated and routed, never handed to the owner.
+        const { reportFailure } = await import('../services/failureMemory/guard.ts');
+        await reportFailure({ cycle: 'RESEARCH', entryPoint: 'RECOVERY', goalId: null, operation: 'fetch_source', message: String((error as Error)?.message ?? error), resource: 'source', workRef: item.id }, { projectId: item.projectId });
+        throw error;
+      });
     const query = typeof args['query'] === 'string' ? (args['query'] as string).trim() : '';
 
     // The single-page answer every existing worker reads, unchanged in shape.

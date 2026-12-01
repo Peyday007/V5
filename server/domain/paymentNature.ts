@@ -263,7 +263,9 @@ export type PriceDirection =
   /** The evidence names another market altogether. */
   | 'OFF_MARKET'
   /** Worded evidence that shows no buyer paying a supplier for anything. */
-  | 'NO_EXCHANGE_SHOWN';
+  | 'NO_EXCHANGE_SHOWN'
+  /** Other sellers' asking or list prices: an offer to sell, with no buyer shown paying it (release 02). */
+  | 'ASKING_PRICE';
 
 export interface PriceReading {
   direction: PriceDirection;
@@ -425,8 +427,17 @@ function readTransaction(evidence: string | null | undefined, arrangement: Arran
   const subject = [arrangement.payer, arrangement.title, arrangement.offerScope, arrangement.industry].filter(Boolean).join(' ');
   if (subject && !evidenceIsAbout(t, subject)) return not('OFF_MARKET', t.slice(0, 100), `the evidence ("${t.slice(0, 100)}") is about another market`);
   if (!evidencesPurchase(t)) return not('NO_EXCHANGE_SHOWN', t.slice(0, 100), `the evidence ("${t.slice(0, 100)}") shows no buyer paying a supplier for a deliverable`);
+  // 7. Only an asking price: what sellers list or post, with no sale at it. A posted price is not willingness to pay
+  // (release 02; production rev_d2ddadd5fc10 priced a mailer edition from other operators' $150–$300 asks).
+  const ask = t.match(ASKING_ONLY)?.[0];
+  if (ask && !SOLD_AT.test(t)) return not('ASKING_PRICE', ask, `sellers' asking prices ("${ask}"), with no buyer shown paying them; what these buyers pay is not established`);
   return sale;
 }
+
+/** Asking, list or posted prices: an offer to sell, not a sale. */
+const ASKING_ONLY = /\basking prices?\b|\blist(?:ed)? prices?\b|\bposted (?:prices?|rates?)\b|\b(?:list|lists|listed|advertise|advertises|advertised|post|posts|posted|offer|offers|offered)\s+(?:[\w-]+\s+){0,4}?(?:at|for)\s+(?:\$|usd)|\bon (?:their|its) own (?:websites?|sites?|pages?)\b/i;
+/** A sale recorded at the figure: buyers bought, paid or ordered at it. */
+const SOLD_AT = /\b(?:sells?|sold|selling) (?:for|at)\b|\b(?:paid|bought|purchased|ordered)\b|\bsales? (?:at|of)\b|\bbuyers? (?:pay|paid)\b/i;
 
 /**
  * Why a whole opening is not a sale for a revenue goal, read from every field

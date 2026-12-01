@@ -1075,9 +1075,14 @@ export function sentencesOf(text: string, max = 90): string[] {
     .replace(/\r/g, '')
     .split(/(?<=[.!?])\s+(?=[A-Z0-9"'(\u201C])|\n{1,}/)
     .map((one) => one.replace(/\s+/g, ' ').trim())
-    .filter((one) => one.length >= 20 && one.length <= 700)
+    // A short line is menu noise unless it states a price or a rate: a pricing tile's "2.9% + 30¢" is the figure a
+    // question asks for (release 03, toolkit bench on a planning fragment: it never reached the excerpt selector).
+    .filter((one) => (one.length >= 20 || SHORT_FIGURE.test(one)) && one.length <= 700)
     .slice(0, max);
 }
+
+/** A line short enough to be dropped that still states money or a rate. */
+const SHORT_FIGURE = /(?:[$€£¢]\s?\d|\d\s?(?:%|¢))/;
 
 const STOP = new Set(
   ('about above after again also among and any are because been before being between both but can could does doing down during ' +
@@ -1256,6 +1261,11 @@ export function pageSentences(text: string, focus: string, budget = SOURCE_CHARS
   const size = (list: string[]): number => list.reduce((n, one) => n + one.length + 1, 0);
   if (all.length <= max && size(all) <= budget) return all;
   const terms = focusTerms(focus);
+  // A figure the question names, or a money or rate figure when it asks for one, bears on it even in a bare table row
+  // or a pricing tile that repeats none of its words (release 03, toolkit bench on a planning fragment: "2,500 Best value
+  // $1,649" and "2.9% + 30¢" were dropped for sentences that only said "postcard" or "pricing").
+  const named = new Set((focus.match(/\d[\d,.]*/g) ?? []).map((n) => n.replace(/[,.]+$/, '')).filter((n) => n.replace(/\D/g, '').length >= 2));
+  const asksMoney = /\b(?:price|prices|priced|pricing|cost|costs|fee|fees|pay|pays|paid|rate|rates|percent|percentage|charge|charges|budget|postage)\b/i.test(focus);
   const seen = new Set<string>();
   const scored = all
     .map((one, index) => {
@@ -1264,12 +1274,22 @@ export function pageSentences(text: string, focus: string, budget = SOURCE_CHARS
       seen.add(one);
       if (repeat) return { one, index, hits: 0, figure: false, keep: false };
       const words = one.toLowerCase().match(/[a-z][a-z0-9-]{3,}/g) ?? [];
-      const hits = new Set(words.map(stem).filter((w) => terms.has(w))).size;
+      const namedHit = [...named].some((n) => one.includes(n)) ? 2 : 0;
+      const moneyHit = asksMoney && /(?:[$€£¢]\s?\d|\d\s?(?:%|¢|percent\b))/.test(one) ? 1 : 0;
+      const hits = new Set(words.map(stem).filter((w) => terms.has(w))).size + namedHit + moneyHit;
       const figure = /\d/.test(one);
       return { one, index, hits, figure, keep: figure || one.split(' ').length >= 6 };
     })
-    .filter((s) => s.keep)
-    .sort((a, b) => b.hits - a.hits || Number(b.figure) - Number(a.figure) || a.index - b.index);
+    .filter((s) => s.keep);
+  // A line that is only a figure ("2.9% + 30¢") is labelled by the line after it ("per successful transaction for
+  // domestic cards"): it bears on the question as much as its label does, so it carries the label's term hits.
+  const byIndex = new Map(scored.map((s) => [s.index, s] as const));
+  for (const s of scored) {
+    if (!s.figure || /[a-z]{4,}/i.test(s.one)) continue;
+    const label = byIndex.get(s.index + 1);
+    if (label) s.hits = Math.max(s.hits, label.hits);
+  }
+  scored.sort((a, b) => b.hits - a.hits || Number(b.figure) - Number(a.figure) || a.index - b.index);
   const chosen: typeof scored = [];
   let used = 0;
   for (const s of scored) {

@@ -12,6 +12,7 @@
  */
 import type { CaseDimensions, OpeningFixture, PlanningCase } from './case.ts';
 import { MECHANISM_CASES } from './mechanismCases.ts';
+import { STRUCTURAL_CASES } from './structuralCases.ts';
 
 const dims = (over: Partial<CaseDimensions> & Pick<CaseDimensions, 'industry' | 'mechanism'>): CaseDimensions => ({
   capital: 'none',
@@ -472,4 +473,6 @@ export const PUBLIC_CASES: PlanningCase[] = [
 
   /* ================= mechanism validity (audit 2026-11-23; mechanismCases.ts) ================= */
   ...MECHANISM_CASES,
+  /* ================= structural coverage (release 02, 2026-12-01; structuralCases.ts) ================= */
+  ...STRUCTURAL_CASES,
 ];

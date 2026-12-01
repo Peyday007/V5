@@ -1282,6 +1282,11 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
       if (!s.matchesBuyer && /demand|conversion|buyer|order|close|reply|uptake/i.test(q.name) && !verifiedInference) {
         add('EVIDENCE_TRANSFER', `"${q.name}" rests on ${s.id}, which measures ${s.population}, not this plan's buyer; use a justified Brain quantitative reconstruction referenced in inference, or mark the quantity UNKNOWN; this does not require our own sales`, q.name);
       }
+      // A posted or asking price, or another market's, is not what this plan's buyers pay (release 02: posted price as
+      // willingness to pay — production rev_d2ddadd5fc10 priced the selected edition from other operators' $150–$300 asks).
+      if (q.status === 'EVIDENCED' && /price|fee/i.test(q.name) && !verifiedInference && q.sources.every((x) => sources.get(x)?.matchesBuyer === false)) {
+        if (sid === q.sources[0]) add('EVIDENCE_TRANSFER', `"${q.name}" is called EVIDENCED but every source describes other sellers' asking prices or another population, not what this plan's buyers pay; mark it ESTIMATE with the research or test that would establish it`, q.name);
+      }
       // An old source may be historical context; presented as current evidence it is stale.
       if (q.status === 'EVIDENCED' && s.dated && Date.parse(s.dated) < Date.parse(today) - 3 * 365 * 86_400_000) add('STALE_SOURCE', `${s.id} is dated ${s.dated}, over three years old; restate it as historical context or find current evidence`, s.id);
     }
