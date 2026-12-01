@@ -82,7 +82,45 @@ export const PLANNING_EVENTS = {
   continuation: 'PLANNING_CONTINUATION',
   /** An independent reviewer's challenge of a proposed stop (`recordStopReview`). */
   stopReview: 'PLANNING_STOP_REVIEW',
+  /** A dispatch, handoff or acceptance the instruction referee held before it happened (`refereeHold`, release 03). */
+  held: 'PLANNING_HELD',
 } as const;
+
+/**
+ * The instruction referee before a planning transition (release 03): it reads the governing owner intent, judges the
+ * subject the transition would act on, and the transition happens only on ACCEPTED. A REJECTED verdict, or no verdict
+ * at all (the governing intent unreadable, the referee unavailable), holds this one transition with its reason
+ * recorded; other independent work continues. Returns the reason it held, or null when the transition may proceed.
+ * An unavailable referee is itself an enforcement failure, routed to the shared failure memory.
+ */
+export async function refereeHold(goalId: string, operation: string, stage: import('../../domain/instructionFidelity.ts').LifecycleStage, subject: import('../../domain/instructionFidelity.ts').RefereeSubject): Promise<string | null> {
+  const entryPoint = stage === 'REVIEW' ? 'ACCEPTANCE' : stage === 'COMPLETION' ? 'COMPLETION' : 'ASSIGNMENT';
+  let verdict: Awaited<ReturnType<Awaited<ReturnType<typeof fidelity>>['referee']>> | null = null;
+  let unavailable: string | null = null;
+  try {
+    verdict = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint, operation, goalId, stage }, subject);
+  } catch (error) {
+    unavailable = String((error as Error)?.message ?? error).slice(0, 300);
+  }
+  const reason = !verdict
+    ? `the instruction referee reached no verdict (${unavailable ?? 'no result'}); ${operation} is held until it can judge`
+    : verdict.verdict === 'REJECTED'
+      ? `instruction referee REJECTED ${subject.kind} ${subject.ref}: ${verdict.firstDivergence?.code ?? 'DIVERGES'} — ${verdict.firstDivergence?.detail ?? ''}`
+      : null;
+  if (!reason) return null;
+  await recordWorkstreamEvent({
+    workstreamId: goalId,
+    kind: PLANNING_EVENTS.held,
+    summary: `Held ${operation}: ${reason.slice(0, 240)}`,
+    detail: { operation, stage, subject: { kind: subject.kind, ref: subject.ref, carries: subject.carries }, reason, verdict: verdict ? { verdict: verdict.verdict, intent: verdict.intent, firstDivergence: verdict.firstDivergence } : null },
+    actorRef: 'BRAIN',
+  }).catch(() => null);
+  if (!verdict) {
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint, goalId, operation, message: reason, resource: 'instruction-referee', workRef: subject.ref } as never).catch(() => null);
+  }
+  return reason;
+}
 
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 /** A planner call that has not answered by now is a failed calculation, never a slow success. */
@@ -989,16 +1027,23 @@ export async function answerResearch(input: {
     })) as never,
   });
   const claims = stored.map((c) => ({ claimId: c.id, sourced: c.sourced, validationState: c.validationState, validationDetail: c.validationDetail, accepted: c.accepted }));
-  const detail = { phase: 'SUBMITTED', needId: q.needId, opportunityId: q.opportunityId, field: q.field, executor: input.actor, method: input.method, orchestrationId: orchestration.id, fragmentId: fragment!.id, missionId: mission.id, claims, wasParked: q.parked };
+  // The research carries the governing intent it was produced against, so its acceptance is judged against it (release 03).
+  const intentStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+  const detail = { phase: 'SUBMITTED', needId: q.needId, opportunityId: q.opportunityId, field: q.field, executor: input.actor, method: input.method, orchestrationId: orchestration.id, fragmentId: fragment!.id, missionId: mission.id, claims, wasParked: q.parked, intent: intentStamp };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research submitted for ${q.field} on ${q.opportunityId} by ${input.actor.kind} ${input.actor.id}: ${claims.length} claim(s), awaiting the evidence gate`, detail, actorRef: actorOf(input.actor) });
   // Verification is dealt through the work queue to a worker other than the researcher, like a plan review.
-  const verifyItem = await requestVerification(input.goalId, projectId, q.needId, attempt, principalOf(input.actor.id), claims.map((c) => c.claimId));
-  return { ...detail, verifyItem, intent: await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null) };
+  const verifyItem = await requestVerification(input.goalId, projectId, q.needId, attempt, principalOf(input.actor.id), claims.map((c) => c.claimId), intentStamp);
+  return { ...detail, verifyItem };
 }
 
 /** The queue's work type for independent verification of session research; one item per submission. */
 export const PLAN_VERIFY_WORK = 'PLAN_VERIFY';
-const verifyCorrelation = (needId: string, attempt: number) => `plan-verify:${needId}:${attempt}`;
+/**
+ * One verification per submission: the question, the goal whose session submitted it, the attempt, and the governing
+ * intent it was handed out under. Keyed by question and attempt alone, a goal's research reused another goal's item —
+ * and, after an owner correction, an item handed out under the superseded intent (release 03 probe).
+ */
+const verifyCorrelation = (needId: string, attempt: number, goalId: string, carries: { digest: string } | null) => `plan-verify:${needId}:${attempt}:${goalId}:${carries?.digest.slice(0, 12) ?? 'unbound'}`;
 
 const VERIFY_INSTRUCTIONS =
         'Independent verification of research submitted for one planning question. Read brain_planning_context with goal_id and need_id ' +
@@ -1007,11 +1052,14 @@ const VERIFY_INSTRUCTIONS =
         'UNKNOWN, NOT_APPLICABLE or UNSTATED, each with its basis) and sufficiency; then brain_complete_work. The researcher may not ' +
         'verify its own research: release the item if that is you.';
 
-async function requestVerification(goalId: string, projectId: string, needId: string, attempt: number, researcherPrincipal: string, claimIds: string[]): Promise<{ id: string; created: boolean }> {
+async function requestVerification(goalId: string, projectId: string, needId: string, attempt: number, researcherPrincipal: string, claimIds: string[], carries: import('../../domain/instructionFidelity.ts').IntentHeader | null): Promise<{ id: string; created: boolean; held?: string }> {
   const { getDb } = await import('../../db/database.ts');
-  const correlation = verifyCorrelation(needId, attempt);
+  const correlation = verifyCorrelation(needId, attempt, goalId, carries);
   const existing = await getDb().get<{ id: string }>(`SELECT id FROM work_items WHERE project_id = ? AND work_type = ? AND correlation_id = ?`, [projectId, PLAN_VERIFY_WORK, correlation]);
   if (existing) return { id: existing.id, created: false };
+  // Handing research to a verifier is a transition the referee judges first (release 03).
+  const held = await refereeHold(goalId, 'dispatch_verification', 'EXECUTION', { kind: 'RESEARCH', ref: `research:${goalId}:${needId}:${attempt}`, carries });
+  if (held) return { id: '', created: false, held };
   const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');
   /*
    * A newer submission replaces the older ones' claims, so their verification is moot: a verdict on them is refused
@@ -1023,14 +1071,17 @@ async function requestVerification(goalId: string, projectId: string, needId: st
     const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as { goalId?: string; needId?: string; attempt?: number };
     if (p.goalId === goalId && p.needId === needId && (p.attempt ?? 0) < attempt) await cancelWork(row.id, `superseded by research attempt ${attempt} for ${needId}`);
   }
-  const binId = await reviewBin({ goalId, projectId, title: `Verify research ${needId} (attempt ${attempt})`, instructions: VERIFY_INSTRUCTIONS, independentOf: researcherPrincipal });
+  const ownerIntent = await (await fidelity()).governing().catch(() => null);
+  const instructions = VERIFY_INSTRUCTIONS + (ownerIntent ? reviewIntentSection(ownerIntent) : '');
+  const binId = await reviewBin({ goalId, projectId, title: `Verify research ${needId} (attempt ${attempt})`, instructions, independentOf: researcherPrincipal });
   const item = await enqueueWork({
     projectId,
     binId,
     workType: PLAN_VERIFY_WORK,
     payload: {
       goalId, needId, attempt, researcherPrincipal, claimIds,
-      instructions: VERIFY_INSTRUCTIONS,
+      instructions,
+      ownerIntent: ownerIntent ? { intentId: ownerIntent.intentId, version: ownerIntent.version, digest: ownerIntent.digest, verbatim: ownerIntent.verbatim } : null,
     },
     requiredScopes: ['project:read', 'queue:complete'],
     correlationId: correlation,
@@ -1173,6 +1224,11 @@ export async function verifyResearch(input: {
   }
   const opportunityId = String(submitted.detail['opportunityId']);
   const field = String(submitted.detail['field']);
+  // Evidence acceptance is a transition the referee judges before the gate runs (release 03): research produced against
+  // a superseded or absent intent is not accepted onto a card; it is researched again under the governing one.
+  const attemptNo = (await events(input.goalId, PLANNING_EVENTS.research)).filter((e) => e.detail['needId'] === input.needId && e.detail['phase'] === 'SUBMITTED').length;
+  const acceptanceHeld = await refereeHold(input.goalId, 'accept_research', 'REVIEW', { kind: 'RESEARCH', ref: `research:${input.goalId}:${input.needId}:${attemptNo}`, carries: (submitted.detail['intent'] as import('../../domain/instructionFidelity.ts').IntentHeader | null | undefined) ?? null });
+  if (acceptanceHeld) throw new PlanningRefusal(`${acceptanceHeld}; nothing was accepted — submit the research again under the governing intent`, 'planning:research');
   const before = await brainOpening(input.goalId, opportunityId);
   const factBefore = (await cardFactsFor(opportunityId)).find((f) => f.field === field) ?? null;
   const gate = await gateFragment({
@@ -1428,7 +1484,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
 
 
 /** Work is already saved before this runs; a tool timeout never loses the revision. */
-const activeRevisionForecasts = new Map<string, Promise<{ problems: CheckProblem[]; brain: BrainRunSummary; reviewItem: { id: string; created: boolean } | null }>>();
+const activeRevisionForecasts = new Map<string, Promise<{ problems: CheckProblem[]; brain: BrainRunSummary; reviewItem: { id: string; created: boolean } | null; reviewHeld?: string }>>();
 function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalContract; problems: CheckProblem[]; trace: CashTrace; brainRun: BrainRunSummary; basis: PlanBasis }) {
   const key = input.revision.revisionId;
   const held = activeRevisionForecasts.get(key);
@@ -1456,8 +1512,10 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
     for (const detail of await basisChanges(r.goalId, basis, r)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
     await recordWorkstreamEvent({ workstreamId: r.goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun, basis }, actorRef: 'brain:session-planning' });
     const latest = (await revisions(r.goalId)).pop();
-    const reviewItem = problems.length === 0 && latest?.revisionId === revision.revisionId ? await requestReview(r.goalId, revision) : null;
-    return { problems, brain: brainRun, reviewItem };
+    const requested = problems.length === 0 && latest?.revisionId === revision.revisionId ? await requestReview(r.goalId, revision) : null;
+    // A review the referee held was never dispatched: no item stands for it, and the reason is on the record.
+    const reviewItem = requested && !requested.held ? requested : null;
+    return { problems, brain: brainRun, reviewItem, ...(requested?.held ? { reviewHeld: requested.held } : {}) };
   })().finally(() => activeRevisionForecasts.delete(key));
   activeRevisionForecasts.set(key, run);
   void run.catch(() => undefined); // A restarted/closed database leaves the durable pending record recoverable.
@@ -1541,12 +1599,16 @@ const principalOf = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('
  * Enqueue the review of one revision (idempotent: one item per revision). The payload names the revision and its
  * author's principal and tells the claimant what to do; nothing in it is authority — the lease is.
  */
-export async function requestReview(goalId: string, revision: Pick<PlanRevision, 'revisionId' | 'digest' | 'author'>): Promise<{ id: string; created: boolean }> {
+export async function requestReview(goalId: string, revision: Pick<PlanRevision, 'revisionId' | 'digest' | 'author'>): Promise<{ id: string; created: boolean; held?: string }> {
   const goal = await liveGoal(goalId);
   if (!goal.projectId) throw new PlanningRefusal(`goal ${goalId} belongs to no project`, 'planning:review');
   const { getDb } = await import('../../db/database.ts');
   const existing = await getDb().get<{ id: string }>(`SELECT id FROM work_items WHERE project_id = ? AND work_type = ? AND correlation_id = ?`, [goal.projectId, PLAN_REVIEW_WORK, reviewCorrelation(revision.revisionId)]);
   if (existing) return { id: existing.id, created: false };
+  // Dispatch is a transition the referee judges first: a revision produced against a superseded, different or absent
+  // intent is not handed to a reviewer (release 03).
+  const held = await refereeHold(goalId, 'dispatch_review', 'EXECUTION', { kind: 'REVISION', ref: `revision:${goalId}:${revision.revisionId}`, carries: await revisionIntentStamp(goalId, revision.revisionId) });
+  if (held) return { id: '', created: false, held };
   const { enqueueWork } = await import('../../repos/workQueue.ts');
   // The reviewer receives the owner's governing intent directly, verbatim, and the structural standard it authorizes —
   // never the implementer's summary of it — and is told what its own approval is not (§128, release 02).

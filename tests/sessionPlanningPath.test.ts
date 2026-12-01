@@ -949,3 +949,95 @@ describe('the decision contract keeps unknowns unknown', () => {
     expect(r).toMatchObject({ amount: 10000, capitalCeiling: 2000, beforeProof: 300, metric: 'COLLECTED_CASH', unread: [] });
   });
 });
+
+/*
+ * Release 03 (planning-system): the shared instruction referee governs this glass ball's real transitions — handing a
+ * revision to review, research to a verifier, and accepting evidence onto a card — and a held transition is recorded
+ * and routed. Run last in this file: it supersedes the governing intent, which every later reading would see.
+ */
+describe('the instruction referee governs planning transitions (release 03)', () => {
+  let g = '';
+  let opp2 = '';
+  const match = { geography: 'MATCH', timeframe: 'MATCH', population: 'MATCH', definitions: 'MATCH' };
+  const claim = (statement: string) => ({ claim: statement, sourceUrl: 'https://example.test/registry/listing', sourceTitle: 'Registry', sourcePublisher: 'State registry', sourceDate: '2026-10-01', evidenceExcerpt: statement, evidenceLocator: 'listing table', primarySource: true });
+
+  it('faithful research carries the governing intent and is handed to a verifier that receives the owner\'s words', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    // One live money goal per figure on a ledger: the earlier money goals in this file are cancelled first.
+    const { getDb } = await import('../server/db/database.ts');
+    const { cancel } = await import('../server/services/goals/decide.ts');
+    for (const row of await getDb().all<{ id: string }>(`SELECT id FROM workstreams WHERE project_id = ?`, [world.projectId]).catch(() => [])) await cancel(row.id, 'release 03 probe needs the ledger', `person:${world.userId}`).catch(() => null);
+    g = await goalFrom('Collect $2,000 in customer payments within 30 days. Maximum total spending: $400. Maximum cumulative spending before proof of demand: $150.');
+    await svc.establishContract({ goalId: g, words: 'Collect $2,000…', source: { kind: 'OWNER_MESSAGE', ref: 't3', at: '2026-12-01' }, terms: terms({ targetCents: 200_000, totalSpendCapCents: 40_000, preProofSpendCapCents: 15_000, exposureCapCents: 40_000 }) as never, actor: AUTHOR });
+    const a = await svc.admitRoutes({ goalId: g, routes: [route({ title: 'Payroll set-up for veterinary clinics', payer: 'Independent veterinary clinics', industry: 'veterinary clinics', offer: 'A payroll set-up' })], actor: AUTHOR });
+    opp2 = a.filed[0]!.id;
+    await svc.runBrain({ goalId: g, actor: AUTHOR });
+    const open = await svc.openQuestions(g);
+    const q = open.find((one) => one.opportunityId === opp2) ?? open[0]!;
+    expect(q).toBeDefined();
+    const governing = (await gate.intentHeaders()).governing!;
+    const sent = (await svc.answerResearch({ goalId: g, needId: q.needId, actor: AUTHOR, method: 'registry read', claims: [claim('The registry lists 1,310 independent veterinary clinics.')] })) as unknown as { intent: unknown; verifyItem: { id: string } };
+    expect(sent.intent).toEqual(governing);
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    const item = await getWorkItem(sent.verifyItem.id);
+    expect((item?.payload as { ownerIntent?: { digest: string; verbatim: string } }).ownerIntent?.digest).toBe(governing.digest);
+    expect(String((item?.payload as { instructions?: string }).instructions)).toContain((await gate.governing())!.verbatim.slice(0, 60));
+  }, 180_000);
+
+  it('a revision that carries no intent is not handed to a reviewer: the dispatch is held, recorded and routed', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const r = await svc.requestReview(g, { revisionId: 'rev_never_recorded', digest: 'x', author: AUTHOR });
+    expect(r.held).toMatch(/instruction referee REJECTED REVISION/);
+    const { getDb } = await import('../server/db/database.ts');
+    expect(await getDb().get(`SELECT id FROM work_items WHERE work_type = 'PLAN_REVIEW' AND correlation_id LIKE ?`, ['%rev_never_recorded%'])).toBeUndefined();
+    const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const held = await workstreamEventsOfKind(g, svc.PLANNING_EVENTS.held, '1970-01-01T00:00:00.000Z', 50);
+    expect(held.some((e: { detail: Record<string, unknown> }) => e.detail['operation'] === 'dispatch_review')).toBe(true);
+  }, 60_000);
+
+  it('after an owner correction, research produced under the superseded intent is refused at acceptance; resubmitted under the governing one it is accepted; the change reaches the next worker; a restart keeps it', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const { nextIntentVersion } = await import('../server/domain/instructionFidelity.ts');
+    const { insertIntent } = await import('../server/repos/intents.ts');
+    const q = (await svc.openQuestions(g)).find((one) => one.submitted.length > 0)!;
+    const prior = (await gate.governing())!;
+    // The owner corrects the instruction: a new version of the same intent, chained to the old.
+    const corrected = nextIntentVersion({ intentId: prior.intentId, verbatim: `${prior.verbatim} (corrected in test)`, sourceLocator: 'tests/sessionPlanningPath.test.ts (release 03 probe)', actor: 'owner', actorKind: 'OWNER', createdAt: new Date().toISOString(), scope: prior.scope, observableOutcome: prior.observableOutcome }, prior);
+    await insertIntent(corrected);
+    gate.forgetIntentCache();
+    const before = (await import('../server/repos/failureMemory.ts')).listFailureEvents;
+    const submitted = q.submitted.map((c) => c.claimId);
+    await expect(svc.verifyResearch({ goalId: g, needId: q.needId, verifier: REVIEWER, verdicts: submitted.map((id) => ({ claimId: id, supportsClaim: true, scopeMatch: match, note: 'x' })), sufficiency: 'SUFFICIENT' })).rejects.toThrow(/instruction referee REJECTED RESEARCH .*STALE_INTENT.*nothing was accepted/);
+    // Routed: the shared failure memory holds the referee's finding for this goal.
+    const fm = await before({ goalId: g, limit: 200 });
+    expect(fm.some((e) => /INTENT_REFEREE/.test(JSON.stringify(e)))).toBe(true);
+    // Corrected work proceeds: the same question researched again carries the corrected intent and passes the referee.
+    const again = (await svc.answerResearch({ goalId: g, needId: q.needId, actor: AUTHOR, method: 'registry read, after the correction', claims: [claim('The registry lists 1,310 independent veterinary clinics.')] })) as unknown as { intent: unknown; verifyItem: { id: string }; claims: { claimId: string }[] };
+    expect(again.intent).toMatchObject({ version: corrected.version, digest: corrected.digest });
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    expect(((await getWorkItem(again.verifyItem.id))?.payload as { ownerIntent?: { version: number } }).ownerIntent?.version).toBe(corrected.version);
+    const judged = await svc.verifyResearch({ goalId: g, needId: q.needId, verifier: REVIEWER, verdicts: again.claims.map((c) => ({ claimId: c.claimId, supportsClaim: true, scopeMatch: match, note: 'registry read' })), sufficiency: 'SUFFICIENT' });
+    expect(judged.phase).toBe('VERIFIED');
+    // Restart: the governing objective is read back from the record, not from memory.
+    await openDb(dbFile);
+    gate.forgetIntentCache();
+    expect((await gate.governing())?.digest).toBe(corrected.digest);
+  }, 240_000);
+
+  it('one goal\'s plan cannot stand for the system objective, whatever the example; structural evidence can', async () => {
+    const { judgeClaim } = await import('../server/domain/instructionFidelity.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const g0 = (await gate.governing())!;
+    const header = { intentId: g0.intentId, version: g0.version, digest: g0.digest };
+    for (const ref of ['postcard-slot plan READY', 'payroll set-up plan READY', 'a translation plan PUBLISHED']) {
+      const v = judgeClaim({ kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', intent: header as never, evidence: [{ kind: 'SINGLE_GOAL_PLAN', ref }], producer: 'probe' }, g0);
+      expect(v.verdict).toBe('REFUSE');
+      expect(v.violations[0]!.code).toBe('EXAMPLE_AS_SYSTEM');
+    }
+    expect(judgeClaim({ kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', intent: header as never, evidence: [{ kind: 'STRUCTURAL_CHECK', ref: 'planningReliability e2e' }], producer: 'probe' }, g0).verdict).toBe('PASS');
+    // A goal's own plan may still be judged as that goal's plan.
+    expect(judgeClaim({ kind: 'PROGRESS', subject: 'PROGRESS', intent: header as never, evidence: [{ kind: 'SINGLE_GOAL_PLAN', ref: 'one goal' }], producer: 'probe' }, g0).verdict).toBe('REFUSE');
+  });
+});

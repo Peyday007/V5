@@ -59,6 +59,7 @@ export async function storedIntents(): Promise<{ intents: OwnerIntent[]; broken:
 let seeding: Promise<unknown> | null = null;
 async function intentsCached(): Promise<OwnerIntent[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.intents;
+  const began = generation;
   let { intents } = await storedIntents();
   // A database that never ran the boot seed (a bench, a test, a fresh restore) is seeded from the registry once:
   // the same verified path as boot, never a default.
@@ -68,10 +69,15 @@ async function intentsCached(): Promise<OwnerIntent[]> {
     seeding = null;
     ({ intents } = await storedIntents());
   }
-  cache = { at: Date.now(), intents };
+  // A read that began before an owner correction (`forgetIntentCache`) must not put the superseded versions back: the
+  // next transition would carry the old instruction for the cache's lifetime (release 03, found by its own probe).
+  if (generation === began) cache = { at: Date.now(), intents };
   return intents;
 }
+/** Bumped by every forget: a load is cached only when no forget happened while it read. */
+let generation = 0;
 export function forgetIntentCache(): void {
+  generation += 1;
   cache = null;
 }
 

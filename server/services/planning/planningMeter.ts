@@ -317,13 +317,26 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   lap('readiness');
   const gate = await import('../intent/gate.ts');
   const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
-  const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
+  // The system claim the report would make (release 03): "the planner is ready" is shown only when the referee's gate
+  // passes it on the structural rubric's own evidence — never on this goal's plan, its reviewer or a score. A refused or
+  // unjudged claim is not shown as READY; the reason is.
+  let structuralShown = structural;
+  let readinessClaim: { verdict: string; violations: { code: string; detail: string }[] } | null = null;
+  if (!('error' in structural) && structural.forecast.status === 'READY') {
+    const claim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'report_planner_ready', goalId }, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability ${structural.forecast.basis}` }], producer: 'planningReport' }).catch(() => null);
+    readinessClaim = claim ? { verdict: claim.verdict, violations: claim.violations.map((v) => ({ code: v.code, detail: v.detail })) } : null;
+    if (!claim || claim.verdict !== 'PASS') {
+      const why = claim ? claim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict';
+      structuralShown = { ...structural, forecast: { ...structural.forecast, status: 'HELD' as never, basis: `the readiness claim is held by the instruction referee (${why}); ${structural.forecast.basis}` } };
+    }
+  }
+  const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: { progress: progressClaim ? { verdict: progressClaim.verdict, setAside: progressClaim.setAside } : null, plannerReady: readinessClaim } };
   // The Agent Toolkit Team's handoff to planning (release 03): links missing, research per link, findings with provenance.
   lap('intent');
   const research = await researchHandoffOf(goalId, projectId, state, continuation, readiness, now).catch((error: unknown) => ({ error: `research handoff could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
   lap('researchHandoff');
   const timing = { totalMs: stages.reduce((sum, x) => sum + x.ms, 0), stages, provenance: 'MEASURED' as const };
-  return { ...meter, timing, failureMemory, structural, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+  return { ...meter, timing, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(

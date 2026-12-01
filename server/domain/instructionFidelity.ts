@@ -325,6 +325,8 @@ export const PROXY_EVIDENCE = [
   'DEPLOYMENT', 'MERGE', 'TESTS_PASSED', 'FILES_CREATED', 'LEDGER_COMPLETE', 'REPORT_PRODUCED', 'QUEUE_CLEARED',
   'RESEARCH_COMPLETED', 'RESEARCH_EXHAUSTED', 'REVIEWER_APPROVAL', 'BENCHMARK_SCORE', 'FINANCIAL_PROBABILITY',
   'PLACEHOLDER', 'ESTIMATE', 'ASSUMPTION', 'CONDITIONAL_EXPERIMENT', 'POSTED_PRICE', 'MODEL_PROBABILITY',
+  // One goal's plan, opening or worked example: evidence about that goal, never about the system objective (release 03).
+  'SINGLE_GOAL_PLAN',
 ] as const;
 export type EvidenceKind = (typeof ESTABLISHING_EVIDENCE)[number] | (typeof PROXY_EVIDENCE)[number];
 
@@ -457,6 +459,11 @@ export const POLICY = {
   CONDITIONAL_NOT_PROVEN: {
     id: 'P12', code: 'CONDITIONAL_AS_PROVEN', ownerText: 'A conditional experiment is not a proven outcome.', proxies: ['CONDITIONAL_EXPERIMENT'], subjects: 'ALL',
     claim: (c: Claim) => (c.plan?.stance === 'CONDITIONAL' && (c.kind === 'PLAN_FINAL' || c.kind === 'COMPLETION') && c.evidence.some((e) => e.kind === 'CONDITIONAL_EXPERIMENT') ? 'a conditional experiment is presented as a proven plan' : null),
+  },
+  EXAMPLE_NOT_SYSTEM: {
+    id: 'P13', code: 'EXAMPLE_AS_SYSTEM', ownerText: 'The mailer is one candidate or diagnostic example. It cannot replace either system objective.',
+    // A system objective is about Brain across objectives: one goal's plan, ready or not, establishes nothing about it.
+    proxies: ['SINGLE_GOAL_PLAN'], subjects: ['PLANNER_READINESS', 'PROGRESS'],
   },
 } satisfies Record<string, ProxyPolicy>;
 export const PROXY_POLICIES: readonly ProxyPolicy[] = Object.values(POLICY);
