@@ -87,6 +87,7 @@ import { formatMoney, readMoneyFigures } from './figures.ts';
 import { readHours } from '../quant/knowledge.ts';
 import { NON_HUMAN_LAYERS } from '../../domain/types.ts';
 import { isBuyerRequestSignal } from '../../domain/opportunitySignals.ts';
+import type { ResearchHandoff } from '../failureMemory/cycles.ts';
 import type {
   CashCardFact,
   CashNeed,
@@ -342,6 +343,13 @@ export async function assessResearch(projectId: string): Promise<ResearchAssessm
  */
 export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' | 'RESEARCH' = 'RESEARCH'): Promise<ResearchApplication> {
   const out: ResearchApplication = { applied: [], unanswered: [] };
+  // Each accepted claim set owed to an opening's field, judged after the pass (F-12): applied, refused with its reason,
+  // or a broken handoff.
+  const handoffs: ResearchHandoff[] = [];
+  const judged = (assessed: ResearchAssessment, applied: boolean) => {
+    const reason = out.unanswered.find((u) => u.needId === assessed.need.id) ?? null;
+    handoffs.push({ ref: assessed.need.id, opportunityId: assessed.opportunity.id, field: assessed.field, claimIds: assessed.supporting.map((c) => c.id), applied, unanswered: reason ? { state: reason.state, detail: reason.detail } : null });
+  };
   for (const assessed of await assessResearch(projectId)) {
     if (assessed.state !== 'ANSWERED') {
       out.unanswered.push({
@@ -378,20 +386,22 @@ export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' 
         state: 'NO_SUPPORT',
         detail: `The research finished and its ${screened.refused.length} gated claim(s) state money that is not a purchase: ${screened.refused[0]!.detail}. What buyers pay stays unknown.`,
       });
+      judged(assessed, false);
       continue;
     }
+    const refusals = new Set<EvidenceRefusal>();
     for (const candidate of screened.allowed) {
-      if (
-        await applyOne({
-          opportunity: assessed.opportunity,
-          field: assessed.field,
-          need: assessed.need,
-          claim: candidate,
-        })
-      ) {
+      const written = await applyOne({
+        opportunity: assessed.opportunity,
+        field: assessed.field,
+        need: assessed.need,
+        claim: candidate,
+      });
+      if (written === true) {
         claim = candidate;
         break;
       }
+      refusals.add(written);
     }
     if (!claim) {
       if (MONEY_FIELD[assessed.field]) {
@@ -406,7 +416,22 @@ export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' 
             `${assessed.opportunity.currency}, so the ${assessed.field} stays unknown rather ` +
             'than being read out of a sentence.',
         });
+      } else if (refusals.size > 0 && !refusals.has('NO_DESTINATION')) {
+        /*
+         * Every claim was refused for a reason the evidence itself carries (an undated signal, a record it does not
+         * state, an answer that outranks research). This `continue`d silently, so a need beside a DONE mission read as
+         * research in progress and nothing said why the card stayed blank (release 04, F-12). A field nothing can
+         * write (NO_DESTINATION) is not a reason: it is left for the check below to detect as a broken handoff.
+         */
+        out.unanswered.push({
+          needId: assessed.need.id,
+          opportunityId: assessed.opportunity.id,
+          field: assessed.field,
+          state: 'NO_SUPPORT',
+          detail: `The research finished and none of its ${assessed.supporting.length} gated claim(s) can be the ${assessed.field}: ${[...refusals].map((r) => EVIDENCE_REFUSAL_TEXT[r]).join('; ')}.`,
+        });
       }
+      judged(assessed, false);
       continue;
     }
     out.applied.push({
@@ -415,10 +440,17 @@ export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' 
       field: assessed.field,
       claimId: claim.id,
     });
+    judged(assessed, true);
   }
   // A pathway construction's round asked with no need: its answers return to the opening that asked (§93).
-  const pathways = await applyPathwayAnswers(projectId);
+  const pathways = await applyPathwayAnswers(projectId, handoffs);
   if (pathways.length > 0) out.pathways = pathways;
+  // The planning cycle judges the same handoff on its own path (`verifyResearch` → consumedAtAcceptance): only the
+  // research cycle's pass is judged here, so one handoff is never recorded twice.
+  if (cycle === 'RESEARCH') {
+    const { consumedOnResearchPath } = await import('../failureMemory/cycles.ts');
+    await consumedOnResearchPath(projectId, handoffs).catch(() => undefined);
+  }
   return out;
 }
 
@@ -442,8 +474,9 @@ async function applyOne(input: {
   field: string;
   need: CashNeed;
   claim: ResearchClaim;
-}): Promise<boolean> {
-  if (!(await writeEvidenceAnswer({ opportunity: input.opportunity, field: input.field, claim: input.claim, needId: input.need.id }))) return false;
+}): Promise<true | EvidenceRefusal> {
+  const written = await writeEvidenceAnswerOrWhy({ opportunity: input.opportunity, field: input.field, claim: input.claim, needId: input.need.id });
+  if (written !== true) return written;
   await closeNeed({
     needId: input.need.id,
     to: 'RESOLVED',
@@ -470,6 +503,32 @@ export async function writeEvidenceAnswer(input: {
   claim: ResearchClaim;
   needId: string | null;
 }): Promise<boolean> {
+  return (await writeEvidenceAnswerOrWhy(input)) === true;
+}
+
+/**
+ * Why a gated claim did not reach a card field (release 04, F-12). Every code but NO_DESTINATION is the evidence not
+ * establishing the field — a stated, legitimate reason. NO_DESTINATION is a field research can be asked about that no
+ * writer takes: accepted evidence for it is a broken handoff, not a research outcome.
+ */
+export type EvidenceRefusal = 'NO_DESTINATION' | 'COMPARABLE_UNDATED' | 'NO_EXECUTION_RECORD' | 'OUTRANKED' | 'MONEY_WITHOUT_FIGURE' | 'SIGNAL_UNDATED';
+
+export const EVIDENCE_REFUSAL_TEXT: Readonly<Record<EvidenceRefusal, string>> = Object.freeze({
+  NO_DESTINATION: 'the field has no column or engine field that takes an answer',
+  COMPARABLE_UNDATED: 'comparable demand is evidence only with the date its source prints, and the claim has none',
+  NO_EXECUTION_RECORD: 'the claim states no complete execution record',
+  OUTRANKED: "an answer that outranks research (a person's, or earlier evidence) already holds the field",
+  MONEY_WITHOUT_FIGURE: 'the claim states no figure in the opening’s currency',
+  SIGNAL_UNDATED: 'a buying signal is evidence only with the date its source prints, and the claim has none',
+});
+
+/** `writeEvidenceAnswer`, saying why when it writes nothing. */
+export async function writeEvidenceAnswerOrWhy(input: {
+  opportunity: CashOpportunity;
+  field: string;
+  claim: ResearchClaim;
+  needId: string | null;
+}): Promise<true | EvidenceRefusal> {
   /*
    * The buying signal is written to its own column below, with its date
    * (decisive-10, 2026-11-25): `COLUMN` has no entry for it, so this returned
@@ -485,7 +544,7 @@ export async function writeEvidenceAnswer(input: {
    * signal it is no evidence without the date its source prints.
    */
   const comparable = input.field === COMPARABLE_DEMAND_FIELD;
-  if (comparable && !(input.claim.sourceDate ?? input.claim.retrievedAt)) return false;
+  if (comparable && !(input.claim.sourceDate ?? input.claim.retrievedAt)) return 'COMPARABLE_UNDATED';
   /*
    * Execution evidence (delivery capacity, fees, fixed costs, order outcomes) is read by the revision forecast as a
    * structured record, so the fact holds the record the claim states and never its prose: a claim stating no complete
@@ -494,12 +553,12 @@ export async function writeEvidenceAnswer(input: {
   const execution = (EXECUTION_EVIDENCE_FIELDS as readonly string[]).includes(input.field)
     ? executionEvidenceValue(input.field as ExecutionEvidenceField, input.claim.claim)
     : undefined;
-  if (execution === null) return false;
+  if (execution === null) return 'NO_EXECUTION_RECORD';
   const engineOnly = !column && (comparable || execution !== undefined || (NEED_RESEARCHABLE_ENGINE_FIELDS as readonly string[]).includes(input.field));
-  if (!column && !engineOnly) return false;
+  if (!column && !engineOnly) return 'NO_DESTINATION';
 
   const existing = await cardFact(input.opportunity.id, input.field);
-  if (!mayReplace(existing, 'EVIDENCE')) return false;
+  if (!mayReplace(existing, 'EVIDENCE')) return 'OUTRANKED';
 
   const value = execution ?? clamp(input.claim.claim, 600);
   /*
@@ -509,7 +568,7 @@ export async function writeEvidenceAnswer(input: {
   const patch: Record<string, string | number | null> = column ? { [column]: value } : {};
   if (column && MONEY_FIELD[input.field]) {
     const cents = figureFor(input.field, input.claim.claim, input.opportunity.currency);
-    if (cents === null) return false;
+    if (cents === null) return 'MONEY_WITHOUT_FIGURE';
     patch[column] = cents;
   }
   /*
@@ -527,7 +586,7 @@ export async function writeEvidenceAnswer(input: {
      */
     patch['buying_signal'] = value;
     patch['signal_observed_at'] = input.claim.sourceDate ?? input.claim.retrievedAt ?? null;
-    if (!patch['signal_observed_at']) return false;
+    if (!patch['signal_observed_at']) return 'SIGNAL_UNDATED';
   }
   /*
    * Hours a source states reach the column the plan reads (2026-11-25). The
@@ -626,7 +685,7 @@ export interface PathwayAnswer {
  * first, because the round's question asks for exactly that claim to carry
  * one; the harvest still files it as an opening of its own as well.
  */
-export async function applyPathwayAnswers(projectId: string): Promise<PathwayAnswer[]> {
+export async function applyPathwayAnswers(projectId: string, handoffs?: ResearchHandoff[]): Promise<PathwayAnswer[]> {
   const out: PathwayAnswer[] = [];
   const asks = new Map<string, { opportunityId: string; field: string; bucketId: string }>();
   for (const event of await cashEventsOfKindInProject(projectId, PATHWAY_ROUND_ASKED)) {
@@ -652,11 +711,21 @@ export async function applyPathwayAnswers(projectId: string): Promise<PathwayAns
       .flat()
       .filter((claim) => claim.sourceUrl !== null && claim.claimType !== 'NEGATIVE_EXISTENCE');
     const ordered = [...claims.filter((claim) => claim.opportunitySignal), ...claims.filter((claim) => !claim.opportunitySignal)];
+    const refusals = new Set<EvidenceRefusal>();
+    let applied = false;
     for (const claim of ordered) {
-      if (await writeEvidenceAnswer({ opportunity, field: ask.field, claim, needId: null })) {
+      const written = await writeEvidenceAnswerOrWhy({ opportunity, field: ask.field, claim, needId: null });
+      if (written === true) {
         out.push({ opportunityId: opportunity.id, field: ask.field, claimId: claim.id, candidateId });
+        applied = true;
         break;
       }
+      refusals.add(written);
+    }
+    // The round's accepted evidence was owed to this opening's field (F-12): applied, refused with its reason, or broken.
+    if (handoffs && ordered.length > 0) {
+      const reason = !applied && refusals.size > 0 && !refusals.has('NO_DESTINATION') ? { state: 'NO_SUPPORT', detail: [...refusals].map((r) => EVIDENCE_REFUSAL_TEXT[r]).join('; ') } : null;
+      handoffs.push({ ref: `pathway:${candidateId}`, opportunityId: opportunity.id, field: ask.field, claimIds: ordered.map((c) => c.id), applied, unanswered: reason });
     }
   }
   return out;
