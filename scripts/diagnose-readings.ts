@@ -994,6 +994,60 @@ async function acceptedByProducer(): Promise<void> {
   console.log(`  accepted-fragments-by-hour ${hours.map((r) => `${r.h.slice(5).replace('T', ' ')}:${r.n}`).join(' ')}`);
 }
 
+/**
+ * Why the ROUTINES pool reads "executable work, eligible surfaces, nothing running" (2026-12-01).
+ *
+ * The bins the watchdog counts (`idleCounts`, its predicate restated here from exports already in the running image),
+ * each beside its current-generation dispatch intent: whether the dispatcher has a due intent for it, has deferred it
+ * (and on which refusal, until when), or holds none. Read-only.
+ */
+async function idleWhy(): Promise<void> {
+  const { ADMISSION_REFUSED_WINDOW_MS, notAdmissionRefusedSql } = binsRepo as unknown as {
+    ADMISSION_REFUSED_WINDOW_MS: number;
+    notAdmissionRefusedSql: (prefix: string) => string;
+  };
+  const { OPERATOR_RESOLVED_ROUTING_REFUSALS } = await import('../server/services/dispatch/router.ts');
+  const now = new Date();
+  const iso = now.toISOString();
+  const held = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
+  const rows = await getDb().all<{ id: string; project_id: string; kind: string; purpose: string | null; state: string; lease_generation: number; d_state: string | null; d_kind: string | null; d_next: string | null; d_attempts: number | null; d_max: number | null; d_updated: string | null }>(
+    `SELECT bins.id, bins.project_id, bins.kind, bins.purpose, bins.state, bins.lease_generation,
+            d.state AS d_state, d.last_error_kind AS d_kind, d.next_attempt_at AS d_next, d.attempt_count AS d_attempts,
+            d.max_attempts AS d_max, d.updated_at AS d_updated
+       FROM bins
+       LEFT JOIN bin_dispatch d ON d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+      WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+        AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
+        AND ${notAdmissionRefusedSql('bins.')}
+        AND (bins.pinned_routine_id IS NULL OR EXISTS (
+          SELECT 1 FROM fleet_routines r JOIN fleet_accounts a ON a.id = r.account_id
+           WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d2
+           WHERE d2.bin_id = bins.id AND d2.lease_generation = bins.lease_generation
+             AND d2.state = 'PENDING' AND d2.last_error_kind IN (${held}))
+      ORDER BY bins.project_id, bins.id`,
+    [iso, iso, iso, iso, new Date(now.getTime() - 15 * 60_000).toISOString(), new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(), ...OPERATOR_RESOLVED_ROUTING_REFUSALS] as never[],
+  );
+  const bins = new Set(rows.map((r) => r.id));
+  console.log(`DIAGNOSE: idle-why ${bins.size} bin(s) the watchdog counts executable at ${iso}`);
+  const group = new Map<string, number>();
+  for (const r of rows) {
+    const due = r.d_next ? (r.d_next <= iso ? 'due' : 'deferred') : '-';
+    const key = `${r.purpose ?? '-'} intent=${r.d_state ?? 'NONE'}/${due} kind=${r.d_kind ?? '-'}`;
+    group.set(key, (group.get(key) ?? 0) + 1);
+  }
+  for (const [key, n] of [...group.entries()].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${key}`);
+  for (const r of rows.slice(0, 40)) {
+    console.log(`    ${r.id} ${r.project_id} ${r.kind} ${r.purpose ?? '-'} ${r.state} gen=${r.lease_generation} intent=${r.d_state ?? 'NONE'} kind=${r.d_kind ?? '-'} next=${r.d_next ?? '-'} attempts=${r.d_attempts ?? '-'}/${r.d_max ?? '-'} updated=${r.d_updated ?? '-'}`);
+  }
+  const fired = await getDb().all<{ outcome: string; n: number | string }>(
+    `SELECT event_type || ':' || COALESCE(outcome, '-') AS outcome, COUNT(*) AS n FROM bin_events
+      WHERE at > ? AND event_type LIKE 'DISPATCH%' GROUP BY event_type || ':' || COALESCE(outcome, '-') ORDER BY n DESC`,
+    [new Date(now.getTime() - 60 * 60_000).toISOString()],
+  );
+  console.log(`  dispatch events last hour: ${fired.map((f) => `${f.outcome}=${f.n}`).join(' ')}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -1012,6 +1066,7 @@ async function main(): Promise<void> {
     else if (command === 'accepted-by-producer') await acceptedByProducer();
     else if (command === 'routing-why') await routingWhy(process.argv[3] ?? '');
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
+    else if (command === 'idle-why') await idleWhy();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
