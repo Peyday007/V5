@@ -12011,3 +12011,30 @@ export interface SourceSnapshot {
   workItemId: string | null;
   createdAt: string;
 }
+
+/** One run-time event of the shared failure memory (migration 166 / pg 157; `domain/failureMemory.ts`). */
+export interface FailureEventRow {
+  id: string;
+  mechanism_id: string | null;
+  observation_ref: string | null;
+  kind: string;
+  cycle: string;
+  entry_point: string;
+  check_id: string | null;
+  goal_id: string | null;
+  project_id: string | null;
+  operation: string | null;
+  resource_ref: string | null;
+  failure_code: string | null;
+  classification: string | null;
+  cause_status: string;
+  signature: string;
+  evidence_ref: string | null;
+  detail: string | null;
+  work_ref: string | null;
+  occurrences: number;
+  overhead_ms: number;
+  first_at: string;
+  last_at: string;
+  created_at: string;
+}

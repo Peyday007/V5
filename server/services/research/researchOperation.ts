@@ -283,6 +283,9 @@ export interface FunnelPassResult {
 export async function runResearchFunnel(goalId: string, now: Date = new Date(), deps: { reconsider?: (projectId: string, opportunityId: string, changeRef: string) => Promise<boolean> } = {}): Promise<FunnelPassResult> {
   const projectId = await goalProject(goalId);
   if (!projectId) return { goalId, recorded: false, reason: 'the goal names no project' };
+  const memory = await import('../failureMemory/cycles.ts');
+  // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22).
+  await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
   const inputs = await funnelInputs(goalId, now);
   if (!inputs) return { goalId, recorded: false, reason: 'no inputs' };
   if (inputs.candidates.length === 0) return { goalId, recorded: false, reason: 'no live discoveries' };
@@ -314,6 +317,9 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
     detail: { ...record, cutBecause: pass.cutBecause, capacity: inputs.capacity, reopened, auditedReconsidered: audited } as unknown as Record<string, unknown>,
     actorRef: 'brain:research-funnel',
   });
+  // Failure memory, MONITORING: passes that ready nothing new while rejected and deferred work grows (R29).
+  const recent = (await workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 10)).map((e) => ({ at: (e.detail as { at?: string }).at ?? e.createdAt, ready: ((e.detail['ready'] as string[] | undefined) ?? []), rejected: ((e.detail['rejected'] as unknown[] | undefined) ?? []), deferred: ((e.detail['deferred'] as unknown[] | undefined) ?? []) }));
+  await memory.researchMonitoring(goalId, projectId, recent);
   return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited };
 }
 
@@ -331,7 +337,17 @@ export async function researchFunnelTick(now: Date = new Date(), maxGoals = 3): 
     if (now.getTime() - lastMs >= FUNNEL_EVERY_MS) due.push({ id: g.id, last: lastMs });
   }
   const out: FunnelPassResult[] = [];
-  for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) out.push(await runResearchFunnel(g.id, now));
+  for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) {
+    try {
+      out.push(await runResearchFunnel(g.id, now));
+    } catch (error) {
+      // Failure memory, RECOVERY: a failed pass is investigated (familiar or not) and the other goals' passes go on;
+      // the goal's next due pass resumes it with its recorded passes intact.
+      const { reportFailure } = await import('../failureMemory/guard.ts');
+      const inv = await reportFailure({ cycle: 'RESEARCH', entryPoint: 'RECOVERY', goalId: g.id, operation: 'research_funnel', message: String((error as Error)?.message ?? error) });
+      out.push({ goalId: g.id, recorded: false, reason: `the pass failed (${inv?.classification ?? 'unclassified'}, ${inv?.route ?? 'not recorded'}): ${String((error as Error)?.message ?? error).slice(0, 200)}` });
+    }
+  }
   return out;
 }
 
@@ -396,7 +412,14 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
       return { key: String(r['weakness_key']), state: String(r['decision'] ?? 'OPEN'), metric: String(r['metric_key'] ?? ''), before: before?.value ?? null, after: after?.after?.value ?? after?.value ?? null };
     }),
   });
-  return { ...meter, opportunityModels: await opportunityModels(meter, readings[0] ?? null) };
+  // Failure memory, COMPLETION: a time figure that reads zero over finished work is a producer/consumer break (R07).
+  const memory = await import('../failureMemory/cycles.ts');
+  const finished = fragments.filter((f) => f['completed_at'] || timing.get(String(f['id']))?.completedAt).length;
+  await memory.researchReportHonest(goalId, [{ name: 'consumed.activeMinutes', value: meter.consumed.activeMinutes.value, activity: finished }]);
+  const { listFailureEvents } = await import('../../repos/failureMemory.ts');
+  const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
+  const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'RESEARCH', goalId });
+  return { ...meter, opportunityModels: await opportunityModels(meter, readings[0] ?? null), failureMemory };
 }
 
 /**

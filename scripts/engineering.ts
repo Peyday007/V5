@@ -79,6 +79,12 @@ function flag(argv: string[], name: string): string | null {
 const has = (argv: string[], name: string): boolean => argv.includes(`--${name}`);
 const list = (value: string | null): string[] =>
   value ? value.split(',').map((one) => one.trim()).filter((one) => one.length > 0) : [];
+async function failureMemorySection(goalId: string | null) {
+  const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+  const { failureMemoryReport } = await import('../server/domain/failureMemory.ts');
+  return failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }), { goalId });
+}
+
 const out = (value: unknown): void => {
   process.stdout.write(`${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}\n`);
 };
@@ -107,7 +113,7 @@ async function resolveAdmin(argv: string[]): Promise<string> {
 async function main(): Promise<void> {
   const [command, ...argv] = process.argv.slice(2);
   if (!command || command === 'help') {
-    out('commands: policy, preflight, lookup, record, invalidate, next, duplicate, idle, report, cycle');
+    out('commands: policy, preflight, lookup, record, invalidate, next, duplicate, idle, report, cycle, failures');
     return;
   }
   await initDatabase();
@@ -166,7 +172,8 @@ async function main(): Promise<void> {
           ...actor,
         });
       }
-      out(envelope);
+      const { consultAtPreflight } = await import('../server/services/failureMemory/guard.ts');
+      out({ ...envelope, failureHistory: await consultAtPreflight({ known: envelope.knownFailures, humanAuthorityRequired: envelope.humanAuthorityRequired, taskRef: flag(argv, 'task') }) });
       break;
     }
     case 'lookup': {
@@ -249,6 +256,16 @@ async function main(): Promise<void> {
         metrics: await interventionMetrics(),
         recent: await listInterventions(20),
         cycle: cycle ? { recordedAt: cycle.createdAt, change: cycle.change, ...summarizeCycle(cycle.reading) } : null,
+        failureMemory: await failureMemorySection(flag(argv, 'goal') ?? null),
+      });
+      break;
+    }
+    case 'failures': {
+      // The shared failure memory: the catalog (every lesson, whatever the window) and what ran at the entry points.
+      const { MECHANISMS, OBSERVATIONS } = await import('../server/domain/failureMemory.ts');
+      out({
+        mechanisms: MECHANISMS.map((m) => ({ id: m.id, title: m.title, status: m.status, causeStatus: m.causeStatus, cycles: m.cycles, checks: m.checks.map((c) => `${c.id}@${c.entryPoint} (${c.kind}, ${c.owner})`), observations: OBSERVATIONS.filter((o) => o.mechanismId === m.id).map((o) => o.id) })),
+        report: await failureMemorySection(flag(argv, 'goal') ?? null),
       });
       break;
     }

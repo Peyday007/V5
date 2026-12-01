@@ -825,7 +825,10 @@ export async function answerResearch(input: {
   if (input.unanswered) {
     const detail = { phase: 'UNANSWERED', needId: q.needId, opportunityId: q.opportunityId, field: q.field, executor: input.actor, method: input.method, orchestrationId: null, fragmentId: null, missionId: null, claims: [] as { claimId: string; sourced: boolean; validationState: string; validationDetail: string | null; accepted: boolean }[], wasParked: q.parked };
     await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research without an answer for ${q.field} on ${q.opportunityId}`, detail, actorRef: actorOf(input.actor) });
-    return detail;
+    // Failure memory, ACCEPTANCE: research that found nothing is an honest open question, never a software defect.
+    const { consumedAtAcceptance } = await import('../failureMemory/cycles.ts');
+    const failureMemory = await consumedAtAcceptance('PLANNING', { goalId: input.goalId, projectId, needId: q.needId, acceptedClaims: 0, applied: false, unanswered: null, submittedUnanswered: true });
+    return { ...detail, failureMemory: failureMemory ? { outcome: failureMemory.outcome, classification: failureMemory.classification ?? null, detail: failureMemory.detail } : null };
   }
   if (input.claims.length === 0) throw new PlanningRefusal('submit at least one claim, or mark the question unanswered', 'planning:research');
   const { getNeed, setNeedCandidate } = await import('../../repos/cashPortfolio.ts');
@@ -1024,6 +1027,9 @@ export async function verifyResearch(input: {
   const answered = applied.applied.find((a) => a.needId === input.needId) ?? null;
   const unanswered = applied.unanswered.find((a) => a.needId === input.needId) ?? null;
   const claims = (await listClaimsForFragment(fragment.id)).map((c) => ({ claimId: c.id, accepted: c.accepted, rejectionReason: c.rejectionReason ?? null }));
+  // Failure memory, ACCEPTANCE: accepted evidence reached the card, or why not is stated; neither is a broken handoff.
+  const { consumedAtAcceptance } = await import('../failureMemory/cycles.ts');
+  const consumption = await consumedAtAcceptance('PLANNING', { goalId: input.goalId, projectId: (goal.target?.projectId ?? goal.projectId) ?? null, needId: input.needId, acceptedClaims: claims.filter((c) => c.accepted).length, applied: !!answered, unanswered: unanswered ? { state: unanswered.state, detail: unanswered.detail } : null });
   const factAfter = (await cardFactsFor(opportunityId)).find((f) => f.field === field) ?? null;
   // The affected planning reruns on what the gate decided.
   const rerun = await runBrain({ goalId: input.goalId, actor: input.verifier });
@@ -1035,6 +1041,7 @@ export async function verifyResearch(input: {
     input: { field, before: factBefore ? { value: factBefore.value, kind: factBefore.kind } : null, after: factAfter ? { value: factAfter.value, kind: factAfter.kind } : null },
     missing: { before: before?.missing ?? null, after: after?.missing ?? null },
     rerun: { completed: rerun.completed, verdict: rerun.verdict, at: rerun.at },
+    failureMemory: consumption ? { checkId: consumption.checkId, outcome: consumption.outcome, classification: consumption.classification ?? null, detail: consumption.detail } : null,
   };
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.research, summary: `Research for ${field} on ${opportunityId} ${answered ? 'ACCEPTED by the evidence gate' : 'not accepted'}; planner rerun`, detail, actorRef: actorOf(input.verifier) });
   await closeMootVerifications(input.goalId, input.needId, principalOf(input.verifier.id));
@@ -1633,6 +1640,8 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     if (why) blockers.push(why);
     if (review.verdict !== 'PASS') blockers.push(`the review verdict is ${review.verdict}`);
   }
+  // Failure memory, COMPLETION: bound to the current objective (R08/R30), and no accepted evidence left unconsumed (R07).
+  await (await import('../failureMemory/cycles.ts')).planningCompletion(input.goalId, state.contract ? ((await liveGoal(input.goalId)).target?.projectId ?? null) : null, { blockers, revisionPresent: !!rev, openings: rev?.strategy.opportunityIds ?? [] });
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers };
   // Publish against the evidence actually checked, never a newly blessed snapshot.
   const basis = state.currentCheck!.basis!;
@@ -1834,6 +1843,9 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
+  const memory = await import('../failureMemory/cycles.ts');
+  // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
+  if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
@@ -1910,6 +1922,8 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   if (!lastState || lastState['status'] !== after.status || lastState['stopKey'] !== after.stopKey || JSON.stringify(lastState['resumeWhen']) !== JSON.stringify(after.resumeWhen)) {
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.continuation, summary: `Planning ${after.status}: ${after.reason}`.slice(0, 400), detail: stateDetail, actorRef: 'brain:session-planning' });
   }
+  // Failure memory, MONITORING: stranded work (R05), waits on work that is gone (R15), outcome progress (R23/R29).
+  await memory.planningMonitoring(goalId, projectId, after);
   return { continuation: strip(after), queued };
 }
 

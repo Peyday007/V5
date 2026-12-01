@@ -157,7 +157,13 @@ async function detectAll(now: Date): Promise<{ weaknesses: Weakness[]; originate
   const asks = await ownerInterventions(week, to);
   const planning = await planningDefects(week, to).catch(() => ({ checks: 0, defective: 0, causes: [] }));
   const research = await researchDefects(week, to).catch(() => ({ resolved: 0, defective: 0, causes: [] }));
+  // The failure memory's second path (objectives/programs/failure-prevention): a confirmed broken-software blocker on a
+  // live goal is engineering work now, on one goal — the statistical detectors above keep their thresholds.
+  const { openInvestigations } = await import('../../repos/failureMemory.ts');
+  const { failureMemoryWeaknesses } = await import('../../domain/failureMemory.ts');
+  const blockers = failureMemoryWeaknesses(await openInvestigations(week).catch(() => []));
   const detected = [
+    ...blockers,
     ...planningDefectWeaknesses(planning.causes, planning.checks),
     ...researchDefectWeaknesses(research.causes, research.resolved),
     ...ownerInterventionWeaknesses(asks.causes, asks.total),
@@ -1776,6 +1782,20 @@ export async function improvementTick(now = new Date()): Promise<ImprovementTick
         await recordImprovementEvent({ candidateId: candidate.id, kind: 'ERROR', detail: { message } });
       }
     }
+  }
+  // Failure memory: a delivered repair of a goal's blocker resumes that goal now, and the check that found the failure
+  // verifies the repair (or reopens it) when it next runs on that goal.
+  try {
+    const { afterRepairDelivered, verifyRepairs } = await import('../failureMemory/guard.ts');
+    for (const c of (await listCandidates()).filter((x) => x.weaknessKey.startsWith('FAILURE:') && x.deliveredAt)) {
+      const resumed = await afterRepairDelivered(c);
+      if (resumed?.resumed) report.advanced.push(`${c.weaknessKey}: goal resumed after the repair (${resumed.detail.slice(0, 120)})`);
+    }
+    const v = await verifyRepairs();
+    for (const id of v.verified) report.advanced.push(`${id}: repair verified by its check`);
+    for (const id of v.reopened) report.advanced.push(`${id}: repair reopened — the check detected the failure again`);
+  } catch (error) {
+    report.errors.push(`failure memory: ${String((error as Error).message ?? error).slice(0, 200)}`);
   }
   await recordGapLoops(ranked.map((c) => c.id), report);
   try {

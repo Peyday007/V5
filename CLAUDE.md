@@ -118,7 +118,8 @@ compaction. These rules answer each of those.
     source item cited, checked by a test) and `WORK-RECORD.md`. On resume, read
     the record and reconcile it before acting. Current:
     `objectives/programs/research-system/`, built on
-    `objectives/programs/planning-system/`.
+    `objectives/programs/planning-system/`; the failure memory both use:
+    `objectives/programs/failure-prevention/`.
 
 ---
 
