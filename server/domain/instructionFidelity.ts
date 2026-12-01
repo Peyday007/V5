@@ -823,6 +823,34 @@ export function contractTermViolations(terms: { targetCents: number | null; tota
   return out;
 }
 
+/**
+ * Omitted and weakened owner terms (release 02, "reject omissions … weakened requirements"): a term Brain's own reader
+ * finds stated in the owner's verbatim words may not be dropped from the contract, and may not be loosened — a lower
+ * target, a longer window, a higher spending cap or owner-hours limit, an exclusion removed, owner physical work no
+ * longer forbidden. No explanation lifts this: only the owner's words change what the owner said.
+ */
+export function contractWeakenings(
+  terms: { targetCents: number | null; windowDays: number | null; totalSpendCapCents: number | null; preProofSpendCapCents: number | null; ownerHoursPerWeek?: number | null; exclusions?: readonly string[]; ownerPhysicalWork?: string | null },
+  read: { targetCents?: number | null; windowDays?: number | null; totalSpendCapCents?: number | null; preProofSpendCapCents?: number | null; ownerHoursPerWeek?: number | null; exclusions?: readonly string[]; ownerPhysicalWork?: string | null },
+): Violation[] {
+  const out: Violation[] = [];
+  const where = 'server/services/planning/sessionPlanning.ts (establishContract)';
+  const pol = { id: 'P-OMIT', title: 'An owner term is never dropped or weakened', code: 'WEAKENED_OWNER_TERM' } as unknown as (typeof POLICY)[keyof typeof POLICY];
+  const add = (code: string, detail: string) => out.push(V(code, detail, where, pol));
+  // [term, label, loosening direction: +1 when a larger value is looser, -1 when a smaller value is]
+  const numeric: ['targetCents' | 'windowDays' | 'totalSpendCapCents' | 'preProofSpendCapCents' | 'ownerHoursPerWeek', string, 1 | -1][] = [['targetCents', 'target', -1], ['windowDays', 'window', 1], ['totalSpendCapCents', 'total spend cap', 1], ['preProofSpendCapCents', 'pre-proof spend cap', 1], ['ownerHoursPerWeek', 'owner hours per week', 1]];
+  for (const [k, label, looser] of numeric) {
+    const said = read[k];
+    if (said === null || said === undefined) continue;
+    const v = terms[k] ?? null;
+    if (v === null) add('OMITTED_OWNER_TERM', `the owner's words state the ${label} (${said}); the contract drops it`);
+    else if ((v - said) * looser > 0) add('WEAKENED_OWNER_TERM', `the owner's words state the ${label} ${said}; the contract loosens it to ${v}`);
+  }
+  for (const x of read.exclusions ?? []) if (!(terms.exclusions ?? []).includes(x)) add('OMITTED_OWNER_TERM', `the owner's words exclude ${x}; the contract drops the exclusion`);
+  if (read.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== undefined && terms.ownerPhysicalWork !== 'FORBIDDEN') add('WEAKENED_OWNER_TERM', `the owner's words forbid owner physical work; the contract says ${terms.ownerPhysicalWork}`);
+  return out;
+}
+
 // ------------------------------------------------------------------------------------------------ the referee (§128, release 02)
 
 /**
