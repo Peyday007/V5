@@ -165,7 +165,18 @@ waiting on "AUTHORIZE_CONTACT" — the postcard plan and contact authority the o
 
 ## Evidence
 
-(Filled from production after release: Postgres suite, Deploy, admin `intent show`, admin `intent demonstrate`.)
+Releases: #1450 (`2e301d6`, the control plane) — its Deploy's test gate failed on two tests (#1450's finish-checker
+`INTENT` counted as deadline work; a #1451 case outside a no-unit test), repaired by #1455 (`4360640`: Postgres suite
+46625410556 success, Deploy 46625409418 success, Fly deploy success); #1456 (`6078b1d`, contract drift: Postgres suite
+46636577066 success, Deploy 46638224658 success); #1461 (`b37b8c4`, `intent resume` split).
+
+Production readings (Admin workflow, production machine):
+
+| run | what it showed |
+|---|---|
+| 46631789013 `intent show` | five owner intents stored with exactly the registry's digests; `INT-PLANNER-READINESS` v2 `0cfb9f16…f94a98` governing, v1 superseded; `INT-PLANNING-SYSTEM` v2 governing (release 02); six artifacts STALE with their reason (COMPLETION-SPEC v1, the suite's 0.9 target, the readiness criterion, the planning-system ledger's readiness claims, the 0.90 forecast, the postcard readiness date); `HIST-PLANNER-RELIABILITY-090` REFUSED |
+| 46631924914 `intent demonstrate` (first release) | both reports carry v2 `0cfb9f16…`; each goal's work bound CURRENT to it; the 0.90 requirement REFUSED (NEGATED_SOURCE, PLANNER_THRESHOLD_NOT_OWNER); a sourced derived requirement VALID; a v1 completion claim REFUSED STALE_INTENT; the stale bindings listed with reasons; **and the starter goal's live contract v3 found carrying a $1 stand-in target and $2,000 / $300 inherited limits that the first release passed** (repaired in #1456) |
+| 46643921237 / 46645432113 (after #1456) | Brain corrected the live contract itself: **v3 (target 100, total 200000, pre-proof 30000) → v4 (all null)**; planning resumed ACTIVE under v2; the research funnel pass recorded under v2 |
 
 ## Next actions
 
