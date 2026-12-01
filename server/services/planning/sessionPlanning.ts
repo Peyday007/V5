@@ -976,6 +976,40 @@ async function closeMootVerifications(goalId: string, needId: string, verifierPr
   return cancelled;
 }
 
+/*
+ * The same refusal `verifyResearch` gives ("no submitted research", "the research fragment is gone", "already judged"),
+ * asked of every unleased verification item of the goal on each planning pass — not only after a verdict lands. A
+ * question can be settled without its verification item (another verdict, the gate, a resubmission), and the item then
+ * can only be leased and released: production, 2026-12-01, six PLAN_VERIFY items spent three fresh bins each on
+ * verifiers who all answered "the research is already judged; verify is refused". They are cancelled with that reason.
+ */
+export async function closeJudgedVerifications(goalId: string, projectId: string): Promise<string[]> {
+  const { getDb } = await import('../../db/database.ts');
+  const { cancelWork } = await import('../../repos/workQueue.ts');
+  const { getFragment } = await import('../../repos/research.ts');
+  const rows = await getDb().all<{ id: string; payload: unknown }>(
+    `SELECT id, payload FROM work_items WHERE project_id = ? AND work_type = ? AND state = 'QUEUED'`,
+    [projectId, PLAN_VERIFY_WORK],
+  );
+  if (!rows.length) return [];
+  const submitted = (await events(goalId, PLANNING_EVENTS.research)).filter((e) => e.detail['phase'] === 'SUBMITTED');
+  const cancelled: string[] = [];
+  for (const row of rows) {
+    const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as Record<string, unknown>;
+    if (p['goalId'] !== goalId) continue;
+    const needId = String(p['needId'] ?? '');
+    const latest = submitted.filter((e) => e.detail['needId'] === needId).pop();
+    const fragment = latest ? await getFragment(String(latest.detail['fragmentId'])) : null;
+    const why = !latest ? 'no research is submitted for it'
+      : !fragment ? 'its research fragment is gone'
+        : fragment.status === 'ACCEPTED' || fragment.status === 'BLOCKED' ? `its research was already judged (${fragment.status})`
+          : null;
+    if (!why) continue;
+    if ((await cancelWork(row.id, `moot: ${needId} cannot be verified — ${why}`)).ok) cancelled.push(row.id);
+  }
+  return cancelled;
+}
+
 /** Whether a verification of `needId` by `principalId` is recorded: what completing its verification item requires. */
 export async function verificationRecordedBy(goalId: string, needId: string, principalId: string): Promise<boolean> {
   return (await events(goalId, PLANNING_EVENTS.research)).some((e) => e.detail['phase'] === 'VERIFIED' && e.detail['needId'] === needId && principalOf(String((e.detail['verifier'] as PlanExecutor | undefined)?.id ?? '')) === principalId);
@@ -1911,6 +1945,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
   if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
+  if (c.projectId) await closeJudgedVerifications(goalId, c.projectId).catch((e) => console.warn('[planning] closing judged verifications failed:', (e as Error).message));
   if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;

@@ -437,6 +437,36 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect(svc.MAX_JUDGE_REISSUES).toBe(3);
   }, 240_000);
 
+  it('a verification whose research is already judged is cancelled with the reason on the planning pass, never re-issued, and an unjudged one is left (production, 2026-12-01: three fresh bins each spent on "the research is already judged; verify is refused")', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const researcher = await createWorker({ name: `judged-researcher-${Date.now()}`, displayName: 'Researcher', createdByType: 'HUMAN', createdById: world.userId } as never);
+    const open = await svc.openQuestions(goalId);
+    const q = open.find((one) => one.opportunityId === opp) ?? open[0]!;
+    const submit = async (n: number) => {
+      const statement = `Independent dental practices pay $${800 + n} for a year-end bookkeeping clean-up.`;
+      const sub = await svc.answerResearch({ goalId, needId: q.needId, actor: { kind: 'APP_SESSION', id: `${researcher.id}/app-session-${n}`, model: 'm' }, method: 'search', claims: [{ claim: statement, sourceUrl: `https://example.test/dental/judged-${n}`, sourceTitle: 'Price survey', sourcePublisher: 'Dental Business Review', sourceDate: '2026-10-01', evidenceExcerpt: statement, evidenceLocator: 'Table 4', primarySource: true }] });
+      return (sub as unknown as { verifyItem: { id: string } }).verifyItem.id;
+    };
+    const live = await submit(1);
+    expect(await svc.closeJudgedVerifications(goalId, world.projectId)).not.toContain(live);
+    expect((await getWorkItem(live))!.state).toBe('QUEUED');
+
+    // The question's latest submission is judged elsewhere, and the item's bin is spent: it is closed, not moved.
+    const judgedId = live;
+    const claimId = ((await getWorkItem(judgedId))!.payload['claimIds'] as string[])[0]!;
+    const fragmentId = (await getDb().get<{ fragment_id: string }>(`SELECT fragment_id FROM research_claims WHERE id = ?`, [claimId]))!.fragment_id;
+    await getDb().run(`UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?`, [fragmentId]);
+    const binId = (await getWorkItem(judgedId))!.binId!;
+    await getDb().run(`UPDATE bins SET state = 'NEEDS_HUMAN', attempt_count = max_attempts WHERE id = ?`, [binId]);
+    expect(await svc.closeJudgedVerifications(goalId, world.projectId)).toContain(judgedId);
+    expect((await getWorkItem(judgedId))!.state).toBe('CANCELLED');
+    expect(await svc.reissueStrandedJudges(goalId, world.projectId)).not.toContain(judgedId);
+    expect((await getWorkItem(judgedId))!.binId).toBe(binId);
+  }, 240_000);
+
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { getWorkstream, updateWorkstream } = await import('../server/repos/register.ts');
