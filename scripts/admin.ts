@@ -1453,6 +1453,20 @@ async function main(): Promise<void> {
       for (const one of recent) console.log(`    ${one.created_at}  ${one.attempted_action.slice(0, 140)}  -> ${one.replacement_action}`);
       break;
     }
+    case 'routines trace': {
+      // Read-only (research-system release 04, F-10): why executable work beside free Routines is not running.
+      const { traceExecutableBins, idleCounts } = await import('../server/services/engineering/watchdog.ts');
+      const counts = await idleCounts();
+      console.log(`  executable ${counts.executableWork}  eligible surfaces ${counts.eligibleCapacity}  active ${counts.activeWork}  target ${counts.safeTarget}`);
+      const t = await traceExecutableBins();
+      console.log(`  dispatchable+fireable+work-ready bins (before the watchdog's exclusions): ${t.total}  pinned ${t.pinned}`);
+      for (const [k, n] of t.byKind) console.log(`  kind ${k} ${n}`);
+      for (const [k, n] of t.byDispatch) console.log(`  dispatch ${k} ${n}`);
+      for (const [k, n] of t.byLastEvent) console.log(`  last-event ${k} ${n}`);
+      for (const [k, n] of t.servedByAnEnabledRoutine) console.log(`  project ${k} ${n}`);
+      for (const o of t.oldest) console.log(`  oldest ${o.id} ${o.kind} ${o.project} created=${o.created} dispatch=${o.dispatch ?? '—'} error=${o.error ?? '—'} next=${o.next ?? '—'} last=${o.lastEvent ?? '—'}@${o.lastEventAt ?? '—'} ${o.detail}`);
+      break;
+    }
     case 'brain-only show': {
       const reading = await brainOnlyReading();
       console.log(`  brain_only_mode  ${reading.mode ? 'ON' : 'OFF'}  (set ${reading.updatedAt ?? '—'} by ${reading.updatedBy ?? '—'})`);
@@ -2257,9 +2271,9 @@ async function main(): Promise<void> {
      * appended), a faithful pass is the ordinary pass the funnel tick runs anyway, and acceptance is judged without
      * deciding any claim. Prints one PROBE line per demonstration; ADMIN: OK only when every probe held.
      */
-    case 'research intent probe': {
+    case 'research enforce': {
       const goal = rest[0];
-      if (!goal) fail('research intent probe needs --subject wst_…');
+      if (!goal) fail('research enforce needs --subject wst_…');
       await administrator();
       const ro = await import('../server/services/research/researchOperation.ts');
       const gate = await import('../server/services/intent/gate.ts');

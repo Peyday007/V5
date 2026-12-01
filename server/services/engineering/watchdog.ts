@@ -34,6 +34,49 @@ export interface IdleReading {
   fired: number;
 }
 
+/**
+ * The executable-but-not-running bins, traced (research-system release 04, F-10): the same "executable" set
+ * `idleCounts` counts, each with what the dispatcher last did with it — so the earliest stage at which useful work stops
+ * (admission, dispatch intent, routing refusal, firing, claiming) is read from rows, not guessed. Read-only.
+ */
+export async function traceExecutableBins(now = new Date(), limit = 200) {
+  const iso = now.toISOString();
+  const rows = await getDb().all<{ id: string; project_id: string; kind: string; purpose: string | null; goal_id: string | null; pinned_routine_id: string | null; created_at: string; d_state: string | null; d_attempts: number | null; d_error_kind: string | null; d_error: string | null; d_next: string | null; d_sent: string | null; last_event: string | null; last_event_at: string | null }>(
+    `SELECT bins.id, bins.project_id, bins.kind, bins.purpose, bins.goal_id, bins.pinned_routine_id, bins.created_at,
+            d.state AS d_state, d.attempt_count AS d_attempts, d.last_error_kind AS d_error_kind, d.last_error AS d_error, d.next_attempt_at AS d_next, d.sent_at AS d_sent,
+            (SELECT e.event_type FROM bin_events e WHERE e.bin_id = bins.id ORDER BY e.at DESC LIMIT 1) AS last_event,
+            (SELECT e.at FROM bin_events e WHERE e.bin_id = bins.id ORDER BY e.at DESC LIMIT 1) AS last_event_at
+       FROM bins LEFT JOIN bin_dispatch d ON d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+      WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+      ORDER BY bins.created_at ASC LIMIT ?`,
+    [iso, iso, iso, iso, limit],
+  );
+  // Which projects any ENABLED Routine's worker can serve (membership), so "no surface serves this project" is visible.
+  const served = new Set(
+    (await getDb()
+      .all<{ project_id: string }>(
+        `SELECT DISTINCT m.project_id FROM fleet_routines r JOIN fleet_accounts a ON a.id = r.account_id
+           JOIN project_memberships m ON m.principal_type = 'WORKER' AND m.principal_id = r.worker_id AND m.revoked_at IS NULL
+          WHERE r.state = 'ENABLED' AND a.state = 'ENABLED'`,
+      )
+      .catch(() => [] as { project_id: string }[])).map((r) => r.project_id),
+  );
+  const group = (key: (r: (typeof rows)[number]) => string) => {
+    const m = new Map<string, number>();
+    for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  };
+  return {
+    total: rows.length,
+    byKind: group((r) => `${r.kind}/${r.purpose ?? '—'}`),
+    byDispatch: group((r) => `${r.d_state ?? 'NO_INTENT'}:${r.d_error_kind ?? '—'}`),
+    byLastEvent: group((r) => r.last_event ?? 'NONE'),
+    servedByAnEnabledRoutine: group((r) => (served.size === 0 ? 'UNKNOWN (membership not readable)' : served.has(r.project_id) ? 'served' : 'NOT_SERVED')),
+    pinned: rows.filter((r) => r.pinned_routine_id).length,
+    oldest: rows.slice(0, 8).map((r) => ({ id: r.id, kind: r.kind, project: r.project_id, created: r.created_at, dispatch: r.d_state, error: r.d_error_kind, detail: (r.d_error ?? '').slice(0, 140), next: r.d_next, lastEvent: r.last_event, lastEventAt: r.last_event_at })),
+  };
+}
+
 export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'idle' | 'reason' | 'intervened' | 'fired'>> {
   const iso = now.toISOString();
   // The dispatcher's own predicate, all three parts: a research packet bin with

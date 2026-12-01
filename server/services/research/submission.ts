@@ -369,7 +369,7 @@ export async function gateFragment(input: {
   unresolvedGaps: string[];
   /** Which cycle's acceptance this is, for the failure memory's record (the planning cycle's verifyResearch says so). */
   cycle?: 'PLANNING' | 'RESEARCH';
-  /** Probe seam (Admin `research intent probe`): judge acceptance as if the fragment carried this stamp. */
+  /** Probe seam (Admin `research enforce`): judge acceptance as if the fragment carried this stamp. */
   stampForProbe?: import('../../domain/instructionFidelity.ts').IntentHeader | null;
 }): Promise<GateResult> {
   const { fragment } = input;

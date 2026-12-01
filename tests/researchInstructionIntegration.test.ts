@@ -4,7 +4,7 @@
  * the planner's; the funnel's dispatch, its handoff, evidence acceptance and the report's claims are held to the
  * referee's decision before they happen — a refusal, a missing objective or a stale header holds the transition with a
  * recorded reason, and nothing downstream sees work that was held. Synthetic rows stand in for the world; this is test
- * evidence, not production evidence (that is the Admin `research intent probe` run).
+ * evidence, not production evidence (that is the Admin `research enforce` run).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
