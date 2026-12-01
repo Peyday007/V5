@@ -794,8 +794,12 @@ export interface ReadinessInput {
     evidenceToRevisionMin: readonly number[];
   };
   planner: {
-    public: { passed: number; cases: number; critical: number; sha: string; ranAt: string } | null;
-    hidden: { passed: number; cases: number; critical: number; sha: string; ranAt: string } | null;
+    /**
+     * The latest recorded planningReliability result. The evaluator records one result over public and hidden cases
+     * together; `hiddenEvaluated` is how many of its cases are stored hidden cases.
+     */
+    result: { passed: number; cases: number; critical: number; sha: string; ranAt: string; hiddenEvaluated: number; heldOut: number | null; failures: Record<string, number> } | null;
+    /** Hidden cases stored for the suite. */
     hiddenCases: number;
   };
   /** Field → the chain link its answer establishes, where known. */
@@ -833,29 +837,26 @@ export function planReadiness(input: ReadinessInput) {
   ];
 
   // --- the planner
-  const pub = input.planner.public;
-  const hid = input.planner.hidden;
+  const res = input.planner.result;
   const planner = (() => {
-    if (!pub) return { status: 'UNKNOWN' as const, measured: 'no planningReliability result recorded', dependency: 'an Evolution eval run (it writes evolution_results)', checkpoint: 'the next Evolution eval' };
-    const pubLine = `public ${pub.passed}/${pub.cases} = ${(pub.passed / pub.cases).toFixed(2)}, ${pub.critical} critical (sha ${pub.sha.slice(0, 7)}, ${pub.ranAt})`;
-    if (input.planner.hiddenCases === 0 || !hid) {
+    if (!res) return { status: 'UNKNOWN' as const, measured: 'no planningReliability result recorded', dependency: 'an Evolution eval run (it writes evolution_results)', checkpoint: 'the next Evolution eval' };
+    const accuracy = res.passed / res.cases;
+    const failing = Object.entries(res.failures).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ');
+    const measured = `${res.passed}/${res.cases} = ${accuracy.toFixed(2)}${res.heldOut !== null ? `, held-out ${res.heldOut.toFixed(2)}` : ''}, ${res.critical} critical, ${res.hiddenEvaluated} of them hidden (sha ${res.sha.slice(0, 7)}, ${res.ranAt})${failing ? `; failing: ${failing}` : ''}`;
+    if (res.hiddenEvaluated === 0) {
       return {
         status: 'NOT_DEMONSTRATED' as const,
-        measured: `${pubLine}; hidden cases stored ${input.planner.hiddenCases}${hid ? '' : ', no hidden result'}`,
+        measured: `${measured}; hidden cases stored ${input.planner.hiddenCases}`,
         dependency: input.planner.hiddenCases === 0 ? 'hidden cases authored independently of the planner (brain_operator_add_hidden_case); public cases alone are developmental (§7)' : 'an Evolution eval over the stored hidden cases',
-        checkpoint: 'the first Evolution eval that records a hidden planningReliability result',
+        checkpoint: 'the first Evolution eval whose result includes the hidden cases',
       };
     }
-    const passed = pub.passed + hid.passed;
-    const cases = pub.cases + hid.cases;
-    const critical = pub.critical + hid.critical;
-    const accuracy = passed / cases;
-    const met = accuracy >= 0.9 && critical === 0;
+    const met = accuracy >= 0.9 && res.critical === 0;
     return {
       status: met ? ('MET' as const) : ('NOT_MET' as const),
-      measured: `${pubLine}; hidden ${hid.passed}/${hid.cases}, ${hid.critical} critical (sha ${hid.sha.slice(0, 7)}); combined ${passed}/${cases} = ${accuracy.toFixed(2)}, ${critical} critical`,
-      dependency: met ? null : `planner repairs that lift the failing cases (${cases - passed} failed${critical ? `, ${critical} critical` : ''}); no measured repair rate gives a date`,
-      checkpoint: met ? null : 'the next Evolution eval on a planner repair',
+      measured,
+      dependency: met ? null : `planner repairs that lift ${Math.ceil(0.9 * res.cases) - res.passed} more case(s) to pass at this denominator${res.critical ? ` and remove ${res.critical} critical failure(s)` : ''}; no measured repair rate gives a date`,
+      checkpoint: met ? null : 'the next Evolution eval after a planner repair (baseline every 6 h)',
     };
   })();
 

@@ -114,10 +114,7 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'SCOPE_MATCH_AT_GATE@ACCEPTANCE': 'scopeAtAcceptance(',
     'PRESSURE_DEFERRAL@MONITORING': 'pressureCheck(',
     'FIRST_BLOCKED_TRANSITION@RECOVERY': 'checkFirstBlockedTransition(',
-<<<<<<< HEAD
-=======
     'RECIPE_FITS_CARD@ASSIGNMENT': 'recipeFitsCard(',
->>>>>>> origin/production
   };
   it('each run-time check is called from the component the catalog names', () => {
     for (const m of MECHANISMS) {

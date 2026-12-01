@@ -27,7 +27,7 @@ function input(over: Partial<ReadinessInput> = {}): ReadinessInput {
     questions: [],
     research: { resolvedMin: [60, 80, 110, 300, 590, 800], answered: 6, exhausted: 2, reaskHours: 24, maxAskings: 3 },
     cycle: { revisionToReviewMin: [17, 21, 30], evidenceToRevisionMin: [25, 40, 90] },
-    planner: { public: { passed: 36, cases: 40, critical: 0, sha: '7894ba256abb', ranAt: '2026-12-01T03:11:47Z' }, hidden: null, hiddenCases: 0 },
+    planner: { result: { passed: 36, cases: 40, critical: 0, sha: '7894ba256abb', ranAt: '2026-12-01T03:11:47Z', hiddenEvaluated: 0, heldOut: 0.86, failures: { UNJUSTIFIED_REFUSAL: 2 } }, hiddenCases: 0 },
     linkOfField: (f) => LINK[f] ?? null,
     ...over,
   };
@@ -50,13 +50,17 @@ describe('the planner', () => {
     expect(r.planner.status).toBe('NOT_DEMONSTRATED');
     expect(r.planner.dependency).toMatch(/hidden cases authored independently/);
   });
-  it('public + hidden at ≥ 0.90 with no critical failure is MET; below, or with a critical failure, NOT_MET', () => {
-    const hidden = { passed: 9, cases: 10, critical: 0, sha: 'abc1234', ranAt: NOW };
-    expect(planReadiness(input({ planner: { public: input().planner.public, hidden, hiddenCases: 10 } })).planner.status).toBe('MET');
-    expect(planReadiness(input({ planner: { public: input().planner.public, hidden: { ...hidden, passed: 6 }, hiddenCases: 10 } })).planner.status).toBe('NOT_MET');
-    expect(planReadiness(input({ planner: { public: input().planner.public, hidden: { ...hidden, critical: 1 }, hiddenCases: 10 } })).planner.status).toBe('NOT_MET');
-    // Stored hidden cases with no evaluation yet: still not demonstrated, and the dependency is the evaluation.
-    const pending = planReadiness(input({ planner: { public: input().planner.public, hidden: null, hiddenCases: 10 } })).planner;
+  it('a result that includes hidden cases at ≥ 0.90 with no critical failure is MET; below, or with a critical failure, NOT_MET', () => {
+    const base = input().planner.result!;
+    const run = (over: Partial<typeof base>) => planReadiness(input({ planner: { result: { ...base, ...over }, hiddenCases: 10 } })).planner;
+    expect(run({ passed: 45, cases: 50, hiddenEvaluated: 10 }).status).toBe('MET');
+    const below = run({ passed: 42, cases: 50, hiddenEvaluated: 10, failures: { UNJUSTIFIED_REFUSAL: 5, UNSUPPORTED_REACH: 3 } });
+    expect(below.status).toBe('NOT_MET');
+    expect(below.dependency).toMatch(/lift 3 more case\(s\)/);
+    expect(below.measured).toMatch(/42\/50 = 0\.84.*10 of them hidden.*UNJUSTIFIED_REFUSAL 5/);
+    expect(run({ passed: 48, cases: 50, hiddenEvaluated: 10, critical: 1 }).status).toBe('NOT_MET');
+    // Hidden cases stored but not yet in an evaluated result: still not demonstrated, and the dependency is the evaluation.
+    const pending = run({ hiddenEvaluated: 0 });
     expect(pending.status).toBe('NOT_DEMONSTRATED');
     expect(pending.dependency).toMatch(/Evolution eval/);
   });

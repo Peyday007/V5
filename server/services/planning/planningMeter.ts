@@ -346,17 +346,20 @@ async function readinessOf(
     const next = revisions.find((r) => r.createdAt > e.createdAt);
     return next ? [Math.max(0, (Date.parse(next.createdAt) - Date.parse(e.createdAt)) / 60_000)] : [];
   });
-  // Planner reliability: the public result, the hidden one, and how many hidden cases exist.
-  const result = async (hidden: 0 | 1) => {
-    const row = await getDb().get<{ sha: string; metrics_json: string; ran_at: string }>(`SELECT sha, metrics_json, ran_at FROM evolution_results WHERE suite = 'planningReliability' AND hidden = ? ORDER BY ran_at DESC LIMIT 1`, [hidden]).catch(() => undefined);
-    if (!row) return null;
-    const m = parse(row.metrics_json) as Record<string, unknown>;
+  // Planner reliability: the latest recorded result, and how many of its cases are the stored hidden ones.
+  const hiddenIds = new Set((await getDb().all<{ case_json: string }>(`SELECT case_json FROM evolution_hidden_cases WHERE suite = 'planningReliability'`).catch(() => [])).map((r) => String((parse(r.case_json) as { id?: unknown }).id ?? '')));
+  const resultRow = await getDb().get<{ sha: string; metrics_json: string; cases_json: string | null; ran_at: string }>(`SELECT sha, metrics_json, cases_json, ran_at FROM evolution_results WHERE suite = 'planningReliability' ORDER BY ran_at DESC LIMIT 1`).catch(() => undefined);
+  const result = (() => {
+    if (!resultRow) return null;
+    const m = parse(resultRow.metrics_json) as Record<string, unknown>;
     const n = (k: string) => (typeof m[k] === 'number' ? (m[k] as number) : null);
     const cases = n('cases');
     const passed = n('passed');
-    return cases && passed !== null ? { passed, cases, critical: n('criticalFailures') ?? 0, sha: row.sha, ranAt: row.ran_at } : null;
-  };
-  const hiddenCases = Number((await getDb().get<{ n: number | string }>(`SELECT COUNT(*) AS n FROM evolution_hidden_cases WHERE suite = 'planningReliability'`).catch(() => undefined))?.n ?? 0);
+    if (!cases || passed === null) return null;
+    const ran = parse(resultRow.cases_json ?? '[]') as unknown as { id?: unknown }[];
+    const failures = Object.fromEntries(Object.entries(m).filter(([k, v]) => /^failures\.[A-Z_]+$/.test(k) && typeof v === 'number').map(([k, v]) => [k.slice('failures.'.length), v as number]));
+    return { passed, cases, critical: n('criticalFailures') ?? 0, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => hiddenIds.has(String(c.id ?? ''))).length : 0, heldOut: n('accuracy.heldOut'), failures };
+  })();
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
   return planReadiness({
     now: now.toISOString(),
@@ -387,7 +390,7 @@ async function readinessOf(
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
     cycle: { revisionToReviewMin, evidenceToRevisionMin },
-    planner: { public: await result(0), hidden: await result(1), hiddenCases },
+    planner: { result, hiddenCases: hiddenIds.size },
     linkOfField,
   });
 }
