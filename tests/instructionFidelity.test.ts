@@ -207,12 +207,19 @@ describe('F. integration points share the one gate', () => {
     expect(proxy.verdict).toBe('REFUSE');
     expect(proxy.refusals[0]).toMatch(/Software deployment is not owner-outcome completion/);
     // The ledger stores a command as `run`: a production proof read that way counts, a local test does not.
-    expect(finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'node scripts/intent-live-proof.mjs 1 x' }] }] }, intents, []).verdict).toBe('PASS');
+    // (release 02) A DONE claim bound to an owner intent is ACCEPTED only after an independent semantic judgment of it.
+    const fid = intents.filter((i) => i.intentId === FIDELITY_INTENT).sort((a, b) => b.version - a.version)[0]!;
+    const semantic = { session: 's', evaluator: 'independent', verdict: 'FAITHFUL' as const, divergence: null, readSummary: false, intent: headerOf(fid), at: '' };
+    const prodProof = { sessionId: 's', requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'node scripts/intent-live-proof.mjs 1 x' }] }] };
+    expect(finishGate(prodProof, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
+    expect(finishGate({ ...prodProof, semantic }, intents, []).verdict).toBe('PASS');
     expect(finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'npx vitest run tests/x.test.ts' }] }] }, intents, []).verdict).toBe('REFUSE');
     // This assignment's own ledger binds to INT-INSTRUCTION-FIDELITY by its words.
-    const own = finishGate({ requirements: [{ id: 'R1', text: '- Software deployment is not owner-outcome completion.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
+    const own0 = { sessionId: 's', requirements: [{ id: 'R1', text: '- Software deployment is not owner-outcome completion.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }] };
+    const own = finishGate(own0, intents, []);
     expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
-    expect(own.verdict).toBe('PASS');
+    expect(own.verdict).toBe('REFUSE');
+    expect(finishGate({ ...own0, semantic }, intents, []).verdict).toBe('PASS');
   });
 });
 

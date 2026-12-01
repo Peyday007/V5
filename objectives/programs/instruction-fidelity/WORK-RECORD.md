@@ -234,3 +234,27 @@ plan's date.
 1. Merge into `production`; watch the Postgres suite and Deploy to termination.
 2. Admin `intent show` and `intent demonstrate` on two live goals; record the output here.
 3. Re-run the independent audit against the released tree.
+
+## Release 02 — the referee (2026-12-01, owner message 17:52Z, `release-02.md`, `INT-INSTRUCTION-REFEREE` v1)
+
+The control plane is extended into the referee; no second system. Each owner requirement, where it is enforced, and
+its evidence:
+
+| ledger | requirement (owner's words) | enforcement point | evidence |
+|---|---|---|---|
+| R1–R3 | before work: compare derived requirements with the verbatim intent; reject omissions, additions, weakening, inherited constraints, proxies | `refereeVerdict` step 2 (`auditIntent`), `proposeRequirement`/`validateRequirement`, `contractTermViolations` at `establishContract` | `tests/instructionReferee.test.ts` §1; admin `intent referee` step 1 |
+| R4–R6 | every specification, task, plan, revision, review and repair carries id/version/digest; stale or different intent rejected | revision and review events stamped (`sessionPlanning.ts`); Factory bins `envelopeIntent()`; repairs routed with the verdict's intent; `refereeVerdict` step 1 at review and finalization | unit §2; journey; admin step 2 |
+| R7 | detect optimizing an intermediate milestone | `refereeVerdict` step 3, `outcomeSubjects` (positive clauses only) | unit §2; admin step 2 |
+| R8–R11 | reviewers receive the intent directly, judge against it and its structural standard, approval/benchmark/deployment/research never evidence | `reviewIntentSection` in review instructions + `ownerIntent` in the work payload; `referee` at `recordReview`; `judgeClaim` P04 etc. | unit §3; admin step 3 |
+| R12–R16 | independent comparison at completion; ACCEPTED only on the demonstrated outcome; REJECTED with first divergence; block DONE, finalization, release | `finalizePlan` (referee blocker), `decideRelease` (`referee` input from `planRelease`), finish gate `REFEREE REJECTED`, semantic judgments (`recordSemanticVerdict`, `npm run intent -- semantic`) | unit §4; `factoryRelease.test.ts`; admin step 4 |
+| R17–R22 | after a correction: supersede, invalidate, route, rerun, verify before completion resumes | `recordInvalidations` (supersession), `referee` → `applyChecks` INTENT_REFEREE (route) → `continuePlanning` rerun on STALE/UNBOUND; completion reads the latest verdict, so it resumes only after a new ACCEPTED | journey; admin step 5 |
+| R23 | nobody overrules the referee or certifies its own compliance | verdicts append-only; no override API; semantic refused for the producer (read from the subject) or a summary reader; finish semantic refused for the session | journey; unit §4; admin step 4 |
+| R24 | deterministic checks block immediately; semantic judgments by an evaluator reading the verbatim intent independently | `refereeVerdict` deterministic steps; SEMANTIC rows; `semanticRequired` on DONE claims | unit §4 |
+| R25 | planning evaluator subordinate; the referee confirms it applies the owner's structural standard | `evaluatorConformance`, `refereePlanningEvaluator`, planning report `intent.referee.evaluator` | unit; journey; admin |
+| R26 | no transition proceeds merely because the instruction exists in a document | finalization, release and DONE read a verdict, not a file | all of the above |
+
+Known limits (stated, not hidden): the finish gate's semantic judgment is a file the evaluator writes through
+`npm run intent -- semantic`; it refuses the session's own id but cannot verify the evaluator's identity cryptographically.
+The Factory release referee judges the campaign against the governing intent and any independent semantic judgment on
+it; campaigns carry the envelope intent at dispatch, not a stored per-campaign stamp. Research dispatch still records
+(DETECTS) rather than refuses.

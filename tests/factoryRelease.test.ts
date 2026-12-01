@@ -241,6 +241,10 @@ describe('the release gate', () => {
     expect(decideRelease({ ...base, latestReview: { ...review, independence: 'UNKNOWN' } }).eligible).toBe(false);
     expect(decideRelease({ ...base, latestReview: { ...review, reviewedSha: 'b'.repeat(40) } }).eligible).toBe(false);
     expect(decideRelease({ ...base, openFindings: [{} as never] }).eligible).toBe(false);
+    // The instruction referee (§128, release 02): a REJECTED or unjudged campaign is not released.
+    expect(decideRelease({ ...base, referee: { verdict: 'ACCEPTED', firstDivergence: null } })).toMatchObject({ eligible: true });
+    expect(decideRelease({ ...base, referee: { verdict: 'REJECTED', firstDivergence: { code: 'SEMANTIC_DIVERGENCE', detail: 'optimizes the deploy, not the outcome' } } }).reasons.join(' ')).toMatch(/instruction referee REJECTED this campaign: SEMANTIC_DIVERGENCE/);
+    expect(decideRelease({ ...base, referee: null }).reasons.join(' ')).toMatch(/has not judged this campaign/);
     expect(decideRelease({ ...base, openFindings: [{ severity: 'MAJOR' } as never] }).eligible).toBe(false);
     // A MINOR limitation a passing review left open does not hold the release.
     expect(decideRelease({ ...base, openFindings: [{ severity: 'MINOR' } as never] })).toMatchObject({ eligible: true, reasons: [] });

@@ -369,7 +369,7 @@ export function intentGate(l) {
   if (!fs.existsSync(path.join(root(), 'scripts/intent.ts'))) return null;
   const tmp = path.join(os.tmpdir(), `finish-intent-${process.pid}-${Date.now()}.json`);
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: r.evidence })), intent: l.intent ?? null }));
+    fs.writeFileSync(tmp, JSON.stringify({ sessionId: l.sessionId ?? null, requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: r.evidence })), intent: l.intent ?? null }));
     const r = spawnSync('npx', ['tsx', 'scripts/intent.ts', 'finish-gate', '--ledger', tmp], { cwd: root(), encoding: 'utf8', timeout: 120_000 });
     let out = null;
     try {
@@ -378,7 +378,7 @@ export function intentGate(l) {
       return { ok: false, detail: `the intent gate did not answer: ${short((r.stderr || r.stdout || '').trim(), 300)}` };
     }
     return out.verdict === 'PASS'
-      ? { ok: true, detail: `governing ${out.intent?.intentId ?? '?'} v${out.intent?.version ?? '?'} ${String(out.intent?.digest ?? '').slice(0, 12)}` }
+      ? { ok: true, detail: `governing ${out.intent?.intentId ?? '?'} v${out.intent?.version ?? '?'} ${String(out.intent?.digest ?? '').slice(0, 12)}${out.referee ? ` — referee ${out.referee.verdict}` : ''}` }
       : { ok: false, detail: `refused: ${short(out.refusals.join(' | '), 900)}` };
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* gone */ }

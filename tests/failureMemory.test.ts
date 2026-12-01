@@ -120,6 +120,8 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'INTENT_GATE@PREFLIGHT': 'intentGate(',
     'REQUIREMENT_PROVENANCE@ACCEPTANCE': 'validateRequirement(',
     'INTENT_AUDIT@COMPLETION': 'auditAndRoute(',
+    'INTENT_REFEREE@ACCEPTANCE': 'referee(',
+    'INTENT_REFEREE@COMPLETION': 'referee(',
   };
   it('each run-time check is called from the component the catalog names', () => {
     for (const m of MECHANISMS) {

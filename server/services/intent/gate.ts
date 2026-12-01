@@ -278,6 +278,115 @@ export async function reportIntentBlock(scopeRef?: string) {
     governingSource: g?.sourceLocator ?? null,
     conflicts: status?.conflicts ?? [],
     refusedRequirements: (status?.requirements ?? []).filter((r) => r.validity === 'REFUSED').slice(-10),
+    // The referee (release 02): its latest verdicts on this goal's work, and whether the planning evaluator applies the
+    // owner-authorized structural standard. A REJECTED verdict here blocks finalization and DONE.
+    referee: await refereeBlock(scopeRef).catch(() => null),
     note: 'the governing owner intent decides what this report may claim; a requirement or artifact bound to a superseded version governs nothing',
   };
+}
+
+// ------------------------------------------------------------------------------------------------ the referee (release 02)
+
+/** Subject refs the referee judges, one convention across cycles so a verdict is found where the transition reads it. */
+export const refereeRef = {
+  plan: (goalId: string, revisionId: string) => `plan:${goalId}:${revisionId}`,
+  campaign: (campaignId: string) => `campaign:${campaignId}`,
+  ledger: (program: string) => `ledger:${program}`,
+};
+
+/**
+ * The referee at a lifecycle transition. It judges the subject against the governing intent (`refereeVerdict`), keeps
+ * the verdict (append-only), and acts on a rejection: a stale or different intent reruns the affected goal's work
+ * against the current one; any other divergence is DETECTED in the failure memory, so it is investigated and routed to
+ * the component that owns the defective interpretation. The verdict is returned for the caller to enforce.
+ */
+export async function referee(ctx: GateContext & { stage: import('../../domain/instructionFidelity.ts').LifecycleStage }, subject: import('../../domain/instructionFidelity.ts').RefereeSubject, intentId: string = PLANNER_INTENT) {
+  const { refereeVerdict } = await import('../../domain/instructionFidelity.ts');
+  const { insertVerdict, listVerdicts } = await import('../../repos/intents.ts');
+  const g = await governing(intentId);
+  // The latest independent semantic judgment of this subject, when the caller did not bring one.
+  let semantic = subject.semantic ?? null;
+  if (!semantic) {
+    const s = (await listVerdicts({ subjectRef: subject.ref, limit: 20 }).catch(() => [])).find((v) => v.evaluatorKind === 'SEMANTIC' && (!g || v.intent?.digest === g.digest));
+    if (s) semantic = { verdict: s.verdict as 'FAITHFUL' | 'DIVERGES', divergence: (s.firstDivergence as { detail?: string } | null)?.detail ?? null, evaluator: s.evaluator, readSummary: false };
+  }
+  const v = refereeVerdict({ ...subject, semantic }, g);
+  await insertVerdict({ subjectKind: subject.kind, subjectRef: subject.ref, stage: ctx.stage, evaluatorKind: 'REFEREE', evaluator: 'instruction-fidelity referee', intent: v.intent, verdict: v.verdict, firstDivergence: v.firstDivergence, divergences: v.divergences }).catch(() => null);
+  if (v.verdict === 'REJECTED' && v.firstDivergence) {
+    const first = v.firstDivergence;
+    const rerun = first.code === 'STALE_INTENT' || first.code === 'WRONG_DIGEST' || first.code === 'UNBOUND_ARTIFACT';
+    try {
+      const { applyChecks } = await import('../failureMemory/guard.ts');
+      await applyChecks(
+        { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },
+        [{ checkId: 'INTENT_REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: rerun ? 'PREVENTED' : 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `REJECTED ${subject.kind} ${subject.ref} at ${first.stage}: ${first.code} — ${first.detail} (route: ${first.routeTo})`.slice(0, 1500), evidence: { verdict: v, firstBlockedTransition: `${ctx.operation}@${ctx.entryPoint}` } }],
+      );
+    } catch (error) {
+      console.warn(`instruction referee: recording ${subject.ref}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    }
+    // After a correction: the work produced against a superseded intent is rerun against the governing one.
+    if (rerun && ctx.goalId && Date.now() - (rerunAt.get(ctx.goalId) ?? 0) > RERUN_SPACING_MS) {
+      rerunAt.set(ctx.goalId, Date.now());
+      void import('../planning/sessionPlanning.ts').then((m) => m.continuePlanning(ctx.goalId!)).catch(() => null);
+    }
+  }
+  return v;
+}
+
+/** One rerun per goal per spacing: a finalization the rerun reaches is judged again, and must not loop on itself. */
+const rerunAt = new Map<string, number>();
+const RERUN_SPACING_MS = 10 * 60_000;
+
+/** The latest referee verdict for a subject (null: never judged). A REJECTED one blocks its transition. */
+export async function latestRefereeVerdict(subjectRef: string) {
+  const { listVerdicts } = await import('../../repos/intents.ts');
+  return (await listVerdicts({ subjectRef, limit: 20 }).catch(() => [])).find((v) => v.evaluatorKind === 'REFEREE') ?? null;
+}
+
+/**
+ * An independent semantic judgment of a subject, recorded for the referee. Refused when the evaluator is the subject's
+ * producer, or says it read the implementer's summary: semantic fidelity is never self-certified.
+ */
+export async function recordSemanticVerdict(input: { subjectKind: import('../../domain/instructionFidelity.ts').RefereeSubject['kind']; subjectRef: string; producer: string; evaluator: string; verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; readSummary: boolean }, intentId: string = PLANNER_INTENT) {
+  const principal = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('/')) : id);
+  // A plan's producer is read from the revision itself, never taken from the caller.
+  const m = /^plan:([^:]+):(.+)$/.exec(input.subjectRef);
+  if (m) {
+    const rev = (await (await import('../planning/sessionPlanning.ts')).revisions(m[1]!).catch(() => [])).find((r) => r.revisionId === m[2]);
+    if (!rev) return { recorded: false as const, reason: `no revision ${m[2]} on goal ${m[1]}` };
+    input = { ...input, producer: rev.author.id };
+  }
+  if (principal(input.evaluator) === principal(input.producer)) return { recorded: false as const, reason: 'the evaluator is the producer: semantic fidelity is never self-certified' };
+  if (input.readSummary) return { recorded: false as const, reason: "an evaluator that read the implementer's summary is not independent" };
+  const g = await governing(intentId);
+  const { insertVerdict } = await import('../../repos/intents.ts');
+  const row = await insertVerdict({ subjectKind: input.subjectKind, subjectRef: input.subjectRef, stage: 'COMPLETION', evaluatorKind: 'SEMANTIC', evaluator: input.evaluator, intent: g ? headerOf(g) : null, verdict: input.verdict, firstDivergence: input.divergence ? { stage: 'COMPLETION', code: 'SEMANTIC_DIVERGENCE', detail: input.divergence, routeTo: input.producer } : null, divergences: [] });
+  return { recorded: true as const, id: row.id };
+}
+
+async function refereeBlock(scopeRef?: string) {
+  const { listVerdicts } = await import('../../repos/intents.ts');
+  const goalId = scopeRef?.replace(/^(?:planning|research):/, '') ?? null;
+  const recent = goalId ? (await listVerdicts({ limit: 200 })).filter((v) => v.subjectRef.includes(goalId)).slice(0, 10) : [];
+  const evaluator = await refereePlanningEvaluator({ record: false });
+  return {
+    evaluator: { verdict: evaluator.verdict, firstDivergence: evaluator.firstDivergence },
+    verdicts: recent.map((v) => ({ subject: `${v.subjectKind} ${v.subjectRef}`, stage: v.stage, evaluator: v.evaluatorKind, verdict: v.verdict, firstDivergence: v.firstDivergence, intent: v.intent, at: v.createdAt })),
+  };
+}
+
+/** The planning evaluator, judged by the referee: does it apply the owner-authorized definition of structural soundness? */
+export async function refereePlanningEvaluator(opts: { record?: boolean } = {}) {
+  const { evaluatorConformance } = await import('../../domain/instructionFidelity.ts');
+  const cycle = await import('../../domain/planningCycle.ts');
+  const { EVOLUTION_SUITES } = await import('../../domain/evolutionSuites.ts');
+  const criteria = cycle.planReadiness({
+    now: new Date().toISOString(), contract: null, current: null, checkProblems: null, review: null, openings: [], questions: [],
+    research: { resolvedMin: [], answered: 0, exhausted: 0, reaskHours: 24, maxAskings: 3 }, cycle: { revisionToReviewMin: [], evidenceToRevisionMin: [] },
+    planner: { result: null, hiddenCases: 0 }, linkOfField: () => null,
+  }).criteria.map((c) => c.text).join(' | ');
+  const v = evaluatorConformance({ evaluatorGoalText: cycle.PLANNING_GOAL, evaluatorGoalSource: cycle.PLANNING_GOAL_SOURCE, suiteTarget: EVOLUTION_SUITES.find((s) => s.name === 'planningReliability')?.target ?? null, superseded: cycle.SUPERSEDED_READINESS, readinessCriteriaText: criteria }, await governing('INT-PLANNING-SYSTEM'));
+  const { insertVerdict } = await import('../../repos/intents.ts');
+  if (opts.record !== false) await insertVerdict({ subjectKind: 'SPECIFICATION', subjectRef: 'planning-evaluator', stage: 'REVIEW', evaluatorKind: 'REFEREE', evaluator: 'instruction-fidelity referee', intent: v.intent, verdict: v.verdict, firstDivergence: v.firstDivergence, divergences: v.divergences }).catch(() => null);
+  return v;
 }

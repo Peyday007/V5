@@ -1676,6 +1676,94 @@ async function main(): Promise<void> {
       if (failures.length) throw new Error(`intent resume: ${failures.join('; ')}`);
       break;
     }
+    case 'intent referee': {
+      // §128 release 02, live: the referee at each lifecycle transition, on a real goal, with every verdict kept.
+      const planningGoal = rest[0];
+      if (!planningGoal) throw new Error('intent referee <planning goal id>');
+      const gate = await import('../server/services/intent/gate.ts');
+      const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+      const sp = await import('../server/services/planning/sessionPlanning.ts');
+      const failures: string[] = [];
+      const expect = (ok: boolean, what: string) => { console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
+      const show = (label: string, v: { verdict: string; firstDivergence: { stage: string; code: string; detail: string } | null }) => console.log(`  ${label} → ${v.verdict}${v.firstDivergence ? ` at ${v.firstDivergence.stage}: ${v.firstDivergence.code} — ${v.firstDivergence.detail.slice(0, 220)}` : ''}`);
+      await gate.seedOwnerIntents();
+      const all = (await gate.storedIntents()).intents;
+      const gov = (await gate.governing(gate.PLANNER_INTENT))!;
+      const ref = await gate.governing('INT-INSTRUCTION-REFEREE');
+      const v1 = all.find((i) => i.intentId === gate.PLANNER_INTENT && i.version === 1)!;
+      expect(!!ref, `governing INT-INSTRUCTION-REFEREE v${ref?.version} ${ref?.digest}`);
+      console.log(`  governing ${gov.intentId} v${gov.version} ${gov.digest}`);
+      const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+      const ctx = (stage: 'BEFORE_WORK' | 'EXECUTION' | 'REVIEW' | 'COMPLETION' | 'CORRECTION', operation: string) => ({ cycle: 'PLANNING' as const, entryPoint: (stage === 'REVIEW' ? 'ACCEPTANCE' : stage === 'COMPLETION' ? 'COMPLETION' : 'ASSIGNMENT') as 'ACCEPTANCE' | 'COMPLETION' | 'ASSIGNMENT', operation, goalId: planningGoal, stage });
+      // 1. Before work: a derived requirement that adds the superseded 0.90 threshold.
+      const before = await gate.referee(ctx('BEFORE_WORK', 'referee_before_work'), { kind: 'SPECIFICATION', ref: `demo:before:${stamp}`, carries: headerOf(gov), requirements: [{ requirementId: `DEMO-REF-${stamp}`, intentId: gov.intentId, intentVersion: gov.version, classification: 'DERIVED', statement: 'Planner readiness is accuracy ≥ 0.90 on the planningReliability suite.', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'restates the figure', acceptanceEvidence: 'evolution_results', forbiddenSubstitutes: [], affectedComponents: ['admin intent referee'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'admin-referee' } }] });
+      show('1 before work: requirement adding a 0.90 threshold', before);
+      expect(before.verdict === 'REJECTED' && before.firstDivergence?.stage === 'BEFORE_WORK', 'before work: an unauthorized addition is REJECTED with its first divergence');
+      // 2. Execution: the live goal's current revision, judged by its stamp; a stale artifact; a milestone optimizer.
+      const st = await sp.planningState(planningGoal);
+      const cur = st.current;
+      const curStamp = cur ? await sp.revisionIntentStamp(planningGoal, cur.revisionId) : null;
+      if (cur) {
+        const live = await gate.referee(ctx('EXECUTION', 'referee_execution'), { kind: 'REVISION', ref: gate.refereeRef.plan(planningGoal, cur.revisionId), carries: curStamp });
+        show(`2 execution: live revision ${cur.revisionId} (stamp ${curStamp ? `${curStamp.intentId} v${curStamp.version}` : 'none'})`, live);
+        expect(curStamp ? live.verdict === 'ACCEPTED' : live.firstDivergence?.code === 'UNBOUND_ARTIFACT', 'execution: the live revision is judged by the intent it carries (unstamped → REJECTED and rerun)');
+      } else console.log(`  2 execution: ${planningGoal} has no revision yet`);
+      const stale = await gate.referee(ctx('EXECUTION', 'referee_execution'), { kind: 'REVISION', ref: `demo:stale:${stamp}`, carries: headerOf(v1) });
+      show('2 execution: artifact produced against v1', stale);
+      expect(stale.firstDivergence?.code === 'STALE_INTENT', 'execution: an artifact produced against a stale intent is REJECTED');
+      const milestone = await gate.referee(ctx('EXECUTION', 'referee_execution'), { kind: 'TASK', ref: `demo:milestone:${stamp}`, carries: headerOf(gov), optimizes: 'SOFTWARE_RELEASE' });
+      show('2 execution: task optimizing a deployment', milestone);
+      expect(milestone.firstDivergence?.code === 'OPTIMIZES_MILESTONE', 'execution: work optimizing an intermediate milestone is detected');
+      // 3. Review: what a reviewer receives, and an approval-only claim.
+      const section = sp.reviewIntentSection(gov);
+      console.log(`  3 review: the reviewer's instructions carry ${gov.intentId} v${gov.version} ${gov.digest.slice(0, 12)} verbatim (${gov.verbatim.length} chars) — "${gov.verbatim.slice(0, 90)}…"`);
+      expect(section.includes(gov.verbatim) && /structural standard/.test(section), 'review: the reviewer receives the verbatim intent and its structural standard');
+      const approval = await gate.referee(ctx('REVIEW', 'referee_review'), { kind: 'PLAN', ref: `demo:review:${stamp}`, carries: headerOf(gov), claim: { kind: 'COMPLETION', subject: 'PLAN_FINAL', evidence: [{ kind: 'REVIEWER_APPROVAL', ref: 'independent PASS' }, { kind: 'BENCHMARK_SCORE', ref: '0.93' }, { kind: 'DEPLOYMENT', ref: 'deploy' }, { kind: 'RESEARCH_COMPLETED', ref: 'research goal' }], producer: 'admin-referee' } });
+      show('3 review: approval + benchmark + deployment + research as outcome evidence', approval);
+      expect(approval.verdict === 'REJECTED', 'review: approval, a benchmark, deployment and completed research are not outcome evidence');
+      // 4. Completion: the real finalization path on the live goal, the finish gate, and the Factory release referee.
+      if (cur) {
+        const fin = await sp.finalizePlan({ goalId: planningGoal, revisionId: cur.revisionId, actor: { kind: 'OPERATOR', id: 'admin-intent-referee', model: null } });
+        const refLine = fin.published ? null : fin.blockers.find((b) => /instruction referee/.test(b));
+        console.log(`  4 completion: finalizePlan(${cur.revisionId}) → ${fin.published ? 'PUBLISHED (referee ACCEPTED)' : `refused; ${fin.blockers.length} blocker(s); referee: ${refLine ?? 'ACCEPTED (other blockers)'}`}`);
+        const latest = await gate.latestRefereeVerdict(gate.refereeRef.plan(planningGoal, cur.revisionId));
+        if (latest) show(`4 completion: latest referee verdict on plan:${planningGoal}:${cur.revisionId}`, latest as never);
+        expect(!!latest && (fin.published ? latest.verdict === 'ACCEPTED' : true) && (latest.verdict === 'ACCEPTED' || !fin.published), 'completion: finalization publishes only on the referee\'s ACCEPTED');
+      }
+      const { finishGate } = await import('./intent.ts');
+      const done = finishGate({ sessionId: 'admin-referee', requirements: (ref?.verbatim ?? '').split('\n').filter((l) => /^\s+- /.test(l)).map((t, i) => ({ id: `R${i + 1}`, text: t, evidence: [{ kind: 'workflow' }, { kind: 'pr' }] })) }, all, []);
+      console.log(`  4 completion: DONE claim on deploy + PR, no semantic judgment → ${done.verdict}; referee ${done.referee?.verdict}: ${done.referee?.firstDivergence?.code} — ${done.referee?.firstDivergence?.detail.slice(0, 160)}`);
+      expect(done.verdict === 'REFUSE' && done.referee?.verdict === 'REJECTED', 'completion: DONE is blocked while the referee rejects it');
+      const campaign = `campaign:demo-${stamp}`;
+      await gate.recordSemanticVerdict({ subjectKind: 'RELEASE', subjectRef: campaign, producer: 'factory-implementer/s1', evaluator: 'admin-independent-evaluator', verdict: 'DIVERGES', divergence: 'the change optimizes the deploy, not the owner\'s outcome', readSummary: false });
+      const selfCert = await gate.recordSemanticVerdict({ subjectKind: 'RELEASE', subjectRef: campaign, producer: 'factory-implementer/s1', evaluator: 'factory-implementer', verdict: 'FAITHFUL', divergence: null, readSummary: false });
+      console.log(`  4 completion: the implementer certifying itself → ${selfCert.recorded ? 'RECORDED' : `refused (${selfCert.reason})`}`);
+      expect(!selfCert.recorded, 'the implementer cannot certify its own compliance');
+      const { envelopeIntent } = await import('../server/services/intent/registry.ts');
+      const rel = await gate.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', stage: 'COMPLETION' }, { kind: 'RELEASE', ref: campaign, carries: envelopeIntent().governing, claim: null });
+      const { decideRelease } = await import('../server/services/factory/release/gate.ts');
+      const gateReason = decideRelease({ referee: rel, campaign: {} as never, changeRequest: {} as never, grant: null, latestReview: null, openFindings: [], releasableRepository: 'x/y', repositorySlug: 'x/y', changedFiles: ['a'], changedFilesTruncated: false }).reasons.find((r) => /instruction referee/.test(r));
+      show('4 completion: Factory release after an independent DIVERGES', rel);
+      console.log(`    release gate: ${gateReason}`);
+      expect(rel.verdict === 'REJECTED' && !!gateReason, 'completion: release is blocked while the referee rejects it');
+      // 5. After a correction: the stale artifact rerun against the governing intent is ACCEPTED; history is kept.
+      const corrected = await gate.referee(ctx('CORRECTION', 'referee_correction'), { kind: 'REVISION', ref: `demo:stale:${stamp}`, carries: headerOf(gov) });
+      const { listVerdicts } = await import('../server/repos/intents.ts');
+      const hist = await listVerdicts({ subjectRef: `demo:stale:${stamp}` });
+      console.log(`  5 correction: demo:stale:${stamp} history ${hist.map((h) => `${h.verdict}(${h.stage})`).reverse().join(' → ')}`);
+      expect(corrected.verdict === 'ACCEPTED' && hist.length === 2, 'correction: the rerun under the governing intent is ACCEPTED and the rejection stays as history');
+      const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+      const routed = (await listFailureEvents({ mechanismIds: ['M-INSTRUCTION-DRIFT'] })).filter((e) => JSON.stringify(e).includes(stamp));
+      console.log(`  5 correction: ${routed.length} rejection(s) routed to the failure memory (M-INSTRUCTION-DRIFT) for repair`);
+      expect(routed.length >= 3, 'correction: each rejection is routed for repair with its first divergence');
+      // The planning evaluator is subordinate to the referee.
+      const ev = await gate.refereePlanningEvaluator();
+      show('planning evaluator (structural standard)', ev);
+      expect(ev.verdict === 'ACCEPTED', 'the planning evaluator applies the owner-authorized definition of structural soundness');
+      if (failures.length) throw new Error(`intent referee: ${failures.join('; ')}`);
+      console.log('  REFEREE LIVE: every step held');
+      break;
+    }
     case 'intent demonstrate': {
       // §128 live verification, nondestructive: reads two live goals, proposes one refused and one valid requirement
       // (append-only rows, tagged DEMO-), judges a stale completion claim and a proxy DONE, and resumes both goals.

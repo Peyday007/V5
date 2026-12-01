@@ -151,7 +151,13 @@ export async function planRelease(input: {
       changedFiles = comparison.body.files;
       truncated = comparison.body.truncated;
     }
+    // The instruction referee judges the release before the gate reads it: the campaign is held to the governing owner
+    // intent, and an independent semantic evaluator's DIVERGES verdict on it refuses the release (§128, release 02).
+    const fidelity = await import('../../intent/gate.ts');
+    const { envelopeIntent } = await import('../../intent/registry.ts');
+    const refVerdict = await fidelity.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', projectId: campaign.projectId, workRef: campaign.id, stage: 'COMPLETION' }, { kind: 'RELEASE', ref: fidelity.refereeRef.campaign(campaign.id), carries: envelopeIntent().governing, claim: null }).catch(() => null);
     const decision = decideRelease({
+      referee: refVerdict ? { verdict: refVerdict.verdict, firstDivergence: refVerdict.firstDivergence } : null,
       campaign,
       changeRequest: view.changeRequest,
       grant,

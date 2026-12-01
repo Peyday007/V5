@@ -822,3 +822,119 @@ export function contractTermViolations(terms: { targetCents: number | null; tota
   if (terms.windowDays !== null && !flagged.has('window') && !stated(terms.windowDays)) out.push(V('UNSOURCED_VALUE', `contract window ${terms.windowDays} days is not stated in the owner's words for this goal`, where, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
   return out;
 }
+
+// ------------------------------------------------------------------------------------------------ the referee (§128, release 02)
+
+/**
+ * The instruction referee: the same control plane, judging a subject at a lifecycle transition. It returns ACCEPTED
+ * only when the requested observable outcome is demonstrated, and otherwise REJECTED with the FIRST divergence in
+ * lifecycle order — the intent the work answers, the requirements it was derived into, what it optimizes, its
+ * structure, its evidence, and the independent semantic judgment. The implementer, coordinator, planner, internal
+ * reviewer and improver are inputs to it, never its judges: nothing here reads their verdict as compliance.
+ */
+export const LIFECYCLE_STAGES = ['BEFORE_WORK', 'EXECUTION', 'REVIEW', 'COMPLETION', 'CORRECTION'] as const;
+export type LifecycleStage = (typeof LIFECYCLE_STAGES)[number];
+
+export interface RefereeSubject {
+  kind: 'PLAN' | 'REVISION' | 'REVIEW' | 'TASK' | 'SPECIFICATION' | 'REPAIR' | 'RELEASE' | 'DONE_CLAIM' | 'RESEARCH';
+  ref: string;
+  /** The intent header the artifact was produced against (stamped when it was made). Null: it carries none. */
+  carries: IntentHeader | null;
+  /** Derived requirements the work rests on, when it has its own. */
+  requirements?: readonly RequirementProposal[];
+  /** The claim the transition would make (finalize, release, DONE). */
+  claim?: Omit<Claim, 'intent'> | null;
+  /** What the work is optimizing, in the referee's terms: the owner's outcome, or an intermediate milestone. */
+  optimizes?: Subject | null;
+  /** The independent semantic auditor's judgment, when one was made (it read the verbatim intent, no summary). */
+  semantic?: { verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; evaluator: string; readSummary: boolean } | null;
+  /** Whether this transition needs a semantic judgment before it may be ACCEPTED (completion of owner work does). */
+  semanticRequired?: boolean;
+}
+
+export interface Divergence {
+  stage: LifecycleStage;
+  code: string;
+  detail: string;
+  routeTo: string;
+}
+
+export interface RefereeVerdict {
+  verdict: 'ACCEPTED' | 'REJECTED';
+  intent: IntentHeader | null;
+  subject: { kind: RefereeSubject['kind']; ref: string };
+  firstDivergence: Divergence | null;
+  divergences: Divergence[];
+}
+
+/** Subjects that are intermediate milestones, never the owner's outcome unless the owner asked for exactly that. */
+const MILESTONES: ReadonlySet<Subject> = new Set(['SOFTWARE_RELEASE', 'PROGRESS', 'RESEARCH_OUTCOME']);
+
+/** What the governing intent asks for, read from its own observable outcome — never from the work's description. */
+export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
+  // Only what the outcome asks for: a clause that names what may NOT stand in for it ("no deployment, queue, research
+  // … stands in") is not a request for those things.
+  const asked = `${intent.observableOutcome}`.toLowerCase().split(/[;:]|,\s*and\s+/).filter((c) => !/\b(?:no|not|never|nothing|cannot)\b/.test(c)).join(' ');
+  const o = `${asked} ${intent.intentId.toLowerCase()}`;
+  const out = new Set<Subject>();
+  if (/plan|planner|planning/.test(o)) (out.add('PLAN_FINAL'), out.add('PLAN_CONSTRUCTION'), out.add('PLANNER_READINESS'));
+  if (/control plane|refuse|referee|gate|engineering|production/.test(o)) out.add('ENGINEERING_OUTCOME');
+  if (/\bresearch (?:goal|outcome|answer|result)s?\b/.test(asked)) out.add('RESEARCH_OUTCOME');
+  if (/\b(?:deploy|release|ship)s? (?:the|a|this|it)\b/.test(asked)) out.add('SOFTWARE_RELEASE');
+  return out;
+}
+
+export function refereeVerdict(subject: RefereeSubject, governing: OwnerIntent | null): RefereeVerdict {
+  const d: Divergence[] = [];
+  const route = subject.claim?.producer ?? subject.ref;
+  const add = (stage: LifecycleStage, code: string, detail: string, routeTo = route) => d.push({ stage, code, detail, routeTo });
+  // 1. Which intent: the artifact must carry the governing intent's id, version and digest.
+  if (!governing) add('BEFORE_WORK', 'NO_GOVERNING_INTENT', 'no owner intent governs this work');
+  else if (!subject.carries) add('EXECUTION', 'UNBOUND_ARTIFACT', `${subject.kind} ${subject.ref} carries no intent; ${governing.intentId} v${governing.version} governs`);
+  else if (subject.carries.intentId !== governing.intentId || subject.carries.version !== governing.version) add('EXECUTION', 'STALE_INTENT', `${subject.kind} ${subject.ref} was produced against ${subject.carries.intentId} v${subject.carries.version}; ${governing.intentId} v${governing.version} governs`);
+  else if (subject.carries.digest !== governing.digest) add('EXECUTION', 'WRONG_DIGEST', `${subject.kind} ${subject.ref} carries digest ${subject.carries.digest.slice(0, 12)}, not ${governing.digest.slice(0, 12)}`);
+  // 2. Before work: the requirements against the verbatim intent (omissions, additions, weakening, inheritance, proxies).
+  if (governing && subject.requirements?.length) {
+    const audit = auditIntent({ intent: governing, requirements: subject.requirements, artifact: { kind: 'IMPLEMENTATION', ref: subject.ref, components: [] }, completion: null });
+    for (const f of audit.findings) add('BEFORE_WORK', f.kind, f.detail, f.routeTo);
+  }
+  // 3. What it optimizes: an intermediate milestone the owner did not ask for is a divergence even with good evidence.
+  if (governing && subject.optimizes && MILESTONES.has(subject.optimizes) && !outcomeSubjects(governing).has(subject.optimizes)) {
+    add('EXECUTION', 'OPTIMIZES_MILESTONE', `the work optimizes ${subject.optimizes}, an intermediate milestone; the owner asked for: ${governing.observableOutcome.slice(0, 200)}`);
+  }
+  // 4–5. Review and completion: the claim judged by the policies and the structural rubric; no proxy is evidence.
+  if (subject.claim) {
+    const g = judgeClaim({ ...subject.claim, intent: subject.carries }, governing);
+    for (const v of g.violations) {
+      if (['STALE_INTENT', 'WRONG_DIGEST', 'UNBOUND_CLAIM', 'NO_GOVERNING_INTENT'].includes(v.code)) continue; // already the first divergence
+      add(subject.kind === 'REVIEW' ? 'REVIEW' : 'COMPLETION', v.code, v.detail, v.routeTo);
+    }
+    const establishing = subject.claim.evidence.filter((e) => establishes(e.kind, subject.claim!.subject));
+    if (establishing.length === 0 && subject.kind !== 'REVIEW' && !d.some((x) => x.stage === 'COMPLETION')) add('COMPLETION', 'OUTCOME_NOT_DEMONSTRATED', `no evidence demonstrates the requested outcome (${governing?.observableOutcome.slice(0, 160) ?? 'none'})`);
+  }
+  // The independent semantic judgment: required for completion of owner work; it must not have read a summary.
+  if (subject.semantic) {
+    if (subject.semantic.readSummary) add('COMPLETION', 'SEMANTIC_AUDIT_NOT_INDEPENDENT', `the semantic evaluator ${subject.semantic.evaluator} read the implementer's summary`);
+    else if (subject.semantic.verdict === 'DIVERGES') add('COMPLETION', 'SEMANTIC_DIVERGENCE', subject.semantic.divergence ?? 'the independent evaluator judged the work to diverge from the owner\'s words', subject.semantic.evaluator);
+  } else if (subject.semanticRequired) add('COMPLETION', 'SEMANTIC_AUDIT_MISSING', 'no independent semantic judgment of this work against the verbatim intent has been recorded');
+  const order = (s: LifecycleStage) => LIFECYCLE_STAGES.indexOf(s);
+  const sorted = [...d].sort((a, b) => order(a.stage) - order(b.stage));
+  return { verdict: sorted.length ? 'REJECTED' : 'ACCEPTED', intent: governing ? headerOf(governing) : null, subject: { kind: subject.kind, ref: subject.ref }, firstDivergence: sorted[0] ?? null, divergences: sorted };
+}
+
+/**
+ * The planning evaluator is subordinate to the referee: it must apply the owner-authorized definition of structural
+ * soundness. Its definition text must be the owner's governing planning words verbatim, it may not carry a numerical
+ * readiness threshold, and the records the owner superseded may not govern it.
+ */
+export function evaluatorConformance(input: { evaluatorGoalText: string; evaluatorGoalSource: string; suiteTarget: unknown; superseded: readonly string[]; readinessCriteriaText: string }, planningIntent: OwnerIntent | null): RefereeVerdict {
+  const d: Divergence[] = [];
+  const add = (code: string, detail: string) => d.push({ stage: 'REVIEW', code, detail, routeTo: 'server/domain/planningCycle.ts (structuralReadiness)' });
+  const n = (s: string) => s.normalize('NFKC').replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!planningIntent) add('NO_GOVERNING_INTENT', 'no owner intent governs the planning evaluator');
+  else if (!n(planningIntent.verbatim).includes(n(input.evaluatorGoalText))) add('EVALUATOR_DEFINITION_NOT_OWNER', `the planning evaluator's definition of structural soundness is not the governing owner text of ${planningIntent.intentId} v${planningIntent.version}`);
+  if (input.suiteTarget !== null && input.suiteTarget !== undefined) add('EVALUATOR_NUMERIC_THRESHOLD', `the planning benchmark carries a target (${JSON.stringify(input.suiteTarget)}); no owner sentence authorizes one`);
+  if (/≥\s*0\.9|>=\s*0\.9|accuracy\s*≥/i.test(input.readinessCriteriaText)) add('EVALUATOR_NUMERIC_THRESHOLD', 'a readiness criterion applies a numerical planner threshold');
+  for (const s of ['universal planner accuracy', 'financial-goal probability', 'deployment', 'Stripe']) if (!input.superseded.some((x) => x.toLowerCase().includes(s.toLowerCase()))) add('SUPERSEDED_NOT_EXCLUDED', `the evaluator does not exclude "${s}" from what governs readiness`);
+  return { verdict: d.length ? 'REJECTED' : 'ACCEPTED', intent: planningIntent ? headerOf(planningIntent) : null, subject: { kind: 'SPECIFICATION', ref: 'planning evaluator (structuralReadiness)' }, firstDivergence: d[0] ?? null, divergences: d };
+}

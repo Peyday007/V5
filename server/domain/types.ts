@@ -12090,3 +12090,20 @@ export interface IntentBindingRow {
   requirement_ids: string;
   created_at: string;
 }
+
+/** intent_verdicts (migration 168 / pg 159): the instruction referee's verdicts and independent semantic judgments. */
+export interface IntentVerdictRow {
+  id: string;
+  subject_kind: string;
+  subject_ref: string;
+  stage: string;
+  evaluator_kind: string;
+  evaluator: string;
+  intent_id: string | null;
+  intent_version: number | null;
+  intent_digest: string | null;
+  verdict: string;
+  first_divergence: string | null;
+  divergences: string;
+  created_at: string;
+}

@@ -128,3 +128,57 @@ export async function listBindings(filter: { intentId?: string; artifactRef?: st
   const rows = await getDb().all<IntentBindingRow>(`SELECT * FROM intent_bindings ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at, id`, args);
   return rows.map(bindingOf);
 }
+
+export interface StoredVerdict {
+  id: string;
+  subjectKind: string;
+  subjectRef: string;
+  stage: string;
+  evaluatorKind: 'REFEREE' | 'SEMANTIC';
+  evaluator: string;
+  intent: { intentId: string; version: number; digest: string } | null;
+  verdict: 'ACCEPTED' | 'REJECTED' | 'FAITHFUL' | 'DIVERGES';
+  firstDivergence: unknown;
+  divergences: unknown[];
+  createdAt: string;
+}
+
+const verdictOf = (r: import('../domain/types.ts').IntentVerdictRow): StoredVerdict => ({
+  id: r.id,
+  subjectKind: r.subject_kind,
+  subjectRef: r.subject_ref,
+  stage: r.stage,
+  evaluatorKind: r.evaluator_kind as StoredVerdict['evaluatorKind'],
+  evaluator: r.evaluator,
+  intent: r.intent_id ? { intentId: r.intent_id, version: Number(r.intent_version), digest: r.intent_digest ?? '' } : null,
+  verdict: r.verdict as StoredVerdict['verdict'],
+  firstDivergence: parse(r.first_divergence, null),
+  divergences: parse(r.divergences, []),
+  createdAt: r.created_at,
+});
+
+let lastVerdictAt = 0;
+
+export async function insertVerdict(v: Omit<StoredVerdict, 'id' | 'createdAt'>): Promise<StoredVerdict> {
+  // Strictly increasing within a process, so "latest verdict" never depends on a random id breaking a same-millisecond tie.
+  let at = Date.parse(nowIso());
+  if (at <= lastVerdictAt) at = lastVerdictAt + 1;
+  lastVerdictAt = at;
+  const row = { id: newId('ivd'), createdAt: new Date(at).toISOString() };
+  await getDb().run(
+    `INSERT INTO intent_verdicts (id, subject_kind, subject_ref, stage, evaluator_kind, evaluator, intent_id, intent_version, intent_digest, verdict, first_divergence, divergences, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [row.id, v.subjectKind, v.subjectRef, v.stage, v.evaluatorKind, v.evaluator, v.intent?.intentId ?? null, v.intent?.version ?? null, v.intent?.digest ?? null, v.verdict, v.firstDivergence ? JSON.stringify(v.firstDivergence) : null, JSON.stringify(v.divergences ?? []), row.createdAt],
+  );
+  return { ...v, ...row };
+}
+
+export async function listVerdicts(filter: { subjectRef?: string; subjectKind?: string; limit?: number } = {}): Promise<StoredVerdict[]> {
+  const where: string[] = [];
+  const args: (string | number)[] = [];
+  if (filter.subjectRef) (where.push('subject_ref = ?'), args.push(filter.subjectRef));
+  if (filter.subjectKind) (where.push('subject_kind = ?'), args.push(filter.subjectKind));
+  args.push(filter.limit ?? 200);
+  const rows = await getDb().all<import('../domain/types.ts').IntentVerdictRow>(`SELECT * FROM intent_verdicts ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, id DESC LIMIT ?`, args);
+  return rows.map(verdictOf);
+}

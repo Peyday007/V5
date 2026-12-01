@@ -1217,6 +1217,12 @@ async function brainOpening(goalId: string, opportunityId: string) {
 
 // ------------------------------------------------------------------------------------ revisions
 
+/** The intent header a revision was stamped with when it was submitted (null: produced before the referee, or unbound). */
+export async function revisionIntentStamp(goalId: string, revisionId: string): Promise<import('../../domain/instructionFidelity.ts').IntentHeader | null> {
+  const e = (await events(goalId, PLANNING_EVENTS.revision)).find((x) => (x.detail['revision'] as PlanRevision).revisionId === revisionId);
+  return (e?.detail['intent'] as import('../../domain/instructionFidelity.ts').IntentHeader | undefined) ?? null;
+}
+
 export async function revisions(goalId: string): Promise<PlanRevision[]> {
   return (await events(goalId, PLANNING_EVENTS.revision)).map((e) => e.detail['revision'] as PlanRevision);
 }
@@ -1393,7 +1399,9 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   ];
   const digest = revisionDigest(r);
   const revision: PlanRevision = { ...r, revisionId: `rev_${digest.slice(0, 12)}_${randomBytes(3).toString('hex')}`, digest, author: input.actor, createdAt: new Date().toISOString() };
-  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision }, actorRef: actorOf(input.actor) });
+  // Instruction fidelity (release 02): every revision carries the governing intent it was produced against.
+  const intentStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision, intent: intentStamp }, actorRef: actorOf(input.actor) });
   const trace = cashTrace(r, contract.terms);
   const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? 0.9, probability: null, acceptedIds: null } };
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Revision ${revision.revisionId} saved; forecast pending`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: pending, basis }, actorRef: 'brain:session-planning' });
@@ -1507,6 +1515,15 @@ const REVIEW_INSTRUCTIONS =
   'prerequisite it rests on; against a price Brain’s planner establishes, name its `defect` (PERSON_WORD, CONTRADICTED or NOT_A_PURCHASE with `nonPurchase`: the reward, bounty, grant, prize, rebate, settlement, wage or other buyer\'s claim it is) or let it stand; a directly comparable offer\'s current price is an evidenced price, never a non-purchase — ' +
         'then brain_complete_work. The author of the revision may not review it: release the item if that is you.';
 
+/** Where the owner-authorized structural standard lives (the twelve rules of INT-PLANNING-SYSTEM, §128). */
+const STRUCTURAL_STANDARD_REF = 'objectives/programs/instruction-fidelity/release-01.md, "WHAT STRUCTURAL SOUNDNESS MEANS" (rules 1–12); server/domain/instructionFidelity.ts structuralDefects';
+
+/** The owner intent section of a review's instructions: the verbatim words, what to judge against, what is not evidence. */
+export function reviewIntentSection(intent: { intentId: string; version: number; digest: string; verbatim: string }): string {
+  return `\n\nOWNER INTENT (governing, ${intent.intentId} v${intent.version}, digest ${intent.digest}) — read it yourself; judge the revision against these words and the structural standard they authorize (${STRUCTURAL_STANDARD_REF}), not against any summary of them:\n«${intent.verbatim}»\n` +
+    'Your own PASS is a judgment, never evidence that the outcome is established; a benchmark score, a deployment, a completed research goal or a queue clearing is not the planning outcome. Name the first point where the revision stops pursuing what these words ask for, if there is one.';
+}
+
 /** The queue's work type for an independent plan review; one item per revision. */
 export const PLAN_REVIEW_WORK = 'PLAN_REVIEW';
 const reviewCorrelation = (revisionId: string) => `plan-review:${revisionId}`;
@@ -1524,7 +1541,10 @@ export async function requestReview(goalId: string, revision: Pick<PlanRevision,
   const existing = await getDb().get<{ id: string }>(`SELECT id FROM work_items WHERE project_id = ? AND work_type = ? AND correlation_id = ?`, [goal.projectId, PLAN_REVIEW_WORK, reviewCorrelation(revision.revisionId)]);
   if (existing) return { id: existing.id, created: false };
   const { enqueueWork } = await import('../../repos/workQueue.ts');
-  const instructions = REVIEW_INSTRUCTIONS;
+  // The reviewer receives the owner's governing intent directly, verbatim, and the structural standard it authorizes —
+  // never the implementer's summary of it — and is told what its own approval is not (§128, release 02).
+  const ownerIntent = await (await fidelity()).governing().catch(() => null);
+  const instructions = REVIEW_INSTRUCTIONS + (ownerIntent ? reviewIntentSection(ownerIntent) : '');
   const binId = await reviewBin({ goalId, projectId: goal.projectId, title: `Review plan revision ${revision.revisionId}`, instructions, independentOf: principalOf(revision.author.id) });
   const item = await enqueueWork({
     projectId: goal.projectId,
@@ -1536,6 +1556,7 @@ export async function requestReview(goalId: string, revision: Pick<PlanRevision,
       revisionDigest: revision.digest,
       authorPrincipal: principalOf(revision.author.id),
       instructions,
+      ownerIntent: ownerIntent ? { intentId: ownerIntent.intentId, version: ownerIntent.version, digest: ownerIntent.digest, verbatim: ownerIntent.verbatim, structuralStandard: STRUCTURAL_STANDARD_REF } : null,
     },
     requiredScopes: ['project:read', 'queue:complete'],
     correlationId: reviewCorrelation(revision.revisionId),
@@ -1615,7 +1636,11 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   const plan = readingOfRevision(rev, contractNow, { checkProblems, reviewPassed: input.verdict === 'PASS' });
   const gate = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', operation: 'record_review', goalId: input.goalId }, { kind: 'PLAN_REVIEW', subject: 'PLAN_FINAL', plan, constraints: constraintsOf(contractNow), evidence: input.verdict === 'PASS' ? [{ kind: 'REVIEWER_APPROVAL', ref: `${input.reviewer.kind} ${input.reviewer.id}` }, ...(checkProblems === 0 ? [{ kind: 'STRUCTURAL_CHECK' as const, ref: 'PLANNING_CHECK' }] : [])] : [], producer: `recordReview (${input.reviewer.kind} ${input.reviewer.id})` }).catch(() => null);
   const intent = gate ? { ...gate.intent, verdict: gate.verdict, approvalCountsAsEvidence: false, violations: gate.violations } : null;
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.review, summary: `Review of ${rev.revisionId} by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}`, detail: { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent }, actorRef: actorOf(input.reviewer) });
+  // The referee at REVIEW: the review is judged against the governing intent — the revision it reviews must carry the
+  // current one, and the reviewer's approval is not evidence of the outcome (P04).
+  const reviewStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+  const refereed = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', operation: 'record_review', goalId: input.goalId, stage: 'REVIEW' }, { kind: 'REVIEW', ref: `review:${input.goalId}:${rev.revisionId}:${principalOf(input.reviewer.id)}`, carries: await revisionIntentStamp(input.goalId, rev.revisionId), claim: null }).catch(() => null);
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.review, summary: `Review of ${rev.revisionId} by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}`, detail: { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent, intentStamp: reviewStamp, referee: refereed ? { verdict: refereed.verdict, firstDivergence: refereed.firstDivergence } : null }, actorRef: actorOf(input.reviewer) });
   // A completed review is not the end of the goal's planning: what it leaves is queued (`continuePlanning`).
   await continuePlanning(input.goalId).catch(() => null);
   return { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent };
@@ -1832,6 +1857,11 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     // The independent audit (E) runs on every finalization the gate passed, from the owner's words and the stored
     // requirements; its findings are routed (DETECTED → investigation → the improvement loop) to the component that owns
     // the defective interpretation.
+    // The referee at COMPLETION (release 02): the revision must carry the governing intent, optimize the owner's outcome,
+    // and demonstrate it. Only ACCEPTED publishes; REJECTED names the exact first divergence and blocks.
+    const refVerdict = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId, stage: 'COMPLETION' }, { kind: 'PLAN', ref: (await fidelity()).refereeRef.plan(input.goalId, rev.revisionId), carries: await revisionIntentStamp(input.goalId, rev.revisionId), claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }), optimizes: 'PLAN_FINAL' }).catch(() => null);
+    if (!refVerdict) blockers.push('instruction referee: no verdict could be reached; a plan is not finalized unjudged');
+    else if (refVerdict.verdict === 'REJECTED' && refVerdict.firstDivergence) blockers.push(`instruction referee REJECTED (first divergence at ${refVerdict.firstDivergence.stage}): ${refVerdict.firstDivergence.code} — ${refVerdict.firstDivergence.detail}`);
     if (intentDecision?.verdict === 'PASS') await (await fidelity()).auditAndRoute({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, { kind: 'PLAN', ref: `revision:${rev.revisionId}`, components: [PLANNING_EVENTS.final], claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }) }).catch(() => null);
   }
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers, intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
