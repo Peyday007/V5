@@ -177,3 +177,28 @@ read (the funnel's next due pass, and any answer application, record them).
 1. Merge into `production`, watch the Postgres suite and Deploy to termination.
 2. Read production: `goals.yml command=report` for a live goal shows `failureMemory` with checks executed.
 3. Add a run-time recipe/pod-identity check at pod creation to move two TEST_GUARDED mechanisms to PREVENTED.
+
+## Connection audit from the planning cycle (2026-12-01, planning-system session)
+
+Live reading on 7894ba2 (goals.yml 46574251437, goal `wst_a5329340d2314da7b898`, 04:14Z): 29 checks executed, 0
+prevented, 0 detected. `neverInvoked` for PLANNING listed seven checks. Four of them are event-driven and have not
+happened yet: acceptance-consumed ×2, original-outcome-bound and the planning-labelled price check. Three had **no
+caller at all**: SCOPE_MATCH_AT_GATE, PRESSURE_DEFERRAL and FIRST_BLOCKED_TRANSITION. The integration audit
+(`tests/failureMemory.test.ts`) passed them only because their owner files contain an unrelated word (`scopeMatch`,
+`arrivalIncidentDuring`, `firstBlockedTransition`). A fourth gap was a label: the planning cycle's research acceptance
+runs the shared answer pass, but its price check was always recorded as RESEARCH.
+
+Connected through the existing guard, with no new mechanism:
+
+| check | now invoked at | how |
+|---|---|---|
+| SCOPE_MATCH_AT_GATE | `gateFragment` (the single place a fragment's claims are accepted; both cycles) | `scopeAtAcceptance` records what the gate refused for scope (PREVENTED), and flags any claim accepted despite a scope failure (DETECTED) |
+| PRESSURE_DEFERRAL | planning report and planning monitoring; research funnel monitoring | `pressureCheck()` reads `db/pressure.ts`; SHEDDING is DETECTED as TRANSIENT_INFRASTRUCTURE ("timings include contention") |
+| FIRST_BLOCKED_TRANSITION | `reportFailure` (every RECOVERY investigation) | recorded directly, never through applyChecks, so judging an investigation cannot open another one |
+| PRICE_IS_A_PURCHASE (PLANNING) | `verifyResearch` → `applyResearchAnswers(projectId, 'PLANNING')` | the cycle is passed through to `purchasesOnly` |
+
+The audit now requires the real call (`scopeAtAcceptance(`, `pressureCheck(`, `checkFirstBlockedTransition(`). The
+journey test asserts that the planning path records the scope and price checks as PLANNING, that a recovery
+investigation records the transition check, and that the report's `neverInvoked` no longer lists them.
+PRESSURE_DEFERRAL for ENGINEERING remains uninvoked: the engineering cycle has no MONITORING entry point, and the
+report keeps it visible.

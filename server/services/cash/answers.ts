@@ -340,7 +340,7 @@ export async function assessResearch(projectId: string): Promise<ResearchAssessm
  * finishes, which is what reaches the needs already stranded — the fifth time
  * this repository has needed that distinction.
  */
-export async function applyResearchAnswers(projectId: string): Promise<ResearchApplication> {
+export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' | 'RESEARCH' = 'RESEARCH'): Promise<ResearchApplication> {
   const out: ResearchApplication = { applied: [], unanswered: [] };
   for (const assessed of await assessResearch(projectId)) {
     if (assessed.state !== 'ANSWERED') {
@@ -369,7 +369,7 @@ export async function applyResearchAnswers(projectId: string): Promise<ResearchA
      * answer reaches the card through, in both the planning and the research cycle.
      */
     const { purchasesOnly } = await import('../failureMemory/cycles.ts');
-    const screened = await purchasesOnly({ projectId, field: assessed.field, claims: assessed.supporting });
+    const screened = await purchasesOnly({ projectId, field: assessed.field, claims: assessed.supporting, cycle });
     if (screened.refused.length > 0 && screened.allowed.length === 0) {
       out.unanswered.push({
         needId: assessed.need.id,
