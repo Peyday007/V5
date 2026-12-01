@@ -9,7 +9,7 @@ import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal } from '../server/repos/russellAuthority.ts';
 import { capture } from '../server/services/russell/judgment.ts';
-import { brainUtilization, idleCounts, watchUtilization } from '../server/services/engineering/watchdog.ts';
+import { brainUtilization, executionLifecycle, idleCounts, watchUtilization } from '../server/services/engineering/watchdog.ts';
 import { claimDispatchIntent, createBin, ensureDispatchIntent, getBin } from '../server/repos/bins.ts';
 import type { BinManifest } from '../server/domain/types.ts';
 
@@ -236,5 +236,47 @@ describe('the most important work fires first', () => {
     await ensureDispatchIntent((await getBin(urgent))!);
     expect((await claimDispatchIntent())?.binId).toBe(urgent);
     expect((await claimDispatchIntent())?.binId).toBe(older);
+  });
+});
+
+describe('the execution lifecycle is read from rows, with every deferral named (§129)', () => {
+  it('names a deferral blocked on an operator, its owner, and stale supervision', async () => {
+    const { projectId } = { projectId: (await freshProject()).project.id };
+    const bin = await createBin({
+      projectId,
+      kind: 'RESEARCH_PACKET',
+      title: 'lifecycle',
+      objective: 'Establish something.',
+      manifest: {
+        objective: 'Return the sha-256 of one value.',
+        why: 'a bounded proof',
+        lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
+        units: [{ key: 'echo', establishes: 'answered', input: 'nonce', transform: 'sha256', dependsOn: [] }],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: ['one unit result'],
+        outputs: ['the sha-256'],
+        authorizedActions: ['submit the unit result'],
+        prohibitedActions: ['anything with an external effect'],
+        budgetUnits: 1,
+        retry: { maxAttempts: 2, backoffSeconds: 30 },
+      } as unknown as BinManifest,
+      completionContract: 'DETERMINISTIC_UNITS_V1',
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+      ready: true,
+    });
+    await ensureDispatchIntent((await getBin(bin.id))!);
+    const { markDispatchDeferred } = await import('../server/repos/bins.ts');
+    const intent = (await claimDispatchIntent())!;
+    await markDispatchDeferred(intent.id, { refusal: 'NO_SURFACE_SERVES_THIS_PROJECT', message: 'test', retryAfterMs: 600_000 });
+    const reading = await executionLifecycle(new Date(), 3);
+    expect(reading.basis).toBe('MEASURED');
+    expect(reading.routineWork.ready).toBe(3);
+    const held = reading.routineWork.deferred.find((one) => one.refusal === 'NO_SURFACE_SERVES_THIS_PROJECT')!;
+    expect(held).toMatchObject({ disposition: 'BLOCKED', waits: 'OPERATOR', intents: 1 });
+    expect(held.nextTransitionOwner).toMatch(/operator write/);
+    // Nothing in this database has ticked, so supervision reads as stopped rather than as fine.
+    expect(reading.supervision.stale).toBe(true);
   });
 });
