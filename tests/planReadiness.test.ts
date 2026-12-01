@@ -130,6 +130,30 @@ describe('the forecast traces the strongest candidates, from measured durations'
     expect(r.candidates.find((c) => c.opportunityId === 'cop_sel')!.decisive).toHaveLength(1);
     expect(Date.parse(r.currentPlan.forecast.earliest!) - Date.parse(NOW)).toBe((110 + 40 + 21) * 60_000);
   });
+  it('a link only the revision estimates, whose card already establishes it, is awaiting a revision that cites it — not unasked research', () => {
+    // Production, 2026-12-01: the selected postcard opening's revision estimated price and route homes; research skipped
+    // both fields as already established, so the forecast read "no question asks for OFFER_AND_PRICE" and stayed UNKNOWN.
+    const r = planReadiness(input({
+      current: { ...input().current!, estimates: ['price', 'routeHomes'] },
+      established: [
+        { opportunityId: 'cop_sel', field: 'revenueRange', value: 'Market (US shared-postcard trade)' },
+        { opportunityId: 'cop_sel', field: 'buyerVolume', value: 'Buyer volume, Philadelphia County' },
+        { opportunityId: 'cop_a', field: 'revenueRange', value: 'not the selected opening' },
+      ],
+    }));
+    const sel = r.candidates.find((c) => c.opportunityId === 'cop_sel')!;
+    expect(sel.unasked).toEqual([]);
+    expect(sel.toAdopt.map((a) => a.link).sort()).toEqual(['MARKET_VOLUME', 'OFFER_AND_PRICE']);
+    expect(sel.notes.join(' ')).toMatch(/the next revision cites it/);
+    // Still NOT_READY: the estimate is counted as evidence until a revision cites the fact.
+    expect(r.currentPlan.unmet.join(' ')).toMatch(/NO_ESTIMATE_AS_EVIDENCE/);
+    // evidence → revision p50 40 + review p50 21; no research wait.
+    expect(Date.parse(r.currentPlan.forecast.earliest!) - Date.parse(NOW)).toBe((40 + 21) * 60_000);
+    expect(r.currentPlan.forecast.checkpoint).toMatch(/a revision citing the established/);
+    // A link with no established fact stays unasked.
+    const partial = planReadiness(input({ current: { ...input().current!, estimates: ['price', 'routeHomes'] }, established: [{ opportunityId: 'cop_sel', field: 'revenueRange', value: 'x' }] }));
+    expect(partial.candidates.find((c) => c.opportunityId === 'cop_sel')!.unasked).toEqual(['MARKET_VOLUME']);
+  });
   it('an unmeasured input or an unasked link leaves the date UNKNOWN with the dependency and checkpoint named — never a manufactured date', () => {
     const few = planReadiness(input({ ...blocked, research: { ...input().research, resolvedMin: [60] } }));
     expect(few.currentPlan.forecast).toMatchObject({ kind: 'UNKNOWN', at: null });

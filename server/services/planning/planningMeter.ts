@@ -481,8 +481,12 @@ async function readinessOf(
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
   // A published plan or contract of this goal bound to a superseded intent version is not ready, whatever it checked.
   const intentStale = ((await (await import('../intent/gate.ts')).reportIntentBlock(goalId).catch(() => null))?.bound ?? []).filter((b) => b.state === 'STALE' && (b.kind === 'PLAN' || b.kind === 'SPECIFICATION')).map((b) => `${b.kind} ${b.ref}: ${b.reason}`);
+  // Established card facts on the selected openings (a source or a person, never Brain's own RECOMMENDATION).
+  const { cardFactsFor } = await import('../../repos/cashCardFacts.ts');
+  const established = (await Promise.all([...selected].map(async (id) => (await cardFactsFor(id).catch(() => [])).filter((f) => f.value !== null && f.kind !== 'RECOMMENDATION').map((f) => ({ opportunityId: id, field: f.field, value: String(f.value) }))))).flat();
   return planReadiness({
     intentStale,
+    established,
     now: now.toISOString(),
     contract: terms
       ? {
