@@ -386,6 +386,14 @@ export interface ExecutionLifecycle {
     queueWaitMedianMin: number | null;
     executionMedianMin: number | null;
   };
+  /** Research hand-offs: a live packet with nothing queued or leased waits on a wakeup the idle sweep reconciles. */
+  handoffs: {
+    /** Live packets idle more than 30 min with no open item: an advance is owed (the sweep's job within its window). */
+    packetsAwaitingAdvance: number;
+    /** Of those, idle past the sweep's own window: a missed wakeup the reconciliation has not caught — a defect. */
+    packetsPastSweepWindow: number;
+    sweepWindowMinutes: number;
+  };
   supervision: {
     /** Newest liveness any instance's dispatch tick wrote. */
     dispatchAliveAt: string | null;
@@ -476,6 +484,20 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     [since, since],
   );
 
+  const { PACKET_STALL_WINDOW_MS } = await import('../research/packetRunner.ts');
+  const liveStatuses = ['PLANNING', 'RESEARCHING', 'VERIFYING', 'SYNTHESIZING', 'AUDITING', 'AWAITING_REPAIR'];
+  const idlePackets = async (before: string) =>
+    n(
+      await db.get<{ n: number | string }>(
+        `SELECT COUNT(*) AS n FROM research_orchestrations o
+          WHERE o.status IN (${liveStatuses.map(() => '?').join(', ')}) AND o.updated_at < ?
+            AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.orchestration_id = o.id AND w.state IN ('QUEUED','LEASED'))`,
+        [...liveStatuses, before],
+      ),
+    );
+  const packetsAwaitingAdvance = await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString());
+  const packetsPastSweepWindow = await idlePackets(new Date(now.getTime() - PACKET_STALL_WINDOW_MS).toISOString());
+
   const alive = await db.get<{ at: string | null }>('SELECT MAX(alive_at) AS at FROM runtime_liveness');
   const russell = await db.get<{ at: string | null }>('SELECT MAX(last_ran_at) AS at FROM russell_cycle');
   const dispatchAliveAt = alive?.at ?? null;
@@ -509,6 +531,11 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       failed24h: n(failed),
       queueWaitMedianMin: median(waits),
       executionMedianMin: median(runs),
+    },
+    handoffs: {
+      packetsAwaitingAdvance,
+      packetsPastSweepWindow,
+      sweepWindowMinutes: Math.round(PACKET_STALL_WINDOW_MS / 60_000),
     },
     supervision: {
       dispatchAliveAt,
