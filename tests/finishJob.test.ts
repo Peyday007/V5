@@ -124,6 +124,8 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
 
     // Only when everything left genuinely waits is the stop released, and the objective stays open.
     expect(cli('wait', 'R3', '--on', 'a VIABLE plan names the transactions', '--wake', 'trigger:trig_01RxbZdJruyusxb1EcdF5UJa').code).toBe(0);
+    // The intent gate's production evidence can be waited on like the repository checks (§128).
+    expect(cli('wait', 'INTENT', '--on', 'the production reading', '--wake', 'trigger:trig_01RxbZdJruyusxb1EcdF5UJa').code).toBe(0);
     res = cli('check');
     expect(res.out).toMatch(/^FINISH-JOB WAITING/);
     expect(res.out).toContain('NOT done');

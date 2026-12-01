@@ -1676,8 +1676,15 @@ async function main(): Promise<void> {
       // Each goal's own work is bound to the governing intent by its continuation and funnel pass.
       const { continuePlanning: cp0 } = await import('../server/services/planning/sessionPlanning.ts');
       const { runResearchFunnel: rf0 } = await import('../server/services/research/researchOperation.ts');
-      await cp0(planningGoal).catch(() => null);
-      await rf0(researchGoal).catch(() => null);
+      // 10. resume both goals' useful work under the corrected objective (a drifted contract is corrected first).
+      const before = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
+      const cont = await cp0(planningGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      const fun = await rf0(researchGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      const after = await (await import('../server/services/planning/sessionPlanning.ts')).currentContract(planningGoal);
+      console.log(`  contract of ${planningGoal}: v${before?.version} target ${before?.terms.targetCents} total ${before?.terms.totalSpendCapCents} pre-proof ${before?.terms.preProofSpendCapCents} → v${after?.version} target ${after?.terms.targetCents} total ${after?.terms.totalSpendCapCents} pre-proof ${after?.terms.preProofSpendCapCents}`);
+      console.log(`  planning resumed: ${'error' in cont ? cont.error : `${cont.continuation.status} — ${cont.continuation.reason.slice(0, 200)}; queued research ${cont.queued.research.length}; intent ${JSON.stringify(cont.intent ?? null)}`}`);
+      console.log(`  research resumed: ${'error' in fun ? fun.error : `${fun.recorded ? 'pass recorded' : fun.reason}; intent ${JSON.stringify((fun as { intent?: unknown }).intent ?? null)}`}`);
+      expect(!('error' in cont) && !('error' in fun), 'both goals continued under the governing intent');
       const pr = await planningReport(planningGoal);
       const rr = await researchReport(researchGoal);
       const ph = pr.intent?.governing ?? null;
@@ -1703,7 +1710,7 @@ async function main(): Promise<void> {
       const ownerWords = [goalRow?.title ?? '', goalRow?.intent ?? '', goalRow?.outcome ?? ''].join('\n');
       const contract = await sp.currentContract(planningGoal);
       if (contract) {
-        const existing = contractTermViolations(contract.terms, `${contract.words}\n${ownerWords}`);
+        const existing = contractTermViolations(contract.terms, `${contract.words}\n${ownerWords}`, contract.explanations as Record<string, string>);
         console.log(`  live contract v${contract.version} of ${planningGoal}: target ${contract.terms.targetCents} total ${contract.terms.totalSpendCapCents} pre-proof ${contract.terms.preProofSpendCapCents} window ${contract.terms.windowDays} → ${existing.length ? `UNSOURCED: ${existing.map((v) => v.detail).join('; ')}` : 'every term sourced in the owner\'s words'}`);
         if (existing.length) await gate.recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'live_contract_audit', goalId: planningGoal }, existing, `contract v${contract.version} (recorded before §128)`);
         const imported = { ...contract.terms, totalSpendCapCents: 200_000 };
@@ -1725,8 +1732,8 @@ async function main(): Promise<void> {
       for (const b of staleBindings) console.log(`  invalidated ${b.kind} ${b.ref}: ${b.reason}`);
       expect(staleBindings.some((b) => b.kind === 'COMPLETION_CLAIM') && staleBindings.some((b) => b.kind === 'SPECIFICATION'), 'artifacts bound to the superseded version (spec, readiness, completion claim) are stale with their reason');
       // 8. both reports expose the conflict and the governing source.
-      const pr2 = await planningReport(planningGoal);
-      const rr2 = await researchReport(researchGoal);
+      const pr2 = pr;
+      const rr2 = rr;
       expect(!!pr2.intent?.governingSource && (pr2.intent?.conflicts.length ?? 0) > 0 && !!rr2.intent?.governingSource && (rr2.intent?.conflicts.length ?? 0) > 0, `both reports expose the conflicts (${pr2.intent?.conflicts.length}/${rr2.intent?.conflicts.length}) and the governing source (${pr2.intent?.governingSource})`);
       // 9. the finish checker's gate refuses a stale and a proxy-based DONE claim.
       const { finishGate } = await import('./intent.ts');
@@ -1742,14 +1749,6 @@ async function main(): Promise<void> {
       const rows = runCorpus({ planner: all.filter((i) => i.intentId === gate.PLANNER_INTENT), fidelity: all.find((i) => i.intentId === gate.FIDELITY_INTENT)!, moneyGoal: moneyGoalFixture() });
       for (const r of rows) console.log(`  corpus ${r.ok ? 'ok  ' : 'MISS'} ${r.id} ${r.got} — ${r.title}`);
       expect(rows.every((r) => r.ok), `the regression corpus: ${rows.filter((r) => r.ok).length}/${rows.length} as expected on production's stored intents`);
-      // 10. resume both goals' useful work under the corrected objective.
-      const { continuePlanning } = await import('../server/services/planning/sessionPlanning.ts');
-      const { runResearchFunnel } = await import('../server/services/research/researchOperation.ts');
-      const cont = await continuePlanning(planningGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
-      const fun = await runResearchFunnel(researchGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
-      console.log(`  planning resumed: ${'error' in cont ? cont.error : `${cont.continuation.status} — ${cont.continuation.reason.slice(0, 200)}; queued research ${cont.queued.research.length}; intent ${JSON.stringify(cont.intent ?? null)}`}`);
-      console.log(`  research resumed: ${'error' in fun ? fun.error : `${fun.recorded ? 'pass recorded' : fun.reason}; intent ${JSON.stringify((fun as { intent?: unknown }).intent ?? null)}`}`);
-      expect(!('error' in cont) && !('error' in fun), 'both goals continued under the governing intent');
       if (failures.length) throw new Error(`intent demonstrate: ${failures.length} expectation(s) failed: ${failures.join('; ')}`);
       break;
     }

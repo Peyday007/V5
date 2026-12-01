@@ -189,8 +189,9 @@ describe('a conversion is written in its own unit', () => {
     expect(conversionSentence({ paid: 40, of: 400 })).toBe('40 paid pre-orders from 400 unique visitors');
     expect(conversionSentence({ paid: 40, visitors: 400 })).toBe('40 paid pre-orders from 400 unique visitors');
     for (const c of PUBLIC_CASES) for (const o of c.openings) {
-      if (!o.conversion) continue;
-      expect('unit' in o.conversion, `${c.id}/${o.key}`).toBe(false);
+      // A case that writes its own unit (structuralCases.ts, #1451) is the other test's subject; this one is about the
+      // cases written without one.
+      if (!o.conversion || 'unit' in o.conversion) continue;
       expect(readInboundCommitments(conversionSentence(o.conversion)), `${c.id}/${o.key}`).toMatchObject({ paid: o.conversion.paid });
     }
   });

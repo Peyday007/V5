@@ -123,6 +123,18 @@ reading (`brain_planning_report.structural`); the per-goal `readiness` is kept a
 this control plane's no-threshold criteria. Release 02's goal is registered as `INT-PLANNING-SYSTEM` v2, an owner
 supersession of v1; the report carries both its `structural` reading and the `intent` block.
 
+## Live drift found on production (2026-12-01, Admin run 46631924914)
+
+The first production demonstration read the starter goal `wst_a5329340d2314da7b898`'s live contract v3: target $1
+("The owner set no revenue target. Brain's planner needs a positive amount…"), total spend $2,000 and $300 before proof
+("The owner's established limit…", carried over from the $10,000 goal), with the owner's words "condensed to its
+terms". These are examples 1 and 2 of the assignment, live. The first release's contract check passed them because it
+accepted the goal record (whose title repeats "$1") and did not read the explanations. Repaired: an explanation that
+admits a stand-in or an inherited limit is refused; condensed words and goal titles are not owner words; and
+`correctContractDrift` re-establishes a drifted contract on the goal's next continuation (append-only), so the goal's
+planning resumes against what the owner set. The current plan on that goal is the postcard (Neighbor Card) edition
+waiting on "AUTHORIZE_CONTACT" — the postcard plan and contact authority the owner named as not the objective.
+
 ## Completed
 
 - Assignment preserved verbatim (`release-01.md`, commit before implementation); ledger generated (50 requirements
@@ -142,6 +154,8 @@ supersession of v1; the report carries both its `structural` reading and the `in
   item 10 replaced.
 
 ## Unresolved
+
+- Authority used: No outside contact, customer messaging, spending, account creation or paid service was performed by this assignment (the admin demonstration writes only append-only DEMO- requirement rows and failure-memory events, and resumes the goals' own internal planning and research passes).
 
 - See *Evidence* for what production showed; any item not shown there is open.
 - Remaining unknown: a session could write a *new* `release-NN.md` that is not the owner's words. The registry pins
