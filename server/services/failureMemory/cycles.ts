@@ -36,12 +36,33 @@ import {
 } from '../../domain/failureMemory.ts';
 import { applyChecks, guarded } from './guard.ts';
 
+/**
+ * How often one goal's checks re-read what they read, per process. The terms check reads the stored goal (its ledger,
+ * exclusions and confidence bar); the monitoring checks read the goal's queue and continuation history. Both run inside
+ * calls that recur many times a minute while research is verified (`verifyResearch` continues planning after every
+ * verdict), and re-reading unchanged rows each time cost the cycle time it exists to protect: under CPU load the
+ * positive rehearsal's research rounds ran out (CI 46571216532, 46576689501). A changed contract is re-checked at once.
+ */
+export const TERMS_RECHECK_MS = 60 * 60_000;
+export const MONITOR_RECHECK_MS = 5 * 60_000;
+const termsCheckedAt = new Map<string, number>();
+const monitoredAt = new Map<string, number>();
+
+/** Forget the per-process throttles (tests, and a restart is the same as a fresh map). */
+export function resetFailureMemoryThrottles(): void {
+  termsCheckedAt.clear();
+  monitoredAt.clear();
+}
+
 /** ASSIGNMENT: every term binding the goal's work is the stored goal's or explained (R22). Both cycles. */
-export async function termsSourcedAtAssignment(cycle: Cycle, goalId: string, projectId: string | null, operation: string): Promise<void> {
+export async function termsSourcedAtAssignment(cycle: Cycle, goalId: string, projectId: string | null, operation: string, now = Date.now()): Promise<void> {
+  const svc = await import('../planning/sessionPlanning.ts');
+  const contract = await svc.currentContract(goalId).catch(() => null);
+  const key = `${cycle}|${goalId}|${contract?.digest ?? 'none'}`;
+  if (now - (termsCheckedAt.get(key) ?? -Infinity) < TERMS_RECHECK_MS) return;
+  termsCheckedAt.set(key, now);
   await guarded({ cycle, entryPoint: 'ASSIGNMENT', goalId, projectId, operation }, async () => {
-    const svc = await import('../planning/sessionPlanning.ts');
     const { contractMismatches } = await import('../../domain/sessionPlanning.ts');
-    const contract = await svc.currentContract(goalId);
     if (!contract) return [checkTermsSourced({ goalId, mismatches: [], contract: false })];
     const stored = await svc.storedTerms(goalId);
     return [checkTermsSourced({ goalId, mismatches: contractMismatches(contract.terms, stored, contract.explanations), contract: true })];
@@ -103,7 +124,10 @@ interface ContinuationView {
  * MONITORING (planning): after each continuation pass — queued planning work every routine can be handed (R05), each
  * waiting action on live work (R15), and outcome progress across the recorded passes (R23/R29).
  */
-export async function planningMonitoring(goalId: string, projectId: string, after: ContinuationView): Promise<void> {
+export async function planningMonitoring(goalId: string, projectId: string, after: ContinuationView, now = Date.now()): Promise<void> {
+  const key = `${goalId}|${after.status}`;
+  if (now - (monitoredAt.get(key) ?? -Infinity) < MONITOR_RECHECK_MS) return;
+  monitoredAt.set(key, now);
   await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, projectId, operation: 'continue_planning' }, async () => {
     const { getDb } = await import('../../db/database.ts');
     const items = await getDb().all<{ id: string; work_type: string; state: string; bin_id: string | null; payload: unknown }>(
