@@ -1,0 +1,132 @@
+{
+  "ranAt": "2026-12-01T08:07:58.044Z",
+  "order": "baseline-first",
+  "fragments": [
+    {
+      "id": "A-mailer-price-volume-cost",
+      "urls": 4
+    },
+    {
+      "id": "B-settlement-follow-up",
+      "urls": 3
+    }
+  ],
+  "baseline": {
+    "perFragment": [
+      {
+        "fragment": "A-mailer-price-volume-cost",
+        "networkReads": 4,
+        "readable": 4,
+        "charsToWorker": 110848,
+        "ms": 2156
+      },
+      {
+        "fragment": "B-settlement-follow-up",
+        "networkReads": 3,
+        "readable": 3,
+        "charsToWorker": 91893,
+        "ms": 759
+      }
+    ],
+    "networkReads": 7,
+    "charsToWorker": 202741,
+    "elapsedMs": 2915
+  },
+  "saved": {
+    "perFragment": [
+      {
+        "fragment": "A-mailer-price-volume-cost",
+        "networkReads": 4,
+        "reusedFromSaved": 0,
+        "joinedInFlight": 0,
+        "readable": 4,
+        "charsToWorker": 26750,
+        "ms": 700,
+        "figuresCompared": [
+          {
+            "unit": "USD",
+            "per": null,
+            "low": 0.03,
+            "high": 1000000,
+            "divergent": true,
+            "sources": 35
+          },
+          {
+            "unit": "%",
+            "per": null,
+            "low": 0.07,
+            "high": 99.999,
+            "divergent": true,
+            "sources": 19
+          },
+          {
+            "unit": "GBP",
+            "per": null,
+            "low": 0.5,
+            "high": 1000000,
+            "divergent": true,
+            "sources": 2
+          },
+          {
+            "unit": "USD",
+            "per": "piece",
+            "low": 0.259,
+            "high": 0.26,
+            "divergent": false,
+            "sources": 3
+          }
+        ],
+        "retention": [
+          {
+            "url": "https://9x12method.com/9x12-postcard-printing/",
+            "passage": "2,500 Best value $1,649",
+            "retained": true
+          },
+          {
+            "url": "https://www.usps.com/business/every-door-direct-mail.htm",
+            "passage": "USPS Marketing Flats currently $0.26 per piece",
+            "retained": true
+          }
+        ]
+      },
+      {
+        "fragment": "B-settlement-follow-up",
+        "networkReads": 0,
+        "reusedFromSaved": 3,
+        "joinedInFlight": 0,
+        "readable": 3,
+        "charsToWorker": 20031,
+        "ms": 13,
+        "figuresCompared": [
+          {
+            "unit": "USD",
+            "per": null,
+            "low": 1.03,
+            "high": 1000000,
+            "divergent": true,
+            "sources": 38
+          }
+        ],
+        "retention": [
+          {
+            "url": "https://stripe.com/pricing",
+            "passage": "2.9% + 30¢ per successful transaction for domestic cards",
+            "retained": true
+          },
+          {
+            "url": "https://docs.stripe.com/payouts",
+            "passage": "Stripe typically schedules your initial payout to complete within 7–14 days",
+            "retained": true
+          }
+        ]
+      }
+    ],
+    "networkReads": 4,
+    "charsToWorker": 46781,
+    "elapsedMs": 713
+  },
+  "retention": {
+    "checked": 4,
+    "retained": 4
+  }
+}

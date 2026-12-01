@@ -1144,3 +1144,132 @@ export function structuralReadiness(input: StructuralInput) {
     forecast,
   };
 }
+
+// ------------------------------------------------------------------------------------------ research handoff
+//
+// Planning-system release 03 (owner, 2026-12-01): the Agent Toolkit Team answers the evidence gaps that can change a
+// plan, through the existing research owners. This is the planning report's view of that handoff — what links are
+// missing, the research each one has, what came back with which provenance, and how long each stage took. It reads and
+// judges nothing: the evidence gate decided acceptance, and the planning cycle decides what a finding changes.
+
+export type HandoffTaskState = 'WAITING' | 'RUNNING' | 'ANSWERED' | 'REJECTED' | 'EXHAUSTED' | 'FAILED';
+
+export interface HandoffQuestion {
+  needId: string;
+  opportunityId: string;
+  field: string;
+  link: string | null;
+  question: string | null;
+  task: HandoffTaskState;
+  asking: number;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface HandoffClaim {
+  id: string;
+  needId: string;
+  url: string | null;
+  snapshot: { id: string; retrievedAt: string; superseded: boolean; versions: number; servedCount: number } | null;
+  passage: string | null;
+  locator: string | null;
+  sourceDate: string | null;
+  scope: { population: string | null; geography: string | null; timeframe: string | null; definition: string | null };
+  figures: readonly { value: number; unit: string; per: string | null; raw: string }[];
+  accepted: boolean;
+  rejectionReason: string | null;
+  contradiction: string | null;
+  retrieval: string | null;
+  validUntil: string | null;
+  invalidatedBy: string | null;
+  createdAt: string;
+}
+
+export interface HandoffInput {
+  now: string;
+  goalId: string;
+  revisions: readonly { revisionId: string; createdAt: string; opportunityIds: readonly string[]; chain: readonly { opportunityId: string; missing: readonly string[] }[] }[];
+  /** Links the current revision still lacks on its selected openings, beyond CONVERSION (the readiness reading's). */
+  linksMissing: readonly { opportunityId: string; links: readonly string[] }[];
+  questions: readonly HandoffQuestion[];
+  claims: readonly HandoffClaim[];
+  reads: { network: number; saved: number; unreadable: number };
+  /** Divergent figures among one question's accepted claims (`compareFigures`), never averaged. */
+  conflicts: readonly { needId: string; unit: string; low: number; high: number; urls: readonly string[] }[];
+}
+
+/** The research handoff as the planning report shows it. Pure. */
+export function researchHandoff(input: HandoffInput) {
+  const revisions = [...input.revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const current = revisions.at(-1) ?? null;
+  const states: HandoffTaskState[] = ['WAITING', 'RUNNING', 'ANSWERED', 'REJECTED', 'EXHAUSTED', 'FAILED'];
+  const byLink = new Map<string, Record<HandoffTaskState, number> & { total: number }>();
+  for (const q of input.questions) {
+    const key = q.link ?? `OTHER:${q.field}`;
+    const row = byLink.get(key) ?? { total: 0, WAITING: 0, RUNNING: 0, ANSWERED: 0, REJECTED: 0, EXHAUSTED: 0, FAILED: 0 };
+    row.total += 1;
+    row[q.task] += 1;
+    byLink.set(key, row);
+  }
+  const questionOf = new Map(input.questions.map((q) => [q.needId, q] as const));
+  // Each finding: the claim with everything the plan needs to know about where it came from, and which revision read it.
+  const findings = input.claims.map((c) => {
+    const q = questionOf.get(c.needId) ?? null;
+    const arrived = q?.resolvedAt ?? c.createdAt;
+    const consumedBy = c.accepted ? (revisions.find((r) => r.createdAt > arrived) ?? null) : null;
+    const stillMissing = q?.link && current ? current.chain.some((x) => x.opportunityId === q.opportunityId && x.missing.includes(q.link!)) : null;
+    const sourceChanged = !!c.snapshot?.superseded;
+    return {
+      claimId: c.id,
+      goalId: input.goalId,
+      revisionId: consumedBy?.revisionId ?? null,
+      link: q?.link ?? null,
+      opportunityId: q?.opportunityId ?? null,
+      question: q?.question ?? null,
+      url: c.url,
+      savedSource: c.snapshot ? { snapshotId: c.snapshot.id, retrievedAt: c.snapshot.retrievedAt, versions: c.snapshot.versions, reusedReads: c.snapshot.servedCount } : null,
+      passage: c.passage,
+      locator: c.locator,
+      figures: c.figures,
+      scope: c.scope,
+      freshness: { sourceDate: c.sourceDate, validUntil: c.validUntil, invalidatedBy: c.invalidatedBy, sourceChanged },
+      contradiction: c.contradiction,
+      retrieval: c.retrieval,
+      verifier: c.accepted ? 'ACCEPTED' : c.rejectionReason ? `REJECTED: ${c.rejectionReason.slice(0, 160)}` : 'NOT_JUDGED',
+      resolves: q?.link ? { link: q.link, stillMissingOnCurrentRevision: stillMissing } : null,
+    };
+  });
+  const judged = input.claims.filter((c) => c.accepted || c.rejectionReason);
+  const accepted = input.claims.filter((c) => c.accepted);
+  const answered = input.questions.filter((q) => q.resolvedAt);
+  const researchMin = answered.map((q) => minutesBetween(q.createdAt, q.resolvedAt!));
+  const toRevision = answered.flatMap((q) => {
+    const r = revisions.find((x) => x.createdAt > q.resolvedAt!);
+    return r ? [minutesBetween(q.resolvedAt!, r.createdAt)] : [];
+  });
+  const waiting = input.questions.filter((q) => q.task === 'WAITING').length;
+  const running = input.questions.filter((q) => q.task === 'RUNNING').length;
+  const unrevised = answered.filter((q) => !revisions.some((r) => r.createdAt > q.resolvedAt!)).length;
+  const stages = [
+    { stage: 'research not yet started or waiting to be re-asked', count: waiting },
+    { stage: 'research running', count: running },
+    { stage: 'answered, no revision has read it yet', count: unrevised },
+  ].sort((a, b) => b.count - a.count);
+  const q = (xs: number[], f: number) => (xs.length ? Math.round(quantile(xs, f)!) : null);
+  return {
+    linksMissing: input.linksMissing,
+    tasksByLink: Object.fromEntries([...byLink.entries()].sort((a, b) => b[1].total - a[1].total)),
+    states,
+    findings,
+    metrics: {
+      acceptance: { accepted: accepted.length, judged: judged.length, rate: judged.length ? accepted.length / judged.length : null },
+      reads: input.reads,
+      conflicts: input.conflicts,
+      contradicted: input.claims.filter((c) => c.contradiction && c.contradiction !== 'UNCHALLENGED').length,
+      changedSources: findings.filter((f) => f.freshness.sourceChanged && f.verifier === 'ACCEPTED').map((f) => ({ claimId: f.claimId, url: f.url })),
+      researchMin: { p50: q(researchMin, 0.5), p90: q(researchMin, 0.9), n: researchMin.length },
+      evidenceToRevisionMin: { p50: q(toRevision, 0.5), p90: q(toRevision, 0.9), n: toRevision.length },
+    },
+    bottleneck: stages[0]!.count > 0 ? stages[0]! : null,
+  };
+}

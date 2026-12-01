@@ -72,7 +72,8 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
       field: 'access',
       ask:
         'Find the published channel through which these buyers can be reached for this offer — a directory, register, marketplace ' +
-        'category, association list or the buyers’ own published contact pages — with its source, and how many buyers it reaches.',
+        'category, association list or the buyers’ own published contact pages — with its source, how many buyers it reaches, and ' +
+        'what acquiring each buyer through it costs where that is published (ad spend, listing or platform fees, referral commission).',
     },
   ],
   /*
@@ -93,11 +94,12 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
       field: 'timeToFirstCash',
       ask:
         'Lay out the path from first contact to money actually in the seller’s account: each step, who decides it, ' +
-        'how long each takes, and the published payment or payout terms — then state the days from start to usable cash.',
+        'how long each takes, and the published payment or payout terms — then state the days from start to usable cash, and the ' +
+        'refund, chargeback or dispute window and any obligation still owed to the buyer after payment, with how either changes the money kept.',
     },
   ],
   ECONOMICS: [
-    { field: 'directCosts', ask: 'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping.' },
+    { field: 'directCosts', ask: 'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping — and the recurring costs that continue while the offer runs (subscriptions, platform fees, service still owed to the buyer).' },
     { field: 'requiredCapital', ask: 'State the most money that goes out before any comes back for one sale, and when it goes out.' },
   ],
   MARKET_VOLUME: [

@@ -1,0 +1,44 @@
+{
+  "source": "Planning glass ball, goal wst_a5329340d2314da7b898, revision rev_d2ddadd5fc10_5b5700 (selected opening cop_85c9191756e74782b107, a 2,438-home shared-postcard edition): the decision-critical links its estimates stand in for — OFFER_AND_PRICE (what advertisers pay per slot), MARKET_VOLUME and ECONOMICS (homes per route, print-and-mail cost) — and its SETTLES_IN_TIME follow-up (card fees and payout timing). Sources are the ones the revisions cite, plus the USPS EDDM page the route-size estimate rests on.",
+  "fragments": [
+    {
+      "id": "A-mailer-price-volume-cost",
+      "query": "price per ad spot on a shared postcard mailer, cost to print and mail 2,500 9x12 postcards including postage, Every Door Direct Mail postage per piece, homes per carrier route",
+      "urls": [
+        "https://9x12method.com/9x12-postcard-printing/",
+        "https://www.usps.com/business/every-door-direct-mail.htm",
+        "https://stripe.com/pricing",
+        "https://docs.stripe.com/payouts"
+      ],
+      "mustRetain": [
+        {
+          "url": "https://9x12method.com/9x12-postcard-printing/",
+          "passage": "2,500 Best value $1,649"
+        },
+        {
+          "url": "https://www.usps.com/business/every-door-direct-mail.htm",
+          "passage": "USPS Marketing Flats currently $0.26 per piece"
+        }
+      ]
+    },
+    {
+      "id": "B-settlement-follow-up",
+      "query": "Stripe card processing fee percentage plus fixed fee per successful charge, days until the first payout, standard payout schedule, refund and dispute fee",
+      "urls": [
+        "https://stripe.com/pricing",
+        "https://docs.stripe.com/payouts",
+        "https://9x12method.com/9x12-postcard-printing/"
+      ],
+      "mustRetain": [
+        {
+          "url": "https://stripe.com/pricing",
+          "passage": "2.9% + 30¢ per successful transaction for domestic cards"
+        },
+        {
+          "url": "https://docs.stripe.com/payouts",
+          "passage": "Stripe typically schedules your initial payout to complete within 7–14 days"
+        }
+      ]
+    }
+  ]
+}

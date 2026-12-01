@@ -768,6 +768,19 @@ async function report(): Promise<void> {
     if (f.dependency) console.log(`  structural  dependency ${f.dependency}`);
     if (f.checkpoint) console.log(`  structural  checkpoint ${f.checkpoint}`);
   }
+  // The Agent Toolkit Team's research handoff to planning (release 03).
+  const rs = r.research;
+  if ('error' in rs) console.log(`  research    ${rs.error}`);
+  else {
+    for (const m of rs.linksMissing) console.log(`  research    missing on ${m.opportunityId}: ${m.links.join(', ') || 'nothing beyond CONVERSION'}`);
+    for (const [link, n] of Object.entries(rs.tasksByLink)) console.log(`  research    link ${link}: ${n.total} task(s) — waiting ${n.WAITING}, running ${n.RUNNING}, answered ${n.ANSWERED}, rejected ${n.REJECTED}, exhausted ${n.EXHAUSTED}, failed ${n.FAILED}`);
+    const m = rs.metrics;
+    console.log(`  research    reads network ${m.reads.network}, saved ${m.reads.saved}, unreadable ${m.reads.unreadable}; acceptance ${m.acceptance.accepted}/${m.acceptance.judged}${m.acceptance.rate === null ? '' : ` = ${m.acceptance.rate.toFixed(2)}`}; conflicts ${m.conflicts.length}, contradicted ${m.contradicted}, changed sources ${m.changedSources.length}`);
+    console.log(`  research    duration open→answered p50 ${m.researchMin.p50 ?? '?'} / p90 ${m.researchMin.p90 ?? '?'} min (n ${m.researchMin.n}); evidence→revision p50 ${m.evidenceToRevisionMin.p50 ?? '?'} / p90 ${m.evidenceToRevisionMin.p90 ?? '?'} min (n ${m.evidenceToRevisionMin.n})`);
+    if (rs.bottleneck) console.log(`  research    bottleneck ${rs.bottleneck.stage} (${rs.bottleneck.count})`);
+    for (const f of rs.findings.filter((x) => x.verifier === 'ACCEPTED').slice(-8)) console.log(`  research    finding ${f.claimId} ${f.link ?? '?'} on ${f.opportunityId ?? '?'} → revision ${f.revisionId ?? 'not yet read'}; ${f.url ?? 'no url'}${f.savedSource ? ` (saved ${f.savedSource.snapshotId}, ${f.savedSource.versions} version(s))` : ''}; figures ${f.figures.map((x) => x.raw).join(', ') || 'none'}${f.resolves?.stillMissingOnCurrentRevision === false ? '; resolved on the current revision' : ''}`);
+    if (rs.timeline) console.log(`  research    this goal's plan: ${rs.timeline.planForecast.status} (${rs.timeline.planForecast.kind}) earliest=${rs.timeline.planForecast.earliest ?? '—'} latest=${rs.timeline.planForecast.latest ?? '—'}`);
+  }
   // Superseded readiness of this goal's own plan: history only (release 02).
   const rd = r.readiness;
   if ('error' in rd) console.log(`  readiness   ${rd.error}`);
