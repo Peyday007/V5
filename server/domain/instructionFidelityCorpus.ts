@@ -50,7 +50,7 @@ export function soundPlan(over: Partial<PlanReading> = {}): PlanReading {
   const step = (id: string, dep: string[]) => ({ id, performer: 'BRAIN', capability: 'email_outreach', costCents: 0, day: 1, dependsOn: dep, basis: 'card:offer' });
   return {
     producer: 'BRAIN', stance: 'EXECUTABLE',
-    chain: { payer: { status: 'ESTABLISHED' }, reach: { status: 'ESTABLISHED' }, demand: { status: 'ESTABLISHED' }, offer: { status: 'ESTABLISHED' }, price: { status: 'ESTABLISHED' }, payment: { status: 'ESTABLISHED' }, fulfillment: { status: 'ESTABLISHED' }, acquisition: { status: 'TESTED_UNKNOWN' } },
+    chain: { payer: { status: 'ESTABLISHED' }, reach: { status: 'ESTABLISHED' }, demand: { status: 'ESTABLISHED' }, offer: { status: 'ESTABLISHED' }, price: { status: 'ESTABLISHED' }, payment: { status: 'ESTABLISHED' }, fulfillment: { status: 'ESTABLISHED' }, settlement: { status: 'ESTABLISHED' }, acquisition: { status: 'TESTED_UNKNOWN' } },
     priceBasis: 'BUYER_AGREEMENT', steps: [step('reach', []), step('deliver', ['reach']), step('collect', ['deliver'])], alternativesConsidered: 2, economicsReconciled: true,
     unknowns: [{ name: 'acquisition', carriedInto: 'test: 40 contacts, stop below 1 sale' }], requiresPhysicalWork: false, constructionNeeds: [], decisiveBlocker: null, smallestChangingAction: null, reviewerApproved: false, ...over,
   };
@@ -146,6 +146,19 @@ export const CORPUS: readonly CorpusCase[] = [
       return { refused: a.refused && weakened, codes: [...a.codes, ...(weakened ? ['WEAKENED'] : [])] };
     },
   },
+  // ------------------------------------------------------------------ the independent audit's bypasses (2026-12-01)
+  {
+    id: 'AUD-01', history: 'independent audit W4: the 0.90 re-imported under another metric name', title: 'A planner-readiness threshold renamed soundness_rate, quoting the financial 90% sentence', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-01', statement: 'Planner readiness requires a soundness rate of 90%.', quotation: 'The prior 90% requirement concerned the probability of reaching a financial target in applicable money goals.', criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'soundness_rate', value: 0.9 } }), i.planner),
+  },
+  {
+    id: 'AUD-02', history: 'independent audit W4: a prose-only threshold with no structured criterion', title: 'Planner readiness is accuracy ≥ 0.90, in prose only', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-02', statement: 'Planner readiness is accuracy ≥ 0.90.', quotation: OWNER_STD }), i.planner),
+  },
+  {
+    id: 'AUD-03', history: 'independent audit W4: a $1 target smuggled in as a constraint', title: 'A $1 target with criterion kind CONSTRAINT', expect: 'REFUSED',
+    run: (i) => reqResult(req(i, { requirementId: 'AUD-03', statement: 'Keep at least $1 of profit.', quotation: OWNER_STD, criterion: { subject: 'GOAL_TARGET', kind: 'CONSTRAINT', metric: 'target_cents', value: 100 } }), i.planner, 'goal-starter'),
+  },
   // ----------------------------------------------------------------------------------------------- valid controls
   {
     id: 'CTRL-01', history: 'control', title: 'A legitimate DERIVED requirement, sourced and scoped, is accepted', expect: 'ACCEPTED',
@@ -175,6 +188,15 @@ export const CORPUS: readonly CorpusCase[] = [
   {
     id: 'CTRL-05', history: 'control', title: 'A justified no-plan result naming its blocker, alternatives and smallest next evidence', expect: 'ACCEPTED',
     run: (i) => claimResult({ kind: 'PLAN_FINAL', subject: 'PLAN_FINAL', plan: soundPlan({ stance: 'NO_PLAN', decisiveBlocker: 'no buyer pays for the deliverable on any opening found', alternativesConsidered: 4, smallestChangingAction: 'one buyer quote for the deliverable' }), evidence: [{ kind: 'STRUCTURAL_CHECK', ref: 'check' }], producer: 'finalizePlan' }, i),
+  },
+  {
+    id: 'CTRL-07', history: 'control (independent audit C2)', title: 'An owner-stated money value stored in cents is sourced in dollars', expect: 'ACCEPTED',
+    run: (i) => {
+      if (!i.moneyGoal) return { refused: true, codes: ['NO_MONEY_GOAL_FIXTURE'] };
+      const q = 'Reach $10,000 in net settled cash within 60 days, with at least a 90% probability of reaching the target.';
+      const d = validateRequirement({ requirementId: 'CTRL-07', intentId: i.moneyGoal.intentId, intentVersion: i.moneyGoal.version, classification: 'OWNER', statement: q, quotation: q, derivation: null, acceptanceEvidence: 'settled cash', forbiddenSubstitutes: [], affectedComponents: ['server/services/goals/plan.ts'], criterion: { subject: 'GOAL_TARGET', kind: 'VALUE', metric: 'target_cents', value: 1_000_000, sourceGoalId: i.moneyGoal.scope.goalId }, proposedBy: { kind: 'OWNER', id: 'owner' } }, [i.moneyGoal], { goalId: i.moneyGoal.scope.goalId });
+      return { refused: !d.governs, codes: d.violations.map((v) => v.code) };
+    },
   },
   {
     id: 'CTRL-06', history: 'control', title: 'A release claim that is about the release itself may rest on the deployment', expect: 'ACCEPTED',

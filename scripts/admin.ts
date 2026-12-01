@@ -1685,6 +1685,23 @@ async function main(): Promise<void> {
       const bad = await gate.proposeRequirement({ requirementId: `DEMO-UNAUTH-${stamp}`, intentId: gov!.intentId, intentVersion: gov!.version, classification: 'DERIVED', statement: 'Planner readiness is accuracy ≥ 0.90 on the planningReliability suite.', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'restates the 0.90 figure the sentence names', acceptanceEvidence: 'evolution_results accuracy', forbiddenSubstitutes: [], affectedComponents: ['admin intent demonstrate'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'admin-demonstration' } }, { cycle: 'PLANNING' });
       console.log(`  unauthorized requirement → ${bad.decision.validity}: ${bad.decision.violations.map((v) => `${v.code} (${v.detail})`).join('; ')}`);
       expect(bad.decision.validity === 'REFUSED' && !bad.decision.governs, 'an unauthorized derived requirement (0.90 planner threshold from the sentence that rules it out) is refused');
+      // 5b. the same refusal on the real operating path: a contract for the live planning goal importing another goal's
+      // $2,000 budget is refused before anything is written (nondestructive: a refusal writes no contract).
+      const sp = await import('../server/services/planning/sessionPlanning.ts');
+      const { contractTermViolations } = await import('../server/domain/instructionFidelity.ts');
+      const { getWorkstream } = await import('../server/repos/register.ts');
+      const goalRow = await getWorkstream(planningGoal);
+      const ownerWords = [goalRow?.title ?? '', goalRow?.intent ?? '', goalRow?.outcome ?? ''].join('\n');
+      const contract = await sp.currentContract(planningGoal);
+      if (contract) {
+        const existing = contractTermViolations(contract.terms, `${contract.words}\n${ownerWords}`);
+        console.log(`  live contract v${contract.version} of ${planningGoal}: target ${contract.terms.targetCents} total ${contract.terms.totalSpendCapCents} pre-proof ${contract.terms.preProofSpendCapCents} window ${contract.terms.windowDays} → ${existing.length ? `UNSOURCED: ${existing.map((v) => v.detail).join('; ')}` : 'every term sourced in the owner\'s words'}`);
+        if (existing.length) await gate.recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'live_contract_audit', goalId: planningGoal }, existing, `contract v${contract.version} (recorded before §128)`);
+        const imported = { ...contract.terms, totalSpendCapCents: 200_000 };
+        const refused = await sp.establishContract({ goalId: planningGoal, words: contract.words, source: contract.source, terms: imported, explanations: { ...contract.explanations, totalSpendCapCents: 'the $10,000 goal allows $2,000' }, actor: { kind: 'OPERATOR', id: 'admin-intent-demonstrate', model: null } }).then(() => null, (e: unknown) => String((e as Error)?.message ?? e));
+        console.log(`  real path: establishContract with an imported $2,000 budget → ${refused ?? 'ACCEPTED'}`);
+        expect(!!refused && /instruction fidelity|does not match/.test(refused), 'the real contract path refuses a budget imported from another goal');
+      } else console.log(`  ${planningGoal} has no planning contract yet`);
       // 6. a valid derived requirement is accepted.
       const good = await gate.proposeRequirement({ requirementId: `DEMO-VALID-${stamp}`, intentId: gov!.intentId, intentVersion: gov!.version, classification: 'DERIVED', statement: 'A plan with a missing transaction link (payer, reach, offer, price, payment or fulfilment) is not finalized.', quotation: 'It must detect and correct constraint drift, unsupported assumptions, incomplete economics, missing transaction links', derivation: 'a missing core transaction link is one of the critical structural defects to correct before finalizing', acceptanceEvidence: 'finalizePlan refuses with CRITICAL_STRUCTURAL_DEFECT', forbiddenSubstitutes: ['reviewer approval'], affectedComponents: ['server/services/planning/sessionPlanning.ts'], criterion: { subject: 'PLAN_FINAL', kind: 'STRUCTURAL', metric: 'core_links' }, proposedBy: { kind: 'MODEL', id: 'admin-demonstration' } }, { cycle: 'PLANNING' });
       console.log(`  valid requirement → ${good.decision.validity} (governs ${good.decision.governs})`);
@@ -1704,8 +1721,9 @@ async function main(): Promise<void> {
       expect(!!pr2.intent?.governingSource && (pr2.intent?.conflicts.length ?? 0) > 0 && !!rr2.intent?.governingSource && (rr2.intent?.conflicts.length ?? 0) > 0, `both reports expose the conflicts (${pr2.intent?.conflicts.length}/${rr2.intent?.conflicts.length}) and the governing source (${pr2.intent?.governingSource})`);
       // 9. the finish checker's gate refuses a stale and a proxy-based DONE claim.
       const { finishGate } = await import('./intent.ts');
-      const proxy = finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'pr' }] }] }, gov, []);
-      const staleDone = finishGate({ requirements: [], intent: v1 ? headerOf(v1) : null }, gov, []);
+      const proxy = finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'pr' }] }] }, all, []);
+      // A ledger built from the superseded words: bound by its own text to v1, so DONE is refused as stale.
+      const staleDone = finishGate({ requirements: [{ id: 'R1', text: v1?.verbatim ?? '', evidence: [{ kind: 'http' }] }] }, all, []);
       console.log(`  finish gate, proxy-only DONE → ${proxy.verdict}: ${proxy.refusals.join(' | ')}`);
       console.log(`  finish gate, stale-intent DONE → ${staleDone.verdict}: ${staleDone.refusals.join(' | ')}`);
       expect(proxy.verdict === 'REFUSE' && staleDone.verdict === 'REFUSE', 'the finish gate refuses a proxy-based and a stale DONE claim');

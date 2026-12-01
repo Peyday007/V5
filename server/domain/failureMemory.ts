@@ -452,8 +452,11 @@ export const MECHANISMS: readonly Mechanism[] = [
     checks: [
       { id: 'INTENT_GATE', entryPoint: 'ASSIGNMENT', cycles: ['PLANNING'], kind: 'ENFORCED', owner: PLAN },
       { id: 'INTENT_GATE', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'ENFORCED', owner: PLAN },
-      { id: 'INTENT_GATE', entryPoint: 'ASSIGNMENT', cycles: ['RESEARCH'], kind: 'ENFORCED', owner: FUNNEL },
-      { id: 'INTENT_GATE', entryPoint: 'PREFLIGHT', cycles: ['ENGINEERING'], kind: 'ENFORCED', owner: 'server/mcp/engineeringTools.ts' },
+      // Research and engineering record their decisions (DETECTS): they carry no plan or completion claim to refuse;
+      // refusal is at the contract, review evidence, finalization, requirement provenance and the finish checker.
+      { id: 'INTENT_GATE', entryPoint: 'ASSIGNMENT', cycles: ['RESEARCH'], kind: 'DETECTS', owner: FUNNEL },
+      { id: 'INTENT_GATE', entryPoint: 'PREFLIGHT', cycles: ['ENGINEERING'], kind: 'DETECTS', owner: 'server/mcp/engineeringTools.ts' },
+      { id: 'INTENT_AUDIT', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'DETECTS', owner: PLAN },
       { id: 'REQUIREMENT_PROVENANCE', entryPoint: 'ACCEPTANCE', cycles: ['PLANNING', 'RESEARCH', 'ENGINEERING'], kind: 'ENFORCED', owner: 'server/services/intent/gate.ts' },
     ],
     tests: { regression: ['tests/instructionFidelity.test.ts'], changedContext: ['tests/instructionFidelityJourney.test.ts'], mustAllow: ['tests/instructionFidelity.test.ts'] },

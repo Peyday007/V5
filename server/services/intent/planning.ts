@@ -45,7 +45,9 @@ export function readingOfRevision(rev: PlanRevision, contract: GoalContract | nu
     producer: producerOf(rev),
     stance: rev.stance,
     chain,
-    priceBasis: priceQ ? (priceQ.status === 'EVIDENCED' ? 'BUYER_AGREEMENT' : 'ESTIMATE') : null,
+    // An evidenced price's nature (a buyer's payment, a posted list price, a bounty) is judged by the price-nature owner
+    // (PRICE_IS_A_PURCHASE, checkRevision NON_PURCHASE_PRICE); this reading claims no basis it did not read.
+    priceBasis: priceQ && priceQ.status !== 'EVIDENCED' ? 'ESTIMATE' : null,
     steps: rev.stance === 'NO_PLAN' ? [] : rev.steps.filter((s) => s.kind !== 'RESEARCH' && s.kind !== 'TEST').map((s) => ({
       id: s.id,
       performer: s.performer ?? (s.executor && s.executor.performedBy !== 'NOT_ESTABLISHED' ? s.executor.performedBy : null),
@@ -57,7 +59,8 @@ export function readingOfRevision(rev: PlanRevision, contract: GoalContract | nu
     })),
     alternativesConsidered: rev.alternatives.length + (rev.excluded?.length ?? 0),
     economicsReconciled: rev.stance === 'NO_PLAN' ? true : opts.checkProblems === null ? null : opts.checkProblems === 0,
-    unknowns: rev.quantities.filter((q) => q.status !== 'EVIDENCED').map((q) => ({ name: q.name, carriedInto: q.needs ?? rev.validation?.proof ?? null })),
+    // Each unknown names its own test or research (`needs`); one proof string does not carry every unknown.
+    unknowns: rev.quantities.filter((q) => q.status !== 'EVIDENCED').map((q) => ({ name: q.name, carriedInto: q.needs ?? null })),
     requiresPhysicalWork: contract?.terms.ownerPhysicalWork === 'FORBIDDEN' ? rev.steps.some((s) => (s.performer ?? '').toUpperCase() === 'OWNER' && s.kind === 'DELIVER') : false,
     constructionNeeds,
     decisiveBlocker: rev.noPlan?.decisiveGap ?? null,

@@ -30,6 +30,7 @@ import {
   type OwnerIntent,
   type RequirementDecision,
   type RequirementProposal,
+  type Violation,
 } from '../../domain/instructionFidelity.ts';
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
@@ -55,9 +56,18 @@ export async function storedIntents(): Promise<{ intents: OwnerIntent[]; broken:
   return { intents, broken };
 }
 
+let seeding: Promise<unknown> | null = null;
 async function intentsCached(): Promise<OwnerIntent[]> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.intents;
-  const { intents } = await storedIntents();
+  let { intents } = await storedIntents();
+  // A database that never ran the boot seed (a bench, a test, a fresh restore) is seeded from the registry once:
+  // the same verified path as boot, never a default.
+  if (intents.length === 0) {
+    seeding ??= seedOwnerIntents().catch(() => null);
+    await seeding;
+    seeding = null;
+    ({ intents } = await storedIntents());
+  }
   cache = { at: Date.now(), intents };
   return intents;
 }
@@ -105,6 +115,18 @@ export async function seedOwnerIntents(root: string = process.cwd()): Promise<{ 
     const v = all.find((i) => i.intentId === b.intentId && i.version === b.version);
     if (v) await insertBinding({ artifactKind: b.artifactKind, artifactRef: b.artifactRef, intent: headerOf(v), requirementIds: b.requirementIds });
   }
+  // The interpretations the registry records (the 0.90 reading of the financial 90%) are judged once and kept with
+  // their decision, so what rests on a refused interpretation is stale for that reason too.
+  const have = new Set((await listRequirements()).map((r) => r.proposal.requirementId));
+  for (const r of reg.requirements ?? []) if (!have.has(r.requirementId)) await proposeRequirement(r, { cycle: 'PLANNING' });
+  // Stored work made from the 0.90 target (evolution experiments on planningReliability opened as
+  // CAPABILITY_BELOW_TARGET) rests on the refused interpretation: bound to it, so it is invalidated with the reason.
+  const v1 = all.find((i) => i.intentId === PLANNER_INTENT && i.version === 1);
+  if (v1) {
+    const { getDb } = await import('../../db/database.ts');
+    const rows = await getDb().all<{ id: string }>(`SELECT id FROM evolution_experiments WHERE suite = 'planningReliability'`).catch(() => [] as { id: string }[]);
+    for (const r of rows) await insertBinding({ artifactKind: 'READINESS_RESULT', artifactRef: `evolution_experiments:${r.id} (planningReliability below the 0.9 target)`, intent: headerOf(v1), requirementIds: ['HIST-PLANNER-RELIABILITY-090'] });
+  }
   // Supersession: every binding on an earlier version is recorded INVALIDATED once, with why. History is kept.
   invalidated = await recordInvalidations();
   return { inserted, invalidated, problems };
@@ -122,6 +144,12 @@ export async function recordInvalidations(): Promise<number> {
   for (const s of states) {
     const seen = await getDb().get<{ id: string }>(`SELECT id FROM failure_events WHERE kind = 'INVALIDATED' AND mechanism_id = 'M-INSTRUCTION-DRIFT' AND work_ref = ?`, [s.binding.id]);
     if (seen) continue;
+    // The goal the artifact belongs to resumes against the corrected intent (its next pass re-derives what it needs).
+    const goal = /(?:final|goal-contract|planning|research):(wst_[a-z0-9]+)/.exec(s.binding.artifactRef)?.[1];
+    if (goal) {
+      if (s.binding.artifactRef.startsWith('research:')) void import('../research/researchOperation.ts').then((m) => m.runResearchFunnel(goal)).catch(() => null);
+      else void import('../planning/sessionPlanning.ts').then((m) => m.continuePlanning(goal)).catch(() => null);
+    }
     await recordFailureEvent({ mechanismId: 'M-INSTRUCTION-DRIFT', kind: 'INVALIDATED', cycle: 'SHARED', entryPoint: 'MONITORING', checkId: 'INTENT_SUPERSEDED', failureCode: 'STALE_INTENT', resourceRef: `${s.binding.artifactKind}:${s.binding.artifactRef}`, detail: `${s.binding.artifactKind} ${s.binding.artifactRef} no longer governs: ${s.reason}`, workRef: s.binding.id, causeStatus: 'CONFIRMED', signature: { intent: s.binding.intent } });
     n += 1;
   }
@@ -159,6 +187,38 @@ export async function intentGate(ctx: GateContext, claim: Omit<Claim, 'intent'> 
     console.warn(`instruction fidelity: recording ${ctx.operation}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
   }
   return decision;
+}
+
+/**
+ * The independent audit (E), run where an outcome is claimed: it reads the governing intent's own words first, then the
+ * stored requirements, the artifact and the claim. Each finding except an omission (which is about requirement coverage,
+ * reported) is DETECTED in the failure memory, which investigates it and routes the repair to the improvement loop.
+ */
+export async function auditAndRoute(ctx: GateContext, input: { kind: 'IMPLEMENTATION' | 'PLAN' | 'RESEARCH' | 'REPORT'; ref: string; components: string[]; claim: Omit<Claim, 'intent'> }, intentId: string = PLANNER_INTENT) {
+  const { auditIntent } = await import('../../domain/instructionFidelity.ts');
+  const g = await governing(intentId);
+  if (!g) return null;
+  const reqs = (await listRequirements(intentId)).filter((r) => r.decision === 'VALID' && r.proposal.intentVersion === g.version).map((r) => r.proposal);
+  const result = auditIntent({ intent: g, requirements: reqs, artifact: { kind: input.kind, ref: input.ref, components: input.components, plan: input.claim.plan ?? null, constraints: input.claim.constraints ?? [] }, completion: { ...input.claim, intent: headerOf(g) } });
+  const routed = result.findings.filter((f) => f.kind !== 'OMITTED');
+  if (routed.length) {
+    const { applyChecks } = await import('../failureMemory/guard.ts');
+    await applyChecks(
+      { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },
+      [{ checkId: 'INTENT_AUDIT', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${input.ref}: ${routed.map((f) => `${f.kind} → ${f.routeTo}: ${f.detail}`).join('; ').slice(0, 1500)}`, evidence: { intent: result.intent, findings: routed } }],
+    );
+  }
+  return result;
+}
+
+/** Record a refusal a caller enforced itself (e.g. a contract term with no owner source) as a prevented drift. */
+export async function recordRefusal(ctx: GateContext, violations: readonly Violation[], producer: string): Promise<void> {
+  const g = await governing().catch(() => null);
+  const { applyChecks } = await import('../failureMemory/guard.ts');
+  await applyChecks(
+    { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },
+    [{ checkId: 'INTENT_GATE', mechanismId: 'M-INSTRUCTION-DRIFT', outcome: 'PREVENTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${producer}: ${violations.map((v) => `${v.code} (${v.detail})`).join('; ').slice(0, 1500)}`, evidence: { intent: g ? headerOf(g) : null, violations, firstBlockedTransition: `${ctx.operation}@${ctx.entryPoint}` } }],
+  );
 }
 
 /** Validate a requirement against the stored intents and keep it, accepted or refused. */
@@ -207,10 +267,13 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
 /** The compact block every planning, research and engineering report carries. */
 export async function reportIntentBlock(scopeRef?: string) {
   const headers = await intentHeaders().catch(() => ({ governing: null, policySource: null }));
-  const status = await fidelityStatus(scopeRef ? { artifactRef: scopeRef } : {}).catch(() => null);
+  const status = await fidelityStatus().catch(() => null);
   const g = status?.governing.find((x) => x.intentId === PLANNER_INTENT) ?? null;
+  // This goal's own work bound to an intent version: what it actually answers, not only the Brain-wide header.
+  const mine = scopeRef ? (status?.bindings ?? []).filter((b) => b.ref.includes(scopeRef)) : [];
   return {
     ...headers,
+    bound: mine.map((b) => ({ kind: b.kind, ref: b.ref, intent: b.intent, state: b.state, reason: b.reason })),
     governingText: g?.verbatim ?? null,
     governingSource: g?.sourceLocator ?? null,
     conflicts: status?.conflicts ?? [],

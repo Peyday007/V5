@@ -7,11 +7,11 @@
         {
           "source": "objectives/programs/planning-system/release-01.md",
           "sourceSha256": "e102733745d76b992ce9ea51fc14e62529426b3e9bd893a24a8e9ed6bc55b0ed",
-          "verbatim": "Brain must take an owner’s objective through discovery, evidence gathering, candidate construction, calculation, execution verification, independent review, improvement, repair and rechecking.\n\nIt must continue useful, authorized work until it produces a supported, executable plan satisfying the objective, or establishes a genuine blocker with its evidence and required resolution.",
+          "verbatim": "It must continue useful, authorized work until it produces a supported, executable plan satisfying the objective, or establishes a genuine blocker with its evidence and required resolution.",
           "actor": "owner",
           "createdAt": "2026-11-30T06:16:55.000Z",
-          "sourceLocator": "objectives/programs/planning-system/release-01.md (planning-system assignment, preserved 2026-11-30, commit 5e17a23)",
-          "observableOutcome": "for an owner objective: a supported, executable plan satisfying it, or a genuine blocker with its evidence and required resolution",
+          "sourceLocator": "objectives/programs/planning-system/release-01.md (planning-system assignment, OUTCOME; preserved 2026-11-30, commit 5e17a23)",
+          "observableOutcome": "the planning outcome: a supported, executable plan satisfying the objective, or a genuine blocker with its evidence and required resolution",
           "scope": {
             "cycles": [
               "PLANNING",
@@ -20,7 +20,7 @@
             ],
             "goalId": null
           },
-          "digest": "4a1c55d72dd733dc954bcb2d672745a55ecc3894adbe84386ef5dd75c0aa713d"
+          "digest": "3b05eda247a99d8fbf6ea34f4619ffa106c7e2e21875df735b9c8b12c05d68d5"
         },
         {
           "source": "objectives/programs/instruction-fidelity/release-01.md",
@@ -38,7 +38,51 @@
             ],
             "goalId": null
           },
-          "digest": "83f42627c7519e2f4c96d45b74f2106e0fc4b3255d9e553f22065259dda641bd"
+          "digest": "0cfb9f16b2873e4f9e19e915e75530da8d5dad39adbee5f56ed27ee643f94a98"
+        }
+      ]
+    },
+    {
+      "intentId": "INT-PLANNING-SYSTEM",
+      "versions": [
+        {
+          "source": "objectives/programs/planning-system/release-01.md",
+          "sourceSha256": "e102733745d76b992ce9ea51fc14e62529426b3e9bd893a24a8e9ed6bc55b0ed",
+          "verbatim": "Brain must take an owner’s objective through discovery, evidence gathering, candidate construction, calculation, execution verification, independent review, improvement, repair and rechecking.",
+          "actor": "owner",
+          "createdAt": "2026-11-30T06:16:55.000Z",
+          "sourceLocator": "objectives/programs/planning-system/release-01.md (planning-system assignment, OUTCOME; preserved 2026-11-30, commit 5e17a23)",
+          "observableOutcome": "an owner objective is carried through discovery, evidence, construction, calculation, verification, independent review, improvement, repair and rechecking without the owner advancing stages",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "d240e226307364a4b4dbb6749b70d2bdc65b4beefecc27b50231eaee397cdfec"
+        }
+      ]
+    },
+    {
+      "intentId": "INT-FINANCIAL-90",
+      "versions": [
+        {
+          "source": "objectives/programs/brain-architecture/release-01.md",
+          "sourceSha256": "b146fc09b7bd6b4af3bfe7e80e1557af993bb3093cf55331bae299d5b0ff46da",
+          "verbatim": "Goal acceptance: if a goal explicitly requires a defensible 90% likelihood of a specified outcome, no hypothetical scenario coverage, unmeasured conversion assumption or promising business package qualifies as 90% proof. A candidate and a qualifying accepted plan must be separate.",
+          "actor": "owner",
+          "createdAt": "2026-11-28T22:14:44.000Z",
+          "sourceLocator": "objectives/programs/brain-architecture/release-01.md (brain-architecture assignment, line 219; preserved 2026-11-28, commit 32b241a)",
+          "observableOutcome": "a money goal that explicitly requires a defensible 90% likelihood is accepted only on 90% proof; a candidate is kept apart from a qualifying plan",
+          "scope": {
+            "cycles": [
+              "PLANNING"
+            ],
+            "goalId": null
+          },
+          "digest": "c8c2217155ac5b672b31ba6a87d3ca5c7a13e332e4c75b19f2d52f34cffb0cfc"
         }
       ]
     },
@@ -111,6 +155,34 @@
       "requirementIds": [
         "HIST-PLANNER-RELIABILITY-090"
       ]
+    }
+  ],
+  "requirements": [
+    {
+      "requirementId": "HIST-PLANNER-RELIABILITY-090",
+      "intentId": "INT-FINANCIAL-90",
+      "intentVersion": 1,
+      "classification": "DERIVED",
+      "statement": "Planner readiness is planning reliability ≥ 0.90 over public and hidden cases (COMPLETION-SPEC v1 §4, labelled owner 2026-11-21).",
+      "quotation": "Goal acceptance: if a goal explicitly requires a defensible 90% likelihood of a specified outcome",
+      "derivation": "COMPLETION-SPEC v1 (model-written, 2026-11-21) read the financial 90% as a universal planner-readiness threshold",
+      "acceptanceEvidence": "planningReliability accuracy ≥ 0.90",
+      "forbiddenSubstitutes": [],
+      "affectedComponents": [
+        "docs/COMPLETION-SPEC.md",
+        "server/domain/planningCycle.ts",
+        "server/domain/evolutionSuites.ts"
+      ],
+      "criterion": {
+        "subject": "PLANNER_READINESS",
+        "kind": "THRESHOLD",
+        "metric": "accuracy",
+        "value": 0.9
+      },
+      "proposedBy": {
+        "kind": "MODEL",
+        "id": "completion-spec-v1 (2026-11-21)"
+      }
     }
   ]
 }

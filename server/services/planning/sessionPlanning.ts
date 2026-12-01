@@ -208,6 +208,16 @@ export async function establishContract(input: {
   // The terms must agree with the stored goal and with what the owner's own words state (equivalent words, equal terms).
   const problems = [...contractMismatches(input.terms, stored, explanations), ...wordMismatches(input.terms, await readContractTerms(input.words), explanations)];
   if (problems.length) throw new PlanningRefusal(`the contract does not match the goal: ${problems.join('; ')}`, 'planning:contract');
+  // Instruction fidelity (§128), requirement provenance: every number that binds the goal is in the owner's words for
+  // it — never a stand-in, a placeholder or another goal's figure, explained or not. Refused before anything is written.
+  const { contractTermViolations } = await import('../../domain/instructionFidelity.ts');
+  // The owner's words for this goal: what the contract quotes, and the goal record created from the owner's objective.
+  const goalRecord = await liveGoal(input.goalId);
+  const unsourced = contractTermViolations(input.terms, [input.words, goalRecord.title, goalRecord.intent ?? '', goalRecord.outcome ?? ''].join('\n'));
+  if (unsourced.length) {
+    await (await fidelity()).recordRefusal({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'establish_contract', goalId: input.goalId }, unsourced, `establishContract (${input.actor.kind} ${input.actor.id})`).catch(() => null);
+    throw new PlanningRefusal(`instruction fidelity: ${unsourced.map((v) => `${v.code} — ${v.detail}`).join('; ')}; a term the owner did not state is null`, 'planning:contract');
+  }
   const digest = contractDigest({ goalId: input.goalId, words: input.words, terms: input.terms });
   const prior = await currentContract(input.goalId);
   if (prior && prior.digest === digest) return { contract: prior, changed: false, invalidated: [], intent: null };
@@ -1732,6 +1742,10 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     intentDecision = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow })).catch(() => null);
     if (!intentDecision) blockers.push('the instruction-fidelity gate could not be read; a plan is not finalized unjudged');
     else for (const v of intentDecision.violations) blockers.push(`instruction fidelity (${intentDecision.intent?.intentId ?? 'no intent'} v${intentDecision.intent?.version ?? '-'}): ${v.code} — ${v.detail}`);
+    // The independent audit (E) runs on every finalization the gate passed, from the owner's words and the stored
+    // requirements; its findings are routed (DETECTED → investigation → the improvement loop) to the component that owns
+    // the defective interpretation.
+    if (intentDecision?.verdict === 'PASS') await (await fidelity()).auditAndRoute({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, { kind: 'PLAN', ref: `revision:${rev.revisionId}`, components: [PLANNING_EVENTS.final], claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }) }).catch(() => null);
   }
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers, intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };
   // Publish against the evidence actually checked, never a newly blessed snapshot.
@@ -1752,7 +1766,9 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     : qualification.qualifies
     ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
     : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary, detail, actorRef: actorOf(input.actor) });
+  // Who constructed it is part of what is published: an assistant-written plan Brain checked is not Brain's plan (P09).
+  const authored = detail.producer === 'BRAIN' ? 'constructed by Brain' : `constructed by ${detail.producer === 'OWNER' ? 'the owner' : 'an assistant session'} and checked by Brain`;
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.final, summary: `${summary} (${authored})`, detail, actorRef: actorOf(input.actor) });
   /*
    * Publication is a point in the work, never its end (owner's brief, 2026-11-29): neither a published experiment nor a
    * qualifying plan completes the goal's search here. What is still useful is queued, and the result says what it is.
@@ -2065,6 +2081,8 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   }
   // Failure memory, MONITORING: stranded work (R05), waits on work that is gone (R15), outcome progress (R23/R29).
   await memory.planningMonitoring(goalId, projectId, after);
+  // This goal's planning work answers the governing intent: bound, so a supersession finds it and resumes it.
+  await (await fidelity()).bindArtifact('SPECIFICATION', `planning:${goalId}`).catch(() => null);
   return { continuation: strip(after), queued, intent: await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null) };
 }
 

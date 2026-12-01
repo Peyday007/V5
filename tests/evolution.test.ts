@@ -201,8 +201,10 @@ describe('the shared result shape and the registered suites', () => {
     expect(meetsTarget(m, 0.95, null)).toBe(false);
     expect(m.guards.map((g) => g.metric)).toEqual(['falseWithdraw', 'historyLost']);
     const r = findSuite('planningReliability')!;
-    expect(meetsTarget(r, 0.9, null)).toBe(true);
-    expect(meetsTarget(r, 0.89, null)).toBe(false);
+    // No threshold (§128): planner readiness is the owner's structural standard; the score is evidence only.
+    expect(r.target).toBeNull();
+    expect(meetsTarget(r, 0.99, null)).toBeNull();
+    expect(meetsTarget(r, 0.1, null)).toBeNull();
     expect(r.guards).toEqual([{ metric: 'criticalFailures', direction: 'LOWER', tolerance: 0 }]);
   });
 });

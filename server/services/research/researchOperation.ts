@@ -328,6 +328,7 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   await memory.researchMonitoring(goalId, projectId, recent);
   // Plan handoff: openings READY_FOR_PLANNING go to the planner as research, never as a plan (P03). Recorded so the
   // handoff is judged by the same gate as a plan, and the planning report sees what research handed over.
+  await gate.bindArtifact('SPECIFICATION', `research:${goalId}`).catch(() => null);
   const ready = inputs.candidates.filter((c) => c.stage === 'READY_FOR_PLANNING').map((c) => c.id);
   if (ready.length) await gate.intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'plan_handoff', goalId, projectId }, { kind: 'RESEARCH_HANDOFF', subject: 'PLAN_CONSTRUCTION', evidence: ready.slice(0, 20).map((id) => ({ kind: 'RESEARCH_COMPLETED' as const, ref: id })), producer: 'runResearchFunnel' }).catch(() => null);
   return { goalId, recorded: true, reason: 'pass recorded', shape: pass.shape, reopened, audited, intent: (await gate.intentHeaders().catch(() => ({ governing: null }))).governing };

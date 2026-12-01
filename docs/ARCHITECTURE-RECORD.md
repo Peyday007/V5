@@ -17893,8 +17893,13 @@ specification, test, forecast or claim to a version of what the owner said. The 
   registry pins. A model-written document is not such a file, so it can never become OWNER. The repository snapshot is
   `objectives/intents/registry.json`; its digests are the ones production stores (`npm run intent -- verify`,
   `GET /api/intents`, `brain_intent_status`, admin `intent show`). Governing now: `INT-PLANNER-READINESS` v2 (the
-  correction, superseding v1, the planning-system assignment's outcome) and `INT-INSTRUCTION-FIDELITY` v1 (this
-  assignment, the policies' source).
+  correction; it supersedes v1, the planning-system assignment's outcome sentence — the earlier owner definition of the
+  planning outcome, which v2 restates as a stronger standard), `INT-PLANNING-SYSTEM` v1 (the planning-system process
+  sentence, not in conflict, still governing), `INT-FINANCIAL-90` v1 (the owner's prior 90% — brain-architecture line
+  219, "if a goal explicitly requires a defensible 90% likelihood" — which governs only the money goals that require it)
+  and `INT-INSTRUCTION-FIDELITY` v1 (this assignment, the policies' source). The 0.90 reading is stored as what it was:
+  a DERIVED interpretation of `INT-FINANCIAL-90` (`HIST-PLANNER-RELIABILITY-090`), refused, so everything resting on
+  it is stale for that reason as well as for resting on v1.
 - **Requirement provenance** (`intent_requirements`, `validateRequirement`). OWNER means the statement *is* the
   owner's words — a textual test a model cannot pass with its own text. DERIVED carries a verbatim quotation and a
   derivation. HISTORICAL and EXAMPLE are recorded and never govern. A value a requirement imposes must be stated, and
@@ -17922,6 +17927,16 @@ specification, test, forecast or claim to a version of what the owner said. The 
 - **Failure memory.** `M-INSTRUCTION-DRIFT` is a first-class mechanism: every gate decision is a CHECKED/PREVENTED row
   with its first blocked transition (`operation@entryPoint`), a DETECTED one is investigated and routed to engineering
   by the improvement loop, and its reopening conditions include the corpus missing a mutation.
+- **What refuses and what records.** Refusals happen where a claim or a requirement is made: a goal contract's
+  numbers must be stated in the owner's words for that goal (`contractTermViolations` in `establishContract`: no
+  placeholder target, no imported budget, explained or not); a requirement's provenance (`validateRequirement`; a
+  numerical planner-readiness threshold only as the owner's own sentence, whatever its metric is called); a reviewer's
+  PASS is recorded and never evidence; finalization refuses any policy violation or critical structural defect and
+  then runs the independent audit, whose findings are DETECTED and routed through the improvement loop; the finish
+  checker refuses a stale or proxy DONE (a ledger is bound to its intent by its own words). Research, preflight and
+  Factory completion record their decisions against the same intent (DETECTS): they make no plan or outcome claim of
+  their own to refuse. Evidence kinds in a claim are assigned by Brain's code on the operating paths; a caller of
+  `brain_intent_judge_claim` labels its own evidence, so that tool is a check, never a certificate.
 - **Integration.** Planning: contract, context (the intent travels whole), candidate admission and Brain's planner
   read, research answers, revision submission, check, review, finalization, continuation and `brain_planning_report`.
   Research: funnel objective and allocation, evidence acceptance (`gateFragment`), opportunity creation, the

@@ -186,6 +186,8 @@ describe('F. integration points share the one gate', () => {
       ['server/services/factory/prompts.ts', '${intentSection()}'],
       ['server/services/factory/delivery.ts', "operation: 'factory_objective_finished'"],
       ['.claude/hooks/finish-job.mjs', "'scripts/intent.ts', 'finish-gate'"],
+      ['server/services/planning/sessionPlanning.ts', 'auditAndRoute('],
+      ['server/services/planning/sessionPlanning.ts', 'contractTermViolations('],
       ['scripts/engineering.ts', 'intent: envelopeIntent()'],
     ];
     for (const [file, needle] of calls) expect(fs.readFileSync(file, 'utf8').includes(needle), `${file} → ${needle}`).toBe(true);
@@ -196,13 +198,18 @@ describe('F. integration points share the one gate', () => {
   });
   it('the finish gate refuses a stale or proxy-based DONE, and accepts a production-evidenced one', () => {
     const v1 = planner.find((i) => i.version === 1)!;
-    expect(finishGate({ requirements: [], intent: headerOf(v1) }, governing, []).verdict).toBe('REFUSE');
-    expect(finishGate({ requirements: [], intent: { ...headerOf(governing), digest: 'f'.repeat(64) } }, governing, []).refusals.join(' ')).toMatch(/WRONG_DIGEST/);
-    const proxy = finishGate({ requirements: [{ id: 'R1', text: '2. Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'cmd', cmd: 'npx vitest run' }] }] }, governing, []);
+    // Bound by its own words: a ledger whose requirements are the superseded version's sentences is stale.
+    const stale = finishGate({ requirements: [{ id: 'R1', text: v1.verbatim, evidence: [{ kind: 'http' }] }] }, intents, []);
+    expect(stale.verdict).toBe('REFUSE');
+    expect(stale.refusals.join(' ')).toMatch(/STALE_INTENT/);
+    expect(finishGate({ requirements: [], intent: { ...headerOf(governing), digest: 'f'.repeat(64) } }, intents, []).refusals.join(' ')).toMatch(/WRONG_DIGEST/);
+    const proxy = finishGate({ requirements: [{ id: 'R1', text: '2. Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'cmd', cmd: 'gh run view https://github.com/x/y/actions/runs/1' }] }] }, intents, []);
     expect(proxy.verdict).toBe('REFUSE');
     expect(proxy.refusals[0]).toMatch(/Software deployment is not owner-outcome completion/);
-    const live = finishGate({ requirements: [{ id: 'R1', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: 'Add an audit', evidence: [{ kind: 'cmd', cmd: 'npx vitest run' }] }] }, governing, []);
-    expect(live.verdict).toBe('PASS');
+    // This assignment's own ledger binds to INT-INSTRUCTION-FIDELITY by its words.
+    const own = finishGate({ requirements: [{ id: 'R1', text: '- Software deployment is not owner-outcome completion.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
+    expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
+    expect(own.verdict).toBe('PASS');
   });
 });
 

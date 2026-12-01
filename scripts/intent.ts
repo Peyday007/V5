@@ -40,11 +40,40 @@ export function registryIntents(root = process.cwd()) {
 /** The finish checker's evidence kinds, mapped to the gate's: only a production probe demonstrates a live outcome. */
 const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'MERGE', workflow: 'DEPLOYMENT', file: 'FILES_CREATED', http: 'PRODUCTION_DEMONSTRATION' };
 const LIVE = /\bproduction\b|\blive\b|\bdemonstrat|\bresume\b|\bserves\b/i;
+/** A command reads production when it reads the production host or a production workflow run's own output. */
+const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.sh|actions\/runs\/\d+\/logs/i;
 
-export function finishGate(ledger: { requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null }, governingIntent: OwnerIntent | null, problems: string[]) {
+const normLine = (t: string) => t.normalize('NFKC').replace(/^[^:]{0,80}:\s(?=[-\d])/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Which owner intent a ledger answers, read from its own words: the intent chain one of whose versions contains most of
+ * the ledger's requirement texts. The ledger is bound to the LATEST version that contains them; if that is not the
+ * chain's current version, the owner has superseded what the ledger was built from.
+ */
+export function ledgerIntent(ledger: { requirements: { text: string }[] }, intents: readonly OwnerIntent[]): { bound: OwnerIntent; current: OwnerIntent } | null {
+  const texts = ledger.requirements.map((r) => normLine(r.text)).filter((t) => t.length > 12);
+  if (!texts.length) return null;
+  let best: { bound: OwnerIntent; current: OwnerIntent; hits: number } | null = null;
+  for (const id of new Set(intents.map((i) => i.intentId))) {
+    const chain = intents.filter((i) => i.intentId === id).sort((a, b) => a.version - b.version);
+    for (const v of chain) {
+      const body = v.verbatim.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+      const hits = texts.filter((t) => body.includes(t)).length;
+      if (hits >= Math.ceil(texts.length / 2) && (!best || hits > best.hits || (hits === best.hits && v.intentId === best.bound.intentId && v.version > best.bound.version))) best = { bound: v, current: chain[chain.length - 1]!, hits };
+    }
+  }
+  return best ? { bound: best.bound, current: best.current } : null;
+}
+
+export function finishGate(ledger: { requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
-  if (ledger.intent) {
-    const d = judgeClaim({ kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', intent: ledger.intent, evidence: [{ kind: 'PRODUCTION_DEMONSTRATION', ref: 'ledger' }], producer: 'finish checker' }, governingIntent);
+  // The intent the ledger answers: declared, or read from its own words.
+  const found = ledgerIntent(ledger, intents);
+  const declared = ledger.intent ?? (found ? headerOf(found.bound) : null);
+  const chainId = declared?.intentId ?? null;
+  const current = chainId ? [...intents].filter((i) => i.intentId === chainId).sort((a, b) => b.version - a.version)[0] ?? null : null;
+  if (declared) {
+    const d = judgeClaim({ kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', intent: declared, evidence: [{ kind: 'PRODUCTION_DEMONSTRATION', ref: 'ledger' }], producer: 'finish checker' }, current);
     refusals.push(...d.violations.filter((v) => ['STALE_INTENT', 'WRONG_DIGEST', 'NO_GOVERNING_INTENT'].includes(v.code)).map((v) => `${v.code}: ${v.detail}`));
   }
   const kindsOf = (r: (typeof ledger.requirements)[number], seen = new Set<string>()): EvidenceKind[] => {
@@ -52,8 +81,7 @@ export function finishGate(ledger: { requirements: { id: string; text: string; e
     seen.add(r.id);
     return r.evidence.flatMap((e) => {
       if (e.kind === 'covered') return (e.ids ?? []).flatMap((id) => { const c = ledger.requirements.find((x) => x.id === id); return c ? kindsOf(c, seen) : []; });
-      // A command that reads production (a workflow log, the live API) demonstrates; a local test does not.
-      if (e.kind === 'cmd' && /--prod|production|fly\.dev|https:\/\//i.test(e.cmd ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
+      if (e.kind === 'cmd' && PRODUCTION_CMD.test(e.cmd ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
       return [EVIDENCE_OF[e.kind] ?? ('REPORT_PRODUCED' as EvidenceKind)];
     });
   };
@@ -62,7 +90,9 @@ export function finishGate(ledger: { requirements: { id: string; text: string; e
     const kinds = kindsOf(r);
     if (kinds.length && !kinds.includes('PRODUCTION_DEMONSTRATION')) refusals.push(`${r.id}: asks for a production/live outcome but is closed only by ${[...new Set(kinds)].join(', ')} (Software deployment is not owner-outcome completion.)`);
   }
-  return { verdict: refusals.length ? ('REFUSE' as const) : ('PASS' as const), intent: governingIntent ? headerOf(governingIntent) : null, refusals };
+  // A ledger that asks for any production or live outcome is DONE only with production evidence somewhere in it.
+  if (ledger.requirements.some((r) => LIVE.test(r.text)) && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
+  return { verdict: refusals.length ? ('REFUSE' as const) : ('PASS' as const), intent: current ? headerOf(current) : declared, bound: declared, refusals };
 }
 
 function main(): number {
@@ -116,7 +146,7 @@ function main(): number {
     const ledger = JSON.parse(fs.readFileSync(flag('ledger')!, 'utf8'));
     const header = flag('intent-header');
     if (header) ledger.intent = JSON.parse(fs.readFileSync(header, 'utf8'));
-    const r = finishGate(ledger, g, problems);
+    const r = finishGate(ledger, intents, problems);
     console.log(JSON.stringify(r, null, 2));
     return r.verdict === 'PASS' ? 0 : 1;
   }

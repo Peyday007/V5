@@ -407,7 +407,7 @@
      "server/db/migrations/167_owner_intents.sql",
      "server/services/intent/gate.ts"
     ],
-    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/instructionFidelity.test.ts -t \"the registry verifies\" — Governing digest 83f42627c7519e2f4c96d45b74f2106e0fc4b3255d9e553f22065259dda641bd."
+    "evidence": "EXTENDED (IMPLEMENTED_TESTED): npx vitest run tests/instructionFidelity.test.ts -t \"the registry verifies\" — The owner's prior 90% is INT-FINANCIAL-90 (goal-scoped by its own words); the 0.90 reading is the refused interpretation HIST-PLANNER-RELIABILITY-090."
    },
    "missingWork": "",
    "paths": [],
@@ -429,7 +429,7 @@
    "evidenceKind": "IMPLEMENTED_TESTED",
    "evidence": "npx vitest run tests/instructionFidelity.test.ts -t \"the registry verifies\"",
    "enforcement": "INT-PLANNER-READINESS v2 governs (owner_intents); a money goal's 90% only via its own goal-scoped intent (CTRL-03)",
-   "note": "Governing digest 83f42627c7519e2f4c96d45b74f2106e0fc4b3255d9e553f22065259dda641bd.",
+   "note": "The owner's prior 90% is INT-FINANCIAL-90 (goal-scoped by its own words); the 0.90 reading is the refused interpretation HIST-PLANNER-RELIABILITY-090.",
    "lines": "L21-L29"
   },
   {
@@ -1354,6 +1354,8 @@
    "existing": {
     "paths": [
      "server/domain/instructionFidelity.ts",
+     "server/services/intent/gate.ts",
+     "server/services/planning/sessionPlanning.ts",
      "server/mcp/intentTools.ts",
      "scripts/intent.ts"
     ],
@@ -1372,7 +1374,7 @@
    "assessment": "EXTENDED",
    "evidenceKind": "IMPLEMENTED_TESTED",
    "evidence": "npx vitest run tests/instructionFidelity.test.ts -t \"reads the owner\"",
-   "enforcement": "auditIntent (no summary input); brain_intent_audit; npm run intent -- audit; an independent agent audited this delivery (WORK-RECORD)",
+   "enforcement": "auditIntent (no summary input), run by auditAndRoute on every finalization and routed through the improvement loop; brain_intent_audit; npm run intent -- audit; an independent agent audited this delivery (WORK-RECORD § Independent audit)",
    "note": "",
    "lines": "L148-L168"
   },

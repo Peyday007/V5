@@ -178,6 +178,23 @@ const norm = (s: string) => s.normalize('NFKC').replace(/[“”]/g, '"').replac
 /** A negating, superseding or prohibiting sentence: a value it names is what the owner ruled out, never a requirement. */
 const NEGATION = /\b(not|never|no|cannot|can't|supersedes?|do not|don't|must not|is not|are not|instead of|rather than|belongs to an individual|only where)\b/i;
 
+/**
+ * Whether the owner's sentence rules `n` out rather than in: a negating or superseding word within the fifteen words
+ * before the number ("… supersedes any record claiming … accuracy ≥ 0.90"), so "no hypothetical coverage qualifies"
+ * later in a sentence that states a 90% requirement does not negate the 90%.
+ */
+export function negatesNumber(sentence: string, n: number): boolean {
+  const words = sentence.split(/\s+/);
+  return words.some((w, i) => numbersIn(w).includes(n) && NEGATION.test(words.slice(Math.max(0, i - 15), i).join(' ')));
+}
+
+/** A criterion's value in the unit owners write: cents become dollars, ratios stay ratios. */
+export function ownerUnitValue(c: Pick<Criterion, 'metric' | 'value'>): number | null {
+  const n = typeof c.value === 'number' ? c.value : typeof c.value === 'string' && c.value.trim() !== '' && Number.isFinite(Number(c.value)) ? Number(c.value) : null;
+  if (n === null) return null;
+  return Math.round((/_cents$|cents/i.test(c.metric ?? '') ? n / 100 : n) * 1e6) / 1e6;
+}
+
 /** Numbers in a text, normalized: "$2,000" → 2000, "90%" → 0.9, "0.90" → 0.9, "≥ 0.90" → 0.9. */
 export function numbersIn(text: string): number[] {
   const out: number[] = [];
@@ -199,7 +216,6 @@ export function sentencesOf(text: string): string[] {
     .filter((s) => s.length > 2);
 }
 
-const valueNumber = (v: number | string | null | undefined): number | null => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
 
 const V = (code: string, detail: string, routeTo: string, policy?: ProxyPolicy): Violation => ({ code, policyId: policy?.id ?? null, ownerText: policy?.ownerText ?? null, detail, routeTo });
 
@@ -232,6 +248,13 @@ export function validateRequirement(p: RequirementProposal, intents: readonly Ow
   } else if (p.classification === 'DERIVED') {
     if (!quote || !owner.includes(quote)) violations.push(V('DERIVED_WITHOUT_SOURCE', 'a DERIVED requirement anchors on a verbatim owner quotation; this one has none in the intent', route));
     if (!p.derivation?.trim()) violations.push(V('NO_DERIVATION', 'a DERIVED requirement explains how it follows from its quotation', route));
+    // A number in the statement is a value the requirement imposes, criterion or not: it must be in the quotation,
+    // and not ruled out there.
+    const qn = numbersIn(p.quotation ?? '');
+    for (const n of numbersIn(p.statement)) {
+      if (!qn.includes(n)) violations.push(V('UNSOURCED_VALUE', `the statement names ${n}, which its quotation does not`, route, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
+      else if (negatesNumber(p.quotation ?? '', n)) violations.push(V('NEGATED_SOURCE', `the quotation names ${n} only to rule it out`, route, POLICY.FINANCIAL_PROBABILITY_NOT_READINESS));
+    }
   }
   if (!p.acceptanceEvidence.trim()) violations.push(V('NO_ACCEPTANCE_EVIDENCE', 'a requirement names the observable evidence that would satisfy it', route));
 
@@ -239,16 +262,19 @@ export function validateRequirement(p: RequirementProposal, intents: readonly Ow
   // changing its meaning" fails here: the sentence that rules a number out cannot be the source that rules it in.
   const c = p.criterion ?? null;
   if (c && (p.classification === 'OWNER' || p.classification === 'DERIVED')) {
-    const n = valueNumber(c.value);
+    const n = ownerUnitValue(c);
     if (c.placeholder) violations.push(V('PLACEHOLDER_AS_REQUIREMENT', `${c.subject} ${c.metric ?? ''} = ${String(c.value)} is a stand-in nobody stated`, route, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
     if (c.sourceGoalId && ctx.goalId && c.sourceGoalId !== ctx.goalId) violations.push(V('INHERITED_FROM_OTHER_GOAL', `${c.subject} value comes from goal ${c.sourceGoalId}, not this goal ${ctx.goalId}`, route, POLICY.HISTORICAL_NOT_CURRENT));
     if (cited.scope.goalId && ctx.goalId && cited.scope.goalId !== ctx.goalId) violations.push(V('INTENT_OUT_OF_SCOPE', `${p.intentId} binds goal ${cited.scope.goalId} only`, route, POLICY.HISTORICAL_NOT_CURRENT));
-    if (n !== null && (c.kind === 'THRESHOLD' || c.kind === 'VALUE' || c.kind === 'DATE')) {
+    if (n !== null) {
       const sourced = sentencesOf(cited.verbatim).filter((s) => !quote || norm(s).includes(quote) || quote.includes(norm(s)));
       const stating = sourced.filter((s) => numbersIn(s).includes(n));
       if (stating.length === 0) violations.push(V('UNSOURCED_VALUE', `${c.subject} ${c.metric ?? ''} = ${n} is not stated in the quoted owner words`, route, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
-      else if (stating.every((s) => NEGATION.test(s))) violations.push(V('NEGATED_SOURCE', `the only owner sentence naming ${n} rules it out ("${stating[0]!.slice(0, 160)}")`, route, POLICY.FINANCIAL_PROBABILITY_NOT_READINESS));
+      else if (stating.every((s) => negatesNumber(s, n))) violations.push(V('NEGATED_SOURCE', `the only owner sentence naming ${n} rules it out ("${stating[0]!.slice(0, 160)}")`, route, POLICY.FINANCIAL_PROBABILITY_NOT_READINESS));
     }
+    // Planner readiness is the owner's to define: a numerical threshold on it governs only as the owner's own sentence
+    // (OWNER, verbatim), whatever its metric is called — "soundness_rate ≥ 0.9" is the 0.90 under another name.
+    if (c.subject === 'PLANNER_READINESS' && c.kind === 'THRESHOLD' && p.classification !== 'OWNER') violations.push(V('PLANNER_THRESHOLD_NOT_OWNER', `a ${c.metric ?? 'numerical'} threshold on planner readiness is not the owner's own words`, route, POLICY.BENCHMARK_NOT_STRUCTURE));
     for (const pol of PROXY_POLICIES) {
       const hit = pol.requirement?.(c);
       if (hit) {
@@ -284,7 +310,9 @@ export type LinkStatus = 'ESTABLISHED' | 'ESTIMATE' | 'ASSUMPTION' | 'MISSING' |
 export const CHAIN_LINKS = ['payer', 'reach', 'demand', 'offer', 'price', 'volume', 'acquisition', 'agreement', 'payment', 'fulfillment', 'acceptance', 'settlement', 'refunds', 'disputes', 'recurring', 'termination'] as const;
 export type ChainLink = (typeof CHAIN_LINKS)[number];
 /** Links every plan that transacts must establish; the rest may be NOT_APPLICABLE with a reason. */
-export const CORE_LINKS: readonly ChainLink[] = ['payer', 'reach', 'offer', 'price', 'payment', 'fulfillment'];
+export const CORE_LINKS: readonly ChainLink[] = ['payer', 'reach', 'demand', 'offer', 'price', 'payment', 'fulfillment', 'settlement'];
+/** Links whose applicability depends on the deal (agreement, acceptance, refunds, disputes, recurring, termination…). */
+export const CONDITIONAL_LINKS: readonly ChainLink[] = CHAIN_LINKS.filter((l) => !CORE_LINKS.includes(l));
 
 export interface PlanStep {
   id: string;
@@ -444,6 +472,9 @@ export function structuralDefects(plan: PlanReading, constraints: readonly strin
     if (!s || s.status === 'MISSING') add('CHAIN_LINK_MISSING', 3, true, `no ${link} in the transaction chain`);
     else if (s.status === 'NOT_APPLICABLE' && !s.reason) add('CHAIN_LINK_UNEXPLAINED', 3, true, `${link} marked not applicable without a reason`);
   }
+  // "where applicable": a link the plan does not examine is reported, never assumed handled.
+  const unexamined = CONDITIONAL_LINKS.filter((l) => !plan.chain[l]);
+  if (unexamined.length) add('CHAIN_LINKS_UNEXAMINED', 3, false, `not examined (applicability unstated): ${unexamined.join(', ')}`);
   for (const link of CHAIN_LINKS) {
     const s = plan.chain[link];
     if (s && (s.status === 'ESTIMATE' || s.status === 'ASSUMPTION') && !plan.unknowns.some((u) => u.name === link && u.carriedInto)) add('UNKNOWN_NOT_CARRIED', 9, true, `${link} rests on an ${s.status.toLowerCase()} carried into no test, contingency, stop rule or blocker`);
@@ -721,4 +752,32 @@ export function structuralReadiness(input: StructuralReadinessInput) {
     benchmarkEvidence: res ? { ...res, note: 'reported as evidence; not a readiness threshold' } : null,
     forecast,
   };
+}
+
+
+// ------------------------------------------------------------------------------------------------ contract terms
+
+/**
+ * Requirement provenance for a goal contract's numbers (§128, B): every money or time term that binds the goal must be
+ * stated, and not ruled out, in the owner's own words for that goal. A stand-in, a placeholder or another goal's figure
+ * is refused, whatever explanation accompanies it — "No numerical target became a $1 placeholder", "No current budget
+ * became an inherited $2,000 budget". A term the words do not state stays null.
+ */
+export function contractTermViolations(terms: { targetCents: number | null; totalSpendCapCents: number | null; preProofSpendCapCents: number | null; exposureCapCents?: number | null; windowDays: number | null }, ownerWords: string): Violation[] {
+  const out: Violation[] = [];
+  const sentences = sentencesOf(ownerWords);
+  const stated = (n: number) => sentences.some((s) => numbersIn(s).includes(n) && !negatesNumber(s, n));
+  const where = 'server/services/planning/sessionPlanning.ts (establishContract)';
+  const dollars = (c: number) => Math.round((c / 100) * 1e6) / 1e6;
+  const money: ['targetCents' | 'totalSpendCapCents' | 'preProofSpendCapCents', string][] = [['targetCents', 'target'], ['totalSpendCapCents', 'total spend cap'], ['preProofSpendCapCents', 'pre-proof spend cap']];
+  for (const [k, label] of money) {
+    const v = terms[k];
+    if (v === null || v === undefined) continue;
+    if (!stated(dollars(v))) {
+      const pol = k === 'targetCents' ? POLICY.PLACEHOLDER_NOT_REQUIREMENT : POLICY.HISTORICAL_NOT_CURRENT;
+      out.push(V(pol.code, `contract ${label} ${dollars(v)} dollars is not stated in the owner's words for this goal`, where, pol));
+    }
+  }
+  if (terms.windowDays !== null && !stated(terms.windowDays)) out.push(V('UNSOURCED_VALUE', `contract window ${terms.windowDays} days is not stated in the owner's words for this goal`, where, POLICY.PLACEHOLDER_NOT_REQUIREMENT));
+  return out;
 }

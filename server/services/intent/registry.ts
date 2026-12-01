@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { nextIntentVersion, sha256, type Binding, type OwnerIntent } from '../../domain/instructionFidelity.ts';
+import { nextIntentVersion, sha256, type Binding, type OwnerIntent, type RequirementProposal } from '../../domain/instructionFidelity.ts';
 
 /** The intent that governs what "a good plan" and "planner readiness" mean, in all three cycles. */
 export const PLANNER_INTENT = 'INT-PLANNER-READINESS';
@@ -27,6 +27,8 @@ export interface Registry {
   note: string;
   intents: { intentId: string; versions: RegistryVersion[] }[];
   bindings: { artifactKind: Binding['artifactKind']; artifactRef: string; intentId: string; version: number; requirementIds: string[] }[];
+  /** Interpretations recorded so the gate judges them: the 0.90 reading the correction names is one (it is refused). */
+  requirements?: RequirementProposal[];
 }
 
 export function readRegistry(root: string = process.cwd()): Registry {

@@ -374,16 +374,20 @@ async function readinessOf(
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport, mechanism } = await import('../../domain/failureMemory.ts');
   const { repairCycleSamples } = await import('../../domain/instructionFidelity.ts');
-  const planningEvents = await listFailureEvents({ limit: 5000 }).catch(() => []);
+  const planningEvents = (await listFailureEvents({ limit: 5000 }).catch(() => [])).filter((e) => e.cycle === 'PLANNING' || e.cycle === 'SHARED');
   const fm = failureMemoryReport(planningEvents.filter((e) => e.cycle === 'PLANNING' || e.cycle === 'SHARED'), { cycle: 'PLANNING' });
   const openByMech = new Map<string, number>();
   for (const u of fm.unresolved) if (u.mechanismId) openByMech.set(u.mechanismId, (openByMech.get(u.mechanismId) ?? 0) + 1);
   const CRITICAL_CLASSES = new Set(['FALSE_EXECUTABLE', 'CONSTRAINT_VIOLATED', 'UNSOUND_ECONOMICS', 'UNCERTAINTY_AS_FAVOURABLE', 'OWNER_LABOR_EXCEEDED', 'OBJECTIVE_CHANGE_IGNORED', 'NON_PURCHASE_PRICE', 'PAYER_POPULATION_INFLATED', 'ACCEPTANCE_UNFEASIBLE']);
   const knownFailures = [
-    ...[...openByMech].map(([id, n]) => ({ mechanismId: id, title: mechanism(id)?.title ?? id, open: n, critical: true })),
+    // Critical: a mechanism whose family changes what a plan concludes (scope drift, outcome confusion, meaning of
+    // evidence); infrastructure and capacity mechanisms are reported, not counted as structural planning defects.
+    ...[...openByMech].map(([id, n]) => ({ mechanismId: id, title: mechanism(id)?.title ?? id, open: n, critical: (mechanism(id)?.families ?? []).some((f) => f === 'F01' || f === 'F02' || f === 'F07') })),
     ...Object.entries(result?.failures ?? {}).filter(([, n]) => n > 0).map(([cls, n]) => ({ mechanismId: `rubric:${cls}`, title: `planningReliability ${cls}`, open: n, critical: CRITICAL_CLASSES.has(cls) })),
   ];
-  const repairsInProgress = fm.unresolved.filter((u) => u.classification === 'BROKEN_SOFTWARE_OR_HANDOFF').map((u) => ({ ref: `${u.mechanismId ?? 'unmatched'}:${u.failureCode}`, mechanismId: u.mechanismId, since: u.lastAt }));
+  // A repair in progress is an investigation routed to engineering (an improvement candidate exists for it); a gate
+  // refusal is not one — it prevented a defect, it is not repairing one.
+  const repairsInProgress = fm.unresolved.filter((u) => u.classification === 'BROKEN_SOFTWARE_OR_HANDOFF' && u.failureCode !== 'INTENT_GATE').map((u) => ({ ref: `${u.mechanismId ?? 'unmatched'}:${u.failureCode}`, mechanismId: u.mechanismId, since: u.lastAt }));
   const { intentHeaders } = await import('../intent/gate.ts');
   const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
