@@ -36,7 +36,7 @@ describe('owner intents in the database', () => {
     const gate = await import('../server/services/intent/gate.ts');
     const seeded = await gate.seedOwnerIntents();
     expect(seeded.problems).toEqual([]);
-    expect(seeded.inserted).toEqual(['INT-PLANNER-READINESS v1', 'INT-PLANNER-READINESS v2', 'INT-PLANNING-SYSTEM v1', 'INT-PLANNING-SYSTEM v2', 'INT-FINANCIAL-90 v1', 'INT-INSTRUCTION-FIDELITY v1', 'INT-INSTRUCTION-REFEREE v1']);
+    expect(seeded.inserted).toEqual(['INT-PLANNER-READINESS v1', 'INT-PLANNER-READINESS v2', 'INT-PLANNING-SYSTEM v1', 'INT-PLANNING-SYSTEM v2', 'INT-FINANCIAL-90 v1', 'INT-INSTRUCTION-FIDELITY v1', 'INT-INSTRUCTION-REFEREE v1', 'INT-RESEARCH-SYSTEM v1']);
     const reg = gate.readRegistry();
     const { intents } = await gate.storedIntents();
     for (const decl of reg.intents) decl.versions.forEach((v, i) => expect(intents.find((x) => x.intentId === decl.intentId && x.version === i + 1)?.digest).toBe(v.digest));

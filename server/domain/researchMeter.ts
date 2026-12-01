@@ -459,7 +459,7 @@ export function toolkitReading(input: {
   // Decision-ready openings: the measured rate over the last 7 days, and what it predicts for the openings advancing now.
   const weekAgo = Date.parse(input.now) - 7 * 86_400_000;
   const recentReady = input.ready.filter((r) => Date.parse(r.at) >= weekAgo).length;
-  const advancing = [...latestVerdict.values()].filter((d) => /ADVANCE|HOLD/i.test(d.verdict)).length;
+  const advancing = [...latestVerdict.values()].filter((d) => /PRIORITIZE|ADVANCE|HOLD/i.test(d.verdict)).length;
   const perDay = recentReady / 7;
   return {
     reads: {
@@ -492,7 +492,7 @@ export function toolkitReading(input: {
     decisionReady: {
       ready: measured(input.ready.length, 'openings a research funnel pass found ready for planning'),
       perDayLast7: derived(input.ready.length ? perDay : null, 'openings first found ready in the last 7 days ÷ 7', 'per day'),
-      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings advancing or held ÷ the 7-day ready rate (a rate, not a promise)', 'days'),
+      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings prioritized, advancing or held ÷ the 7-day ready rate (a queue rate, not a readiness date)', 'days'),
     },
   };
 }

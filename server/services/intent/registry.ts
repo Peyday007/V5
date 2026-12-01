@@ -15,6 +15,8 @@ export const PLANNER_INTENT = 'INT-PLANNER-READINESS';
 export const PLANNING_SYSTEM_INTENT = 'INT-PLANNING-SYSTEM';
 /** The intent the proxy policies and this control plane are sourced from. */
 export const FIDELITY_INTENT = 'INT-INSTRUCTION-FIDELITY';
+/** The research glass ball's own objective (research-system release 01 §1): what research is for, distinct from the planner's. */
+export const RESEARCH_INTENT = 'INT-RESEARCH-SYSTEM';
 export const REGISTRY_PATH = 'objectives/intents/registry.json';
 
 export interface RegistryVersion {

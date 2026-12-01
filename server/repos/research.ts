@@ -633,8 +633,33 @@ export class FragmentBudgetRefused extends Error {
   }
 }
 
+/**
+ * Fragment dispatch the instruction referee held (research-system release 03 §3): the governing research objective
+ * could not be read, or the referee refused or could not answer. Nothing was created or charged; the reason is recorded
+ * in the failure memory, and the caller's next tick asks again. Not a budget refusal and not a person's decision.
+ */
+export class FragmentDispatchHeld extends Error {
+  constructor(public readonly detail: string) {
+    super(detail);
+    this.name = 'FragmentDispatchHeld';
+  }
+}
+
 export async function createFragments(inputs: CreateFragmentInput[]): Promise<ResearchFragment[]> {
   if (inputs.length === 0) return [];
+
+  /*
+   * Work selection and dispatch under the research system's objective, enforced here because every creation path
+   * comes through here (see the charge below). Each created fragment is stamped with the objective it was dispatched
+   * under; its evidence is accepted only while that objective governs (`acceptanceTransition`).
+   */
+  const gate = await import('../services/intent/gate.ts');
+  const dispatch = await gate.transition(
+    { cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', stage: 'BEFORE_WORK', operation: 'fragment_dispatch', projectId: inputs[0]!.projectId, workRef: inputs[0]!.orchestrationId },
+    { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `orchestration ${inputs[0]!.orchestrationId}: ${inputs.length} fragment(s)` }], producer: 'createFragments' },
+    gate.RESEARCH_INTENT,
+  );
+  if (!dispatch.allowed) throw new FragmentDispatchHeld(`fragment dispatch held by the instruction referee: ${dispatch.code}: ${dispatch.reason}`);
 
   /*
    * Charged here, in the one function every creation path already goes
@@ -700,6 +725,7 @@ export async function createFragments(inputs: CreateFragmentInput[]): Promise<Re
    * which handed a capped goal back every fragment it had already created.
    */
   for (const reservationId of charge.reservationIds) await settleReservation(reservationId);
+  for (const id of ids) await gate.bindArtifact('SPECIFICATION', `${gate.FRAGMENT_STAMP}${id}`, [], gate.RESEARCH_INTENT);
   return (await rowsByIds<ResearchFragmentRow>('research_fragments', ids)).map(mapFragment);
 }
 
