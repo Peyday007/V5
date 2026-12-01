@@ -55,12 +55,27 @@ async function goalProject(goalId: string): Promise<string | null> {
   return row?.target_project_id ?? null;
 }
 
-async function opportunitiesOf(projectId: string): Promise<Array<OpportunityRow & { payer: string | null; priceCents: number | null; expiresAt: string | null }>> {
+type OpeningRow = OpportunityRow & {
+  payer: string | null;
+  priceCents: number | null;
+  expiresAt: string | null;
+  /** What a goal's terms are checked against: who performs it, what it needs, the most money out before any comes back. */
+  offerScope: string | null;
+  fulfillmentOwner: string | null;
+  deliveryMethod: string | null;
+  economicsNote: string | null;
+  paymentTerms: string | null;
+  peakFundingCents: number | null;
+};
+
+async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
   const rows = await getDb().all<Record<string, unknown>>(
-    `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at
+    `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at,
+            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents
        FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
     [projectId],
   );
+  const text = (x: unknown) => (x as string | null | undefined) ?? null;
   return rows.map((r) => ({
     id: String(r['id']),
     title: String(r['title'] ?? ''),
@@ -74,23 +89,33 @@ async function opportunitiesOf(projectId: string): Promise<Array<OpportunityRow 
     payer: (r['payer'] as string | null) ?? null,
     priceCents: r['price_cents'] === null || r['price_cents'] === undefined ? null : n(r['price_cents']),
     expiresAt: (r['expires_at'] as string | null) ?? null,
+    offerScope: text(r['offer_scope']),
+    fulfillmentOwner: text(r['fulfillment_owner']),
+    deliveryMethod: text(r['delivery_method']),
+    economicsNote: text(r['economics_note']),
+    paymentTerms: text(r['payment_terms']),
+    peakFundingCents: r['peak_funding_cents'] === null || r['peak_funding_cents'] === undefined ? null : n(r['peak_funding_cents']),
   }));
 }
 
-async function decisionsOf(projectId: string): Promise<DecisionRow[]> {
+/**
+ * The screen's current decisions. A decision is per (opening, goal) (`cash_decisions.goal_id`): with `goalId` only that
+ * goal's are read, so one goal's verdict never decides another goal's selection (audit F-03).
+ */
+async function decisionsOf(projectId: string, goalId?: string): Promise<Array<DecisionRow & { goalId: string | null }>> {
   const rows = await getDb().all<Record<string, unknown>>(
-    `SELECT id, opportunity_id, verdict, reason, detail, reopen_condition, decided_at FROM cash_decisions WHERE project_id = ? AND is_current = 1 ORDER BY decided_at DESC LIMIT 4000`,
-    [projectId],
+    `SELECT id, opportunity_id, goal_id, verdict, reason, detail, reopen_condition, decided_at FROM cash_decisions WHERE project_id = ? AND is_current = 1${goalId ? ' AND goal_id = ?' : ''} ORDER BY decided_at DESC LIMIT 4000`,
+    goalId ? [projectId, goalId] : [projectId],
   );
-  return rows.map((r) => ({ id: String(r['id']), opportunityId: String(r['opportunity_id']), verdict: String(r['verdict']), reason: String(r['reason']), detail: (r['detail'] as string | null) ?? null, reopenCondition: (r['reopen_condition'] as string | null) ?? null, decidedAt: String(r['decided_at']) }));
+  return rows.map((r) => ({ id: String(r['id']), opportunityId: String(r['opportunity_id']), goalId: (r['goal_id'] as string | null) ?? null, verdict: String(r['verdict']), reason: String(r['reason']), detail: (r['detail'] as string | null) ?? null, reopenCondition: (r['reopen_condition'] as string | null) ?? null, decidedAt: String(r['decided_at']) }));
 }
 
-async function needsOf(projectId: string): Promise<NeedRow[]> {
+async function needsOf(projectId: string): Promise<Array<NeedRow & { occurrence: number; candidateId: string | null }>> {
   const rows = await getDb().all<Record<string, unknown>>(
-    `SELECT id, opportunity_id, request_key, state, blocked_action, created_at, resolved_at FROM cash_needs WHERE project_id = ? ORDER BY created_at DESC LIMIT 4000`,
+    `SELECT id, opportunity_id, request_key, state, blocked_action, created_at, resolved_at, occurrence, candidate_id FROM cash_needs WHERE project_id = ? ORDER BY created_at DESC LIMIT 4000`,
     [projectId],
   );
-  return rows.map((r) => ({ id: String(r['id']), opportunityId: (r['opportunity_id'] as string | null) ?? null, requestKey: (r['request_key'] as string | null) ?? null, state: String(r['state']), blockedAction: String(r['blocked_action'] ?? ''), createdAt: String(r['created_at']), resolvedAt: (r['resolved_at'] as string | null) ?? null }));
+  return rows.map((r) => ({ id: String(r['id']), opportunityId: (r['opportunity_id'] as string | null) ?? null, requestKey: (r['request_key'] as string | null) ?? null, state: String(r['state']), blockedAction: String(r['blocked_action'] ?? ''), createdAt: String(r['created_at']), resolvedAt: (r['resolved_at'] as string | null) ?? null, occurrence: n(r['occurrence']) || 1, candidateId: (r['candidate_id'] as string | null) ?? null }));
 }
 
 async function readingsOf(goalId: string): Promise<PlanReadingRecord[]> {
@@ -136,25 +161,200 @@ function boundsFromReading(reading: PlanReadingRecord | null): Map<string, { low
   return out;
 }
 
+/**
+ * The goal's own terms as research selection applies them (audit F-03). Read through the existing readers: the goal
+ * contract (`currentContract`, the session's interpretation of the owner's words, stand-ins already nulled) when one
+ * exists, else the stored record (`storedTerms`: the target reader, `goalExclusions`, `readOwnerPhysicalWork`). A
+ * dimension neither states is null / UNSTATED and constrains nothing; no other goal's numbers are ever read.
+ */
+export interface SelectionTerms {
+  targetCents: number | null;
+  windowDays: number | null;
+  totalSpendCapCents: number | null;
+  preProofSpendCapCents: number | null;
+  ownerPhysicalWork: 'FORBIDDEN' | 'ALLOWED' | 'UNSTATED';
+  /** The goal's own words offer the requester's labour (`goalOwnerLabour`), which lifts the physical-work refusal for it. */
+  labourOffered: boolean;
+  exclusions: string[];
+  /** Which reader answered: the contract, the stored record, both, or none. */
+  source: 'CONTRACT' | 'GOAL_RECORD' | 'CONTRACT+GOAL_RECORD' | 'NONE';
+}
+
+export async function goalSelectionTerms(goalId: string, now: Date = new Date()): Promise<SelectionTerms> {
+  const { storedTerms, currentContract } = await import('../planning/sessionPlanning.ts');
+  const { getWorkstream } = await import('../../repos/register.ts');
+  const { goalOwnerLabour } = await import('../../domain/operatingModel.ts');
+  const [stored, contract, goal] = await Promise.all([storedTerms(goalId, now).catch(() => null), currentContract(goalId).catch(() => null), getWorkstream(goalId).catch(() => null)]);
+  const c = contract?.terms ?? null;
+  const source = c && stored ? 'CONTRACT+GOAL_RECORD' : c ? 'CONTRACT' : stored ? 'GOAL_RECORD' : 'NONE';
+  return {
+    targetCents: c ? c.targetCents : (stored?.targetCents ?? null),
+    windowDays: c ? c.windowDays : (stored?.windowDays ?? null),
+    totalSpendCapCents: c ? c.totalSpendCapCents : (stored?.capitalCeilingCents ?? null),
+    preProofSpendCapCents: c ? c.preProofSpendCapCents : (stored?.capitalBeforeProofCents ?? null),
+    ownerPhysicalWork: c ? c.ownerPhysicalWork : (stored?.ownerPhysicalWork ?? 'UNSTATED'),
+    labourOffered: goal ? goalOwnerLabour(goal).offered : false,
+    // A contract may add an exclusion to the goal's own words, never drop one.
+    exclusions: [...new Set([...(stored?.exclusions ?? []), ...(c?.exclusions ?? [])])],
+    source,
+  };
+}
+
+const dollars = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+
+/**
+ * What this goal's terms say about one opening: UNFIT with the reason when the goal excludes it, when it needs owner
+ * physical work the goal forbids, or when its capital need exceeds the goal's total spending cap; STRETCH when it
+ * exceeds the cap before proof of demand; otherwise nothing. Evidence about the opening is untouched — this is the
+ * goal's relevance, not a fact about the opening, and an unknown capital need is never assumed to exceed a cap.
+ */
+export async function goalFitOf(
+  o: Pick<OpeningRow, 'title' | 'payer' | 'industry' | 'mechanism' | 'offerScope' | 'fulfillmentOwner' | 'deliveryMethod' | 'economicsNote' | 'paymentTerms' | 'peakFundingCents'>,
+  terms: SelectionTerms,
+): Promise<{ fit: 'UNFIT' | 'STRETCH'; because: string } | null> {
+  if (terms.exclusions.length) {
+    const { excludedBy, exclusionLabel } = await import('../cash/exclusions.ts');
+    const hit = excludedBy([o.title, o.payer, o.industry, o.offerScope].filter(Boolean).join(' '), terms.exclusions);
+    if (hit) return { fit: 'UNFIT', because: `GOAL_EXCLUSION: it is ${exclusionLabel(hit)}, which this goal's terms exclude` };
+  }
+  if (terms.ownerPhysicalWork === 'FORBIDDEN' && !terms.labourOffered) {
+    const { operatingFit, operatingFactsOf } = await import('../../domain/operatingModel.ts');
+    const fit = operatingFit(operatingFactsOf(o));
+    if (fit.kind === 'OWNER_PHYSICAL') return { fit: 'UNFIT', because: `OWNER_PHYSICAL_WORK: this goal forbids the owner's physical work, and ${fit.because}` };
+  }
+  if (o.peakFundingCents !== null && terms.totalSpendCapCents !== null && o.peakFundingCents > terms.totalSpendCapCents) {
+    return { fit: 'UNFIT', because: `CAPITAL_ABOVE_GOAL_CAP: it needs ${dollars(o.peakFundingCents)} out before money comes back, above this goal's total spending cap of ${dollars(terms.totalSpendCapCents)}` };
+  }
+  if (o.peakFundingCents !== null && terms.preProofSpendCapCents !== null && o.peakFundingCents > terms.preProofSpendCapCents) {
+    return { fit: 'STRETCH', because: `it needs ${dollars(o.peakFundingCents)} out, above this goal's ${dollars(terms.preProofSpendCapCents)} cap before proof of demand` };
+  }
+  return null;
+}
+
+/** An opening's value to this goal: no opening contributes more to a goal than the goal's own target (pure). */
+export function boundByTarget(value: { low: number | null; high: number | null }, targetCents: number | null): { low: number | null; high: number | null } {
+  if (targetCents === null) return value;
+  return { low: value.low === null ? null : Math.min(value.low, targetCents), high: value.high === null ? null : Math.min(value.high, targetCents) };
+}
+
+/** One recorded change to an opening's inputs: when it happened and what it was. */
+export interface OpeningChange {
+  at: string;
+  why: string;
+}
+
+/**
+ * What changed about the project's openings after `since`, read from the change records themselves (audit F-07): card
+ * facts written or corrected, claims behind a card or an opening invalidated, this goal's screening decisions, a
+ * reconsideration a distinct change requested (a saved source changing — `source-changed:` refs — or a person; the
+ * funnel's own audit and reopen requests are not evidence and are left out), and a new question raised about it.
+ */
+export async function openingChangesSince(projectId: string, goalId: string, since: string): Promise<Map<string, OpeningChange[]>> {
+  const db = getDb();
+  const out = new Map<string, OpeningChange[]>();
+  const add = (id: string | null, at: string | null, why: string) => {
+    if (!id || !at) return;
+    out.set(id, [...(out.get(id) ?? []), { at, why }]);
+  };
+  const [facts, invalidated, sourceInvalidated, decisions, triggers, needs] = await Promise.all([
+    db.all<{ opportunity_id: string; field: string; kind: string; at: string }>(`SELECT opportunity_id, field, kind, updated_at AS at FROM cash_card_facts WHERE project_id = ? AND updated_at > ?`, [projectId, since]).catch(() => []),
+    db.all<{ opportunity_id: string; field: string; at: string }>(`SELECT f.opportunity_id, f.field, c.invalidation_met_at AS at FROM cash_card_facts f JOIN research_claims c ON c.id = f.claim_id WHERE f.project_id = ? AND c.invalidation_met_at > ?`, [projectId, since]).catch(() => []),
+    db.all<{ id: string; at: string }>(`SELECT o.id, c.invalidation_met_at AS at FROM cash_opportunities o JOIN research_claims c ON c.id = o.source_claim_id WHERE o.project_id = ? AND c.invalidation_met_at > ?`, [projectId, since]).catch(() => []),
+    db.all<{ opportunity_id: string; verdict: string; reason: string; at: string }>(`SELECT opportunity_id, verdict, reason, decided_at AS at FROM cash_decisions WHERE project_id = ? AND goal_id = ? AND decided_at > ?`, [projectId, goalId, since]).catch(() => []),
+    db.all<{ opportunity_id: string; change_ref: string; at: string }>(`SELECT opportunity_id, change_ref, created_at AS at FROM cash_reconsideration_triggers WHERE project_id = ? AND created_at > ? AND change_ref NOT LIKE 'funnel-%'`, [projectId, since]).catch(() => []),
+    db.all<{ opportunity_id: string; request_key: string | null; at: string }>(`SELECT opportunity_id, request_key, created_at AS at FROM cash_needs WHERE project_id = ? AND opportunity_id IS NOT NULL AND created_at > ?`, [projectId, since]).catch(() => []),
+  ]);
+  for (const f of facts) add(f.opportunity_id, f.at, `card fact "${f.field}" (${f.kind}) recorded`);
+  for (const f of invalidated) add(f.opportunity_id, f.at, `the claim behind card fact "${f.field}" was invalidated`);
+  for (const o of sourceInvalidated) add(o.id, o.at, 'the claim it was discovered from was invalidated');
+  for (const d of decisions) add(d.opportunity_id, d.at, `a new ${d.verdict} decision (${d.reason})`);
+  for (const t of triggers) add(t.opportunity_id, t.at, t.change_ref.startsWith('source-changed:') ? `a saved source it rests on changed (${t.change_ref})` : `reconsideration requested by a change (${t.change_ref})`);
+  for (const x of needs) add(x.opportunity_id, x.at, `a new question was raised about it (${x.request_key ?? 'unkeyed'})`);
+  for (const list of out.values()) list.sort((a, b) => (a.at < b.at ? 1 : -1));
+  return out;
+}
+
+/** The changes to one opening strictly after `t` (newest first). */
+export const changesAfter = (changes: ReadonlyMap<string, readonly OpeningChange[]>, id: string, t: string): OpeningChange[] => (changes.get(id) ?? []).filter((c) => c.at > t);
+
+/**
+ * What planning recorded as exhausted for this goal (audit F-06): the latest PLANNING_CONTINUATION state lists each
+ * exhausted action with its key — `evaluate:<opening>:<inputs>` (evaluating the opening ran to its end on unchanged
+ * inputs) and `research:<need>:<asking>` (a question asked every way it may be). Read, never re-derived.
+ */
+async function planningExhausted(goalId: string): Promise<{ at: string | null; openings: Map<string, string>; needs: Map<string, string> }> {
+  const events = await workstreamEventsOfKind(goalId, 'PLANNING_CONTINUATION', SINCE_EVER, 40).catch(() => []);
+  const state = events.find((e) => (e.detail as { phase?: string }).phase === 'STATE');
+  const openings = new Map<string, string>();
+  const needs = new Map<string, string>();
+  for (const x of (state?.detail as { exhausted?: Array<{ key?: string; kind?: string; why?: string }> } | undefined)?.exhausted ?? []) {
+    const subject = String(x.key ?? '').split(':')[1];
+    if (!subject) continue;
+    if (x.kind === 'EVALUATE_OPENING') openings.set(subject, x.why ?? 'its evaluation ran to its end and is still unresolved');
+    else if (x.kind === 'RESEARCH_QUESTION') needs.set(subject, x.why ?? 'asked every way it may be asked without an answer');
+  }
+  return { at: state?.createdAt ?? null, openings, needs };
+}
+
+/** The question a proposed field asks, in the path-research door's words (fields `linkOfField` maps to a link). */
+const PROPOSED_ASKS: Record<string, { text: (title: string) => string; ask: string; resolves: FunnelQuestion['resolves'] }> = {
+  payer: {
+    text: (t) => `Payer for "${t}"`,
+    ask: 'Name who pays for exactly this: the kind of organisation or person that is published as buying it, the role inside it that decides and pays, with a source and date for each.',
+    resolves: 'VALUE',
+  },
+  revenueRange: {
+    text: (t) => `Price buyers pay for "${t}"`,
+    ask: 'Find what buyers are published as actually paying for this — a figure or a range, each with its source and date.',
+    resolves: 'VALUE',
+  },
+  requiredCapital: {
+    text: (t) => `Capital needed for "${t}"`,
+    ask: 'State the most money that goes out before any comes back for one sale, and when it goes out, with its source.',
+    resolves: 'FIT',
+  },
+};
+
+export interface ProposedQuestion {
+  opportunityId: string;
+  field: string;
+  title: string;
+}
+
 export interface FunnelInputs {
   candidates: FunnelCandidate[];
   capacity: { minutes: number; planningSlots: number; medianQuestionMinutes: number | null; unfamiliarUsefulShare: number | null };
   outcomes: ScreeningOutcome[];
   previous: FunnelPassRecord | null;
+  /** The goal's own terms as selection applied them. */
+  terms: SelectionTerms;
+  /** Recorded changes per opening since the previous pass (or since the exhaustion read, if earlier), newest first. */
+  changes: Map<string, OpeningChange[]>;
+  /** Questions the funnel would ask where no open need asks the decisive link yet, by id (`proposed:<opening>:<field>`). */
+  proposed: Map<string, ProposedQuestion>;
+  /** Openings demoted as exhausted on unchanged evidence, and openings whose exhaustion a later change lifted. */
+  exhaustion: { exhausted: Array<{ id: string; why: string }>; lifted: Array<{ id: string; why: string }> };
 }
 
 /** Build the funnel's inputs for one goal from rows. */
 export async function funnelInputs(goalId: string, now: Date = new Date()): Promise<FunnelInputs | null> {
   const projectId = await goalProject(goalId);
   if (!projectId) return null;
-  const [opps, decisions, needs, readings, minutes, history] = await Promise.all([
+  const [opps, decisions, needs, readings, minutes, history, terms, exhaustedByPlanning] = await Promise.all([
     opportunitiesOf(projectId),
-    decisionsOf(projectId),
+    decisionsOf(projectId, goalId),
     needsOf(projectId),
     readingsOf(goalId),
     researchQuestionMinutes(now),
     workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 50),
+    goalSelectionTerms(goalId, now),
+    planningExhausted(goalId),
   ]);
+  const passes = history.map((e) => e.detail as unknown as FunnelPassRecord & { at?: string }).map((d, i) => ({ ...d, at: d.at ?? history[i]!.createdAt }));
+  const previous = passes[0] ?? null;
+  // Change records since the earlier of the previous pass and the exhaustion read: one read serves both.
+  const since = [previous?.at, exhaustedByPlanning.at].filter((x): x is string => !!x).sort()[0] ?? null;
+  const changes = since ? await openingChangesSince(projectId, goalId, since) : new Map<string, OpeningChange[]>();
   const latest = readings[0] ?? null;
   const bounds = boundsFromReading(latest);
   const decisionOf = new Map(decisions.map((d) => [d.opportunityId, d]));
@@ -165,36 +365,71 @@ export async function funnelInputs(goalId: string, now: Date = new Date()): Prom
   for (const x of openNeeds) sameShape.set(shape(x), (sameShape.get(shape(x)) ?? 0) + 1);
   // Familiar = the mechanism already produced a ready opening here.
   const provenMechanisms = new Set(opps.filter((o) => READY.has(o.state)).map((o) => o.mechanism ?? ''));
+  // Card fields already established (from a source or by a person): never proposed again.
+  const established = new Set(
+    (await getDb().all<{ opportunity_id: string; field: string }>(`SELECT opportunity_id, field FROM cash_card_facts WHERE project_id = ? AND kind <> 'RECOMMENDATION'`, [projectId]).catch(() => [])).map((f) => `${f.opportunity_id}:${f.field}`),
+  );
+  const { MAX_ASKINGS } = await import('../goals/pathResearch.ts');
+  const { questionKey } = await import('../cash/conditions.ts');
+  // A key answered, or asked every way it may be, is not proposed again: re-asking it is not a new approach.
+  const spentKeys = new Set(needs.filter((x) => x.requestKey && (x.state === 'RESOLVED' || x.occurrence >= MAX_ASKINGS)).map((x) => x.requestKey!));
+  const proposed = new Map<string, ProposedQuestion>();
+  const exhaustion: FunnelInputs['exhaustion'] = { exhausted: [], lifted: [] };
   const nowMs = now.getTime();
-  const candidates: FunnelCandidate[] = opps
-    .filter((o) => LIVE.includes(o.state) && !o.duplicateOfId)
-    .map((o) => {
-      const d = decisionOf.get(o.id);
-      const b = bounds.get(o.id);
-      const value = b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents };
-      const fit: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : READY.has(o.state) ? 'FITS' : 'UNKNOWN';
-      const questions = openNeeds
-        .filter((x) => x.opportunityId === o.id)
-        .map((x) => ({ id: x.id, text: x.blockedAction.slice(0, 200), costMinutes: null, resolves: resolvesOf(x), reusedBy: Math.max(0, (sameShape.get(shape(x)) ?? 1) - 1) }));
-      const closes = o.expiresAt ? (Date.parse(o.expiresAt) - nowMs) / 86_400_000 : null;
-      return {
-        id: o.id,
-        signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
-        title: o.title,
-        mechanisms: o.mechanism ? [o.mechanism] : [],
-        markets: [],
-        value,
-        fit,
-        unfitBecause: d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : null,
-        evidence: READY.has(o.state) ? 'STRONG' : o.state === 'EVIDENCE_CARD' ? 'MODERATE' : d?.verdict === 'PRIORITIZE' ? 'WEAK' : 'NONE',
-        questions,
-        closesInDays: closes !== null && Number.isFinite(closes) ? closes : null,
-        familiar: provenMechanisms.has(o.mechanism ?? ''),
-        method: o.source ?? 'UNKNOWN',
-        stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
-      } satisfies FunnelCandidate;
-    });
-  const passes = history.map((e) => e.detail as unknown as FunnelPassRecord & { at?: string }).map((d, i) => ({ ...d, at: d.at ?? history[i]!.createdAt }));
+  const candidates: FunnelCandidate[] = [];
+  for (const o of opps.filter((x) => LIVE.includes(x.state) && !x.duplicateOfId)) {
+    const d = decisionOf.get(o.id);
+    const b = bounds.get(o.id);
+    const value = boundByTarget(b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents }, terms.targetCents);
+    const goalFit = await goalFitOf(o, terms);
+    const screened: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : READY.has(o.state) ? 'FITS' : 'UNKNOWN';
+    const fit: FunnelCandidate['fit'] = screened === 'UNFIT' || goalFit?.fit === 'UNFIT' ? 'UNFIT' : goalFit?.fit === 'STRETCH' ? 'STRETCH' : screened;
+    const unfitBecause = d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : goalFit?.fit === 'UNFIT' ? goalFit.because : null;
+    // Exhaustion holds only on unchanged evidence: a change recorded after planning exhausted it lifts it.
+    const lifted = exhaustedByPlanning.at ? changesAfter(changes, o.id, exhaustedByPlanning.at) : [];
+    const questions: FunnelQuestion[] = openNeeds
+      .filter((x) => x.opportunityId === o.id)
+      .map((x) => {
+        const spent = exhaustedByPlanning.needs.get(x.id);
+        return { id: x.id, text: x.blockedAction.slice(0, 200), costMinutes: null, resolves: resolvesOf(x), reusedBy: Math.max(0, (sameShape.get(shape(x)) ?? 1) - 1), ...(spent && !lifted.length ? { exhausted: spent } : {}) };
+      });
+    const openingSpent = exhaustedByPlanning.openings.get(o.id);
+    const exhausted = openingSpent && !lifted.length ? openingSpent : null;
+    if ((openingSpent || openNeeds.some((x) => x.opportunityId === o.id && exhaustedByPlanning.needs.has(x.id))) && lifted.length) exhaustion.lifted.push({ id: o.id, why: lifted[0]!.why });
+    /*
+     * The decisive link no open need asks yet (an ADVANCE produces or connects to existing work). Where nothing asks it,
+     * the funnel proposes the path-research question for it — who pays, what buyers pay, and (only when this goal caps
+     * spending) the capital it needs; an advanced proposal is raised through `raiseNeed` by the pass.
+     */
+    if (questions.length === 0 && fit !== 'UNFIT' && !READY.has(o.state) && !exhausted) {
+      const fields = [!o.payer ? 'payer' : null, value.high === null ? 'revenueRange' : null, terms.totalSpendCapCents !== null && o.peakFundingCents === null ? 'requiredCapital' : null].filter((f): f is string => !!f);
+      for (const field of fields) {
+        if (established.has(`${o.id}:${field}`) || spentKeys.has(questionKey(o.id, field))) continue;
+        const id = `proposed:${o.id}:${field}`;
+        proposed.set(id, { opportunityId: o.id, field, title: o.title });
+        questions.push({ id, text: PROPOSED_ASKS[field]!.text(o.title.slice(0, 120)), costMinutes: null, resolves: PROPOSED_ASKS[field]!.resolves, reusedBy: 0 });
+      }
+    }
+    if (exhausted) exhaustion.exhausted.push({ id: o.id, why: exhausted });
+    const closes = o.expiresAt ? (Date.parse(o.expiresAt) - nowMs) / 86_400_000 : null;
+    candidates.push({
+      id: o.id,
+      signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
+      title: o.title,
+      mechanisms: o.mechanism ? [o.mechanism] : [],
+      markets: [],
+      value,
+      fit,
+      unfitBecause,
+      evidence: READY.has(o.state) ? 'STRONG' : o.state === 'EVIDENCE_CARD' ? 'MODERATE' : d?.verdict === 'PRIORITIZE' ? 'WEAK' : 'NONE',
+      questions,
+      closesInDays: closes !== null && Number.isFinite(closes) ? closes : null,
+      familiar: provenMechanisms.has(o.mechanism ?? ''),
+      method: o.source ?? 'UNKNOWN',
+      stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
+      ...(exhausted ? { exhausted } : {}),
+    } satisfies FunnelCandidate);
+  }
   const outcomes = outcomesOf(passes, opps, decisions, needs, minutes.median);
   const planningSlots = latest?.allocation ? ((latest.allocation['levels'] as unknown[] | undefined)?.length ?? 0) + ((latest.allocation['notRun'] as unknown[] | undefined)?.length ?? 0) : 0;
   return {
@@ -207,8 +442,62 @@ export async function funnelInputs(goalId: string, now: Date = new Date()): Prom
       unfamiliarUsefulShare: screeningShare(outcomes),
     },
     outcomes,
-    previous: passes[0] ?? null,
+    previous,
+    terms,
+    changes,
+    proposed,
+    exhaustion,
   };
+}
+
+/**
+ * Each advanced opening's decisive question connected to existing work (release 04 §5: "Funnel ADVANCE decisions must
+ * produce or connect to appropriate existing work"). A question that is already an open need is linked as it stands
+ * (with whether research has been started for it); a proposed one is raised through `raiseNeed` under the path-research
+ * key `question:<opening>:<field>` — idempotent while open, so a second pass links the same need instead of adding
+ * one — and `startDependentWork` turns it into research like every other question need.
+ */
+export async function connectAdvanced(
+  projectId: string,
+  goalId: string,
+  pass: FunnelPass,
+  inputs: Pick<FunnelInputs, 'proposed'>,
+): Promise<Array<{ id: string; needId: string | null; created: boolean; researching: boolean; field: string | null; refused?: string }>> {
+  const out: Array<{ id: string; needId: string | null; created: boolean; researching: boolean; field: string | null; refused?: string }> = [];
+  const advanced = pass.entries.filter((e) => e.decision.kind === 'ADVANCE');
+  if (!advanced.length) return out;
+  const { raiseNeed } = await import('../cash/needs.ts');
+  const { questionKey } = await import('../cash/conditions.ts');
+  const { parseBlockerKey } = await import('../../domain/types.ts');
+  for (const e of advanced) {
+    if (e.decision.kind !== 'ADVANCE') continue;
+    const q = e.decision.question;
+    const p = inputs.proposed.get(q.id);
+    if (!p) {
+      const row = await getDb().get<{ candidate_id: string | null; request_key: string | null }>('SELECT candidate_id, request_key FROM cash_needs WHERE id = ?', [q.id]).catch(() => undefined);
+      const key = row?.request_key ?? '';
+      out.push({ id: e.candidate.id, needId: q.id, created: false, researching: Boolean(row?.candidate_id), field: key.startsWith('question:') ? key.slice(key.lastIndexOf(':') + 1) : null });
+      continue;
+    }
+    const ask = PROPOSED_ASKS[p.field]!;
+    const r = await raiseNeed({
+      projectId,
+      opportunityId: p.opportunityId,
+      actorRef: 'BRAIN',
+      blockedAction: ask.text(p.title.slice(0, 120)),
+      whyItMatters: `The research funnel for goal ${goalId} advanced this opening: its ${p.field} is the decisive open link, and an answer can change whether it is carried into planning.`,
+      recommendedPath: ask.ask,
+      setupEffort: 'One bounded look.',
+      nextStep: ask.ask,
+      completionCondition: `The ${p.field} is recorded on this card.`,
+      blocksState: 'EXECUTING',
+      requestKey: questionKey(p.opportunityId, p.field),
+      blockerKey: parseBlockerKey(`FIELD:${p.field}`),
+    }).catch((error: unknown) => ({ ok: false as const, reason: String((error as Error)?.message ?? error).slice(0, 200) }));
+    if (!r.ok) out.push({ id: e.candidate.id, needId: null, created: false, researching: false, field: p.field, refused: r.reason });
+    else out.push({ id: e.candidate.id, needId: r.value.id, created: !/already raised/i.test(r.message ?? ''), researching: Boolean(r.value.candidateId), field: p.field });
+  }
+  return out;
 }
 
 function screeningShare(outcomes: readonly ScreeningOutcome[]): number | null {
@@ -285,6 +574,12 @@ export interface FunnelPassResult {
   withheld?: { id: string; why: string }[];
   /** The previous pass answered another (or no) objective; this one re-derived its conclusions. */
   corrected?: boolean;
+  /** Per handed-over opening: its readiness stage (EXPLORATORY / SUPPORTED) and its estimate and unknown links. */
+  handoff?: HandoffStage[];
+  /** Per advanced opening: the open need its decisive question is (raised this pass, or linked). */
+  work?: Awaited<ReturnType<typeof connectAdvanced>>;
+  /** Openings demoted as exhausted on unchanged evidence (their needs stay open). */
+  exhausted?: Array<{ id: string; why: string }>;
 }
 
 /**
@@ -348,8 +643,23 @@ export async function runResearchFunnel(
   // Seeded by the day, so the day's sample is stable and each audited opening is reconsidered at most once a day.
   const audit = auditSample(pass.entries, Math.min(auditBudget, MAX_AUDITS_PER_PASS), `${goalId}:${at.slice(0, 10)}`).map((e) => e.candidate.id);
   const deferredBefore = (previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
-  const changed = new Set(inputs.candidates.filter((c) => previous && !previous.deferred.some((d) => d.id === c.id) && !previous.rejected.some((r) => r.id === c.id)).map((c) => c.id));
-  const reopen = reconsiderDeferred(deferredBefore, { cut: pass.cut, changedIds: changed }).map((r) => r.id);
+  /*
+   * Evidence changed (audit F-07): an opening the previous pass deferred is reopened when a change record about it
+   * (a card fact, a claim, this goal's decision, a source change, a new question) is newer than that pass — read from
+   * the records' own timestamps, never inferred from which list it was in.
+   */
+  const changedWhy = new Map<string, string>();
+  const changedAt = new Map<string, string>();
+  if (previous) {
+    for (const d of previous.deferred) {
+      const after = changesAfter(inputs.changes, d.id, previous.at);
+      if (after.length) {
+        changedWhy.set(d.id, after.map((c) => c.why).slice(0, 3).join('; '));
+        changedAt.set(d.id, after[0]!.at);
+      }
+    }
+  }
+  const reopenWhy = reconsiderDeferred(deferredBefore, { cut: pass.cut, changedIds: new Set(changedWhy.keys()), changedWhy });
   const reconsider =
     deps.reconsider ??
     (async (p: string, o: string, ref: string) => {
@@ -357,7 +667,8 @@ export async function runResearchFunnel(
       return requestReconsideration({ projectId: p, opportunityId: o, changeRef: ref });
     });
   const reopened: string[] = [];
-  for (const id of reopen) if (await reconsider(projectId, id, `funnel-reopen:${goalId}:${pass.cut ?? 'none'}`).catch(() => false)) reopened.push(id);
+  // The change ref names the change itself, so a later change reopens again while the same change never does twice.
+  for (const { id } of reopenWhy) if (await reconsider(projectId, id, changedAt.has(id) ? `funnel-reopen:${goalId}:changed:${changedAt.get(id)}` : `funnel-reopen:${goalId}:${pass.cut ?? 'none'}`).catch(() => false)) reopened.push(id);
   const audited: string[] = [];
   for (const id of audit) if (await reconsider(projectId, id, `funnel-audit:${goalId}:${at.slice(0, 10)}`).catch(() => false)) audited.push(id);
   const record = passRecord(pass, audit, at);
@@ -369,18 +680,38 @@ export async function runResearchFunnel(
    */
   const handoff = await handoffTransition(goalId, projectId, record.ready, intentId);
   record.ready = handoff.handed;
+  // Every advanced opening's decisive question is an open need research works from (raised here when none asked it).
+  const work = await connectAdvanced(projectId, goalId, pass, inputs);
+  const exhausted = pass.entries.filter((e) => e.decision.kind === 'DEFER' && e.decision.potential === 'EXHAUSTED').map((e) => ({ id: e.candidate.id, why: e.decision.kind === 'DEFER' ? e.decision.why.slice(0, 240) : '' }));
   await recordWorkstreamEvent({
     workstreamId: goalId,
     kind: FUNNEL_EVENT,
-    summary: `Research funnel: ${pass.shape.ADVANCE} advanced, ${pass.shape.WAIT} waiting, ${pass.shape.DEFER} deferred, ${pass.shape.REJECT} rejected, ${handoff.handed.length} handed to planning (${handoff.withheld.length} withheld); ${audit.length} audited, ${reopened.length} reopened`,
-    detail: { ...record, cutBecause: pass.cutBecause, capacity: inputs.capacity, reopened, auditedReconsidered: audited, intent: header, withheld: handoff.withheld, handoffHeld: handoff.held, correctedFrom: corrected ? prevIntent : undefined } as unknown as Record<string, unknown>,
+    summary: `Research funnel: ${pass.shape.ADVANCE} advanced (${work.filter((w) => w.created).length} question(s) raised, ${work.filter((w) => w.needId && !w.created).length} linked), ${pass.shape.WAIT} waiting, ${pass.shape.DEFER} deferred (${exhausted.length} exhausted on unchanged evidence), ${pass.shape.REJECT} rejected, ${handoff.handed.length} handed to planning (${handoff.withheld.length} withheld); ${audit.length} audited, ${reopened.length} reopened`,
+    detail: {
+      ...record,
+      cutBecause: pass.cutBecause,
+      capacity: inputs.capacity,
+      reopened,
+      reopenedWhy: reopenWhy.filter((r) => reopened.includes(r.id)),
+      auditedReconsidered: audited,
+      intent: header,
+      withheld: handoff.withheld,
+      handoffHeld: handoff.held,
+      // What planning reads per handed-over opening: its readiness stage and which links are estimates or unknown.
+      handoff: handoff.stages,
+      work,
+      exhausted,
+      exhaustionLifted: inputs.exhaustion.lifted,
+      terms: inputs.terms,
+      correctedFrom: corrected ? prevIntent : undefined,
+    } as unknown as Record<string, unknown>,
     actorRef: 'brain:research-funnel',
   });
   // Failure memory, MONITORING: passes that ready nothing new while rejected and deferred work grows (R29).
   const recent = (await workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 10)).map((e) => ({ at: (e.detail as { at?: string }).at ?? e.createdAt, ready: ((e.detail['ready'] as string[] | undefined) ?? []), rejected: ((e.detail['rejected'] as unknown[] | undefined) ?? []), deferred: ((e.detail['deferred'] as unknown[] | undefined) ?? []) }));
   await memory.researchMonitoring(goalId, projectId, recent);
   await gate.bindArtifact('SPECIFICATION', `research:${goalId}`, [], intentId).catch(() => null);
-  return { goalId, recorded: true, reason: corrected ? 'pass recorded under the corrected objective' : 'pass recorded', shape: pass.shape, reopened, audited, intent: header, handedOver: handoff.handed, withheld: handoff.withheld, corrected };
+  return { goalId, recorded: true, reason: corrected ? 'pass recorded under the corrected objective' : 'pass recorded', shape: pass.shape, reopened, audited, intent: header, handedOver: handoff.handed, withheld: handoff.withheld, corrected, handoff: handoff.stages, work, exhausted };
 }
 
 /** The goal's own words: what the referee reads to judge what a pass would optimize. Never another goal's. */
@@ -422,8 +753,8 @@ async function recordCorrection(goalId: string, projectId: string, from: unknown
  * The qualification → planning handoff, held to its checks before it happens. Returns what is handed over and what is
  * withheld, each with why. A referee that refuses or cannot answer holds the whole handoff (nothing is handed over).
  */
-export async function handoffTransition(goalId: string, projectId: string, ready: readonly string[], intentId: string): Promise<{ handed: string[]; withheld: { id: string; why: string }[]; held: string | null }> {
-  if (!ready.length) return { handed: [], withheld: [], held: null };
+export async function handoffTransition(goalId: string, projectId: string, ready: readonly string[], intentId: string): Promise<{ handed: string[]; withheld: { id: string; why: string }[]; held: string | null; stages: HandoffStage[] }> {
+  if (!ready.length) return { handed: [], withheld: [], held: null, stages: [] };
   const rows = await getDb().all<{ id: string; payer: string | null; mechanism: string | null }>(`SELECT id, payer, mechanism FROM cash_opportunities WHERE id IN (${ready.map(() => '?').join(',')})`, [...ready]).catch(() => [] as { id: string; payer: string | null; mechanism: string | null }[]);
   const withheld: { id: string; why: string }[] = [];
   const eligible: string[] = [];
@@ -434,15 +765,37 @@ export async function handoffTransition(goalId: string, projectId: string, ready
     else if (!r.mechanism?.trim()) withheld.push({ id, why: 'no transaction mechanism: a signal, not a qualified opportunity' });
     else eligible.push(id);
   }
-  if (!eligible.length) return { handed: [], withheld, held: null };
+  if (!eligible.length) return { handed: [], withheld, held: null, stages: [] };
   const gate = await import('../intent/gate.ts');
   const t = await gate.transition(
     { cycle: 'RESEARCH', entryPoint: 'COMPLETION', stage: 'COMPLETION', operation: 'plan_handoff', goalId, projectId },
     { kind: 'RESEARCH_HANDOFF', subject: 'RESEARCH_OUTCOME', evidence: eligible.slice(0, 20).map((i) => ({ kind: 'SOURCED_FACT' as const, ref: `opening ${i} READY on its evidence card` })), producer: 'research funnel handoff' },
     intentId,
   );
-  if (!t.allowed) return { handed: [], withheld: [...withheld, ...eligible.map((id) => ({ id, why: `handoff held by the instruction referee: ${t.code}: ${t.reason}` }))], held: `${t.code}: ${t.reason}` };
-  return { handed: eligible, withheld, held: null };
+  if (!t.allowed) return { handed: [], withheld: [...withheld, ...eligible.map((id) => ({ id, why: `handoff held by the instruction referee: ${t.code}: ${t.reason}` }))], held: `${t.code}: ${t.reason}`, stages: [] };
+  /*
+   * What is handed over says which readiness stage it is at (audit F-05): SUPPORTED only when every one of the eleven
+   * links is ESTABLISHED from a sourced fact; otherwise EXPLORATORY, with each ESTIMATE and UNKNOWN link listed, so
+   * planning may explore it but never reads an estimate as established. A model that cannot be read is EXPLORATORY
+   * with every link unknown — never presented as supported.
+   */
+  const latest = (await readingsOf(goalId).catch(() => []))[0] ?? null;
+  const models = await modelsFor(eligible, latest).catch(() => []);
+  const stages = eligible.map((id) => {
+    const m = models.find((x) => x.opportunityId === id);
+    const l = handoffLinks(m ?? { opportunityId: id, title: '', dimensions: [] });
+    return { opportunityId: id, stage: l.stage, established: l.establishedLinks, estimate: l.estimate, unknown: l.unknown };
+  });
+  return { handed: eligible, withheld, held: null, stages };
+}
+
+/** What a handed-over opening carries into planning: its readiness stage and the links that are not established. */
+export interface HandoffStage {
+  opportunityId: string;
+  stage: ReadinessStage;
+  established: string[];
+  estimate: string[];
+  unknown: string[];
 }
 
 /** The Russell pass: every live targeted goal whose last funnel pass is older than the interval. */
@@ -696,24 +1049,48 @@ const LINK_DIMENSIONS: ReadonlyArray<[string, string[]]> = [
   ['obligations and exposure', ['obligations', 'exposure']],
 ];
 
+/**
+ * The readiness stages a handoff states (research-system release 04, F-05). EXPLORATORY: ready for exploratory planning,
+ * with every ESTIMATE and UNKNOWN link listed explicitly — useful work for planning before every commercial uncertainty
+ * is gone. SUPPORTED: every core link ESTABLISHED from a sourced fact. An estimate never counts as established.
+ */
+export type ReadinessStage = 'EXPLORATORY' | 'SUPPORTED';
+export type LinkStatus = 'ESTABLISHED' | 'ESTIMATE' | 'UNKNOWN';
+
 export function handoffLinks(model: { opportunityId: string; title: string; dimensions: Array<{ key: string; status: string; resolveBy: string | null }> }) {
   const byKey = new Map(model.dimensions.map((d) => [d.key, d]));
   const links = LINK_DIMENSIONS.map(([link, keys]) => {
     const dims = keys.map((k) => byKey.get(k)).filter((d): d is NonNullable<typeof d> => Boolean(d));
-    const status = dims.length === 0 || dims.some((d) => d.status === 'UNKNOWN') ? 'UNKNOWN' : dims.every((d) => d.status === 'FACT') ? 'ESTABLISHED' : 'ESTIMATE';
+    const status: LinkStatus = dims.length === 0 || dims.some((d) => d.status === 'UNKNOWN') ? 'UNKNOWN' : dims.every((d) => d.status === 'FACT') ? 'ESTABLISHED' : 'ESTIMATE';
     return { link, status, resolveBy: dims.find((d) => d.status !== 'FACT')?.resolveBy ?? null };
   });
-  return { opportunityId: model.opportunityId, title: model.title, links, unknown: links.filter((l) => l.status === 'UNKNOWN').map((l) => l.link), established: links.filter((l) => l.status === 'ESTABLISHED').length };
+  const of = (s: LinkStatus) => links.filter((l) => l.status === s).map((l) => l.link);
+  const establishedLinks = of('ESTABLISHED');
+  const stage: ReadinessStage = establishedLinks.length === links.length ? 'SUPPORTED' : 'EXPLORATORY';
+  return {
+    opportunityId: model.opportunityId,
+    title: model.title,
+    stage,
+    links,
+    establishedLinks,
+    estimate: of('ESTIMATE'),
+    unknown: of('UNKNOWN'),
+    established: establishedLinks.length,
+    stageMeans:
+      stage === 'SUPPORTED'
+        ? 'every core link is established from a sourced fact'
+        : `ready for exploratory planning only: ${of('ESTIMATE').length} link(s) rest on estimates and ${of('UNKNOWN').length} are unknown; none of them is established`,
+  };
 }
 
-async function opportunityModels(meter: ReturnType<typeof researchMeter>, reading: PlanReadingRecord | null) {
-  const ids = [...new Set([...meter.found.readyForPlanning.map((r) => r.opportunityId), ...meter.researching.why.map((w) => w.opportunityId)])].slice(0, 12);
+/** The structured model of each opening (its engine card read as dimensions), with the plan's allocation scale. */
+async function modelsFor(ids: readonly string[], reading: PlanReadingRecord | null) {
   if (ids.length === 0) return [];
   const { getOpportunity } = await import('../../repos/cashPortfolio.ts');
   const { cardFactsForMany } = await import('../../repos/cashCardFacts.ts');
   const { cashEngineCard } = await import('../cash/engineCard.ts');
   const { opportunityModelOf } = await import('../../domain/opportunityModel.ts');
-  const facts = await cardFactsForMany(ids);
+  const facts = await cardFactsForMany([...ids]);
   const levels = new Map(((reading?.allocation?.['levels'] as Array<{ id: string; level: number; units: number; value: { low: number; high: number }; curve: string; limitedBy: string }> | undefined) ?? []).map((l) => [l.id, l]));
   const out = [];
   for (const id of ids) {
@@ -723,4 +1100,9 @@ async function opportunityModels(meter: ReturnType<typeof researchMeter>, readin
     out.push({ title: opportunity.title, ...opportunityModelOf(id, card.entries, levels.get(id) ?? null) });
   }
   return out;
+}
+
+async function opportunityModels(meter: ReturnType<typeof researchMeter>, reading: PlanReadingRecord | null) {
+  const ids = [...new Set([...meter.found.readyForPlanning.map((r) => r.opportunityId), ...meter.researching.why.map((w) => w.opportunityId)])].slice(0, 12);
+  return modelsFor(ids, reading);
 }
