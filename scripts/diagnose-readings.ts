@@ -757,6 +757,21 @@ async function routingWhy(goalId: string): Promise<void> {
     [pid, day],
   );
   for (const r of items) console.log(`  items24h ${r.work_type} ${r.state} ${r.n}`);
+  // Each open planning judge item, its bin and that bin's dispatch intent: why an independent review or verification
+  // is not being worked (2026-12-01: six PLAN_VERIFY items QUEUED a day, their bins not visible by purpose above).
+  const judges = await db.all<Record<string, unknown>>(
+    `SELECT w.id AS item, w.work_type, w.state AS item_state, w.bin_id, b.state AS bin_state, b.kind, b.attempt_count, b.max_attempts,
+            b.lease_generation, b.dispatch_not_before, b.project_id AS bin_project,
+            (SELECT d.state || ' ' || COALESCE(d.last_error_kind, '-') || ' next ' || COALESCE(d.next_attempt_at, '-')
+               FROM bin_dispatch d WHERE d.bin_id = b.id ORDER BY d.lease_generation DESC LIMIT 1) AS intent,
+            (SELECT e.event_type || ' ' || COALESCE(e.outcome, '-') || ' ' || e.at || ' ' || SUBSTR(COALESCE(e.reason, ''), 1, 160)
+               FROM bin_events e WHERE e.bin_id = b.id ORDER BY e.at DESC LIMIT 1) AS last_event
+       FROM work_items w LEFT JOIN bins b ON b.id = w.bin_id
+      WHERE w.project_id = ? AND w.work_type IN ('PLAN_VERIFY', 'PLAN_REVIEW') AND w.state IN ('QUEUED', 'LEASED')
+      ORDER BY w.created_at`,
+    [pid],
+  );
+  for (const j of judges) console.log(`  judge ${JSON.stringify(j)}`);
   // Who researched and who verified each fragment, from the append-only lease history.
   const pairs = await db.all<{ fragment_id: string; fw: string | null; vw: string | null }>(
     `SELECT v.fragment_id,
