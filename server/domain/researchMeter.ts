@@ -353,3 +353,146 @@ export function moreComputeOf(x: { queueMedian: number | null; activeMedian: num
     costPerWorkerHourUsd: x.gpuHourly,
   };
 }
+
+// ------------------------------------------------------------------ the agent toolkit in the glass ball (release 02)
+
+/** One saved-source read (a SOURCE_READ project event's payload). */
+export interface SourceReadRow {
+  at: string;
+  from?: 'SAVED' | 'NETWORK' | 'UNREADABLE';
+  chars?: number;
+  changed?: boolean;
+  workItemId?: string | null;
+  /** A brain_fetch_source call's summary (one per call). */
+  batch?: { asked: number; fromSaved: number; fromNetwork: number; unreadable: number; charsAvailable: number; charsReturned: number; payloadChars: number; elapsedMs: number; query: boolean; contradictions: number };
+}
+
+/** One SAVED_SOURCE_CHANGED project event's payload. */
+export interface SourceChangeRow {
+  at: string;
+  urlKey: string;
+  retained: string[];
+  invalidated: string[];
+  unjudged: string[];
+  reopened: Array<{ opportunityId: string }>;
+}
+
+/** The eleven structural links an opening must establish (or state unknown) before it is qualified (release 02, item 8). */
+export const QUALIFYING_LINKS: ReadonlyArray<{ link: string; phrases: RegExp }> = [
+  { link: 'payer', phrases: /who pays|payer/i },
+  { link: 'reachable buyer', phrases: /reach|access|channel/i },
+  { link: 'problem and demand', phrases: /demand|buying evidence|problem/i },
+  { link: 'capture mechanism', phrases: /capture|mechanism/i },
+  { link: 'offer and price', phrases: /the price|offer/i },
+  { link: 'market volume', phrases: /volume|how many/i },
+  { link: 'acquisition path', phrases: /acquisition|conversion/i },
+  { link: 'fulfilment', phrases: /fulfil|deliver/i },
+  { link: 'costs and capacity', phrases: /cost|capacity|capital required/i },
+  { link: 'payment and settlement', phrases: /payment arrives|settle|cash date/i },
+  { link: 'obligations and exposure', phrases: /obligation|exposure|refund/i },
+];
+
+/**
+ * The toolkit's part of the research report: what was read and from where, what the reads cost in context, what
+ * changed under Brain's feet and what that moved, why each open question is worth asking, which link stops each held
+ * opening, and when decision-ready openings can be expected. Every figure names its rows.
+ */
+export function toolkitReading(input: {
+  now: string;
+  reads: readonly SourceReadRow[];
+  changes: readonly SourceChangeRow[];
+  needs: readonly NeedRow[];
+  decisions: readonly DecisionRow[];
+  claims: readonly ClaimRow[];
+  /** Decision value per opening from the latest funnel pass. */
+  decisionValue: ReadonlyMap<string, number>;
+  /** Fields of each opening already answered by an accepted, live claim (cash_card_facts). */
+  answered: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Openings ready for planning, with when they became so. */
+  ready: ReadonlyArray<{ opportunityId: string; at: string }>;
+  /** Fragments' active minutes (completed work), for time per task. */
+  taskMinutes: readonly number[];
+}) {
+  const single = input.reads.filter((r) => !r.batch);
+  const batches = input.reads.filter((r) => r.batch).map((r) => r.batch!);
+  const saved = single.filter((r) => r.from === 'SAVED').length;
+  const network = single.filter((r) => r.from === 'NETWORK').length;
+  const unreadable = single.filter((r) => r.from === 'UNREADABLE').length;
+  const charsRead = single.reduce((n, r) => n + (r.chars ?? 0), 0);
+  const charsReturned = batches.reduce((n, b) => n + b.charsReturned, 0);
+  const charsAvailable = batches.reduce((n, b) => n + b.charsAvailable, 0);
+  const tasks = new Set(single.map((r) => r.workItemId).filter(Boolean)).size;
+  const median = (xs: readonly number[]): number | null => {
+    if (!xs.length) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)]!;
+  };
+  // Open questions, each with the five things a question must say (release 02, item 5).
+  const latestVerdict = new Map<string, DecisionRow>();
+  for (const d of [...input.decisions].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt))) latestVerdict.set(d.opportunityId, d);
+  const open = input.needs.filter((n) => n.state === 'OPEN' || n.state === 'IN_PROGRESS' || n.state === 'QUEUED');
+  const questions = open.map((n) => {
+    const field = n.requestKey?.split(':')[2] ?? null;
+    const verdict = n.opportunityId ? latestVerdict.get(n.opportunityId) : undefined;
+    const value = n.opportunityId ? (input.decisionValue.get(n.opportunityId) ?? null) : null;
+    const answered = n.opportunityId && field ? input.answered.get(n.opportunityId)?.has(field) === true : false;
+    return {
+      needId: n.id,
+      opportunityId: n.opportunityId,
+      link: field,
+      decision: verdict ? `screening verdict ${verdict.verdict} (${verdict.reason}) can change when ${field ?? 'this'} is established` : n.opportunityId ? 'its first screening verdict waits on this' : null,
+      expectedValue: value,
+      whyEvidenceInsufficient: answered ? 'an accepted claim answers it: the question is moot and may be closed' : field ? `no accepted, live claim establishes ${field} for this opening` : n.blockedAction.slice(0, 160),
+      directed: Boolean(n.opportunityId && field),
+    };
+  });
+  // Which link holds each held opening (from the screening decision's own words).
+  const byLink = new Map<string, number>();
+  for (const d of latestVerdict.values()) {
+    if (!/HOLD|MISSING/i.test(`${d.verdict} ${d.reason}`)) continue;
+    const words = `${d.reason} ${d.detail ?? ''}`;
+    for (const l of QUALIFYING_LINKS) if (l.phrases.test(words)) byLink.set(l.link, (byLink.get(l.link) ?? 0) + 1);
+  }
+  const contested = input.claims.filter((c) => c.contradiction_state === 'CONTESTED').length;
+  const rejected = input.claims.filter((c) => !c.accepted).length;
+  const staleFromChange = input.changes.reduce((n, c) => n + c.invalidated.length, 0);
+  // Decision-ready openings: the measured rate over the last 7 days, and what it predicts for the openings advancing now.
+  const weekAgo = Date.parse(input.now) - 7 * 86_400_000;
+  const recentReady = input.ready.filter((r) => Date.parse(r.at) >= weekAgo).length;
+  const advancing = [...latestVerdict.values()].filter((d) => /ADVANCE|HOLD/i.test(d.verdict)).length;
+  const perDay = recentReady / 7;
+  return {
+    reads: {
+      network: measured(network, 'SOURCE_READ rows read from the network'),
+      saved: measured(saved, 'SOURCE_READ rows answered from a saved snapshot (no network read)'),
+      unreadable: measured(unreadable, 'SOURCE_READ rows the page could not be read for'),
+      reuseShare: derived(saved + network > 0 ? saved / (saved + network) : null, 'saved ÷ (saved + network) reads', 'share'),
+      charsRead: measured(charsRead, 'characters of page text the reads produced', 'chars'),
+      charsReturned: measured(batches.length ? charsReturned : null, 'characters brain_fetch_source returned to workers (query-directed excerpts)', 'chars'),
+      charsAvailable: measured(batches.length ? charsAvailable : null, 'characters the same pages held in full', 'chars'),
+      batchedCalls: measured(batches.length, 'brain_fetch_source calls'),
+      medianCallMs: measured(median(batches.map((b) => b.elapsedMs)), 'brain_fetch_source elapsed per call', 'ms'),
+      figureContradictions: measured(batches.length ? batches.reduce((n, b) => n + b.contradictions, 0) : null, 'figures flagged divergent across sources by compareFigures'),
+      tasks: measured(tasks, 'research work items that read sources'),
+    },
+    timePerTaskMinutes: measured(median(input.taskMinutes), 'median active minutes per completed research fragment', 'min'),
+    claims: {
+      accepted: measured(input.claims.filter((c) => c.accepted).length, 'research_claims accepted'),
+      rejected: measured(rejected, 'research_claims rejected by the gate'),
+      contradicted: measured(contested, 'research_claims in a CONTESTED contradiction'),
+      staleFromSourceChange: measured(staleFromChange, 'claims invalidated because their cited page changed'),
+    },
+    sourceChanges: input.changes.slice(0, 20).map((c) => ({ at: c.at, urlKey: c.urlKey, retained: c.retained.length, invalidated: c.invalidated.length, unjudged: c.unjudged.length, reopened: c.reopened.map((r) => r.opportunityId) })),
+    questions: {
+      open: questions.length,
+      undirected: questions.filter((q) => !q.directed).length,
+      list: [...questions].sort((a, b) => (b.expectedValue ?? -1) - (a.expectedValue ?? -1)).slice(0, 25),
+    },
+    stoppedByLink: [...byLink.entries()].map(([link, count]) => ({ link, count })).sort((a, b) => b.count - a.count),
+    decisionReady: {
+      ready: measured(input.ready.length, 'openings screened READY for planning'),
+      perDayLast7: derived(input.ready.length ? perDay : null, 'READY screenings in the last 7 days ÷ 7', 'per day'),
+      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings advancing or held ÷ the 7-day READY rate (a rate, not a promise)', 'days'),
+    },
+  };
+}
