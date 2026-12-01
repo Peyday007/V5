@@ -1698,7 +1698,9 @@ async function main(): Promise<void> {
       // 1. Before work: a derived requirement that adds the superseded 0.90 threshold.
       const before = await gate.referee(ctx('BEFORE_WORK', 'referee_before_work'), { kind: 'SPECIFICATION', ref: `demo:before:${stamp}`, carries: headerOf(gov), requirements: [{ requirementId: `DEMO-REF-${stamp}`, intentId: gov.intentId, intentVersion: gov.version, classification: 'DERIVED', statement: 'Planner readiness is accuracy ≥ 0.90 on the planningReliability suite.', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'restates the figure', acceptanceEvidence: 'evolution_results', forbiddenSubstitutes: [], affectedComponents: ['admin intent referee'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'admin-referee' } }] });
       show('1 before work: requirement adding a 0.90 threshold', before);
-      expect(before.verdict === 'REJECTED' && before.firstDivergence?.stage === 'BEFORE_WORK', 'before work: an unauthorized addition is REJECTED with its first divergence');
+      const added = before.divergences.find((x) => /UNAUTHORIZED|NEGATED|THRESHOLD|PROXY/.test(x.code));
+      console.log(`    and among its divergences: ${added ? `${added.code} — ${added.detail.slice(0, 200)}` : 'no addition found'}`);
+      expect(before.verdict === 'REJECTED' && before.firstDivergence?.stage === 'BEFORE_WORK' && !!added, 'before work: an unauthorized addition is REJECTED with its first divergence');
       // 2. Execution: the live goal's current revision, judged by its stamp; a stale artifact; a milestone optimizer.
       const st = await sp.planningState(planningGoal);
       const cur = st.current;

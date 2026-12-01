@@ -581,6 +581,14 @@ export async function ensureCampaign(
     [input.changeRequestId],
   );
   if (!row) throw new Error('factory: campaign vanished immediately after insert');
+  // Instruction fidelity (§128, release 02): a campaign carries the owner intent it was dispatched against, stamped once
+  // when it is created — the same header its bins carry — so its release is judged against that, never against
+  // whatever governs when the release is read.
+  if (result.changes === 1) {
+    const { envelopeIntent } = await import('../services/intent/registry.ts');
+    const stamp = envelopeIntent().governing;
+    if (stamp) await (await import('./intents.ts')).insertBinding({ artifactKind: 'SPECIFICATION', artifactRef: `campaign:${row.id}`, intent: stamp, requirementIds: [] });
+  }
   return { campaign: mapCampaign(row), created: result.changes === 1 };
 }
 

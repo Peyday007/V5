@@ -92,6 +92,12 @@ describe('2. during execution', () => {
     expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('optimizes: milestoneOf(view.changeRequest.objective)');
     expect(fs.readFileSync('server/mcp/engineeringTools.ts', 'utf8')).toContain("stage: 'BEFORE_WORK'");
   });
+  it('a Factory campaign is stamped when it is created and released only against that stamp', () => {
+    expect(fs.readFileSync('server/repos/factory.ts', 'utf8')).toContain("artifactRef: `campaign:${row.id}`, intent: stamp");
+    const plan = fs.readFileSync('server/services/factory/release/plan.ts', 'utf8');
+    expect(plan).toContain('listBindings({ artifactRef: fidelity.refereeRef.campaign(campaign.id) }))[0]?.intent ?? null');
+    expect(plan).not.toContain('carries: envelopeIntent().governing');
+  });
   it('a review of a revision produced against another intent is refused, not recorded', () => {
     expect(fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8')).toMatch(/instruction referee REJECTED this review/);
   });
