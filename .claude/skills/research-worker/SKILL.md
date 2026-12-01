@@ -48,6 +48,10 @@ passage establishes, and writing claims.
    pipeline converts them); never another fetcher or converter.
 5. **Read in one batch, by question.**
    `brain_fetch_source({work_item_id, urls:[…≤8], query:"<the fragment's question, condensed to its lanes>"})`.
+   A planning session answering an open question from `brain_planning_context` names
+   `goal_id` and `need_id` instead of `work_item_id`, then submits through
+   `brain_planning_research`; an independent verifier's `brain_planning_verify_research`
+   is the evidence gate.
    You get per source: `excerpts` (with `qualifier:true` on a caveat kept beside its
    sentence), `figures`, `saved` provenance, and `figuresCompared` across sources with
    `divergent:true` where they disagree. A page another fragment read today costs no

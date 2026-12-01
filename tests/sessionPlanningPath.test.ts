@@ -425,6 +425,22 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect((await import('../server/services/planning/sessionPlanning.ts')).PLAN_VERIFY_WORK).toBe('PLAN_VERIFY');
   }, 240_000);
 
+  it('a planning session reads sources for an open question through the saved-source toolkit, with the authority its research needs and nothing wider (production, 2026-12-01: no work item, so brain_fetch_source was closed to planning research)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { findTool } = await import('../server/mcp/tools.ts');
+    const tool = findTool('brain_fetch_source')!;
+    const open = await svc.openQuestions(goalId);
+    expect(open.length).toBeGreaterThan(0);
+    const operator = { type: 'HUMAN', id: 'usr_operator_fetch', isBrainAdmin: true, memberships: [] } as never;
+    const out = (await tool.run({ goal_id: goalId, need_id: open[0]!.needId, url: 'https://brain-fetch-source-test.invalid/' }, { principal: operator, requestId: 'r' } as never)) as unknown as { projectId: string; value: { source: { readable: boolean; reason: string } } };
+    expect(out.projectId).toBe(world.projectId);
+    expect(out.value.source).toMatchObject({ readable: false, reason: 'DNS_FAILED' });
+    // A question that is not open on this goal, and a reader without planning write, both read as not found.
+    await expect(tool.run({ goal_id: goalId, need_id: 'cnd_not_a_question', url: 'https://brain-fetch-source-test.invalid/' }, { principal: operator, requestId: 'r' } as never)).rejects.toThrow();
+    const reader = { type: 'WORKER', id: 'wkr_reader_only', memberships: [{ active: true, projectId: world.projectId, scopes: ['project:read'] }] } as never;
+    await expect(tool.run({ goal_id: goalId, need_id: open[0]!.needId, url: 'https://brain-fetch-source-test.invalid/' }, { principal: reader, requestId: 'r' } as never)).rejects.toThrow();
+  }, 240_000);
+
   it('a verification whose bin used every attempt is moved to a fresh bin with the same independence, at most three times, keeping the old bin (production, 2026-12-01: six PLAN_VERIFY items stranded under NEEDS_HUMAN bins)', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const { createWorker } = await import('../server/repos/identity.ts');

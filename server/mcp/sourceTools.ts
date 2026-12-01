@@ -57,6 +57,33 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return out;
 }
 
+/**
+ * What licenses a read: a live lease on a research work item, or an open research question of a planning goal whose
+ * planning the principal may write — the research Brain handed a planning session (production, 2026-12-01: a session
+ * answering the selected opening's open question held no work item, so the saved-source reader was closed to it and
+ * the Agent Toolkit could not serve the planning research it exists for). Anything else reads as not found (invariant 23).
+ */
+async function researchAuthority(principal: Parameters<McpTool['run']>[1]['principal'], args: Record<string, unknown>): Promise<{ kind: 'work_item' | 'cash_need'; id: string; projectId: string }> {
+  if (typeof args['work_item_id'] === 'string' && args['work_item_id']) {
+    const workerId = workerOnly(principal);
+    const item = await requireOwnedItem(principal, requiredString(args, 'work_item_id'), 'research:read');
+    if (!item) throw notFoundError();
+    const live = item.state === 'LEASED' && item.workerId === workerId && item.leaseExpiresAt !== null && Date.parse(item.leaseExpiresAt) > Date.now();
+    // An item this worker does not hold reads exactly like one that does not
+    // exist (invariant 23): a credential is not a licence to make Brain fetch.
+    if (!live) throw notFoundError();
+    return { kind: 'work_item', id: item.id, projectId: item.projectId };
+  }
+  const goalId = requiredString(args, 'goal_id');
+  const needId = requiredString(args, 'need_id');
+  const { goalProject, authorizePlanningWrite } = await import('./planningTools.ts');
+  const projectId = await goalProject(goalId);
+  await authorizePlanningWrite(principal, projectId, goalId);
+  const { openQuestions } = await import('../services/planning/sessionPlanning.ts');
+  if (!(await openQuestions(goalId)).some((q) => q.needId === needId)) throw notFoundError();
+  return { kind: 'cash_need', id: needId, projectId };
+}
+
 export const fetchSourceTool: McpTool = {
   name: 'brain_fetch_source',
   title: 'Read public sources through Brain',
@@ -68,13 +95,17 @@ export const fetchSourceTool: McpTool = {
     'to receive only the sentences bearing on it, the qualifications attached to them and the figures they state ' +
     '(optionally filtered by figure_min/figure_max/figure_unit), with figures compared across sources and divergent ' +
     'ones flagged; give `full: true` for the whole text as well. `urls` reads up to 8 pages in one call; identical ' +
-    'texts are reported once. You must hold a live lease on the research work item you name. Only public http(s) ' +
+    'texts are reported once. You must hold a live lease on the research work item you name — or, for a planning ' +
+    'session answering an open question (brain_planning_context lists them), name goal_id and need_id instead: the ' +
+    'same authority brain_planning_research needs. Only public http(s) ' +
     'addresses on ports 80/443 are read. An unreadable page comes back with readable:false and the reason — submit ' +
     'the claim with its retrieval state set, never an inferred page. Cite the excerpt verbatim as returned.',
   inputSchema: {
     type: 'object',
     properties: {
       work_item_id: { type: 'string', description: 'The research item you hold a live lease on.' },
+      goal_id: { type: 'string', description: 'With need_id, instead of work_item_id: the goal whose open planning question this read answers.' },
+      need_id: { type: 'string', description: 'With goal_id: the open research question (brain_planning_context `questions`).' },
       url: { type: 'string', description: 'One public http(s) URL to read.' },
       urls: { type: 'array', items: { type: 'string' }, maxItems: MAX_BATCH, description: 'Up to 8 public URLs read in one call.' },
       query: { type: 'string', description: 'The question the pages are read for: returns the sentences that bear on it instead of whole pages.' },
@@ -84,22 +115,11 @@ export const fetchSourceTool: McpTool = {
       figure_max: { type: 'number', description: 'Only figures at or below this value.' },
       figure_unit: { type: 'string', description: 'Only figures in this unit: a currency code (USD), "%", or the counted word.' },
     },
-    required: ['work_item_id'],
     additionalProperties: false,
   },
   annotations: { title: 'Read public sources through Brain', ...READ_ONLY, openWorldHint: true },
   run: async (args, { principal }) => {
-    const workerId = workerOnly(principal);
-    const item = await requireOwnedItem(principal, requiredString(args, 'work_item_id'), 'research:read');
-    if (!item) throw notFoundError();
-    const live =
-      item.state === 'LEASED' &&
-      item.workerId === workerId &&
-      item.leaseExpiresAt !== null &&
-      Date.parse(item.leaseExpiresAt) > Date.now();
-    // An item this worker does not hold reads exactly like one that does not
-    // exist (invariant 23): a credential is not a licence to make Brain fetch.
-    if (!live) throw notFoundError();
+    const item = await researchAuthority(principal, args);
     const listed = Array.isArray(args['urls']) ? (args['urls'] as unknown[]).filter((u): u is string => typeof u === 'string') : [];
     const single = typeof args['url'] === 'string' ? (args['url'] as string) : null;
     const urls = [...new Set([...(single ? [single] : []), ...listed].map((u) => u.trim().slice(0, 2048)).filter(Boolean))];
@@ -190,7 +210,7 @@ export const fetchSourceTool: McpTool = {
       .then((m) =>
         m.recordEvent({
           projectId: item.projectId,
-          entityType: 'work_item',
+          entityType: item.kind,
           entityId: item.id,
           eventType: 'SOURCE_READ',
           payload: { batch: { ...value.reads, elapsedMs: Date.now() - started, query: Boolean(query), contradictions: (figuresCompared ?? []).filter((c) => (c as { divergent?: boolean }).divergent).length }, workItemId: item.id },
