@@ -36,7 +36,7 @@ drift). This file records what the ledger cannot: decisions, what is still open,
 ## Decisions
 
 - **The lessons are reviewed code; run-time events are one append-only table.** `domain/failureMemory.ts` holds the
-  families, the thirty seed observations (with evidence level, sources, cascade), seventeen mechanisms (cause status,
+  families, the thirty seed observations (with evidence level, sources, cascade), twenty mechanisms (cause status,
   invariant, checks and their owners, tests, repair, status, reopening conditions), structured matching, the
   deterministic checks, classification/routing and the report. A lesson in code survives restores, compaction and new
   sessions, and its check *is* the enforcement. `failure_events` (migration 166 / pg 157) holds what happened:
@@ -143,7 +143,34 @@ repository's last releases — Postgres suite ≈ 25–35 min, Deploy ≈ 25–4
 - `npx tsx scripts/program-map-failure-prevention.ts` → ok, 117 items, 0 omitted.
 - `npx vitest run tests/failureMemory.test.ts tests/failureMemoryJourney.test.ts tests/failurePreventionLedger.test.ts`.
 - `npm run typecheck`; `npm run test:impacted` on the branch.
-- Release (PR, Postgres suite, Deploy, production reading): appended below by the release.
+- Targeted tests of every changed service before merge: 21 files, 359 passed, 0 failed (engineering policy/guard/cycle,
+  improvement loop, planning continuation/cycle, session planning path, research core/journey, answers, migrations,
+  structural guards). The broad `test:impacted` selection (183 files) was stopped after 25 min at 3 files on 4 cores; the
+  full gate below covers it. The failure-memory tests also passed against a local Postgres (`scripts/test-postgres.sh`).
+- PR #1435 → `03106b2` (merged 2026-12-01 02:00Z). Its Postgres suite (46557765899) and Deploy (46557830131) were
+  superseded by #1436 / #1437 landing on top (the Deploy reported success but deployed nothing — the release guard
+  refuses a tip the branch moved past).
+- Full gate on `7894ba2` (contains 03106b2): Postgres suite 46560667492 — 8/8 shards **success**.
+- Deploy 46561287312 on `7894ba2`: SQLite gate 4/4, Deploy to Fly **success**.
+
+### Production reading (LIVE, 2026-12-01T03:45Z, goals.yml 46566250678, artifact `goals`)
+
+`SERVING_REVISION 7894ba256abbe50a09be2fb46ef708226929388c`; `brain_planning_report` for goal
+`wst_a5329340d2314da7b898`, `errors: []`, new section `failureMemory`:
+
+| field | value |
+|---|---|
+| catalog | 20 mechanisms, 30 seeded observations |
+| lessons consulted on this goal since release | M-INHERITED-CONSTRAINT, M-WORK-WITHOUT-ROUTE, M-LOST-HANDOFF, M-NO-OUTCOME-PROGRESS, M-PROGRESS-CONFLATION |
+| checks executed | 6 (CONTRACT_TERMS_SOURCED@ASSIGNMENT, BINLESS_PLANNING_WORK, DEPENDENCY_STILL_LIVE, OUTCOME_PROGRESS, EXHAUSTED_NOT_SATISFIED ×2) |
+| prevented / detected / investigations | 0 / 0 / 0 — this goal's terms are sourced, its queued work is on bins, no wait is on lost work |
+| false positives | 0 |
+| overhead | 299 ms of checking over the passes read |
+| not yet invoked on this goal | acceptance, completion and recovery checks: no research was verified, no plan finalized and no pass failed on it since the release; they run when those events happen (shown in `neverInvoked`, so a check that never runs stays visible) |
+
+So the planning cycle's assignment and monitoring checks are live on a real goal on the goal tick. The research cycle's
+checks run on the funnel pass and the answer pass in the same release; their production rows were not in this goal's
+read (the funnel's next due pass, and any answer application, record them).
 
 ## Next actions
 
