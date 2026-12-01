@@ -631,12 +631,13 @@ async function raiseQuestions(reading: Parameters<typeof import('../goals/pathRe
  * quantity's name says which: price → OFFER_AND_PRICE, homes or volume → MARKET_VOLUME, cost → ECONOMICS…). A
  * conversion figure is the plan's own test and is not asked of research (§3b). Read from the revision record only.
  */
-export async function revisionPlanOpenings(goalId: string): Promise<{ opportunityId: string; title: string; links: ChainLink[] }[]> {
+export async function revisionPlanOpenings(goalId: string): Promise<{ opportunityId: string; title: string; links: ChainLink[]; estimates: { name: string; link: ChainLink }[] }[]> {
   const { estimateLink } = await import('../../domain/planningCycle.ts');
   const latest = (await revisions(goalId)).at(-1);
   if (!latest) return [];
-  const links = [...new Set((latest.quantities ?? []).filter((q) => q.status === 'ESTIMATE').map((q) => estimateLink(q.name)).filter((l): l is string => !!l && l !== 'CONVERSION'))] as ChainLink[];
-  return latest.strategy.opportunityIds.map((id) => ({ opportunityId: id, title: latest.strategy.title, links }));
+  const estimates = (latest.quantities ?? []).filter((q) => q.status === 'ESTIMATE').flatMap((q) => { const link = estimateLink(q.name); return link && link !== 'CONVERSION' ? [{ name: q.name, link: link as ChainLink }] : []; });
+  const links = [...new Set(estimates.map((e) => e.link))];
+  return latest.strategy.opportunityIds.map((id) => ({ opportunityId: id, title: latest.strategy.title, links, estimates }));
 }
 
 export const BRAIN_CALL_BUDGET_MS = 45_000;
