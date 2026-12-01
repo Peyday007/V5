@@ -176,7 +176,21 @@ Production readings (Admin workflow, production machine):
 |---|---|
 | 46631789013 `intent show` | five owner intents stored with exactly the registry's digests; `INT-PLANNER-READINESS` v2 `0cfb9f16…f94a98` governing, v1 superseded; `INT-PLANNING-SYSTEM` v2 governing (release 02); six artifacts STALE with their reason (COMPLETION-SPEC v1, the suite's 0.9 target, the readiness criterion, the planning-system ledger's readiness claims, the 0.90 forecast, the postcard readiness date); `HIST-PLANNER-RELIABILITY-090` REFUSED |
 | 46631924914 `intent demonstrate` (first release) | both reports carry v2 `0cfb9f16…`; each goal's work bound CURRENT to it; the 0.90 requirement REFUSED (NEGATED_SOURCE, PLANNER_THRESHOLD_NOT_OWNER); a sourced derived requirement VALID; a v1 completion claim REFUSED STALE_INTENT; the stale bindings listed with reasons; **and the starter goal's live contract v3 found carrying a $1 stand-in target and $2,000 / $300 inherited limits that the first release passed** (repaired in #1456) |
+| 46671678735 `intent demonstrate` (after #1464) | **ADMIN: OK.** Both reports v2 `0cfb9f16…`, each goal's work bound CURRENT; the 0.90 requirement REFUSED; the real contract path refuses an imported $2,000 (HISTORICAL_AS_CURRENT); a sourced derived requirement VALID; a v1 completion claim REFUSED STALE_INTENT; six artifacts invalidated with reasons; both reports show 6 conflicts and the governing source; the finish gate refuses a proxy DONE and a stale DONE; corpus 28/28 on production's stored intents |
+| 46672458185 `intent resume` | **ADMIN: OK.** Contract v4 (no target, no inherited caps) governs; planning ACTIVE (131 useful actions) and the research funnel pass recorded, both under v2 |
 | 46643921237 / 46645432113 (after #1456) | Brain corrected the live contract itself: **v3 (target 100, total 200000, pre-proof 30000) → v4 (all null)**; planning resumed ACTIVE under v2; the research funnel pass recorded under v2 |
+
+## Final report
+
+- **Governing intent:** `INT-PLANNER-READINESS` v2, digest `0cfb9f16b2873e4f9e19e915e75530da8d5dad39adbee5f56ed27ee643f94a98`, the owner's correction verbatim (`release-01.md`, AUTHORITATIVE OWNER CORRECTION). Beside it: `INT-PLANNING-SYSTEM` v2 `5ee846a6…` (release 02), `INT-FINANCIAL-90` v1 `c8c22171…`, `INT-INSTRUCTION-FIDELITY` v1 `c2dcf875…`.
+- **Root cause:** see *Root cause* above.
+- **Changed owners and integration points:** §128 and the ledger's IF-F rows.
+- **Policies and rejected mutations:** the twelve owner policies (P01–P12); the corpus — 15 owner mutations and 6 audit bypasses refused, 7 controls accepted — run on production (28/28).
+- **Independent audit:** see *Independent audit* above. The second round still said FAIL; findings are marked RESOLVED, PARTIAL or OPEN.
+- **Tests and live production evidence:** see *Evidence* above.
+- **Invalidated artifacts:** COMPLETION-SPEC v1, the suite's 0.9 target, the PLANNER_RELIABILITY criterion, the planning-system ledger's 0.90 readiness claims, the 0.90 readiness forecast, the postcard readiness date, the planningReliability evolution experiments, and `HIST-PLANNER-RELIABILITY-090`. Each one is kept and marked with why it is invalid.
+- **Resumed state:** the starter goal's contract v4 (no $1 target, no inherited $2,000 or $300). Planning is ACTIVE under v2, and research funnel passes are recorded under v2.
+- **Corrected forecast:** see *Forecast* below.
 
 ## Next actions
 
