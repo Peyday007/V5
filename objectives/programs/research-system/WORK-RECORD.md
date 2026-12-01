@@ -199,3 +199,102 @@ the same digest were never rewritten, so the allocation never reached the record
   - concentration 100% in shared-outreach.
 - **The GPU lane** at 22:06: 46 jobs accepted in 24 h (36 in the last hour), 58.4 jobs per running hour, 167 accepted
   per dollar, $0.32 spent; idle once the queue empties.
+
+## Release 02 (2026-12-01): the agent toolkit team in the research and opportunity glass ball
+
+Owner's text verbatim: `release-02.md`. Delivered in #1449 (ed631bc), which reached Fly with production 4360640
+(Deploy 46625409418), and in this record's PR.
+
+**Reused, not rebuilt.** Every source read already goes through one path:
+- `readSourceSaved` for the server and free-lane workers;
+- `brain_fetch_source` for Claude sessions;
+- the existing document pipeline for PDF, DOCX and OCR.
+
+No fetcher, cache, crawler or converter was added. Versioning (a new snapshot row with the old one superseded) and
+query-directed excerpts with `compareFigures` (§126) were already in place. The research-worker skill is the worker
+template: decision first, reuse before downloading, batched query reads, contradictions reported and never averaged,
+honest blocks, and no self-approval.
+
+**Added.**
+1. `services/sources/changes.ts` follows a changed page to everything resting on it: claims citing it are judged
+   against the new text. A claim stays RETAINED when its passage is still on the page; it is INVALIDATED (stale, never
+   deleted) when the passage is gone, and UNJUDGED when the passage was never quoted from that page. Every opening
+   whose card rests on a moved claim is reopened through the reconsideration queue, and every goal planning on the
+   project gets `RESEARCH_SOURCE_CHANGED`, naming the plan reading that chose a reopened opening.
+2. Every read records `SOURCE_READ` (saved, network or unreadable, with characters and the batch's elapsed time and
+   contradictions).
+3. `brain_research_report` has two new sections:
+   - `toolkit`: reads; reuse share; characters read, available and returned; time per task; accepted, rejected,
+     contradicted and stale claims; source changes; each open question with its opening, link, decision,
+     expected value and why saved evidence does not answer it; openings stopped by each missing link; and the
+     decision-ready rate and forecast;
+   - `planningHandoff`: the eleven links for every opening ready for planning, each ESTABLISHED, ESTIMATE or UNKNOWN.
+4. Toolkit failures go to the shared failure memory: `source_snapshot_save` and `source_change_propagation`.
+
+**Live production evidence** (`brain_research_report`, goal `wst_a5329340d2314da7b898`, read 2026-12-01T12:33:56Z):
+- `toolkit.reads`: 15 network, 1 saved, 6 unreadable over 6 batched calls. 248,750 characters read; 46,399 returned to
+  workers as query-directed excerpts, 18.7% of the full text. Median call 14.9 s; 2 figure contradictions flagged.
+- **Changed pages on production:**
+
+  | Page | Changed at | Claims retained | Claims unjudged | Openings reopened |
+  |---|---|---|---|---|
+  | `https://docs.stripe.com/payouts` | 11:29:10 | 20 | 11 | 10 |
+  | `https://support.google.com/business/answer/7353941` | 11:29:09 | 3 | 0 | 0 |
+
+  On the Stripe page, the 11 unjudged claims had passages never quoted from that text. Among the reopened openings is
+  `cop_7833dae610d14a429ab7`, the opening the stored allocation chose.
+- `toolkit.claims`: 3,869 accepted, 1,131 rejected, 25 contested, 0 stale from a source change.
+- `toolkit.questions`: 394 open, 102 undirected. Each directed question names its opening, link, the screening decision
+  it can change, its expected value and why no accepted live claim answers it.
+- `toolkit.stoppedByLink`:
+
+  | Missing link | Openings stopped |
+  |---|---|
+  | payment and settlement | 502 |
+  | costs and capacity | 440 |
+  | offer and price | 396 |
+  | payer | 273 |
+
+- `planningHandoff`: `cop_6ec9dafa33f44c268b1d` (Campo Brokers):
+  - ESTABLISHED (6): payer, reachable buyer, problem and demand, market volume, acquisition path, payment and settlement;
+  - ESTIMATE (5): capture mechanism, offer and price, fulfilment, costs and capacity, obligations and exposure, each
+    with what would resolve it;
+  - UNKNOWN: none.
+- **Honest rejection.** `cop_919164ea776b44818ba9` is held `HOLD: MISSING_FACTS — the price, when payment arrives,
+  capital…`. 50 openings are stopped, each by its named reason.
+- **A real fragment through the toolkit.** `wki_2c05849f319f4307a22a` ("Qualify: One-Time Google Business Profile
+  Optimization", Maine) was completed at 11:30 by a free-lane worker with 11 sourced claims:
+  - lanes: price, cost, fulfiller, timing, eligibility, contact mode, disqualifier, comparable demand, buyer volume
+    (unread) and effort;
+  - its finding: the named payer already buys from the incumbent One Firefly, since January 2025.
+
+  This session's own lease on that item had expired during a worker restart; the queue redelivered it rather than
+  holding it.
+- **Independent verification.** RESEARCH_VERIFY items are queued separately (`wki_ae824ec6996d4e2487cb`, …) and are
+  claimed by a different principal. The gate records 939 claims as VERIFIED.
+- **Governing intent (R130).** The instruction-fidelity control plane now exists (§128, built by another session).
+  This report carries its intent block: governing `INT-PLANNER-READINESS` v2, digest `0cfb9f16…f94a98`; policy
+  source `INT-INSTRUCTION-FIDELITY` v1. Nothing was duplicated here.
+- **Spending.** None for this release: no customer contact, account creation or paid GPU use beyond the standing
+  $0.22/h research pod.
+
+**Defect found on production and fixed in this record's PR.** `toolkit.decisionReady.ready` read 0 while
+`found.readyForPlanning` listed one opening. It counted screening verdicts matching READY, which screening never
+produces. It now reads the funnel passes' `ready` lists, counting each opening once at the first pass that found it
+ready (`readyFromPasses`, tested).
+
+**Bench** (`scripts/research-toolkit-bench.ts --case bench/researchToolkit/case.json`):
+
+| | Previous path | Integrated path |
+|---|---|---|
+| Network reads | 12 | 8 (repeats answered from the saved store) |
+| Characters to the worker | 124,588 | 52,283 |
+| Elapsed | 8,541 ms | 1,002 ms |
+| Load-bearing passages retained | — | 14/14 |
+
+Verified claims and qualified openings are read from the production report above. The bench found no regression.
+`npm run toolkit:check` passed, including the Context7 live check.
+
+**Known CI fault (not this release's code).** `tests/rehearsalPositive.test.ts` fails intermittently in the full SQLite
+suite: Deploy runs on c21590d (before this release) and on ed631bc. Each time the audit candidate's lower bound read
+0% with `deliveryCents` 0. Run alone it passes 6/6 (283 s), so the failure depends on load.

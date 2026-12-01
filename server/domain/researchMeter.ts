@@ -490,9 +490,9 @@ export function toolkitReading(input: {
     },
     stoppedByLink: [...byLink.entries()].map(([link, count]) => ({ link, count })).sort((a, b) => b.count - a.count),
     decisionReady: {
-      ready: measured(input.ready.length, 'openings screened READY for planning'),
-      perDayLast7: derived(input.ready.length ? perDay : null, 'READY screenings in the last 7 days ÷ 7', 'per day'),
-      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings advancing or held ÷ the 7-day READY rate (a rate, not a promise)', 'days'),
+      ready: measured(input.ready.length, 'openings a research funnel pass found ready for planning'),
+      perDayLast7: derived(input.ready.length ? perDay : null, 'openings first found ready in the last 7 days ÷ 7', 'per day'),
+      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings advancing or held ÷ the 7-day ready rate (a rate, not a promise)', 'days'),
     },
   };
 }
