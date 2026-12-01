@@ -1197,6 +1197,19 @@ function noteStuckTick(): void {
       outcome: 'ABANDONED',
       reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
     }).catch(() => undefined);
+    // An execution defect in Brain, investigated through the shared failure memory (§129).
+    void import('../failureMemory/guard.ts')
+      .then(({ reportFailure }) =>
+        reportFailure({
+          cycle: 'ENGINEERING',
+          entryPoint: 'RECOVERY',
+          goalId: null,
+          operation: 'dispatch_tick_abandoned',
+          message: `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`,
+          classification: null,
+        }),
+      )
+      .catch(() => undefined);
     running = false;
   }
 }

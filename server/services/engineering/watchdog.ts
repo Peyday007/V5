@@ -181,6 +181,17 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
         actorId: 'engineering:watchdog',
       });
       intervened = true;
+      // And into the shared failure memory (§129, assignment section 5): an execution defect is investigated and
+      // routed like any other, not only recorded as an intervention. Coalesced per operation, never thrown.
+      const { reportFailure } = await import('../failureMemory/guard.ts');
+      await reportFailure({
+        cycle: 'ENGINEERING',
+        entryPoint: 'MONITORING',
+        goalId: null,
+        operation: 'dispatch_idle_with_executable_work',
+        message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
+        classification: null,
+      });
     }
     if (options.continueWork !== false) {
       const tick = await dispatchTick();

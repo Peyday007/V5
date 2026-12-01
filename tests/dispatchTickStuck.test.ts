@@ -54,5 +54,11 @@ describe('a dispatch tick that never settles', () => {
     expect(callsAfterHang).toBeGreaterThan(0);
     stuck = await original<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_TICK_ABANDONED'", []);
     expect(Number(stuck[0]?.n ?? 0)).toBe(1);
+    // And the defect is investigated through the shared failure memory, not only recorded.
+    const investigated = await original<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'dispatch_tick_abandoned'",
+      [],
+    );
+    expect(Number(investigated[0]?.n ?? 0)).toBe(1);
   });
 });
