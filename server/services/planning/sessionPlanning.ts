@@ -214,6 +214,7 @@ const fidelity = async () => {
     intentGate: (ctx: Parameters<typeof g.intentGate>[0], claim: Parameters<typeof g.intentGate>[1], intentId: string = id) => g.intentGate(ctx, claim, intentId),
     auditAndRoute: (ctx: Parameters<typeof g.auditAndRoute>[0], input: Parameters<typeof g.auditAndRoute>[1], intentId: string = id) => g.auditAndRoute(ctx, input, intentId),
     bindArtifact: (kind: Parameters<typeof g.bindArtifact>[0], ref: string, requirementIds: string[] = [], intentId: string = id) => g.bindArtifact(kind, ref, requirementIds, intentId),
+    reportIntentBlock: (scopeRef?: string, intentId: string = id) => g.reportIntentBlock(scopeRef, intentId),
   };
 };
 const intentBlock = async (goalId: string) => (await fidelity()).reportIntentBlock(goalId).catch(() => null);
@@ -1972,7 +1973,10 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   }
   const active = rev ? activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author) : [];
   for (const dissent of active.filter((r) => r.verdict === 'REVISE')) blockers.push(`unresolved independent review by ${principalOf(dissent.reviewer.id)}: ${dissent.reasons.slice(0, 240)}`);
-  const review = active.filter((r) => r.verdict === 'PASS').pop() ?? null;
+  // Release 03: a PASS the instruction gate refused when it was recorded carries no approval here either.
+  const refused = await refusedPasses(input.goalId);
+  for (const r of active.filter((x) => x.verdict === 'PASS' && refused.has(`${x.revisionId}|${x.at}`))) blockers.push(`the independent PASS by ${principalOf(r.reviewer.id)} was refused by the instruction gate when recorded; it approves nothing`);
+  const review = active.filter((r) => r.verdict === 'PASS' && !refused.has(`${r.revisionId}|${r.at}`)).pop() ?? null;
   if (!review) blockers.push('no independent PASS review of this exact revision; an author review is not independent');
   else {
     const { reviewProblem } = await import('../../domain/planReady.ts');
@@ -2047,7 +2051,17 @@ export async function sessionReviewFor(goalId: string): Promise<{ review: PlanRe
   if (!state?.current) return { review: null, planDigest: null };
   const rev = state.final?.plan ?? state.current;
   const active = activeIndependentReviews(state.reviews.filter((r) => r.revisionDigest === rev.digest && r.revisionId === rev.revisionId), rev.author);
-  return { review: active.find((r) => r.verdict === 'REVISE') ?? active.filter((r) => r.verdict === 'PASS').pop() ?? active.pop() ?? null, planDigest: rev.digest };
+  // Release 03: a refused PASS is not an independent review of the plan (`refusedPasses`).
+  const refused = await refusedPasses(goalId);
+  const counted = active.map((r) => (r.verdict === 'PASS' && refused.has(`${r.revisionId}|${r.at}`) ? { ...r, verdict: 'REVISE' as PlanReview['verdict'], reasons: `refused by the instruction gate when recorded (the plan it approved is structurally incomplete): ${r.reasons}` } : r));
+  return { review: counted.find((r) => r.verdict === 'REVISE') ?? counted.filter((r) => r.verdict === 'PASS').pop() ?? counted.pop() ?? null, planDigest: rev.digest };
+}
+
+/** Reviews recorded as PASS that the instruction gate refused (a structurally incomplete plan approved), keyed `revisionId|at`. */
+export async function refusedPasses(goalId: string): Promise<Set<string>> {
+  return new Set((await events(goalId, PLANNING_EVENTS.review))
+    .filter((e) => (e.detail['review'] as PlanReview | undefined)?.verdict === 'PASS' && (e.detail['intent'] as { verdict?: string } | null | undefined)?.verdict === 'REFUSE')
+    .map((e) => `${(e.detail['review'] as PlanReview).revisionId}|${(e.detail['review'] as PlanReview).at}`));
 }
 
 /** Link an opening the session relies on (e.g. one filed by discovery) to the goal, so context and checks see it. */
@@ -2306,7 +2320,12 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   // Research through the research owner: the need gets its idea, and the standing grant decides whether it runs.
   const { getNeed } = await import('../../repos/cashPortfolio.ts');
   const { startNeedWork } = await import('../cash/operate.ts');
-  for (const a of c.actions.filter((x) => x.kind === 'RESEARCH_QUESTION' && x.state === 'READY')) {
+  // Release 03: research dispatch is judged first — an unreadable or rejecting referee holds it (recorded), and the
+  // rest of the continuation proceeds.
+  const readyResearch = c.actions.filter((x) => x.kind === 'RESEARCH_QUESTION' && x.state === 'READY');
+  const researchGov = readyResearch.length ? await (await fidelity()).governing().catch(() => null) : null;
+  const researchHeld = readyResearch.length ? await refereeHold(goalId, 'dispatch_research', 'EXECUTION', { kind: 'TASK', ref: `research-dispatch:${goalId}:${digestOf(readyResearch.map((a) => a.key).sort()).slice(0, 16)}`, carries: researchGov ? { intentId: researchGov.intentId, version: researchGov.version, digest: researchGov.digest } : null, optimizes: 'PLAN_CONSTRUCTION' }) : null;
+  for (const a of researchHeld ? [] : readyResearch) {
     const need = await getNeed(a.subject);
     if (!need) continue;
     const r = await startNeedWork(need, 'RESEARCH');
@@ -2365,9 +2384,12 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
     if (existing) queued.stopItem = { id: existing.id, created: false };
     else {
       const author = c.authorPrincipal ?? 'unknown';
-      const binId = await reviewBin({ goalId, projectId, title: `Challenge the proposed stop of goal ${goalId} (round ${c.stopRound + 1})`, instructions: STOP_REVIEW_INSTRUCTIONS, independentOf: author, outputs: ['one brain_planning_review with stop_key'] });
+      // Release 03: the stop reviewer receives the owner's governing words verbatim, and the item carries them.
+      const stopIntent = await (await fidelity()).governing().catch(() => null);
+      const stopInstructions = STOP_REVIEW_INSTRUCTIONS + (stopIntent ? reviewIntentSection(stopIntent) : '');
+      const binId = await reviewBin({ goalId, projectId, title: `Challenge the proposed stop of goal ${goalId} (round ${c.stopRound + 1})`, instructions: stopInstructions, independentOf: author, outputs: ['one brain_planning_review with stop_key'] });
       const exhausted = c.actions.filter((a) => a.state === 'EXHAUSTED').map((a) => ({ key: a.key, kind: a.kind, subject: a.subject, why: a.why }));
-      const item = await enqueueWork({ projectId, binId, workType: PLAN_REVIEW_WORK, payload: { goalId, revisionId: c.facts.revisionId, stop: true, stopKey: c.stopKey, round: c.stopRound, authorPrincipal: author, exhausted, instructions: STOP_REVIEW_INSTRUCTIONS }, requiredScopes: ['project:read', 'queue:complete'], correlationId: correlation, createdByType: 'SYSTEM', createdById: 'session-planning' });
+      const item = await enqueueWork({ projectId, binId, workType: PLAN_REVIEW_WORK, payload: { goalId, revisionId: c.facts.revisionId, stop: true, stopKey: c.stopKey, round: c.stopRound, authorPrincipal: author, exhausted, instructions: stopInstructions, ownerIntent: stopIntent ? { intentId: stopIntent.intentId, version: stopIntent.version, digest: stopIntent.digest, verbatim: stopIntent.verbatim } : null }, requiredScopes: ['project:read', 'queue:complete'], correlationId: correlation, createdByType: 'SYSTEM', createdById: 'session-planning' });
       queued.stopItem = { id: item.id, created: true };
     }
   }
@@ -2404,7 +2426,12 @@ export async function recordStopReview(input: { goalId: string; stopKey: string;
   // Release 03: a stop that passes ends work, a completion-type transition the referee judges first. The stop rests on the
   // revision the continuation names; work produced against a superseded or absent intent cannot be stopped on.
   if (input.verdict === 'PASS') {
-    const held = await refereeHold(input.goalId, 'record_stop_review', 'COMPLETION', { kind: 'REVISION', ref: `stop:${input.goalId}:${input.stopKey}`, carries: c.facts.revisionId ? await revisionIntentStamp(input.goalId, c.facts.revisionId) : (await (await fidelity()).intentHeaders()).governing });
+    // What the stop rests on carries its intent: the revision it stops on, or else the stop review as it was handed out.
+    const { getDb } = await import('../../db/database.ts');
+    const dispatched = await getDb().all<{ payload: string }>(`SELECT payload FROM work_items WHERE work_type = ? AND payload LIKE ? ORDER BY created_at DESC LIMIT 20`, [PLAN_REVIEW_WORK, `%${input.stopKey}%`]).catch(() => []);
+    const stopCarried = dispatched.map((d) => (typeof d.payload === 'string' ? JSON.parse(d.payload || '{}') : d.payload) as { stopKey?: string; ownerIntent?: { intentId: string; version: number; digest: string } | null }).find((p) => p.stopKey === input.stopKey)?.ownerIntent ?? null;
+    const carries = c.facts.revisionId ? await revisionIntentStamp(input.goalId, c.facts.revisionId) : stopCarried ? { intentId: stopCarried.intentId, version: stopCarried.version, digest: stopCarried.digest } : null;
+    const held = await refereeHold(input.goalId, 'record_stop_review', 'COMPLETION', { kind: 'REVISION', ref: `stop:${input.goalId}:${input.stopKey}`, carries });
     if (held) throw new PlanningRefusal(`${held}; the stop is not passed`, 'planning:review');
   }
   const detail = { stopKey: input.stopKey, round: c.stopRound, verdict: input.verdict, reviewer: input.reviewer.id, reviewerKind: input.reviewer.kind, reasons: input.reasons, findings: input.findings ?? [], independent, revisionId: c.facts.revisionId };

@@ -271,10 +271,13 @@ export async function fidelityStatus(filter: { artifactRef?: string } = {}) {
 }
 
 /** The compact block every planning, research and engineering report carries. */
-export async function reportIntentBlock(scopeRef?: string) {
-  const headers = await intentHeaders().catch(() => ({ governing: null, policySource: null }));
+export async function reportIntentBlock(scopeRef?: string, intentId: string = PLANNER_INTENT) {
+  // The glass ball's own governing intent (release 03): a planning report names INT-PLANNING-SYSTEM, not a default.
+  const headers = await Promise.all([governing(intentId), governing(FIDELITY_INTENT)])
+    .then(([gv, f]) => ({ governing: gv ? headerOf(gv) : null, policySource: f ? headerOf(f) : null }))
+    .catch(() => ({ governing: null, policySource: null }));
   const status = await fidelityStatus().catch(() => null);
-  const g = status?.governing.find((x) => x.intentId === PLANNER_INTENT) ?? null;
+  const g = status?.governing.find((x) => x.intentId === intentId) ?? null;
   // This goal's own work bound to an intent version: what it actually answers, not only the Brain-wide header.
   const mine = scopeRef ? (status?.bindings ?? []).filter((b) => b.ref.includes(scopeRef)) : [];
   return {

@@ -1068,8 +1068,8 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     await getDb().run('ALTER TABLE owner_intents RENAME TO owner_intents_unreadable');
     gate.forgetIntentCache();
     try {
-      const held = await svc.refereeHold(g, 'probe_unreadable', 'EXECUTION', { kind: 'TASK', ref: `probe:${g}:unreadable`, carries: null });
-      expect(held).toMatch(/reached no verdict|NO_GOVERNING_INTENT|UNBOUND/);
+      const held = await svc.refereeHold(g, 'probe_unreadable', 'EXECUTION', { kind: 'TASK', ref: `probe:${g}:unreadable`, carries: { intentId: 'INT-PLANNING-SYSTEM', version: 2, digest: 'x' } });
+      expect(held).toMatch(/reached no verdict|NO_GOVERNING_INTENT/);
     } finally {
       await getDb().run('ALTER TABLE owner_intents_unreadable RENAME TO owner_intents');
       gate.forgetIntentCache();
