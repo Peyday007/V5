@@ -203,19 +203,23 @@ const capacityTool: McpTool = {
   description:
     "Brain's four pools of capacity (Claude routines, the free model lane and GPU, research slots, the Factory line): " +
     'what waits, what runs, the capacity, and whether a pool is idle beside waiting work; and the GPU (gpu): pod status, ' +
-    'card, $/h, spend, balance, jobs and every active restriction. Answers within seconds: when a ' +
+    'card, $/h, spend, balance, jobs and every active restriction; and the execution lifecycle (execution): work ready, ' +
+    'running, waiting, recovering and blocked, each deferral with its reason and the owner of its next transition, ' +
+    'accepted throughput and delays over 24 h, and when supervision last ran. Answers within seconds: when a ' +
     'live read takes longer, the last complete reading is served with its age (source CACHED, ageSeconds) while the live ' +
     'read finishes for the next call.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { title: 'Operator: capacity', ...READ_ONLY },
   run: async (_args, { principal }) => {
     await requireReader(principal);
-    const { utilizationWithin } = await import('../services/engineering/watchdog.ts');
+    const { utilizationWithin, cachedExecution } = await import('../services/engineering/watchdog.ts');
     const reading = await utilizationWithin();
+    // The execution lifecycle read with the pools (§129): dispositions, deferrals and their owners, throughput, supervision.
+    const execution = cachedExecution();
     // The GPU's operating status (§121): what the Command Center's GPU panel shows. Rows only, cached.
     const { readGpuStatus } = await import('../services/cheap/gpuStatus.ts');
     const gpu = await readGpuStatus().catch(() => null);
-    return { projectId: null, value: { ...reading, gpu } };
+    return { projectId: null, value: { ...reading, execution, gpu } };
   },
 };
 

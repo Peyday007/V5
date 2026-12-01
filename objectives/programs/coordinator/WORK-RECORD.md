@@ -1,7 +1,7 @@
 # Shared coordinator — work record
 
 Owner's words: `release-01.md` (verbatim; owner intent `INT-COORDINATOR` v1 in `objectives/intents/registry.json`).
-Architecture: `docs/ARCHITECTURE-RECORD.md` §129. Session: session_01QF5Tk6vpgAJKMRgSWfBjsY (2026-12-01).
+Architecture: `docs/ARCHITECTURE-RECORD.md` §130. Session: session_01QF5Tk6vpgAJKMRgSWfBjsY (2026-12-01).
 
 ## 1. Existing owners reused (nothing parallel was built)
 

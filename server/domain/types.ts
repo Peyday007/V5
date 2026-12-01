@@ -542,7 +542,7 @@ export const EVENT_TYPES = [
   'OWNER_PLAN_READY_NOTIFIED',
   // The hourly operations report waiting for the owner's conversation (operator/operationsReport.ts).
   'OWNER_OPERATIONS_REPORT',
-  // The shared coordinator (§129): its owner report and escalations (owner notices), and its own append-only acts.
+  // The shared coordinator (§130): its owner report and escalations (owner notices), and its own append-only acts.
   'OWNER_COORDINATION_REPORT',
   'OWNER_COORDINATION_ESCALATION',
   'COORDINATION_FINDING',
@@ -6257,6 +6257,8 @@ export interface RussellCandidateRow {
   override_at: string | null;
   superseded_decision: string | null;
   follow_on_of_mission_id: string | null;
+  /** 1 when `judgment` carries a compiled `missionSpec`, 0 when not, NULL until derived (§129). */
+  mission_spec_ready?: number | null;
   created_at: string;
   updated_at: string;
 }

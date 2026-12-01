@@ -600,14 +600,30 @@ export async function setRoutineSecret(input: {
   return await getRoutine(input.routineId);
 }
 
+/**
+ * `fleet_routines.updated_at` is the routing watermark, not a last-touched time.
+ *
+ * `rearmSurfaceDeferredIntents` and `rearmStrandedIntents` read
+ * `MAX(updated_at)` as "the fleet was written in a way that could change a
+ * routing answer", and re-route every operator-held intent older than it. So a
+ * write that cannot change any routing answer — a fire slot taken, a fire that
+ * went out, a session that arrived, a no-show counted — must leave the column
+ * alone. Production, 2026-12-01 15:22-15:33Z: those per-fire counters moved the
+ * watermark every few seconds, and the re-arm re-read and re-routed up to two
+ * hundred intents a tick for bins no Routine's worker may be given (1,934
+ * "skipped" stamps and 4,096 single-bin reads in eleven minutes, the heaviest
+ * statements on a database the free lane was shrinking for as "saturated").
+ * The writes that *can* change routing — state, worker, capabilities,
+ * connector, secret, a proven delivery — still stamp it.
+ */
 /** A Routine's session arrived. Health counters reset on evidence, not on hope. */
 export async function recordRoutineCheckIn(routineId: string): Promise<void> {
   const at = nowIso();
   await getDb().run(
     `UPDATE fleet_routines
-        SET last_check_in_at = ?, consecutive_no_shows = 0, updated_at = ?
+        SET last_check_in_at = ?, consecutive_no_shows = 0
       WHERE id = ?`,
-    [at, at, routineId],
+    [at, routineId],
   );
 }
 
@@ -676,11 +692,11 @@ export async function claimRoutineFireSlot(input: {
     `UPDATE fleet_routines
         SET fire_generation = fire_generation + 1,
             total_fires = total_fires + 1,
-            last_fired_at = ?, updated_at = ?
+            last_fired_at = ?
       WHERE id = ? AND fire_generation = ?
         AND state = 'ENABLED'
         AND (retry_at IS NULL OR retry_at <= ?)`,
-    [at, at, input.routineId, input.expectedGeneration, at],
+    [at, input.routineId, input.expectedGeneration, at],
   );
   return result.changes === 1;
 }
@@ -700,9 +716,9 @@ export async function recordRoutineFire(input: {
     await getDb().run(
       `UPDATE fleet_routines
           SET consecutive_failures = 0, consecutive_no_shows = consecutive_no_shows + 1,
-              retry_at = NULL, updated_at = ?
+              retry_at = NULL
         WHERE id = ?`,
-      [at, input.routineId],
+      [input.routineId],
     );
     return;
   }
@@ -903,9 +919,9 @@ export async function unarrivedOwnFiresByRoutine(nowMs: number = Date.now()): Pr
 export async function recordRoutineNoShow(routineId: string): Promise<void> {
   await getDb().run(
     `UPDATE fleet_routines
-        SET consecutive_no_shows = consecutive_no_shows + 1, updated_at = ?
+        SET consecutive_no_shows = consecutive_no_shows + 1
       WHERE id = ?`,
-    [nowIso(), routineId],
+    [routineId],
   );
 }
 
@@ -940,9 +956,9 @@ export async function recordRoutineNoShow(routineId: string): Promise<void> {
 export async function recordWorkerArrival(workerId: string): Promise<number> {
   const result = await getDb().run(
     `UPDATE fleet_routines
-        SET consecutive_no_shows = 0, last_check_in_at = ?, updated_at = ?
+        SET consecutive_no_shows = 0, last_check_in_at = ?
       WHERE worker_id = ? AND consecutive_no_shows > 0`,
-    [nowIso(), nowIso(), workerId],
+    [nowIso(), workerId],
   );
   return result.changes;
 }

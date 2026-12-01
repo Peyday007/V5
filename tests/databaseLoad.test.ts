@@ -244,6 +244,17 @@ describe('the dispatch tick reads heads, not rows', () => {
     expect(pending.map((one) => one.id)).toContain(second);
     expect(pending.map((one) => one.id)).not.toContain(first);
   });
+
+  it('reaches a bin without an intent behind a full page of bins that hold one (2026-12-01)', async () => {
+    // Production: ~1,000 operator-held intents ranked first filled every 200-row page, and 61 bins never earned one.
+    const held: string[] = [];
+    for (let i = 0; i < 3; i += 1) held.push(await readyBin(`held ${i}`));
+    for (const id of held) await ensureDispatchIntent((await getBin(id))!);
+    const waiting = await readyBin('waiting');
+    const pending = await listDispatchableBinHeads(2, { onlyWithoutIntent: true });
+    expect(pending.map((one) => one.id)).toContain(waiting);
+    expect(pending.map((one) => one.id).some((id) => held.includes(id))).toBe(false);
+  });
 });
 
 describe('the Cash tick composes the ledger once when nothing it reads changed', () => {

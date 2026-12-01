@@ -123,7 +123,7 @@ compaction. These rules answer each of those.
     `objectives/programs/instruction-fidelity/` (governs the others' readiness claims),
     `objectives/programs/research-system/`, built on
     `objectives/programs/planning-system/`; the failure memory both use:
-    `objectives/programs/failure-prevention/`; the shared coordinator over all of them (§129):
+    `objectives/programs/failure-prevention/`; the shared coordinator over all of them (§130):
     `objectives/programs/coordinator/`.
 
 ---
@@ -316,7 +316,7 @@ There must be no workflow where the user has to remember "now go update the data
     time to revenue and whether it can be done, and a goal's constraint binds
     that goal, only while it runs.
 
-## 8–129. The architecture record
+## 8–130. The architecture record
 
 Sections 8 onward — why each subsystem is shaped as it is, and the production
 defects that shaped it — are in **`docs/ARCHITECTURE-RECORD.md`**, verbatim and
@@ -446,7 +446,8 @@ resolves. Read the section for the area you are changing before you change it
 - §126. A page Brain read is saved and reused, and a worker is shown the passages that bear on its question.
 - §127. A finding names the work that answers it, a reviewer judges before it reads another's verdict, and a forecast never guesses a duration.
 - §128. An owner's words are a versioned record, a requirement quotes them, and no proxy stands in for the outcome they ask for.
-- §129. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.
+- §129. One execution foundation: the rows Brain already keeps, repaired where production showed them breaking.
+- §130. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.
 
 ## Conventions
 

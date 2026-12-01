@@ -1,5 +1,5 @@
 /**
- * The shared coordinator (§129; objectives/programs/coordinator/release-01.md).
+ * The shared coordinator (§130; objectives/programs/coordinator/release-01.md).
  *
  * Pure parts: the versioned status interface (duplicates, out-of-order, conflicts), delivery states, cadence and its
  * delivery schedule, measured timelines, and the claims the coordinator refuses to count. Journey on a real throwaway

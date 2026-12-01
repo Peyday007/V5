@@ -1,5 +1,5 @@
 /**
- * The shared coordinator (owner, 2026-12-01, objectives/programs/coordinator/release-01.md; §129).
+ * The shared coordinator (owner, 2026-12-01, objectives/programs/coordinator/release-01.md; §130).
  *
  * Pure: nothing here reads a database or a clock. The service (`services/coordinator/`) reads the rows the existing
  * owners already keep — owner intents and referee verdicts (instruction fidelity), failure events (failure memory),

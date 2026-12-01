@@ -1,5 +1,5 @@
 /**
- * The shared coordinator's service (§129; owner, 2026-12-01, objectives/programs/coordinator/release-01.md).
+ * The shared coordinator's service (§130; owner, 2026-12-01, objectives/programs/coordinator/release-01.md).
  *
  * It reads the rows the existing owners keep and derives the coordinated view (`domain/coordinator.ts`); it acts only
  * through those owners:

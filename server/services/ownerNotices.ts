@@ -20,11 +20,11 @@ export const OWNER_NOTICE_EVENTS = {
   /** The hourly operations report (owner, 2026-11-13): only the newest undelivered one is ever offered. */
   REPORT: 'OWNER_OPERATIONS_REPORT',
   /**
-   * The shared coordinator's report over both glass balls (owner, 2026-12-01, §129): like REPORT, only the newest
+   * The shared coordinator's report over both glass balls (owner, 2026-12-01, §130): like REPORT, only the newest
    * undelivered one is ever offered, so a missed period never floods the owner with catch-up reports.
    */
   COORDINATION: 'OWNER_COORDINATION_REPORT',
-  /** A consequential coordinator finding (§129): each offered once until delivered, never superseded by a routine report. */
+  /** A consequential coordinator finding (§130): each offered once until delivered, never superseded by a routine report. */
   ESCALATION: 'OWNER_COORDINATION_ESCALATION',
 } as const;
 const ALL_NOTICE_TYPES = Object.values(OWNER_NOTICE_EVENTS);

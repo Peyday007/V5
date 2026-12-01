@@ -1158,6 +1158,21 @@ export async function dispatchTick(
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let running = false;
+/** When the tick now holding `running` started, and which tick that is (a later tick's flag is never cleared by an earlier one). */
+let runningSince = 0;
+let tickGeneration = 0;
+
+/**
+ * How long one tick may hold the loop before the loop stops waiting for it (§129).
+ *
+ * The guard below means a tick that never settles — a statement or a fetch with no bound of its own — stopped every
+ * later tick in this process, silently, with the process alive and `/healthz` green: nothing fired, nothing re-armed,
+ * no liveness moved. Past this bound the stall is recorded and the next tick starts beside it. That is safe because
+ * nothing a tick does relies on being alone: every intent is claimed by a compare-and-swap, every fire slot by its
+ * generation, and a pass that lost a race changes nothing. A healthy tick takes seconds; production's slowest
+ * measured passes take about a minute.
+ */
+export const DISPATCH_TICK_STUCK_MS = 5 * 60_000;
 
 /**
  * Start the loop.
@@ -1171,8 +1186,17 @@ let running = false;
 export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
   if (timer) return;
   timer = setInterval(() => {
-    if (running) return;
+    if (running) {
+      if (Date.now() - runningSince < DISPATCH_TICK_STUCK_MS) return;
+      void recordBinEvent({
+        eventType: 'DISPATCH_TICK_STUCK',
+        outcome: 'SUPERSEDED',
+        reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; the next tick starts beside it`,
+      }).catch(() => undefined);
+    }
     running = true;
+    runningSince = Date.now();
+    const generation = (tickGeneration += 1);
     void withActivity('dispatch:tick', () => dispatchTick())
       .catch(async (error: unknown) => {
         await recordBinEvent({
@@ -1182,7 +1206,7 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
         });
       })
       .finally(() => {
-        running = false;
+        if (generation === tickGeneration) running = false;
       });
     superviseCoordinatorFromDispatch();
   }, Math.max(1_000, intervalMs));
@@ -1190,7 +1214,7 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
 }
 
 /**
- * The shared coordinator's independent supervisor (§129). The coordinator runs inside the Russell tick; its supervisor
+ * The shared coordinator's independent supervisor (§130). The coordinator runs inside the Russell tick; its supervisor
  * runs here, on the dispatcher's own interval, so a stalled Russell tick cannot silence both. At most every five
  * minutes, never awaited, never throws into the dispatch tick.
  */
@@ -1216,11 +1240,13 @@ function superviseCoordinatorFromDispatch(nowMs = Date.now()): void {
 export async function dispatchTickIfIdle(options: Parameters<typeof dispatchTick>[0]): Promise<boolean> {
   if (running) return false;
   running = true;
+  runningSince = Date.now();
+  const generation = (tickGeneration += 1);
   try {
     await dispatchTick(options);
     return true;
   } finally {
-    running = false;
+    if (generation === tickGeneration) running = false;
   }
 }
 

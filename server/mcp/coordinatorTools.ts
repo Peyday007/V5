@@ -1,5 +1,5 @@
 /**
- * The shared coordinator's door (§129): the owner — or any team — asks about either glass ball or the whole operation
+ * The shared coordinator's door (§130): the owner — or any team — asks about either glass ball or the whole operation
  * here and is answered from the same records the owner report reads. Every action is an ordinary authorized operation
  * on the owner's anchor project (invariant 28): reading needs `project:read`; posting a team status or setting the
  * cadence appends a row and needs `checkpoints:write`. A project other than the anchor is answered exactly as one that
