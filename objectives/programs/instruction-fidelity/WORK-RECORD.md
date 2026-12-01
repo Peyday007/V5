@@ -176,7 +176,58 @@ Production readings (Admin workflow, production machine):
 |---|---|
 | 46631789013 `intent show` | five owner intents stored with exactly the registry's digests; `INT-PLANNER-READINESS` v2 `0cfb9f16…f94a98` governing, v1 superseded; `INT-PLANNING-SYSTEM` v2 governing (release 02); six artifacts STALE with their reason (COMPLETION-SPEC v1, the suite's 0.9 target, the readiness criterion, the planning-system ledger's readiness claims, the 0.90 forecast, the postcard readiness date); `HIST-PLANNER-RELIABILITY-090` REFUSED |
 | 46631924914 `intent demonstrate` (first release) | both reports carry v2 `0cfb9f16…`; each goal's work bound CURRENT to it; the 0.90 requirement REFUSED (NEGATED_SOURCE, PLANNER_THRESHOLD_NOT_OWNER); a sourced derived requirement VALID; a v1 completion claim REFUSED STALE_INTENT; the stale bindings listed with reasons; **and the starter goal's live contract v3 found carrying a $1 stand-in target and $2,000 / $300 inherited limits that the first release passed** (repaired in #1456) |
+| 46671678735 `intent demonstrate` (after #1464) | **ADMIN: OK.** Both reports v2 `0cfb9f16…`, each goal's work bound CURRENT; the 0.90 requirement REFUSED; the real contract path refuses an imported $2,000 (HISTORICAL_AS_CURRENT); a sourced derived requirement VALID; a v1 completion claim REFUSED STALE_INTENT; six artifacts invalidated with reasons; both reports show 6 conflicts and the governing source; the finish gate refuses a proxy DONE and a stale DONE; corpus 28/28 on production's stored intents |
+| 46672458185 `intent resume` | **ADMIN: OK.** Contract v4 (no target, no inherited caps) governs; planning ACTIVE (131 useful actions) and the research funnel pass recorded, both under v2 |
 | 46643921237 / 46645432113 (after #1456) | Brain corrected the live contract itself: **v3 (target 100, total 200000, pre-proof 30000) → v4 (all null)**; planning resumed ACTIVE under v2; the research funnel pass recorded under v2 |
+
+## Final report
+
+- **Governing intent:** `INT-PLANNER-READINESS` v2, digest `0cfb9f16b2873e4f9e19e915e75530da8d5dad39adbee5f56ed27ee643f94a98`, the owner's correction verbatim (`release-01.md`, AUTHORITATIVE OWNER CORRECTION). Beside it: `INT-PLANNING-SYSTEM` v2 `5ee846a6…` (release 02), `INT-FINANCIAL-90` v1 `c8c22171…`, `INT-INSTRUCTION-FIDELITY` v1 `c2dcf875…`.
+- **Root cause:** see *Root cause* above.
+- **Changed owners and integration points:** §128 and the ledger's IF-F rows.
+- **Policies and rejected mutations:** the twelve owner policies (P01–P12); the corpus — 15 owner mutations and 6 audit bypasses refused, 7 controls accepted — run on production (28/28).
+- **Independent audit:** see *Independent audit* above. The second round still said FAIL; findings are marked RESOLVED, PARTIAL or OPEN.
+- **Tests and live production evidence:** see *Evidence* above.
+- **Invalidated artifacts:** COMPLETION-SPEC v1, the suite's 0.9 target, the PLANNER_RELIABILITY criterion, the planning-system ledger's 0.90 readiness claims, the 0.90 readiness forecast, the postcard readiness date, the planningReliability evolution experiments, and `HIST-PLANNER-RELIABILITY-090`. Each one is kept and marked with why it is invalid.
+- **Resumed state:** the starter goal's contract v4 (no $1 target, no inherited $2,000 or $300). Planning is ACTIVE under v2, and research funnel passes are recorded under v2.
+- **Corrected forecast:** see *Forecast* below.
+
+## Forecast
+
+This forecast is for when the **known structural-planning defects** will be cleared. It is DERIVED from the measured
+repair history in `objectives/programs/planning-system/WORK-RECORD.md`. It is not a software ETA and not one business
+plan's date.
+
+- **Known now (public set, 42 cases):** 38 cases are structurally sound. 4 still fail, across 3 mechanisms:
+  - fam-13 and fam-18: the estimator's downside figures do not reconcile (one repair fixes both);
+  - mv-04: the share-of-market volume is read as unestablished;
+  - sc-02: no hired-performer alternative is built when the owner's physical work is excluded.
+- **Production benchmark evidence** (Admin 46671678735, sha 6078b1d): 47/52 at the verdict level, held-out 0.85,
+  0 critical, 10 hidden cases. This is evidence only; there is no threshold.
+- **Measured repair rate:** five repair cycles landed on 2026-12-01 between 07:14Z and 12:29Z, about 63 minutes per
+  landed repair, with 0 regressions.
+  - Single cycles measured: diagnosis to repair took 2.6 minutes; repair to evaluation took 3.4 to 8.3 minutes.
+- **Clearing the 4 known public failures takes 3 repairs.**
+  - Earliest: about 3 × 63 minutes of continuous repair work.
+  - Conservative: allowing for releases, each of which took 30–60 minutes of gate time today.
+  - Range: **2026-12-01 18:30Z to 2026-12-02 18:00Z**.
+- **What this does not cover:** structural failures in the hidden cases at the end-to-end level. The last measurement
+  was 28/50 end to end at 55653d6, before repairs 1–5.
+  - The missing measurement is the next production Evolution eval run at the end-to-end level over the hidden cases.
+    It runs automatically after a release (the smallest safe calibration, already scheduled by the evaluation loop).
+  - New cases that expose new mechanisms move the date later.
+
+## Remaining unknowns
+
+- A session can still write a new `objectives/programs/*/release-NN.md` that is not the owner's words.
+  - The registry pins every existing file by sha256.
+  - Closing this fully needs owner messages delivered through an authenticated owner channel.
+- The starter goal's record still says "at least $1 of profit" and stores a CONTRIBUTION 1 USD target. The contract
+  (v4) no longer carries it, but other readers of the goal record (`readTarget`) still do.
+  - Amending the goal record is a goal-terms change. It goes through the goals tooling against the owner's original
+    starter request, which is not stored verbatim anywhere Brain can read.
+- Research, preflight and Factory release record against the intent but do not refuse; Factory review checks are
+  prompt-only. See *Independent audit* (P1, O5).
 
 ## Next actions
 

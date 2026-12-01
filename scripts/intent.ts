@@ -65,7 +65,7 @@ export function ledgerIntent(ledger: { requirements: { text: string }[] }, inten
   return best ? { bound: best.bound, current: best.current } : null;
 }
 
-export function finishGate(ledger: { requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null }, intents: readonly OwnerIntent[], problems: string[]) {
+export function finishGate(ledger: { requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
   // The intent the ledger answers: declared, or read from its own words.
   const found = ledgerIntent(ledger, intents);
@@ -81,7 +81,8 @@ export function finishGate(ledger: { requirements: { id: string; text: string; e
     seen.add(r.id);
     return r.evidence.flatMap((e) => {
       if (e.kind === 'covered') return (e.ids ?? []).flatMap((id) => { const c = ledger.requirements.find((x) => x.id === id); return c ? kindsOf(c, seen) : []; });
-      if (e.kind === 'cmd' && PRODUCTION_CMD.test(e.cmd ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
+      // The finish ledger stores a command's text as `run` (the CLI's `--cmd`).
+      if (e.kind === 'cmd' && PRODUCTION_CMD.test(e.cmd ?? e.run ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
       return [EVIDENCE_OF[e.kind] ?? ('REPORT_PRODUCED' as EvidenceKind)];
     });
   };

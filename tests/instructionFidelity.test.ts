@@ -206,6 +206,9 @@ describe('F. integration points share the one gate', () => {
     const proxy = finishGate({ requirements: [{ id: 'R1', text: '2. Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'cmd', cmd: 'gh run view https://github.com/x/y/actions/runs/1' }] }] }, intents, []);
     expect(proxy.verdict).toBe('REFUSE');
     expect(proxy.refusals[0]).toMatch(/Software deployment is not owner-outcome completion/);
+    // The ledger stores a command as `run`: a production proof read that way counts, a local test does not.
+    expect(finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'node scripts/intent-live-proof.mjs 1 x' }] }] }, intents, []).verdict).toBe('PASS');
+    expect(finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'npx vitest run tests/x.test.ts' }] }] }, intents, []).verdict).toBe('REFUSE');
     // This assignment's own ledger binds to INT-INSTRUCTION-FIDELITY by its words.
     const own = finishGate({ requirements: [{ id: 'R1', text: '- Software deployment is not owner-outcome completion.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
     expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
