@@ -465,6 +465,19 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
     expect((await getWorkItem(judgedId))!.state).toBe('CANCELLED');
     expect(await svc.reissueStrandedJudges(goalId, world.projectId)).not.toContain(judgedId);
     expect((await getWorkItem(judgedId))!.binId).toBe(binId);
+
+    // An item holding an earlier submission's claims that the submission-time supersede missed (its attempt counted
+    // inside a bounded event window), while the question's latest submission is judged: verifyResearch reads only the
+    // latest, so it is cancelled even though its own claims' fragment is not judged.
+    const older = await submit(2);
+    await getDb().run(`UPDATE work_items SET payload = ? WHERE id = ?`, [JSON.stringify({ ...(await getWorkItem(older))!.payload, attempt: 999 }), older]);
+    const newer = await submit(3);
+    expect(await svc.closeJudgedVerifications(goalId, world.projectId)).not.toContain(older);
+    const newerClaim = ((await getWorkItem(newer))!.payload['claimIds'] as string[])[0]!;
+    const newerFragment = (await getDb().get<{ fragment_id: string }>(`SELECT fragment_id FROM research_claims WHERE id = ?`, [newerClaim]))!.fragment_id;
+    await getDb().run(`UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?`, [newerFragment]);
+    expect(await svc.closeJudgedVerifications(goalId, world.projectId)).toContain(older);
+    expect((await getWorkItem(older))!.state).toBe('CANCELLED');
   }, 240_000);
 
   it('a published plan goes stale when the owner’s objective or a weighed opening’s record changes after publication, and is current again when they are restored (acceptance run 2026-11-27)', async () => {
