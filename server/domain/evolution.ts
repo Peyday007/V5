@@ -159,8 +159,12 @@ export interface BenchSuite {
   description: string;
   primaryMetric: string;
   direction: Direction;
-  /** An absolute target, or a factor of the first production baseline ever recorded. */
-  target: number | { baselineFactor: number };
+  /**
+   * An absolute target, a factor of the first production baseline ever recorded, or null: no threshold — the suite's
+   * results are evidence and a comparison between variants, and nothing is "below target" (§128: a numerical planner
+   * threshold needs an owner sentence stating it).
+   */
+  target: number | { baselineFactor: number } | null;
   /** A difference no larger than this is noise: absolute units, or relative to the baseline value. */
   noise: { absolute: number } | { relative: number };
   guards: Guard[];
@@ -179,6 +183,13 @@ export interface BenchCase {
   pass: boolean;
   score: number;
   ms: number;
+  /**
+   * The suite's failure classes for the case and, where the suite grades one, its end-to-end result — kept so the
+   * planning system's structural readiness can be read from Brain's own records (release 02: a structurally sound case
+   * passes both levels, and production stored neither). Classes only: a hidden case's rubric never travels.
+   */
+  failures?: string[];
+  e2e?: { pass: boolean; failures: string[] };
 }
 
 /** The JSON shape workstream B's runners emit and the evaluator records. */
@@ -219,7 +230,11 @@ export function parseBenchResult(value: unknown): { ok: true; result: BenchResul
   for (const c of rawCases as unknown[]) {
     const r = (c ?? {}) as Record<string, unknown>;
     if (typeof r['id'] !== 'string' || typeof r['pass'] !== 'boolean') return { ok: false, reason: 'every case needs an id and pass' };
-    cases.push({ id: r['id'].slice(0, 200), pass: r['pass'], score: Number(r['score'] ?? (r['pass'] ? 1 : 0)), ms: Number(r['ms'] ?? 0) });
+    const classes = (x: unknown): string[] | null => (Array.isArray(x) ? x.filter((f): f is string => typeof f === 'string' && /^[A-Z_]{1,60}$/.test(f)).slice(0, 20) : null);
+    const failures = classes(r['failures']);
+    const e2eRaw = r['e2e'] && typeof r['e2e'] === 'object' ? (r['e2e'] as Record<string, unknown>) : null;
+    const e2e = e2eRaw && typeof e2eRaw['pass'] === 'boolean' ? { pass: e2eRaw['pass'] as boolean, failures: classes(e2eRaw['failures']) ?? [] } : null;
+    cases.push({ id: r['id'].slice(0, 200), pass: r['pass'], score: Number(r['score'] ?? (r['pass'] ? 1 : 0)), ms: Number(r['ms'] ?? 0), ...(failures ? { failures } : {}), ...(e2e ? { e2e } : {}) });
   }
   const ranAt = typeof v['ranAt'] === 'string' && !Number.isNaN(Date.parse(v['ranAt'])) ? new Date(v['ranAt']).toISOString() : null;
   if (!ranAt) return { ok: false, reason: 'ranAt must be an ISO time' };
@@ -243,6 +258,7 @@ export function noiseBound(suite: Pick<BenchSuite, 'noise'>, base: number): numb
 
 /** The target value, given the first production baseline ever recorded for the suite. */
 export function targetValue(suite: Pick<BenchSuite, 'target'>, firstBaseline: number | null): number | null {
+  if (suite.target === null) return null;
   if (typeof suite.target === 'number') return suite.target;
   return firstBaseline === null ? null : firstBaseline * suite.target.baselineFactor;
 }

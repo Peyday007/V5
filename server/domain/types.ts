@@ -12042,3 +12042,51 @@ export interface FailureEventRow {
   last_at: string;
   created_at: string;
 }
+
+/** owner_intents (migration 167 / pg 158): an owner instruction, verbatim, versioned and hash-chained (§128). */
+export interface OwnerIntentRow {
+  intent_id: string;
+  version: number;
+  verbatim: string;
+  source_locator: string;
+  actor: string;
+  actor_kind: string;
+  created_at: string;
+  scope: string;
+  supersedes_version: number | null;
+  observable_outcome: string;
+  prev_digest: string | null;
+  digest: string;
+}
+
+/** intent_requirements (migration 167 / pg 158): a requirement proposed from an intent, with the gate's decision. */
+export interface IntentRequirementRow {
+  id: string;
+  requirement_id: string;
+  intent_id: string;
+  intent_version: number;
+  classification: string;
+  statement: string;
+  quotation: string | null;
+  derivation: string | null;
+  acceptance_evidence: string;
+  forbidden_substitutes: string;
+  affected_components: string;
+  criterion: string | null;
+  proposed_by: string;
+  decision: string;
+  violations: string;
+  created_at: string;
+}
+
+/** intent_bindings (migration 167 / pg 158): an artifact bound to one intent version and digest. */
+export interface IntentBindingRow {
+  id: string;
+  artifact_kind: string;
+  artifact_ref: string;
+  intent_id: string;
+  intent_version: number;
+  intent_digest: string;
+  requirement_ids: string;
+  created_at: string;
+}

@@ -395,6 +395,9 @@ export async function gateFragment(input: {
 
   // Failure memory, ACCEPTANCE: what the gate refused for scope is recorded where it acted (M-EVIDENCE-SCOPE, §14).
   await (await import('../failureMemory/cycles.ts')).scopeAtAcceptance(input.cycle ?? 'RESEARCH', fragment.projectId, gate.claims, fragment.id);
+  // Instruction fidelity, evidence acceptance (§128): what the gate accepted is sourced fact; nothing accepted here is a
+  // plan, and the decision is recorded against the governing owner intent shared with the planning cycle.
+  await (await import('../intent/gate.ts')).intentGate({ cycle: input.cycle ?? 'RESEARCH', entryPoint: 'ACCEPTANCE', operation: 'evidence_acceptance', projectId: fragment.projectId, workRef: fragment.id }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `fragment ${fragment.id}` }], producer: 'gateFragment' }).catch(() => null);
 
   const passed = fragmentPasses(gate);
   const at = new Date().toISOString();

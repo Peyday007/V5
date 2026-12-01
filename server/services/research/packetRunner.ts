@@ -2725,6 +2725,11 @@ async function advanceOnce(orchestrationId: string): Promise<AdvanceResult> {
     fragments,
     repairableNow: repairs.mintable.map((entry) => entry.fragment),
   });
+  // Instruction fidelity, research completion (§128): a COMPLETE packet is research done — recorded against the
+  // governing owner intent with its completion set aside as "not a plan" (P03), never counted as a planning outcome.
+  if (outcome === 'COMPLETE') {
+    await (await import('../intent/gate.ts')).intentGate({ cycle: 'RESEARCH', entryPoint: 'COMPLETION', operation: 'research_completion', projectId: orchestration.projectId, workRef: orchestration.id }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [{ kind: 'RESEARCH_COMPLETED', ref: `packet ${orchestration.id}` }], producer: 'packetRunner' }).catch(() => null);
+  }
   /*
    * A packet that stops here for a person says what the person is deciding.
    *

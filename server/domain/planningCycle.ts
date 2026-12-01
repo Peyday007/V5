@@ -19,6 +19,7 @@
  * usage is never an invoice; a flat subscription is never divided into per-goal charges nobody billed.
  */
 import { estimateKind, schedule, type DurationSample, type PlanTask } from './deadlinePlan.ts';
+import { structuralReadiness as intentStructuralReadiness } from './instructionFidelity.ts';
 
 // ------------------------------------------------------------------------------------- figures
 
@@ -730,8 +731,10 @@ function resourceChanges(input: MeterInput, ctx: {
 //
 // "When will Brain be ready to produce good, actionable plans that satisfy my requirements?" has two answers that are
 // kept apart (docs/COMPLETION-SPEC.md):
-//  - the PLANNER: §4 — accuracy ≥ 0.90 over public PLUS hidden cases, independently evaluated, with zero critical
-//    failures. Public cases alone are developmental feedback (§7) and never demonstrate it.
+//  - the PLANNER: the owner's structural standard (owner correction 2026-12-01, INT-PLANNER-READINESS v2, §128) — the
+//    complete end-to-end rubric run on unfamiliar and hidden cases with no known critical structural defect left. No
+//    numerical threshold: "accuracy ≥ 0.90" was a model's reading (COMPLETION-SPEC v1) and is superseded; benchmark
+//    figures are reported as evidence beside the structural status, never compared to a number.
 //  - the CURRENT PLAN for this goal: §2/§3b's owner-usable plan under the goal's recorded contract — an opening whose
 //    every chain link but CONVERSION (which only selling measures) is established, a revision selecting it that checks
 //    clean against the contract's limits and passes independent review, resting on no estimate counted as evidence
@@ -798,12 +801,21 @@ export interface ReadinessInput {
      * The latest recorded planningReliability result. The evaluator records one result over public and hidden cases
      * together; `hiddenEvaluated` is how many of its cases are stored hidden cases.
      */
-    result: { passed: number; cases: number; critical: number; sha: string; ranAt: string; hiddenEvaluated: number; heldOut: number | null; failures: Record<string, number> } | null;
+    result: { passed: number; cases: number; critical: number; sha: string; ranAt: string; hiddenEvaluated: number; heldOut: number | null; failures: Record<string, number>; endToEnd?: boolean } | null;
     /** Hidden cases stored for the suite. */
     hiddenCases: number;
+    /** The governing owner intent this readiness answers (§128). */
+    intent?: { intentId: string; version: number; digest: string } | null;
+    /** Open structural failure classes: failure-memory mechanisms and the rubric's failing classes (`rubric:<CLASS>`). */
+    knownFailures?: { mechanismId: string; title: string; open: number; critical: boolean }[];
+    repairsInProgress?: { ref: string; mechanismId: string | null; since: string }[];
+    /** Measured detection → verified-repair durations, minutes (`repairCycleSamples`). */
+    repairCycleMin?: number[];
   };
   /** Field → the chain link its answer establishes, where known. */
   linkOfField: (field: string) => string | null;
+  /** This goal's artifacts bound to a superseded owner-intent version (§128): each keeps the plan from being ready. */
+  intentStale?: string[];
 }
 
 export interface ReadinessCandidate {
@@ -828,38 +840,38 @@ const p = (xs: readonly number[], q: number) => quantile(xs, q);
 /** Readiness of the planner and of this goal's plan, against the recorded criteria only. Pure. */
 export function planReadiness(input: ReadinessInput) {
   const criteria = [
-    { id: 'PLANNER_RELIABILITY', text: 'planning reliability ≥ 0.90 over public + hidden cases, independently evaluated, 0 critical failures', source: 'docs/COMPLETION-SPEC.md §4 (owner, 2026-11-21)' },
-    { id: 'USABLE_CHAIN', text: 'an opening with every chain link established except CONVERSION (only selling measures it)', source: 'docs/COMPLETION-SPEC.md §3b (owner, 2026-11-24)' },
+    { id: 'PLANNER_STRUCTURAL', text: 'the planner produces structurally sound, executable, defensible plans: the complete end-to-end rubric ran on unfamiliar and hidden cases and no known critical structural defect remains (no numerical threshold)', source: 'owner_intents INT-PLANNER-READINESS v2 (owner correction, 2026-12-01)' },
+    { id: 'USABLE_CHAIN', text: 'an opening with every chain link established except CONVERSION (only selling measures it)', source: 'docs/COMPLETION-SPEC.md §3b (DERIVED from the owner\'s structural standard: missing transaction links)' },
     { id: 'NO_ESTIMATE_AS_EVIDENCE', text: 'the plan rests on no estimate counted as evidence', source: 'docs/COMPLETION-SPEC.md §2; invariant 39' },
     { id: 'WITHIN_CONTRACT', text: input.contract
       ? `inside the recorded contract: total spend ≤ ${money(input.contract.totalSpendCapCents)}, before proof ≤ ${money(input.contract.preProofSpendCapCents)}, owner physical work ${input.contract.ownerPhysicalWork ?? 'unstated'}${input.contract.exclusions.length ? `, excluding ${input.contract.exclusions.join(', ')}` : ''}; no revenue target${input.contract.targetIsStandIn ? ` (the ${money(input.contract.targetCents)} stand-in is the planner's, not the owner's)` : ''}, no probability threshold${input.contract.requiredProbability !== null ? ` (contract states ${input.contract.requiredProbability})` : ''}, no window${input.contract.windowDays !== null ? ` (contract states ${input.contract.windowDays} days)` : ''}`
       : 'no contract recorded', source: 'the goal contract (brain_planning_contract)' },
     { id: 'CHECKED_AND_REVIEWED', text: 'the revision selecting it checks clean and passes independent review', source: 'planning cycle (sessionPlanning: check, review)' },
-    { id: 'NOT_A_CRITERION', text: 'the 90% financial-reach verdict and a measured close rate are not criteria', source: 'docs/COMPLETION-SPEC.md §1, §3b' },
+    { id: 'NOT_A_CRITERION', text: 'the 90% financial-reach verdict, a benchmark accuracy, deployment, queue clearance, research completion and a reviewer\'s approval are not criteria', source: 'owner_intents INT-PLANNER-READINESS v2' },
   ];
 
-  // --- the planner
+  // --- the planner: the owner's structural standard. The benchmark result is evidence; no number is a threshold.
   const res = input.planner.result;
+  const structural = intentStructuralReadiness({
+    now: input.now,
+    intent: input.planner.intent ?? null,
+    knownFailures: input.planner.knownFailures ?? [],
+    repairsInProgress: input.planner.repairsInProgress ?? [],
+    repairCycleMin: input.planner.repairCycleMin ?? [],
+    rubric: { ranEndToEnd: !!res?.endToEnd, unfamiliarCases: res?.heldOut !== null && res?.heldOut !== undefined ? 1 : 0, hiddenCases: res?.hiddenEvaluated ?? 0, result: res ? { passed: res.passed, cases: res.cases, critical: res.critical, sha: res.sha, ranAt: res.ranAt, failures: res.failures } : null },
+  });
   const planner = (() => {
-    if (!res) return { status: 'UNKNOWN' as const, measured: 'no planningReliability result recorded', dependency: 'an Evolution eval run (it writes evolution_results)', checkpoint: 'the next Evolution eval' };
-    const accuracy = res.passed / res.cases;
-    const failing = Object.entries(res.failures).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ');
-    const measured = `${res.passed}/${res.cases} = ${accuracy.toFixed(2)}${res.heldOut !== null ? `, held-out ${res.heldOut.toFixed(2)}` : ''}, ${res.critical} critical, ${res.hiddenEvaluated} of them hidden (sha ${res.sha.slice(0, 7)}, ${res.ranAt})${failing ? `; failing: ${failing}` : ''}`;
-    if (res.hiddenEvaluated === 0) {
-      return {
-        status: 'NOT_DEMONSTRATED' as const,
-        measured: `${measured}; hidden cases stored ${input.planner.hiddenCases}`,
-        dependency: input.planner.hiddenCases === 0 ? 'hidden cases authored independently of the planner (brain_operator_add_hidden_case); public cases alone are developmental (§7)' : 'an Evolution eval over the stored hidden cases',
-        checkpoint: 'the first Evolution eval whose result includes the hidden cases',
-      };
-    }
-    const met = accuracy >= 0.9 && res.critical === 0;
-    return {
-      status: met ? ('MET' as const) : ('NOT_MET' as const),
-      measured,
-      dependency: met ? null : `planner repairs that lift ${Math.ceil(0.9 * res.cases) - res.passed} more case(s) to pass at this denominator${res.critical ? ` and remove ${res.critical} critical failure(s)` : ''}; no measured repair rate gives a date`,
-      checkpoint: met ? null : 'the next Evolution eval after a planner repair (baseline every 6 h)',
-    };
+    const failing = res ? Object.entries(res.failures).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ') : '';
+    const measured = res
+      ? `benchmark evidence (not a threshold): ${res.passed}/${res.cases} passed${res.heldOut !== null ? `, held-out ${res.heldOut.toFixed(2)}` : ''}, ${res.critical} critical, ${res.hiddenEvaluated} hidden (sha ${res.sha.slice(0, 7)}, ${res.ranAt})${failing ? `; failing: ${failing}` : ''}; ${structural.criticalDefectsRemaining} known critical structural defect class(es) open`
+      : 'no planningReliability result recorded';
+    const status = !res ? ('UNKNOWN' as const) : structural.status;
+    const dependency = status === 'STRUCTURALLY_SOUND_ON_KNOWN_CASES' ? null
+      : !res ? 'an Evolution eval run (it writes evolution_results) with the end-to-end rubric'
+      : !structural.hiddenTested ? (input.planner.hiddenCases === 0 ? 'hidden cases authored independently of the planner (brain_operator_add_hidden_case)' : 'an Evolution eval over the stored hidden cases')
+      : `repairs clearing ${structural.criticalDefectsRemaining} known critical structural defect class(es): ${structural.currentKnownFailures.filter((f) => f.critical).map((f) => f.mechanismId).slice(0, 6).join(', ')}`;
+    const checkpoint = structural.forecast.kind === 'FORECAST' ? `known structural failures cleared between ${structural.forecast.earliest} and ${structural.forecast.latest}` : structural.forecast.calibration ?? (status === 'STRUCTURALLY_SOUND_ON_KNOWN_CASES' ? null : 'the next Evolution eval after a planner repair');
+    return { status, measured, dependency, checkpoint, structural };
   })();
 
   // --- the current plan
@@ -879,6 +891,7 @@ export function planReadiness(input: ReadinessInput) {
     if (input.checkProblems === null) unmet.push('CHECKED_AND_REVIEWED: not checked');
     else if (input.checkProblems > 0) unmet.push(`CHECKED_AND_REVIEWED: ${input.checkProblems} check problem(s)`);
     if (input.review !== 'PASS') unmet.push(`CHECKED_AND_REVIEWED: independent review ${input.review ?? 'not yet recorded'}`);
+    for (const s of input.intentStale ?? []) unmet.push(`INTENT_CURRENT: ${s}`);
   }
   const ready = !!cur && unmet.length === 0;
 

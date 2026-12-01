@@ -1,7 +1,7 @@
 /**
  * "When will Brain be ready to produce good, actionable plans that satisfy my requirements?" (owner, 2026-12-01).
- * `planReadiness` answers it against the recorded criteria only: the planner by COMPLETION-SPEC §4 (public + hidden,
- * independently evaluated), the current plan by §2/§3b and the goal contract — never the 90% financial verdict, never
+ * `planReadiness` answers it against the recorded criteria only: the planner by the owner's structural standard
+ * (INT-PLANNER-READINESS v2, §128 — no numerical threshold), the current plan by §2/§3b and the goal contract — never the 90% financial verdict, never
  * an invented target, budget, probability or deadline — and forecasts the strongest candidates' decisive research,
  * not every question on every opening.
  */
@@ -37,10 +37,10 @@ describe('the criteria are the recorded ones', () => {
   it('names the spec and the contract, and never the financial verdict, a target, a probability or a window it was not given', () => {
     const r = planReadiness(input());
     const text = r.criteria.map((c) => c.text).join(' | ');
-    expect(r.criteria.map((c) => c.id)).toEqual(expect.arrayContaining(['PLANNER_RELIABILITY', 'USABLE_CHAIN', 'NO_ESTIMATE_AS_EVIDENCE', 'WITHIN_CONTRACT', 'CHECKED_AND_REVIEWED', 'NOT_A_CRITERION']));
+    expect(r.criteria.map((c) => c.id)).toEqual(expect.arrayContaining(['PLANNER_STRUCTURAL', 'USABLE_CHAIN', 'NO_ESTIMATE_AS_EVIDENCE', 'WITHIN_CONTRACT', 'CHECKED_AND_REVIEWED', 'NOT_A_CRITERION']));
     expect(text).toMatch(/total spend ≤ \$2,000, before proof ≤ \$300/);
     expect(text).toMatch(/no revenue target \(the \$1 stand-in is the planner's, not the owner's\), no probability threshold, no window/);
-    expect(text).toMatch(/90% financial-reach verdict .* not criteria/);
+    expect(text).toMatch(/90% financial-reach verdict, a benchmark accuracy, deployment, queue clearance, research completion and a reviewer's approval are not criteria/);
   });
 });
 
@@ -50,19 +50,33 @@ describe('the planner', () => {
     expect(r.planner.status).toBe('NOT_DEMONSTRATED');
     expect(r.planner.dependency).toMatch(/hidden cases authored independently/);
   });
-  it('a result that includes hidden cases at ≥ 0.90 with no critical failure is MET; below, or with a critical failure, NOT_MET', () => {
+  it('applies no numerical threshold: a 0.90 score with a known critical defect is not ready, a lower score with none is', () => {
     const base = input().planner.result!;
-    const run = (over: Partial<typeof base>) => planReadiness(input({ planner: { result: { ...base, ...over }, hiddenCases: 10 } })).planner;
-    expect(run({ passed: 45, cases: 50, hiddenEvaluated: 10 }).status).toBe('MET');
-    const below = run({ passed: 42, cases: 50, hiddenEvaluated: 10, failures: { UNJUSTIFIED_REFUSAL: 5, UNSUPPORTED_REACH: 3 } });
-    expect(below.status).toBe('NOT_MET');
-    expect(below.dependency).toMatch(/lift 3 more case\(s\)/);
-    expect(below.measured).toMatch(/42\/50 = 0\.84.*10 of them hidden.*UNJUSTIFIED_REFUSAL 5/);
-    expect(run({ passed: 48, cases: 50, hiddenEvaluated: 10, critical: 1 }).status).toBe('NOT_MET');
-    // Hidden cases stored but not yet in an evaluated result: still not demonstrated, and the dependency is the evaluation.
+    const run = (over: Partial<typeof base>, knownFailures: { mechanismId: string; title: string; open: number; critical: boolean }[] = []) =>
+      planReadiness(input({ planner: { result: { ...base, endToEnd: true, ...over }, hiddenCases: 10, knownFailures } })).planner;
+    const high = run({ passed: 45, cases: 50, hiddenEvaluated: 10 }, [{ mechanismId: 'rubric:FALSE_EXECUTABLE', title: 'x', open: 1, critical: true }]);
+    expect(high.status).toBe('STRUCTURAL_DEFECTS_REMAIN');
+    expect(high.dependency).toMatch(/rubric:FALSE_EXECUTABLE/);
+    expect(high.measured).toMatch(/benchmark evidence \(not a threshold\): 45\/50 passed.*10 hidden/);
+    const lower = run({ passed: 30, cases: 50, hiddenEvaluated: 10, failures: { UNJUSTIFIED_REFUSAL: 20 } }, [{ mechanismId: 'rubric:UNJUSTIFIED_REFUSAL', title: 'y', open: 20, critical: false }]);
+    expect(lower.status).toBe('STRUCTURALLY_SOUND_ON_KNOWN_CASES');
+    expect(JSON.stringify(planReadiness(input()).criteria)).not.toMatch(/0\.90|≥ 0\.9/);
+    // Hidden cases stored but not yet in an evaluated result: not demonstrated, and the dependency is the evaluation.
     const pending = run({ hiddenEvaluated: 0 });
     expect(pending.status).toBe('NOT_DEMONSTRATED');
     expect(pending.dependency).toMatch(/Evolution eval/);
+  });
+  it('forecasts clearing the known structural failures from measured repair cycles, or names the missing measurement', () => {
+    const base = { ...input().planner.result!, endToEnd: true, hiddenEvaluated: 10 };
+    const known = [{ mechanismId: 'M-X', title: 'x', open: 1, critical: true }, { mechanismId: 'M-Y', title: 'y', open: 1, critical: true }];
+    const unknown = planReadiness(input({ planner: { result: base, hiddenCases: 10, knownFailures: known, repairCycleMin: [100] } })).planner.structural.forecast;
+    expect(unknown).toMatchObject({ kind: 'UNKNOWN', earliest: null });
+    expect(unknown.missingMeasurement).toMatch(/have 1 of 3/);
+    expect(unknown.calibration).toMatch(/time the next repair/);
+    const f = planReadiness(input({ planner: { result: base, hiddenCases: 10, knownFailures: known, repairCycleMin: [60, 120, 180] } })).planner.structural.forecast;
+    expect(f.kind).toBe('FORECAST');
+    expect(Date.parse(f.earliest!) - Date.parse(NOW)).toBe(120 * 2 * 60_000);
+    expect(f.basis).toMatch(/Not a software ETA/);
   });
 });
 

@@ -201,8 +201,10 @@ describe('the shared result shape and the registered suites', () => {
     expect(meetsTarget(m, 0.95, null)).toBe(false);
     expect(m.guards.map((g) => g.metric)).toEqual(['falseWithdraw', 'historyLost']);
     const r = findSuite('planningReliability')!;
-    expect(meetsTarget(r, 0.9, null)).toBe(true);
-    expect(meetsTarget(r, 0.89, null)).toBe(false);
+    // No threshold (§128): planner readiness is the owner's structural standard; the score is evidence only.
+    expect(r.target).toBeNull();
+    expect(meetsTarget(r, 0.99, null)).toBeNull();
+    expect(meetsTarget(r, 0.1, null)).toBeNull();
     expect(r.guards).toEqual([{ metric: 'criticalFailures', direction: 'LOWER', tolerance: 0 }]);
   });
 });
@@ -250,5 +252,24 @@ describe('a verified cycle compared alternatives first', () => {
       'RESULT_RECEIVED',
       'GOAL_EVALUATED',
     ]);
+  });
+});
+
+describe('a recorded case keeps its structural classes (planning-system release 02)', () => {
+  it('keeps verdict failure classes and the end-to-end result, classes only, and drops anything else', async () => {
+    const { parseBenchResult } = await import('../server/domain/evolution.ts');
+    const parsed = parseBenchResult({
+      suite: 'planningReliability', sha: 'abc1234', ref: null, metrics: { accuracy: 0.5 }, ranAt: '2026-12-01T00:00:00Z',
+      cases: [
+        { id: 'fam-02', pass: true, failures: [], e2e: { pass: false, failures: ['ESTIMATES_CONTRADICT'], reason: 'its adverse case…' } },
+        { id: 'hidden:hid-01', pass: false, failures: ['FALSE_EXECUTABLE', 'not a class'], e2e: { pass: false, failures: ['VERDICT_INCORRECT'] } },
+        { id: 'old', pass: true },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.result.cases[0]).toEqual({ id: 'fam-02', pass: true, score: 1, ms: 0, failures: [], e2e: { pass: false, failures: ['ESTIMATES_CONTRADICT'] } });
+    expect(parsed.result.cases[1]!.failures).toEqual(['FALSE_EXECUTABLE']);
+    expect(parsed.result.cases[2]).toEqual({ id: 'old', pass: true, score: 1, ms: 0 });
   });
 });

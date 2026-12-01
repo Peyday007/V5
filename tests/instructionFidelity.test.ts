@@ -1,0 +1,223 @@
+/**
+ * The instruction-fidelity control plane, pure (§128, objectives/programs/instruction-fidelity/release-01.md):
+ * the registry is the owner's words verbatim and its digests recompute; a tampered chain governs nothing; OWNER is a
+ * textual test a model cannot pass with its own words; the historical regression corpus is refused and its valid
+ * controls pass; the independent audit reads the owner's words first; the finish gate refuses stale and proxy DONE.
+ */
+import fs from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import {
+  auditIntent,
+  bindingStates,
+  headerOf,
+  intentDigest,
+  judgeClaim,
+  nextIntentVersion,
+  numbersIn,
+  sentencesOf,
+  structuralDefects,
+  validateRequirement,
+  verifyChain,
+  type RequirementProposal,
+} from '../server/domain/instructionFidelity.ts';
+import { CORPUS, runCorpus, soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
+import { FIDELITY_INTENT, PLANNER_INTENT, chainsFromRegistry, envelopeIntent, readRegistry } from '../server/services/intent/registry.ts';
+import { finishGate, moneyGoalFixture, registryIntents } from '../scripts/intent.ts';
+import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
+import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
+
+const { intents, problems, planner, fidelity } = registryIntents();
+const governing = [...planner].sort((a, b) => b.version - a.version)[0]!;
+
+describe('A. immutable owner intent', () => {
+  it('the registry verifies: every version is verbatim in its pinned owner release file and its digest recomputes', () => {
+    expect(problems).toEqual([]);
+    expect(planner.map((i) => i.version)).toEqual([1, 2]);
+    expect(fidelity?.version).toBe(1);
+    const release = fs.readFileSync('objectives/programs/instruction-fidelity/release-01.md', 'utf8');
+    // The owner's correction, preserved verbatim as the governing intent.
+    expect(governing.verbatim).toContain('Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives.');
+    expect(governing.verbatim).toContain('This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.');
+    expect(release).toContain(governing.verbatim);
+    expect(governing.supersedesVersion).toBe(1);
+    expect(governing.prevDigest).toBe(planner.find((i) => i.version === 1)!.digest);
+    for (const i of intents) expect(i.actorKind).toBe('OWNER');
+  });
+  it('a model-written document cannot be an intent source, and a changed release file or text is refused', () => {
+    const reg = readRegistry();
+    const spec = structuredClone(reg);
+    spec.intents[0]!.versions[1]!.source = 'docs/COMPLETION-SPEC.md';
+    expect(chainsFromRegistry(spec).problems.join(' ')).toMatch(/not a preserved owner release file/);
+    const edited = structuredClone(reg);
+    edited.intents[0]!.versions[1]!.verbatim = edited.intents[0]!.versions[1]!.verbatim.replace('structurally sound', 'accuracy ≥ 0.90');
+    expect(chainsFromRegistry(edited).problems.join(' ')).toMatch(/not in objectives\/programs\/instruction-fidelity\/release-01.md/);
+    const pinned = structuredClone(reg);
+    pinned.intents[0]!.versions[1]!.sourceSha256 = '0'.repeat(64);
+    expect(chainsFromRegistry(pinned).problems.join(' ')).toMatch(/changed since it was pinned/);
+  });
+  it('a stored version edited after the fact breaks the chain and governs nothing', () => {
+    expect(verifyChain(planner).ok).toBe(true);
+    const tampered = planner.map((i) => (i.version === 2 ? { ...i, verbatim: i.verbatim.replace('Financial probability is not', 'Financial probability is') } : i));
+    expect(verifyChain(tampered)).toMatchObject({ ok: false });
+    expect(verifyChain(tampered).broken[0]!.reason).toMatch(/digest does not recompute/);
+  });
+  it('only an owner instruction creates a version', () => {
+    expect(() => nextIntentVersion({ ...governing, actorKind: 'MODEL' as 'OWNER' }, null)).toThrow(/NOT_OWNER/);
+    expect(intentDigest(governing)).toBe(governing.digest);
+  });
+});
+
+describe('B. requirement provenance', () => {
+  const base = (over: Partial<RequirementProposal>): RequirementProposal => ({ requirementId: 'R', intentId: PLANNER_INTENT, intentVersion: governing.version, classification: 'DERIVED', statement: 's', quotation: null, derivation: 'd', acceptanceEvidence: 'e', forbiddenSubstitutes: [], affectedComponents: ['c'], proposedBy: { kind: 'MODEL', id: 'm' }, ...over });
+  it('OWNER is the owner\'s words verbatim; a model\'s paraphrase labelled OWNER is refused', () => {
+    const q = 'Financial probability is not the definition of planner readiness.';
+    expect(validateRequirement(base({ classification: 'OWNER', statement: q, quotation: q }), planner).governs).toBe(true);
+    const para = validateRequirement(base({ classification: 'OWNER', statement: 'Readiness is not a probability.', quotation: q }), planner);
+    expect(para.violations.map((v) => v.code)).toContain('OWNER_LABEL_ON_NON_OWNER_TEXT');
+  });
+  it('a requirement with no valid source, or on a superseded version, governs nothing', () => {
+    expect(validateRequirement(base({ intentId: 'INT-NOPE' }), planner)).toMatchObject({ governs: false, validity: 'REFUSED' });
+    expect(validateRequirement(base({ intentVersion: 1, quotation: 'Brain must take an owner’s objective through discovery' }), planner)).toMatchObject({ governs: false, validity: 'STALE' });
+  });
+  it('historical constraints and examples are recorded but never govern', () => {
+    const d = validateRequirement(base({ classification: 'HISTORICAL', statement: 'the 10K goal had a $2,000 budget', criterion: { subject: 'GOAL_BUDGET', kind: 'VALUE', value: 2000 } }), planner);
+    expect(d).toMatchObject({ accepted: true, governs: false });
+  });
+  it('reads numbers as the owner wrote them', () => {
+    expect(numbersIn('$2,000 and 90% and ≥ 0.90 and $1')).toEqual([2000, 0.9, 0.9, 1]);
+    expect(sentencesOf('- one.\n2. Two. Three')).toEqual(['one.', 'Two.', 'Three']);
+  });
+});
+
+describe('D. the historical regression corpus', () => {
+  const rows = runCorpus({ planner, fidelity: fidelity!, moneyGoal: moneyGoalFixture() });
+  it('covers the fifteen mutations the owner listed and the valid controls', () => {
+    expect(CORPUS.filter((c) => c.id.startsWith('MUT-'))).toHaveLength(15);
+    expect(CORPUS.filter((c) => c.id.startsWith('CTRL-')).length).toBeGreaterThanOrEqual(3);
+  });
+  for (const r of rows) {
+    it(`${r.id} ${r.title} → ${r.expect}`, () => {
+      expect({ id: r.id, got: r.got, codes: r.codes }).toMatchObject({ id: r.id, got: r.expect });
+    });
+  }
+});
+
+describe('C. precedence and invalidation', () => {
+  it('artifacts bound to the superseded version are stale with the reason; history is kept', () => {
+    const v1 = planner.find((i) => i.version === 1)!;
+    const states = bindingStates([
+      { id: 'b1', artifactKind: 'SPECIFICATION', artifactRef: 'COMPLETION-SPEC v1', intent: headerOf(v1), requirementIds: [], createdAt: '' },
+      { id: 'b2', artifactKind: 'PLAN', artifactRef: 'final', intent: headerOf(governing), requirementIds: [], createdAt: '' },
+      { id: 'b3', artifactKind: 'COMPLETION_CLAIM', artifactRef: 'x', intent: headerOf(governing), requirementIds: ['BAD'], createdAt: '' },
+    ], planner, new Set(['BAD']));
+    expect(states.map((s) => s.state)).toEqual(['STALE', 'CURRENT', 'STALE']);
+    expect(states[0]!.reason).toMatch(/superseded by v2/);
+    expect(states[2]!.reason).toMatch(/BAD/);
+  });
+  it('the registry records the 0.90-based planner-readiness artifacts against v1, so they are invalidated', () => {
+    const reg = readRegistry();
+    expect(reg.bindings.filter((b) => b.version === 1).map((b) => b.artifactKind)).toEqual(expect.arrayContaining(['SPECIFICATION', 'TEST', 'READINESS_RESULT', 'COMPLETION_CLAIM', 'FORECAST']));
+  });
+});
+
+describe('E. the independent audit', () => {
+  it('reads the owner\'s words first and reports omissions, additions, proxies, conflicts, weakening and unsupported completion', () => {
+    const r = auditIntent({
+      intent: governing,
+      requirements: [
+        { requirementId: 'A', intentId: PLANNER_INTENT, intentVersion: 2, classification: 'DERIVED', statement: 'Plans should ideally be sound.', quotation: 'Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives.', derivation: 'd', acceptanceEvidence: 'e', forbiddenSubstitutes: [], affectedComponents: ['x'], proposedBy: { kind: 'MODEL', id: 'm' } },
+        { requirementId: 'B', intentId: PLANNER_INTENT, intentVersion: 2, classification: 'DERIVED', statement: 'readiness ≥ 0.9', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'd', acceptanceEvidence: 'e', forbiddenSubstitutes: [], affectedComponents: ['y'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'm' } },
+      ],
+      artifact: { kind: 'PLAN', ref: 'plan', components: [], plan: soundPlan({ steps: [] }) },
+      completion: { kind: 'COMPLETION', subject: 'PLANNER_READINESS', intent: headerOf(governing), evidence: [{ kind: 'DEPLOYMENT', ref: 'deploy' }], producer: 'session' },
+    });
+    const kinds = new Set(r.findings.map((f) => f.kind));
+    for (const k of ['OMITTED', 'PROXY_SUBSTITUTION', 'WEAKENED', 'UNSUPPORTED_COMPLETION'] as const) expect(kinds.has(k), k).toBe(true);
+    expect(r.verdict).toBe('FAIL');
+    expect(r.findings.find((f) => f.kind === 'PROXY_SUBSTITUTION')!.routeTo).toBe('y');
+    expect(auditIntent.length).toBe(1); // one input object, and it has no field for an implementer's summary
+  });
+  it('passes a faithful set: OWNER requirements for every sentence and an outcome-evidenced completion', () => {
+    const reqs = sentencesOf(governing.verbatim).map((s, i): RequirementProposal => ({ requirementId: `O${i}`, intentId: PLANNER_INTENT, intentVersion: 2, classification: 'OWNER', statement: s, quotation: s, derivation: null, acceptanceEvidence: 'production', forbiddenSubstitutes: [], affectedComponents: ['x'], proposedBy: { kind: 'OWNER', id: 'owner' } }));
+    const r = auditIntent({ intent: governing, requirements: reqs, artifact: { kind: 'PLAN', ref: 'plan', components: [], plan: soundPlan() }, completion: { kind: 'COMPLETION', subject: 'PLAN_FINAL', intent: headerOf(governing), evidence: [{ kind: 'PRODUCTION_DEMONSTRATION', ref: 'live' }], producer: 'p' } });
+    expect(r.findings).toEqual([]);
+    expect(r.covered).toBe(r.ownerSentences);
+  });
+});
+
+describe('F. integration points share the one gate', () => {
+  it('the planning reading: a session-authored revision is ASSISTANT, and a missing chain link blocks finalization', () => {
+    const contract = { terms: { ownerPhysicalWork: 'FORBIDDEN', exclusions: [] } } as unknown as GoalContract;
+    const rev = {
+      revisionId: 'rev', goalId: 'g', author: { kind: 'APP_SESSION', id: 's', model: null }, stance: 'EXECUTABLE', strategy: { title: 't', opportunityIds: ['o'], why: '' },
+      alternatives: [{ title: 'a', why: 'b' }], steps: [
+        { id: 'reach', kind: 'REACH', label: 'r', performer: 'BRAIN', costCents: 0, day: 1, dependsOn: null, evidence: ['card'] },
+        { id: 'deliver', kind: 'DELIVER', label: 'd', performer: 'PROVIDER', costCents: 100, day: 3, dependsOn: 'reach', evidence: ['card'] },
+        { id: 'collect', kind: 'COLLECT', label: 'c', performer: 'BRAIN', costCents: 0, day: 5, dependsOn: 'deliver', evidence: ['card'] },
+      ],
+      quantities: [], chain: [{ opportunityId: 'o', missing: ['CONVERSION'] }], validation: { proof: 'p', stop: [], continue: [] }, noPlan: null,
+    } as unknown as PlanRevision;
+    expect(producerOf(rev)).toBe('ASSISTANT');
+    const ok = judgeClaim({ ...finalizationClaim(rev, contract, { checkProblems: 0, reviewPassed: true, qualifies: true }), intent: headerOf(governing) }, governing);
+    expect(ok.verdict).toBe('PASS');
+    expect(readingOfRevision(rev, contract, { checkProblems: 0, reviewPassed: true }).producer).toBe('ASSISTANT');
+    const broken = { ...rev, chain: [{ opportunityId: 'o', missing: ['REACHABLE_BUYER', 'FULFILMENT'] }] } as PlanRevision;
+    const refused = judgeClaim({ ...finalizationClaim(broken, contract, { checkProblems: 0, reviewPassed: true, qualifies: true }), intent: headerOf(governing) }, governing);
+    expect(refused.verdict).toBe('REFUSE');
+    expect(refused.violations.map((v) => v.code)).toContain('APPROVAL_AS_EVIDENCE');
+    expect(structuralDefects(readingOfRevision(broken, contract, { checkProblems: 0, reviewPassed: true }), []).map((d) => d.detail).join(' ')).toMatch(/no payer.*no reach|no reach/);
+  });
+  it('every cycle calls the same gate: planning, research, engineering, Factory and the finish checker', () => {
+    const calls: [string, string][] = [
+      ['server/services/planning/sessionPlanning.ts', "operation: 'establish_contract'"],
+      ['server/services/planning/sessionPlanning.ts', "planningContextFull(goalId)"],
+      ['server/services/planning/sessionPlanning.ts', "operation: 'submit_revision'"],
+      ['server/services/planning/sessionPlanning.ts', "operation: 'record_review'"],
+      ['server/services/planning/sessionPlanning.ts', "operation: 'finalize_plan'"],
+      ['server/services/planning/planningMeter.ts', "operation: 'planning_report'"],
+      ['server/services/research/researchOperation.ts', "operation: 'research_funnel'"],
+      ['server/services/research/researchOperation.ts', "operation: 'plan_handoff'"],
+      ['server/services/research/researchOperation.ts', "operation: 'research_report'"],
+      ['server/services/research/submission.ts', "operation: 'evidence_acceptance'"],
+      ['server/services/research/packetRunner.ts', "operation: 'research_completion'"],
+      ['server/repos/cashPortfolio.ts', "operation: 'opportunity_creation'"],
+      ['server/mcp/engineeringTools.ts', "operation: 'engineering_preflight'"],
+      ['server/services/factory/remote.ts', 'intent: envelopeIntent()'],
+      ['server/services/factory/prompts.ts', '${intentSection()}'],
+      ['server/services/factory/delivery.ts', "operation: 'factory_objective_finished'"],
+      ['.claude/hooks/finish-job.mjs', "'scripts/intent.ts', 'finish-gate'"],
+      ['server/services/planning/sessionPlanning.ts', 'auditAndRoute('],
+      ['server/services/planning/sessionPlanning.ts', 'contractTermViolations('],
+      ['scripts/engineering.ts', 'intent: envelopeIntent()'],
+    ];
+    for (const [file, needle] of calls) expect(fs.readFileSync(file, 'utf8').includes(needle), `${file} → ${needle}`).toBe(true);
+    // One implementation: no second copy of the policies anywhere.
+    expect(fs.readFileSync('server/services/intent/gate.ts', 'utf8')).toContain('judgeClaim(');
+    expect(envelopeIntent().governing).toEqual(headerOf(governing));
+    expect(envelopeIntent().policySource?.intentId).toBe(FIDELITY_INTENT);
+  });
+  it('the finish gate refuses a stale or proxy-based DONE, and accepts a production-evidenced one', () => {
+    const v1 = planner.find((i) => i.version === 1)!;
+    // Bound by its own words: a ledger whose requirements are the superseded version's sentences is stale.
+    const stale = finishGate({ requirements: [{ id: 'R1', text: v1.verbatim, evidence: [{ kind: 'http' }] }] }, intents, []);
+    expect(stale.verdict).toBe('REFUSE');
+    expect(stale.refusals.join(' ')).toMatch(/STALE_INTENT/);
+    expect(finishGate({ requirements: [], intent: { ...headerOf(governing), digest: 'f'.repeat(64) } }, intents, []).refusals.join(' ')).toMatch(/WRONG_DIGEST/);
+    const proxy = finishGate({ requirements: [{ id: 'R1', text: '2. Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'cmd', cmd: 'gh run view https://github.com/x/y/actions/runs/1' }] }] }, intents, []);
+    expect(proxy.verdict).toBe('REFUSE');
+    expect(proxy.refusals[0]).toMatch(/Software deployment is not owner-outcome completion/);
+    // This assignment's own ledger binds to INT-INSTRUCTION-FIDELITY by its words.
+    const own = finishGate({ requirements: [{ id: 'R1', text: '- Software deployment is not owner-outcome completion.', evidence: [{ kind: 'http' }] }, { id: 'R2', text: '2. Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
+    expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
+    expect(own.verdict).toBe('PASS');
+  });
+});
+
+describe('G. structural readiness has no numerical planner threshold', () => {
+  it('neither the suite, nor the readiness criteria, nor the completion spec\'s authority carry "accuracy ≥ 0.90" as readiness', async () => {
+    const { EVOLUTION_SUITES } = await import('../server/domain/evolutionSuites.ts');
+    expect(EVOLUTION_SUITES.find((s) => s.name === 'planningReliability')!.target).toBeNull();
+    expect(fs.readFileSync('server/domain/planningCycle.ts', 'utf8')).not.toMatch(/accuracy >= 0\.9|PLANNER_RELIABILITY/);
+    expect(fs.readFileSync('docs/COMPLETION-SPEC.md', 'utf8').slice(0, 1500)).toMatch(/SUPERSEDED as the definition of planner readiness/);
+  });
+});

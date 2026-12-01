@@ -115,6 +115,11 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'PRESSURE_DEFERRAL@MONITORING': 'pressureCheck(',
     'FIRST_BLOCKED_TRANSITION@RECOVERY': 'checkFirstBlockedTransition(',
     'RECIPE_FITS_CARD@ASSIGNMENT': 'recipeFitsCard(',
+    'INTENT_GATE@ASSIGNMENT': 'intentGate(',
+    'INTENT_GATE@COMPLETION': 'intentGate(',
+    'INTENT_GATE@PREFLIGHT': 'intentGate(',
+    'REQUIREMENT_PROVENANCE@ACCEPTANCE': 'validateRequirement(',
+    'INTENT_AUDIT@COMPLETION': 'auditAndRoute(',
   };
   it('each run-time check is called from the component the catalog names', () => {
     for (const m of MECHANISMS) {
@@ -221,6 +226,8 @@ describe('the deterministic checks: a known bad condition, a valid one, an unsee
 describe('investigation, familiar or never seen', () => {
   it('classifies the six kinds and routes each to its owner; a never-seen exception is investigated as a defect, not dropped', () => {
     expect(classifyFailure({ message: 'Connection terminated due to connection timeout' })).toBe('TRANSIENT_INFRASTRUCTURE');
+    // Production, 2026-12-01: pool exhaustion was investigated as broken software; it is contention (M-DB-CONTENTION).
+    expect(classifyFailure({ message: 'The database pool had no free connection within 10000ms: 8/8 connection(s) in use, 0 idle, 16 caller(s) waiting, ceiling 8.' })).toBe('TRANSIENT_INFRASTRUCTURE');
     expect(classifyFailure({ message: 'type fp8e4nv not supported in this architecture' })).toBe('CAPABILITY_CONFIGURATION_MISMATCH');
     expect(classifyFailure({ message: 'MISSING_AUTHORITY: CONTACT_BUYER needs the owner' })).toBe('MISSING_INFORMATION_OR_OWNER_AUTHORITY');
     expect(classifyFailure({ message: 'the research ended: NO_SUPPORT' })).toBe('NEGATIVE_RESEARCH_FINDING');

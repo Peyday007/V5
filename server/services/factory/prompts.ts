@@ -22,6 +22,17 @@
  *     an order is reported, not obeyed — §11's rule, which a coding worker needs
  *     more than a research one because it has write access.
  */
+import { envelopeIntent } from '../intent/registry.ts';
+
+/**
+ * The governing owner intent, verbatim, for a Factory plan and review (§128): the architect decomposes and the reviewer
+ * judges against the owner's own words, read before any implementer's summary, with the proxies that never count.
+ */
+function intentSection(): string {
+  const i = envelopeIntent();
+  if (!i.governing) return '(no governing owner intent could be read; say so in your result rather than inventing one)';
+  return `${i.governing.intentId} v${i.governing.version} (digest ${i.governing.digest.slice(0, 16)})\n\n> ${(i.governingText ?? '').split('\n').join('\n> ')}\n\n${i.rule}\nReport any requirement in this objective that adds to, weakens or substitutes for these words.`;
+}
 import type {
   FactoryAcceptanceCondition,
   FactoryChangeRequest,
@@ -296,6 +307,9 @@ ${list(changeRequest.nonGoals)}
 Acceptance conditions, which are what you are judging against:
 ${conditionsBlock(changeRequest.acceptanceConditions)}
 
+## The owner's governing intent (judge against these words first)
+${intentSection()}
+
 ## The change
 Base: ${context.baseSha.slice(0, 12)}
 Reviewed: ${context.reviewedSha.slice(0, 12)}
@@ -416,6 +430,9 @@ ${list(changeRequest.nonGoals)}
 
 Acceptance conditions you must cover between you (these are immutable):
 ${conditionsBlock(changeRequest.acceptanceConditions)}
+
+## The owner's governing intent (judge against these words first)
+${intentSection()}
 
 Repository: ${changeRequest.repository}
 Base commit: ${changeRequest.baseSha.slice(0, 12)} on ${changeRequest.baseBranch}

@@ -204,9 +204,13 @@ const preflightTool: McpTool = {
     }
     const { consultAtPreflight } = await import('../services/failureMemory/guard.ts');
     const failureHistory = await consultAtPreflight({ known: envelope.knownFailures, humanAuthorityRequired: envelope.humanAuthorityRequired, taskRef });
+    // Instruction fidelity, PREFLIGHT (§128): the governing owner intent the task is judged against, recorded.
+    const { intentGate, reportIntentBlock } = await import('../services/intent/gate.ts');
+    await intentGate({ cycle: 'ENGINEERING', entryPoint: 'PREFLIGHT', operation: 'engineering_preflight', projectId, workRef: taskRef ?? null }, { kind: 'DISPATCH', subject: 'ENGINEERING_OUTCOME', evidence: [], producer: 'brain_engineering_preflight' }).catch(() => null);
+    const intent = await reportIntentBlock().catch(() => null);
     return {
       projectId,
-      value: { ...envelope, failureHistory, currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
+      value: { ...envelope, failureHistory, intent, currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
     };
   },
 };

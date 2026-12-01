@@ -892,6 +892,8 @@ export interface BinEngineeringEnvelope {
   consult: string[];
   /** The failure memory's lessons for the bin's paths: what broke here before, its fix and its tests. */
   knownFailures: ReturnType<typeof relatedFailures>;
+  /** The governing owner intent the bin's work is judged against (§128), when the caller supplies it. */
+  intent?: { governing: { intentId: string; version: number; digest: string } | null; policySource: { intentId: string; version: number; digest: string } | null; governingText: string | null; rule: string; problems: string[] } | null;
 }
 
 export const ENGINEERING_POLICY_VERSION = 1;
@@ -906,6 +908,7 @@ export function factoryEnvelope(input: {
   role: string;
   paths: readonly string[];
   verificationCommands: readonly string[];
+  intent?: BinEngineeringEnvelope['intent'];
 }): BinEngineeringEnvelope {
   const policy = testPolicy({ changedPaths: input.paths, proposesFullSuite: true });
   const done: Record<string, string> = {
@@ -934,12 +937,14 @@ export function factoryEnvelope(input: {
       'brain_duplicate_mechanism_check — Brain almost certainly has an owner to extend.',
     parallelism: 'Units in one bin are independent by construction; implement them concurrently.',
     knownFailures: relatedFailures(input.paths),
+    intent: input.intent ?? null,
     consult: [
       'brain_engineering_preflight before starting',
       'brain_evidence_lookup before proving anything again',
       'brain_test_policy before running tests',
       'brain_next_engineering_action before stopping or waiting',
       'brain_deadline_plan when the work has a deadline: before accepting it and after every material event',
+      'brain_intent_status before claiming the outcome: the governing owner intent, its digest, and what may not stand in for it',
     ],
   };
 }
