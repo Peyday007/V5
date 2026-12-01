@@ -307,3 +307,45 @@ fulfiller with unowned human delivery, conditional-as-proven, or a reviewer appr
 PR #1445 (scheduling fix) merged as c21590d, but Deploy 46593840069 was refused: the Postgres suite failed on
 `rehearsalPositive` ("the search completes"), the same load-sensitive search that failed SQLite on 37dd4f2. It blocks
 releases (3 of the last 6 deploys), so it is being repaired in parallel on `claude/rehearsal-load-determinism`.
+
+## Release 03 — the Agent Toolkit Team in the planning glass ball (owner, 2026-12-01)
+
+`docs/AGENT-TOOLKIT.md` read in full; `npm run toolkit:check`: every check passed (superpowers at project scope,
+Context7 declared, approved, keyless in the repo, live handshake, version-matched vitest 2.1.x docs).
+
+**Path traced before changing it.** structural gap → path research (`goals/pathResearch.ts` FIELDS_FOR, plus the
+current revision's estimated links via `revisionPlanOpenings`) → `cash_needs` question (`questionKey`) →
+`startDependentWork` (`cash/operate.ts:1400`) → mission and research fragment on the work queue → worker
+(`.claude/skills/research-worker/SKILL.md`, the free lane) reading through `brain_fetch_source` / `readSourceSaved` →
+`brain_submit_claims` → evidence gate (independent verifier) → `applyResearchAnswers` (`purchasesOnly`) → card facts →
+Brain's planner re-read → continuation → session revision → check → independent review. No new queue, task type or
+scheduler was added; every step is an existing owner.
+
+**Changed (smallest general repairs):**
+- Link coverage: the existing questions now also ask customer-acquisition cost (`access`), recurring costs
+  (`directCosts`) and refund/dispute windows and continuing obligations (`timeToFirstCash`).
+- Saved-versus-network reads were not measurable (a saved read left no trace): `source_snapshots.served_count`
+  (migration 167 / pg 158), incremented on every saved read.
+- Toolkit failures: `brain_fetch_source` routes a failing read through `reportFailure` (RESEARCH/RECOVERY, with the
+  work item); an unreadable page stays a reported finding, never a failure.
+- `planningReport.research`: links missing, research tasks per link by state, each finding's provenance (goal, the
+  revision that read it, link, question, URL, saved-source version and retrieval time, passage, locator, figures with
+  units, population/geography/timeframe/definition, freshness and invalidation, contradiction, retrieval state,
+  verifier decision), acceptance rate, saved vs network reads, conflicts (reported, never averaged), changed sources,
+  research and evidence-to-revision durations, bottleneck, and this goal's plan timeline. Extraction decides nothing.
+- **Excerpt defect found by the bench and repaired** (`freeLane/worker.ts` `sentencesOf`, `pageSentences`, shared by
+  `excerptsFor`): a line under 20 characters was dropped before scoring, so a pricing tile's "2.9% + 30¢" never reached
+  the selector; and a bare table row ("2,500 Best value $1,649") scored zero because it repeats none of the question's
+  words. A short line stating money or a rate is kept, a figure the question names or a money figure when it asks for one
+  scores, and a figure-only line carries its label's score. Regression test fails without the repair, passes with it.
+
+**Research-toolkit comparison on a real planning fragment** (`bench/researchToolkit/planning-case.json`; goal
+wst_a5329340d2314da7b898, revision rev_d2ddadd5fc10: the selected edition's price, route volume and mailing cost, and the
+settlement follow-up; report `bench/researchToolkit/planning-report.json`):
+
+| | baseline | saved, before repair | saved, after repair |
+|---|---|---|---|
+| network reads | 7 | 4 | 4 (follow-up fragment: 0 network, 3 saved) |
+| characters into the worker's context | 202,741 | 41,976 | 46,781 |
+| elapsed | 2.4–3.3 s | 0.6–1.6 s | 0.6–0.7 s |
+| load-bearing passages retained | all (full text) | 2 of 4 | **4 of 4** |

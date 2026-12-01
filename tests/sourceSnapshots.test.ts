@@ -140,6 +140,16 @@ describe('excerpts and figures, by ordinary code', () => {
     expect(texts.join(' ')).not.toContain('Contact sales');
   });
 
+  it('keeps a pricing tile and a table row the question asks for, which share none of its words (planning fragment, release 03)', () => {
+    // Reproduced from the toolkit bench on a real planning fragment: Stripe's "2.9% + 30¢" (10 characters, dropped as a
+    // short line) and a printer's "2,500 Best value $1,649" row were lost to sentences that only said "card" or "pricing".
+    const filler = Array.from({ length: 120 }, (_, i) => `Pricing for card payments and postcard printing is explained in section ${i} of our guide for every business.`).join('\n');
+    const page = `${filler}\n2.9% + 30¢\n\n per successful transaction for domestic cards\nQuantity Price Per card\n 2,500 Best value $1,649 66¢ $859\n${filler}`;
+    const shown = excerptsFor(page, 'card processing fee percentage per successful charge; cost to print and mail 2,500 postcards', 4000).map((e) => e.text).join('\n');
+    expect(shown).toContain('2.9% + 30¢');
+    expect(shown).toContain('2,500 Best value $1,649');
+  });
+
   it('parses figures with unit, denominator and hedge, skips years, and filters by range and unit', () => {
     const figures = figuresIn(PRICING.split('\n'));
     const usd = filterFigures(figures, { unit: 'usd' });
