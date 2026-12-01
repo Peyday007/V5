@@ -16989,6 +16989,10 @@ owner time, each reading free of violations).
 
 ## 114. Done is planning reliability across unfamiliar objectives, never one goal's financial reach.
 
+> **Superseded as the definition of planner readiness by §128** (owner correction, 2026-12-01, `INT-PLANNER-READINESS`
+> v2). The "≥ 90% planning reliability" below was a model's reading labelled as the owner's; it is kept as history.
+> Planner readiness is the structural standard, and the `planningReliability` suite has no target.
+
 **Owner's critical correction, 2026-11-21.** The completion standard is: Brain
 reliably produces economically credible, research-backed, AI-executable
 commercial plans across unfamiliar financial objectives, industries, capital
@@ -17860,3 +17864,86 @@ Prefect, promptfoo and SigNoz were evaluated against these gaps and not installe
 leases already schedule; the reliability and model benches already evaluate; the gap in visibility was a reading of
 Brain's own rows, not tracing infrastructure. Pinned by `tests/planningSystemCycle.test.ts` and
 `tests/planningSystemLedger.test.ts`.
+
+## 128. An owner's words are a versioned record, a requirement quotes them, and no proxy stands in for the outcome they ask for.
+
+**Owner's root assignment, 2026-12-01** (`objectives/programs/instruction-fidelity/release-01.md`, verbatim). Explicit
+owner instructions were repeatedly preserved in text and then turned into proxy objectives while they were specified,
+implemented, evaluated and reported: no target became a $1 placeholder; no budget became an inherited $2,000; "Brain
+constructs the plan" became an assistant-written plan Brain approved; structural planning readiness became a 90%
+benchmark; time until good planning became a deployment or queue-clearance time; plan construction waited on Stripe
+or buyer-contact authority; conditional experiments and completed research were counted as planning outcomes; and a
+model-written completion specification was labelled authoritative over the owner's instruction.
+
+**The confirmed root cause.** Nothing distinguished the owner's words from an interpretation of them. COMPLETION-SPEC
+v1 (2026-11-21) was written by a model and labelled itself "authoritative … owner's critical correction"; §114
+repeated the label; `planReadiness` read its "accuracy ≥ 0.90" as the criterion `PLANNER_RELIABILITY` with source
+"COMPLETION-SPEC §4 (owner, 2026-11-21)"; the `planningReliability` suite carried `target: 0.9`; and `CLAUDE.md` item 10
+cited it. The finish-the-job ledger preserved every owner sentence but judged evidence, not meaning; the failure memory
+checked a contract's terms against the stored goal (`CONTRACT_TERMS_SOURCED`), never a requirement against the owner's
+words. So a requirement could govern with no quotation, a document could be "owner" by saying so, and nothing tied a
+specification, test, forecast or claim to a version of what the owner said. The same gap produced each example.
+
+**The shape — one owner, three cycles.**
+
+- **Owner intent** (`owner_intents`, migration 167 / pg 158). Verbatim, versioned, hash-chained: a version's digest
+  covers its row and its predecessor's digest, so an edit to any stored version is detected on read and that intent
+  governs nothing. Only an owner instruction is an intent: boot (`seedOwnerIntents`) writes a version only when its
+  text is byte-for-byte in a preserved owner release file (`objectives/programs/*/release-NN.md`) whose sha256 the
+  registry pins. A model-written document is not such a file, so it can never become OWNER. The repository snapshot is
+  `objectives/intents/registry.json`; its digests are the ones production stores (`npm run intent -- verify`,
+  `GET /api/intents`, `brain_intent_status`, admin `intent show`). Governing now: `INT-PLANNER-READINESS` v2 (the
+  correction, superseding v1, the planning-system assignment's outcome) and `INT-INSTRUCTION-FIDELITY` v1 (this
+  assignment, the policies' source).
+- **Requirement provenance** (`intent_requirements`, `validateRequirement`). OWNER means the statement *is* the
+  owner's words — a textual test a model cannot pass with its own text. DERIVED carries a verbatim quotation and a
+  derivation. HISTORICAL and EXAMPLE are recorded and never govern. A value a requirement imposes must be stated, and
+  not ruled out, in its own quotation: the sentence "this correction supersedes … accuracy ≥ 0.90" cannot be the
+  source of a 0.90 threshold (`NEGATED_SOURCE`) — the "every sentence preserved, meaning changed" failure. A refused
+  proposal is kept with its refusal.
+- **Precedence and invalidation** (`intent_bindings`, `bindingStates`, `recordInvalidations`). A specification, plan,
+  test, forecast, review or completion claim is bound to an intent version and digest; when a newer owner version
+  supersedes it, the binding is derived STALE and an INVALIDATED failure event records why, once. Nothing is deleted.
+- **Forbidden proxy substitution** (`PROXY_POLICIES`, `judgeClaim`). The owner's twelve sentences, each a test on
+  structured fields: deployment, queue clearance, research completion, reviewer approval, a benchmark score, a
+  financial probability, a placeholder, a historical constraint, assistant authorship claimed as Brain's, execution
+  authorization demanded for a pre-execution plan, an estimate, a conditional experiment. One function judges
+  dispatch, finalization, completion reporting and release; a claim on a superseded version or wrong digest is refused.
+- **Structural soundness** (`structuralDefects`). The owner's twelve rules as deterministic tests on a plan reading
+  built from a revision's own fields (`services/intent/planning.ts`): the core transaction links, unknowns carried into
+  a test or stop rule, reconciled economics, every step assigned with performer, capability, cost, day, dependency
+  and basis, alternatives compared, constraints kept, and a justified no-plan naming its blocker, alternatives and the
+  smallest changing evidence. `finalizePlan` refuses while a critical defect remains; a reviewer's PASS is recorded
+  and is never evidence. A session-written revision is ASSISTANT-authored and the final plan says so.
+- **Independent audit** (`auditIntent`, `brain_intent_audit`, `npm run intent -- audit`). Reads the original words
+  first and builds its own sentence inventory; reports omissions, unauthorized additions, proxy substitutions,
+  conflicts, weakened requirements and unsupported completion, each routed to the component that owns the defective
+  interpretation. It has no input for an implementer's summary.
+- **Failure memory.** `M-INSTRUCTION-DRIFT` is a first-class mechanism: every gate decision is a CHECKED/PREVENTED row
+  with its first blocked transition (`operation@entryPoint`), a DETECTED one is investigated and routed to engineering
+  by the improvement loop, and its reopening conditions include the corpus missing a mutation.
+- **Integration.** Planning: contract, context (the intent travels whole), candidate admission and Brain's planner
+  read, research answers, revision submission, check, review, finalization, continuation and `brain_planning_report`.
+  Research: funnel objective and allocation, evidence acceptance (`gateFragment`), opportunity creation, the
+  READY_FOR_PLANNING handoff, packet completion and `brain_research_report`. Engineering: preflight (MCP and CLI), the
+  Factory envelope and its plan and review prompts, the finish checker's `INTENT` row (`scripts/intent.ts
+  finish-gate`), and Factory merge/deploy completion. Every report shows the governing intent id, version and digest.
+- **Readiness.** `planReadiness` applies the structural standard — complete rubric run, unfamiliar and hidden cases
+  tested, known critical structural defects, repairs in progress, measured repair cycles, and a date range for
+  clearing them or the exact missing measurement and its smallest calibration. The `planningReliability` suite has no
+  target; its results are evidence. COMPLETION-SPEC v1 is marked superseded and kept as history and as the rubric.
+- **The corpus** (`server/domain/instructionFidelityCorpus.ts`, `npm run intent -- corpus`, admin `intent
+  demonstrate`): the fifteen mutations the owner listed, each from a recorded failure, all refused, and controls —
+  a sourced derived requirement, historical evidence, a money goal's own 90% probability, a sound Brain plan with
+  honest uncertainty, a justified no-plan, a release claim about a release — all accepted.
+
+**Tools compared and not installed.** GitHub Spec Kit's constitution → specification → plan → tasks → analyze is what
+the program structure already does (`release-NN.md` verbatim, generated `LEDGER.md`, `WORK-RECORD.md`); the missing
+step was *analyze* — a cross-artifact consistency check against the source — and it is `auditIntent`, run on rows
+rather than on markdown. Open Policy Agent / Conftest would evaluate the same twelve policies in Rego outside the
+process; the decision points are in-process TypeScript inside the transactions that act on them, the policies read
+typed fields, and a second policy language and binary would be a second owner of the same rules. The policies are
+data (`PROXY_POLICIES`) evaluated deterministically by one function, which is the property Conftest was named for.
+
+Pinned by `tests/instructionFidelity.test.ts`, `tests/instructionFidelityJourney.test.ts` and
+`tests/instructionFidelityLedger.test.ts`.
