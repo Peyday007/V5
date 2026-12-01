@@ -8,9 +8,18 @@ import { describe, expect, it, vi } from 'vitest';
 
 let derivations = 0;
 let release: (() => void) | null = null;
+let failNext = false;
+const reported: Array<{ operation: string; entryPoint: string; message: string }> = [];
+vi.mock('../server/services/failureMemory/guard.ts', () => ({
+  reportFailure: async (r: { operation: string; entryPoint: string; message: string }) => {
+    reported.push(r);
+    return null;
+  },
+}));
 vi.mock('../server/services/operator/actions.ts', () => ({
   operatorGoals: async () => {
     derivations += 1;
+    if (failNext) throw new Error('The database pool had no free connection within 10000ms');
     await new Promise<void>((resolve) => {
       release = resolve;
     });
@@ -40,5 +49,16 @@ describe('the operator snapshot under a saturated pool', () => {
     const third = await operatorSnapshot(['prj_1'], { boundMs: 20, nowMs: 3_000 });
     expect(third.depth).toBe('FULL');
     expect(derivations).toBe(1);
+  });
+
+  it('a derivation that fails (not merely late) is investigated in the shared failure memory, and the reading still serves', async () => {
+    const { operatorSnapshot } = await import('../server/services/operator/snapshot.ts');
+    failNext = true;
+    const read = await operatorSnapshot(['prj_1'], { boundMs: 20, nowMs: Date.now() + 60 * 60_000, fresh: true });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(['LIGHT', 'FULL']).toContain(read.depth);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toMatchObject({ operation: 'operator_snapshot', entryPoint: 'RECOVERY' });
+    expect(reported[0]!.message).toContain('no free connection');
   });
 });

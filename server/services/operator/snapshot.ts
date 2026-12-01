@@ -67,7 +67,13 @@ async function build(nowMs: number, boundMs: number): Promise<OperatorSnapshot> 
         cached = { at: Date.now(), snapshot: full };
         return full;
       })
-      .catch(() => null)
+      .catch(async (error: unknown) => {
+        // RECOVERY: the full derivation failed (not merely late). Investigated in the shared failure memory, where a
+        // pool exhaustion matches M-DB-CONTENTION by its code; the light reading keeps serving meanwhile.
+        const { reportFailure } = await import('../failureMemory/guard.ts');
+        await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId: null, operation: 'operator_snapshot', message: String((error as Error)?.message ?? error), classification: null });
+        return null;
+      })
       .finally(() => {
         deriving = null;
       });

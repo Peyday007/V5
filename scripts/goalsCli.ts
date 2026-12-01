@@ -750,6 +750,22 @@ async function report(): Promise<void> {
   );
   for (const e of events.reverse()) console.log(`  event       ${e.created_at} ${e.kind} ${e.summary.slice(0, 220)}`);
   await outcomeInputs(goalId).catch((error: unknown) => console.log(`  outcome     unreadable: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  // Readiness against the recorded criteria (COMPLETION-SPEC §4 planner; §2/§3b + contract current plan).
+  const rd = r.readiness;
+  if ('error' in rd) console.log(`  readiness   ${rd.error}`);
+  else {
+    for (const c of rd.criteria) console.log(`  readiness   criterion ${c.id}: ${c.text} [${c.source}]`);
+    console.log(`  readiness   planner ${rd.planner.status}: ${rd.planner.measured}${rd.planner.dependency ? `; needs ${rd.planner.dependency}` : ''}${rd.planner.checkpoint ? `; next ${rd.planner.checkpoint}` : ''}`);
+    const f = rd.currentPlan.forecast;
+    console.log(`  readiness   plan ${f.status} (${f.kind}) revision=${rd.currentPlan.revisionId ?? 'none'} earliest=${f.earliest ?? '—'} latest=${f.latest ?? '—'} confidence=${f.confidence === null ? '—' : f.confidence.toFixed(2)}`);
+    for (const u of rd.currentPlan.unmet) console.log(`  readiness   unmet ${u.slice(0, 240)}`);
+    console.log(`  readiness   basis ${f.basis.slice(0, 600)}`);
+    if (f.dependency) console.log(`  readiness   dependency ${f.dependency.slice(0, 400)}`);
+    if (f.checkpoint) console.log(`  readiness   checkpoint ${f.checkpoint}`);
+    for (const c of rd.candidates) {
+      console.log(`  readiness   candidate ${c.selected ? '*' : ' '} ${c.opportunityId} missing=${c.missing.join(',') || 'none'} decisive=${c.decisive.map((q) => `${q.field}:${q.state}#${q.asking}`).join(',') || 'none'}${c.unasked.length ? ` unasked=${c.unasked.join(',')}` : ''} p50=${c.p50Min === null ? '?' : Math.round(c.p50Min)}m p90=${c.p90Min === null ? '?' : Math.round(c.p90Min)}m answered=${c.answeredChance === null ? '?' : c.answeredChance.toFixed(2)} · ${c.title.slice(0, 60)}`);
+    }
+  }
   console.log(`  timing      report read in ${Date.now() - started} ms`);
   console.log('GOALS: OK');
 }

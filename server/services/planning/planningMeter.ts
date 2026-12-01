@@ -291,7 +291,105 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const { listFailureEvents } = await import('../../repos/failureMemory.ts');
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'PLANNING', goalId });
-  return { ...meter, failureMemory };
+  const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
+  return { ...meter, failureMemory, readiness };
+}
+
+/**
+ * The inputs of `planReadiness` (domain/planningCycle.ts), read from the goal's own planning record, its research
+ * questions and Brain's evolution results — the same rows the rest of this report reads. Nothing here is a default.
+ */
+async function readinessOf(
+  goalId: string,
+  projectId: string | null,
+  state: Awaited<ReturnType<typeof import('./sessionPlanning.ts')['planningState']>>,
+  continuation: { actions: readonly { key: string; kind: string; state: string; subject?: string; resolves?: string }[] } | null,
+  now: Date,
+) {
+  const { planReadiness } = await import('../../domain/planningCycle.ts');
+  const { linkOfField, REASK_AFTER_MS, MAX_ASKINGS } = await import('../goals/pathResearch.ts');
+  const { PLANNING_EVENTS } = await import('./sessionPlanning.ts');
+  const terms = state.contract?.terms ?? null;
+  const explanations = (state.contract as { explanations?: Record<string, string> } | null)?.explanations ?? {};
+  const cur = state.current;
+  const check = state.currentCheck;
+  const selected = new Set(cur?.strategy.opportunityIds ?? []);
+  const excluded = new Map((cur?.excluded ?? []).map((e) => [e.opportunityId, e.why] as const));
+  const brainOpenings = ((check?.brain as { openings?: { opportunityId: string; title: string; links?: { link: string; ok: boolean }[] }[] } | undefined)?.openings ?? []);
+  const openings = brainOpenings.map((o) => ({ opportunityId: o.opportunityId, title: o.title, missing: (o.links ?? []).filter((l) => !l.ok).map((l) => l.link), excluded: excluded.get(o.opportunityId) ?? null }));
+  // A selected opening Brain's planner did not weigh is still a candidate, judged by the revision's own chain.
+  for (const id of selected) {
+    if (!openings.some((o) => o.opportunityId === id)) openings.push({ opportunityId: id, title: cur?.strategy.title ?? id, missing: [...((cur?.chain ?? []).find((c) => c.opportunityId === id)?.missing ?? [])], excluded: null });
+  }
+  // The continuation's research actions: key research:<need>:<asking>, resolves "establish <field> on <opening>".
+  const questions = (continuation?.actions ?? []).filter((a) => a.kind === 'RESEARCH_QUESTION').flatMap((a) => {
+    const m = /establish (\w+) on (cop_[a-z0-9]+)/.exec(a.resolves ?? '');
+    const asking = Number(a.key.slice(a.key.lastIndexOf(':') + 1));
+    return m ? [{ opportunityId: m[2]!, field: m[1]!, state: a.state, asking: Number.isFinite(asking) ? asking : 1 }] : [];
+  });
+  // Research durations and outcomes of this goal's own questions.
+  const ids = new Set([...openings.map((o) => o.opportunityId), ...questions.map((q) => q.opportunityId)]);
+  const needs = projectId
+    ? (await getDb().all<{ opportunity_id: string | null; state: string; created_at: string; resolved_at: string | null }>(
+        `SELECT opportunity_id, state, created_at, resolved_at FROM cash_needs WHERE project_id = ? AND request_key LIKE 'question:%'`,
+        [projectId],
+      ).catch(() => [])).filter((n) => n.opportunity_id && ids.has(n.opportunity_id))
+    : [];
+  const resolvedMin = needs.filter((n) => n.state === 'RESOLVED' && n.resolved_at).map((n) => Math.max(0, (Date.parse(n.resolved_at!) - Date.parse(n.created_at)) / 60_000));
+  const exhausted = (continuation?.actions ?? []).filter((a) => a.kind === 'RESEARCH_QUESTION' && a.state === 'EXHAUSTED').length;
+  // The cycle's own lags: revision → its review, accepted evidence → the next revision.
+  const revisions = [...state.revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const revAt = new Map(revisions.map((r) => [r.revisionId, r.createdAt] as const));
+  const revisionToReviewMin = state.reviews.flatMap((r) => (revAt.has(r.revisionId) ? [Math.max(0, (Date.parse(r.at) - Date.parse(revAt.get(r.revisionId)!)) / 60_000)] : []));
+  const verified = (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.research, '1970-01-01T00:00:00.000Z', 500)).filter((e) => e.detail['phase'] === 'VERIFIED' && e.detail['answered']);
+  const evidenceToRevisionMin = verified.flatMap((e) => {
+    const next = revisions.find((r) => r.createdAt > e.createdAt);
+    return next ? [Math.max(0, (Date.parse(next.createdAt) - Date.parse(e.createdAt)) / 60_000)] : [];
+  });
+  // Planner reliability: the public result, the hidden one, and how many hidden cases exist.
+  const result = async (hidden: 0 | 1) => {
+    const row = await getDb().get<{ sha: string; metrics_json: string; ran_at: string }>(`SELECT sha, metrics_json, ran_at FROM evolution_results WHERE suite = 'planningReliability' AND hidden = ? ORDER BY ran_at DESC LIMIT 1`, [hidden]).catch(() => undefined);
+    if (!row) return null;
+    const m = parse(row.metrics_json) as Record<string, unknown>;
+    const n = (k: string) => (typeof m[k] === 'number' ? (m[k] as number) : null);
+    const cases = n('cases');
+    const passed = n('passed');
+    return cases && passed !== null ? { passed, cases, critical: n('criticalFailures') ?? 0, sha: row.sha, ranAt: row.ran_at } : null;
+  };
+  const hiddenCases = Number((await getDb().get<{ n: number | string }>(`SELECT COUNT(*) AS n FROM evolution_hidden_cases WHERE suite = 'planningReliability'`).catch(() => undefined))?.n ?? 0);
+  const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  return planReadiness({
+    now: now.toISOString(),
+    contract: terms
+      ? {
+          targetCents: terms.targetCents ?? null,
+          targetIsStandIn: /set no revenue target/i.test(explanations['targetCents'] ?? ''),
+          requiredProbability: (terms as { requiredProbability?: number | null }).requiredProbability ?? null,
+          windowDays: terms.windowDays ?? null,
+          totalSpendCapCents: terms.totalSpendCapCents ?? null,
+          preProofSpendCapCents: terms.preProofSpendCapCents ?? null,
+          ownerPhysicalWork: (terms as { ownerPhysicalWork?: string | null }).ownerPhysicalWork ?? null,
+          exclusions: (terms as { exclusions?: string[] }).exclusions ?? [],
+        }
+      : null,
+    current: cur
+      ? {
+          revisionId: cur.revisionId,
+          stance: cur.stance,
+          opportunityIds: cur.strategy.opportunityIds,
+          revisionMissing: [...new Set((cur.chain ?? []).filter((c) => selected.has(c.opportunityId)).flatMap((c) => c.missing))],
+          estimates: (cur.quantities ?? []).filter((q) => q.status === 'ESTIMATE').map((q) => q.name),
+        }
+      : null,
+    checkProblems: check && cur && check.revisionId === cur.revisionId ? check.problems.length : null,
+    review: latestReview?.verdict ?? null,
+    openings,
+    questions,
+    research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
+    cycle: { revisionToReviewMin, evidenceToRevisionMin },
+    planner: { public: await result(0), hidden: await result(1), hiddenCases },
+    linkOfField,
+  });
 }
 
 /**
@@ -309,6 +407,8 @@ export async function recordPlanningForecast(goalId: string, now: Date = new Dat
     external: f.externalWaits.map((w) => w.key),
     constraints: f.constraints,
     pools: report.compute.pools,
+    // Readiness against the recorded criteria: its status, date range and dependency are material changes too.
+    readiness: 'error' in report.readiness ? report.readiness.error : { planner: report.readiness.planner.status, plan: report.readiness.currentPlan.forecast.status, kind: report.readiness.currentPlan.forecast.kind, earliest: report.readiness.currentPlan.forecast.earliest?.slice(0, 13) ?? null, latest: report.readiness.currentPlan.forecast.latest?.slice(0, 13) ?? null, dependency: report.readiness.currentPlan.forecast.dependency, unmet: report.readiness.currentPlan.unmet },
   });
   const last = (await workstreamEventsOfKind(goalId, PLANNING_FORECAST_EVENT, SINCE_EVER, 1))[0];
   if (last && (last.detail as { key?: string }).key === key) return { recorded: false, forecastMin: null };
@@ -321,6 +421,18 @@ export async function recordPlanningForecast(goalId: string, now: Date = new Dat
   }
   if (outcomeMin !== null) {
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_FORECAST_EVENT, summary: `Outcome forecast: ${outcomeMin} min (base rate)`, detail: { ...base, predicts: 'OUTCOME', forecastMin: outcomeMin, forecast: f.outcome }, actorRef: 'brain:planning-meter' });
+  }
+  if (!('error' in report.readiness)) {
+    const r = report.readiness;
+    const ready = r.currentPlan.forecast;
+    const readyMin = ready.kind === 'FORECAST' ? minutesTo(ready.earliest) : null;
+    await recordWorkstreamEvent({
+      workstreamId: goalId,
+      kind: PLANNING_FORECAST_EVENT,
+      summary: `Readiness: planner ${r.planner.status}; plan ${ready.status}${ready.kind === 'FORECAST' ? ` ${ready.earliest} – ${ready.latest}` : ready.kind === 'UNKNOWN' ? ` (UNKNOWN: ${ready.dependency ?? ''})` : ''}`.slice(0, 400),
+      detail: { ...base, predicts: 'READINESS', forecastMin: readyMin, readiness: { planner: r.planner, plan: ready, unmet: r.currentPlan.unmet } },
+      actorRef: 'brain:planning-meter',
+    });
   }
   if (knownMin === null && outcomeMin === null) {
     // Nothing numeric to calibrate, but the change itself (a new blocker, lost capacity) is recorded so it is not suppressed.

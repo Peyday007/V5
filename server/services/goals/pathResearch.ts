@@ -142,6 +142,11 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   ],
 };
 
+/** The chain link a research field's answer establishes, or null for a field no link asks (pure). */
+export function linkOfField(field: string): ChainLink | null {
+  for (const [link, asks] of Object.entries(FIELDS_FOR)) if ((asks ?? []).some((a) => a.field === field)) return link as ChainLink;
+  return null;
+}
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
 
 /**

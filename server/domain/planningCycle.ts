@@ -725,3 +725,259 @@ function resourceChanges(input: MeterInput, ctx: {
   ];
   return out;
 }
+
+// ------------------------------------------------------------------------------------------- readiness
+//
+// "When will Brain be ready to produce good, actionable plans that satisfy my requirements?" has two answers that are
+// kept apart (docs/COMPLETION-SPEC.md):
+//  - the PLANNER: §4 — accuracy ≥ 0.90 over public PLUS hidden cases, independently evaluated, with zero critical
+//    failures. Public cases alone are developmental feedback (§7) and never demonstrate it.
+//  - the CURRENT PLAN for this goal: §2/§3b's owner-usable plan under the goal's recorded contract — an opening whose
+//    every chain link but CONVERSION (which only selling measures) is established, a revision selecting it that checks
+//    clean against the contract's limits and passes independent review, resting on no estimate counted as evidence
+//    (invariant 39). The 90% financial-reach verdict is NOT a criterion (§1), and nothing here invents a target,
+//    budget, probability or deadline the contract does not state.
+// The forecast traces the strongest candidates' decision-critical research only — never every question on every
+// opening — with measured research durations, the measured re-ask rule, measured revision/review lags and the measured
+// answer rate. An input that is not measured leaves the date UNKNOWN with the dependency and the next checkpoint named.
+
+export interface ReadinessQuestion {
+  opportunityId: string;
+  field: string;
+  /** The continuation action's state: IN_PROGRESS, WAITING, EXHAUSTED, BLOCKED… */
+  state: string;
+  /** Which asking this is (1..maxAskings). */
+  asking: number;
+}
+
+export interface ReadinessInput {
+  now: string;
+  contract: {
+    targetCents: number | null;
+    /** True when the contract explains its target as a stand-in the owner did not set. */
+    targetIsStandIn: boolean;
+    requiredProbability: number | null;
+    windowDays: number | null;
+    totalSpendCapCents: number | null;
+    preProofSpendCapCents: number | null;
+    ownerPhysicalWork: string | null;
+    exclusions: readonly string[];
+  } | null;
+  current: {
+    revisionId: string;
+    stance: string;
+    opportunityIds: readonly string[];
+    /** Chain links the revision itself leaves missing on its selected openings. */
+    revisionMissing: readonly string[];
+    /** Quantities the revision states as ESTIMATE (not evidenced). */
+    estimates: readonly string[];
+  } | null;
+  /** Problems on the current revision's latest check; null when it has none. */
+  checkProblems: number | null;
+  /** The latest independent review verdict on the current revision; null when none. */
+  review: string | null;
+  /** Openings Brain's planner judged, with the links it found missing; `excluded` is the revision's recorded reason. */
+  openings: readonly { opportunityId: string; title: string; missing: readonly string[]; excluded: string | null }[];
+  questions: readonly ReadinessQuestion[];
+  research: {
+    /** open → resolved minutes of this goal's answered questions. */
+    resolvedMin: readonly number[];
+    answered: number;
+    exhausted: number;
+    reaskHours: number;
+    maxAskings: number;
+  };
+  cycle: {
+    /** revision created → its independent review recorded, minutes. */
+    revisionToReviewMin: readonly number[];
+    /** accepted research evidence → the next revision, minutes. */
+    evidenceToRevisionMin: readonly number[];
+  };
+  planner: {
+    public: { passed: number; cases: number; critical: number; sha: string; ranAt: string } | null;
+    hidden: { passed: number; cases: number; critical: number; sha: string; ranAt: string } | null;
+    hiddenCases: number;
+  };
+  /** Field → the chain link its answer establishes, where known. */
+  linkOfField: (field: string) => string | null;
+}
+
+export interface ReadinessCandidate {
+  opportunityId: string;
+  title: string;
+  selected: boolean;
+  /** Chain links still missing beyond CONVERSION. */
+  missing: string[];
+  decisive: ReadinessQuestion[];
+  /** Missing links no open question asks for: research is not scheduled for them. */
+  unasked: string[];
+  p50Min: number | null;
+  p90Min: number | null;
+  /** Measured chance every decisive question is answered (answers received, not the links established). */
+  answeredChance: number | null;
+}
+
+const p = (xs: readonly number[], q: number) => quantile(xs, q);
+
+/** Readiness of the planner and of this goal's plan, against the recorded criteria only. Pure. */
+export function planReadiness(input: ReadinessInput) {
+  const criteria = [
+    { id: 'PLANNER_RELIABILITY', text: 'planning reliability ≥ 0.90 over public + hidden cases, independently evaluated, 0 critical failures', source: 'docs/COMPLETION-SPEC.md §4 (owner, 2026-11-21)' },
+    { id: 'USABLE_CHAIN', text: 'an opening with every chain link established except CONVERSION (only selling measures it)', source: 'docs/COMPLETION-SPEC.md §3b (owner, 2026-11-24)' },
+    { id: 'NO_ESTIMATE_AS_EVIDENCE', text: 'the plan rests on no estimate counted as evidence', source: 'docs/COMPLETION-SPEC.md §2; invariant 39' },
+    { id: 'WITHIN_CONTRACT', text: input.contract
+      ? `inside the recorded contract: total spend ≤ ${money(input.contract.totalSpendCapCents)}, before proof ≤ ${money(input.contract.preProofSpendCapCents)}, owner physical work ${input.contract.ownerPhysicalWork ?? 'unstated'}${input.contract.exclusions.length ? `, excluding ${input.contract.exclusions.join(', ')}` : ''}; no revenue target${input.contract.targetIsStandIn ? ` (the ${money(input.contract.targetCents)} stand-in is the planner's, not the owner's)` : ''}, no probability threshold${input.contract.requiredProbability !== null ? ` (contract states ${input.contract.requiredProbability})` : ''}, no window${input.contract.windowDays !== null ? ` (contract states ${input.contract.windowDays} days)` : ''}`
+      : 'no contract recorded', source: 'the goal contract (brain_planning_contract)' },
+    { id: 'CHECKED_AND_REVIEWED', text: 'the revision selecting it checks clean and passes independent review', source: 'planning cycle (sessionPlanning: check, review)' },
+    { id: 'NOT_A_CRITERION', text: 'the 90% financial-reach verdict and a measured close rate are not criteria', source: 'docs/COMPLETION-SPEC.md §1, §3b' },
+  ];
+
+  // --- the planner
+  const pub = input.planner.public;
+  const hid = input.planner.hidden;
+  const planner = (() => {
+    if (!pub) return { status: 'UNKNOWN' as const, measured: 'no planningReliability result recorded', dependency: 'an Evolution eval run (it writes evolution_results)', checkpoint: 'the next Evolution eval' };
+    const pubLine = `public ${pub.passed}/${pub.cases} = ${(pub.passed / pub.cases).toFixed(2)}, ${pub.critical} critical (sha ${pub.sha.slice(0, 7)}, ${pub.ranAt})`;
+    if (input.planner.hiddenCases === 0 || !hid) {
+      return {
+        status: 'NOT_DEMONSTRATED' as const,
+        measured: `${pubLine}; hidden cases stored ${input.planner.hiddenCases}${hid ? '' : ', no hidden result'}`,
+        dependency: input.planner.hiddenCases === 0 ? 'hidden cases authored independently of the planner (brain_operator_add_hidden_case); public cases alone are developmental (§7)' : 'an Evolution eval over the stored hidden cases',
+        checkpoint: 'the first Evolution eval that records a hidden planningReliability result',
+      };
+    }
+    const passed = pub.passed + hid.passed;
+    const cases = pub.cases + hid.cases;
+    const critical = pub.critical + hid.critical;
+    const accuracy = passed / cases;
+    const met = accuracy >= 0.9 && critical === 0;
+    return {
+      status: met ? ('MET' as const) : ('NOT_MET' as const),
+      measured: `${pubLine}; hidden ${hid.passed}/${hid.cases}, ${hid.critical} critical (sha ${hid.sha.slice(0, 7)}); combined ${passed}/${cases} = ${accuracy.toFixed(2)}, ${critical} critical`,
+      dependency: met ? null : `planner repairs that lift the failing cases (${cases - passed} failed${critical ? `, ${critical} critical` : ''}); no measured repair rate gives a date`,
+      checkpoint: met ? null : 'the next Evolution eval on a planner repair',
+    };
+  })();
+
+  // --- the current plan
+  const nonConversion = (links: readonly string[]) => links.filter((l) => l !== 'CONVERSION');
+  const cur = input.current;
+  const unmet: string[] = [];
+  if (!cur) unmet.push('no revision');
+  else {
+    if (nonConversion(cur.revisionMissing).length) unmet.push(`USABLE_CHAIN: the revision leaves ${nonConversion(cur.revisionMissing).join(', ')} missing`);
+    const brainMissing = cur.opportunityIds.flatMap((id) => nonConversion(input.openings.find((o) => o.opportunityId === id)?.missing ?? []));
+    if (brainMissing.length) unmet.push(`USABLE_CHAIN: Brain's planner finds ${[...new Set(brainMissing)].join(', ')} missing on the selected opening`);
+    // A conversion figure is what the plan's own test measures (§3b); every other estimate is an assumption as evidence.
+    const assumed = cur.estimates.filter((e) => estimateLink(e) !== 'CONVERSION');
+    if (assumed.length) unmet.push(`NO_ESTIMATE_AS_EVIDENCE: rests on ${assumed.join(', ')} (ESTIMATE)`);
+    if (input.checkProblems === null) unmet.push('CHECKED_AND_REVIEWED: not checked');
+    else if (input.checkProblems > 0) unmet.push(`CHECKED_AND_REVIEWED: ${input.checkProblems} check problem(s)`);
+    if (input.review !== 'PASS') unmet.push(`CHECKED_AND_REVIEWED: independent review ${input.review ?? 'not yet recorded'}`);
+  }
+  const ready = !!cur && unmet.length === 0;
+
+  // --- candidates: the selected openings, and Brain's openings with the fewest links missing beyond CONVERSION
+  const resolveP50 = p(input.research.resolvedMin, 0.5);
+  const resolveP90 = p(input.research.resolvedMin, 0.9);
+  const revP50 = p(input.cycle.evidenceToRevisionMin, 0.5);
+  const revP90 = p(input.cycle.evidenceToRevisionMin, 0.9);
+  const reviewP50 = p(input.cycle.revisionToReviewMin, 0.5);
+  const reviewP90 = p(input.cycle.revisionToReviewMin, 0.9);
+  const ending = input.research.answered + input.research.exhausted;
+  const answerRate = ending >= MIN_MEASURED_SAMPLES ? input.research.answered / ending : null;
+  const reaskMin = input.research.reaskHours * 60;
+  const selected = new Set(cur?.opportunityIds ?? []);
+  const pool = input.openings.filter((o) => selected.has(o.opportunityId) || !o.excluded);
+  const ranked = [...pool].sort((a, b) => (selected.has(b.opportunityId) ? 1 : 0) - (selected.has(a.opportunityId) ? 1 : 0) || nonConversion(a.missing).length - nonConversion(b.missing).length);
+  const fewest = Math.min(...ranked.filter((o) => !selected.has(o.opportunityId)).map((o) => nonConversion(o.missing).length), Infinity);
+  const strongest = ranked.filter((o) => selected.has(o.opportunityId) || nonConversion(o.missing).length <= fewest + 1).slice(0, 6);
+  // An estimate the selected plan rests on is an open link on that opening when its name says which; otherwise it is
+  // a measurement nobody has scheduled, and it is named rather than assumed away.
+  const estimateLinks = (cur?.estimates ?? []).map((name) => ({ name, link: estimateLink(name) }));
+  const candidates: ReadinessCandidate[] = strongest.map((o) => {
+    const rests = selected.has(o.opportunityId) ? estimateLinks : [];
+    const missing = [...new Set([...nonConversion(o.missing), ...rests.flatMap((e) => (e.link && e.link !== 'CONVERSION' ? [e.link] : []))])];
+    const unmappedEstimates = rests.filter((e) => e.link === null).map((e) => `the estimate ${e.name}`);
+    const own = input.questions.filter((q) => q.opportunityId === o.opportunityId && q.state !== 'EXHAUSTED');
+    const decisive = own.filter((q) => { const l = input.linkOfField(q.field); return l === null ? missing.length > 0 : missing.includes(l); });
+    const asked = new Set(decisive.map((q) => input.linkOfField(q.field)).filter((l): l is string => !!l));
+    const unasked = [...missing.filter((l) => !asked.has(l) && !decisive.some((q) => input.linkOfField(q.field) === null)), ...unmappedEstimates];
+    const waits = (q: ReadinessQuestion) => (q.state === 'WAITING' ? reaskMin : 0);
+    const research = (quant: number | null) => (decisive.length === 0 ? 0 : quant === null ? null : Math.max(...decisive.map((q) => waits(q) + quant)));
+    const cycle = (rev: number | null, review: number | null) => (rev === null || review === null ? null : (decisive.length ? rev : 0) + review);
+    const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+    const known = unasked.length === 0;
+    return {
+      opportunityId: o.opportunityId,
+      title: o.title,
+      selected: selected.has(o.opportunityId),
+      missing,
+      decisive,
+      unasked,
+      p50Min: known ? sum(research(resolveP50), cycle(revP50, reviewP50)) : null,
+      p90Min: known ? sum(research(resolveP90), cycle(revP90, reviewP90)) : null,
+      answeredChance: decisive.length === 0 ? 1 : answerRate === null ? null : Math.pow(answerRate, decisive.length),
+    };
+  });
+
+  // --- the forecast for the current plan
+  const at = (min: number) => new Date(Date.parse(input.now) + min * 60_000).toISOString();
+  const forecastable = candidates.filter((c) => c.p50Min !== null && c.p90Min !== null && c.answeredChance !== null && !(c.selected && ready));
+  const best = [...forecastable].sort((a, b) => b.answeredChance! - a.answeredChance! || a.p50Min! - b.p50Min!)[0] ?? null;
+  const anyChance = forecastable.length ? 1 - forecastable.reduce((acc, c) => acc * (1 - c.answeredChance!), 1) : null;
+  const missingInputs = [
+    ...(input.research.resolvedMin.length < MIN_MEASURED_SAMPLES ? [`research answer durations (have ${input.research.resolvedMin.length})`] : []),
+    ...(answerRate === null ? [`research answer rate (${ending} question(s) ended)`] : []),
+    ...(input.cycle.revisionToReviewMin.length < MIN_MEASURED_SAMPLES ? [`revision → review durations (have ${input.cycle.revisionToReviewMin.length})`] : []),
+    ...(input.cycle.evidenceToRevisionMin.length < MIN_MEASURED_SAMPLES ? [`evidence → revision durations (have ${input.cycle.evidenceToRevisionMin.length})`] : []),
+  ];
+  const currentPlan = ready
+    ? { status: 'READY' as const, at: input.now, earliest: input.now, latest: input.now, kind: 'MEASURED' as FigureKind, confidence: null, basis: `revision ${cur!.revisionId} meets every recorded criterion`, dependency: null, checkpoint: null }
+    : best && missingInputs.length === 0
+      ? {
+          status: 'NOT_READY' as const,
+          at: at(best.p50Min!),
+          earliest: at(best.p50Min!),
+          latest: at(best.p90Min!),
+          kind: 'FORECAST' as FigureKind,
+          confidence: best.answeredChance,
+          basis:
+            `${best.selected ? 'the selected opening' : 'candidate'} ${best.opportunityId} (${best.title.slice(0, 80)}): ${best.missing.length ? `${best.missing.join(', ')} missing beyond CONVERSION, ${best.decisive.length} decisive question(s)` : 'chain complete but for CONVERSION'}` +
+            `; research open→resolved p50 ${resolveP50 === null ? '?' : Math.round(resolveP50)} / p90 ${resolveP90 === null ? '?' : Math.round(resolveP90)} min over ${input.research.resolvedMin.length}, re-ask after ${input.research.reaskHours} h, answer rate ${answerRate === null ? '?' : answerRate.toFixed(2)} over ${ending}` +
+            `; evidence → revision p50 ${Math.round(revP50 ?? 0)} / p90 ${Math.round(revP90 ?? 0)} min, revision → review p50 ${Math.round(reviewP50 ?? 0)} / p90 ${Math.round(reviewP90 ?? 0)} min` +
+            `; confidence is the measured chance every decisive question gets an answer, not that the answer establishes the link${anyChance !== null && forecastable.length > 1 ? `; at least one of ${forecastable.length} candidates answered: ${anyChance.toFixed(2)} (independence assumed)` : ''}`,
+          dependency: null,
+          checkpoint: `the decisive questions on ${best.opportunityId} return (earliest ${at(best.p50Min!)})`,
+        }
+      : {
+          status: 'NOT_READY' as const,
+          at: null,
+          earliest: null,
+          latest: null,
+          kind: 'UNKNOWN' as FigureKind,
+          confidence: null,
+          basis: missingInputs.length ? `not measured: ${missingInputs.join('; ')}` : 'no candidate opening has its decisive research scheduled',
+          dependency: missingInputs.length
+            ? missingInputs.join('; ')
+            : candidates.filter((c) => c.unasked.length).map((c) => `${c.opportunityId}: no question asks for ${c.unasked.join(', ')}`).join('; ') || 'no candidate opening',
+          checkpoint: missingInputs.length ? 'the measurement above is recorded on this goal' : 'research is scheduled for each unasked link',
+        };
+
+  return { criteria, planner, currentPlan: { revisionId: cur?.revisionId ?? null, unmet, forecast: currentPlan }, candidates };
+}
+
+/** The chain link a revision's quantity name establishes, when its name says so; null otherwise. Pure. */
+export function estimateLink(name: string): string | null {
+  const n = name.toLowerCase();
+  if (/price|revenue|fee(?!s? ?rate)/.test(n)) return 'OFFER_AND_PRICE';
+  if (/cost|capital|spend/.test(n)) return 'ECONOMICS';
+  if (/volume|homes|households|buyers?count|market/.test(n)) return 'MARKET_VOLUME';
+  if (/conversion|close|reply|request|response/.test(n)) return 'CONVERSION';
+  if (/payout|settle|days?tocash/.test(n)) return 'SETTLES_IN_TIME';
+  return null;
+}
+
+function money(cents: number | null): string {
+  return cents === null ? 'unstated' : `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+}

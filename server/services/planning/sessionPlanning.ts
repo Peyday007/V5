@@ -642,6 +642,10 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
         summary = await summarize(reading, at);
       } catch (err) {
         summary = { completed: false, error: err instanceof Error ? err.message : String(err), verdict: null, summary: null, acceptance: null, considered: [], integrity: [], steps: [], nextTest: null, openings: [], excluded: [], questions: [], scope: null, at };
+        // RECOVERY: a planner read that failed or never answered is investigated in the shared failure memory; the goal
+        // is not discarded — its next call or scheduled pass reads again.
+        const { reportFailure } = await import('../failureMemory/guard.ts');
+        await reportFailure({ cycle: 'PLANNING', entryPoint: 'RECOVERY', goalId: input.goalId, operation: 'brain_planner_read', message: summary.error ?? 'the planner failed', classification: null });
       }
       await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: summary.completed ? `Brain planner read: ${summary.verdict}` : `Brain planner FAILED: ${summary.error}`, detail: { summary }, actorRef: actorOf(input.actor) });
       return summary;
@@ -887,8 +891,8 @@ export const PLAN_VERIFY_WORK = 'PLAN_VERIFY';
 const verifyCorrelation = (needId: string, attempt: number) => `plan-verify:${needId}:${attempt}`;
 
 const VERIFY_INSTRUCTIONS =
-        'Independent verification of research submitted for one planning question. Read brain_planning_context for goalId (the question ' +
-        'and each submitted claim: text, source URL, excerpt, locator). Open each source yourself; answer brain_planning_verify_research ' +
+        'Independent verification of research submitted for one planning question. Read brain_planning_context with goal_id and need_id ' +
+        '(that question and each submitted claim, uncut: text, source URL, excerpt, locator). Open each source yourself; answer brain_planning_verify_research ' +
         'with need_id, one verdict per claim (supportsClaim, and scopeMatch geography/timeframe/population/definitions: MATCH, MISMATCH, ' +
         'UNKNOWN, NOT_APPLICABLE or UNSTATED, each with its basis) and sufficiency; then brain_complete_work. The researcher may not ' +
         'verify its own research: release the item if that is you.';
@@ -1756,7 +1760,10 @@ function attemptsOf(records: Record<string, unknown>[], items: PlanningItem[]): 
 }
 
 /** How many times one review or verification item is moved to a fresh bin before it is left to a person. */
-export const MAX_JUDGE_REISSUES = 2;
+// Three, because a re-issue can land while the defect that stranded the item is still deployed: production, 2026-12-01,
+// the first re-issue of each verify bin was spent in sixteen minutes on verifiers that could not read the claims
+// (brain_planning_context cut to its first questions), before the need_id read that answers it shipped.
+export const MAX_JUDGE_REISSUES = 3;
 
 /*
  * A review or verification item whose bin ended without it is stranded: the item stays QUEUED, continuation counts it
@@ -1782,7 +1789,7 @@ export async function reissueStrandedJudges(goalId: string, projectId: string): 
     const times = prior.filter((d) => d['itemId'] === row.id).length;
     if (times >= MAX_JUDGE_REISSUES) continue;
     const independentOf = String((row.work_type === PLAN_VERIFY_WORK ? p['researcherPrincipal'] : p['authorPrincipal']) ?? '') || null;
-    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
+    const binId = await reviewBin({ goalId, projectId, title: `${row.title.replace(/ \(re-issued.*\)$/, '')} (re-issued ${times + 1})`, instructions: row.work_type === PLAN_VERIFY_WORK ? VERIFY_INSTRUCTIONS : String(p['instructions'] ?? VERIFY_INSTRUCTIONS), independentOf });
     const now = new Date().toISOString();
     const changed = await getDb().run(`UPDATE work_items SET bin_id = ?, updated_at = ? WHERE id = ? AND bin_id = ? AND state = 'QUEUED'`, [binId, now, row.id, row.bin_id]);
     if (!changed.changes) continue;
