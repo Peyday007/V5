@@ -606,9 +606,28 @@ const getAssignmentTool: McpTool = {
     // the same answer, and it is the same answer as an item belonging to
     // somebody else. Invariant 23 at this boundary too.
     if (!view) throw notFoundError();
-    return { projectId: item.projectId, value: { assignment: view } };
+    /*
+     * Worker instructions carry the objective they serve (research-system release 03 §3): the research system's own
+     * governing intent — id, version, digest, source and the owner's words — and the fragment is stamped with that
+     * header once, so its evidence is accepted only while that objective still governs. The words are context for the
+     * worker; the enforcement is at acceptance (`acceptanceTransition`), never this prompt.
+     */
+    const objective = await assignmentObjective(item.fragmentId ?? null);
+    return { projectId: item.projectId, value: { assignment: view, governingObjective: objective } };
   },
 };
+
+async function assignmentObjective(fragmentId: string | null) {
+  const gate = await import('../services/intent/gate.ts');
+  const g = await gate.governing(gate.RESEARCH_INTENT).catch(() => null);
+  if (!g) return { intentId: gate.RESEARCH_INTENT, held: 'the governing research objective cannot be read: evidence from this work is held at acceptance until it can' };
+  if (fragmentId) {
+    const { fragmentIntentStamp } = await import('../services/research/submission.ts');
+    const stamp = await fragmentIntentStamp(fragmentId);
+    if (!stamp || stamp.digest !== g.digest) await gate.bindArtifact('SPECIFICATION', `research-fragment:${fragmentId}`, [], gate.RESEARCH_INTENT).catch(() => null);
+  }
+  return { intentId: g.intentId, version: g.version, digest: g.digest, source: g.sourceLocator, ownerWords: g.verbatim };
+}
 
 const checkpointTool: McpTool = {
   name: 'brain_checkpoint_work',

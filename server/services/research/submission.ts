@@ -313,6 +313,40 @@ export interface ClaimVerification {
  * and the gate's full working are written together, so a fragment is never left
  * in a state where it has been judged but does not say so.
  */
+/** Acceptance the instruction referee held: no claim was decided; the reason names what to correct. */
+export class AcceptanceHeldError extends Error {
+  constructor(
+    readonly fragmentId: string,
+    readonly code: string | null,
+    readonly reason: string | null,
+  ) {
+    super(`evidence acceptance for ${fragmentId} is held by the instruction referee: ${code}: ${reason}`);
+    this.name = 'AcceptanceHeldError';
+  }
+}
+
+/** The intent header a fragment was assigned under (stamped when its assignment was read), or null when unstamped. */
+export async function fragmentIntentStamp(fragmentId: string) {
+  const { listBindings } = await import('../../repos/intents.ts');
+  const rows = await listBindings({ artifactRef: `research-fragment:${fragmentId}` }).catch(() => []);
+  return rows.length ? rows[rows.length - 1]!.intent : null;
+}
+
+/** The acceptance transition, judged against the accepting cycle's objective with the fragment's own stamp. */
+export async function acceptanceTransition(fragment: Pick<ResearchFragment, 'id' | 'projectId'>, cycle: 'PLANNING' | 'RESEARCH', opts: { stamp?: import('../../domain/instructionFidelity.ts').IntentHeader | null } = {}) {
+  const gate = await import('../intent/gate.ts');
+  const stamp = opts.stamp !== undefined ? opts.stamp : await fragmentIntentStamp(fragment.id);
+  const intentId = cycle === 'PLANNING' ? gate.PLANNER_INTENT : gate.RESEARCH_INTENT;
+  // A fragment stamped under another cycle's objective (a planning question verified by research, or the reverse) is
+  // judged by its own cycle's objective; only a stamp of the same intent can be stale.
+  const carries = stamp && stamp.intentId === intentId ? stamp : undefined;
+  return gate.transition(
+    { cycle, entryPoint: 'ACCEPTANCE', stage: 'EXECUTION', operation: 'evidence_acceptance', projectId: fragment.projectId, workRef: fragment.id },
+    { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `fragment ${fragment.id}` }], producer: 'gateFragment', ...(carries ? { intent: carries } : {}) },
+    intentId,
+  );
+}
+
 export async function gateFragment(input: {
   fragment: ResearchFragment;
   verifications: ClaimVerification[];
@@ -323,6 +357,16 @@ export async function gateFragment(input: {
   cycle?: 'PLANNING' | 'RESEARCH';
 }): Promise<GateResult> {
   const { fragment } = input;
+
+  /*
+   * Instruction fidelity at evidence acceptance (research-system release 03 §3), enforced before any claim is decided.
+   * The work is judged against the objective of the cycle that accepts it (research's own, or the planner's when a
+   * planning session verifies), carrying the intent header the fragment was assigned under. A refusal — a fragment
+   * produced under a superseded objective, an unreadable objective, a referee that cannot answer — holds acceptance:
+   * nothing is decided, the reason is recorded, and the verifier is told; the fragment's other work is untouched.
+   */
+  const acceptance = await acceptanceTransition(fragment, input.cycle ?? 'RESEARCH');
+  if (!acceptance.allowed) throw new AcceptanceHeldError(fragment.id, acceptance.code, acceptance.reason);
 
   const verdicts: VerificationInput['verdicts'] = new Map();
   for (const verification of input.verifications) {
@@ -395,10 +439,6 @@ export async function gateFragment(input: {
 
   // Failure memory, ACCEPTANCE: what the gate refused for scope is recorded where it acted (M-EVIDENCE-SCOPE, §14).
   await (await import('../failureMemory/cycles.ts')).scopeAtAcceptance(input.cycle ?? 'RESEARCH', fragment.projectId, gate.claims, fragment.id);
-  // Instruction fidelity, evidence acceptance (§128): what the gate accepted is sourced fact; nothing accepted here is a
-  // plan, and the decision is recorded against the governing owner intent shared with the planning cycle.
-  await (await import('../intent/gate.ts')).intentGate({ cycle: input.cycle ?? 'RESEARCH', entryPoint: 'ACCEPTANCE', operation: 'evidence_acceptance', projectId: fragment.projectId, workRef: fragment.id }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `fragment ${fragment.id}` }], producer: 'gateFragment' }).catch(() => null);
-
   const passed = fragmentPasses(gate);
   const at = new Date().toISOString();
   await updateFragment(fragment.id, {
