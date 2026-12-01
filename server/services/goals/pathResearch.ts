@@ -27,7 +27,9 @@
  * yes is a test, and contacting them is a permission. How often comparable
  * buyers said yes is published, and is asked.
  */
+import { createHash } from 'node:crypto';
 import { isArrangementId } from '../cash/goalScenario.ts';
+import { cashEventsOfKind, recordCashEvent } from '../../repos/cashMode.ts';
 import { getOpportunity, listNeeds } from '../../repos/cashPortfolio.ts';
 import { closeNeed, raiseNeed } from '../cash/needs.ts';
 import { cardFact } from '../../repos/cashCardFacts.ts';
@@ -53,8 +55,113 @@ export const PATH_RESEARCH_OPENINGS = 4;
 export const MAX_OPEN_PATH_QUESTIONS = 8;
 /** A question whose research ended without an answer is asked again after this long… */
 export const REASK_AFTER_MS = 24 * 60 * 60 * 1000;
-/** …and at most this many times in all, so a question nobody can answer stops. */
-export const MAX_ASKINGS = 3;
+/**
+ * The ways one link of one opening is researched, in the order they are tried. A question is the same attempt when it
+ * asks about the same opening and link on the same evidence, whatever its words or request key (release 04, F-13).
+ */
+export const RESEARCH_METHODS = ['DIRECT', 'OTHER_SOURCES', 'COMPARABLES'] as const;
+export type ResearchMethod = (typeof RESEARCH_METHODS)[number];
+/** …so at most this many times on one evidence state: one per method, and a question nobody can answer stops. */
+export const MAX_ASKINGS = RESEARCH_METHODS.length;
+/** The cash event each dispatched attempt records: its method, the evidence state it ran on, and why it could succeed. */
+export const RESEARCH_ATTEMPT_EVENT = 'CASH_RESEARCH_ATTEMPT';
+
+const METHOD_PROMISE: Record<ResearchMethod, string> = {
+  DIRECT: 'asks the question directly',
+  OTHER_SOURCES: 'reads kinds of source the direct search did not (the buyer’s or platform’s own terms, filings, trade publications, archived pages)',
+  COMPARABLES: 'answers from the closest comparable published cases instead of this opening’s own',
+};
+
+export interface PriorAttempt {
+  needId: string;
+  method: ResearchMethod;
+  /** When its research ended without an answer; null while it runs or if it never ran. */
+  endedAt: string | null;
+}
+export interface EvidenceItem {
+  id: string;
+  at: string;
+}
+
+/** A short, order-free identity of an evidence state (the accepted claim ids and card facts on one link). */
+export function evidenceDigest(items: readonly EvidenceItem[]): string {
+  return createHash('sha256').update([...new Set(items.map((i) => i.id))].sort().join('\n')).digest('hex').slice(0, 16);
+}
+
+/**
+ * The next way to research one link of one opening, from the attempts already made on it and the evidence it rests on
+ * (pure). An attempt counts as tried on the current evidence when the evidence that existed when it ended (its own
+ * output included) is the evidence there is now: a reworded question on the same evidence is the same attempt, and a
+ * method that ended without an answer on unchanged evidence is never dispatched again. New evidence since the last
+ * attempt ended is a different state, and the methods start again. Null method: every method is exhausted on this state.
+ */
+export function nextApproach(attempts: readonly PriorAttempt[], evidence: readonly EvidenceItem[]): { method: ResearchMethod | null; digest: string; tried: ResearchMethod[]; newEvidence: string[]; why: string } {
+  const digest = evidenceDigest(evidence);
+  const ended = attempts.filter((a): a is PriorAttempt & { endedAt: string } => a.endedAt !== null).sort((a, b) => a.endedAt.localeCompare(b.endedAt));
+  const onThis = ended.filter((a) => evidenceDigest(evidence.filter((e) => e.at <= a.endedAt)) === digest);
+  const tried = RESEARCH_METHODS.filter((m) => onThis.some((a) => a.method === m));
+  const last = ended[ended.length - 1];
+  const newEvidence = last ? evidence.filter((e) => e.at > last.endedAt).map((e) => e.id) : [];
+  const method = RESEARCH_METHODS.find((m) => !tried.includes(m)) ?? null;
+  const why =
+    ended.length === 0
+      ? 'the first attempt on this link'
+      : method === null
+        ? `every method (${tried.join(', ')}) ended without an answer on unchanged evidence (${evidence.length} item(s)); not dispatched again until new evidence about this link arrives`
+        : tried.length === 0
+          ? `new evidence since the last attempt ended (${newEvidence.length} item(s): ${newEvidence.slice(0, 5).join(', ')}): the earlier methods ran on a different evidence state, so ${method} ${METHOD_PROMISE[method]} again`
+          : `${tried.join(', ')} ended without an answer on unchanged evidence; ${method} ${METHOD_PROMISE[method]}`;
+  return { method, digest, tried, newEvidence, why };
+}
+
+/** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
+function methodOfWords(nextStep: string | null): ResearchMethod {
+  if (/comparable published cases/.test(nextStep ?? '')) return 'COMPARABLES';
+  if (/Do not repeat that approach/.test(nextStep ?? '')) return 'OTHER_SOURCES';
+  return 'DIRECT';
+}
+
+/**
+ * Every attempt on one link of one opening — this pass's own question key and any other path's question that names
+ * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from those
+ * attempts' research and from the opening's own discovery and deep dive, and the card's evidence for the field.
+ */
+async function attemptHistory(opportunityId: string, field: string, key: string) {
+  const { getDb } = await import('../../db/database.ts');
+  const db = getDb();
+  const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
+    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
+    [opportunityId, key, `FIELD:${field}`],
+  );
+  const recorded = new Map<string, ResearchMethod>();
+  for (const e of await cashEventsOfKind(opportunityId, RESEARCH_ATTEMPT_EVENT)) {
+    const d = e.detail as { needId?: unknown; method?: unknown };
+    if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
+  }
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  for (const n of needs) {
+    const ending = await attemptEnding(n.candidate_id);
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+  }
+  const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
+  const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
+  const orchestrations = [opp?.orchestration_id, opp?.validation_orchestration_id].filter((o): o is string => !!o);
+  if (candidates.length) {
+    const rows = await db.all<{ orchestration_id: string | null }>(`SELECT orchestration_id FROM russell_missions WHERE candidate_id IN (${candidates.map(() => '?').join(', ')})`, candidates);
+    for (const r of rows) if (r.orchestration_id) orchestrations.push(r.orchestration_id);
+  }
+  const evidence: EvidenceItem[] = orchestrations.length
+    ? (
+        await db.all<{ id: string; created_at: string }>(
+          `SELECT id, created_at FROM research_claims WHERE accepted = 1 AND invalidation_met_at IS NULL AND orchestration_id IN (${[...new Set(orchestrations)].map(() => '?').join(', ')})`,
+          [...new Set(orchestrations)],
+        )
+      ).map((c) => ({ id: c.id, at: c.created_at }))
+    : [];
+  const fact = await cardFact(opportunityId, field);
+  if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  return { attempts, evidence };
+}
 
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
@@ -393,39 +500,60 @@ export async function researchGoalPaths(input: {
         note(`${one.title.slice(0, 60)} ${field}: already established (${String(known.value).slice(0, 40)})`);
         continue;
       }
-      let nextStep = ask;
-      if (keys.has(key)) {
-        // Already asked. Ask again only when that research ended without an
-        // answer a while ago — and never the same way: production held 161
-        // such questions OPEN for ever, their missions FAILED, so the openings
-        // a goal rests on were never researched again.
-        const stale = open.find((one) => one.requestKey === key);
-        if (!stale) continue;
-        if (stale.occurrence >= MAX_ASKINGS) {
-          note(`${one.title.slice(0, 60)} ${field}: asked ${stale.occurrence} times already`);
+      /*
+       * Repeated research is recognized by the opening, the link and the evidence it rests on — never by the exact
+       * request key (release 04, F-13). Every question on this field of this opening counts, this pass's own and any
+       * other path's (`blocker_key` FIELD:<field>), whatever its words: a question withdrawn elsewhere and asked again,
+       * or the same link asked in other words, is the same attempt on the same evidence.
+       */
+      const history = await attemptHistory(opportunity.id, field, key);
+      const openAttempts = history.attempts.filter((a) => a.state === 'OPEN');
+      let waiting = false;
+      let lastReason: string | null = null;
+      for (const a of openAttempts) {
+        // Asked again only when that research ended without an answer a while ago (production held 161 such questions
+        // OPEN for ever, their missions FAILED, so the openings a goal rests on were never researched again).
+        const ended = await endedWithoutAnswer(a.candidateId, now);
+        if (ended) {
+          lastReason = ended.reason;
           continue;
         }
-        const ended = await endedWithoutAnswer(stale.candidateId, now);
-        if (!ended) {
-          if (await researchAlive(stale.candidateId)) actedHere = true;
-          note(`${one.title.slice(0, 60)} ${field}: ${(await researchAlive(stale.candidateId)) ? 'being researched' : 'ended less than a day ago'}`);
-          continue;
-        }
-        if (input.dryRun) {
-          note(`${one.title.slice(0, 60)} ${field}: would ask again (${ended.reason.slice(0, 80)})`);
-          actedHere = true;
-          continue;
-        }
+        const alive = await researchAlive(a.candidateId);
+        if (alive) actedHere = true;
+        note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
+        waiting = true;
+        break;
+      }
+      if (waiting) continue;
+      const approach = nextApproach(history.attempts, history.evidence);
+      if (!approach.method) {
+        note(`${one.title.slice(0, 60)} ${field}: exhausted — ${approach.why}`);
+        continue;
+      }
+      if (input.dryRun) {
+        note(`${one.title.slice(0, 60)} ${field}: would ask (${approach.method}: ${approach.why.slice(0, 120)})`);
+        actedHere = true;
+        continue;
+      }
+      let withdrawn = true;
+      for (const a of openAttempts.filter((x) => x.requestKey === key)) {
         const closed = await closeNeed({
-          needId: stale.id,
+          needId: a.needId,
           to: 'WITHDRAWN',
-          resolution: `Its research ended without an answer (${ended.reason}); asked again a different way.`,
+          resolution: `Its research ended without an answer (${lastReason ?? 'no reason recorded'}); asked again: ${approach.why}.`,
           actorUserId: 'BRAIN',
         });
-        if (!closed.ok) continue;
-        keys.delete(key);
-        nextStep = differentMethod(ask, stale.occurrence + 1, ended.reason);
+        if (!closed.ok) withdrawn = false;
       }
+      if (!withdrawn) continue;
+      keys.delete(key);
+      if (!lastReason) lastReason = [...history.attempts].filter((a) => a.endedAt).sort((a, b) => (a.endedAt! < b.endedAt! ? -1 : 1)).pop()?.reason ?? null;
+      let nextStep =
+        approach.method === 'DIRECT'
+          ? approach.newEvidence.length
+            ? `${ask} New evidence since the last attempt: ${approach.newEvidence.length} accepted finding(s) (${approach.newEvidence.slice(0, 5).join(', ')}); read it before searching again.`
+            : ask
+          : differentMethod(ask, approach.method === 'OTHER_SOURCES' ? 2 : 3, lastReason ?? 'it found nothing that settles it');
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
         note(`${one.title.slice(0, 60)} ${field}: would ask`);
@@ -455,7 +583,16 @@ export async function researchGoalPaths(input: {
       openHere += 1;
       actedHere = true;
       raised.push(need.value.id);
-      note(`${one.title.slice(0, 60)} ${field}: asked`);
+      // The attempt, its method and the evidence state it runs on, and why it could succeed where the last did not.
+      await recordCashEvent({
+        projectId: input.projectId,
+        opportunityId: opportunity.id,
+        kind: RESEARCH_ATTEMPT_EVENT,
+        actorRef: 'BRAIN',
+        summary: `Research on the ${field} (${approach.method}): ${approach.why.slice(0, 200)}`,
+        detail: { needId: need.value.id, field, link: linkOfField(field), method: approach.method, evidenceDigest: approach.digest, evidenceItems: history.evidence.length, tried: approach.tried, newEvidence: approach.newEvidence, why: approach.why },
+      });
+      note(`${one.title.slice(0, 60)} ${field}: asked (${approach.method})`);
     }
     if (actedHere) openings += 1;
   }
@@ -489,21 +626,35 @@ export async function researchAlive(candidateId: string | null): Promise<boolean
   return mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'DONE' && mission.state !== 'NEEDS_HUMAN';
 }
 
-/** Why the question's research ended without an answer, when it did so long enough ago. */
-async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
+/**
+ * When and why a question's research ended without an answer landing — a failed, cancelled or person-parked mission,
+ * a DONE mission whose question is still open, or an idea turned away before any research ran. Null while it runs or
+ * if it never started.
+ */
+async function attemptEnding(candidateId: string | null): Promise<{ at: string; reason: string; missionDone: boolean } | null> {
   if (!candidateId) return null;
   const candidate = await getCandidate(candidateId);
   if (!candidate) return null;
   const mission = await latestMissionForCandidate(candidateId);
   if (mission) {
+    if (mission.state === 'DONE') return { at: mission.completedAt ?? mission.updatedAt, reason: 'the research finished and its findings did not settle the question', missionDone: true };
     // A mission parked on a person for a day — the judge asked for more and
     // nothing could be attempted — is as stuck as a failed one.
     if (mission.state !== 'FAILED' && mission.state !== 'CANCELLED' && mission.state !== 'NEEDS_HUMAN') return null;
-    if (now.getTime() - Date.parse(mission.completedAt ?? mission.updatedAt) < REASK_AFTER_MS) return null;
-    return { reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why` };
+    return { at: mission.completedAt ?? mission.updatedAt, reason: mission.terminalReason ?? mission.waitingOn ?? `the research ${mission.state.toLowerCase()} without saying why`, missionDone: false };
   }
   // No mission: the idea was parked or turned away before any research ran.
   if (candidate.state !== 'PARKED' && candidate.state !== 'REJECTED') return null;
-  if (now.getTime() - Date.parse(candidate.updatedAt) < REASK_AFTER_MS) return null;
-  return { reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran` };
+  return { at: candidate.updatedAt, reason: candidate.reason ?? `the question was ${candidate.state.toLowerCase()} before any research ran`, missionDone: false };
+}
+
+/**
+ * Why an open question's research ended without an answer, when it did so long enough ago to ask again. A DONE
+ * mission's open question is the application pass's (`applyResearchAnswers`), never re-asked from here.
+ */
+async function endedWithoutAnswer(candidateId: string | null, now: Date): Promise<{ reason: string } | null> {
+  const ending = await attemptEnding(candidateId);
+  if (!ending || ending.missionDone) return null;
+  if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
+  return { reason: ending.reason };
 }
