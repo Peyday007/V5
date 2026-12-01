@@ -258,3 +258,33 @@ Known limits (stated, not hidden): the finish gate's semantic judgment is a file
 The Factory release referee judges the campaign against the governing intent and any independent semantic judgment on
 it; campaigns carry the envelope intent at dispatch, not a stored per-campaign stamp. Research dispatch still records
 (DETECTS) rather than refuses.
+
+### The referee judged this release (2026-12-01 18:30Z): DIVERGES, then repaired
+
+An independent subagent read `release-02.md` (not this record, the PR or the commit messages) and the delivered code.
+It recorded **DIVERGES** through `npm run intent -- semantic`. First divergence: *before work begins, nothing rejects
+derived requirements that diverge from the owner's words. The BEFORE_WORK branch is reached only in tests, and the
+contract's intent check runs after the contract is written.* It also found:
+
+- `OPTIMIZES_MILESTONE` could never fire, because the caller hard-coded `PLAN_FINAL`;
+- reviews of stale revisions were recorded;
+- release needed no semantic judgment;
+- the planning evaluator's REJECTED blocked nothing;
+- the finish gate trusted a judgment file anyone could write.
+
+The finish gate refused this session's DONE on that verdict, which is the mechanism working on its own author.
+Repairs:
+
+- `brain_engineering_preflight` runs the referee BEFORE_WORK on the task's carried intent header, its derived
+  requirements and its objective. REJECTED returns `refused` with the first divergence. The contract's term check
+  already refused before writing (`establishContract`, `contractTermViolations`); the auditor read the later,
+  record-only gate.
+- `milestoneOf` reads what a piece of work says it is for, from its own text. Finalization uses the revision's strategy
+  text; release and preflight use the objective.
+- `recordReview` refuses, rather than records, a review of a revision produced against a stale, different or absent
+  intent. The referee reruns that revision.
+- Factory release requires a semantic judgment: the campaign's independent review, whose bin carried the verbatim intent.
+- `finalizePlan` is blocked while the referee rejects the planning evaluator.
+- The finish gate counts a semantic judgment only when the evaluator's own transcript proves it. The transcript must be
+  a subagent's, not the session's. In its own tool calls the agent must have read the owner's release file and not this
+  work record, and must have run the command itself.

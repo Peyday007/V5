@@ -209,7 +209,7 @@ describe('F. integration points share the one gate', () => {
     // The ledger stores a command as `run`: a production proof read that way counts, a local test does not.
     // (release 02) A DONE claim bound to an owner intent is ACCEPTED only after an independent semantic judgment of it.
     const fid = intents.filter((i) => i.intentId === FIDELITY_INTENT).sort((a, b) => b.version - a.version)[0]!;
-    const semantic = { session: 's', evaluator: 'independent', verdict: 'FAITHFUL' as const, divergence: null, readSummary: false, intent: headerOf(fid), at: '' };
+    const semantic = { session: 's', evaluator: 'independent', verdict: 'FAITHFUL' as const, divergence: null, readSummary: false, intent: headerOf(fid), at: '', proof: { transcript: 'agent-x.jsonl', readSource: true, readSummary: false, ranCommand: true } };
     const prodProof = { sessionId: 's', requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'cmd', run: 'node scripts/intent-live-proof.mjs 1 x' }] }] };
     expect(finishGate(prodProof, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
     expect(finishGate({ ...prodProof, semantic }, intents, []).verdict).toBe('PASS');

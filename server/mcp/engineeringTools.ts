@@ -136,6 +136,8 @@ const preflightTool: McpTool = {
         items: { type: 'string' },
         description: 'Evidence property keys the task needs established; Brain looks each one up first.',
       },
+      intent: { type: 'object', description: 'The governing intent header the task was derived from: { intentId, version, digest } (brain_intent_status). Missing: the task is unbound.' },
+      requirements: { type: 'array', items: { type: 'object' }, description: 'The requirements derived from the owner intent for this task (brain_intent_propose_requirement shape). The referee compares them with the verbatim intent before work begins.' },
     },
     required: ['objective'],
     additionalProperties: false,
@@ -208,9 +210,18 @@ const preflightTool: McpTool = {
     const { intentGate, reportIntentBlock } = await import('../services/intent/gate.ts');
     await intentGate({ cycle: 'ENGINEERING', entryPoint: 'PREFLIGHT', operation: 'engineering_preflight', projectId, workRef: taskRef ?? null }, { kind: 'DISPATCH', subject: 'ENGINEERING_OUTCOME', evidence: [], producer: 'brain_engineering_preflight' }).catch(() => null);
     const intent = await reportIntentBlock().catch(() => null);
+    // The referee BEFORE WORK (release 02): the task's derived requirements against the verbatim intent, the intent it
+    // was derived from, and what its objective says it is for. REJECTED refuses the start, with the first divergence.
+    const { referee: judge, FIDELITY_INTENT } = await import('../services/intent/gate.ts');
+    const { milestoneOf } = await import('../domain/instructionFidelity.ts');
+    const carried = args['intent'] && typeof args['intent'] === 'object' ? (args['intent'] as { intentId: string; version: number; digest: string }) : null;
+    const reqs = Array.isArray(args['requirements']) ? (args['requirements'] as import('../domain/instructionFidelity.ts').RequirementProposal[]) : [];
+    const objectiveText = `${requiredString(args, 'objective')} ${proposal ?? ''}`;
+    const refVerdict = await judge({ cycle: 'ENGINEERING', entryPoint: 'PREFLIGHT', operation: 'engineering_preflight', projectId, workRef: taskRef ?? null, stage: 'BEFORE_WORK' }, { kind: 'TASK', ref: `task:${taskRef ?? objectiveText.slice(0, 80)}`, carries: carried, requirements: reqs, optimizes: milestoneOf(objectiveText) }, carried?.intentId ?? FIDELITY_INTENT).catch(() => null);
+    const referee = refVerdict ? { verdict: refVerdict.verdict, firstDivergence: refVerdict.firstDivergence, divergences: refVerdict.divergences.slice(0, 10), mayStart: refVerdict.verdict === 'ACCEPTED' } : null;
     return {
       projectId,
-      value: { ...envelope, failureHistory, intent, currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
+      value: { ...envelope, failureHistory, intent, referee, ...(refVerdict?.verdict === 'REJECTED' ? { refused: `instruction referee REJECTED before work: ${refVerdict.firstDivergence?.code} — ${refVerdict.firstDivergence?.detail}` } : {}), currentSha: optionalString(args, 'current_sha'), evidence } as unknown as Record<string, unknown>,
     };
   },
 };

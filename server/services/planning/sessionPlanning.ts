@@ -1640,6 +1640,11 @@ export async function recordReview(input: { goalId: string; revisionId: string; 
   // current one, and the reviewer's approval is not evidence of the outcome (P04).
   const reviewStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
   const refereed = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', operation: 'record_review', goalId: input.goalId, stage: 'REVIEW' }, { kind: 'REVIEW', ref: `review:${input.goalId}:${rev.revisionId}:${principalOf(input.reviewer.id)}`, carries: await revisionIntentStamp(input.goalId, rev.revisionId), claim: null }).catch(() => null);
+  // A review of work produced against another intent version (or none) is not recorded: the work is rerun against the
+  // governing intent (the referee queued it) and that revision is what gets reviewed.
+  if (refereed?.verdict === 'REJECTED' && refereed.firstDivergence && ['STALE_INTENT', 'WRONG_DIGEST', 'UNBOUND_ARTIFACT'].includes(refereed.firstDivergence.code)) {
+    throw new PlanningRefusal(`instruction referee REJECTED this review: ${refereed.firstDivergence.code} — ${refereed.firstDivergence.detail}; the revision is rerun against the governing intent`, 'planning:review');
+  }
   await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.review, summary: `Review of ${rev.revisionId} by ${input.reviewer.kind} ${input.reviewer.id}: ${input.verdict}`, detail: { review, conditions, independent: !sameExecutor(rev.author, input.reviewer), intent, intentStamp: reviewStamp, referee: refereed ? { verdict: refereed.verdict, firstDivergence: refereed.firstDivergence } : null }, actorRef: actorOf(input.reviewer) });
   // A completed review is not the end of the goal's planning: what it leaves is queued (`continuePlanning`).
   await continuePlanning(input.goalId).catch(() => null);
@@ -1859,9 +1864,14 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
     // the defective interpretation.
     // The referee at COMPLETION (release 02): the revision must carry the governing intent, optimize the owner's outcome,
     // and demonstrate it. Only ACCEPTED publishes; REJECTED names the exact first divergence and blocks.
-    const refVerdict = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId, stage: 'COMPLETION' }, { kind: 'PLAN', ref: (await fidelity()).refereeRef.plan(input.goalId, rev.revisionId), carries: await revisionIntentStamp(input.goalId, rev.revisionId), claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }), optimizes: 'PLAN_FINAL' }).catch(() => null);
+    const refVerdict = await (await fidelity()).referee({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId, stage: 'COMPLETION' }, { kind: 'PLAN', ref: (await fidelity()).refereeRef.plan(input.goalId, rev.revisionId), carries: await revisionIntentStamp(input.goalId, rev.revisionId), claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }), optimizes: (await import('../../domain/instructionFidelity.ts')).milestoneOf(`${rev.strategy.title}. ${rev.strategy.why}`) ?? 'PLAN_FINAL' }).catch(() => null);
     if (!refVerdict) blockers.push('instruction referee: no verdict could be reached; a plan is not finalized unjudged');
     else if (refVerdict.verdict === 'REJECTED' && refVerdict.firstDivergence) blockers.push(`instruction referee REJECTED (first divergence at ${refVerdict.firstDivergence.stage}): ${refVerdict.firstDivergence.code} — ${refVerdict.firstDivergence.detail}`);
+    // The planning evaluator is subordinate: a plan is not finalized by an evaluator the referee finds is not applying
+    // the owner-authorized definition of structural soundness.
+    const evaluator = await (await fidelity()).refereePlanningEvaluator({ record: false }).catch(() => null);
+    if (!evaluator) blockers.push('instruction referee: the planning evaluator could not be judged; a plan is not finalized by an unjudged evaluator');
+    else if (evaluator.verdict === 'REJECTED') blockers.push(`instruction referee REJECTED the planning evaluator: ${evaluator.firstDivergence?.code} — ${evaluator.firstDivergence?.detail}`);
     if (intentDecision?.verdict === 'PASS') await (await fidelity()).auditAndRoute({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'finalize_plan', goalId: input.goalId }, { kind: 'PLAN', ref: `revision:${rev.revisionId}`, components: [PLANNING_EVENTS.final], claim: finalizationClaim(rev, state.contract, { checkProblems: state.currentCheck?.problems.length ?? null, reviewPassed: !!review, qualifies: qualifiesNow }) }).catch(() => null);
   }
   if (blockers.length || !rev || !review || !state.contract) return { published: false as const, blockers, intent: intentDecision ? { ...intentDecision.intent, verdict: intentDecision.verdict, structural: intentDecision.structural } : null };

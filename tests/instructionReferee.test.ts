@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { currentVersion, evaluatorConformance, headerOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
+import { currentVersion, evaluatorConformance, headerOf, milestoneOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
 import { finishGate, registryIntents } from '../scripts/intent.ts';
 import { PLANNING_GOAL, PLANNING_GOAL_SOURCE, SUPERSEDED_READINESS } from '../server/domain/planningCycle.ts';
 import { EVOLUTION_SUITES } from '../server/domain/evolutionSuites.ts';
@@ -57,6 +57,20 @@ describe('2. during execution', () => {
     expect(v.firstDivergence?.code).toBe('OPTIMIZES_MILESTONE');
     expect(refereeVerdict({ kind: 'TASK', ref: 't', carries: headerOf(planner), optimizes: 'PLAN_FINAL' }, planner).verdict).toBe('ACCEPTED');
   });
+  it('reads a milestone from the work\'s own objective, and the real transitions use it', () => {
+    expect(milestoneOf('Merge PR #12 and deploy it')).toBe('SOFTWARE_RELEASE');
+    expect(milestoneOf('Get CI green on the branch')).toBe('PROGRESS');
+    expect(milestoneOf('Clear the queue of research items')).toBe('PROGRESS');
+    expect(milestoneOf('Finish the research on buyers')).toBe('RESEARCH_OUTCOME');
+    expect(milestoneOf('Refuse finalization of a plan with a missing payer link')).toBeNull();
+    expect(milestoneOf('Deploy the fix so that production refuses stale plans')).toBeNull();
+    expect(fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8')).toContain('milestoneOf(`${rev.strategy.title}. ${rev.strategy.why}`)');
+    expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('optimizes: milestoneOf(view.changeRequest.objective)');
+    expect(fs.readFileSync('server/mcp/engineeringTools.ts', 'utf8')).toContain("stage: 'BEFORE_WORK'");
+  });
+  it('a review of a revision produced against another intent is refused, not recorded', () => {
+    expect(fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8')).toMatch(/instruction referee REJECTED this review/);
+  });
   it('stamps every revision and review with the governing intent, and Factory bins carry it', () => {
     const src = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
     expect(src).toContain('detail: { revision, intent: intentStamp }');
@@ -84,7 +98,8 @@ describe('3. during review', () => {
 
 describe('4. at completion', () => {
   const ledger = (evidence: { kind: string; run?: string }[]) => ({ sessionId: 'impl-session', requirements: referee.verbatim.split('\n').filter((l) => /^\s+- /.test(l)).map((t, i) => ({ id: `R${i + 1}`, text: t, evidence })) });
-  const faithful = { session: 'impl-session', evaluator: 'independent-auditor', verdict: 'FAITHFUL' as const, divergence: null, readSummary: false, intent: headerOf(referee), at: '' };
+  const proof = { transcript: 'agent-x.jsonl', readSource: true, readSummary: false, ranCommand: true };
+  const faithful = { session: 'impl-session', evaluator: 'independent-auditor', verdict: 'FAITHFUL' as const, divergence: null, readSummary: false, intent: headerOf(referee), at: '', proof };
   it('binds a DONE ledger to the referee intent and rejects it without an independent semantic judgment', () => {
     const r = finishGate(ledger([{ kind: 'cmd', run: 'node scripts/intent-live-proof.mjs 1 x' }]), intents, []);
     expect(r.bound?.intentId).toBe('INT-INSTRUCTION-REFEREE');
@@ -103,12 +118,20 @@ describe('4. at completion', () => {
     expect(d.referee?.firstDivergence).toMatchObject({ code: 'SEMANTIC_DIVERGENCE', detail: 'the release gate refuses nothing' });
     expect(finishGate({ ...ledger(ev), semantic: { ...faithful, evaluator: 'impl-session' } }, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
     expect(finishGate({ ...ledger(ev), semantic: { ...faithful, intent: headerOf(planner) } }, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
+    // Unproven by the evaluator's own transcript (a file the implementer wrote), or an evaluator that read the work record.
+    expect(finishGate({ ...ledger(ev), semantic: { ...faithful, proof: null } }, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
+    expect(finishGate({ ...ledger(ev), semantic: { ...faithful, proof: { ...proof, readSource: false } } }, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_MISSING');
+    expect(finishGate({ ...ledger(ev), semantic: { ...faithful, proof: { ...proof, readSummary: true } } }, intents, []).referee?.firstDivergence?.code).toBe('SEMANTIC_AUDIT_NOT_INDEPENDENT');
     expect(refereeVerdict({ kind: 'DONE_CLAIM', ref: 'l', carries: headerOf(referee), claim: { kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', evidence: [{ kind: 'PRODUCTION_DEMONSTRATION', ref: 'x' }], producer: 's' }, semantic: { ...faithful, readSummary: true } }, referee).firstDivergence?.code).toBe('SEMANTIC_AUDIT_NOT_INDEPENDENT');
   });
   it('finalization publishes only on the referee\'s ACCEPTED, and release refuses while rejected', () => {
     const plan = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
     expect(plan).toMatch(/instruction referee REJECTED \(first divergence at/);
     expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('referee: refVerdict ?');
+    // Release requires an independent semantic judgment (the campaign's independent review, whose bin carried the
+    // verbatim intent); the planning evaluator's REJECTED blocks finalization.
+    expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('semanticRequired: true');
+    expect(plan).toContain('instruction referee REJECTED the planning evaluator');
   });
 });
 

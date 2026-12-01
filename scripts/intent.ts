@@ -70,7 +70,32 @@ export function ledgerIntent(ledger: { requirements: { text: string }[] }, inten
 }
 
 /** An independent evaluator's semantic judgment of a session's work, kept beside its finish ledger. */
-export interface SemanticJudgment { session: string; evaluator: string; verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; readSummary: boolean; intent: IntentHeader | null; at: string }
+export interface SemanticJudgment { session: string; evaluator: string; verdict: 'FAITHFUL' | 'DIVERGES'; divergence: string | null; readSummary: boolean; intent: IntentHeader | null; at: string; proof?: SemanticProof | null }
+/**
+ * What the evaluator's own transcript shows, read by the gate rather than taken from the judgment file: that a separate
+ * agent (a subagent of the session, never the session itself) read the owner's release file, did not read the
+ * implementer's work record, and ran the semantic command itself.
+ */
+export interface SemanticProof { transcript: string | null; readSource: boolean; readSummary: boolean; ranCommand: boolean }
+
+/** Find the subagent transcript that recorded a session's semantic judgment, and what it read before recording it. */
+export function semanticProof(root: string, session: string, intentSource: string | null, home = process.env['HOME'] ?? ''): SemanticProof {
+  const none: SemanticProof = { transcript: null, readSource: false, readSummary: false, ranCommand: false };
+  const dir = `${home}/.claude/projects/${root.replace(/[^A-Za-z0-9]/g, '-')}/${session}/subagents`;
+  if (!fs.existsSync(dir)) return none;
+  const base = intentSource ? intentSource.split('/').pop()!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : null;
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl'))) {
+    const text = fs.readFileSync(`${dir}/${f}`, 'utf8');
+    // Only the agent's own tool calls count — a Read of the file, or a shell command that reads it — never the prompt
+    // it was given, which may name the same paths.
+    const cmd = text.search(new RegExp(`"command":"[^"]*intent -- semantic[^"]*--session ${session}`));
+    if (cmd < 0) continue;
+    const before = text.slice(0, cmd);
+    const read = (name: string) => new RegExp(`"(?:file_path":\\s*"[^"]*|command":"[^"]*)${name}`).test(before);
+    return { transcript: f, readSource: !!base && read(base), readSummary: read('WORK-RECORD\\.md'), ranCommand: true };
+  }
+  return none;
+}
 export const semanticPath = (root: string, session: string) => `${root}/.claude/finish-job/${session}.semantic.json`;
 
 export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
@@ -109,7 +134,11 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
    */
   let referee: ReturnType<typeof refereeVerdict> | null = null;
   if (declared) {
-    const s = ledger.semantic && ledger.semantic.intent?.digest === current?.digest && ledger.semantic.evaluator !== ledger.sessionId ? ledger.semantic : null;
+    // A judgment counts only when its evaluator's own transcript proves it: a separate agent, which read the owner's
+    // release file before judging and ran the command itself. A judgment of another intent version is not one of this.
+    const p = ledger.semantic?.proof ?? null;
+    const proven = !!p && !!p.transcript && p.readSource && p.ranCommand;
+    const s = ledger.semantic && proven && ledger.semantic.intent?.digest === current?.digest && ledger.semantic.evaluator !== ledger.sessionId ? { ...ledger.semantic, readSummary: ledger.semantic.readSummary || !!p?.readSummary } : null;
     const evidence = ledger.requirements.flatMap((r) => kindsOf(r)).map((kind) => ({ kind, ref: 'ledger' }));
     referee = refereeVerdict({ kind: 'DONE_CLAIM', ref: `ledger:${ledger.sessionId ?? 'session'}`, carries: declared, claim: { kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', evidence, producer: `session ${ledger.sessionId ?? '?'}` }, semantic: s ? { verdict: s.verdict, divergence: s.divergence, evaluator: s.evaluator, readSummary: s.readSummary } : null, semanticRequired: true }, current);
     if (referee.verdict === 'REJECTED' && referee.firstDivergence) refusals.push(`REFEREE REJECTED at ${referee.firstDivergence.stage}: ${referee.firstDivergence.code} — ${referee.firstDivergence.detail}`);
@@ -168,7 +197,11 @@ function main(): number {
     const ledger = JSON.parse(fs.readFileSync(flag('ledger')!, 'utf8'));
     const header = flag('intent-header');
     if (header) ledger.intent = JSON.parse(fs.readFileSync(header, 'utf8'));
-    if (ledger.sessionId && ledger.semantic === undefined && fs.existsSync(semanticPath(root, ledger.sessionId))) ledger.semantic = JSON.parse(fs.readFileSync(semanticPath(root, ledger.sessionId), 'utf8'));
+    if (ledger.sessionId && ledger.semantic === undefined && fs.existsSync(semanticPath(root, ledger.sessionId))) {
+      const j = JSON.parse(fs.readFileSync(semanticPath(root, ledger.sessionId), 'utf8')) as SemanticJudgment;
+      const source = readRegistry(root).intents.find((i) => i.intentId === j.intent?.intentId)?.versions.at(-1)?.source ?? null;
+      ledger.semantic = { ...j, proof: semanticProof(root, ledger.sessionId, source) };
+    }
     const r = finishGate(ledger, intents, problems);
     console.log(JSON.stringify(r, null, 2));
     return r.verdict === 'PASS' ? 0 : 1;

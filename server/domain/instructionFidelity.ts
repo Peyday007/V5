@@ -884,6 +884,23 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
   return out;
 }
 
+/**
+ * What a piece of work says it is for, read from its own objective text: an intermediate milestone (merging, deploying,
+ * clearing a queue, passing tests or a benchmark, finishing research) when that is its stated end, or null when the
+ * text names an outcome (or nothing recognisable). Used where the work is dispatched, reviewed and released, so a task
+ * whose aim is a proxy is detected before it is optimized.
+ */
+export function milestoneOf(text: string | null | undefined): Subject | null {
+  const t = (text ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  // The text names the owner's outcome as its end: not a milestone, whatever steps it mentions on the way.
+  if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
+  if (/^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/.test(t)) return 'SOFTWARE_RELEASE';
+  if (/\b(?:clear(?:ing)? the (?:queue|backlog)|queue clearance|make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|raise the (?:score|benchmark)|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
+  if (/\b(?:finish|complete|close) (?:the )?research\b/.test(t) && !/\bplan\b/.test(t)) return 'RESEARCH_OUTCOME';
+  return null;
+}
+
 export function refereeVerdict(subject: RefereeSubject, governing: OwnerIntent | null): RefereeVerdict {
   const d: Divergence[] = [];
   const route = subject.claim?.producer ?? subject.ref;
