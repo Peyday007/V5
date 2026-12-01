@@ -357,6 +357,34 @@ function waitLive(w, g) {
   return !runInfo || runInfo.status !== 'completed';
 }
 
+// ---------------------------------------------------------------- instruction fidelity
+
+/**
+ * The instruction-fidelity gate (§128), the same one planning, research and engineering use: `scripts/intent.ts
+ * finish-gate` judges this ledger — the registry of owner intents verifies, an intent binding the ledger carries is the
+ * governing version and digest, and no requirement asking for a production or live outcome is closed only by tests, a
+ * PR, a deploy run or a file. Absent in a repository without the control plane.
+ */
+export function intentGate(l) {
+  if (!fs.existsSync(path.join(root(), 'scripts/intent.ts'))) return null;
+  const tmp = path.join(os.tmpdir(), `finish-intent-${process.pid}-${Date.now()}.json`);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: r.evidence })), intent: l.intent ?? null }));
+    const r = spawnSync('npx', ['tsx', 'scripts/intent.ts', 'finish-gate', '--ledger', tmp], { cwd: root(), encoding: 'utf8', timeout: 120_000 });
+    let out = null;
+    try {
+      out = JSON.parse(r.stdout);
+    } catch {
+      return { ok: false, detail: `the intent gate did not answer: ${short((r.stderr || r.stdout || '').trim(), 300)}` };
+    }
+    return out.verdict === 'PASS'
+      ? { ok: true, detail: `governing ${out.intent?.intentId ?? '?'} v${out.intent?.version ?? '?'} ${String(out.intent?.digest ?? '').slice(0, 12)}` }
+      : { ok: false, detail: `refused: ${short(out.refusals.join(' | '), 900)}` };
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* gone */ }
+  }
+}
+
 // ---------------------------------------------------------------- check
 
 export function check(l, { fetch = true } = {}) {
@@ -400,6 +428,8 @@ export function check(l, { fetch = true } = {}) {
     const hint = a.pending ? ` — watch it (Monitor) and \`npm run finish -- wait ${a.id} --on "${a.pending}" --wake ${a.pending}\`` : '';
     judge(a.id, a.text, [{ ok: a.ok, detail: `${a.detail}${hint}` }], l.autoMarks[a.id]);
   }
+  const intent = intentGate(l);
+  if (intent) judge('INTENT', 'The DONE claim answers the governing owner intent: current version and digest, and no live or production outcome closed by proxy evidence (§128)', [intent], l.autoMarks?.INTENT);
   stampItems(l, rows);
   const dl = deadlineState(l, clock(), done);
   if (dl && dl.phase !== 'DELIVERED') {
@@ -516,7 +546,7 @@ export function deadlineIn(text) {
   return short(text.slice(start, end < 0 ? undefined : end).trim(), 240);
 }
 
-const AUTO_IDS = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY'];
+const AUTO_IDS = ['GIT-COMMIT', 'GIT-PUSH', 'MERGE', 'CI', 'DEPLOY', 'INTENT'];
 
 /** Kinds the ledger's own ids are measured as; an owner requirement is REQUIREMENT. */
 const ID_KIND = { 'GIT-COMMIT': 'GIT', 'GIT-PUSH': 'GIT', MERGE: 'MERGE', CI: 'CI', DEPLOY: 'DEPLOY' };

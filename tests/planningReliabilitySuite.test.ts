@@ -207,9 +207,9 @@ describe('a conversion is written in its own unit', () => {
 });
 
 describe('the registration', () => {
-  it('declares planningReliability on accuracy, higher, target 0.90, guarded by zero critical failures, with a runner', () => {
+  it('declares planningReliability on accuracy, higher, with no threshold (§128), guarded by zero critical failures, with a runner', () => {
     const s = findSuite('planningReliability')!;
-    expect(s).toMatchObject({ primaryMetric: 'accuracy', direction: 'HIGHER', target: 0.9 });
+    expect(s).toMatchObject({ primaryMetric: 'accuracy', direction: 'HIGHER', target: null });
     expect(s.guards).toEqual([{ metric: 'criticalFailures', direction: 'LOWER', tolerance: 0 }]);
     expect(s.measures.deficiencies).toEqual(expect.arrayContaining(['PLANNING_ASSUMPTION', 'CAPABILITY_BELOW_TARGET']));
     const registry = /export const SUITES: Record<string, Suite> = \{([^}]*)\}/.exec(readFileSync(new URL('../bench/run.ts', import.meta.url), 'utf8'))![1]!;

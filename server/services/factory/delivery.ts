@@ -351,6 +351,15 @@ export async function noteObjectiveOutcome(campaign: FactoryCampaign): Promise<F
       },
     );
     if (result.status !== 'EXECUTED') return null;
+    // Instruction fidelity, merge/deploy completion (§128): a merged and deployed change is the owner's outcome only
+    // when the release was verified on production (LIVE); a merge or a deploy alone is recorded as a proxy.
+    if (outcome.status === 'LIVE' || outcome.status === 'RELEASING') {
+      await (await import('../intent/gate.ts')).intentGate({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_objective_finished', projectId: campaign.projectId, workRef: campaign.id }, {
+        kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME',
+        evidence: [...(outcome.prUrl ? [{ kind: 'MERGE' as const, ref: outcome.prUrl }] : []), ...(delivery?.deployed ? [{ kind: 'DEPLOYMENT' as const, ref: delivery.revision ?? 'deploy' }] : []), ...(outcome.status === 'LIVE' ? [{ kind: 'PRODUCTION_DEMONSTRATION' as const, ref: outcome.pageUrl ?? 'release verified' }] : [])],
+        producer: `factory campaign ${campaign.id}`,
+      }).catch(() => null);
+    }
     return { ...record, at: result.value.createdAt };
   } catch (error) {
     if (error instanceof OperationInProgress || error instanceof OperationConflict) return null;

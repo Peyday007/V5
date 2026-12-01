@@ -705,6 +705,17 @@ async function continueBoot(migrations: MigrationReport): Promise<void> {
   // and re-create the folder tree.
   await seedIfEmpty();
 
+  // The owner's intents (§128): written from the preserved owner release files the registry pins, verified by digest
+  // chain, and every artifact bound to a superseded version recorded INVALIDATED. A failure is reported, never fatal:
+  // a gate with no governing intent refuses claims rather than letting them through.
+  try {
+    const { seedOwnerIntents } = await import('./services/intent/gate.ts');
+    const seeded = await seedOwnerIntents();
+    console.log(`  Owner intents: ${seeded.inserted.length ? `inserted ${seeded.inserted.join(', ')}` : 'current'}; ${seeded.invalidated} artifact(s) newly invalidated${seeded.problems.length ? `; PROBLEMS: ${seeded.problems.join('; ')}` : ''}.`);
+  } catch (error) {
+    console.log(`  Owner intents could not be seeded: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
   /*
    * The design kernel's seed: what can be looked at, what is already known about
    * interfaces, and what this kernel can and cannot do.

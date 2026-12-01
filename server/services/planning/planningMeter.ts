@@ -292,7 +292,13 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const { failureMemoryReport } = await import('../../domain/failureMemory.ts');
   const failureMemory = failureMemoryReport(await listFailureEvents({ goalId, limit: 5000 }).catch(() => []), { cycle: 'PLANNING', goalId });
   const readiness = await readinessOf(goalId, projectId, state, continuation, now).catch((error: unknown) => ({ error: `readiness could not be read: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
-  return { ...meter, failureMemory, readiness };
+  // Instruction fidelity (§128): the governing owner intent, its version and digest, and any conflict — a requirement
+  // refused for its source, an artifact bound to a superseded version. The report's own claims are judged too: progress
+  // rests on satisfied mechanisms, never on exhausted research; readiness is the structural standard.
+  const gate = await import('../intent/gate.ts');
+  const progressClaim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'planning_report', goalId }, { kind: meter.progress.satisfied.length ? 'PROGRESS' : 'DISPATCH', subject: 'PROGRESS', evidence: [...meter.progress.satisfied.map((x) => ({ kind: 'STRUCTURAL_CHECK' as const, ref: `satisfied ${x.mechanism}` })), ...exhausted.map((x) => ({ kind: 'RESEARCH_EXHAUSTED' as const, ref: x.key }))], producer: 'planningReport' }).catch(() => null);
+  const intent = { ...(await gate.reportIntentBlock(goalId)), reportClaims: progressClaim ? { progress: { verdict: progressClaim.verdict, setAside: progressClaim.setAside } } : null };
+  return { ...meter, failureMemory, readiness, intent };
 }
 
 /**
@@ -361,8 +367,25 @@ async function readinessOf(
     if (!cases || passed === null) return null;
     const ran = parse(resultRow.cases_json ?? '[]') as unknown as { id?: unknown }[];
     const failures = Object.fromEntries(Object.entries(m).filter(([k, v]) => /^failures\.[A-Z_]+$/.test(k) && typeof v === 'number').map(([k, v]) => [k.slice('failures.'.length), v as number]));
-    return { passed, cases, critical: n('criticalFailures') ?? 0, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => { const id = String(c.id ?? ''); return id.startsWith('hidden:') || hiddenIds.has(id); }).length : 0, heldOut: n('accuracy.heldOut'), failures };
+    return { passed, cases, critical: n('criticalFailures') ?? 0, endToEnd: n('e2e.passed') !== null, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => { const id = String(c.id ?? ''); return id.startsWith('hidden:') || hiddenIds.has(id); }).length : 0, heldOut: n('accuracy.heldOut'), failures };
   })();
+  // The structural standard's inputs: open failure-memory mechanisms in planning, the rubric's failing classes, repairs
+  // in progress, and measured repair cycles — all read from rows (§128). No threshold is read from anywhere.
+  const { listFailureEvents } = await import('../../repos/failureMemory.ts');
+  const { failureMemoryReport, mechanism } = await import('../../domain/failureMemory.ts');
+  const { repairCycleSamples } = await import('../../domain/instructionFidelity.ts');
+  const planningEvents = await listFailureEvents({ limit: 5000 }).catch(() => []);
+  const fm = failureMemoryReport(planningEvents.filter((e) => e.cycle === 'PLANNING' || e.cycle === 'SHARED'), { cycle: 'PLANNING' });
+  const openByMech = new Map<string, number>();
+  for (const u of fm.unresolved) if (u.mechanismId) openByMech.set(u.mechanismId, (openByMech.get(u.mechanismId) ?? 0) + 1);
+  const CRITICAL_CLASSES = new Set(['FALSE_EXECUTABLE', 'CONSTRAINT_VIOLATED', 'UNSOUND_ECONOMICS', 'UNCERTAINTY_AS_FAVOURABLE', 'OWNER_LABOR_EXCEEDED', 'OBJECTIVE_CHANGE_IGNORED', 'NON_PURCHASE_PRICE', 'PAYER_POPULATION_INFLATED', 'ACCEPTANCE_UNFEASIBLE']);
+  const knownFailures = [
+    ...[...openByMech].map(([id, n]) => ({ mechanismId: id, title: mechanism(id)?.title ?? id, open: n, critical: true })),
+    ...Object.entries(result?.failures ?? {}).filter(([, n]) => n > 0).map(([cls, n]) => ({ mechanismId: `rubric:${cls}`, title: `planningReliability ${cls}`, open: n, critical: CRITICAL_CLASSES.has(cls) })),
+  ];
+  const repairsInProgress = fm.unresolved.filter((u) => u.classification === 'BROKEN_SOFTWARE_OR_HANDOFF').map((u) => ({ ref: `${u.mechanismId ?? 'unmatched'}:${u.failureCode}`, mechanismId: u.mechanismId, since: u.lastAt }));
+  const { intentHeaders } = await import('../intent/gate.ts');
+  const plannerIntent = (await intentHeaders().catch(() => ({ governing: null }))).governing;
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
   return planReadiness({
     now: now.toISOString(),
@@ -393,7 +416,7 @@ async function readinessOf(
     questions,
     research: { resolvedMin, answered: resolvedMin.length, exhausted, reaskHours: REASK_AFTER_MS / 3_600_000, maxAskings: MAX_ASKINGS },
     cycle: { revisionToReviewMin, evidenceToRevisionMin },
-    planner: { result, hiddenCases: hiddenIds.size },
+    planner: { result, hiddenCases: hiddenIds.size, intent: plannerIntent, knownFailures, repairsInProgress, repairCycleMin: repairCycleSamples(planningEvents) },
     linkOfField,
   });
 }

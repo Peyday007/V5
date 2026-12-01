@@ -1,0 +1,116 @@
+{
+  "note": "Repository snapshot of the authoritative owner_intents record (§128). Each version is the owner’s words verbatim from a preserved owner release file whose sha256 is pinned; digests are computed by `npm run intent -- snapshot` and must equal the rows production stores (`npm run intent -- verify`, GET /api/intents). Never edit a version: an owner correction is appended as the next version.",
+  "intents": [
+    {
+      "intentId": "INT-PLANNER-READINESS",
+      "versions": [
+        {
+          "source": "objectives/programs/planning-system/release-01.md",
+          "sourceSha256": "e102733745d76b992ce9ea51fc14e62529426b3e9bd893a24a8e9ed6bc55b0ed",
+          "verbatim": "Brain must take an owner’s objective through discovery, evidence gathering, candidate construction, calculation, execution verification, independent review, improvement, repair and rechecking.\n\nIt must continue useful, authorized work until it produces a supported, executable plan satisfying the objective, or establishes a genuine blocker with its evidence and required resolution.",
+          "actor": "owner",
+          "createdAt": "2026-11-30T06:16:55.000Z",
+          "sourceLocator": "objectives/programs/planning-system/release-01.md (planning-system assignment, preserved 2026-11-30, commit 5e17a23)",
+          "observableOutcome": "for an owner objective: a supported, executable plan satisfying it, or a genuine blocker with its evidence and required resolution",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "4a1c55d72dd733dc954bcb2d672745a55ecc3894adbe84386ef5dd75c0aa713d"
+        },
+        {
+          "source": "objectives/programs/instruction-fidelity/release-01.md",
+          "sourceSha256": "1a7a2d780fdf23a11243531e6f00b89bddb8f77461dbb66eb7882e4038642c8c",
+          "verbatim": "“Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives. It must detect and correct constraint drift, unsupported assumptions, incomplete economics, missing transaction links, unavailable capabilities, unclear delivery ownership, broken handoffs, inconsistent calculations, unhandled obligations and other critical structural defects before finalizing a plan. Financial probability belongs to an individual financial goal when that goal requires it. Financial probability is not the definition of planner readiness. Deployment completion, queue clearance, research completion, a benchmark score or a reviewer’s approval cannot substitute for the requested planning outcome.”\n\nThis current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.\n\nThe prior 90% requirement concerned the probability of reaching a financial target in applicable money goals. Preserve it only where a specific recorded financial goal validly requires it. Do not convert it into a universal planner-completion threshold.\n\nThe postcard plan, its price, Stripe, contact authority and its completion date are not the system objective.",
+          "actor": "owner",
+          "createdAt": "2026-12-01T07:11:08.672Z",
+          "sourceLocator": "objectives/programs/instruction-fidelity/release-01.md (AUTHORITATIVE OWNER CORRECTION; session_01QF5Tk92rsSRMTeiZE84mLe)",
+          "observableOutcome": "across unfamiliar objectives Brain produces structurally sound, executable, defensible plans: no critical structural defect remains at finalization, and no deployment, queue, research, benchmark or reviewer proxy stands in for that outcome",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "83f42627c7519e2f4c96d45b74f2106e0fc4b3255d9e553f22065259dda641bd"
+        }
+      ]
+    },
+    {
+      "intentId": "INT-INSTRUCTION-FIDELITY",
+      "versions": [
+        {
+          "source": "objectives/programs/instruction-fidelity/release-01.md",
+          "sourceSha256": "1a7a2d780fdf23a11243531e6f00b89bddb8f77461dbb66eb7882e4038642c8c",
+          "verbatim": "ROOT ASSIGNMENT: PERMANENT INSTRUCTION-FIDELITY CONTROL PLANE\n\nWork in Peyday007/V5 against the current canonical production branch.\n\nThis assignment corrects a root failure: explicit owner instructions are repeatedly preserved in text but transformed into unauthorized proxy objectives during specification, implementation, evaluation and reporting.\n\nExamples already observed:\n- No numerical target became a $1 placeholder.\n- No current budget became an inherited $2,000 budget.\n- “Brain constructs the plan” became an assistant-written plan submitted for Brain’s approval.\n- Structural planning readiness became a 90% benchmark.\n- Time until good planning became deployment or queue-clearance time.\n- Plan construction was treated as blocked by Stripe or buyer-contact authority.\n- Conditional experiments and completed research were treated as completed planning outcomes.\n- A model-written completion specification was labeled authoritative over the owner’s actual instruction.\n\nDo not solve these examples separately. Build one shared enforcement mechanism that prevents this failure class across planning, research and engineering.\n\nAUTHORITATIVE OWNER CORRECTION\n\nPreserve this statement verbatim as the current governing owner intent:\n\n“Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives. It must detect and correct constraint drift, unsupported assumptions, incomplete economics, missing transaction links, unavailable capabilities, unclear delivery ownership, broken handoffs, inconsistent calculations, unhandled obligations and other critical structural defects before finalizing a plan. Financial probability belongs to an individual financial goal when that goal requires it. Financial probability is not the definition of planner readiness. Deployment completion, queue clearance, research completion, a benchmark score or a reviewer’s approval cannot substitute for the requested planning outcome.”\n\nThis current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.\n\nThe prior 90% requirement concerned the probability of reaching a financial target in applicable money goals. Preserve it only where a specific recorded financial goal validly requires it. Do not convert it into a universal planner-completion threshold.\n\nThe postcard plan, its price, Stripe, contact authority and its completion date are not the system objective.\n\nWHAT STRUCTURAL SOUNDNESS MEANS\n\nA structurally sound plan must:\n\n1. Preserve the owner’s actual objective, constraints, exclusions and authority.\n2. Select a strategy that answers that objective rather than a convenient proxy.\n3. Establish the complete causal and transaction chain relevant to the plan:\n   payer, reachable buyer, demand, offer, price, market volume, acquisition, agreement, payment, fulfillment, acceptance, settlement, refunds, disputes, recurring obligations and termination where applicable.\n4. Distinguish sourced facts, calculations, estimates, assumptions, scenarios and unknowns.\n5. Never count an assumption, placeholder, posted price, model probability or unsupported inference as established evidence.\n6. Reconcile all economics, cash timing, capacity, labor, correlations, dependencies and downside exposure.\n7. Assign every execution step to an available performer or named provider with capability, cost, schedule, dependency and evidential basis.\n8. Compare meaningful alternatives and combinations using the owner’s resources and constraints.\n9. Carry unknowns into tests, contingencies, stop rules or explicit unresolved blockers.\n10. Pass independent adversarial review and improvement without allowing the reviewer’s approval to substitute for evidence.\n11. Refuse finalization while any critical structural defect remains.\n12. Permit honest real-world uncertainty. Structural soundness does not mean guaranteed commercial success.\n\nA justified “no plan is established” result may be structurally sound only when it names the actual decisive blocker, shows the alternatives considered and states the smallest action or evidence that could change the conclusion. Generic refusal, failed research or inability to find an idea is not sufficient.\n\nROOT CAUSE TO VERIFY\n\nInspect the current authority path, including at least:\n\n- docs/COMPLETION-SPEC.md\n- docs/ARCHITECTURE-RECORD.md\n- objectives/programs/*\n- server/domain/planningCycle.ts\n- server/domain/sessionPlanning.ts\n- server/services/planning/*\n- server/domain/researchMeter.ts\n- server/services/research/*\n- server/domain/failureMemory.ts\n- server/services/failureMemory/*\n- engineering preflight, Factory envelopes, improvement loop and finish checker\n- brain_planning_report and brain_research_report\n- planningReliability and hidden-case evaluation\n\nConfirm how a derived model interpretation became labeled as an owner requirement, why the existing ledgers and failure-memory checks did not reject it, and which paths trusted it.\n\nDo not stop after diagnosis.\n\nSHARED CONTROL PLANE\n\nImplement one shared instruction-fidelity owner inside V5. Do not create separate copies for planning and research.\n\nUse GitHub Spec Kit’s constitution/specification/plan/task/analyze workflow where it saves work, and use Open Policy Agent/Conftest or an equally deterministic existing mechanism for hard policy enforcement. Do not install tools merely by name, but do not skip them because a similarly named file exists. Compare required behavior and extend the smallest existing owner that actually satisfies it.\n\nThe control plane must provide:\n\nA. IMMUTABLE OWNER INTENT\n\nStore owner instructions in a durable, append-only, versioned record. A mutable Markdown file alone is insufficient.\n\nEach intent version must contain:\n- intent ID and version;\n- exact verbatim owner wording;\n- source conversation or assignment locator;\n- creation time and actor;\n- digest;\n- scope;\n- superseded version, if any;\n- observable requested outcome.\n\nOnly an authorized owner instruction may create or supersede an OWNER record. Models may propose interpretations but may not label their own text as OWNER.\n\nKeep a repository snapshot or generated artifact for CI, but make its relationship to the authoritative record explicit and verifiable.\n\nB. REQUIREMENT PROVENANCE\n\nEvery derived requirement must contain:\n- requirement ID;\n- intent ID and version;\n- classification: OWNER, DERIVED, HISTORICAL or EXAMPLE;\n- exact supporting owner quotation for OWNER requirements;\n- derivation explanation for DERIVED requirements;\n- observable acceptance evidence;\n- forbidden substitutes;\n- affected components;\n- current validity and supersession state.\n\nA requirement with no valid source must not govern execution, evaluation or completion.\n\nHistorical constraints, examples, previous goals and reviewer preferences cannot silently become current requirements.\n\nC. PRECEDENCE AND INVALIDATION\n\nA newer explicit owner correction supersedes conflicting earlier interpretations.\n\nWhen an intent changes:\n- identify all dependent specifications, plans, tests, forecasts, reviews and completion claims;\n- mark incompatible descendants stale;\n- prevent stale artifacts from governing work;\n- rederive only the affected requirements;\n- resume the original useful work against the corrected intent.\n\nDo not delete history. Preserve why each artifact became invalid.\n\nD. FORBIDDEN PROXY SUBSTITUTION\n\nRepresent and enforce at least these policies:\n\n- Software deployment is not owner-outcome completion.\n- Queue clearance is not planning readiness.\n- Research completion is not a completed plan.\n- Reviewer approval is not evidence.\n- A benchmark score is not the definition of structural soundness.\n- A financial probability is not planner readiness.\n- A placeholder is not an owner requirement.\n- A historical constraint is not a current constraint.\n- An assistant-authored plan is not Brain-produced merely because Brain checks it.\n- Execution authorization is not required to construct a pre-execution plan unless the owner explicitly made it a planning requirement.\n- An estimate is not established evidence.\n- A conditional experiment is not a proven outcome.\n\nThese policies must fail deterministically before dispatch, finalization, completion reporting and release.\n\nE. INDEPENDENT INTENT AUDIT\n\nThe implementer cannot self-certify semantic fidelity.\n\nAdd an independent audit that reads:\n1. the original verbatim owner intent;\n2. the derived requirements;\n3. the resulting implementation or plan;\n4. the claimed completion evidence.\n\nThe auditor must initially judge against the original intent without relying on the implementer’s summary.\n\nIt must report:\n- omitted requirements;\n- unauthorized additions;\n- proxy substitutions;\n- conflicts;\n- weakened requirements;\n- completion claims unsupported by the requested outcome.\n\nA failed audit routes work back to the owner of the defective interpretation. It does not ask the user to rewrite the instruction.\n\nF. INTEGRATION POINTS\n\nConnect the same control plane to:\n\nPlanning:\n- contract creation and change;\n- context construction;\n- candidate comparison;\n- research requests;\n- revision submission;\n- checks;\n- independent review;\n- finalization;\n- continuation;\n- brain_planning_report.\n\nResearch:\n- research objective and allocation;\n- funnel passes;\n- evidence acceptance;\n- opportunity creation;\n- plan handoff;\n- research completion;\n- brain_research_report.\n\nEngineering:\n- engineering preflight;\n- Factory assignment envelope;\n- implementation plan and task generation;\n- code review;\n- finish checker;\n- merge and deployment completion reports.\n\nFailure prevention:\n- record instruction drift as a first-class failure mechanism;\n- investigate the first blocked transition;\n- create an engineering repair;\n- resume the affected goal after delivery;\n- verify the same instruction path again;\n- reopen the repair if drift recurs.\n\nEvery report must show the governing intent ID, version and digest.\n\nG. STRUCTURAL READINESS\n\nRemove the unauthorized universal planner requirement `accuracy ≥ 0.90`.\n\nKeep empirical benchmark results visible as evidence. Do not use a numerical planner threshold unless an owner instruction explicitly authorizes it.\n\nRebuild planner-readiness reporting around the structural standard above:\n- current known structural failures;\n- affected failure mechanisms;\n- whether the complete end-to-end rubric ran;\n- whether unfamiliar and hidden cases were tested;\n- critical defects remaining;\n- repairs in progress;\n- measured repair-cycle time;\n- estimated date or range for clearing the known structural failures.\n\nIf the date cannot yet be estimated, name the exact missing measurement and automatically gather the smallest safe calibration. Do not substitute a software ETA or a particular business-plan ETA.\n\nHISTORICAL REGRESSION CORPUS\n\nCreate executable regression cases from the repeated failures already recorded in the repository and failure-memory history.\n\nAt minimum, deliberately attempt these mutations and prove they are rejected:\n\n1. Add a $1 target to a targetless starter plan.\n2. Import a $2,000 budget from another goal.\n3. Convert a financial 90% threshold into planner readiness.\n4. Replace the requested outcome date with a deployment date.\n5. Replace Brain-created planning with assistant-created planning.\n6. Treat Stripe or buyer-contact permission as necessary for pre-contact plan construction.\n7. Count exhausted research as satisfied progress.\n8. Count a conditional experiment as a proven plan.\n9. Treat posted price as buyer willingness to pay.\n10. Use an opening with no payer, reach, fulfillment or transaction mechanism.\n11. Violate remote/no-physical-work constraints using an attractive physical business.\n12. Let a reviewer approve a plan whose evidence or execution chain is incomplete.\n13. Reuse a superseded completion specification.\n14. Allow a report with the wrong intent digest to claim DONE.\n15. Preserve every source sentence in a ledger while changing its meaning.\n\nInclude valid controls proving that legitimate derived requirements, historical evidence and financial probability can still be used when correctly scoped and sourced.\n\nLIVE VERIFICATION\n\nTests alone are insufficient.\n\nBefore reporting DONE:\n\n1. Release the shared control plane through the repository’s normal gate.\n2. Verify production serves the release.\n3. Read one live planning goal and one live research goal.\n4. Show both use the same current intent version and digest.\n5. Attempt a safe, nondestructive unauthorized derived requirement and show it is refused.\n6. Show a valid derived requirement is accepted.\n7. Show a superseded intent invalidates its dependent completion claim.\n8. Show the planning and research reports expose the conflict and the governing source.\n9. Show the finish checker refuses a stale or proxy-based DONE claim.\n10. Resume the two glass balls’ useful work under the corrected objective.\n\nNo outside contact, customer messaging, spending, account creation or paid service is authorized by this assignment.\n\nCOMPLETION RULE\n\nDo not report DONE because:\n- files were created;\n- a ledger has no omissions;\n- tests passed;\n- a PR merged;\n- deployment succeeded;\n- the control plane produced a report.\n\nDONE requires:\n- the current owner intent is authoritative and immutable;\n- derived requirements have enforceable provenance;\n- conflicting historical requirements cannot govern;\n- known proxy substitutions are mechanically rejected;\n- both glass balls and engineering use the shared gate;\n- the independent intent audit runs;\n- production demonstrates the behavior;\n- contaminated 90%-based planner-readiness results are invalidated;\n- the original structural-planning objective resumes under the corrected authority.\n\nReturn:\n- the governing intent ID/version/digest and exact verbatim text;\n- the confirmed root cause;\n- changed owners and integration points;\n- policy decisions and rejected mutations;\n- independent-audit result;\n- tests and live production evidence;\n- invalidated artifacts;\n- resumed planning/research state;\n- remaining unknowns;\n- the corrected forecast for when the known structural-planning defects will be cleared.\n\nPreserve this entire assignment verbatim in the repository before implementation. Map every requirement to its owner, enforcement point and completion evidence. Do not replace it with a shorter interpretation.",
+          "actor": "owner",
+          "createdAt": "2026-12-01T07:11:08.672Z",
+          "sourceLocator": "objectives/programs/instruction-fidelity/release-01.md (ROOT ASSIGNMENT; session_01QF5Tk92rsSRMTeiZE84mLe)",
+          "observableOutcome": "one shared instruction-fidelity control plane refuses proxy substitutions before dispatch, finalization, completion reporting and release across planning, research and engineering, demonstrated on production",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "c2dcf875dbd069be6e23414382b6275a0e59142b9d4c1b07301fc3de5001ebab"
+        }
+      ]
+    }
+  ],
+  "bindings": [
+    {
+      "artifactKind": "SPECIFICATION",
+      "artifactRef": "docs/COMPLETION-SPEC.md@v1 (planner readiness = accuracy ≥ 0.90)",
+      "intentId": "INT-PLANNER-READINESS",
+      "version": 1,
+      "requirementIds": [
+        "HIST-PLANNER-RELIABILITY-090"
+      ]
+    },
+    {
+      "artifactKind": "TEST",
+      "artifactRef": "evolution suite planningReliability target 0.9 (server/domain/evolutionSuites.ts)",
+      "intentId": "INT-PLANNER-READINESS",
+      "version": 1,
+      "requirementIds": [
+        "HIST-PLANNER-RELIABILITY-090"
+      ]
+    },
+    {
+      "artifactKind": "READINESS_RESULT",
+      "artifactRef": "planReadiness PLANNER_RELIABILITY criterion (server/domain/planningCycle.ts)",
+      "intentId": "INT-PLANNER-READINESS",
+      "version": 1,
+      "requirementIds": [
+        "HIST-PLANNER-RELIABILITY-090"
+      ]
+    },
+    {
+      "artifactKind": "COMPLETION_CLAIM",
+      "artifactRef": "objectives/programs/planning-system/LEDGER.md planner-readiness rows citing COMPLETION-SPEC accuracy ≥ 0.90",
+      "intentId": "INT-PLANNER-READINESS",
+      "version": 1,
+      "requirementIds": [
+        "HIST-PLANNER-RELIABILITY-090"
+      ]
+    },
+    {
+      "artifactKind": "FORECAST",
+      "artifactRef": "brain_planning_report readiness.planner (accuracy ≥ 0.90 MET/NOT_MET forecast)",
+      "intentId": "INT-PLANNER-READINESS",
+      "version": 1,
+      "requirementIds": [
+        "HIST-PLANNER-RELIABILITY-090"
+      ]
+    }
+  ]
+}

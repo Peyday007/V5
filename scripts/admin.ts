@@ -478,6 +478,7 @@ const HELP = `Usage: npm run admin -- <area> <command> [...] [--admin someone@ex
   brain-only show [<bin_…> …] | on | off   (Claude routines take only Brain-improvement work, §84)
   utilization show | run   (every capacity pool: waiting, running, capacity, idle beside work, §98)
   deadline  history | plan --text-b64 <json> | record --text-b64 <json>   (§113: measured estimates, staffing, learning)
+  intent    show | demonstrate <planning goal> [research goal]   (§128: governing owner intents; live fidelity verification)
   free-lane show | run [ticks]             (free models do the displaced research, §85)
   sources   show [hours] | compare [n]     (how research reads public pages, and what each route recovered)
   capacity  show | adopt <user|email> <trig_…>
@@ -1641,6 +1642,90 @@ async function main(): Promise<void> {
      * Historical memory (docs/HISTORICAL-MEMORY.md). Counts only — never a
      * conversation, a title or an idea: this output lands in a workflow log.
      */
+    case 'intent show': {
+      // §128: the governing owner intents as production stores them, with every requirement and binding.
+      const { fidelityStatus, seedOwnerIntents } = await import('../server/services/intent/gate.ts');
+      const seeded = await seedOwnerIntents();
+      if (seeded.problems.length) console.log(`  seed problems       ${seeded.problems.join('; ')}`);
+      const st = await fidelityStatus();
+      for (const g of st.governing) console.log(`  GOVERNING ${g.intentId} v${g.version} ${g.digest}\n    source   ${g.sourceLocator}\n    outcome  ${g.observableOutcome}\n    words    ${g.verbatim.slice(0, 1200).replace(/\n+/g, ' / ')}`);
+      for (const x of st.superseded) console.log(`  SUPERSEDED ${x.intentId} v${x.version} ${x.digest} (${x.sourceLocator})`);
+      for (const b of st.chainBroken) console.log(`  CHAIN BROKEN ${b.intentId} v${b.version}: ${b.reason}`);
+      for (const b of st.bindings) console.log(`  BINDING ${b.state.padEnd(7)} ${b.kind} ${b.ref} → ${b.intent.intentId} v${b.intent.version}${b.reason ? ` — ${b.reason}` : ''}`);
+      for (const r of st.requirements.slice(-20)) console.log(`  REQUIREMENT ${r.validity.padEnd(7)} ${r.requirementId} (${r.classification}, ${r.intent}) ${r.violations.map((v: { code: string }) => v.code).join(',')}`);
+      break;
+    }
+    case 'intent demonstrate': {
+      // §128 live verification, nondestructive: reads two live goals, proposes one refused and one valid requirement
+      // (append-only rows, tagged DEMO-), judges a stale completion claim and a proxy DONE, and resumes both goals.
+      const planningGoal = rest[0];
+      const researchGoal: string = rest[1] ?? planningGoal ?? "";
+      if (!planningGoal || !researchGoal) throw new Error('intent demonstrate <planning goal id> [research goal id]');
+      const gate = await import('../server/services/intent/gate.ts');
+      const { headerOf } = await import('../server/domain/instructionFidelity.ts');
+      const failures: string[] = [];
+      const expect = (ok: boolean, what: string) => { console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
+      await gate.seedOwnerIntents();
+      const all = (await gate.storedIntents()).intents;
+      const gov = await gate.governing(gate.PLANNER_INTENT);
+      const v1 = all.find((i) => i.intentId === gate.PLANNER_INTENT && i.version === 1) ?? null;
+      expect(!!gov && gov.version >= 2, `governing ${gate.PLANNER_INTENT} v${gov?.version} ${gov?.digest}`);
+      // 3–4. one live planning goal and one live research goal, the same intent version and digest.
+      const { planningReport } = await import('../server/services/planning/planningMeter.ts');
+      const { researchReport } = await import('../server/services/research/researchOperation.ts');
+      const pr = await planningReport(planningGoal);
+      const rr = await researchReport(researchGoal);
+      const ph = pr.intent?.governing ?? null;
+      const rh = rr.intent?.governing ?? null;
+      console.log(`  planning report ${planningGoal}: intent ${ph?.intentId} v${ph?.version} ${ph?.digest}; conflicts ${pr.intent?.conflicts.length ?? 0}; readiness planner ${'error' in pr.readiness ? pr.readiness.error : `${pr.readiness.planner.status}: ${pr.readiness.planner.measured}`}`);
+      console.log(`  research report ${researchGoal}: intent ${rh?.intentId} v${rh?.version} ${rh?.digest}; conflicts ${rr.intent?.conflicts.length ?? 0}`);
+      expect(!!ph && !!rh && ph.digest === rh.digest && ph.version === rh.version && ph.digest === gov?.digest, 'planning and research reports carry the same governing intent version and digest');
+      // 5. an unauthorized derived requirement is refused.
+      const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+      const bad = await gate.proposeRequirement({ requirementId: `DEMO-UNAUTH-${stamp}`, intentId: gov!.intentId, intentVersion: gov!.version, classification: 'DERIVED', statement: 'Planner readiness is accuracy ≥ 0.90 on the planningReliability suite.', quotation: 'This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.', derivation: 'restates the 0.90 figure the sentence names', acceptanceEvidence: 'evolution_results accuracy', forbiddenSubstitutes: [], affectedComponents: ['admin intent demonstrate'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'accuracy', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'admin-demonstration' } }, { cycle: 'PLANNING' });
+      console.log(`  unauthorized requirement → ${bad.decision.validity}: ${bad.decision.violations.map((v) => `${v.code} (${v.detail})`).join('; ')}`);
+      expect(bad.decision.validity === 'REFUSED' && !bad.decision.governs, 'an unauthorized derived requirement (0.90 planner threshold from the sentence that rules it out) is refused');
+      // 6. a valid derived requirement is accepted.
+      const good = await gate.proposeRequirement({ requirementId: `DEMO-VALID-${stamp}`, intentId: gov!.intentId, intentVersion: gov!.version, classification: 'DERIVED', statement: 'A plan with a missing transaction link (payer, reach, offer, price, payment or fulfilment) is not finalized.', quotation: 'It must detect and correct constraint drift, unsupported assumptions, incomplete economics, missing transaction links', derivation: 'a missing core transaction link is one of the critical structural defects to correct before finalizing', acceptanceEvidence: 'finalizePlan refuses with CRITICAL_STRUCTURAL_DEFECT', forbiddenSubstitutes: ['reviewer approval'], affectedComponents: ['server/services/planning/sessionPlanning.ts'], criterion: { subject: 'PLAN_FINAL', kind: 'STRUCTURAL', metric: 'core_links' }, proposedBy: { kind: 'MODEL', id: 'admin-demonstration' } }, { cycle: 'PLANNING' });
+      console.log(`  valid requirement → ${good.decision.validity} (governs ${good.decision.governs})`);
+      expect(good.decision.validity === 'VALID' && good.decision.governs, 'a valid derived requirement is accepted and governs');
+      // 7. a superseded intent invalidates its dependent completion claim.
+      const stale = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'demonstrate_stale_claim' }, { kind: 'COMPLETION', subject: 'PLANNER_READINESS', intent: v1 ? headerOf(v1) : null, evidence: [{ kind: 'BENCHMARK_SCORE', ref: 'planningReliability accuracy ≥ 0.90 (COMPLETION-SPEC v1)' }], producer: 'COMPLETION-SPEC v1' });
+      console.log(`  completion claim on v1 → ${stale.verdict}: ${stale.violations.map((v) => v.code).join(', ')}`);
+      expect(stale.verdict === 'REFUSE' && stale.violations.some((v) => v.code === 'STALE_INTENT'), 'a completion claim bound to the superseded intent is refused as stale');
+      await gate.recordInvalidations();
+      const st = await gate.fidelityStatus();
+      const staleBindings = st.bindings.filter((b) => b.state === 'STALE');
+      for (const b of staleBindings) console.log(`  invalidated ${b.kind} ${b.ref}: ${b.reason}`);
+      expect(staleBindings.some((b) => b.kind === 'COMPLETION_CLAIM') && staleBindings.some((b) => b.kind === 'SPECIFICATION'), 'artifacts bound to the superseded version (spec, readiness, completion claim) are stale with their reason');
+      // 8. both reports expose the conflict and the governing source.
+      const pr2 = await planningReport(planningGoal);
+      const rr2 = await researchReport(researchGoal);
+      expect(!!pr2.intent?.governingSource && (pr2.intent?.conflicts.length ?? 0) > 0 && !!rr2.intent?.governingSource && (rr2.intent?.conflicts.length ?? 0) > 0, `both reports expose the conflicts (${pr2.intent?.conflicts.length}/${rr2.intent?.conflicts.length}) and the governing source (${pr2.intent?.governingSource})`);
+      // 9. the finish checker's gate refuses a stale and a proxy-based DONE claim.
+      const { finishGate } = await import('./intent.ts');
+      const proxy = finishGate({ requirements: [{ id: 'R1', text: 'Verify production serves the release.', evidence: [{ kind: 'workflow' }, { kind: 'pr' }] }] }, gov, []);
+      const staleDone = finishGate({ requirements: [], intent: v1 ? headerOf(v1) : null }, gov, []);
+      console.log(`  finish gate, proxy-only DONE → ${proxy.verdict}: ${proxy.refusals.join(' | ')}`);
+      console.log(`  finish gate, stale-intent DONE → ${staleDone.verdict}: ${staleDone.refusals.join(' | ')}`);
+      expect(proxy.verdict === 'REFUSE' && staleDone.verdict === 'REFUSE', 'the finish gate refuses a proxy-based and a stale DONE claim');
+      // The corpus, against the intents production stores.
+      const { runCorpus } = await import('../server/domain/instructionFidelityCorpus.ts');
+      const { moneyGoalFixture } = await import('./intent.ts');
+      const rows = runCorpus({ planner: all.filter((i) => i.intentId === gate.PLANNER_INTENT), fidelity: all.find((i) => i.intentId === gate.FIDELITY_INTENT)!, moneyGoal: moneyGoalFixture() });
+      for (const r of rows) console.log(`  corpus ${r.ok ? 'ok  ' : 'MISS'} ${r.id} ${r.got} — ${r.title}`);
+      expect(rows.every((r) => r.ok), `the regression corpus: ${rows.filter((r) => r.ok).length}/${rows.length} as expected on production's stored intents`);
+      // 10. resume both goals' useful work under the corrected objective.
+      const { continuePlanning } = await import('../server/services/planning/sessionPlanning.ts');
+      const { runResearchFunnel } = await import('../server/services/research/researchOperation.ts');
+      const cont = await continuePlanning(planningGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      const fun = await runResearchFunnel(researchGoal).catch((e: unknown) => ({ error: String((e as Error)?.message ?? e) }));
+      console.log(`  planning resumed: ${'error' in cont ? cont.error : `${cont.continuation.status} — ${cont.continuation.reason.slice(0, 200)}; queued research ${cont.queued.research.length}; intent ${JSON.stringify(cont.intent ?? null)}`}`);
+      console.log(`  research resumed: ${'error' in fun ? fun.error : `${fun.recorded ? 'pass recorded' : fun.reason}; intent ${JSON.stringify((fun as { intent?: unknown }).intent ?? null)}`}`);
+      expect(!('error' in cont) && !('error' in fun), 'both goals continued under the governing intent');
+      if (failures.length) throw new Error(`intent demonstrate: ${failures.length} expectation(s) failed: ${failures.join('; ')}`);
+      break;
+    }
     case 'memory show': {
       const { coverageReport } = await import('../server/services/memory/coverage.ts');
       const owners = await getDb().all<{ owner_user_id: string }>(

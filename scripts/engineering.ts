@@ -173,7 +173,8 @@ async function main(): Promise<void> {
         });
       }
       const { consultAtPreflight } = await import('../server/services/failureMemory/guard.ts');
-      out({ ...envelope, failureHistory: await consultAtPreflight({ known: envelope.knownFailures, humanAuthorityRequired: envelope.humanAuthorityRequired, taskRef: flag(argv, 'task') }) });
+      const { envelopeIntent } = await import('../server/services/intent/registry.ts');
+      out({ ...envelope, failureHistory: await consultAtPreflight({ known: envelope.knownFailures, humanAuthorityRequired: envelope.humanAuthorityRequired, taskRef: flag(argv, 'task') }), intent: envelopeIntent() });
       break;
     }
     case 'lookup': {

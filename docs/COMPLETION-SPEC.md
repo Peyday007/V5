@@ -1,6 +1,29 @@
-# Completion specification — version 1
+# Completion specification — version 1 (SUPERSEDED as the definition of planner readiness)
 
-**Status:** authoritative. Owner's critical correction, recorded 2026-11-21 (§114 in
+**Status: SUPERSEDED as the definition of planner readiness** by the owner's correction of 2026-12-01, stored
+verbatim as owner intent `INT-PLANNER-READINESS` v2 (`objectives/intents/registry.json`, served by
+`GET /api/intents` and `brain_intent_status`; §128 in `docs/ARCHITECTURE-RECORD.md`):
+
+> Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives. […]
+> Financial probability is not the definition of planner readiness. Deployment completion, queue clearance, research
+> completion, a benchmark score or a reviewer’s approval cannot substitute for the requested planning outcome.
+>
+> This current correction supersedes any record claiming that the owner defined planner readiness as accuracy ≥ 0.90.
+
+**Provenance.** This file was written by a model on 2026-11-21 and labelled itself "authoritative" and "the owner's
+critical correction". It is not an owner release file, and the "≥ 90% planning reliability" figure below is a model's
+reading: the owner's 90% concerned the probability of reaching a financial target in applicable money goals. It is
+kept, unedited below this notice, as history (invariant 5) and as the **evidence rubric** — the case outcome classes
+(§3), the end-to-end level (§3a) and the case format (§6) still grade the `planningReliability` benchmark, whose
+results stay visible as evidence. **No numerical threshold in it governs anything**: the suite has no target, the
+readiness report applies the structural standard, and the artifacts bound to it are recorded INVALIDATED against
+`INT-PLANNER-READINESS` v1 (`intent_bindings`, `failure_events` kind INVALIDATED).
+
+---
+
+*Original text, version 1 (2026-11-21), kept as history:*
+
+**Status (as written then):** authoritative. Owner's critical correction, recorded 2026-11-21 (§114 in
 `docs/ARCHITECTURE-RECORD.md`). Where any other document, test, verdict or report
 says what "done" means for Brain's commercial planning, this file decides.
 

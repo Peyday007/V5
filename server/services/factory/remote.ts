@@ -44,6 +44,7 @@
  * also the cheapest possible answer to "credentials must never appear in prompts,
  * logs, database content or browser output": there is nothing to place anywhere.
  */
+import { envelopeIntent } from '../intent/registry.ts';
 import { factoryEnvelope } from '../../domain/engineering.ts';
 import type {
   Bin,
@@ -283,6 +284,8 @@ function baseManifest(input: {
       role: input.role,
       paths: paths.length > 0 ? paths : input.changeRequest.mutationScope,
       verificationCommands: input.changeRequest.verificationCommands,
+      // Instruction fidelity (§128): every bin carries the governing owner intent and the proxies that never count.
+      intent: envelopeIntent(),
     }),
     objective: input.objective,
     why: input.why,

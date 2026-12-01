@@ -184,7 +184,7 @@ export type OpenExperimentResult =
 /** The text every variant's Factory objective opens with: its one approach, and what judges it. */
 export function variantPreamble(input: { experimentId: string; label: string; approachType: string; approach: string; siblings: number; suite: string }): string {
   const suite = findSuite(input.suite)!;
-  const target = typeof suite.target === 'number' ? `${suite.target}` : `${suite.target.baselineFactor}× the first production baseline`;
+  const target = suite.target === null ? 'none (evidence only; no owner-authorized threshold)' : typeof suite.target === 'number' ? `${suite.target}` : `${suite.target.baselineFactor}× the first production baseline`;
   return (
     `EXPERIMENT ${input.experimentId}, VARIANT "${input.label}" (${input.approachType}) — one of ${input.siblings} materially different ` +
     `approaches built in parallel for the same deficiency. Build approach "${input.label}" ONLY: ${input.approach} ` +
