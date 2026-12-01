@@ -568,6 +568,49 @@ describe('the dispatcher does not send work to a surface that cannot be handed i
     if (decision.ok) expect(decision.routine.id).toBe('rtn_research');
   });
 
+  it('never fires a plan review or verification at the worker whose work it judges (2026-11-30, PLAN_VERIFY stranded)', async () => {
+    const created = await createBin({
+      projectId: fixture.project.id,
+      kind: 'RESEARCH_PACKET',
+      title: 'Verify research cnd_x (attempt 2)',
+      objective: 'Independently verify research.',
+      manifest: manifest({ independentOf: ['wkr_researcher'] } as Partial<BinManifest>),
+      completionContract: 'PLAN_REVIEW_V1',
+      workloadClass: 'RESEARCH_PLAN_REVIEW_V1',
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+      ready: true,
+    });
+    const bin = (await getBin(created.id))!;
+    const surface = (id: string, workerId: string) => ({
+      routine: routine({ id, workerId }),
+      account,
+      servesFamilies: ['RESEARCH', 'GENERAL'],
+      servesRepositories: [],
+      servesProjects: [bin.projectId],
+      workerActive: true,
+      routineInFlight: 0,
+      accountInFlight: 0,
+      routineTarget: null,
+      accountTarget: null,
+    });
+    const route = (candidates: ReturnType<typeof surface>[]) =>
+      routeBin({ bin, candidates, fleetPolicy: null, fleetInFlight: 0, now: '2026-11-30T00:00:00.000Z' });
+
+    // The researcher's Routine is listed first and would have been chosen; the independent one is chosen instead.
+    const both = route([surface('rtn_researcher', 'wkr_researcher'), surface('rtn_independent', 'wkr_independent')]);
+    expect(both.ok).toBe(true);
+    if (both.ok) expect(both.routine.id).toBe('rtn_independent');
+
+    // With only the researcher's Routine, it waits on an operator, naming why — never fired to be turned away.
+    const alone = route([surface('rtn_researcher', 'wkr_researcher')]);
+    expect(alone.ok).toBe(false);
+    if (!alone.ok) {
+      expect(alone.refusal).toBe('NO_INDEPENDENT_SURFACE');
+      expect(alone.considered[0]?.verdict).toContain('produced the work');
+    }
+  });
+
   /*
    * The title used to say "a Routine bound to no worker is eligible", and that
    * claim is now too broad to leave standing. What is still true — and what

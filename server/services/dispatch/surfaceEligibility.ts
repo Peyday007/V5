@@ -87,6 +87,8 @@ const REMEDY: Record<RoutingRefusal, string> = {
     'Its worker is not authorized for this repository; that is an onboarding decision, not a capacity one.',
   NO_SURFACE_SERVES_THIS_PROJECT:
     'Its worker holds no live membership on this project, so it may be handed nothing here. Onboard the repository in this project, or bind the Routine to a worker that is a member.',
+  NO_INDEPENDENT_SURFACE:
+    'Its worker produced the work this review or verification judges, so it may not judge it; a Routine of another worker that holds the project takes it.',
   PINNED_SURFACE_UNAVAILABLE:
     'Brain will not fire it until it is a routing candidate.',
   ACCOUNT_TARGETS_REACHED:
