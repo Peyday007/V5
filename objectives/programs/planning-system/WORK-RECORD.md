@@ -228,3 +228,9 @@ pass (8 times in 2.5 h): repeated events, no state change.
 - A40 bench 46527888696 ran on 53e795f, **before** the correction: `NOT READY qwen3-32b-awq-a40 after 3021s`, pod deleted
   after 50.4 min at $0.59/h (≈ $0.50). The failure reproduced while the recipe still asked for FP8 KV; that does not
   prove the correction works. The re-bench on the corrected SHA is recorded below when it ends.
+- Deploy 46540490076 on 2c42419 (contains 19cd124) refused the release: SQLite shard 4 failed
+  `goalPlanReadsNewEvidence` › "re-reads on the next pass past the floor…" with `Test timed out in 30000ms` (31.4 s),
+  and the Postgres suite on that SHA had a shard still re-running. Cause, measured: the first goal read in the file
+  loads the scenario engine — 13.9 s locally against 4.9 s for the same read warm — so on a loaded CI shard it
+  crosses the 30 s default. This is load sensitivity in a test bound, not a planning-correctness defect (R111): the
+  test's assertions are unchanged; only that one test's bound is set to 90 s with the measurement cited beside it.

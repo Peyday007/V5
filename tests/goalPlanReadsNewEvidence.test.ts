@@ -147,7 +147,10 @@ describe('an opening filed while the plan is being read reaches the plan', () =>
 
     // Read once for it, not again until something else moves.
     expect((await advanceGoalPlans(at(minutes + 3))).read).toBe(0);
-  });
+  // The first goal read in a file loads the scenario engine: 13.9 s locally against 4.9 s for
+  // the same read warm, and 31.4 s on a loaded CI shard (Deploy 46540490076, shard 4), over the
+  // 30 s default. The bound is time, not behaviour; every assertion above is unchanged.
+  }, 90_000);
 
   it("the pass's own writes to existing openings during the read cause no extra read", async () => {
     const o = await play({ title: 'Monthly owner reports', priceCents: 50_000, days: 7, capitalCents: 0, hours: 3, costCents: 2_000 });
