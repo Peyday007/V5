@@ -6249,7 +6249,9 @@ async function widenGoalSearch(goalId: string, reading: PlanReading, now: Date, 
     });
   }
   // And dig into the openings already held: the path to their money.
-  const researched = (await researchGoalPaths({ reading, projectId: reading.target.projectId, now, spare, remedyInstruction })).length;
+  // The openings a planning session's current revision rests on, for the evidence its estimates stand in for.
+  const planOpenings = await (await import('../planning/sessionPlanning.ts')).revisionPlanOpenings(goal.id).catch(() => []);
+  const researched = (await researchGoalPaths({ reading, projectId: reading.target.projectId, now, spare, remedyInstruction, planOpenings })).length;
   return { asked, constructed: constructed.length, researched, opened };
 }
 

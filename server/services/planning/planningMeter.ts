@@ -341,10 +341,13 @@ async function readinessOf(
   const revisions = [...state.revisions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const revAt = new Map(revisions.map((r) => [r.revisionId, r.createdAt] as const));
   const revisionToReviewMin = state.reviews.flatMap((r) => (revAt.has(r.revisionId) ? [Math.max(0, (Date.parse(r.at) - Date.parse(revAt.get(r.revisionId)!)) / 60_000)] : []));
-  const verified = (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.research, '1970-01-01T00:00:00.000Z', 500)).filter((e) => e.detail['phase'] === 'VERIFIED' && e.detail['answered']);
-  const evidenceToRevisionMin = verified.flatMap((e) => {
-    const next = revisions.find((r) => r.createdAt > e.createdAt);
-    return next ? [Math.max(0, (Date.parse(next.createdAt) - Date.parse(e.createdAt)) / 60_000)] : [];
+  // Evidence arrives two ways: a planning session's verified research, and the research funnel resolving a question on
+  // one of the goal's openings. Each arrival → the next revision is one measured lag.
+  const verified = (await workstreamEventsOfKind(goalId, PLANNING_EVENTS.research, '1970-01-01T00:00:00.000Z', 500)).filter((e) => e.detail['phase'] === 'VERIFIED' && e.detail['answered']).map((e) => e.createdAt);
+  const arrivals = [...verified, ...needs.filter((n) => n.state === 'RESOLVED' && n.resolved_at).map((n) => n.resolved_at!)].sort();
+  const evidenceToRevisionMin = arrivals.flatMap((at) => {
+    const next = revisions.find((r) => r.createdAt > at);
+    return next ? [Math.max(0, (Date.parse(next.createdAt) - Date.parse(at)) / 60_000)] : [];
   });
   // Planner reliability: the latest recorded result, and how many of its cases are the stored hidden ones.
   const hiddenIds = new Set((await getDb().all<{ case_json: string }>(`SELECT case_json FROM evolution_hidden_cases WHERE suite = 'planningReliability'`).catch(() => [])).map((r) => String((parse(r.case_json) as { id?: unknown }).id ?? '')));
@@ -358,7 +361,7 @@ async function readinessOf(
     if (!cases || passed === null) return null;
     const ran = parse(resultRow.cases_json ?? '[]') as unknown as { id?: unknown }[];
     const failures = Object.fromEntries(Object.entries(m).filter(([k, v]) => /^failures\.[A-Z_]+$/.test(k) && typeof v === 'number').map(([k, v]) => [k.slice('failures.'.length), v as number]));
-    return { passed, cases, critical: n('criticalFailures') ?? 0, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => hiddenIds.has(String(c.id ?? ''))).length : 0, heldOut: n('accuracy.heldOut'), failures };
+    return { passed, cases, critical: n('criticalFailures') ?? 0, sha: resultRow.sha, ranAt: resultRow.ran_at, hiddenEvaluated: Array.isArray(ran) ? ran.filter((c) => { const id = String(c.id ?? ''); return id.startsWith('hidden:') || hiddenIds.has(id); }).length : 0, heldOut: n('accuracy.heldOut'), failures };
   })();
   const latestReview = [...state.reviews].filter((r) => r.revisionId === cur?.revisionId).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
   return planReadiness({

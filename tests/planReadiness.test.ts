@@ -130,9 +130,14 @@ describe('the forecast traces the strongest candidates, from measured durations'
     const sel = price.candidates.find((c) => c.opportunityId === 'cop_sel')!;
     expect(sel.missing).toContain('OFFER_AND_PRICE');
     expect(sel.decisive).toHaveLength(1);
+    // An operational estimate no chain link names is reported beside the candidate, never made a criterion.
     const unmapped = planReadiness(input({ current: { ...input().current!, estimates: ['bounceRate'] }, openings: [input().openings[0]!] }));
-    expect(unmapped.currentPlan.forecast).toMatchObject({ kind: 'UNKNOWN', at: null });
-    expect(unmapped.currentPlan.forecast.dependency).toMatch(/no question asks for the estimate bounceRate/);
+    expect(unmapped.currentPlan.unmet).toEqual([]);
+    expect(unmapped.candidates[0]!.notes.join(' ')).toMatch(/bounceRate, which no chain link names/);
+    // A chain estimate with no question asking for it leaves the date UNKNOWN and names the unscheduled link.
+    const unasked = planReadiness(input({ current: { ...input().current!, estimates: ['price'] }, openings: [input().openings[0]!], questions: [] }));
+    expect(unasked.currentPlan.forecast).toMatchObject({ kind: 'UNKNOWN', at: null });
+    expect(unasked.currentPlan.forecast.dependency).toMatch(/cop_sel: no question asks for OFFER_AND_PRICE/);
   });
 
   it('a conversion estimate is what the plan\'s own test measures, so it does not block readiness', () => {

@@ -196,6 +196,15 @@ export async function researchGoalPaths(input: {
    * question raised here carries it, so the change reaches the work.
    */
   remedyInstruction?: string;
+  /**
+   * The current planning revision's selected openings and the chain links its ESTIMATE quantities stand in for
+   * (`revisionPlanOpenings`). Brain's planner may not weigh an opening a session selected, so nothing else asks for the
+   * evidence that revision rests on (production, 2026-12-01: the selected postcard edition's price and route size were
+   * estimates, and no question asked for either). Each is asked first and kept outside the shared caps, as an opening
+   * being sold is; every question is still deduplicated, re-asked only after a failed asking, and asked at most
+   * MAX_ASKINGS times.
+   */
+  planOpenings?: readonly { opportunityId: string; title: string; links: readonly ChainLink[] }[];
 }): Promise<string[]> {
   const spare = Math.max(0, Math.trunc(input.spare ?? 0));
   const openingCap = PATH_RESEARCH_OPENINGS + spare;
@@ -204,7 +213,23 @@ export async function researchGoalPaths(input: {
   const now = input.now ?? new Date();
   const raised: string[] = [];
   // An estimated arrangement has no opening row to raise a question on: its research is the constructed round (§82).
-  const considered = input.reading.considered.filter((one) => !isArrangementId(one.opportunityId));
+  const planned = new Map((input.planOpenings ?? []).filter((one) => one.links.length > 0 && !isArrangementId(one.opportunityId)).map((one) => [one.opportunityId, one] as const));
+  const weighed = input.reading.considered.filter((one) => !isArrangementId(one.opportunityId));
+  // A planned opening Brain's planner also weighs keeps its own entry, with the revision's estimated links added to it.
+  const considered = [
+    ...weighed.map((one) => (planned.has(one.opportunityId) ? { ...one, missing: [...new Set([...one.missing, ...planned.get(one.opportunityId)!.links])] } : one)),
+    ...[...planned.values()].filter((one) => !weighed.some((w) => w.opportunityId === one.opportunityId)).map((one) => ({
+      opportunityId: one.opportunityId,
+      title: one.title,
+      modelled: false,
+      missing: [...one.links],
+      supportedReach: 0,
+      potentialReach: null,
+      competitiveAward: false,
+      volumeEstablished: !one.links.includes('MARKET_VOLUME'),
+      paysOnce: false,
+    }) as unknown as (typeof weighed)[number]),
+  ];
   const ids = new Set(considered.map((one) => one.opportunityId));
   const open = await listNeeds({ projectId: input.projectId, states: ['OPEN'] });
   const keys = new Set(open.map((one) => one.requestKey).filter((one): one is string => !!one));
@@ -282,8 +307,10 @@ export async function researchGoalPaths(input: {
    * most MAX_ASKINGS times.
    */
   if (squeeze) order.sort((a, b) => Number(selling.has(b.opportunityId)) - Number(selling.has(a.opportunityId)));
+  // The revision's own openings first: an answer there changes the plan that is being reviewed now.
+  if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
   for (const one of order) {
-    const beingSold = squeeze && selling.has(one.opportunityId);
+    const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
     if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
     /*
      * Research runs beside a SQUEEZE goal's sales and never ahead of them
@@ -293,7 +320,7 @@ export async function researchGoalPaths(input: {
      * while its offers go out. Nothing here gates a sale: a question is a need
      * raised for research, and the sale reads none of them.
      */
-    const sold = squeeze && selling.has(one.opportunityId);
+    const sold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
     // A link held only by transfer is still asked directly (`ConsideredOpening.transferred`); an answered field is skipped below.
     let asks = [...one.missing, ...(one.transferred ?? []).filter((link) => !one.missing.includes(link))].flatMap((link) => FIELDS_FOR[link] ?? []);
     if (sold && !one.volumeEstablished && !asks.some((a) => a.field === 'buyerVolume')) asks = [...asks, FIELDS_FOR.MARKET_VOLUME![0]!];

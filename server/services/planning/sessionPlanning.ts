@@ -24,6 +24,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import type { CommitteeReading } from '../goals/committee.ts';
+import type { ChainLink } from '../goals/plan.ts';
 import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
 import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
@@ -540,11 +541,11 @@ async function consideredOpenings(reading: { considered: { opportunityId: string
  * research is running for a question, it is parked: this session is then its executor
  * (`answerResearch`), and its returned result is recorded against the need.
  */
-async function raiseQuestions(reading: Parameters<typeof import('../goals/pathResearch.ts')['researchGoalPaths']>[0]['reading']): Promise<string[]> {
+async function raiseQuestions(reading: Parameters<typeof import('../goals/pathResearch.ts')['researchGoalPaths']>[0]['reading'], goalId?: string): Promise<string[]> {
   try {
     const { researchGoalPaths } = await import('../goals/pathResearch.ts');
     const projectId = (reading as unknown as { target: { projectId: string } }).target.projectId;
-    return await researchGoalPaths({ reading, projectId });
+    return await researchGoalPaths({ reading, projectId, planOpenings: goalId ? await revisionPlanOpenings(goalId) : [] });
   } catch {
     return [];
   }
@@ -556,6 +557,19 @@ async function raiseQuestions(reading: Parameters<typeof import('../goals/pathRe
  * 2026-11-28, Cash Mode 1: "timed out after 60s" twice, then the run was lost). A call that outlasts its budget answers
  * "still reading", and the reading is recorded when it finishes, for the next call and for submitRevision to use.
  */
+/**
+ * The current revision's selected openings, each with the chain links its ESTIMATE quantities stand in for (the
+ * quantity's name says which: price → OFFER_AND_PRICE, homes or volume → MARKET_VOLUME, cost → ECONOMICS…). A
+ * conversion figure is the plan's own test and is not asked of research (§3b). Read from the revision record only.
+ */
+export async function revisionPlanOpenings(goalId: string): Promise<{ opportunityId: string; title: string; links: ChainLink[] }[]> {
+  const { estimateLink } = await import('../../domain/planningCycle.ts');
+  const latest = (await revisions(goalId)).at(-1);
+  if (!latest) return [];
+  const links = [...new Set((latest.quantities ?? []).filter((q) => q.status === 'ESTIMATE').map((q) => estimateLink(q.name)).filter((l): l is string => !!l && l !== 'CONVERSION'))] as ChainLink[];
+  return latest.strategy.opportunityIds.map((id) => ({ opportunityId: id, title: latest.strategy.title, links }));
+}
+
 export const BRAIN_CALL_BUDGET_MS = 45_000;
 
 /** Planner runs in progress, per goal: a later call waits on the one already running instead of starting another. */
@@ -597,7 +611,7 @@ async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('
         return { opportunityId: x.opportunityId, title: x.title, reason: x.reason, card, agreements, facts };
       });
     })(),
-    questions: await raiseQuestions(reading),
+    questions: await raiseQuestions(reading, reading.goalId),
     scope: { targetCents: reading.target.targetCents, daysLeft: reading.target.daysLeft ?? null, hoursCeiling: reading.target.hoursCeiling ?? null, industry: reading.target.scope?.industry ?? null, recurring: reading.target.scope?.recurring ?? null, hoursPerWeek: reading.target.scope?.hoursPerWeek ?? null },
     at,
   };

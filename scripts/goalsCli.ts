@@ -763,7 +763,7 @@ async function report(): Promise<void> {
     if (f.dependency) console.log(`  readiness   dependency ${f.dependency.slice(0, 400)}`);
     if (f.checkpoint) console.log(`  readiness   checkpoint ${f.checkpoint}`);
     for (const c of rd.candidates) {
-      console.log(`  readiness   candidate ${c.selected ? '*' : ' '} ${c.opportunityId} missing=${c.missing.join(',') || 'none'} decisive=${c.decisive.map((q) => `${q.field}:${q.state}#${q.asking}`).join(',') || 'none'}${c.unasked.length ? ` unasked=${c.unasked.join(',')}` : ''} p50=${c.p50Min === null ? '?' : Math.round(c.p50Min)}m p90=${c.p90Min === null ? '?' : Math.round(c.p90Min)}m answered=${c.answeredChance === null ? '?' : c.answeredChance.toFixed(2)} · ${c.title.slice(0, 60)}`);
+      console.log(`  readiness   candidate ${c.selected ? '*' : ' '} ${c.opportunityId} missing=${c.missing.join(',') || 'none'} decisive=${c.decisive.map((q) => `${q.field}:${q.state}#${q.asking}`).join(',') || 'none'}${c.unasked.length ? ` unasked=${c.unasked.join(',')}` : ''}${c.notes.length ? ` notes=${c.notes.join('; ')}` : ''} p50=${c.p50Min === null ? '?' : Math.round(c.p50Min)}m p90=${c.p90Min === null ? '?' : Math.round(c.p90Min)}m answered=${c.answeredChance === null ? '?' : c.answeredChance.toFixed(2)} · ${c.title.slice(0, 60)}`);
     }
   }
   console.log(`  timing      report read in ${Date.now() - started} ms`);

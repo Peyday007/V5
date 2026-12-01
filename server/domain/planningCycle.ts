@@ -815,6 +815,8 @@ export interface ReadinessCandidate {
   decisive: ReadinessQuestion[];
   /** Missing links no open question asks for: research is not scheduled for them. */
   unasked: string[];
+  /** What the candidate rests on that no criterion judges, stated so it is not hidden. */
+  notes: string[];
   p50Min: number | null;
   p90Min: number | null;
   /** Measured chance every decisive question is answered (answers received, not the links established). */
@@ -870,7 +872,9 @@ export function planReadiness(input: ReadinessInput) {
     const brainMissing = cur.opportunityIds.flatMap((id) => nonConversion(input.openings.find((o) => o.opportunityId === id)?.missing ?? []));
     if (brainMissing.length) unmet.push(`USABLE_CHAIN: Brain's planner finds ${[...new Set(brainMissing)].join(', ')} missing on the selected opening`);
     // A conversion figure is what the plan's own test measures (§3b); every other estimate is an assumption as evidence.
-    const assumed = cur.estimates.filter((e) => estimateLink(e) !== 'CONVERSION');
+    // Only an estimate standing in for a chain fact (price, cost, volume, settlement) is an assumption counted as
+    // evidence (§2, UNCERTAINTY_AS_FAVOURABLE); an operational figure no link names is reported, not a criterion.
+    const assumed = cur.estimates.filter((e) => { const l = estimateLink(e); return l !== null && l !== 'CONVERSION'; });
     if (assumed.length) unmet.push(`NO_ESTIMATE_AS_EVIDENCE: rests on ${assumed.join(', ')} (ESTIMATE)`);
     if (input.checkProblems === null) unmet.push('CHECKED_AND_REVIEWED: not checked');
     else if (input.checkProblems > 0) unmet.push(`CHECKED_AND_REVIEWED: ${input.checkProblems} check problem(s)`);
@@ -899,11 +903,12 @@ export function planReadiness(input: ReadinessInput) {
   const candidates: ReadinessCandidate[] = strongest.map((o) => {
     const rests = selected.has(o.opportunityId) ? estimateLinks : [];
     const missing = [...new Set([...nonConversion(o.missing), ...rests.flatMap((e) => (e.link && e.link !== 'CONVERSION' ? [e.link] : []))])];
-    const unmappedEstimates = rests.filter((e) => e.link === null).map((e) => `the estimate ${e.name}`);
+    const notes = rests.filter((e) => e.link === null).map((e) => `rests on the estimate ${e.name}, which no chain link names (reported, not a criterion)`);
     const own = input.questions.filter((q) => q.opportunityId === o.opportunityId && q.state !== 'EXHAUSTED');
     const decisive = own.filter((q) => { const l = input.linkOfField(q.field); return l === null ? missing.length > 0 : missing.includes(l); });
     const asked = new Set(decisive.map((q) => input.linkOfField(q.field)).filter((l): l is string => !!l));
-    const unasked = [...missing.filter((l) => !asked.has(l) && !decisive.some((q) => input.linkOfField(q.field) === null)), ...unmappedEstimates];
+    // A question whose field names no link is kept as possibly relevant, but never assumed to ask for a missing link.
+    const unasked = missing.filter((l) => !asked.has(l));
     const waits = (q: ReadinessQuestion) => (q.state === 'WAITING' ? reaskMin : 0);
     const research = (quant: number | null) => (decisive.length === 0 ? 0 : quant === null ? null : Math.max(...decisive.map((q) => waits(q) + quant)));
     const cycle = (rev: number | null, review: number | null) => (rev === null || review === null ? null : (decisive.length ? rev : 0) + review);
@@ -916,6 +921,7 @@ export function planReadiness(input: ReadinessInput) {
       missing,
       decisive,
       unasked,
+      notes,
       p50Min: known ? sum(research(resolveP50), cycle(revP50, reviewP50)) : null,
       p90Min: known ? sum(research(resolveP90), cycle(revP90, reviewP90)) : null,
       answeredChance: decisive.length === 0 ? 1 : answerRate === null ? null : Math.pow(answerRate, decisive.length),
