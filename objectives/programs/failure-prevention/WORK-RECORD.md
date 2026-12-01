@@ -202,3 +202,38 @@ journey test asserts that the planning path records the scope and price checks a
 investigation records the transition check, and that the report's `neverInvoked` no longer lists them.
 PRESSURE_DEFERRAL for ENGINEERING remains uninvoked: the engineering cycle has no MONITORING entry point, and the
 report keeps it visible.
+
+## The research-system cycle's operating paths (2026-12-01, PR #1439 → 55653d6)
+
+The owner asked that the research-system cycle use this shared mechanism on its actual operating paths. #1439 reuses
+the one implementation and makes no copy.
+
+**Connections #1439 added (each was missing):**
+- **Pod creation.** `RECIPE_FITS_CARD` (M-CONFIG-HARDWARE) runs inside `createPod`, the one function the bench, the
+  diagnosis, the upgrade, the authorization and the supervisor's restore all create pods through. The mechanism moves
+  from TEST_GUARDED to PREVENTED (Next action 3 above).
+- **Recovery.** `runBrain`'s failed or unanswered planner read and a failed operator-snapshot derivation now go through
+  `reportFailure` instead of being dropped.
+- **Held check counts.** These are now written in the server's bounded shutdown and before the admin command closes its
+  database. Before this, every restart (one every few minutes) and every short admin process lost them.
+
+**Production reading.** `brain_research_report` for `wst_a5329340d2314da7b898`, 2026-12-01T06:15Z, after admin
+`research funnel` run 46584354229 (pass RECORDED in 4.9 s):
+- 85 checks executed, 5 prevented, 0 detected, 0 false positives.
+- On the research cycle:
+
+  | check | entry point | count |
+  |---|---|---|
+  | CONTRACT_TERMS_SOURCED | ASSIGNMENT | 2 |
+  | OUTCOME_PROGRESS | MONITORING | 1 |
+  | PRESSURE_DEFERRAL | MONITORING | 1 |
+  | SCOPE_MATCH_AT_GATE | ACCEPTANCE | 4 |
+  | PRICE_IS_A_PURCHASE | ACCEPTANCE | 20 |
+  | STRUCTURAL_ZERO | COMPLETION | 2 |
+
+- On the planning cycle: SCOPE_MATCH_AT_GATE ran 7 times with 5 PREVENTED, and ACCEPTED_EVIDENCE_CONSUMED ran 1 time.
+
+**Still listed as never invoked for this goal:**
+- RECIPE_FITS_CARD: its rows are not tied to any goal, and no pod has been created since the release.
+- FIRST_BLOCKED_TRANSITION@RECOVERY: no failure has happened.
+- ACCEPTED_EVIDENCE_CONSUMED@ACCEPTANCE/RESEARCH: no research-cycle verification has completed since the release.
