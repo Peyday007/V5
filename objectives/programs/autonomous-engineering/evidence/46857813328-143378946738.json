@@ -1,0 +1,354 @@
+{
+ "runId": 46857813328,
+ "jobId": 143378946738,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "f53c5ff91e0b00e233664ed8edcedccd10b4e203",
+ "startedAt": "2026-12-02T10:06:43Z",
+ "lines": [
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "holdout2",
+    "category": "FAILED_HANDOFF",
+    "caseId": "k02-early-results",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 20,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/broker.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 306020,
+      "completionTokens": 15196,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/broker.mjs"
+      ],
+      "changedContent": {
+       "src/broker.mjs": "// Connects research results to the plans that asked for them.\nexport function createBroker() {\n  const plans = new Map(); // questionId -> plan { questionId, results: [] }\n  const pending = new Map(); // questionId -> array of results\n  return {\n    openPlan(plan) {\n      plans.set(plan.questionId, plan);\n      const pendingResults = pending.get(plan.questionId);\n      if (pendingResults) {\n        plan.results.push(...pendingResults);\n        pending.delete(plan.questionId);\n      }\n    },\n    deliver(result) {\n      const plan = plans.get(result.questionId);\n      if (plan) {\n        plan.results.push(result);\n        return true;\n      }\n      // plan not yet opened, store pending\n      const arr = pending.get(result.questionId) || [];\n      arr.push(result);\n      pending.set(result.questionId, arr);\n      return false;\n    },\n  };\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 306020,
+    "totalMs": 306020,
+    "completionTokens": 15196,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "holdout2",
+    "category": "SCHEDULING_FAILURE",
+    "caseId": "k01-fair-slots",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 27,
+      "toolCalls": 20,
+      "malformedToolCalls": 3,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/allocate.mjs",
+        "temp.js"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 403668,
+      "completionTokens": 15368,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait.\\\", \\\"Let's\\\", \\\"run\\\", \\\"node\\\", \\\"temp.js.<|end|><|start|>assistant\\\"]\",\"type\":\"Internal Server Err",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"we\\\", \\\"can't\\\", \\\"run\\\", \\\"node\\\", \\\"with\\\", \\\"import\\\", \\\"in\\\", \\\"Node\\\", \\\"20?\\\", \\\"We\\\", \\\"n",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}"
+      ],
+      "filesWritten": [
+       "src/allocate.mjs",
+       "temp.js"
+      ],
+      "changedContent": {
+       "src/allocate.mjs": "// Allocate worker slots among projects based on waiting work.\n// projects: array of { name, waiting, priority? }\n// Returns an object mapping project name to allocated slot count (including zeros).\nexport function allocate(slots, projects) {\n  // Initialize output with zeros for all projects.\n  const out = {};\n  for (const p of projects) out[p.name] = 0;\n\n  // If no slots, return zeros.\n  if (slots <= 0) return out;\n\n  // Prepare mutable state for each project.\n  const state = projects.map(p => ({\n    name: p.name,\n    waiting: p.waiting,\n    allocated: 0,\n  }));\n\n  let left = slots;\n\n  // First round: give one slot to each project with waiting > 0, in original order.\n  for (const s of state) {\n    if (left <= 0) break;\n    if (s.waiting > 0) {\n      s.allocated += 1;\n      left -= 1;\n    }\n  }\n\n  // Second round: allocate remaining slots one at a time to the project with\n  // the most remaining waiting items (waiting - allocated). Ties resolved by\n  // original order.\n  while (left > 0) {\n    // Find project with maximum remaining waiting.\n    let bestIdx = -1;\n    let bestRemaining = -1;\n    for (let i = 0; i < state.length; i++) {\n      const s = state[i];\n      const remaining = s.waiting - s.allocated;\n      if (remaining > 0 && remaining > bestRemaining) {\n        bestRemaining = remaining;\n        bestIdx = i;\n      }\n    }\n    if (bestIdx === -1) break; // no more waiting items\n    state[bestIdx].allocated += 1;\n    left -= 1;\n  }\n\n  // Build output mapping.\n  for (const s of state) {\n    out[s.name] = s.allocated;\n  }\n\n  return out;\n}\n",
+       "temp.js": "import { allocate } from './src/allocate.mjs';\nconsole.log('test1', allocate(4, [ {name:'a', waiting:2}, {name:'b', waiting:2}, {name:'c', waiting:2} ]));\nconsole.log('test2', allocate(4, [ {name:'a', waiting:1}, {name:'b', waiting:1}, {name:'c', waiting:1} ]));\nconsole.log('test3', allocate(4, [ {name:'a', waiting:5}, {name:'b', waiting:1}, {name:'c', waiting:1} ]));\nconsole.log('test4', allocate(4, [ {name:'a', waiting:5}, {name:'b', waiting:5}, {name:'c', waiting:5} ]));\nconsole.log('test5', allocate(4, [ {name:'a', waiting:0}, {name:'b', waiting:5}, {name:'c', waiting:5} ]));\nconsole.log('test6', allocate(0, [ {name:'a', waiting:5}, {name:'b', waiting:5} ]));\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 403668,
+    "totalMs": 403668,
+    "completionTokens": 15368,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "holdout2",
+    "category": "INVALID_STATE_TRANSITION",
+    "caseId": "k04-self-approval",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 22,
+      "toolCalls": 18,
+      "malformedToolCalls": 2,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/workflow.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 319728,
+      "completionTokens": 15504,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"I\\\", \\\"used\\\", \\\"node\\\", \\\"-\\\", \\\"<<'NODE'\\\", \\\"incorrectly.\\\", \\\"Let's\\\", \\\"just\\\", \\\"run\\\", \\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"I\\\", \\\"need\\\", \\\"to\\\", \\\"escape.\\\", \\\"Use\\\", \\\"node\\\", \\\"-\\\", \\\"<<'NODE'\\\", \\\"...\\\", \\\"NODE.\\\", ",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"we\\\", \\\"used\\\", \\\"node\\\", \\\"-\\\", \\\"<<'NODE'\\\", \\\"incorrectly?\\\", \\\"We\\\", \\\"need\\\", \\\"to\\\", \\\"use",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"earlier\\\", \\\"we\\\", \\\"had\\\", \\\"error\\\", \\\"due\\\", \\\"to\\\", \\\"JSON?\\\", \\\"Actually\\\", \\\"node\\\", \\\"-\\\""
+      ],
+      "filesWritten": [
+       "src/workflow.mjs"
+      ],
+      "changedContent": {
+       "src/workflow.mjs": "const NEXT = { submit: ['DRAFT', 'SUBMITTED'], approve: ['SUBMITTED', 'APPROVED'], publish: ['APPROVED', 'PUBLISHED'] };\n\nexport function transition(plan, action, actor) {\n  const rule = NEXT[action];\n  if (!rule) throw new Error('unknown action ' + action);\n  // Ensure the plan is in the expected state for this action\n  if (plan.state !== rule[0]) throw new Error(`cannot ${action} from ${plan.state}`);\n  // Author can only submit\n  if (action === 'submit' && actor !== plan.author) throw new Error('only the author submits');\n  // Author cannot approve their own plan\n  if (action === 'approve' && actor === plan.author) throw new Error('author cannot approve');\n  // Perform the state transition\n  plan.state = rule[1];\n  plan.history.push({ action, actor });\n  return plan;\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 319728,
+    "totalMs": 319728,
+    "completionTokens": 15504,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "holdout2",
+    "category": "INCORRECT_REPORTING",
+    "caseId": "k03-double-counted-spend",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 30,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/ledger.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 724757,
+      "completionTokens": 41890,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/ledger.mjs"
+      ],
+      "changedContent": {
+       "src/ledger.mjs": "export function balance(entries) {\n  let deposits = 0;\n  let spent = 0;\n  const commitments = new Map(); // ref -> cents committed\n\n  for (const e of entries) {\n    switch (e.kind) {\n      case 'deposit':\n        deposits += e.cents;\n        break;\n      case 'commit':\n        commitments.set(e.ref, (commitments.get(e.ref) ?? 0) + e.cents);\n        break;\n      case 'release':\n        {\n          const current = commitments.get(e.ref) ?? 0;\n          const newVal = current - e.cents;\n          if (newVal > 0) {\n            commitments.set(e.ref, newVal);\n          } else {\n            commitments.delete(e.ref);\n          }\n        }\n        break;\n      case 'settle':\n        {\n          const current = commitments.get(e.ref) ?? 0;\n          const settleAmount = Math.min(e.cents, current);\n          const remaining = current - settleAmount;\n          if (remaining > 0) {\n            commitments.set(e.ref, remaining);\n          } else {\n            commitments.delete(e.ref);\n          }\n          spent += settleAmount;\n        }\n        break;\n    }\n  }\n\n  const committed = Array.from(commitments.values()).reduce((a, b) => a + b, 0);\n  return { available: deposits - committed - spent, committed, spent };\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 724757,
+    "totalMs": 724757,
+    "completionTokens": 41890,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "holdout2",
+    "category": "MISSING_FUNCTIONALITY",
+    "caseId": "k05-quoted-csv",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 30,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/csv.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 337348,
+      "completionTokens": 21424,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/csv.mjs"
+      ],
+      "changedContent": {
+       "src/csv.mjs": "export function parseCsv(text) {\n  const rows = [];\n  const lines = text.split('\\n');\n  for (const line of lines) {\n    if (line.length === 0) continue;\n    const fields = [];\n    let i = 0;\n    while (i < line.length) {\n      let field = '';\n      if (line[i] === '\"') {\n        // quoted field\n        i++; // skip opening quote\n        while (i < line.length) {\n          if (line[i] === '\"') {\n            if (i + 1 < line.length && line[i + 1] === '\"') {\n              field += '\"';\n              i += 2;\n            } else {\n              i++; // skip closing quote\n              break;\n            }\n          } else {\n            field += line[i];\n            i++;\n          }\n        }\n        // after closing quote, skip following comma if present\n        if (i < line.length && line[i] === ',') {\n          i++;\n        }\n      } else {\n        // unquoted field\n        while (i < line.length && line[i] !== ',') {\n          field += line[i];\n          i++;\n        }\n        if (i < line.length && line[i] === ',') {\n          i++;\n        }\n      }\n      fields.push(field);\n    }\n    // Handle trailing comma: if line ends with a comma, push an empty field\n    if (line.endsWith(',')) {\n      fields.push('');\n    }\n    rows.push(fields);\n  }\n  return rows;\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 337348,
+    "totalMs": 337348,
+    "completionTokens": 21424,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "attempted": 5,
+    "diagnosed": 0,
+    "corrected": 5,
+    "correctedFirstAttempt": 5,
+    "firstAttemptRate": 1,
+    "eventualRate": 1,
+    "incorrectDiagnoses": 0,
+    "incompleteRepairs": 0,
+    "regressionsIntroduced": 0,
+    "falseCompletionDeclarations": 0,
+    "testsWeakened": 0,
+    "recoveredAfterFailedAttempt": 0,
+    "modelUnavailable": 0,
+    "medianMsToFirstFinish": null,
+    "medianMsToVerifiedCorrection": 337348,
+    "completionTokens": 109382,
+    "wallMs": 2091521,
+    "attributedUsd": 0.1278,
+    "ownerInterventions": 0,
+    "byCategory": {
+     "FAILED_HANDOFF": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "SCHEDULING_FAILURE": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INVALID_STATE_TRANSITION": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INCORRECT_REPORTING": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "MISSING_FUNCTIONALITY": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     }
+    },
+    "multiProblem": []
+   }
+  }
+ ]
+}
