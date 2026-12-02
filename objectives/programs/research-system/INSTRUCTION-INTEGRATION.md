@@ -87,3 +87,34 @@ Minor findings fixed in the same commit:
 - The submit gate reads the problem count from before the forecast. That affects only the displayed structural
   reading, never the verdict.
 - The probe's own refusals are written to failure memory under `probe:` work refs on the probed goal.
+
+## Parallel delivery by the planning session (coordinated through the record, not waited on)
+
+7fed502 (#1492) extends the same shared gate to research launches:
+- `startNeedWork` / `startDependentWork` / path research run only where a goal they serve admits them by its own terms.
+  Shared discovery that no goal links proceeds, and unreadable terms hold the launch.
+- A fragment produced under a superseded research objective is blocked at acceptance, so the packet's repair re-creates it.
+- Opportunity creation is judged under `INT-RESEARCH-SYSTEM`.
+- Route proposal holds when a goal's exclusions cannot be read.
+
+It complements the boundaries above and does not duplicate them.
+
+## Production verification (serving 173c097, Deploy 46799720692, Fly success)
+
+- **Planning, `planning enforce` on wst_2e937999ee3e4a83a7bb** (run 46804584935): ADMIN OK.
+  - Objective resolved: INT-PLANNING-SYSTEM v2 with readiness standard INT-PLANNER-READINESS v2. No floor is imported.
+  - Held or refused: a stale binding, an example offered as the system (EXAMPLE_AS_SYSTEM), a deployment offered as the
+    outcome (DEPLOYMENT_AS_OUTCOME), and an invented 90% floor.
+  - A compliant transition was allowed.
+  - 2 of 2 open items were bound to the current objective.
+  - 3 refusals were recorded in failure memory as PREVENTED.
+- **Planning, same probe on wst_5e3a85b8ae854e2a9cc4** (run 46805408977): ADMIN FAIL, on purpose.
+  - Every refusal probe passed.
+  - 2 open planning items carried no binding. The follow-up PR retires such verifications.
+- **Research, `research enforce` on wst_5e3a85b8ae854e2a9cc4** (run 46805151667): 15 of 15 PROBE PASS on the released code.
+- **`routines trace`** (run 46805270185, query fix live):
+  - executable 2, eligible surfaces 9, active 5, target 12.
+  - 200 dispatchable RESEARCH_PACKET bins (190 PLAY_RESEARCH, 10 GRUNT), all `PENDING:NO_SURFACE_SERVES_THIS_PROJECT`, every
+    project NOT_SERVED. No enabled Routine's worker is a member of those projects.
+  - This is the earliest stage for F-10. Owner: the scheduling/execution session (fleet membership). Next action: grant
+    the enabled Routine workers membership of the projects holding those bins, or retire the PLAY_RESEARCH bins as obsolete.
