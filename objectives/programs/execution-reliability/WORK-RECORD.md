@@ -235,3 +235,19 @@ corrected. Remaining, named:
 Unresolved (named): resume-and-verify for the abandoned-tick and stale-supervision findings (only the idle finding has it);
 fairness between the owner's goal project (270 ready fragments, 27.5 d) and ~60 evaluation projects on four free-lane
 slots — the research glass ball's allocation owner.
+
+## 15. After #1514 merged (run 46861311015, 10:30Z, serving 08fbbbb; 5e6041b's Deploy superseded by #1516's)
+
+- The packet the fifth evaluation named (orc_81a15cdb…) is no longer past the window: the sweep's own recovery reached it
+  inside its bounds. `packetsPastSweepWindow` 0. Two packets older than the window are PLAN_APPROVAL (a person's
+  authority, listed as owner interventions), not missed wake-ups.
+- **The abandonment bound fired on production:** `DISPATCH_TICK_STUCK:STALLED=2`, `DISPATCH_TICK_ABANDONED:ABANDONED=1`
+  in the hour after the 08fbbbb boot; the next tick started, the dispatcher's liveness stayed fresh (10:29:58Z) and three
+  sessions were routed, sent and arrived in the same hour. The hung statement itself is not identified (named unresolved:
+  the tick does not record which statement it was waiting on).
+- Operator-held refusals 44/h (213/h at 08:29Z, 580/h after the earlier restart), before the backstop spread is live.
+- Due intents 0; 0 bins counted executable without an intent; continuation 1–3 goals every hour 04h–09h; 257 items
+  finished after a re-lease, 0 by a different worker; queue throughput 24 h: 403 fragments, 171 verifications, 37 plans,
+  75 syntheses, 239 audits, 5 plan continuations, 1 plan review.
+- `nextLaunchable(20)` 8.4 s and `launchableByProject` 9.8 s in the first hour after a boot (6.0 s / 3.3 s at 08:29Z,
+  two hours after one).
