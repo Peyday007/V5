@@ -115,3 +115,29 @@ describe('a stored exclusion added after the contract was established', () => {
       .rejects.toThrow(/the stored goal excludes DOMAIN_SPECULATION; the contract must keep it/);
   }, 240_000);
 });
+
+describe('two callers carrying the same stored exclusion at once', () => {
+  it('record exactly one next contract version (continuePlanning and runResearchFunnel both carry)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createGoal } = await import('../server/services/goals/decide.ts');
+    const { updateWorkstream, getWorkstream, workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const { PLANNING_EVENTS } = svc;
+    const words = 'Collect $4,000 in customer payments within 30 days. Maximum total spending: $500. Maximum cumulative spending before proof of demand: $200. No Upwork or public freelance bidding.';
+    // One live target per figure per ledger: the earlier test's goal is cancelled first (throwaway database).
+    const { getDb } = await import('../server/db/database.ts');
+    await getDb().run(`UPDATE workstreams SET cancelled_at = ? WHERE project_id = ? AND cancelled_at IS NULL`, [new Date().toISOString(), world.projectId]);
+    const g = await createGoal({ projectId: world.projectId, objective: words, actorRef: `person:${world.userId}`, userId: world.userId });
+    if (!g.ok) throw new Error(`goal not created: ${g.reason}`);
+    const goalId = g.goal.id;
+    const before = (await svc.storedTerms(goalId)).exclusions ?? [];
+    await svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-12-01' }, terms: terms({ targetCents: 400_000, exclusions: before }) as never, actor: AUTHOR });
+    const goal = await getWorkstream(goalId);
+    await updateWorkstream(goalId, { intent: `${goal!.intent}\nNo broken-website repair plays. No high-priced domain speculation.` });
+
+    const results = await Promise.all([svc.carryStoredExclusions(goalId), svc.carryStoredExclusions(goalId), svc.carryStoredExclusions(goalId)]);
+    expect(results.every((r) => r.version === 2 && !r.refused)).toBe(true);
+    const contracts = await workstreamEventsOfKind(goalId, PLANNING_EVENTS.contract, '1970-01-01T00:00:00.000Z', 100);
+    expect(contracts.map((e) => (e.detail['contract'] as { version: number }).version).sort()).toEqual([1, 2]);
+    expect((await svc.currentContract(goalId))!.version).toBe(2);
+  }, 240_000);
+});
