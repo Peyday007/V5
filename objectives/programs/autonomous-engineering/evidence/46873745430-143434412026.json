@@ -1,0 +1,149 @@
+{
+ "runId": 46873745430,
+ "jobId": 143434412026,
+ "jobName": "tick",
+ "conclusion": "success",
+ "sha": "f9d865764d52da10541fe80aad60953cafe3a804",
+ "startedAt": "2026-12-02T11:41:51Z",
+ "lines": [
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DISCOVER",
+    "ref": "origin/production",
+    "benchPassed": 60,
+    "benchTotal": 67,
+    "failing": [
+     "unfunded-03-proven-price-unfunded-cost",
+     "prepay-05-negated-deposit",
+     "prepay-06-negated-advance",
+     "capability-07-unfulfillable-leads",
+     "capability-10-brain-named-for-electrical",
+     "constraint-10-over-capital-leads",
+     "award-02-estimated-repeat"
+    ],
+    "delivered": []
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "watch",
+    "category": "WATCH:UNFUNDED_DEAL",
+    "caseId": "unfunded-03-proven-price-unfunded-cost",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 45,
+      "toolCalls": 40,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 216865,
+      "completionTokens": 10347,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"why\\\", \\\"unfunded-03\\\", \\\"fails.\\\", \\\"The\\\", \\\"case\\\", \\\"expects\\\", \\\"REFUSE.\\\", \\\"The\\\", \\\"log",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"why\\\", \\\"unfunded-03\\\", \\\"fails.\\\", \\\"The\\\", \\\"case:\\\", \\\"proven\\\", \\\"price\\\", \\\"45k,\\\", \\\"dire",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"found\\\", \\\"function\\\", \\\"likely\\\", \\\"in\\\", \\\"tests\\\", \\\"or\\\", \\\"bench.\\\", \\\"Search.<|end|><|start|>assistant<|channel|>analysis\\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"found\\\", \\\"function\\\", \\\"likely\\\", \\\"in\\\", \\\"bench/feasibility/cases.ts.\\\", \\\"Search.<|end|><|start|>assistant<|channel|>analysis"
+      ],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": [
+       "(empty)"
+      ]
+     },
+     {
+      "attempt": 2,
+      "turns": 11,
+      "toolCalls": 3,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 88759,
+      "completionTokens": 300,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"issue\\\", \\\"likely\\\", \\\"in\\\", \\\"unfundedDeal\\\", \\\"logic.\\\", \\\"For\\\", \\\"proven\\\", \\\"price,\\\", \\\"capitalCeiling\\\", \\\"is\\\", \\\"3000.\\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"locate\\\", \\\"the\\\", \\\"function\\\", \\\"'found'\\\", \\\"used\\\", \\\"in\\\", \\\"cases.\\\", \\\"Search\\\", \\\"for\\\", \\\"'found('\\\", ",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"locate\\\", \\\"the\\\", \\\"function\\\", \\\"'found'\\\", \\\"used\\\", \\\"in\\\", \\\"cases.\\\", \\\"Search\\\", \\\"for\\\", \\\"'found('\\\", ",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"unfunded-03\\\", \\\"case.\\\", \\\"It\\\", \\\"uses\\\", \\\"subject\\\", \\\"found(...).\\\", \\\"The\\\", \\\"function\\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"unfunded-03\\\", \\\"case.\\\", \\\"Let's\\\", \\\"inspect\\\", \\\"the\\\", \\\"case\\\", \\\"data:\\\", \\\"subject\\\", \\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"locate\\\", \\\"the\\\", \\\"code\\\", \\\"that\\\", \\\"determines\\\", \\\"acceptance\\\", \\\"for\\\", \\\"unfunded\\\", \\\"deals.\\\", \\\"The",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"unfunded-03\\\", \\\"case.\\\", \\\"The\\\", \\\"case\\\", \\\"uses\\\", \\\"subject:\\\", \\\"found({\\\", \\\"...})\\\", \\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"understand\\\", \\\"why\\\", \\\"unfunded-03\\\", \\\"case\\\", \\\"fails.\\\", \\\"The\\\", \\\"case\\\", \\\"expects\\\", \\\"REFUSE.\\\", \\\"Th"
+      ],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 305624,
+    "completionTokens": 10647,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/unfunded-03-proven-price-unfunded-cost/gpu-A",
+     "tagPushed": false
+    }
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "FAILED",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "gpu",
+    "method": "A",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/unfunded-03-proven-price-unfunded-cost/gpu-A",
+     "tagPushed": false
+    },
+    "next": "next tick tries another lane or method on it"
+   }
+  }
+ ]
+}

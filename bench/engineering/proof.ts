@@ -21,6 +21,7 @@
  *   review <KIND>            the server rejected (or accepted, for CORRECT) a delegated item of that kind correctly
  *   delegation-blocked       the delegation run recorded its blocker
  *   no-owner                 every recorded run reports zero owner interventions
+ *   watch-rejudges           the watch re-judged a branch it had delivered and rejected it under the current acceptance
  *   pr-refused               a delivery recorded GitHub's refusal to open a pull request from Actions
  */
 import { loadEvidence } from './report.ts';
@@ -93,6 +94,11 @@ function check(claim: string, arg: string | undefined): [boolean, string] {
       const s = lines('SUMMARY');
       const bad = s.filter((x) => (x.ownerInterventions ?? 0) !== 0);
       return [s.length > 0 && bad.length === 0, `${s.length} summaries, ${bad.length} with owner interventions`];
+    }
+    case 'watch-rejudges': {
+      const r = watch.filter((w) => w.phase === 'DELIVERED_REJECTED' || w.phase === 'DELIVERED_VERIFIED');
+      const re = watch.filter((w) => w.phase === 'SELECT' && r.some((x) => x.case === w.case && x.run === w.run));
+      return [r.length > 0 && re.length > 0, `${r.length} re-judgment(s) of delivered branches; ${re.length} re-engineered in the same tick`];
     }
     case 'pr-refused': {
       const r = [...results, ...watch].filter((x) => x.delivery?.prStatus === 403);

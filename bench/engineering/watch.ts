@@ -202,9 +202,14 @@ async function main(): Promise<void> {
   const verdictTags = sh(checkout, `git ls-remote --tags ${remote} "engineering-verified/*" "engineering-rejected/*"`, 120_000, true).out;
   const delivered = new Set<string>();
   const rejectedFeedback = new Map<string, string>();
+  const rejectedRun = new Map<string, string>();
   // A delivered branch is judged again by the current acceptance until it is verified or rejected: a branch is a claim, not a result.
   for (const [, branch, caseId, runId] of branches) {
-    if (verdictTags.includes(`engineering-rejected/${caseId}/${runId}`)) continue;
+    if (verdictTags.includes(`engineering-rejected/${caseId}/${runId}`)) {
+      rejectedRun.set(caseId!, runId!);
+      rejectedFeedback.set(caseId!, `${branch} was rejected by the acceptance`);
+      continue;
+    }
     if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`)) {
       delivered.add(caseId!);
       continue;
@@ -217,7 +222,10 @@ async function main(): Promise<void> {
     sh(checkout, `git push -q ${remote} refs/remotes/watch/${runId}:refs/tags/engineering-${verdict}/${caseId}/${runId} 2>&1`, 120_000, true);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: v.outcomeAchieved ? 'DELIVERED_VERIFIED' : 'DELIVERED_REJECTED', case: caseId, branch, failing: [...v.acceptance.failing, ...v.regressions] })}`);
     if (v.outcomeAchieved) delivered.add(caseId!);
-    else rejectedFeedback.set(caseId!, `${branch} made the case pass but ${[...v.acceptance.failing, ...v.regressions].join('; ')}`);
+    else {
+      rejectedFeedback.set(caseId!, `${branch} made the case pass but ${[...v.acceptance.failing, ...v.regressions].join('; ')}`);
+      rejectedRun.set(caseId!, runId!);
+    }
   }
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DISCOVER', ref, benchPassed: [...baseline.values()].filter(Boolean).length, benchTotal: baseline.size, failing: failures.map((f) => f.id), delivered: [...delivered] })}`);
 
@@ -248,8 +256,11 @@ async function main(): Promise<void> {
 
   // 2. SELECT the first case nobody delivered, with a lane and method not already tried on it.
   for (const caseId of delegated.keys()) delivered.add(caseId);
-  for (const caseId of rejectedFeedback.keys()) for (const t of [...tried]) if (t.startsWith(`${caseId}:`)) tried.delete(t);
-  const pick = choose(failures, delivered, tried, lanes, methods);
+  // After a rejection the case starts a new round of approaches, remembered under `<case>~<rejected run>` so the round
+  // advances through lanes and methods instead of repeating its first one every tick.
+  const roundKey = (id: string) => (rejectedRun.has(id) ? `${id}~${rejectedRun.get(id)}` : id);
+  const pick = choose(failures.map((f) => ({ ...f, id: roundKey(f.id) })), new Set([...delivered].map(roundKey)), tried, lanes, methods);
+  if (pick) pick.failure = failures.find((f) => roundKey(f.id) === pick.failure.id)!;
   if (!pick) {
     const reason = failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case';
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'IDLE', reason })}`);
@@ -306,12 +317,12 @@ async function main(): Promise<void> {
   }
   if (!run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
     // The attempt is remembered, so the next tick changes lane or method instead of repeating it.
-    const tag = `engineering-tried/${next.id}/${lane}-${method}`;
+    const tag = `engineering-tried/${roundKey(next.id)}/${lane}-${method}`;
     const t = sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/${tag} 2>&1`, 120_000, true);
     delivery = { ...delivery, triedTag: tag, tagPushed: t.status === 0 };
   }
   // The server's own engineer failed it with two different approaches: hand it to a stronger resource with what was learned.
-  const triesNow = [...tried].filter((t) => t.startsWith(`${next.id}:`)).length + 1;
+  const triesNow = [...tried].filter((t) => t.startsWith(`${roundKey(next.id)}:`)).length + 1;
   if (!run.corrected && triesNow >= 2 && process.env['FLY_API_TOKEN']) {
     const reported = [...run.attempts].reverse().find((a) => a.report)?.report ?? null;
     // Where the engineer reported no cause, the files it actually changed still say where it looked.

@@ -230,3 +230,12 @@ describe('the watch reports into the coordinator', () => {
     expect(validateStatusEvent(e).problems).toEqual([]);
   });
 });
+
+describe('a rejected delivery starts a new round of approaches', () => {
+  it('remembers attempts per round, so it advances instead of repeating', async () => {
+    const { triedFromTags, choose } = await import('../bench/engineering/watch.ts');
+    const tried = triedFromTags('x\trefs/tags/engineering-tried/u03/gpu-A\ny\trefs/tags/engineering-tried/u03~99/gpu-A\n');
+    const f = { id: 'u03~99', cls: 'C', description: 'd', observed: 'o' };
+    expect(choose([f], new Set(), tried, ['gpu', 'free'], ['A', 'B'])).toEqual({ failure: f, lane: 'free', method: 'A' });
+  });
+});
