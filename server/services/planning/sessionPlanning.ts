@@ -243,13 +243,22 @@ export async function storedTerms(goalId: string, now: Date = new Date()): Promi
   const { readOwnerPhysicalWork } = await import('../industry/construction/intent.ts');
   const { requiredProbabilityFor } = await import('../goals/plan.ts');
   const words = [goal.title, goal.intent, goal.outcome ?? ''].join('\n');
+  /*
+   * A goal with no money target still states limits (release 04 production evaluation, 2026-12-02: "a starter plan
+   * ... using no more than $300 before the first client pays" stored no limit at all, so planning was held to none).
+   * Where no target carries them, the limits are read from the goal's own words by Brain's reader — only what the
+   * words state, never a default.
+   */
+  const { readObjective } = await import('../industry/construction/intent.ts');
+  const fromWords = t ? null : readObjective(goal.intent || goal.title, now);
+  const cents = (dollars: number | null | undefined) => (dollars === null || dollars === undefined ? null : Math.round(dollars * 100));
   return {
     targetCents: t?.targetCents ?? null,
-    currency: t?.currency ?? null,
+    currency: t?.currency ?? fromWords?.currency ?? null,
     windowDays: goal.executionWindowDays ?? null,
-    capitalCeilingCents: t?.capitalCeilingCents ?? null,
-    capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? null,
-    hoursCeiling: t?.hoursCeiling ?? null,
+    capitalCeilingCents: t ? t.capitalCeilingCents : cents(fromWords?.capitalCeiling),
+    capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? cents(fromWords?.beforeProof),
+    hoursCeiling: t ? t.hoursCeiling : (fromWords?.hoursCeiling ?? null),
     // Not caught: a failed read is not "this goal excludes nothing" (release 04, F-03); research holds the pass on it.
     exclusions: await goalExclusions(goal),
     ownerPhysicalWork: readOwnerPhysicalWork(words),

@@ -92,6 +92,16 @@ describe('research selection honours the goal terms it serves (instruction fidel
     expect(held).toMatchObject({ kind: 'HELD' });
     expect(held!.reason).toMatch(/database is locked/);
   }, 120_000);
+
+  it('a goal with no money target keeps the spending limits its words state (release 04 production evaluation)', async () => {
+    // Observed on production 2026-12-02: "a starter plan ... using no more than $300 before the first client pays"
+    // stored no limit, so its planning was held to none. Permanent regression case.
+    const g = await goal('Grant-writing starter plan', 'Produce a starter plan to get a first paying client for remote grant-writing support for small nonprofits, using no more than $300 before the first client pays and no physical work by the owner.', false);
+    const terms = await planning.storedTerms(g);
+    expect(terms).toMatchObject({ targetCents: null, capitalBeforeProofCents: 30_000, ownerPhysicalWork: 'FORBIDDEN' });
+    // Nothing the words do not state is filled in.
+    expect(terms.capitalCeilingCents).toBeNull();
+  }, 120_000);
 });
 
 async function getOpportunity(id: string) {
