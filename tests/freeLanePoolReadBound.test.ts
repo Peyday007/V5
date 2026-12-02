@@ -6,6 +6,13 @@
  * Measured at af2557c, not reproduced: SQLite ~3 ms; Postgres 16 ~144 ms at 4,000 bins and ~406 ms at 16,000 bins
  * on unanalyzed tables (the planner, estimating one row, BitmapAnds idx_bins_purpose into every per-item probe), and
  * 6.8 ms once `ANALYZE` has run, as autovacuum keeps it in production. The 20 s pools read is not in this query.
+ *
+ * The second case times the rest of the recorded path (operationsReport readPoolsLive -> utilizationWithin ->
+ * brainUtilization) stage by stage on the same queue. Measured at 4398af4, not reproduced (< 1 s everywhere):
+ * SQLite idleCounts ~320 ms, free lane ~3 ms, research slots ~0.4 ms, Factory line ~8 ms, execution lifecycle ~5 ms,
+ * end to end ~290 ms; Postgres 16 idleCounts ~600 ms, free lane ~85 ms, research slots ~1.5 ms, Factory line ~13 ms,
+ * execution lifecycle ~20 ms, end to end ~610 ms. idleCounts (engineering/watchdog.ts) is nearly all of it. A cold
+ * first load of the lazily imported owners (russell/loop.ts above all) costs ~5 s once per process under vitest.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
@@ -16,6 +23,8 @@ import { createFragments, createOrchestration } from '../server/repos/research.t
 import { enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { readCapacity, waitingNow } from '../server/services/freeLane/capacity.ts';
+import { brainUtilization, executionLifecycle, idleCounts, researchSlotsFree } from '../server/services/engineering/watchdog.ts';
+import { readLine } from '../server/services/factory/line.ts';
 
 const ITEMS = 2_600;
 const BINS = 4_000;
@@ -98,4 +107,38 @@ describe('the FREE_LANE row-path capacity read on a production-sized queue', () 
     expect(n).toBe(expected);
     expect(ms).toBeLessThan(1_000);
   });
+
+  /*
+   * The recorded failure is the whole pools read (operationsReport readPoolsLive -> utilizationWithin ->
+   * brainUtilization), not only the free lane's query: idleCounts, the free lane, the research slots, the Factory
+   * line and the execution lifecycle run one after another, then the failure-memory verify. Each is timed on the
+   * same production-sized queue, and so is the end-to-end read, so a slow stage is named rather than guessed.
+   */
+  it('reads every pool, each stage and end to end, inside the <1 s bound', async () => {
+    // The stages import their owners lazily. A module's first load is paid once per process, not per read (vitest
+    // transforms TypeScript on load, so it is far dearer here than in the image); it is logged, and the bound is
+    // asserted on the reads themselves.
+    const t0 = performance.now();
+    await Promise.all(['russell/loop.ts', 'failureMemory/guard.ts', 'improvement/activation.ts', 'dispatch/loop.ts', 'dispatch/router.ts']
+      .map((m) => import(`../server/services/${m}`)));
+    console.log(`pools read: lazy module load ${(performance.now() - t0).toFixed(1)} ms (once per process)`);
+    const now = new Date();
+    const timed = async (label: string, fn: () => Promise<unknown>): Promise<number> => {
+      const t = performance.now();
+      await fn();
+      const ms = performance.now() - t;
+      console.log(`pools read stage ${label}: ${ms.toFixed(1)} ms`);
+      return ms;
+    };
+    const stages = {
+      idleCounts: await timed('idleCounts', () => idleCounts(now)),
+      freeLane: await timed('freeLane (readCapacity + waitingNow incl. improvement)', async () => { await readCapacity(); await waitingNow(); }),
+      researchSlots: await timed('researchSlots', () => researchSlotsFree(now)),
+      factoryLine: await timed('factoryLine', () => readLine(now)),
+      executionLifecycle: await timed('executionLifecycle', () => executionLifecycle(now, 0)),
+    };
+    const total = await timed('brainUtilization (end to end)', () => brainUtilization(now));
+    for (const ms of Object.values(stages)) expect(ms).toBeLessThan(1_000);
+    expect(total).toBeLessThan(1_000);
+  }, 60_000);
 });
