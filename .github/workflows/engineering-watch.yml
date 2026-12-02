@@ -19,19 +19,15 @@
 #     the switchboard is free providers.
 #   * Not a test suite: it runs one benchmark and the impacted test files.
 #
-# A push that changes bench/engineering/WATCH runs one tick from that branch
-# (the schedule runs only once this file is on the default branch).
+# It runs on the schedule and on dispatch, from the default branch only: a push
+# trigger on claude/** let every session that merged production run ticks with its
+# own (older) copy of the harness (2026-12-02), so there is none.
 name: Engineering watch
 
 on:
   schedule:
     - cron: '23 */3 * * *'
   workflow_dispatch:
-  push:
-    branches:
-      - 'claude/**'
-    paths:
-      - 'bench/engineering/WATCH'
 
 permissions:
   contents: read

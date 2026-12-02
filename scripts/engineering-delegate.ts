@@ -62,16 +62,21 @@ async function main(): Promise<void> {
     console.log('DELEGATE-REFUSED the handoff is not base64 JSON');
     process.exit(1);
   }
+  // Brain's services read the database: a terminal script boots it first, as factory.ts and operator.ts do.
+  const { initDatabase, closeDatabase } = await import('../server/db/database.ts');
+  await initDatabase();
   if (process.argv.includes('--status')) {
     // The watch's status into the coordinator's hourly owner report (§130), through the teams' versioned interface.
     const { postTeamStatus } = await import('../server/services/coordinator/coordinator.ts');
     const r = await postTeamStatus(h as unknown, 'engineering-watch');
     console.log(`DELEGATE-RESULT ${JSON.stringify('refused' in r ? { refused: r.refused } : { stored: r.stored, duplicate: r.duplicate })}`);
+    await closeDatabase();
     process.exit(0);
   }
   const { commission } = await import('../server/services/operator/director.ts');
   const result = await commission(diagnosisOf(h));
   console.log(`DELEGATE-RESULT ${JSON.stringify(result)}`);
+  await closeDatabase();
   process.exit(0);
 }
 
