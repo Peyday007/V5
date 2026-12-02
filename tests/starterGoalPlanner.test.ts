@@ -22,4 +22,19 @@ describe('a starter goal (no numerical target) is planned directly', () => {
     expect(fm.some((e) => /brain_planner_read/.test(JSON.stringify(e)))).toBe(false);
   }, 120_000);
 
+  it('a starter goal created from the owner\'s words is picked up by the goal tick: constructing its first revision is queued, never left "still constructing" with nothing queued', async () => {
+    const projectId = (await freshProject()).project.id;
+    const { createGoal } = await import('../server/services/goals/decide.ts');
+    const made = await createGoal({ projectId, objective: 'Produce a starter plan to get a first paying client for remote bookkeeping for small landscaping firms, using no more than $200 before the first client pays.', actorRef: 'test', userId: null });
+    expect(made.ok).toBe(true);
+    const goalId = (made as { goal: { id: string } }).goal.id;
+    const { advanceGoalPlans } = await import('../server/services/goals/plan.ts');
+    await advanceGoalPlans(new Date());
+    const { planningContinuation } = await import('../server/services/planning/sessionPlanning.ts');
+    const c = await planningContinuation(goalId);
+    expect(c.actions[0]).toMatchObject({ kind: 'CONSTRUCT_PLAN', state: 'IN_PROGRESS' });
+    const { getDb } = await import('../server/db/database.ts');
+    const items = await getDb().all<{ payload: string }>(`SELECT payload FROM work_items WHERE work_type = 'PLAN_CONTINUE'`);
+    expect(items.filter((i) => i.payload.includes(goalId) && i.payload.includes('CONSTRUCT_PLAN'))).toHaveLength(1);
+  }, 300_000);
 });

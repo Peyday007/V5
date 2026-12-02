@@ -2271,7 +2271,7 @@ export async function linkOpening(input: { goalId: string; opportunityId: string
 /** The queue's work type for the planning work a continuation leaves for a session: one item per set of actions. */
 export const PLAN_CONTINUE_WORK = 'PLAN_CONTINUE';
 /** The actions a planning session performs (by a revision, a route or research it records); the rest have their own owners. */
-const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'COMPARE_ARRANGEMENT', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION', 'REPAIR_STRUCTURE']);
+const SESSION_ACTIONS = new Set(['CONSTRUCT_PLAN', 'EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'COMPARE_ARRANGEMENT', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION', 'REPAIR_STRUCTURE']);
 /** The commercial action each owner-only request waits on (`COMMERCIAL_ACTIONS`); null when no authority row can grant it. */
 const AUTHORITY_ACTION: Record<string, string | null> = { AUTHORIZE_CONTACT: 'CONTACT_BUYER', AUTHORIZE_SPEND: 'SPEND_FROM_ALLOWANCE', PAID_TEST: 'RUN_PAID_TEST', CREDENTIAL: null, CHANGE_GOAL: null };
 
@@ -2282,7 +2282,9 @@ const CONTINUE_INSTRUCTIONS =
   '(brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy\'s offer through other ' +
   'channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now ' +
   'granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer\'s PASS ' +
-  'for it) in a new revision. Submit the ' +
+  'for it) in a new revision; for CONSTRUCT_PLAN (no revision yet) state the contract from the owner\'s words with ' +
+  'brain_planning_contract (null for every term the owner did not set), run brain_planning_run_brain, research the decisive unknowns and ' +
+  'build the first revision on published evidence. Submit the ' +
   'revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or ' +
   'change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.';
 
@@ -2658,7 +2660,8 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   // A review dispatch held because the referee could not judge is retried once it can (independent audit, finding 4).
   if (c.facts.reviewHeldOutage && c.facts.revisionId) await retryHeldReview(goalId, c.facts.revisionId).catch((e) => console.warn('[planning] retry of a held review failed:', (e as Error).message));
-  if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
+  // A goal with no revision yet has no stop point, and still has work: constructing its first revision (CONSTRUCT_PLAN).
+  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
   const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');

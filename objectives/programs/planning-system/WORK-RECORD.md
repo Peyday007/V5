@@ -478,3 +478,90 @@ Production evidence, not test evidence:
 Not yet demonstrated on production: corrected research accepted after a refusal at acceptance. It needs an
 independent verifier, which by rule cannot be this session. The synthetic version is
 `tests/sessionPlanningPath.test.ts` "after an owner correction …".
+
+## Release 04 — structural validity: checks, fresh objectives, defect injection (owner, 2026-12-02)
+
+Owner text: `release-04.md` (verbatim). Standard: the recommendation must follow from the stated evidence and
+assumptions, satisfy the objective and its constraints, and expose every material unresolved dependency. Uncertain
+assumptions are acceptable. This is not a financial probability.
+
+### How a plan is refused (implemented)
+
+`finalizePlan` publishes nothing while any of the following holds:
+
+- a `checkRevision` problem (server/domain/sessionPlanning.ts) that recomputes the plan's cash, chain, evidence and
+  constraints from its own figures;
+- a changed basis, intent drift included;
+- no independent PASS, or a PASS the instruction gate refuses;
+- an instruction-gate violation;
+- a referee REJECTED.
+
+A known structural defect becomes REPAIR_STRUCTURE work. A repair that leaves it in place becomes BLOCKED with its
+evidence, never a stop.
+
+### Defect injection (#1500, live in 131712c7)
+
+Corpus: `bench/planningReliability/defectInjection.ts`, six classes injected into otherwise sound plans over materially
+different objectives.
+
+Six classes:
+
+- unsupported inference;
+- incompatible dependencies;
+- objective mismatch;
+- unjustified commitments;
+- overlooked superior alternatives;
+- mispropagated uncertainty.
+
+Before the repair, 67 of 87 injected defects escaped the deterministic checks. After it, 11 escape. Ten mechanisms
+were repaired, as new checkRevision codes:
+
+- SCHEDULE_CONFLICT;
+- CAPACITY_SHORT;
+- COMMITMENT_WITHOUT_STOP;
+- ESTIMATE_AS_EVIDENCE;
+- EVIDENCE_NOT_YET_OBSERVED;
+- plus five repaired matchers.
+
+Every injected case is a permanent regression case: `tests/planningDefectInjection*.test.ts`.
+
+Three judgment-only cases remain for the independent reviewer, which is instructed through `STRUCTURAL_REVIEW_CASES`:
+
+- UI-3: one buyer read as the market;
+- UI-4: a population that does not match the buyer marked as matching;
+- SA-3: a dominated opening chosen.
+
+### Fresh objectives through real production (evidence, 2026-12-02)
+
+Three fresh objectives were created through `brain_operator_create_goal` (Cash Mode 1):
+
+- wst_ac38f085f926438fb9f5: grant-writing starter plan, $300 before the first client pays;
+- wst_b3f29a77575b4a13bcd3;
+- wst_df34a1375d9a48fe9384.
+
+Each production defect found, its repair, and its status:
+
+| defect found on production | repair | status |
+|---|---|---|
+| a revenue target read as a capital ceiling | `intent.ts` BEFORE_PROOF / CAPITAL patterns (#1499) | LIVE 131712c7; regression `objectiveFreshPhrasings` |
+| a goal without a target lost its stated limits | `storedTerms` reads the words (#1499) | LIVE: production context for wst_ac38… stores capitalBeforeProofCents 30000, ownerPhysicalWork FORBIDDEN; regression `researchGoalTermsGate` |
+| a starter goal (no target) made the money planner return "no reading", recorded as a failure; every revision then carried BRAIN_CHECK_FAILED and could not publish without the forbidden $1 placeholder | `runBrain` records a STARTER_PLAN reading; checkRevision still judges evidence, cash, chain and limits (#1509) | merged 72a7adae; deploy pending; regression `starterGoalPlanner` |
+
+### Readiness timeline (two separate parts)
+
+- **Known-defect estimate (about 12 h from 2026-12-02 02:50Z).** It covers only these repairs:
+  - the listed check gaps;
+  - mv-04;
+  - sc-02;
+  - hidden cases hid-03, hid-04 and hid-09.
+
+  It establishes that the deterministic checks catch the classes listed above on the bench. It does not establish
+  that unfamiliar objectives are planned soundly end to end.
+- **Adversarial evaluation (separate).** Its first production pass found three defects in the objective-to-plan path,
+  before any plan was drafted. Remaining:
+  - the fresh objectives' full cycle (contract, planner, revision, independent review, finalize);
+  - a seeded UI-3 / UI-4 / SA-3 revision put to the existing reviewers;
+  - whether discovery attaches openings to a goal without a target.
+
+  Each surviving criticism becomes repair work plus a regression case. No date is claimed for this part: its duration
+  is set by the defects it finds, and none has been measured yet.
