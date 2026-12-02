@@ -80,10 +80,11 @@ export async function coordinatorAnchor(): Promise<string | null> {
   return goal?.target_project_id ?? goal?.project_id ?? (await getDb().get<{ id: string }>('SELECT id FROM projects ORDER BY created_at LIMIT 1', []))?.id ?? null;
 }
 
-async function anchorEvents(anchor: string, type: string, sinceIso: string, limit: number): Promise<{ entity_id: string | null; payload: string; created_at: string }[]> {
+/** The anchor's events of one type, newest first; narrowed to one entity in the query when `entityId` is given, so a limit never drops that entity's rows behind other entities' rows. */
+async function anchorEvents(anchor: string, type: string, sinceIso: string, limit: number, entityId?: string): Promise<{ entity_id: string | null; payload: string; created_at: string }[]> {
   return getDb().all<{ entity_id: string | null; payload: string; created_at: string }>(
-    `SELECT entity_id, payload, created_at FROM project_events WHERE project_id = ? AND event_type = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
-    [anchor, type, sinceIso, limit],
+    `SELECT entity_id, payload, created_at FROM project_events WHERE project_id = ? AND event_type = ?${entityId === undefined ? '' : ' AND entity_id = ?'} AND created_at >= ? ORDER BY created_at DESC LIMIT ?`,
+    [anchor, type, ...(entityId === undefined ? [] : [entityId]), sinceIso, limit],
   );
 }
 
@@ -425,8 +426,9 @@ async function routeFinding(anchor: string, f: Finding, routed: Record<string, s
   const { RECURRENCE_WINDOW_MS, recurrenceOf, reopenOnRecurrence } = await import('../failureMemory/recurrence.ts');
   const cycle = f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const) : f.route.cycle;
   const operation = `coordinator:${f.code}`;
-  const closures = (await anchorEvents(anchor, COORDINATION_EVENTS.closed, new Date(nowMs - RECURRENCE_WINDOW_MS).toISOString(), 50))
-    .filter((c) => c.entity_id === entityId)
+  // This finding's own closures, selected in the query: filtering after a shared limit would let other findings'
+  // closures crowd its own out of the window and file a real recurrence as NEW.
+  const closures = (await anchorEvents(anchor, COORDINATION_EVENTS.closed, new Date(nowMs - RECURRENCE_WINDOW_MS).toISOString(), 50, entityId))
     .map((c) => ({ code: String(parse(c.payload)['code'] ?? ''), key: f.key, mechanismId: f.route!.mechanismId, cause: null, verifiedAt: c.created_at, workRef: f.key, goalId: f.goalId }));
   const recurrence = recurrenceOf({ code: f.code, key: f.key, mechanismId: f.route.mechanismId, cause: null }, closures, nowMs);
   let inv: Awaited<ReturnType<typeof reportFailure>> = null;

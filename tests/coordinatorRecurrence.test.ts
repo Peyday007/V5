@@ -90,6 +90,14 @@ describe('the coordinator pass on a real database', () => {
     expect(cleared.closed).toContain(key);
     expect((await getDb().all(`SELECT id FROM failure_events WHERE kind = 'VERIFIED' AND work_ref = ?`, [key])).length).toBe(1);
 
+    // Other findings close in the same window, more of them than any page of closures: they must not crowd this
+    // finding's own closure out of the recurrence check.
+    const { recordEvent } = await import('../server/repos/events.ts');
+    const anchor = (await getDb().get<{ project_id: string }>(`SELECT project_id FROM project_events WHERE event_type = 'COORDINATION_CLOSED' AND entity_id = ?`, [`coord-finding.${key}`]))!.project_id;
+    for (let i = 0; i < 60; i++) {
+      await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.SYNTHETIC_OTHER:-:other-${i}`, eventType: 'COORDINATION_CLOSED', payload: { key: `SYNTHETIC_OTHER:-:other-${i}`, code: 'SYNTHETIC_OTHER', closedBecause: 'synthetic crowding closure' } });
+    }
+
     // It comes back inside the window: the closure is reopened and the mechanism investigated.
     await svc.postTeamStatus(post(3, 'RUNNING', starvation, new Date(t0 + 4 * 60_000).toISOString()), 'test');
     svc.resetCoordinatorForTests();
