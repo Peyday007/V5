@@ -533,6 +533,11 @@ const state = { inFlight: null as Promise<void> | null, inFlightSince: 0, lastSt
 const HUNG_MS = 15 * 60_000;
 const RETRY_MS = 5 * 60_000;
 
+/** Settles when the background pass in flight (if any) has finished — so a caller that started one can wait for it. */
+export function coordinatorInFlight(): Promise<void> {
+  return state.inFlight ?? Promise.resolve();
+}
+
 export function resetCoordinatorForTests(): void {
   state.inFlight = null;
   state.inFlightSince = 0;

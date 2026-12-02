@@ -297,6 +297,9 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
   it('the supervisor, not the coordinator, restarts a silent coordinator and records it in failure memory', async () => {
     const svc = await import('../server/services/coordinator/coordinator.ts');
     expect(await svc.superviseCoordinator(Date.now() + 10 * H)).toBe('RESTARTED');
+    // The restart starts a pass in the background; it must settle here, or it closes the next test's synthetic
+    // finding mid-test (2026-12-02: the Postgres suite failed on production 53fb658 exactly so).
+    await svc.coordinatorInFlight();
     const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
     expect((await listFailureEvents({ kinds: ['INVESTIGATION'] })).some((e) => e.failureCode === 'COORDINATOR_INACTIVE')).toBe(true);
   });
