@@ -425,3 +425,37 @@ Remaining, stated:
   shared with the research glass ball; route: `server/services/goals/pathResearch.ts`.
 - Finalization relies on the independent review (which receives the owner's words verbatim) as its semantic judgment.
 - The intent cache is per process for 30 s.
+
+### Third independent audit (on merged #1478, origin/production e8b5993a, 2026-12-02)
+
+A fresh evaluator read release-03.md, the code at the canonical tip and the tests. Verdict **NOT DONE**: earlier gaps
+(a) and (b) were partly fixed, and (c), (d) and (e) were only partly fixed. It found two new high-severity findings and
+four medium ones. Resolution:
+
+1. **High — a gate-refused reviewer PASS let planning stop with a known structural defect.** The continuation counted
+   the refused PASS as a completed review. Repaired: a refused PASS is not a completed review. Its violations become
+   `ContinuationFacts.defects`, and the continuation gets a `REPAIR_STRUCTURE` session action. A repair that leaves the
+   defect becomes BLOCKED with its evidence, never an exhausted action a stop can step past. A real fixture
+   (`planningContinuation` test 2, a reviewer PASS of a revision with open research) now reads APPROVAL_AS_EVIDENCE and
+   repairs it, instead of "a completed independent review".
+2. **High — a plan published under superseded owner instructions stayed current.** Repaired: the governing intent is now
+   part of a published plan's basis (`intentDrift`). A corrected intent, or a plan with no intent stamp, makes the final
+   stale, and REPLAN_STALE re-plans it. An unreadable intent changes nothing there; the transitions hold on their own.
+3. **Medium — planning research acceptance judged under INT-PLANNER-READINESS.** Repaired:
+   `acceptanceTransition('PLANNING')` uses INT-PLANNING-SYSTEM. `recordRefusal` takes the intent, and the planning
+   `fidelity()` binds it.
+4. **Medium — a held review dispatch was never retried.** Repaired: an outage hold on the current revision's review is
+   retried by `continuePlanning`. A refusal hold is a structural defect of the revision, repaired like finding 1.
+5. **Medium — the planner READY claim passed on two or more cases of any kind.** Repaired: it needs at least two sound
+   unfamiliar (hidden or held-out) cases. Otherwise it is SINGLE_GOAL_PLAN evidence and P13 refuses it.
+6. **Medium — forecasts not judged.** Partly addressed: the recorded OUTCOME forecast is labelled THIS_GOAL_PLAN and
+   `governsSystemReadiness: false`. The READINESS forecast is the structural one. No FORECAST claim is gated yet.
+   Stated as a remaining gap.
+7. (b) **Stop-review dispatch not held.** Repaired: it goes through `refereeHold('dispatch_stop_review')`.
+
+Still stated, not repaired here:
+
+- `runBrain`, `admitRoutes` and `submitRevision` recording are not held. Enforcement is at review dispatch.
+- The `pathResearch` → `startNeedWork` tick path is held by the research intent only.
+- No production caller passes `subject.requirements`, `example` or `semanticRequired`.
+- `readinessOf` reads only the latest review.
