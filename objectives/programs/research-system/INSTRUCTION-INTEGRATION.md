@@ -60,3 +60,30 @@ is consumed only through a gated boundary (revision submission, review, finalize
 - **Production:**
   - Research: Admin `research enforce` runs 46789805004 (the $10,000 goal) and 46789552856 (the starter goal), 15 PROBE PASS each, 2026-12-02 01:46 UTC.
   - Planning: Admin `planning enforce` after this release (recorded below).
+
+## Independent evaluation (2026-12-02)
+
+An independent evaluator read the owner text, the PR #1491 diff and the gate, and returned one consequential finding,
+which is fixed in 734c1fd:
+
+- **The finding.** A revision refused at submission still became the continuation's current revision. A refused
+  NO_PLAN citing missing authority made the goal BLOCKED on owner authorization, which is the conflict the gate had
+  refused, and no repair was queued.
+- **The fix.** The continuation now reads `INSTRUCTION_REFUSED` / `INSTRUCTION_UNREADABLE` as structural defects
+  before the NO_PLAN and authority branches, so the existing `REPAIR_STRUCTURE` route corrects the revision.
+- **The test.** A refused NO_PLAN continues ACTIVE with `REPAIR_STRUCTURE`, with no authority request and no stop.
+
+Minor findings fixed in the same commit:
+- Handoffs are not adopted into a gate-held revision.
+- An unreadable-intent hold on handoffs is recorded once per outage.
+- The execution-authority construction check no longer refuses a NO_PLAN that names its gap as missing evidence.
+- The planning probe now:
+  - validates the invented floor without storing anything;
+  - asserts the specific violation codes;
+  - reports NOT_SHOWN instead of passing on an empty set;
+  - fails on unbound open items.
+
+**Left as recorded:**
+- The submit gate reads the problem count from before the forecast. That affects only the displayed structural
+  reading, never the verdict.
+- The probe's own refusals are written to failure memory under `probe:` work refs on the probed goal.
