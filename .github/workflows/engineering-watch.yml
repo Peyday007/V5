@@ -70,3 +70,36 @@ jobs:
           git fetch -q origin production
           npx tsx bench/engineering/watch.ts --lanes gpu,free --methods A,B --ref origin/production | tee watch.txt
           grep '^ENGINEERING-WATCH' watch.txt | sed 's/^/::notice title=engineering watch::/' | cut -c1-3000
+
+  # Whole-system survey (release 02), concurrently with the watch: every existing system's objective against
+  # production evidence; grounded divergences become recorded assignments, at most two commissioned to Factory
+  # per tick (Brain's rules decide what each becomes).
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Survey
+        env:
+          RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
+          RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
+          RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -o pipefail
+          npx tsx bench/engineering/survey.ts --lane free --concurrency 4 --commission 2 | tee survey.txt
+          grep '^ENGINEERING-SURVEY-SUMMARY' survey.txt | sed 's/^/::notice title=engineering survey::/' | cut -c1-3000 || true
