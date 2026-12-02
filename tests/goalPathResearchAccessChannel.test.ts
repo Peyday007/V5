@@ -112,6 +112,58 @@ describe('field-access: a posted request is asked for its own submission route a
     expect(third).not.toMatch(/\bask the owner\b|\byou\b/i);
   });
 
+  it('a re-asked access question on an opening that is not a posted request still looks for a reachable channel', async () => {
+    /*
+     * Reviewer finding (round 2): the re-asking forbade the directory search unconditionally and sent research to "the
+     * posted request's own rules", which a market statistic or a buyer population does not have — most of the recorded
+     * field-access failures are of that kind ("Market: United States residential solar PV…", "…Japanese anime production
+     * companies outsource…"). The pass is driven over such an opening, and its need is re-asked the way the pass re-asks.
+     */
+    const MARKET = 'Market: United States residential solar PV (Solarize programs, Oregon, Massachusetts, Connecticut). Solarize campaigns are pooled purchases by households';
+    const id = (
+      await createOpportunity({
+        projectId,
+        cashModeId,
+        ownerUserId: userId,
+        title: MARKET,
+        mechanism: 'PRODUCTIZED_SERVICE',
+        currency: 'USD',
+        sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`,
+        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+      })
+    ).id;
+    const opening: ConsideredOpening = {
+      opportunityId: id,
+      title: MARKET,
+      modelled: true,
+      missing: ['REACHABLE_BUYER'],
+      supportedReach: 10_000,
+      potentialReach: 10_000,
+      competitiveAward: false,
+      volumeEstablished: true,
+      paysOnce: false,
+      stage: 'A_THEORETICAL',
+    };
+    await researchGoalPaths({ reading: reading([opening]), projectId, now });
+    const access = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === `question:${id}:access`);
+    expect(access).toBeDefined();
+    const why = 'No directory of Solarize program buyers was found.';
+    const again = differentMethod(access!.nextStep, 2, why, 'access');
+    // The prohibition on another directory search binds a posted request only…
+    expect(again).toMatch(/If this opening is itself a posted request[^:]*: Do not search for a directory of buyers again/);
+    // …and an opening that posted no request is still sent to find a reachable channel, in other kinds of source than before.
+    expect(again).toMatch(/Otherwise, when no request was posted, do not repeat that approach: look for a reachable channel in other kinds of source/);
+    expect(again).toMatch(/procurement, supplier, vendor-registration or contact pages/);
+    expect(again).toMatch(/association member lists/);
+    expect(again).toMatch(/how many buyers it reaches and what acquiring each buyer through it costs/);
+    expect(again).toContain(why);
+    expect(again).not.toMatch(/\bask the owner\b|\byou\b/i);
+    // The third asking is still the comparable-cases method, distinct from the second, for both kinds of opening.
+    const third = differentMethod(access!.nextStep, 3, why, 'access');
+    expect(third).not.toBe(again);
+    expect(third).toMatch(/comparable requests or\s+buyers of this kind/);
+  });
+
   it('attempt 2 was REVERTED on owner interventions: eligibility is recorded as a research answer, never a fact asked of the owner', async () => {
     /*
      * The revert's measure is Needs-You requests plus packets settled NEEDS_HUMAN. Asking research to judge "when a

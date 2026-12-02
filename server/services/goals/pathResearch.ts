@@ -499,9 +499,12 @@ export async function researchGoalPaths(input: {
  * wrong and turns to other kinds of source; the third answers from comparable
  * published cases. Never the identical search twice.
  *
- * A re-asked `access` question turns to where the buyer itself said how to reach it: the posted request's own rules
- * and submission page and its sponsor's site. Turning instead to "other kinds of source" for a directory repeated the
- * search that had already failed (ORIGINATED:UNMET_NEED:field-access). Its third asking, like every other field's,
+ * A re-asked `access` question keeps the first asking's two branches. For a posted request it turns to where the buyer
+ * itself said how to reach it: the request's own rules and submission page and its sponsor's site — turning instead to
+ * "other kinds of source" for a directory repeated the search that had already failed (ORIGINATED:UNMET_NEED:field-access).
+ * For an opening that is not a posted request there is no request page to go to, so it keeps looking for a reachable
+ * channel in other kinds of source than the first asking used: a market statistic or a buyer population is not a
+ * request, and forbidding its directory search left it nothing to look for. Its third asking, like every other field's,
  * turns to comparable published cases — how sellers reached comparable requests — rather than repeating the second.
  * Every asking carries ELIGIBILITY_IS_THE_ANSWER: none asks research to judge this seller's own standing.
  */
@@ -509,10 +512,15 @@ export function differentMethod(ask: string, asking: number, previous: string, f
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
     field === 'access' && asking <= 2
-      ? 'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
+      ? 'If this opening is itself a posted request (a prize or challenge, tender, RFQ, bounty, posted job or call for submissions): ' +
+        'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it — the posted request’s own rules, ' +
         'submission or application page and its sponsor’s or publisher’s own site (an agency, company or programme page; an archived copy ' +
-        'when the listing that carried it is gone), and quote the route, the deadline and the eligibility conditions it states, with source ' +
-        `and date${ELIGIBILITY_IS_THE_ANSWER}. Say plainly if the buyer publishes no route at all.`
+        'when the listing that carried it is gone) — and quote the route, the deadline and the eligibility conditions it states, with source ' +
+        `and date${ELIGIBILITY_IS_THE_ANSWER}. Otherwise, when no request was posted, do not repeat that approach: look for a reachable channel in other kinds of source ` +
+        'than before — the buyers’ own published procurement, supplier, vendor-registration or contact pages, official registers and ' +
+        'filings, trade or industry association member lists and trade publications, archived copies of pages that are now unavailable — ' +
+        'with its source, how many buyers it reaches and what acquiring each buyer through it costs where that is published, naming the ' +
+        'kinds of source used. Say plainly if the buyer publishes no route at all.'
       : field === 'access'
       ? 'Two attempts found no published route. Answer from the closest comparable published cases instead: name comparable requests or ' +
         'buyers of this kind and how sellers actually reached or entered them (a named portal, a submission address, a ' +
