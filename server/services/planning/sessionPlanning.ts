@@ -21,6 +21,7 @@
  * contacts a buyer, resumes a goal or writes a verified fact.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { getDb } from '../../db/database.ts';
 import { getWorkstream, linkWorkstream, listLinks, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { readTarget } from '../goals/target.ts';
 import type { CommitteeReading } from '../goals/committee.ts';
@@ -210,6 +211,22 @@ export async function establishContract(input: {
   const problems = [...contractMismatches(input.terms, stored, explanations), ...wordMismatches(input.terms, await readContractTerms(input.words), explanations)];
   if (problems.length) throw new PlanningRefusal(`the contract does not match the goal: ${problems.join('; ')}`, 'planning:contract');
   const digest = contractDigest({ goalId: input.goalId, words: input.words, terms: input.terms });
+  // Reading the current version and recording the next are one serialized step per goal, or two callers that read the
+  // same prior (the planning pass and the research funnel both carry stored exclusions) each record the same next
+  // version. The lock is a guarded write to the goal's own row as the transaction's first statement (`serializeCash`'s
+  // primitive): Postgres holds that row until commit, so the second caller reads the first one's event; SQLite
+  // serializes writers already.
+  return getDb().transaction(async () => {
+    await getDb().run('UPDATE workstreams SET updated_at = updated_at WHERE id = ?', [input.goalId]);
+    return recordContract(input, digest, explanations);
+  });
+}
+
+async function recordContract(
+  input: Parameters<typeof establishContract>[0],
+  digest: string,
+  explanations: GoalContract['explanations'],
+): Promise<{ contract: GoalContract; changed: boolean; invalidated: string[] }> {
   const prior = await currentContract(input.goalId);
   if (prior && prior.digest === digest) return { contract: prior, changed: false, invalidated: [] };
   // The same meaning in other words is a restatement: recorded, but no new version and no revision invalidated.
