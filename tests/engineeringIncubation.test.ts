@@ -376,3 +376,17 @@ describe('release 02: a divergence counts only when its evidence is in what the 
     expect(grounded('see dfx_000000000000', corpus)).toBe(false);
   });
 });
+
+describe('release 02: an experiment conclusion is worth what code can check of it', () => {
+  it('HOLDS needs a cited test that passes; a failing cited test makes it DIVERGES; DIVERGES needs a failing test or a real citation', async () => {
+    const { settleClaim, citationExists } = await import('../bench/engineering/investigate.ts');
+    expect(settleClaim('HOLDS', [], 3)).toEqual({ status: 'NOT_DETERMINABLE', downgraded: 'HOLDS claimed with no cited test that passes' });
+    expect(settleClaim('HOLDS', [{ file: 'tests/a.test.ts', passed: true }], 0)).toEqual({ status: 'HOLDS', downgraded: null });
+    expect(settleClaim('HOLDS', [{ file: 'tests/a.test.ts', passed: true }, { file: 'tests/b.test.ts', passed: false }], 0).status).toBe('DIVERGES');
+    expect(settleClaim('DIVERGES', [], 0).status).toBe('NOT_DETERMINABLE');
+    expect(settleClaim('DIVERGES', [], 1)).toEqual({ status: 'DIVERGES', downgraded: null });
+    expect(citationExists('.', 'bench/engineering/investigate.ts:1')).toBe(true);
+    expect(citationExists('.', 'bench/engineering/investigate.ts:999999')).toBe(false);
+    expect(citationExists('.', 'server/no/such/file.ts:3')).toBe(false);
+  });
+});

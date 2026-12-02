@@ -423,6 +423,50 @@ async function main(): Promise<void> {
     );
   }
 
+  // Experiments: resolve the unknowns the survey can resolve from the repository itself, a few per tick, spread
+  // across systems, concurrently. A divergence the code establishes becomes a grounded engineering assignment.
+  const maxInvestigate = Math.max(0, Number(arg('investigate') ?? 0));
+  if (maxInvestigate > 0) {
+    const { investigate } = await import('./investigate.ts');
+    const { settle } = await import('./assignment.ts');
+    const experiments = assignments.filter((a) => a.route === 'EXPERIMENT');
+    const bySystem = new Map<string, AssignmentRecord[]>();
+    for (const a of experiments) bySystem.set(a.system, [...(bySystem.get(a.system) ?? []), a]);
+    const picked: AssignmentRecord[] = [];
+    for (let round = 0; picked.length < maxInvestigate && round < 20; round += 1) {
+      for (const list of bySystem.values()) if (list[round] && picked.length < maxInvestigate) picked.push(list[round]!);
+    }
+    const done = await pool(picked, 3, async (a) => {
+      const t0 = Date.now();
+      const spec = SYSTEMS.find((x) => x.name === a.system)!;
+      const c = await investigate(a.intendedOutcome, `${a.governingObjective}\nImplementation: ${codeIndex(spec, '.', 60).join(', ')}`, process.cwd(), chat);
+      return { a, c, minutes: Math.round((Date.now() - t0) / 6000) / 10 };
+    });
+    for (const { a, c, minutes } of done) {
+      const i = assignments.indexOf(a);
+      const outcome = c.status === 'NOT_DETERMINABLE' ? 'BLOCKED' : 'VERIFIED';
+      assignments[i] = settle(a, { outcome, durationMinutes: minutes, evidence: `${c.status}${c.downgraded ? ` (${c.downgraded})` : ''}: ${c.evidence} tests ${JSON.stringify(c.tests)} citations ${c.citations.join(', ')}`.slice(0, 1500), at: new Date().toISOString() });
+      console.log(`ENGINEERING-EXPERIMENT ${JSON.stringify({ id: a.id, system: a.system, responsibility: a.intendedOutcome, minutes, ...c })}`);
+      if (c.status === 'DIVERGES' && c.ownerPaths.length && c.mechanism.trim().length >= 20) {
+        const spec = SYSTEMS.find((x) => x.name === a.system)!;
+        const files = codeIndex(spec);
+        assignments.push(
+          assignmentOf(spec, a.governingObjective, {
+            responsibility: a.intendedOutcome,
+            status: 'NOT_FULFILLED',
+            evidence: `investigation ${a.id}: ${c.evidence} (tests ${c.tests.map((t) => `${t.file} ${t.passed ? 'passes' : 'FAILS'}`).join('; ') || 'none'}; citations ${c.citations.join(', ')})`,
+            divergence: c.evidence,
+            mechanism: c.mechanism,
+            correction: `Correct the mechanism: ${c.mechanism}`,
+            verification: `${a.intendedOutcome} — shown by a test that fails before the change and passes after it`,
+            ownerPaths: c.ownerPaths,
+            knownAs: null,
+          }, [...files, ...c.ownerPaths], null),
+        );
+      }
+    }
+  }
+
   // Dispatch: the record is the gate. A refused assignment is printed with what it lacks and not dispatched.
   const maxCommission = Math.max(0, Number(arg('commission') ?? 0));
   let commissioned = 0;

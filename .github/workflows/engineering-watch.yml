@@ -101,5 +101,5 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -o pipefail
-          npx tsx bench/engineering/survey.ts --lane free --concurrency 4 --commission 2 | tee survey.txt
+          npx tsx bench/engineering/survey.ts --lane free --concurrency 4 --commission 2 --investigate 6 | tee survey.txt
           grep '^ENGINEERING-SURVEY-SUMMARY' survey.txt | sed 's/^/::notice title=engineering survey::/' | cut -c1-3000 || true

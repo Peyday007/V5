@@ -115,7 +115,7 @@ jobs:
           COMMISSION: ${{ needs.plan.outputs.attempts }}
         run: |
           set -o pipefail
-          npx tsx bench/engineering/survey.ts --lane "$LANE" ${CASES:+--systems "$CASES"} --concurrency "$PARALLEL" --commission "$COMMISSION" | tee run.txt
+          npx tsx bench/engineering/survey.ts --lane "$LANE" ${CASES:+--systems "$CASES"} --concurrency "$PARALLEL" --commission "$COMMISSION" --investigate 6 | tee run.txt
           grep '^ENGINEERING-SURVEY-SUMMARY' run.txt | sed 's/^/::notice title=engineering survey ('"$LANE"')::/' | cut -c1-4000 || true
       - name: Engineer
         if: needs.plan.outputs.mode != 'survey'
