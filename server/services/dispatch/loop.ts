@@ -267,6 +267,19 @@ const FREE_LANE_WORKERS_SQL = "(SELECT k.id FROM workers k WHERE k.name IN ('fre
 export const IMPROVEMENT_HANDOFF_LIMIT = 10;
 
 /**
+ * How long improvement research waits for a free-lane claim before it is offered to the Claude send pass.
+ *
+ * Strictly inside the activation's stuck window (`IMPROVEMENT_RESEARCH_STUCK_MINUTES`, after which `recoverIfStuck`
+ * records IDLE_WITH_EXECUTABLE_WORK): waiting the whole window meant every stuck episode was recorded as idle capacity
+ * before the remedy could act (review finding F4). Half the window leaves the free lane first claim and the send pass the
+ * other half to take the work before anything is recorded. Derived, so it stays inside the window if the window moves.
+ */
+export async function improvementHandoffMinutes(): Promise<number> {
+  const { IMPROVEMENT_RESEARCH_STUCK_MINUTES } = await import('../../domain/improvement.ts');
+  return IMPROVEMENT_RESEARCH_STUCK_MINUTES / 2;
+}
+
+/**
  * Improvement research the free lane left unclaimed is offered to the Claude send pass.
  *
  * ORIGINATED:IDLE_CAPACITY:improvement-activation (production, 24 h to
@@ -281,20 +294,20 @@ export const IMPROVEMENT_HANDOFF_LIMIT = 10;
  * priority, so a priority-8 research packet behind a full page of priority-9
  * bins never earned a dispatch intent.
  *
- * So, after the free lane's hour (the same stuck window, the same three reads
- * `recoverIfStuck` makes, per orchestration): a READY or claimable
+ * So, after half the activation's stuck window (`improvementHandoffMinutes`,
+ * the same three reads `recoverIfStuck` makes, per orchestration): a READY or claimable
  * BRAIN_IMPROVEMENT bin owning such work is given its dispatch intent here,
  * outside the page. Nothing is widened: the bin must still be dispatchable
  * (attempts, fire backoff, goal hold), admitted by purpose and hold claimable
  * work, the intent is the ordinary one keyed on (bin, generation), and the
  * router decides the surface at the fire. The free lane keeps first claim for
- * the hour. Each hand-off is a `DISPATCH_IMPROVEMENT_HANDOFF` bin event, so the
+ * that half. Each hand-off is a `DISPATCH_IMPROVEMENT_HANDOFF` bin event, so the
  * next reading can tell a fed bin from a stranded one.
  */
 export async function handOffStuckImprovementResearch(now: Date = new Date()): Promise<string[]> {
   const { IMPROVEMENT_RESEARCH_ITEM } = await import('../improvement/activation.ts');
-  const { IMPROVEMENT_RESEARCH_STUCK_MINUTES } = await import('../../domain/improvement.ts');
-  const stuckSince = new Date(now.getTime() - IMPROVEMENT_RESEARCH_STUCK_MINUTES * 60_000).toISOString();
+  const waitMinutes = await improvementHandoffMinutes();
+  const stuckSince = new Date(now.getTime() - waitMinutes * 60_000).toISOString();
   const rows = await getDb().all<{ id: string }>(
     `SELECT DISTINCT b.id AS id FROM bins b
        JOIN work_items w ON (w.bin_id = b.id OR (b.orchestration_id IS NOT NULL AND w.orchestration_id = b.orchestration_id))
@@ -321,7 +334,7 @@ export async function handOffStuckImprovementResearch(now: Date = new Date()): P
       orchestrationId: bin.orchestrationId,
       leaseGeneration: bin.leaseGeneration,
       outcome: 'PENDING',
-      reason: `improvement research claimable for ${IMPROVEMENT_RESEARCH_STUCK_MINUTES} min with no free-lane claim; offered to the Claude send pass`,
+      reason: `improvement research claimable for ${waitMinutes} min with no free-lane claim; offered to the Claude send pass before the idle record`,
     });
     handed.push(bin.id);
   }
@@ -388,6 +401,19 @@ export async function dispatchTick(
       }
     }
     /*
+     * Improvement research the free lane has left alone for half the
+     * activation's stuck window is offered to the Claude send pass, which
+     * BRAIN_IMPROVEMENT bins are already admitted to (§84). Asked before the
+     * activation fallback below, whose recovery records the idle defect at the
+     * full window, so the remedy acts first. See
+     * `handOffStuckImprovementResearch`.
+     */
+    try {
+      await handOffStuckImprovementResearch();
+    } catch (error) {
+      console.warn('[dispatch] improvement research hand-off failed:', (error as Error).message);
+    }
+    /*
      * §87's fallback: the improvement pass of the Russell tick evaluates the
      * free-lane research activation every ten minutes. If it has not for half
      * an hour (the tick died, was shed, or never started), this evaluates it
@@ -399,17 +425,6 @@ export async function dispatchTick(
       await activationFallback();
     } catch (error) {
       console.warn('[dispatch] improvement activation fallback failed:', (error as Error).message);
-    }
-    /*
-     * And the improvement research the free lane has left alone for the
-     * activation's stuck window is offered to the Claude send pass, which
-     * BRAIN_IMPROVEMENT bins are already admitted to (§84). See
-     * `handOffStuckImprovementResearch`.
-     */
-    try {
-      await handOffStuckImprovementResearch();
-    } catch (error) {
-      console.warn('[dispatch] improvement research hand-off failed:', (error as Error).message);
     }
     /*
      * Throughput self-correction, each bounded by its own interval: account

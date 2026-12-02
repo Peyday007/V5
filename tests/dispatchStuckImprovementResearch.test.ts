@@ -38,7 +38,7 @@ import { createLayer } from '../server/repos/layers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createResearchGoal } from '../server/repos/russellAuthority.ts';
 import { IMPROVEMENT_RESEARCH_STUCK_MINUTES } from '../server/domain/improvement.ts';
-import { handOffStuckImprovementResearch } from '../server/services/dispatch/loop.ts';
+import { handOffStuckImprovementResearch, improvementHandoffMinutes } from '../server/services/dispatch/loop.ts';
 
 let play: TestProject;
 let seq = 0;
@@ -197,12 +197,28 @@ describe('improvement research the free lane left unclaimed', () => {
     expect(await handoffs(ahead.binId)).toHaveLength(0);
   });
 
-  it('leaves the free lane its hour', async () => {
+  it('leaves the free lane first claim for the hand-off window', async () => {
     const ours = await packet(brainId, brainLayer, 'Improve: fresh', 5);
     await ownedByImprovement(brainId, ours);
-    await stuck(ours, IMPROVEMENT_RESEARCH_STUCK_MINUTES - 10);
+    await stuck(ours, (await improvementHandoffMinutes()) - 5);
     expect(await handOffStuckImprovementResearch()).toEqual([]);
     expect(await listDispatchesForBin(ours.binId)).toHaveLength(0);
+  });
+
+  it('hands off before the activation records idle capacity, not at the same moment (review finding F4)', async () => {
+    // `recoverIfStuck` records IDLE_WITH_EXECUTABLE_WORK once research has waited IMPROVEMENT_RESEARCH_STUCK_MINUTES.
+    // The hand-off used that same window, so every stuck episode was recorded before the remedy could act.
+    const window = await improvementHandoffMinutes();
+    expect(window).toBeGreaterThan(0);
+    expect(window).toBeLessThan(IMPROVEMENT_RESEARCH_STUCK_MINUTES);
+    const ours = await packet(brainId, brainLayer, 'Improve: before the record', 5);
+    await ownedByImprovement(brainId, ours);
+    // Inside the activation's window (no idle record yet), past the hand-off window: the work is offered now.
+    await stuck(ours, IMPROVEMENT_RESEARCH_STUCK_MINUTES - 1);
+    expect(await handOffStuckImprovementResearch()).toEqual([ours.binId]);
+    expect(await listDispatchesForBin(ours.binId)).toHaveLength(1);
+    const [event] = await handoffs(ours.binId);
+    expect(event?.reason).toMatch(new RegExp(`claimable for ${window} min .*before the idle record`));
   });
 
   it('does not hand off research the free lane is working', async () => {
