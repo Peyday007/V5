@@ -843,7 +843,19 @@ async function runBundle(input: {
       if (error instanceof ResearchCancelled) throw error;
       // Acceptance held by the instruction referee is not this fragment's failure: nothing was decided, no attempt is
       // spent, and the next run asks again (the hold is already recorded with its reason).
-      if (error instanceof AcceptanceHeldError) continue;
+      // Instruction fidelity release 03: a fragment produced under a superseded objective (STALE_INTENT, UNBOUND) is never
+      // accepted, so holding it would leave it stuck for ever. It is blocked with that reason, and the packet's existing
+      // repair planning re-creates the question under the governing objective (its new fragment is stamped at dispatch).
+      // An unreadable objective or referee still only holds: nothing is decided until compliance can be established.
+      if (error instanceof AcceptanceHeldError) {
+        if (error.code === 'STALE_INTENT' || error.code === 'UNBOUND') {
+          const message = `instruction referee: ${error.code} — ${error.reason ?? 'produced under a superseded objective'}; redone under the governing objective`;
+          await blockFragment(fragment.id, { blockedReason: message });
+          await recordFragmentOutcome(job.id, fragment.id, 'BLOCKED', message);
+          results.set(fragment.id, failedGate(message));
+        }
+        continue;
+      }
       // One fragment failing inside a shared job is that fragment's problem.
       const message = error instanceof Error ? error.message : String(error);
       await blockFragment(fragment.id, { blockedReason: message });

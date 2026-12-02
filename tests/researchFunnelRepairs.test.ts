@@ -83,7 +83,8 @@ describe('F-03: research selection reads each goal’s own stored terms', () => 
     await question(capital, 'Price');
     const both = await opening('Remote bookkeeping cleanup for SaaS startups', 'CONTRACT');
     await question(both, 'Price');
-    const huge = await opening('Enterprise data-platform migration', 'CONTRACT', { price_cents: 10_000_000_000 });
+    // Above both goals' targets, and inside a Postgres INTEGER (price_cents is INTEGER on that backend; 10_000_000_000 overflowed it).
+    const huge = await opening('Enterprise data-platform migration', 'CONTRACT', { price_cents: 2_000_000_000 });
     await question(huge, 'Payer');
 
     await runResearchFunnel(remote, new Date(), noReconsider);
