@@ -257,7 +257,12 @@ async function openEpisodes(anchor: string, nowMs: number): Promise<Map<string, 
 
 async function readDuplicateWork(): Promise<NonNullable<CoordinatorReadings['duplicateWork']>> {
   const rows = await getDb().all<{ work_type: string; payload: string; n: number }>(
-    `SELECT work_type, payload, COUNT(*) AS n FROM work_items WHERE state IN ('QUEUED', 'LEASED') GROUP BY work_type, payload HAVING COUNT(*) > 1 ORDER BY n DESC LIMIT 10`,
+    // An item's identity is its payload with its own keys (2026-12-02, production: 4,984 RESEARCH_FRAGMENT items
+    // shared the payload '{}' and differed by fragment, which read as duplicates).
+    `SELECT work_type, payload, COUNT(*) AS n FROM work_items
+      WHERE state IN ('QUEUED', 'LEASED') AND (payload <> '{}' OR correlation_id IS NOT NULL)
+      GROUP BY work_type, payload, correlation_id, fragment_id, orchestration_id, bundle_key
+     HAVING COUNT(*) > 1 ORDER BY n DESC LIMIT 10`,
     [],
   );
   const { createHash } = await import('node:crypto');
@@ -294,9 +299,10 @@ export async function readExecution(nowMs: number): Promise<import('../../domain
   const names = ids.length ? await getDb().all<{ id: string; name: string }>(`SELECT id, name FROM workers WHERE id IN (${ids.map(() => '?').join(', ')})`, ids) : [];
   let serving: import('../../domain/coordinator.ts').ExecutionReadings['serving'] = null;
   try {
-    const { processInstanceId } = await import('../infra/incidents.ts');
-    const id = processInstanceId();
-    const row = await getDb().get<{ started_at: string; alive_at: string; readings: string | null }>('SELECT started_at, alive_at, readings FROM runtime_liveness WHERE instance_id = ?', [id]);
+    // The serving Brain is the newest liveness row (2026-12-02: read from the admin CLI, its own process id named a
+    // process with no liveness row, not the server).
+    const row = (await getDb().get<{ instance_id: string; started_at: string; alive_at: string; readings: string | null }>('SELECT instance_id, started_at, alive_at, readings FROM runtime_liveness ORDER BY alive_at DESC LIMIT 1', []));
+    const id = row?.instance_id ?? null;
     let revision: string | null = process.env['BRAIN_REVISION'] ?? null;
     try { revision = revision ?? ((JSON.parse(row?.readings ?? '{}') as { revision?: string }).revision ?? null); } catch { /* env revision stands */ }
     serving = { revision, instanceId: id, startedAt: row?.started_at ?? null, aliveAt: row?.alive_at ?? null };
@@ -332,6 +338,29 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
   try {
     const anchor = await coordinatorAnchor();
     const now = new Date(nowMs).toISOString();
+    // The coordinator's own small reads come first (2026-12-02, production: the heavy reads spent the budget and left
+    // routed findings, cadence and delivery rows unread, which would have re-routed every finding).
+    let statusEvents: TeamStatusEventV1[] = [];
+    let routed: Record<string, string> = {};
+    let resumptions: Record<string, string> = {};
+    let lastPassAt: string | null = null;
+    let notices: NoticeReading[] = [];
+    let cadence = EXISTING_OWNER_CADENCE;
+    let previous: ReportSnapshot | null = null;
+    if (anchor) {
+      statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), missing, 'team status events');
+      routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), missing, 'routed findings');
+      // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
+      resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).filter((r) => !String(parse(r.payload)['outcome'] ?? '').startsWith('refused')).reverse().map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), missing, 'resumptions');
+      lastPassAt = await safe(null, async () => (await anchorEvents(anchor, COORDINATION_EVENTS.pass, isoDaysAgo(nowMs, 30), 1))[0]?.created_at ?? null, missing, 'last coordinator pass');
+      notices = await safe([], () => readNotices(anchor, nowMs), missing, 'owner notice delivery rows');
+      cadence = await safe(EXISTING_OWNER_CADENCE, () => readCadence(anchor), missing, 'cadence');
+      previous = await safe(null, async () => {
+        const { OWNER_NOTICE_EVENTS } = await import('../ownerNotices.ts');
+        const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND payload LIKE ? ORDER BY entity_id DESC LIMIT 1`, [anchor, OWNER_NOTICE_EVENTS.COORDINATION, '%"status":"READY"%']);
+        return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
+      }, missing, 'previous report');
+    } else missing.push('anchor project (no project exists)');
     const { storedIntents } = await import('../intent/gate.ts');
     const intents = await safe([], async () => {
       const { intents: all } = await storedIntents();
@@ -357,29 +386,8 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     )).map((x) => ({ id: x.id, state: x.state, startedAt: x.started_at, reachedTools: /brain_operator_/.test(x.tool_calls ?? ''), error: x.error })), missing, 'operator runs');
     const pools = await safe([], async () => {
       const { brainUtilization } = await import('../engineering/watchdog.ts');
-      return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting }));
+      return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting, because: p.because }));
     }, missing, 'capacity pools');
-    let statusEvents: TeamStatusEventV1[] = [];
-    let routed: Record<string, string> = {};
-    let resumptions: Record<string, string> = {};
-    let lastPassAt: string | null = null;
-    let notices: NoticeReading[] = [];
-    let cadence = EXISTING_OWNER_CADENCE;
-    let previous: ReportSnapshot | null = null;
-    if (anchor) {
-      statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), missing, 'team status events');
-      routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), missing, 'routed findings');
-      // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
-      resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).filter((r) => !String(parse(r.payload)['outcome'] ?? '').startsWith('refused')).reverse().map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), missing, 'resumptions');
-      lastPassAt = await safe(null, async () => (await anchorEvents(anchor, COORDINATION_EVENTS.pass, isoDaysAgo(nowMs, 30), 1))[0]?.created_at ?? null, missing, 'last coordinator pass');
-      notices = await safe([], () => readNotices(anchor, nowMs), missing, 'owner notice delivery rows');
-      cadence = await safe(EXISTING_OWNER_CADENCE, () => readCadence(anchor), missing, 'cadence');
-      previous = await safe(null, async () => {
-        const { OWNER_NOTICE_EVENTS } = await import('../ownerNotices.ts');
-        const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND payload LIKE ? ORDER BY entity_id DESC LIMIT 1`, [anchor, OWNER_NOTICE_EVENTS.COORDINATION, '%"status":"READY"%']);
-        return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
-      }, missing, 'previous report');
-    } else missing.push('anchor project (no project exists)');
     return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns, lifecycle } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
@@ -500,9 +508,10 @@ export async function coordinatorPass(nowMs = Date.now(), opts: { budgetMs?: num
   const view = deriveView(readings);
   const routed: string[] = [];
   const resumed: string[] = [];
+  const routedRead = !readings.missing.some((m) => m.startsWith('routed findings ('));
   for (const f of view.findings) {
     try {
-      if (await routeFinding(anchor, f, readings.routed)) routed.push(f.key);
+      if (routedRead && await routeFinding(anchor, f, readings.routed)) routed.push(f.key);
       if (await resumeAffected(anchor, f, nowMs, readings.resumptions)) resumed.push(f.key);
     } catch (error) {
       readings.missing.push(`acting on ${f.key} (${String((error as Error)?.message ?? error).slice(0, 120)})`);
@@ -511,7 +520,7 @@ export async function coordinatorPass(nowMs = Date.now(), opts: { budgetMs?: num
   const closed = readings.missing.length ? [] : await closeCleared(anchor, view, readings);
   const report = await reportIfDue(anchor, view, readings, previous, nowMs);
   const fresh = await openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))).catch(() => readings.routed);
-  const escalations = await escalate(anchor, view, readings.cadence, fresh);
+  const escalations = routedRead ? await escalate(anchor, view, readings.cadence, fresh) : [];
   await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: 'coordinator.pass', eventType: COORDINATION_EVENTS.pass, payload: { findings: view.findings.length, routed: routed.length, resumed: resumed.length, closed: closed.length, report: report?.noticeId ?? null, escalations: escalations.length, partial: readings.missing.slice(0, 10) } });
   return { at: readings.now, routed, resumed, closed, report, escalations, partial: readings.missing, view };
 }

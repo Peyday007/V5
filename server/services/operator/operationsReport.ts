@@ -563,9 +563,9 @@ export async function buildOperationsReport(
     const recentRuns = await safe([], () => getDb().all<{ tool_calls: string | null; state: string }>(`SELECT tool_calls, state FROM operator_runs WHERE started_at >= ? AND started_at <= ? AND state IN ('DONE', 'FAILED')`, [accessSince, end]), missing, 'operator tool access');
     const hermesToolAccess = unread(missing, 'operator tool access') ? null : { runs: recentRuns.length, reached: recentRuns.filter((x) => /brain_operator_/.test(x.tool_calls ?? '')).length, since: accessSince };
     const serving = await safe(null, async () => {
-      const { processInstanceId } = await import('../infra/incidents.ts');
-      const id = processInstanceId();
-      const row = await getDb().get<{ started_at: string; alive_at: string; readings: string | null }>('SELECT started_at, alive_at, readings FROM runtime_liveness WHERE instance_id = ?', [id]);
+      // The serving Brain is the newest liveness row, whichever process asks.
+      const row = (await getDb().get<{ instance_id: string; started_at: string; alive_at: string; readings: string | null }>('SELECT instance_id, started_at, alive_at, readings FROM runtime_liveness ORDER BY alive_at DESC LIMIT 1', []));
+      const id = row?.instance_id ?? null;
       let revision: string | null = process.env['BRAIN_REVISION'] ?? null;
       try { revision = revision ?? ((JSON.parse(row?.readings ?? '{}') as { revision?: string }).revision ?? null); } catch { /* the env revision stands */ }
       return { revision, instanceId: id, aliveAt: row?.alive_at ?? null, startedAt: row?.started_at ?? null };
