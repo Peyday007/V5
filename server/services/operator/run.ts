@@ -270,10 +270,14 @@ export interface OperatorResult {
  * and were recorded DONE; the hourly report then printed that summary as Hermes' state). It is a failed run with the
  * reason, never a finished one.
  */
-export function toolAccessFailure(result: Pick<OperatorResult, 'toolCalls' | 'error' | 'preflight' | 'mcpLog'>): string | null {
+export function toolAccessFailure(result: Pick<OperatorResult, 'toolCalls' | 'error' | 'preflight' | 'mcpLog'> & { final?: string | null }): string | null {
   if (result.error) return null;
   const brainCalls = result.toolCalls.filter((c) => c.tool.includes('brain_operator_'));
   if (brainCalls.length > 0) return null;
+  // A different cause with the same symptom (production 2026-12-02, opr_569c7268): the tools were listed, and the model
+  // wrote a tool call as its answer text instead of making it. That is a model tool-call failure, not tool access.
+  const asText = /^\s*\{\s*"name"\s*:\s*"(?:mcp__brain__)?(brain_operator_[a-z_]+)"/.exec(result.final ?? '');
+  if (asText) return `the model wrote a call to ${asText[1]} as text instead of making it (a model tool-call failure, not tool access); preflight: ${result.preflight ?? 'not reported'}`.slice(0, 500);
   const log = (result.mcpLog ?? []).slice(-3).join(' | ');
   return `the operator reached none of its Brain operator tools (${result.toolCalls.length ? `called only ${[...new Set(result.toolCalls.map((c) => c.tool))].join(', ')}` : 'no tool calls'}); preflight: ${result.preflight ?? 'not reported'}${log ? `; Hermes MCP log: ${log}` : ''}`.slice(0, 500);
 }
