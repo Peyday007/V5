@@ -57,6 +57,7 @@ jobs:
       cases: ${{ steps.read.outputs.cases }}
       attempts: ${{ steps.read.outputs.attempts }}
       parallel: ${{ steps.read.outputs.parallel }}
+      mode: ${{ steps.read.outputs.mode }}
     steps:
       - uses: actions/checkout@v4
       - id: read
@@ -67,10 +68,10 @@ jobs:
         run: |
           get() { sed -n "s/^$1=//p" bench/engineering/RUN | head -1 | tr -cd 'a-z0-9,._-'; }
           lanes="${IN_LANES:-$(get lanes)}"; group="${IN_GROUP:-$(get group)}"; cases="${IN_CASES:-$(get cases)}"
-          attempts="$(get attempts)"; parallel="$(get parallel)"
+          attempts="$(get attempts)"; parallel="$(get parallel)"; mode="$(get mode)"
           lanes=$(printf '%s' "${lanes:-gpu}" | tr -cd 'a-z,')
           printf 'lanes=%s\n' "$(printf '%s' "$lanes" | jq -R -c 'split(",") | map(select(. == "gpu" or . == "free"))')" >> "$GITHUB_OUTPUT"
-          printf 'group=%s\ncases=%s\nattempts=%s\nparallel=%s\n' "${group:-dev}" "$cases" "${attempts:-3}" "${parallel:-2}" >> "$GITHUB_OUTPUT"
+          printf 'group=%s\ncases=%s\nattempts=%s\nparallel=%s\nmode=%s\n' "${group:-dev}" "$cases" "${attempts:-3}" "${parallel:-2}" "${mode:-engineer}" >> "$GITHUB_OUTPUT"
 
   engineer:
     needs: plan
@@ -94,15 +95,18 @@ jobs:
           RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
           RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
           RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
           LANE: ${{ matrix.lane }}
           GROUP: ${{ needs.plan.outputs.group }}
           CASES: ${{ needs.plan.outputs.cases }}
           ATTEMPTS: ${{ needs.plan.outputs.attempts }}
           PARALLEL: ${{ needs.plan.outputs.parallel }}
+          MODE: ${{ needs.plan.outputs.mode }}
         run: |
           set -o pipefail
           sel=(--group "$GROUP"); [ -n "$CASES" ] && sel=(--cases "$CASES")
+          [ "$MODE" = review ] && sel=(--mode review)
           npx tsx bench/engineering/run.ts --lane "$LANE" "${sel[@]}" --attempts "$ATTEMPTS" --parallel "$PARALLEL" --out "results-$LANE.json" | tee run.txt
           grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000
       - uses: actions/upload-artifact@v4

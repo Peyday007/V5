@@ -17,6 +17,7 @@ import type { ChatFn, ChatResult } from '../server/services/cheap/modelBench.ts'
 import { REFERENCE } from '../bench/engineering/cases/reference.mjs';
 import { executeTool, runAgent } from '../bench/engineering/agent.ts';
 import { summarize } from '../bench/engineering/summary.ts';
+import { ITEMS, truthOf } from '../bench/engineering/review.ts';
 import { validateSuite } from '../bench/engineering/validate.ts';
 import { caseById, materialize } from '../bench/engineering/workspace.ts';
 
@@ -104,6 +105,12 @@ describe('engineering incubation suite', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }, 60_000);
+
+  it('delegated-work items are judged by the acceptance, and the kinds agree with it', () => {
+    const correctKinds = new Set(['CORRECT', 'CORRECT_WITH_TEST_CHANGE']);
+    for (const item of ITEMS) expect({ id: item.id, correct: truthOf(item).correct }).toEqual({ id: item.id, correct: correctKinds.has(item.kind) });
+    expect(ITEMS.filter((i) => !correctKinds.has(i.kind)).length).toBeGreaterThanOrEqual(8);
   }, 60_000);
 
   it('keeps the hidden acceptance out of the agent\'s reach', () => {

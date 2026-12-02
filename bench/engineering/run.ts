@@ -12,9 +12,11 @@
  */
 import { rmSync, writeFileSync } from 'node:fs';
 import { chatFor, type BenchEndpoint } from '../../server/services/cheap/modelBench.ts';
+import { findPod } from '../../server/services/cheap/runpodRestore.ts';
 import { runAgent, type AgentRun } from './agent.ts';
 import { ALL_CASES, materialize } from './workspace.ts';
 import { summarize } from './summary.ts';
+import { ITEMS, reviewItem, summarizeReviews, type ReviewRun } from './review.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -39,6 +41,20 @@ export function endpointFor(lane: string): BenchEndpoint {
 async function main(): Promise<void> {
   const lane = arg('lane') ?? 'gpu';
   const endpoint = endpointFor(lane);
+  if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
+    // Brain's supervisor recreates its pod under the standing authorization, so the address a secret
+    // recorded goes stale; the live pod is found the way the hourly workflow finds it (never created).
+    try {
+      const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url });
+      if (pod) {
+        endpoint.url = pod.url;
+        if (pod.costPerHr !== null && pod.costPerHr !== undefined) endpoint.usdPerHour = pod.costPerHr;
+        console.log(`ENGINEERING-NOTE ${pod.log.join('; ')}`);
+      } else console.log('ENGINEERING-NOTE no live Brain pod found');
+    } catch (e) {
+      console.log(`ENGINEERING-NOTE pod lookup failed: ${(e as Error).message}`);
+    }
+  }
   if (lane === 'gpu') {
     // The pod's served model is what it says it serves, not what a secret last recorded.
     try {
@@ -48,6 +64,27 @@ async function main(): Promise<void> {
     } catch (e) {
       console.log(`ENGINEERING-NOTE could not list the pod's models: ${(e as Error).message}`);
     }
+  }
+  if (arg('mode') === 'review') {
+    const chat = chatFor(endpoint, fetch, 300_000);
+    const parallel = Math.max(1, Number(arg('parallel') ?? 2));
+    const queue = [...ITEMS];
+    const runs: ReviewRun[] = [];
+    console.log(`ENGINEERING-RUN mode=review lane=${lane} model=${endpoint.model} items=${queue.length}`);
+    await Promise.all(
+      Array.from({ length: parallel }, async () => {
+        for (let item = queue.shift(); item; item = queue.shift()) {
+          const r = await reviewItem(item, chat);
+          runs.push(r);
+          console.log(`ENGINEERING-REVIEW ${JSON.stringify({ lane, model: endpoint.model, ...r })}`);
+        }
+      }),
+    );
+    const summary = { mode: 'review', lane, model: endpoint.model, ...summarizeReviews(runs) };
+    console.log(`ENGINEERING-SUMMARY ${JSON.stringify(summary)}`);
+    const out = arg('out');
+    if (out) writeFileSync(out, JSON.stringify({ summary, runs }, null, 2));
+    return;
   }
   const ids = arg('cases')?.split(',').filter(Boolean);
   const group = arg('group');
