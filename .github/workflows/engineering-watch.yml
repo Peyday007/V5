@@ -57,6 +57,8 @@ jobs:
           node-version: '22'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Delegation to Factory goes through the operator terminal, the way factory.yml reaches it.
+      - uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Watch
         env:
           RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
@@ -65,6 +67,7 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -o pipefail
           git fetch -q origin production

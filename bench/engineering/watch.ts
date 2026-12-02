@@ -42,8 +42,13 @@ export interface BenchFailure {
 }
 
 /** Runs a command; only the harness's own git pushes get the token (`withToken`), never code the engineer touched. */
-function sh(dir: string, command: string, timeoutMs = 900_000, withToken = false): { status: number | null; out: string } {
-  const env = withToken ? { ...cleanEnv(), GITHUB_TOKEN: process.env['GITHUB_TOKEN'] ?? '', GITHUB_REPOSITORY: process.env['GITHUB_REPOSITORY'] ?? '' } : cleanEnv();
+function sh(dir: string, command: string, timeoutMs = 900_000, withToken: boolean | 'fly' = false): { status: number | null; out: string } {
+  const env =
+    withToken === 'fly'
+      ? { ...cleanEnv(), FLY_API_TOKEN: process.env['FLY_API_TOKEN'] ?? '' }
+      : withToken
+        ? { ...cleanEnv(), GITHUB_TOKEN: process.env['GITHUB_TOKEN'] ?? '', GITHUB_REPOSITORY: process.env['GITHUB_REPOSITORY'] ?? '' }
+        : cleanEnv();
   const r = spawnSync('bash', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env });
   return { status: r.status, out: stripAnsi(`${r.stdout ?? ''}${r.stderr ?? ''}`) };
 }
@@ -108,6 +113,23 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
   };
 }
 
+/** Commissions the handoff on the deployed Brain (scripts/engineering-delegate.sh) over the operator terminal. */
+export function delegate(handoff: ReturnType<typeof handoffOf>): Record<string, unknown> | null {
+  const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
+  if (!app || !process.env['FLY_API_TOKEN']) return { refused: 'no Fly app or FLY_API_TOKEN on this runner' };
+  const b64 = Buffer.from(JSON.stringify(handoff)).toString('base64');
+  const r = sh(process.cwd(), `timeout 600 flyctl ssh console --app "${app}" -C "sh -c 'echo ${b64} | sh /app/scripts/engineering-delegate.sh'" 2>&1`, 660_000, 'fly');
+  const m = /DELEGATE-RESULT (\{.*\})/.exec(r.out);
+  if (m) {
+    try {
+      return JSON.parse(m[1]!) as Record<string, unknown>;
+    } catch {
+      /* fall through */
+    }
+  }
+  return { refused: (/DELEGATE-REFUSED (.*)/.exec(r.out)?.[1] ?? r.out.slice(-300)).trim() };
+}
+
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
   return i === -1 ? undefined : process.argv[i + 1];
@@ -121,6 +143,31 @@ export function triedFromTags(lsRemote: string): Set<string> {
     if (m) out.add(`${m[1]}:${m[2]}:${m[3]}`);
   }
   return out;
+}
+
+/** Delegations already made, case → campaign id, from `engineering-delegated/<case>/<campaign>` tags. */
+export function delegatedFromTags(lsRemote: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const line of lsRemote.split('\n')) {
+    const m = /refs\/tags\/engineering-delegated\/([^/\s]+)\/(fcp_[a-z0-9]+)$/.exec(line.trim());
+    if (m) out.set(m[1]!, m[2]!);
+  }
+  return out;
+}
+
+/** What the watch hands Factory: the problem, its own engineer's best diagnosis, and the evidence of its attempts. */
+export function handoffOf(f: BenchFailure, problem: string, report: { root_cause?: string; root_cause_files?: string[] } | null, attempts: number, runId: string, feedback: string | null) {
+  return {
+    caseId: f.id,
+    title: `Feasibility case ${f.id} fails (${f.cls})`,
+    problem: feedback ? `${problem}\n\nA previous change did not meet it: ${feedback}` : problem,
+    evidence: `Engineering watch run ${runId}: bench/feasibility case ${f.id} observed "${f.observed}". The server-side engineer tried it ${attempts} time(s) on a production worktree without meeting the acceptance.`,
+    cause: report?.root_cause?.trim() || null,
+    ownerPaths: (report?.root_cause_files ?? []).filter((p) => /^(server|scripts)\//.test(p)).slice(0, 6),
+    acceptance: `npx tsx scripts/bench.ts --suite feasibility: case ${f.id} passes and no case that passes on production fails; the tests covering the changed files pass. The benchmark and its cases are not changed.`,
+    attempts,
+    runId,
+  };
 }
 
 /** The first failing, undelivered case with an untried (lane, method) — lanes and methods in preference order. */
@@ -150,7 +197,33 @@ async function main(): Promise<void> {
   );
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DISCOVER', ref, benchPassed: [...baseline.values()].filter(Boolean).length, benchTotal: baseline.size, failing: failures.map((f) => f.id), delivered: [...delivered] })}`);
 
+  // 1b. FOLLOW UP what was delegated: judge the Factory branch itself, never its report.
+  const delegated = delegatedFromTags(sh(checkout, 'git ls-remote --tags "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "engineering-delegated/*"', 120_000, true).out);
+  for (const [caseId, campaign] of delegated) {
+    if (delivered.has(caseId)) continue;
+    const branch = `factory/campaign/${campaign}`;
+    const has = sh(checkout, `git ls-remote --heads "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "${branch}"`, 120_000, true).out.trim();
+    if (!has) {
+      console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DELEGATED_WAITING', case: caseId, campaign, reason: 'Factory has not pushed a branch yet' })}`);
+      continue;
+    }
+    sh(checkout, `git fetch -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "${branch}:refs/remotes/factory/${campaign}"`, 300_000, true);
+    const wt = prepareWorktree(checkout, `refs/remotes/factory/${campaign}`, `judge-${caseId}`);
+    const v = judge(wt, caseId, baseline);
+    sh(checkout, `git worktree remove --force ${wt}`);
+    const failure = failures.find((f) => f.id === caseId);
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: v.outcomeAchieved ? 'DELEGATED_VERIFIED' : 'DELEGATED_REJECTED', case: caseId, campaign, branch, failing: [...v.acceptance.failing, ...v.regressions] })}`);
+    const tag = v.outcomeAchieved ? `engineering-verified/${caseId}/${campaign}` : null;
+    if (tag) sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" refs/remotes/factory/${campaign}:refs/tags/${tag} 2>&1`, 120_000, true);
+    else if (failure) {
+      // The follow-up assignment: the same defect reaches the same campaign, now carrying what the server observed.
+      const result = delegate(handoffOf(failure, problemOf(failure), null, 2, process.env['GITHUB_RUN_ID'] ?? 'local', `${branch} leaves ${[...v.acceptance.failing, ...v.regressions].join('; ')}`));
+      console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DELEGATED_FOLLOW_UP', case: caseId, campaign, result })}`);
+    }
+  }
+
   // 2. SELECT the first case nobody delivered, with a lane and method not already tried on it.
+  for (const caseId of delegated.keys()) delivered.add(caseId);
   const pick = choose(failures, delivered, tried, lanes, methods);
   if (!pick) {
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'IDLE', reason: failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case' })}`);
@@ -208,6 +281,20 @@ async function main(): Promise<void> {
     const tag = `engineering-tried/${next.id}/${lane}-${method}`;
     const t = sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/${tag} 2>&1`, 120_000, true);
     delivery = { ...delivery, triedTag: tag, tagPushed: t.status === 0 };
+  }
+  // The server's own engineer failed it with two different approaches: hand it to a stronger resource with what was learned.
+  const triesNow = [...tried].filter((t) => t.startsWith(`${next.id}:`)).length + 1;
+  if (!run.corrected && triesNow >= 2 && process.env['FLY_API_TOKEN']) {
+    const reported = [...run.attempts].reverse().find((a) => a.report)?.report ?? null;
+    // Where the engineer reported no cause, the files it actually changed still say where it looked.
+    const touched = [...new Set(run.attempts.flatMap((a) => a.verification.sourceChanged))];
+    const report = { root_cause: reported?.root_cause ?? '', root_cause_files: reported?.root_cause_files?.length ? reported.root_cause_files : touched };
+    const result = delegate(handoffOf(next, problem, report, triesNow * 3, process.env['GITHUB_RUN_ID'] ?? 'local', null));
+    delivery = { ...delivery, delegated: result };
+    const campaign = typeof result?.['campaignId'] === 'string' ? (result['campaignId'] as string) : null;
+    if (campaign && process.env['GITHUB_TOKEN']) {
+      sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/engineering-delegated/${next.id}/${campaign} 2>&1`, 120_000, true);
+    }
   }
   console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);

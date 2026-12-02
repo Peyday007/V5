@@ -202,3 +202,22 @@ describe('the engineering watch selects its own next problem', () => {
     delete process.env['GITHUB_TOKEN'];
   });
 });
+
+describe('the watch hands what it cannot fix to Factory, with what it learned', () => {
+  it('reads delegations from tags and builds a commission Brain\'s rules can route', async () => {
+    const { delegatedFromTags, handoffOf, problemOf } = await import('../bench/engineering/watch.ts');
+    const { diagnosisOf } = await import('../scripts/engineering-delegate.ts');
+    const { validateDiagnosis } = await import('../server/services/operator/director.ts');
+    expect([...delegatedFromTags('x\trefs/tags/engineering-delegated/prepay-05/fcp_abc123\n')]).toEqual([['prepay-05', 'fcp_abc123']]);
+    const f = { id: 'prepay-05', cls: 'PREPAYMENT_UNEVIDENCED', description: 'Negated deposit terms are arrears.', observed: 'expected REFUSE, observed ACCEPT: PREPAID' };
+    const h = handoffOf(f, problemOf(f), { root_cause: 'timingOfText reads "deposit" before it reads the negation, so negated prepayment terms read PREPAID', root_cause_files: ['server/services/cash/paymentTiming.ts', 'bench/feasibility/cases.ts'] }, 6, '123', null);
+    // The benchmark is never an owner path: Factory may not change the acceptance.
+    expect(h.ownerPaths).toEqual(['server/services/cash/paymentTiming.ts']);
+    const d = diagnosisOf(h);
+    expect(validateDiagnosis(d)).toBeNull();
+    expect(d.cause).toMatch(/negation/);
+    expect(d.recurrence).toBe(6);
+    // A follow-up carries what the server observed on the delegate's branch.
+    expect(handoffOf(f, problemOf(f), null, 2, '124', 'factory/campaign/fcp_x leaves bench prepay-05').problem).toMatch(/did not meet it: factory\/campaign\/fcp_x leaves bench prepay-05/);
+  });
+});

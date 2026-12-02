@@ -1,0 +1,74 @@
+/**
+ * Delegation from the engineering watch to Factory (and through it to Claude
+ * Code routine sessions), inside the deployed container.
+ *
+ *   echo <base64 json> | sh /app/scripts/engineering-delegate.sh
+ *
+ * The watch (`bench/engineering/watch.ts`, on a GitHub runner) found a failing
+ * benchmark case, tried it with the server-side models and failed. It hands
+ * the case over here with what its engineer established: the problem in the
+ * benchmark's own words, the cause and the owner paths when its engineer
+ * reported them, and the evidence (watch run, attempts). This calls the same
+ * `commission` the operator's `brain_operator_commission` tool calls (§109),
+ * under the owner's standing improvement order: Brain's rules decide whether
+ * that is ENGINEERING (cause established, owner paths named, recurred) or
+ * something else, and the same defect reaches the same campaign again. Nothing
+ * here approves, merges or deploys.
+ *
+ * Prints `DELEGATE-RESULT <json>` (the commission result) or `DELEGATE-REFUSED <reason>`.
+ */
+import { readFileSync } from 'node:fs';
+
+interface Handoff {
+  caseId: string;
+  title: string;
+  problem: string;
+  evidence: string;
+  cause: string | null;
+  ownerPaths: string[];
+  acceptance: string;
+  attempts: number;
+  runId: string;
+}
+
+export function diagnosisOf(h: Handoff) {
+  return {
+    goalId: null,
+    deficiency: 'CAPABILITY_BELOW_TARGET',
+    title: h.title.slice(0, 160),
+    observed: h.problem,
+    evidence: h.evidence,
+    cause: h.cause && h.cause.trim().length >= 20 ? h.cause.trim() : null,
+    ownerPaths: h.ownerPaths.slice(0, 8),
+    recurrence: Math.max(2, h.attempts),
+    expectedBenefit: `Feasibility benchmark case ${h.caseId} passes, so plans stop treating a hypothetical answer to a constraint as available.`,
+    acceptance: h.acceptance,
+    metric: null,
+    blocksGoal: false,
+    share: null,
+    proposed: 'ENGINEERING',
+    runId: `engineering-watch:${h.runId}`,
+  };
+}
+
+async function main(): Promise<void> {
+  const raw = readFileSync(0, 'utf8').trim();
+  let h: Handoff;
+  try {
+    h = JSON.parse(Buffer.from(raw, 'base64').toString('utf8')) as Handoff;
+  } catch {
+    console.log('DELEGATE-REFUSED the handoff is not base64 JSON');
+    process.exit(1);
+  }
+  const { commission } = await import('../server/services/operator/director.ts');
+  const result = await commission(diagnosisOf(h));
+  console.log(`DELEGATE-RESULT ${JSON.stringify(result)}`);
+  process.exit(0);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => {
+    console.log(`DELEGATE-REFUSED ${(e as Error).message.slice(0, 300)}`);
+    process.exit(1);
+  });
+}
