@@ -27,6 +27,14 @@ name: Engineering watch
 on:
   schedule:
     - cron: '23 */3 * * *'
+  # GitHub drops most scheduled runs here: from 10:19 to 22:40 on 2026-12-02 this cron was due four times and fired
+  # zero (every scheduled workflow in the repository shows the same thinning). The hourly cheap lane's completion is a
+  # second clock; the concurrency group below keeps at most one tick running and one waiting, so extra wake-ups cost
+  # nothing.
+  workflow_run:
+    workflows: ['Cheap lane']
+    types: [completed]
+    branches: [production]
   workflow_dispatch:
 
 permissions:
