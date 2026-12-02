@@ -38,9 +38,11 @@ const CORE_FIELDS: Record<string, readonly string[]> = {
   OFFER_AND_PRICE: ['price', 'revenueRange', 'priceCents', 'price_cents'],
   FULFILMENT: ['fulfillment', 'delivery', 'fulfilment', 'deliveryMethod'],
   PAYMENT: ['cashDates', 'timeToFirstCash', 'paymentTerms'],
-  ACQUISITION: ['channel', 'reachableChannel', 'acquisition', 'reach', 'conversion'],
-  DEMAND: ['demand', 'buyingSignal', 'volume', 'buyerCount'],
-  COSTS: ['directCost', 'costs', 'cost', 'capital', 'peakFunding'],
+  // Field names as production cards write them (2026-12-02 inventory run 46831827817: `access`, `buyingEvidence`,
+  // `buyerVolume`, `directCosts`, `requiredCapital`, `conversionRates` carried the evidence the first mapping missed).
+  ACQUISITION: ['access', 'channel', 'reachableChannel', 'acquisition', 'reach', 'conversionRates', 'conversion'],
+  DEMAND: ['buyingEvidence', 'buyerVolume', 'demand', 'buyingSignal', 'volume', 'buyerCount'],
+  COSTS: ['directCosts', 'requiredCapital', 'executionFixedCosts', 'directCost', 'costs', 'cost', 'capital', 'peakFunding'],
 };
 
 export async function researchInventory(now: Date = new Date()) {
@@ -74,8 +76,8 @@ export async function researchInventory(now: Date = new Date()) {
     const m = factsBy.get(o.id) ?? new Map();
     const out: Record<string, 'ESTABLISHED' | 'ESTIMATE' | 'UNKNOWN'> = {};
     for (const [link, fields] of Object.entries(CORE_FIELDS)) {
-      const hit = fields.map((f) => m.get(f)).find((x) => x && String(x.value ?? '').trim());
-      out[link] = !hit ? 'UNKNOWN' : hit.kind === 'EVIDENCE' || hit.kind === 'PERSON' ? 'ESTABLISHED' : 'ESTIMATE';
+      const present = fields.map((f) => m.get(f)).filter((x) => x && String(x.value ?? '').trim());
+      out[link] = !present.length ? 'UNKNOWN' : present.some((x) => x!.kind === 'EVIDENCE' || x!.kind === 'PERSON') ? 'ESTABLISHED' : 'ESTIMATE';
     }
     return out;
   };
