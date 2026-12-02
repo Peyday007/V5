@@ -82,6 +82,8 @@ export const PLANNING_EVENTS = {
   continuation: 'PLANNING_CONTINUATION',
   /** An independent reviewer's challenge of a proposed stop (`recordStopReview`). */
   stopReview: 'PLANNING_STOP_REVIEW',
+  /** A stored exclusion `carryStoredExclusions` could not carry, with the contract's refusal (recorded once per reason). */
+  carryRefused: 'PLANNING_CONTRACT_CARRY_REFUSED',
 } as const;
 
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
@@ -254,7 +256,9 @@ const CARRY_ACTOR: PlanExecutor = { kind: 'OPERATOR', id: 'brain:carry-stored-ex
  * DOMAIN_SPECULATION). This establishes the next version through `establishContract` with the missing stored exclusions
  * added: a narrowing only. No term is dropped or loosened, an exclusion the contract states and the record no longer
  * does is left as it is, and a contract that drops a stored exclusion is still refused. Returns what it added; when
- * `establishContract` refuses for another reason, nothing is added and the refusal is returned for the check to record.
+ * `establishContract` refuses for another reason, nothing is added, and the refusal is returned, logged and recorded on
+ * the goal (`PLANNING_EVENTS.carryRefused`, once per distinct reason) — every caller's pass reports it, whatever the
+ * caller does with the result, and the check that follows still records the mismatch.
  */
 export async function carryStoredExclusions(goalId: string): Promise<{ added: string[]; version: number | null; refused?: string }> {
   const prior = await currentContract(goalId);
@@ -266,8 +270,14 @@ export async function carryStoredExclusions(goalId: string): Promise<{ added: st
     const r = await establishContract({ goalId, words: prior.words, source: prior.source, terms: { ...prior.terms, exclusions: [...prior.terms.exclusions, ...missing] }, explanations: prior.explanations, actor: CARRY_ACTOR, carried: { exclusions: missing, why } });
     return { added: missing, version: r.contract.version };
   } catch (e) {
-    if (e instanceof PlanningRefusal) return { added: [], version: prior.version, refused: e.message };
-    throw e;
+    if (!(e instanceof PlanningRefusal)) throw e;
+    const refused = e.message;
+    console.warn(`[planning] goal ${goalId}: stored exclusion(s) ${missing.join(', ')} not carried into contract v${prior.version}: ${refused}`);
+    const last = (await events(goalId, PLANNING_EVENTS.carryRefused)).at(-1);
+    if (last?.detail['refused'] !== refused || last?.detail['contractDigest'] !== prior.digest) {
+      await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.carryRefused, summary: `Stored exclusion(s) ${missing.join(', ')} not carried into planning contract v${prior.version}: the contract refused it`, detail: { missing, refused, contractVersion: prior.version, contractDigest: prior.digest }, actorRef: actorOf(CARRY_ACTOR) });
+    }
+    return { added: [], version: prior.version, refused };
   }
 }
 

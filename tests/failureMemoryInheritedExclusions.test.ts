@@ -114,4 +114,47 @@ describe('a stored exclusion added after the contract was established', () => {
     await expect(svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't2', at: '2026-12-02' }, terms: terms({ exclusions: ['FREELANCE_BIDDING', 'WEBSITE_REPAIR'] }) as never, actor: AUTHOR }))
       .rejects.toThrow(/the stored goal excludes DOMAIN_SPECULATION; the contract must keep it/);
   }, 240_000);
+
+  it('a carry the contract refuses for another reason is reported on the goal, once per reason, and the check still records the defect', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { createGoal } = await import('../server/services/goals/decide.ts');
+    const { updateWorkstream, getWorkstream, workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    // One cash figure counted by two live goals on one ledger is refused (createGoal): the previous case's goal is archived.
+    const { getDb } = await import('../server/db/database.ts');
+    const { archiveWorkstream } = await import('../server/repos/register.ts');
+    for (const row of await getDb().all<{ id: string }>(`SELECT id FROM workstreams WHERE target_project_id = ? AND archived_at IS NULL AND cancelled_at IS NULL`, [world.projectId])) await archiveWorkstream(row.id, 'test: one live cash goal per ledger');
+    const words = 'Collect $4,000 in customer payments within 30 days. Maximum total spending: $500. Maximum cumulative spending before proof of demand: $200.';
+    const g = await createGoal({ projectId: world.projectId, objective: words, actorRef: `person:${world.userId}`, userId: world.userId });
+    if (!g.ok) throw new Error(`goal not created: ${g.reason}`);
+    const goalId = g.goal.id;
+    expect((await svc.storedTerms(goalId)).ownerPhysicalWork).toBe('UNSTATED');
+    await svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-12-01' }, terms: terms({ targetCents: 400_000, ownerPhysicalWork: 'UNSTATED', exclusions: (await svc.storedTerms(goalId)).exclusions ?? [] }) as never, actor: AUTHOR });
+
+    // The record gains an exclusion and, in the same edit, forbids owner physical work: the carry alone cannot satisfy the
+    // contract check (it narrows exclusions only, never another term), so establishContract refuses it.
+    const goal = await getWorkstream(goalId);
+    await updateWorkstream(goalId, { intent: `${goal!.intent}\nNo high-priced domain speculation. No physical work by the owner.` });
+    const stored = await svc.storedTerms(goalId);
+    expect(stored.exclusions).toContain('DOMAIN_SPECULATION');
+    expect(stored.ownerPhysicalWork).toBe('FORBIDDEN');
+
+    const r = await svc.carryStoredExclusions(goalId);
+    expect(r.added).toEqual([]);
+    expect(r.version).toBe(1);
+    expect(r.refused).toMatch(/ownerPhysicalWork/);
+    const refusals = async () => workstreamEventsOfKind(goalId, svc.PLANNING_EVENTS.carryRefused, '1970-01-01T00:00:00.000Z', 50);
+    expect(await refusals()).toHaveLength(1);
+    const [row] = await refusals();
+    expect(row!.detail).toMatchObject({ missing: ['DOMAIN_SPECULATION'], contractVersion: 1 });
+    expect(String(row!.detail['refused'])).toMatch(/ownerPhysicalWork/);
+
+    // Through both entry points' path: the planning pass reports the same refusal without a second row, the contract is
+    // unchanged, and the check still records the unsourced terms as a defect (nothing is hidden).
+    await svc.continuePlanning(goalId);
+    expect(await refusals()).toHaveLength(1);
+    expect((await svc.currentContract(goalId))!.version).toBe(1);
+    const found = await detected(goalId);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found.map((f) => f.detail ?? '').join(' ')).toMatch(/DOMAIN_SPECULATION/);
+  }, 240_000);
 });
