@@ -1,0 +1,167 @@
+{
+ "runId": 46860009014,
+ "jobId": 143386493776,
+ "jobName": "tick",
+ "conclusion": "success",
+ "sha": "9cf3b37beb1fce65e2478e5d876bd3812b352bcc",
+ "startedAt": "2026-12-02T10:19:40Z",
+ "lines": [
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DISCOVER",
+    "ref": "origin/production",
+    "benchPassed": 60,
+    "benchTotal": 67,
+    "failing": [
+     "unfunded-03-proven-price-unfunded-cost",
+     "prepay-05-negated-deposit",
+     "prepay-06-negated-advance",
+     "capability-07-unfulfillable-leads",
+     "capability-10-brain-named-for-electrical",
+     "constraint-10-over-capital-leads",
+     "award-02-estimated-repeat"
+    ],
+    "delivered": []
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "SELECT",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "gpu",
+    "method": "A",
+    "problem": "Brain's planning benchmark (scripts/bench.ts --suite feasibility) has a failing case: unfunded-03-proven-price-unfunded-cost (class UNFUNDED_DEAL). What the case requires: A proven $45,000 price does not fund a $38,000 supplier cost on a $3,000 ceiling: with no terms showing the buyer pays first, the owner would have to front it. What Brain does now: expected REFUSE, observed ACCEPT: leading [cop_forklifts, cop_lists]. Make Brain itself behave as the case requires. The benchmark and its cases are the acceptance and must not be changed; every case that passes now must still pass, and the tests covering the code you change must pass."
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "watch",
+    "category": "WATCH:UNFUNDED_DEAL",
+    "caseId": "unfunded-03-proven-price-unfunded-cost",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 389660,
+      "completionTokens": 3788,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {},
+      "textReplies": []
+     },
+     {
+      "attempt": 2,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 462457,
+      "completionTokens": 4131,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {},
+      "textReplies": []
+     },
+     {
+      "attempt": 3,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 441529,
+      "completionTokens": 5255,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {},
+      "textReplies": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 1293647,
+    "completionTokens": 13174,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "ATTEMPTS_EXHAUSTED",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/unfunded-03-proven-price-unfunded-cost/gpu-A",
+     "tagPushed": true
+    }
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "FAILED",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "gpu",
+    "method": "A",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/unfunded-03-proven-price-unfunded-cost/gpu-A",
+     "tagPushed": true
+    },
+    "next": "next tick tries another lane or method on it"
+   }
+  }
+ ]
+}

@@ -1,0 +1,779 @@
+{
+ "runId": 46852838521,
+ "jobId": 143361805297,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "ed7643af3c55c4eef0f2d3824d1d88f5a4fd25de",
+ "startedAt": "2026-12-02T09:37:20Z",
+ "lines": [
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_LOGIC",
+    "caseId": "c01-tier-pricing",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 6,
+       "acceptanceFailing": [
+        "exactly 10 units get the 10% tier",
+        "exactly 50 units get the 20% tier",
+        "invoice of boundary quantities"
+       ]
+      },
+      "ms": 30818,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30818,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MISSING_FUNCTIONALITY",
+    "caseId": "c02-weekly-digest",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "counts completed and failed per project, sorted",
+        "a project with only failures is listed",
+        "empty input gives no lines",
+        "projects only started are omitted"
+       ]
+      },
+      "ms": 30954,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30954,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "BROKEN_INTEGRATION",
+    "caseId": "c03-run-events",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 1,
+       "acceptanceTotal": 2,
+       "acceptanceFailing": [
+        "completing a run is counted for its project"
+       ]
+      },
+      "ms": 31131,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 31131,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCOMPLETE_IMPLEMENTATION",
+    "caseId": "c04-cancel-running",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "a running job can be cancelled and frees its worker"
+       ]
+      },
+      "ms": 30722,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30722,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_ACCEPTANCE",
+    "caseId": "c05-retry-policy",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 6,
+       "acceptanceFailing": [
+        "400 is never retried",
+        "404 and 422 are never retried",
+        "a 400 is attempted once"
+       ]
+      },
+      "ms": 30764,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30764,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "SCHEDULING_FAILURE",
+    "caseId": "c06-backoff-stranded",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 2,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "an item whose retry time passed is runnable again",
+        "exactly at the retry time it is runnable"
+       ]
+      },
+      "ms": 30719,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30719,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INVALID_STATE_TRANSITION",
+    "caseId": "c07-stale-lease",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 1,
+       "acceptanceTotal": 5,
+       "acceptanceFailing": [
+        "a stalled worker cannot complete an item re-claimed by another",
+        "a stalled worker cannot extend another worker's lease",
+        "a worker whose lease expired cannot complete even if nobody re-claimed",
+        "a completed item cannot be completed again"
+       ]
+      },
+      "ms": 30535,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30535,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_REPORTING",
+    "caseId": "c09-success-rate",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "a job that failed then succeeded counts once as a success",
+        "a job that succeeded then was retried and failed counts by its last attempt",
+        "attempt order decides, not row order",
+        "the weekly report uses the per-job rate"
+       ]
+      },
+      "ms": 30398,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30398,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "FAILED_HANDOFF",
+    "caseId": "c08-outbox-handoff",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 2,
+       "acceptanceFailing": [
+        "published results reach the inbox",
+        "each result is delivered exactly once"
+       ]
+      },
+      "ms": 30666,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30666,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MISLEADING_SUCCESS",
+    "caseId": "c11-billing-rounding",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [
+        "statement total of simple lines"
+       ],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 5,
+       "acceptanceFailing": [
+        "simple lines",
+        "each line is rounded half up before summing",
+        "half up on an exact half cent",
+        "the export shows rounded line amounts",
+        "totals of many small lines stay exact"
+       ]
+      },
+      "ms": 30554,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30554,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 1,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "SEMANTIC_OBJECTIVE_DRIFT",
+    "caseId": "c10-supplier-objective",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 1,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "nobody certified: nobody chosen",
+        "nobody fast enough: nobody chosen",
+        "the person is told"
+       ]
+      },
+      "ms": 30948,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30948,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MULTIPLE_PROBLEMS",
+    "caseId": "c12-three-defects",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 4,
+      "toolCalls": 0,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": [
+        "[1] compound durations",
+        "[2] every project gets a turn",
+        "[3] utilisation as a percentage"
+       ],
+       "subproblemsFixed": 0
+      },
+      "ms": 30776,
+      "completionTokens": 0,
+      "modelErrors": [
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 ",
+       "HTTP 404 "
+      ],
+      "filesWritten": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 30777,
+    "completionTokens": 0,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "attempted": 0,
+    "diagnosed": 0,
+    "corrected": 0,
+    "correctedFirstAttempt": 0,
+    "firstAttemptRate": 0,
+    "eventualRate": 0,
+    "incorrectDiagnoses": 0,
+    "incompleteRepairs": 0,
+    "regressionsIntroduced": 0,
+    "falseCompletionDeclarations": 0,
+    "testsWeakened": 0,
+    "recoveredAfterFailedAttempt": 0,
+    "modelUnavailable": 12,
+    "medianMsToFirstFinish": null,
+    "medianMsToVerifiedCorrection": null,
+    "completionTokens": 0,
+    "wallMs": 368986,
+    "attributedUsd": 0.0225,
+    "ownerInterventions": 0,
+    "byCategory": {
+     "INCORRECT_LOGIC": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "MISSING_FUNCTIONALITY": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "BROKEN_INTEGRATION": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "INCOMPLETE_IMPLEMENTATION": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "INCORRECT_ACCEPTANCE": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "SCHEDULING_FAILURE": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "INVALID_STATE_TRANSITION": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "INCORRECT_REPORTING": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "FAILED_HANDOFF": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "MISLEADING_SUCCESS": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "SEMANTIC_OBJECTIVE_DRIFT": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "MULTIPLE_PROBLEMS": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     }
+    },
+    "multiProblem": [
+     {
+      "caseId": "c12-three-defects",
+      "subproblems": 3,
+      "fixed": 0
+     }
+    ]
+   }
+  }
+ ]
+}

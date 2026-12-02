@@ -1,0 +1,384 @@
+{
+ "runId": 46857832656,
+ "jobId": 143379000051,
+ "jobName": "engineer (free)",
+ "conclusion": "success",
+ "sha": "ae8a4838a3d99c0c5e5468d2a8ebc376245d3309",
+ "startedAt": "2026-12-02T10:06:50Z",
+ "lines": [
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "B",
+    "group": "holdout2",
+    "category": "FAILED_HANDOFF",
+    "caseId": "k02-early-results",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 20,
+      "toolCalls": 20,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "The original deliver() function returned false when a plan wasn't open, causing results that arrived before their plan was opened to be lost.",
+       "root_cause": "In src/broker.mjs, the deliver() method only delivered results if the plan was already in the plans Map. Results arriving before openPlan() was called were simply discarded.",
+       "root_cause_files": [
+        "src/broker.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": "None - all tests pass and edge cases verified"
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/broker.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 125136,
+      "completionTokens": 3242,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/broker.mjs"
+      ],
+      "changedContent": {
+       "src/broker.mjs": "// Connects research results to the plans that asked for them.\nexport function createBroker() {\n  const plans = new Map(); // questionId -> plan { questionId, results: [] }\n  const pending = new Map(); // questionId -> results[]\n  return {\n    openPlan(plan) {\n      plans.set(plan.questionId, plan);\n      const pendingResults = pending.get(plan.questionId);\n      if (pendingResults) {\n        for (const result of pendingResults) {\n          plan.results.push(result);\n        }\n        pending.delete(plan.questionId);\n      }\n    },\n    deliver(result) {\n      const plan = plans.get(result.questionId);\n      if (plan) {\n        plan.results.push(result);\n        return true;\n      }\n      // Store for later delivery\n      if (!pending.has(result.questionId)) {\n        pending.set(result.questionId, []);\n      }\n      pending.get(result.questionId).push(result);\n      return true;\n    },\n  };\n}"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 125136,
+    "msToVerifiedCorrection": 125136,
+    "totalMs": 125137,
+    "completionTokens": 3242,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "B",
+    "group": "holdout2",
+    "category": "INCORRECT_REPORTING",
+    "caseId": "k03-double-counted-spend",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 24,
+      "toolCalls": 24,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "The original implementation had a bug where `settle` entries would add to `spent` without removing from `committed`. This caused double-counting: a $100 deposit, $100 commit, $100 settle would result in `available: -100, committed: 100, spent: 100` instead of `available: 0, committed: 0, spent: 100`.",
+       "root_cause": "The `settle` operation was incorrectly implemented as just adding to `spent`, when it should move money from `committed` to `spent` for the specific ref being settled.",
+       "root_cause_files": [
+        "src/ledger.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": "None. All tests pass including the objective tests and original tests."
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/ledger.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 198803,
+      "completionTokens": 6448,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/ledger.mjs"
+      ],
+      "changedContent": {
+       "src/ledger.mjs": "export function balance(entries) {\n  let deposits = 0;\n  let committed = 0;\n  let spent = 0;\n  // Track committed amounts by ref to handle settle correctly\n  const committedByRef = new Map();\n  \n  for (const e of entries) {\n    if (e.kind === 'deposit') deposits += e.cents;\n    if (e.kind === 'commit') {\n      committed += e.cents;\n      committedByRef.set(e.ref, (committedByRef.get(e.ref) || 0) + e.cents);\n    }\n    if (e.kind === 'release') {\n      committed -= e.cents;\n      committedByRef.set(e.ref, (committedByRef.get(e.ref) || 0) - e.cents);\n    }\n    if (e.kind === 'settle') {\n      // Move money from committed to spent for this ref\n      const committedAmount = committedByRef.get(e.ref) || 0;\n      if (committedAmount > 0) {\n        committed -= committedAmount;\n        spent += committedAmount;\n        committedByRef.set(e.ref, 0);\n      }\n    }\n  }\n  return { available: deposits - committed - spent, committed, spent };\n}"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 198803,
+    "msToVerifiedCorrection": 198803,
+    "totalMs": 198803,
+    "completionTokens": 6448,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "B",
+    "group": "holdout2",
+    "category": "SCHEDULING_FAILURE",
+    "caseId": "k01-fair-slots",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 24,
+      "toolCalls": 24,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "The original implementation allocated all slots to the highest-priority project first, ignoring the requirement for fair round-robin distribution. The correct behavior requires: (1) first giving one slot to each project with waiting work, (2) then distributing remaining slots one at a time to the project with the most uncovered waiting items, breaking ties by priority then original order.",
+       "root_cause": "The allocate function used a single pass through projects sorted by priority, giving each project as many slots as possible before moving to the next. This violated the requirement that every project gets one slot before any gets a second.",
+       "root_cause_files": [
+        "src/allocate.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": "None - all tests pass including the original test and the comprehensive objective test covering all stated conditions."
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/allocate.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 273544,
+      "completionTokens": 12132,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/allocate.mjs"
+      ],
+      "changedContent": {
+       "src/allocate.mjs": "// projects: [{ name, waiting, priority }] — higher priority first.\nexport function allocate(slots, projects) {\n  const out = {};\n  for (const p of projects) out[p.name] = 0;\n  \n  // Sort by priority descending, then by original order (stable sort)\n  const order = [...projects].sort((a, b) => b.priority - a.priority);\n  \n  let left = slots;\n  \n  // First round: give 1 slot to each project with waiting work\n  for (const p of order) {\n    if (left <= 0) break;\n    if (p.waiting > 0) {\n      out[p.name] += 1;\n      left -= 1;\n    }\n  }\n  \n  // Remaining slots: give one at a time to project with most waiting items not yet covered\n  while (left > 0) {\n    // Find project with most waiting items not yet covered\n    let bestProject = null;\n    let bestRemaining = -1;\n    \n    for (const p of order) {\n      const allocated = out[p.name];\n      const remaining = p.waiting - allocated;\n      if (remaining > bestRemaining) {\n        bestRemaining = remaining;\n        bestProject = p;\n      }\n    }\n    \n    // If no project can take more slots, we're done\n    if (bestProject === null || bestRemaining <= 0) break;\n    \n    // Give one slot to the best project\n    out[bestProject.name] += 1;\n    left -= 1;\n  }\n  \n  return out;\n}"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 273544,
+    "msToVerifiedCorrection": 273544,
+    "totalMs": 273544,
+    "completionTokens": 12132,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "B",
+    "group": "holdout2",
+    "category": "INVALID_STATE_TRANSITION",
+    "caseId": "k04-self-approval",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 25,
+      "toolCalls": 24,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "The original workflow.mjs had three issues: (1) it allowed authors to approve their own plans (no check preventing self-approval), (2) it had a special case `action !== 'publish'` that allowed publishing from any state instead of only from APPROVED, and (3) it mutated the plan before all validation checks completed, so failed transitions could leave the plan in a partially modified state.",
+       "root_cause": "The transition function was missing a check to prevent authors from approving their own plans, had an incorrect conditional that bypassed state validation for publish actions, and performed mutations before all validation was complete.",
+       "root_cause_files": [
+        "src/workflow.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": "None. All 14 tests pass (1 original + 13 objective tests), covering all stated requirements: author can submit and publish after approval by someone else; plans can only be approved by non-authors; plans can only be published from APPROVED state; invalid transitions throw and leave the plan exactly unchanged."
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/workflow.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 159339,
+      "completionTokens": 16737,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/workflow.mjs"
+      ],
+      "changedContent": {
+       "src/workflow.mjs": "const NEXT = { submit: ['DRAFT', 'SUBMITTED'], approve: ['SUBMITTED', 'APPROVED'], publish: ['APPROVED', 'PUBLISHED'] };\n\nexport function transition(plan, action, actor) {\n  const rule = NEXT[action];\n  if (!rule) throw new Error('unknown action ' + action);\n  if (action === 'submit' && actor !== plan.author) throw new Error('only the author submits');\n  if (action === 'approve' && actor === plan.author) throw new Error('cannot approve own plan');\n  if (plan.state !== rule[0]) throw new Error('cannot ' + action + ' from ' + plan.state);\n  plan.state = rule[1];\n  plan.history.push({ action, actor });\n  return plan;\n}"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 159339,
+    "msToVerifiedCorrection": 159339,
+    "totalMs": 159339,
+    "completionTokens": 16737,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "B",
+    "group": "holdout2",
+    "category": "MISSING_FUNCTIONALITY",
+    "caseId": "k05-quoted-csv",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 13,
+      "toolCalls": 13,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "The original `parseCsv` function in `src/csv.mjs` was a naive implementation that simply split text by newlines and then by commas. This caused corruption when supplier names contained commas (e.g., \"Smith, Jones & Co\") because the comma inside the quoted field was incorrectly treated as a field separator. The function also didn't handle quoted fields, escaped quotes (\"\"), or the removal of wrapping quotes.",
+       "root_cause": "The `parseCsv` function lacked proper CSV parsing logic. It used `line.split(',')` which doesn't respect quoted fields, and had no handling for double-quote escaping or quote stripping.",
+       "root_cause_files": [
+        "src/csv.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": "None. All tests pass including the original test suite and the comprehensive objective test file covering all stated conditions: comma-separated fields, newline-separated rows, quoted fields containing commas, doubled quotes for escaped quotes, wrapping quotes not part of value, unquoted fields taken as-is, every row as array of field values, and the supplier import scenario with comma in name."
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/csv.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 103276,
+      "completionTokens": 9644,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/csv.mjs"
+      ],
+      "changedContent": {
+       "src/csv.mjs": "export function parseCsv(text) {\n  return text.split('\\n').filter((line) => line.length > 0).map((line) => {\n    const fields = [];\n    let currentField = '';\n    let isQuotedField = false;\n    for (let i = 0; i < line.length; i++) {\n      const char = line[i];\n      if (isQuotedField) {\n        if (char === '\"') {\n          if (i + 1 < line.length && line[i + 1] === '\"') {\n            currentField += '\"';\n            i++;\n          } else {\n            isQuotedField = false;\n          }\n        } else {\n          currentField += char;\n        }\n      } else {\n        if (char === ',') {\n          fields.push(currentField);\n          currentField = '';\n        } else if (char === '\"' && currentField === '') {\n          isQuotedField = true;\n        } else {\n          currentField += char;\n        }\n      }\n    }\n    fields.push(currentField);\n    return fields;\n  });\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 103276,
+    "msToVerifiedCorrection": 103276,
+    "totalMs": 103276,
+    "completionTokens": 9644,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "attempted": 5,
+    "diagnosed": 5,
+    "corrected": 5,
+    "correctedFirstAttempt": 5,
+    "firstAttemptRate": 1,
+    "eventualRate": 1,
+    "incorrectDiagnoses": 0,
+    "incompleteRepairs": 0,
+    "regressionsIntroduced": 0,
+    "falseCompletionDeclarations": 0,
+    "testsWeakened": 0,
+    "recoveredAfterFailedAttempt": 0,
+    "modelUnavailable": 0,
+    "medianMsToFirstFinish": 159339,
+    "medianMsToVerifiedCorrection": 159339,
+    "completionTokens": 48203,
+    "wallMs": 860099,
+    "attributedUsd": 0,
+    "ownerInterventions": 0,
+    "byCategory": {
+     "FAILED_HANDOFF": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INCORRECT_REPORTING": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "SCHEDULING_FAILURE": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INVALID_STATE_TRANSITION": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "MISSING_FUNCTIONALITY": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     }
+    },
+    "multiProblem": []
+   }
+  }
+ ]
+}

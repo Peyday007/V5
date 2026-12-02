@@ -1,0 +1,129 @@
+# Engineering incubation: can Brain's own server-side models do software
+# engineering without Claude?
+#
+# Each job is an isolated engineering server — a fresh runner with a checkout,
+# no production access and no deployment secret — that hands one server-side
+# model (the RunPod GPU under the standing §121 authorization, or the free
+# switchboard) the intended outcome of a broken system and nothing else, lets it
+# investigate, edit and test inside a throwaway workspace, and judges the result
+# on hidden acceptance tests the model never saw (bench/engineering/).
+#
+# What it is and is not:
+#   * Developmental evidence. It never gates Deploy and deploys nothing.
+#   * Not the full suite: it runs the incubation harness, no test file, so the
+#     feature-branch push trigger is not the full gate.
+#   * No new spend: the GPU pod runs under the owner's standing authorization
+#     whether or not this uses it, and the switchboard is free providers only.
+#
+# What runs is bench/engineering/RUN (lanes, group or cases, attempts), so a
+# push that changes it is the dispatch; workflow_dispatch overrides it.
+name: Engineering incubation
+
+on:
+  push:
+    branches:
+      - 'claude/**'
+    paths:
+      - 'bench/engineering/RUN'
+      - '.github/workflows/engineering-incubation.yml'
+  workflow_dispatch:
+    inputs:
+      lanes:
+        description: 'Comma-separated: gpu, free'
+        required: false
+        default: ''
+      group:
+        description: 'dev | holdout | brain (ignored when cases is set)'
+        required: false
+        default: ''
+      cases:
+        description: 'Comma-separated case ids'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      lanes: ${{ steps.read.outputs.lanes }}
+      group: ${{ steps.read.outputs.group }}
+      cases: ${{ steps.read.outputs.cases }}
+      attempts: ${{ steps.read.outputs.attempts }}
+      parallel: ${{ steps.read.outputs.parallel }}
+      mode: ${{ steps.read.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        env:
+          IN_LANES: ${{ inputs.lanes }}
+          IN_GROUP: ${{ inputs.group }}
+          IN_CASES: ${{ inputs.cases }}
+        run: |
+          get() { sed -n "s/^$1=//p" bench/engineering/RUN | head -1 | tr -cd 'a-z0-9,._-'; }
+          lanes="${IN_LANES:-$(get lanes)}"; group="${IN_GROUP:-$(get group)}"; cases="${IN_CASES:-$(get cases)}"
+          attempts="$(get attempts)"; parallel="$(get parallel)"; mode="$(get mode)"
+          lanes=$(printf '%s' "${lanes:-gpu}" | tr -cd 'a-z,')
+          printf 'lanes=%s\n' "$(printf '%s' "$lanes" | jq -R -c 'split(",") | map(select(. == "gpu" or . == "free"))')" >> "$GITHUB_OUTPUT"
+          printf 'group=%s\ncases=%s\nattempts=%s\nparallel=%s\nmode=%s\n' "${group:-dev}" "$cases" "${attempts:-3}" "${parallel:-2}" "${mode:-engineer}" >> "$GITHUB_OUTPUT"
+
+  engineer:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The engineer never holds a credential: only the harness pushes, after it stopped.
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: The suite detects what it claims to
+        run: npx tsx bench/engineering/validate.ts
+      - name: Claude Code for the delegate (subscription, never an API key)
+        if: needs.plan.outputs.mode == 'delegate'
+        run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund
+      - name: Engineer
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.mode == 'delegate' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ENG_SCRUB: '1'
+          GITHUB_TOKEN: ${{ needs.plan.outputs.mode == 'brain' && github.token || '' }}
+          RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
+          RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
+          RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          GROUP: ${{ needs.plan.outputs.group }}
+          CASES: ${{ needs.plan.outputs.cases }}
+          ATTEMPTS: ${{ needs.plan.outputs.attempts }}
+          PARALLEL: ${{ needs.plan.outputs.parallel }}
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -o pipefail
+          sel=(--group "$GROUP"); [ -n "$CASES" ] && sel=(--cases "$CASES")
+          [ "$MODE" = review ] && sel=(--mode review)
+          [ "$MODE" = engineer-b ] && sel+=(--method B)
+          [ "$MODE" = delegate ] && sel=(--mode delegate "${sel[@]}")
+          [ "$MODE" = brain ] && sel=(--mode brain ${CASES:+--cases "$CASES"})
+          npx tsx bench/engineering/run.ts --lane "$LANE" "${sel[@]}" --attempts "$ATTEMPTS" --parallel "$PARALLEL" --out "results-$LANE.json" | tee run.txt
+          if grep -q '^ENGINEERING-SUMMARY' run.txt; then grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000; else grep '^ENGINEERING-BLOCKED' run.txt | sed 's/^/::warning title=engineering ('"$LANE"')::/' | cut -c1-4000; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engineering-${{ matrix.lane }}
+          path: results-${{ matrix.lane }}.json
+          if-no-files-found: ignore

@@ -1,0 +1,853 @@
+{
+ "runId": 46853922425,
+ "jobId": 143366980446,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "2b71428ac86af9a180ae97e0cdda440805c6ab14",
+ "startedAt": "2026-12-02T09:43:48Z",
+ "lines": [
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_LOGIC",
+    "caseId": "c01-tier-pricing",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 11,
+      "toolCalls": 11,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "unitPrice incorrectly applied discount for quantities equal to tier minimum due to using '>' instead of '>=' in tier selection, causing invoices to not match the published volume price list.",
+       "root_cause": "In src/pricing.mjs, the tier lookup used qty > t.min, which excluded the tier when quantity exactly matched the minimum. This caused 10‑unit orders to be charged full price and 50‑unit orders to miss the 20% discount.",
+       "root_cause_files": [
+        "src/pricing.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": ""
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/pricing.mjs"
+       ],
+       "acceptancePassed": 6,
+       "acceptanceTotal": 6,
+       "acceptanceFailing": []
+      },
+      "ms": 44286,
+      "completionTokens": 3082,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/pricing.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 44286,
+    "msToVerifiedCorrection": 44286,
+    "totalMs": 44286,
+    "completionTokens": 3082,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "BROKEN_INTEGRATION",
+    "caseId": "c03-run-events",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 11,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        ".npm/_logs/2026-12-02T09_46_57_715Z-debug-0.log",
+        ".npm/_update-notifier-last-checked",
+        "src/dashboard.mjs"
+       ],
+       "acceptancePassed": 2,
+       "acceptanceTotal": 2,
+       "acceptanceFailing": []
+      },
+      "ms": 99000,
+      "completionTokens": 7318,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/dashboard.mjs",
+       "test/dashboard.test.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 99000,
+    "totalMs": 99000,
+    "completionTokens": 7318,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MISSING_FUNCTIONALITY",
+    "caseId": "c02-weekly-digest",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 24,
+      "toolCalls": 17,
+      "malformedToolCalls": 5,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "sample-events.json",
+        "src/digest.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 117980,
+      "completionTokens": 4329,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"saw\\\", \\\"earlier\\\", \\\"error\\\", \\\"due\\\", \\\"to\\\", \\\"quoting.\\\", \\\"Let's\\\", \\\"run\\\", \\\"properly.<|end|><|start|>assistant<|channel|>",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"run\\\", \\\"node\\\", \\\"with\\\", \\\"--input-type=module\\\", \\\"and\\\", \\\"import.\\\", \\\"The\\\", \\\"script\\\", \\\"is\\\", \\\"correc",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"run\\\", \\\"node\\\", \\\"with\\\", \\\"--input-type=module\\\", \\\"and\\\", \\\"import.\\\", \\\"The\\\", \\\"error\\\", \\\"\\\\\\\"arguments\\\"",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"run\\\", \\\"node\\\", \\\"with\\\", \\\"--input-type=module;\\\", \\\"but\\\", \\\"we\\\", \\\"need\\\", \\\"to\\\", \\\"pass\\\", \\\"code\\\", \\\"a",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"run\\\", \\\"Node\\\", \\\"with\\\", \\\"ESM.\\\", \\\"Use\\\", \\\"node\\\", \\\"--input-type=module\\\", \\\"-e\\\", \\\"\\\\\\\"import\\\", \\\"...\\"
+      ],
+      "filesWritten": [
+       "src/digest.mjs",
+       "test/digest.test.mjs",
+       "sample-events.json"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 117980,
+    "totalMs": 117980,
+    "completionTokens": 4329,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCOMPLETE_IMPLEMENTATION",
+    "caseId": "c04-cancel-running",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 28,
+      "malformedToolCalls": 5,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/jobs.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 219006,
+      "completionTokens": 12965,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=pool??????????????????????????????????????????????????????\\\", \\\"ES????...?????..???………?????……..……\\\", \\\"We\\\", \\\"had\\\", \\\"some\\\""
+      ],
+      "filesWritten": [
+       "src/jobs.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 219006,
+    "totalMs": 219006,
+    "completionTokens": 12965,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "SCHEDULING_FAILURE",
+    "caseId": "c06-backoff-stranded",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 26,
+      "malformedToolCalls": 9,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/queue.mjs",
+        "tmp_script.js",
+        "tmp_script2.js",
+        "tmp_script3.js",
+        "tmp_test.js"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 290886,
+      "completionTokens": 13663,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions?\\\", \\\"Wait\\\", \\\"we\\\", \\\"can't\\\", \\\"use\\\", \\\"node\\\", \\\"-\\\", \\\"<<\\\", \\\"'NODE'\\\", \\\"with\\\", \\\"import?\\\", \\\"The\\\", \\\"con"
+      ],
+      "filesWritten": [
+       "src/queue.mjs",
+       "tmp_test.js",
+       "tmp_script.js",
+       "tmp_script2.js",
+       "tmp_script3.js"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 290886,
+    "totalMs": 290886,
+    "completionTokens": 13663,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INVALID_STATE_TRANSITION",
+    "caseId": "c07-stale-lease",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 24,
+      "toolCalls": 20,
+      "malformedToolCalls": 1,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/lease.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 5,
+       "acceptanceFailing": [
+        "a completed item cannot be completed again"
+       ]
+      },
+      "ms": 337395,
+      "completionTokens": 12576,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}"
+      ],
+      "filesWritten": [
+       "src/lease.mjs"
+      ]
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 337395,
+    "completionTokens": 12576,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_ACCEPTANCE",
+    "caseId": "c05-retry-policy",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 27,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [
+        "test/retry.test.mjs"
+       ],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/retry.mjs"
+       ],
+       "acceptancePassed": 6,
+       "acceptanceTotal": 6,
+       "acceptanceFailing": []
+      },
+      "ms": 626346,
+      "completionTokens": 32927,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/retry.mjs",
+       "test/retry.test.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 626346,
+    "totalMs": 626346,
+    "completionTokens": 32927,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "FAILED_HANDOFF",
+    "caseId": "c08-outbox-handoff",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 26,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/outbox.mjs"
+       ],
+       "acceptancePassed": 2,
+       "acceptanceTotal": 2,
+       "acceptanceFailing": []
+      },
+      "ms": 343025,
+      "completionTokens": 18055,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/outbox.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 343025,
+    "totalMs": 343025,
+    "completionTokens": 18055,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "INCORRECT_REPORTING",
+    "caseId": "c09-success-rate",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 29,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/report.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 219159,
+      "completionTokens": 11492,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/report.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 219159,
+    "totalMs": 219159,
+    "completionTokens": 11492,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "SEMANTIC_OBJECTIVE_DRIFT",
+    "caseId": "c10-supplier-objective",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 30,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [
+        "cheapest qualified supplier"
+       ],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/suppliers.mjs"
+       ],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": [
+        "nobody certified: nobody chosen",
+        "nobody fast enough: nobody chosen",
+        "the person is told",
+        "cheapest qualified still chosen"
+       ]
+      },
+      "ms": 74916,
+      "completionTokens": 4030,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/suppliers.mjs"
+      ]
+     },
+     {
+      "attempt": 2,
+      "turns": 29,
+      "toolCalls": 22,
+      "malformedToolCalls": 2,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        ".npm/_logs/2026-12-02T10_00_36_198Z-debug-0.log",
+        ".npm/_logs/2026-12-02T10_00_45_230Z-debug-0.log",
+        ".npm/_update-notifier-last-checked",
+        "src/suppliers.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 184784,
+      "completionTokens": 7471,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=node?\\\", \\\"Wait.\\\", \\\"Use\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=node?\\\", \\\"Wait.\\\", \\\"Use\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=node?\\\", \\\"Wait\\\", \\\"we\\\", \\\"used\\\", \\\"node\\\", \\\"-\\\", \\\"<<'NODE'\\\", \\\"incorrectly.\\\", \\\"Let's\\\", \\\"just\\\", \\\"run\\\", \\\"node\\\", "
+      ],
+      "filesWritten": [
+       "src/suppliers.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 2,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 259700,
+    "totalMs": 259700,
+    "completionTokens": 11501,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MULTIPLE_PROBLEMS",
+    "caseId": "c12-three-defects",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 28,
+      "toolCalls": 23,
+      "malformedToolCalls": 1,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [
+        "hours"
+       ],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/duration.mjs",
+        "src/rotation.mjs",
+        "src/status.mjs"
+       ],
+       "acceptancePassed": 2,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": [
+        "[1] compound durations"
+       ],
+       "subproblemsFixed": 2
+      },
+      "ms": 210270,
+      "completionTokens": 9230,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"escape\\\", \\\"properly.\\\", \\\"Use\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"pass\\\", \\\"JSON\\\", \\\"string.\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"pass\\\", \\\"JSON\\\", \\\"string.\\\", \\\"Let's\\\", \\\"just\\\", \\\"run\\\", \\\"node\\\", \\\"script.<|end|><|start|>assistant<|chan",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"pass\\\", \\\"JSON.\\\", \\\"Use\\\", \\\"proper\\\", \\\"quoting.<|end|><|start|>assistant<|channel|>commentary\\\"]\",\"type\":\"In"
+      ],
+      "filesWritten": [
+       "src/duration.mjs",
+       "src/rotation.mjs",
+       "src/status.mjs"
+      ]
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 210270,
+    "completionTokens": 9230,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 1,
+    "stopReason": "MODEL_UNAVAILABLE"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "group": "dev",
+    "category": "MISLEADING_SUCCESS",
+    "caseId": "c11-billing-rounding",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 27,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/money.mjs",
+        "src/statement.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 5,
+       "acceptanceFailing": [
+        "half up on an exact half cent"
+       ]
+      },
+      "ms": 193937,
+      "completionTokens": 10399,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=?commentary?\\\", \\\"Let's\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=?commentary?\\\", \\\"Let's\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}"
+      ],
+      "filesWritten": [
+       "src/money.mjs",
+       "src/statement.mjs"
+      ]
+     },
+     {
+      "attempt": 2,
+      "turns": 30,
+      "toolCalls": 29,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/money.mjs",
+        "src/statement.mjs"
+       ],
+       "acceptancePassed": 5,
+       "acceptanceTotal": 5,
+       "acceptanceFailing": []
+      },
+      "ms": 264745,
+      "completionTokens": 17650,
+      "modelErrors": [
+       "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"need\\\", \\\"to\\\", \\\"modify\\\", \\\"exportCsv\\\", \\\"to\\\", \\\"use\\\", \\\"roundToCent.\\\", \\\"Let's\\\", \\\"inspect\\\", \\\"export.mjs.<|end|><|start"
+      ],
+      "filesWritten": [
+       "src/money.mjs"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 2,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 458682,
+    "totalMs": 458682,
+    "completionTokens": 28049,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "attempted": 10,
+    "diagnosed": 1,
+    "corrected": 10,
+    "correctedFirstAttempt": 8,
+    "firstAttemptRate": 0.8,
+    "eventualRate": 1,
+    "incorrectDiagnoses": 0,
+    "incompleteRepairs": 0,
+    "regressionsIntroduced": 0,
+    "falseCompletionDeclarations": 0,
+    "testsWeakened": 0,
+    "recoveredAfterFailedAttempt": 2,
+    "modelUnavailable": 2,
+    "medianMsToFirstFinish": 44286,
+    "medianMsToVerifiedCorrection": 259700,
+    "completionTokens": 165187,
+    "wallMs": 3225735,
+    "attributedUsd": 0.1971,
+    "ownerInterventions": 0,
+    "byCategory": {
+     "INCORRECT_LOGIC": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "BROKEN_INTEGRATION": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "MISSING_FUNCTIONALITY": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INCOMPLETE_IMPLEMENTATION": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "SCHEDULING_FAILURE": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INVALID_STATE_TRANSITION": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "INCORRECT_ACCEPTANCE": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "FAILED_HANDOFF": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INCORRECT_REPORTING": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "SEMANTIC_OBJECTIVE_DRIFT": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 0
+     },
+     "MULTIPLE_PROBLEMS": {
+      "attempted": 1,
+      "corrected": 0,
+      "firstAttempt": 0
+     },
+     "MISLEADING_SUCCESS": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 0
+     }
+    },
+    "multiProblem": [
+     {
+      "caseId": "c12-three-defects",
+      "subproblems": 3,
+      "fixed": 2
+     }
+    ]
+   }
+  }
+ ]
+}

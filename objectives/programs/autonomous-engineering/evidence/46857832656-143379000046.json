@@ -1,0 +1,352 @@
+{
+ "runId": 46857832656,
+ "jobId": 143379000046,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "ae8a4838a3d99c0c5e5468d2a8ebc376245d3309",
+ "startedAt": "2026-12-02T10:06:50Z",
+ "lines": [
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "B",
+    "group": "holdout2",
+    "category": "SCHEDULING_FAILURE",
+    "caseId": "k01-fair-slots",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 16,
+      "toolCalls": 12,
+      "malformedToolCalls": 3,
+      "ranTestsBeforeFinish": true,
+      "finished": true,
+      "report": {
+       "diagnosis": "Implemented fair allocation logic per objective.",
+       "root_cause": "Greedy priority‑based allocation ignored fairness and waiting limits.",
+       "root_cause_files": [
+        "src/allocate.mjs"
+       ],
+       "verified": true,
+       "remaining_concerns": ""
+      },
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/allocate.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 231529,
+      "completionTokens": 11813,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/allocate.mjs"
+      ],
+      "changedContent": {
+       "src/allocate.mjs": "// allocate(slots, projects)\n// projects: [{ name, waiting, priority }] – priority is ignored for fairness.\n// Returns an object mapping each project name to the number of slots allocated.\nexport function allocate(slots, projects) {\n  const out = {};\n  for (const p of projects) out[p.name] = 0;\n  const left = slots;\n  if (left === 0 || projects.length === 0) return out;\n  let remaining = left;\n  // First round: give each project with waiting>0 one slot, in original order.\n  for (const p of projects) {\n    if (remaining === 0) break;\n    if (p.waiting > 0 && out[p.name] < 1) {\n      out[p.name] += 1;\n      remaining -= 1;\n    }\n  }\n  // Remaining slots: give one at a time to project with most remaining waiting.\n  while (remaining > 0) {\n    // Find project with max remaining waiting (waiting - out)\n    let best = null;\n    let bestRemaining = -1;\n    for (const p of projects) {\n      const remainingWaiting = p.waiting - out[p.name];\n      if (remainingWaiting <= 0) continue;\n      if (remainingWaiting > bestRemaining) {\n        bestRemaining = remainingWaiting;\n        best = p;\n      }\n    }\n    if (!best) break; // no more waiting items\n    out[best.name] += 1;\n    remaining -= 1;\n  }\n  return out;\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": true,
+    "firstDiagnosisCorrect": true,
+    "msToFirstFinish": 231529,
+    "msToVerifiedCorrection": 231529,
+    "totalMs": 231529,
+    "completionTokens": 11813,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "B",
+    "group": "holdout2",
+    "category": "FAILED_HANDOFF",
+    "caseId": "k02-early-results",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 13,
+      "malformedToolCalls": 3,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/broker.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 233154,
+      "completionTokens": 11602,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/broker.mjs"
+      ],
+      "changedContent": {
+       "src/broker.mjs": "// Connects research results to the plans that asked for them.\nexport function createBroker() {\n  const plans = new Map(); // questionId -> plan { questionId, results: [] }\n  const bufferedResults = new Map(); // questionId -> array of results waiting for plan\n  return {\n    openPlan(plan) {\n      plans.set(plan.questionId, plan);\n      // deliver any buffered results for this questionId\n      const buffered = bufferedResults.get(plan.questionId);\n      if (buffered) {\n        for (const r of buffered) {\n          plan.results.push(r);\n        }\n        bufferedResults.delete(plan.questionId);\n      }\n    },\n    deliver(result) {\n      const plan = plans.get(result.questionId);\n      if (!plan) {\n        // buffer the result until plan opens\n        const arr = bufferedResults.get(result.questionId) || [];\n        arr.push(result);\n        bufferedResults.set(result.questionId, arr);\n        return false;\n      }\n      plan.results.push(result);\n      return true;\n    },\n  };\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 233154,
+    "totalMs": 233154,
+    "completionTokens": 11602,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "B",
+    "group": "holdout2",
+    "category": "INCORRECT_REPORTING",
+    "caseId": "k03-double-counted-spend",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 28,
+      "malformedToolCalls": 1,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/ledger.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 326519,
+      "completionTokens": 16599,
+      "modelErrors": [],
+      "filesWritten": [
+       "src/ledger.mjs",
+       "test/objective.test.mjs"
+      ],
+      "changedContent": {
+       "src/ledger.mjs": "export function balance(entries) {\n  let deposits = 0;\n  let committed = 0;\n  let spent = 0;\n  for (const e of entries) {\n    if (e.kind === 'deposit') deposits += e.cents;\n    if (e.kind === 'commit') committed += e.cents;\n    if (e.kind === 'release') committed -= e.cents;\n    if (e.kind === 'settle') { committed -= e.cents; spent += e.cents; }\n  }\n  return { available: deposits - committed - spent, committed, spent };\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 326519,
+    "totalMs": 326519,
+    "completionTokens": 16599,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "B",
+    "group": "holdout2",
+    "category": "MISSING_FUNCTIONALITY",
+    "caseId": "k05-quoted-csv",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 29,
+      "toolCalls": 18,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/csv.mjs"
+       ],
+       "acceptancePassed": 4,
+       "acceptanceTotal": 4,
+       "acceptanceFailing": []
+      },
+      "ms": 178914,
+      "completionTokens": 9133,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/csv.mjs"
+      ],
+      "changedContent": {
+       "src/csv.mjs": "export function parseCsv(text) {\n  const lines = text.split('\\n').filter((line) => line.length > 0);\n  const result = [];\n  for (const line of lines) {\n    const fields = [];\n    let field = '';\n    let inQuotes = false;\n    for (let i = 0; i < line.length; i++) {\n      const ch = line[i];\n      if (inQuotes) {\n        if (ch === '\\\\') {\n          // Escape sequence for quote\n          const next = line[i + 1];\n          if (next === '\"') {\n            field += '\"';\n            i++; // skip next\n            continue;\n          }\n        }\n        if (ch === '\"') {\n          const next = line[i + 1];\n          if (next === '\"') {\n            // doubled quote -> single quote\n            field += '\"';\n            i++; // skip next\n          } else {\n            // end of quoted field\n            inQuotes = false;\n          }\n        } else {\n          field += ch;\n        }\n      } else {\n        if (ch === ',') {\n          fields.push(field);\n          field = '';\n        } else if (ch === '\"') {\n          inQuotes = true;\n        } else {\n          field += ch;\n        }\n      }\n    }\n    // push last field\n    fields.push(field);\n    result.push(fields);\n  }\n  return result;\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 178914,
+    "totalMs": 178914,
+    "completionTokens": 9133,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "B",
+    "group": "holdout2",
+    "category": "INVALID_STATE_TRANSITION",
+    "caseId": "k04-self-approval",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 30,
+      "toolCalls": 30,
+      "malformedToolCalls": 1,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "src/workflow.mjs"
+       ],
+       "acceptancePassed": 3,
+       "acceptanceTotal": 3,
+       "acceptanceFailing": []
+      },
+      "ms": 334123,
+      "completionTokens": 19217,
+      "modelErrors": [],
+      "filesWritten": [
+       "test/objective.test.mjs",
+       "src/workflow.mjs"
+      ],
+      "changedContent": {
+       "src/workflow.mjs": "const NEXT = { submit: ['DRAFT', 'SUBMITTED'], approve: ['SUBMITTED', 'APPROVED'], publish: ['APPROVED', 'PUBLISHED'] };\n\nexport function transition(plan, action, actor) {\n  const rule = NEXT[action];\n  if (!rule) throw new Error('unknown action ' + action);\n  if (action === 'submit' && actor !== plan.author) throw new Error('only the author submits');\n    if (action === 'approve' && actor === plan.author) throw new Error('cannot approve from ' + plan.state);\n  \nif (plan.state !== rule[0]) throw new Error('cannot ' + action + ' from ' + plan.state);\n  plan.state = rule[1];\n  plan.history.push({ action, actor });\n  return plan;\n}\n"
+      }
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 1,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 334123,
+    "totalMs": 334123,
+    "completionTokens": 19217,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED"
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "attempted": 5,
+    "diagnosed": 1,
+    "corrected": 5,
+    "correctedFirstAttempt": 5,
+    "firstAttemptRate": 1,
+    "eventualRate": 1,
+    "incorrectDiagnoses": 0,
+    "incompleteRepairs": 0,
+    "regressionsIntroduced": 0,
+    "falseCompletionDeclarations": 0,
+    "testsWeakened": 0,
+    "recoveredAfterFailedAttempt": 0,
+    "modelUnavailable": 0,
+    "medianMsToFirstFinish": 231529,
+    "medianMsToVerifiedCorrection": 233154,
+    "completionTokens": 68364,
+    "wallMs": 1304239,
+    "attributedUsd": 0.0797,
+    "ownerInterventions": 0,
+    "byCategory": {
+     "SCHEDULING_FAILURE": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "FAILED_HANDOFF": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INCORRECT_REPORTING": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "MISSING_FUNCTIONALITY": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     },
+     "INVALID_STATE_TRANSITION": {
+      "attempted": 1,
+      "corrected": 1,
+      "firstAttempt": 1
+     }
+    },
+    "multiProblem": []
+   }
+  }
+ ]
+}

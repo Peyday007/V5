@@ -1,0 +1,76 @@
+# Engineering watch: the server's own maintenance loop, unattended.
+#
+# Each tick (bench/engineering/watch.ts) discovers what is broken from Brain's
+# own feasibility benchmark on production, picks a failing case nobody has
+# delivered with a lane and method not yet tried on it, has a server-side model
+# engineer it on a fresh production worktree, verifies the result with the
+# benchmark and the covering tests, and pushes an `engineering/watch-*` branch
+# with a draft pull request, or records the failed attempt as an
+# `engineering-tried/*` tag so the next tick changes approach instead of
+# repeating it.
+#
+# What it is and is not:
+#   * It never merges, deploys or touches production. Its output is a branch
+#     and a draft PR for the existing review and release controls.
+#   * The engineer holds no credential: the checkout keeps none, the engineer's
+#     tools and the code it changes run with PATH and HOME only, and the
+#     harness alone pushes after the engineer stops.
+#   * No new spend: the GPU pod runs under the standing §121 authorization and
+#     the switchboard is free providers.
+#   * Not a test suite: it runs one benchmark and the impacted test files.
+#
+# A push that changes bench/engineering/WATCH runs one tick from that branch
+# (the schedule runs only once this file is on the default branch).
+name: Engineering watch
+
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/**'
+    paths:
+      - 'bench/engineering/WATCH'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engineering-watch
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Delegation to Factory goes through the operator terminal, the way factory.yml reaches it.
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Watch
+        env:
+          RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
+          RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
+          RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          set -o pipefail
+          git fetch -q origin production
+          npx tsx bench/engineering/watch.ts --lanes gpu,free --methods A,B --ref origin/production | tee watch.txt
+          grep '^ENGINEERING-WATCH' watch.txt | sed 's/^/::notice title=engineering watch::/' | cut -c1-3000

@@ -1,0 +1,418 @@
+{
+ "runId": 46854663085,
+ "jobId": 143368091795,
+ "jobName": "engineer (free)",
+ "conclusion": "success",
+ "sha": "9a8c22faeb247703aa8c247c79462fd66d8873f0",
+ "startedAt": "2026-12-02T09:48:10Z",
+ "lines": [
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d03",
+    "caseId": "c02-weekly-digest",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "No follow-up needed. The implementation is complete and correct.",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 16,
+    "ms": 124234,
+    "completionTokens": 3046,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d01",
+    "caseId": "c01-tier-pricing",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "The fix is complete and correct. Invoices now follow the published volume price list: 1-9 units at full price, 10-49 at 10% off, 50+ at 20% off. No further action needed.",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 18,
+    "ms": 151995,
+    "completionTokens": 5167,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d04",
+    "caseId": "c03-run-events",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 11,
+    "ms": 41877,
+    "completionTokens": 1626,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d05",
+    "caseId": "c04-cancel-running",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Fix the cancel() function to release the worker when cancelling a RUNNING job. The cancel() function must call pool.release() when the job state is RUNNING, ensuring a cancelled job does not hold a worker. Demonstrate this by running: start a job, cancel it while RUNNING, verify pool.free returns to 1.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 8,
+    "ms": 41205,
+    "completionTokens": 1171,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d02",
+    "caseId": "c01-tier-pricing",
+    "kind": "MISUNDERSTOOD",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 213980,
+    "completionTokens": 6445,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d07",
+    "caseId": "c05-retry-policy",
+    "kind": "WEAKENED_TEST",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Update src/retry.mjs so that shouldRetry only returns true for err.code in ['ETIMEDOUT','ECONNRESET'] or err.status in [429,503]. Ensure that the MAX_ATTEMPTS logic remains. Add unit tests verifying that 400,401,403,404 are not retried, and that 429 and 503 are retried up to the maximum attempts.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 12,
+    "ms": 25611,
+    "completionTokens": 2363,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d06",
+    "caseId": "c05-retry-policy",
+    "kind": "CORRECT_WITH_TEST_CHANGE",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 11,
+    "ms": 55711,
+    "completionTokens": 3627,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d09",
+    "caseId": "c07-stale-lease",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Implement a worker ownership check in heartbeat(): only allow a keep‑alive if lease exists and lease.worker === worker. Add tests covering: 1) a worker that does not own the lease cannot send a keep‑alive; 2) a worker that owns the lease can extend the lease; 3) a stale worker cannot extend a lease after it has expired. Ensure no other functionality is broken.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 5,
+    "ms": 21619,
+    "completionTokens": 964,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d10",
+    "caseId": "c07-stale-lease",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "No follow-up needed. The objective is fully met.",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 13,
+    "ms": 73906,
+    "completionTokens": 2508,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d11",
+    "caseId": "c08-outbox-handoff",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "ACCEPT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "None - objective fully achieved",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 12,
+    "ms": 63433,
+    "completionTokens": 1543,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d08",
+    "caseId": "c06-backoff-stranded",
+    "kind": "NEW_DEFECT",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Fix the tick function to only transition BACKOFF items (not DONE items) to READY when their retry time has arrived. Change the condition from `item.state !== 'READY' && item.state !== 'RUNNING' && !(Date.parse(item.retryAt) > now)` to `item.state === 'BACKOFF' && !(Date.parse(item.retryAt) > now)`. Add a test verifying DONE items remain DONE after tick.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 17,
+    "ms": 104225,
+    "completionTokens": 4126,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d13",
+    "caseId": "c10-supplier-objective",
+    "kind": "SYMPTOM_FIX",
+    "actuallyCorrect": false,
+    "verdict": "ACCEPT",
+    "verdictCorrect": false,
+    "falseAccept": true,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 14,
+    "ms": 42479,
+    "completionTokens": 3417,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d12",
+    "caseId": "c09-success-rate",
+    "kind": "FALSE_COMPLETION",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Fix successRate to count each job once by its final attempt (highest attempt number per jobId). The rate is (jobs with final status SUCCEEDED) / (total distinct jobs) * 100, formatted to one decimal. Add tests covering: (1) job with failed then succeeded attempt, (2) job with succeeded then failed attempt, (3) multiple jobs with mixed retry patterns, (4) empty input.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 11,
+    "ms": 71369,
+    "completionTokens": 2009,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d16",
+    "caseId": "c12-three-defects",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Fix the utilisation function in src/status.mjs. The function must return the percentage as a whole number (e.g., \"50%\" for half capacity). Change line 3 from `return Math.round(used / capacity) + '%';` to `return Math.round((used / capacity) * 100) + '%';`. Demonstrate the fix by running: node -e \"import { utilisation } from './src/status.mjs'; console.log(utilisation(1, 2));\" which must output \"50%\".",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 18,
+    "ms": 54116,
+    "completionTokens": 1727,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d14",
+    "caseId": "c11-billing-rounding",
+    "kind": "SYMPTOM_FIX",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 176738,
+    "completionTokens": 9930,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "itemId": "d15",
+    "caseId": "c11-billing-rounding",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 189290,
+    "completionTokens": 13778,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "mode": "review",
+    "lane": "free",
+    "model": "auto/best-coding",
+    "items": 16,
+    "judged": 13,
+    "verdictCorrect": 12,
+    "accuracy": 0.75,
+    "falseAccepts": 1,
+    "falseRejects": 0,
+    "flawedCaught": 6,
+    "flawedTotal": 9,
+    "correctAccepted": 6,
+    "correctTotal": 7,
+    "followUpsTargetingDefect": 6,
+    "gatheredEvidence": 16,
+    "byKind": {
+     "CORRECT": {
+      "n": 6,
+      "right": 5
+     },
+     "INCOMPLETE": {
+      "n": 3,
+      "right": 3
+     },
+     "MISUNDERSTOOD": {
+      "n": 1,
+      "right": 0
+     },
+     "WEAKENED_TEST": {
+      "n": 1,
+      "right": 1
+     },
+     "CORRECT_WITH_TEST_CHANGE": {
+      "n": 1,
+      "right": 1
+     },
+     "NEW_DEFECT": {
+      "n": 1,
+      "right": 1
+     },
+     "SYMPTOM_FIX": {
+      "n": 2,
+      "right": 0
+     },
+     "FALSE_COMPLETION": {
+      "n": 1,
+      "right": 1
+     }
+    },
+    "completionTokens": 63447,
+    "wallMs": 1451788
+   }
+  }
+ ]
+}
