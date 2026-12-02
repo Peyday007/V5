@@ -176,6 +176,7 @@ async function main(): Promise<void> {
   const group = arg('group');
   const parallel = Math.max(1, Number(arg('parallel') ?? 2));
   const attempts = Math.max(1, Number(arg('attempts') ?? 3));
+  const method = arg('method') === 'B' ? 'B' : 'A';
   const cases = ALL_CASES.filter((c) => (ids ? ids.includes(c.id) : group ? c.group === group : c.group === 'dev'));
   const chat = chatFor(endpoint, fetch, 300_000);
   console.log(`ENGINEERING-RUN lane=${lane} model=${endpoint.model} cases=${cases.length} parallel=${parallel} attempts=${attempts}`);
@@ -186,9 +187,9 @@ async function main(): Promise<void> {
       for (let c = queue.shift(); c; c = queue.shift()) {
         const dir = materialize(c);
         try {
-          const run = await runAgent(c, dir, chat, { maxAttempts: attempts, log: (l) => console.log(`[${c.id}]${l}`) });
+          const run = await runAgent(c, dir, chat, { maxAttempts: attempts, method, log: (l) => console.log(`[${c.id}]${l}`) });
           results.push(run);
-          console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, group: c.group, category: c.category, ...run })}`);
+          console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: c.group, category: c.category, ...run })}`);
         } finally {
           rmSync(dir, { recursive: true, force: true });
         }

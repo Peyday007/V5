@@ -282,6 +282,13 @@ export interface AgentOptions {
   largeRepo?: boolean;
   /** Replaces the default first message's repository description. */
   repositoryNote?: string;
+  /**
+   * A: investigate, fix, verify, finish (the method the development cases were run with).
+   * B: acceptance first — before changing code, write test/objective.test.mjs with one test per condition the
+   *    objective states, see them fail, fix, and finish only when they and the existing tests pass. A finish
+   *    without that file is refused.
+   */
+  method?: 'A' | 'B';
   log?: (line: string) => void;
 }
 
@@ -290,8 +297,9 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
   const maxTurns = options.maxTurnsPerAttempt ?? 30;
   const log = options.log ?? (() => {});
   const started = Date.now();
+  const method = options.method ?? 'A';
   const messages: Message[] = [
-    { role: 'system', content: SYSTEM },
+    { role: 'system', content: method === 'B' ? `${SYSTEM}\n\nMETHOD (required): before changing any code, write test/objective.test.mjs (node:test) with one test for every condition the objective states — including the ones that already seem to work and the edge cases it implies — and run it to see which fail. Then fix the cause. Call finish only when test/objective.test.mjs and every existing test pass; a finish before that file exists is refused.` : SYSTEM },
     { role: 'user', content: `Intended outcome:\n${c.outcome}\n\n${options.repositoryNote ?? 'The repository is a Node.js project (ES modules, node --test).'} Investigate, correct and verify, then call finish.` },
   ];
   const attempts: AttemptRecord[] = [];
@@ -352,6 +360,10 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
         if (call.args === null) {
           record.malformedToolCalls += 1;
           messages.push({ role: 'tool', tool_call_id: call.id, content: 'error: arguments were not valid JSON' });
+          continue;
+        }
+        if (call.name === 'finish' && method === 'B' && !existsSync(join(dir, 'test/objective.test.mjs'))) {
+          messages.push({ role: 'tool', tool_call_id: call.id, content: 'refused: write test/objective.test.mjs with one test per condition of the objective, run it, then finish' });
           continue;
         }
         if (call.name === 'finish') {

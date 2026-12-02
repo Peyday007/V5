@@ -1,0 +1,39 @@
+# Acceptance changes — every change to how the incubation judges work
+
+The objective (§8): "Changes to acceptance criteria require separate scrutiny
+and preserved evidence." Every change to a hidden acceptance, a case's
+outcome text or a scoring rule after a run used it is recorded here. The
+original verdicts stay in `evidence/` unchanged, and every report shows both
+readings.
+
+## AC-1 — h03-out-of-order-delivery: the acceptance asserted a return value the outcome never stated
+
+- **When:** 2026-12-02, after run 46854649520 (free lane, held-out group).
+- **What the acceptance did:** two hidden tests asserted that
+  `applyDelivery` *returns `false`* for a stale or repeated delivery.
+- **What the outcome states:** "an update older than what is stored must never
+  overwrite it, and a repeated delivery of the current version must change
+  nothing." It says nothing about a return value, and the shipped function
+  returned `true` unconditionally, so the agent could not infer the convention.
+- **Evidence it was the acceptance, not the engineer:** the agent's final code
+  (preserved in `evidence/46854649520-143368069920.json`, `changedContent`)
+  refuses older deliveries, leaves a repeated delivery unchanged, and keeps
+  `updatedCount`. Its two failing behaviours were exactly the return-value
+  assertions.
+- **Change:** both return-value assertions were removed. Every assertion about
+  stored state (address, version, updatedCount) is unchanged, and so is the
+  outcome text.
+- **Scrutiny:** `validate.ts` still passes. The hidden acceptance still fails
+  on the shipped defect (an older delivery overwrites) and passes on the
+  reference.
+- **Effect on the reading:** rescoring the preserved attempts against the
+  corrected acceptance gives attempts 1, 2 and 3 all correct. The held-out
+  result reads **2/4 under the original acceptance and 3/4 under the
+  corrected one**, and both figures are reported. The three "false
+  completions" recorded for h03 were not false.
+- **What it shows about the evaluator:** an acceptance condition stricter
+  than the objective turns correct work into a recorded failure. Before this
+  correction the suite's other hidden tests were re-read for the same fault.
+  `h01`'s "keys do not collide on separators" also goes beyond its outcome
+  text. It is kept because the agent passed it, and it is flagged here as
+  over-specified.

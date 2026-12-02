@@ -116,10 +116,11 @@ jobs:
           set -o pipefail
           sel=(--group "$GROUP"); [ -n "$CASES" ] && sel=(--cases "$CASES")
           [ "$MODE" = review ] && sel=(--mode review)
+          [ "$MODE" = engineer-b ] && sel+=(--method B)
           [ "$MODE" = delegate ] && sel=(--mode delegate "${sel[@]}")
           [ "$MODE" = brain ] && sel=(--mode brain ${CASES:+--cases "$CASES"})
           npx tsx bench/engineering/run.ts --lane "$LANE" "${sel[@]}" --attempts "$ATTEMPTS" --parallel "$PARALLEL" --out "results-$LANE.json" | tee run.txt
-          grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000
+          if grep -q '^ENGINEERING-SUMMARY' run.txt; then grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000; else grep '^ENGINEERING-BLOCKED' run.txt | sed 's/^/::warning title=engineering ('"$LANE"')::/' | cut -c1-4000; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

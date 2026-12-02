@@ -1,6 +1,6 @@
-lanes=free
-group=brain
+lanes=gpu,free
+group=holdout2
 cases=
 attempts=3
-parallel=1
-mode=brain
+parallel=3
+mode=engineer

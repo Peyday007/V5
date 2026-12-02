@@ -1,0 +1,16 @@
+{
+ "runId": 46855688361,
+ "jobId": 143371610890,
+ "jobName": "engineer (free)",
+ "conclusion": "failure",
+ "sha": "b472d72c0cd87000c26021689e5c85846512f0f1",
+ "startedAt": "2026-12-02T09:54:13Z",
+ "lines": [
+  {
+   "kind": "BLOCKED",
+   "data": {
+    "reason": "delegate: no CLAUDE_CODE_OAUTH_TOKEN repository secret, so this runner cannot start Claude Code on the subscription (MISSING_AUTHORITY: created by the account holder with `claude setup-token`)."
+   }
+  }
+ ]
+}

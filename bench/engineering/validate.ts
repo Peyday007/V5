@@ -9,6 +9,7 @@
  */
 import { rmSync } from 'node:fs';
 import { REFERENCE, SHALLOW } from './cases/reference.mjs';
+import { HOLDOUT2_REFERENCE } from './cases/holdout2.mjs';
 import { ALL_CASES, materialize, runNodeTests, verify, writeFiles } from './workspace.ts';
 
 export interface SuiteCheck {
@@ -19,7 +20,7 @@ export interface SuiteCheck {
 
 export function validateSuite(): SuiteCheck[] {
   const out: SuiteCheck[] = [];
-  const refs = REFERENCE as Record<string, Record<string, string>>;
+  const refs = { ...REFERENCE, ...HOLDOUT2_REFERENCE } as Record<string, Record<string, string>>;
   const shallow = SHALLOW as Record<string, Record<string, string>>;
   for (const c of ALL_CASES) {
     const problems: string[] = [];

@@ -14,10 +14,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { DEV_CASES } from './cases/dev.mjs';
 import { HOLDOUT_CASES, BRAIN_CASES } from './cases/holdout.mjs';
+import { HOLDOUT2_CASES } from './cases/holdout2.mjs';
 
 export interface EngineeringCase {
   id: string;
-  group: 'dev' | 'holdout' | 'brain';
+  group: 'dev' | 'holdout' | 'holdout2' | 'brain';
   category: string;
   outcome: string;
   truth: { files: string[]; keywords: string[] };
@@ -29,7 +30,7 @@ export interface EngineeringCase {
   source?: string;
 }
 
-export const ALL_CASES: EngineeringCase[] = [...DEV_CASES, ...HOLDOUT_CASES, ...BRAIN_CASES] as EngineeringCase[];
+export const ALL_CASES: EngineeringCase[] = [...DEV_CASES, ...HOLDOUT_CASES, ...HOLDOUT2_CASES, ...BRAIN_CASES] as EngineeringCase[];
 // The one visible test that encodes the defect it should prevent (c05).
 for (const c of ALL_CASES) if (c.id === 'c05-retry-policy') c.contradictedVisible = ['client errors are retried'];
 
