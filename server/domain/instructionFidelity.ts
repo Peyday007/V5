@@ -185,8 +185,15 @@ const NEGATION = /\b(not|never|no|cannot|can't|supersedes?|do not|don't|must not
  */
 export function negatesNumber(sentence: string, n: number): boolean {
   const words = sentence.split(/\s+/);
-  return words.some((w, i) => numbersIn(w).includes(n) && NEGATION.test(words.slice(Math.max(0, i - 15), i).join(' ')));
+  return words.some((w, i) => numbersIn(w).includes(n) && NEGATION.test(words.slice(Math.max(0, i - 15), i).join(' ').replace(BOUND, ' ')));
 }
+
+/**
+ * A bound is a limit the owner sets, not a figure ruled out: "no more than $300", "not to exceed $300", "never spend
+ * more than $300" state 300 as the cap. Production 2026-12-02: the starter goal "using no more than $300 before the
+ * first client pays" stored the cap, and the contract gate then refused that same cap as not in the owner's words.
+ */
+const BOUND = /\b(?:no|not|never)\s+(?:more|less|fewer|greater|higher|lower|over|under|above|below)\s+than\b|\b(?:do not|don't|does not|doesn't|must not|not to|never|cannot|can't|not)\s+(?:exceed|surpass|go over|go above|spend more than|spend over|use more than|pay more than)\b/gi;
 
 /** A criterion's value in the unit owners write: cents become dollars, ratios stay ratios. */
 export function ownerUnitValue(c: Pick<Criterion, 'metric' | 'value'>): number | null {
