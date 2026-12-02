@@ -288,6 +288,23 @@ export async function carryStoredExclusions(goalId: string): Promise<{ added: st
   }
 }
 
+/**
+ * `carryStoredExclusions` as a planning or research pass runs it: a refusal is returned, not thrown, so a caller that
+ * only caught throws dropped its reason and the pass went on with no word of why the contract was not narrowed. This
+ * reports the refusal (and any throw) under the caller's tag, with the goal and the reason, and returns the result.
+ * It reports only; the following CONTRACT_TERMS_SOURCED check still records the mismatch, and nothing is loosened.
+ */
+export async function carryStoredExclusionsReported(goalId: string, caller: string, warn: (message: string) => void = console.warn): Promise<{ added: string[]; version: number | null; refused?: string } | null> {
+  try {
+    const r = await carryStoredExclusions(goalId);
+    if (r.refused) warn(`[${caller}] carrying stored exclusions into goal ${goalId}'s contract was refused: ${r.refused}`);
+    return r;
+  } catch (e) {
+    warn(`[${caller}] carrying stored exclusions failed: ${(e as Error).message}`);
+    return null;
+  }
+}
+
 // ------------------------------------------------------------------------------------- context
 
 /** The largest context a call returns: under the transport's 256 KB result limit (`mcp/limits.ts`), with room for its envelope. */
@@ -1948,7 +1965,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass,
   // after any exclusion the stored goal gained since its contract was established has been carried into it.
-  if (c.projectId) await carryStoredExclusions(goalId).catch((e) => console.warn('[planning] carrying stored exclusions failed:', (e as Error).message));
+  if (c.projectId) await carryStoredExclusionsReported(goalId, 'planning');
   if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
   if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };

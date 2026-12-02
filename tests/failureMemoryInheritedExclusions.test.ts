@@ -141,3 +141,50 @@ describe('two callers carrying the same stored exclusion at once', () => {
     expect((await svc.currentContract(goalId))!.version).toBe(2);
   }, 240_000);
 });
+
+describe('a carry establishContract refuses for another reason', () => {
+  it('is reported with its reason by both callers, and the terms check still records the mismatch', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { runResearchFunnel } = await import('../server/services/research/researchOperation.ts');
+    const { createGoal } = await import('../server/services/goals/decide.ts');
+    const { updateWorkstream, getWorkstream } = await import('../server/repos/register.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { vi } = await import('vitest');
+    await getDb().run(`UPDATE workstreams SET cancelled_at = ? WHERE project_id = ? AND cancelled_at IS NULL`, [new Date().toISOString(), world.projectId]);
+    const words = 'Collect $6,000 in customer payments within 30 days. Maximum total spending: $500. Maximum cumulative spending before proof of demand: $200. No Upwork or public freelance bidding.';
+    const g = await createGoal({ projectId: world.projectId, objective: words, actorRef: `person:${world.userId}`, userId: world.userId });
+    if (!g.ok) throw new Error(`goal not created: ${g.reason}`);
+    const goalId = g.goal.id;
+    const before = (await svc.storedTerms(goalId)).exclusions ?? [];
+    await svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-12-01' }, terms: terms({ targetCents: 600_000, exclusions: before }) as never, actor: AUTHOR });
+    // The record gains exclusions and also a different window, so the narrowed contract no longer matches the goal.
+    const goal = await getWorkstream(goalId);
+    await updateWorkstream(goalId, { intent: `${goal!.intent}\nNo broken-website repair plays. No high-priced domain speculation.` });
+    await getDb().run(`UPDATE workstreams SET execution_window_days = 45 WHERE id = ?`, [goalId]);
+    expect((await svc.storedTerms(goalId)).windowDays).toBe(45);
+
+    const direct = await svc.carryStoredExclusions(goalId);
+    expect(direct.added).toEqual([]);
+    expect(direct.version).toBe(1);
+    expect(direct.refused).toMatch(/the contract does not match the goal/);
+
+    const warned: string[] = [];
+    const r = await svc.carryStoredExclusionsReported(goalId, 'planning', (m) => warned.push(m));
+    expect(r?.refused).toBe(direct.refused);
+    expect(warned).toEqual([`[planning] carrying stored exclusions into goal ${goalId}'s contract was refused: ${direct.refused}`]);
+
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await svc.continuePlanning(goalId);
+      await runResearchFunnel(goalId);
+      const lines = spy.mock.calls.map((c) => c.map(String).join(' '));
+      expect(lines).toContain(`[planning] carrying stored exclusions into goal ${goalId}'s contract was refused: ${direct.refused}`);
+      expect(lines).toContain(`[research] carrying stored exclusions into goal ${goalId}'s contract was refused: ${direct.refused}`);
+    } finally {
+      spy.mockRestore();
+    }
+    // Reporting is not a pass: the contract is unchanged and the mismatch is still recorded as a defect.
+    expect((await svc.currentContract(goalId))!.version).toBe(1);
+    expect((await detected(goalId)).length).toBeGreaterThan(0);
+  }, 240_000);
+});
