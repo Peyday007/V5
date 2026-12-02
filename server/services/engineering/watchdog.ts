@@ -454,6 +454,11 @@ export interface ExecutionLifecycle {
     executionMedianMin: number | null;
     /** Synthetic probe items completed in the last 24 h — proof the queue works, not throughput. */
     probes24h: number;
+    /**
+     * How long the waiting work has waited: minutes since the oldest ready item became available. The completed-item
+     * medians above say nothing about a backlog that is not being reached; this does.
+     */
+    oldestReadyAgeMin: number | null;
     /** Why ready queue work waits, from the free lane's own controller (set by the pool reading); null when not read. */
     waitingBecause: string | null;
   };
@@ -546,6 +551,10 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const binStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
 
   const qReady = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at <= ?", [iso]);
+  const oldestReady = await db.get<{ at: string | null }>(
+    "SELECT MIN(available_at) AS at FROM work_items WHERE state = 'QUEUED' AND available_at <= ?",
+    [iso],
+  );
   const qBackoff = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at > ?", [iso]);
   const qRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);
   const qStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
@@ -658,6 +667,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       queueWaitMedianMin: median(waits),
       executionMedianMin: median(runs),
       probes24h,
+      oldestReadyAgeMin: oldestReady?.at ? Math.round((now.getTime() - Date.parse(oldestReady.at)) / 6_000) / 10 : null,
       waitingBecause: null,
     },
     unmeasured: [

@@ -303,6 +303,10 @@ describe('the execution lifecycle is read from rows, with every deferral named (
     expect(after.queueWork.succeeded24h['RESEARCH_VERIFY']).toBe(1);
     expect(after.queueWork.succeeded24h['SYNTHETIC_ECHO']).toBeUndefined();
     expect(after.queueWork.probes24h).toBe(1);
+    // A ready item that has waited is visible as waiting, whatever the completed-item medians say.
+    const waiting = await enqueueWork({ projectId, workType: 'SYNTHETIC_ECHO', payload: { value: 'z' }, createdByType: 'SYSTEM', requiredScopes: [] });
+    await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', [new Date(Date.now() - 90 * 60_000).toISOString(), waiting.id]);
+    expect((await executionLifecycle(new Date(), 0)).queueWork.oldestReadyAgeMin).toBeGreaterThanOrEqual(89);
     // What the report does not measure is named, never shown as zero; an unread count is null, not 0.
     expect(after.unmeasured.length).toBeGreaterThan(0);
     expect((await executionLifecycle(new Date())).routineWork.ready).toBeNull();

@@ -60,7 +60,7 @@ Every figure below is labelled MEASURED (read from production rows or workflow l
 | missed planning wakeup | `continueSessionPlanning`: 5 min per goal at normal pressure; under SHEDDING one throttled pass per 20 min, ≤3 goals each |
 | operator-held routing | wakes on the fleet/membership write that answers it (re-arm), backstop 6 h |
 | stuck dispatch tick | recorded at 5 min; abandoned and the loop resumes at 20 min |
-| supervision stopped | `execution.supervision.stale` when dispatch liveness > 5 min or Russell tick > 15 min old |
+| supervision stopped | `execution.supervision.stale` when dispatch liveness > 5 min or the last completed Russell tick > 30 min old (raised from 15 after a measured 18-min post-boot tick); investigated through failure memory |
 
 ## 4. Owner interventions (UNKNOWN to Brain how to resolve without a person)
 
@@ -69,9 +69,15 @@ Every figure below is labelled MEASURED (read from production rows or workflow l
   22:09:00Z, and nothing called `brain_check_in` within 15 min; last check-in 2026-11-30 10:43Z. Brain refused nothing
   (no arrival recorded), so the routine in that account stops before checking in. Auto-probe continues on its backoff.
 - **Factory surface 1:** connector HUMAN_REAUTH_REQUIRED (every refresh token expired); 40 failed probes.
-- **Thirty planning-evaluation projects (fm1126b-f01…f30):** ~1,000 READY research bins no Routine's worker holds a
-  membership for. BLOCKED on authority with a resolution condition (a membership grant); §84 reserves routines, so
-  Brain does not grant it itself.
+- **Thirty planning-evaluation projects (fm1126b-f01…f30):** READY research bins no Routine's worker holds a
+  membership for — 999 held at 01:46Z, 1,143 at 05:23Z: the persona goals keep creating research bins (READY bins
+  5,594 → 5,656) and none can be routed. BLOCKED on authority with a resolution condition (a membership grant).
+  Correction (third evaluation): §84 does not forbid the grant. Brain does not make it because no row authorizes any
+  Routine worker on these projects, and spending the twelve shared routines on evaluation personas instead of the
+  owner's goals is an allocation across objectives — the coordinator's (§130) and the owner's choice, not the
+  execution system's (assignment §6: "The coordinator selects work toward the objective; this execution system
+  ensures that authorized work actually advances"). Until then the work is not lost: the free lane serves those
+  projects' work items, and the bins wait without being re-asked except on a fleet or membership write.
 
 ## 5. Timeline
 
@@ -141,3 +147,25 @@ into production, which the assignment forbids where it would disturb live jobs).
   24 h of hourly `execution-check` readings with 0 intent-less executable bins and continuation every hour; one SHEDDING
   episode observed with continuation still running (seen 23:00Z, before the release that bounded it — to be re-observed);
   one further deploy restart with boot redrive. Next checkpoint: the first `execution-check` after #1489 is live.
+
+## 10. Third independent evaluation and what remains (2026-12-02 05:30Z)
+
+Verdict: ACCEPT WITH CONDITIONS as a partial release, not DONE. Done since: the queue report carries the oldest ready
+item's age (the completed-item medians hid a 5,313-item backlog); the bins disposition and the supervision bound above
+corrected. Remaining, named:
+
+- **Shown only in tests, not on production** (observation plan in brackets): worker death after claim and takeover by a
+  *different* worker [production shows 270–286 re-leased items a day, all finished by the same worker identity; read
+  `execution-check` `takeover` daily until one differs]; lost acknowledgement / no-show reopen [the next real no-show
+  on an ENABLED surface]; duplicate delivery and stale-worker writes; identity, access or capability change [the next
+  fleet or membership write: the re-arm must wake its held intents within one tick]; a missed research wakeup recovered
+  [no live packet has been past the sweep window since 05:23Z; the next one must be advanced within 4 h + 1 h];
+  accepted-but-not-consumed; connector/provider recovery and external-effect reconciliation inside these journeys.
+  No fault was injected into production to stage them: the assignment forbids disturbing live jobs, and each would.
+- **Unresolved dependency — resume-and-verify for goal-less execution defects.** `dispatch_idle_with_executable_work`,
+  `dispatch_tick_abandoned` and `supervision_stale` are investigated in failure memory with no goal, and failure
+  memory's repair-and-resume path is keyed by goal; nothing yet resumes the affected work after a fix and verifies the
+  transition. The resumption that happened today (stranded bins dispatched after the release) came from the repaired
+  code itself, not from that path.
+- **#1489 on Fly.** Every Deploy since 03:34Z containing it was superseded before its Fly step by other sessions'
+  merges; the readings of its fields wait for the first Deploy that reaches Fly.
