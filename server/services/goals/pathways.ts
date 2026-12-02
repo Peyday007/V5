@@ -1403,7 +1403,7 @@ export function unfundedDeal(p: TransactionPathway, capitalCeiling: number | nul
 
 export function combine(pathways: TransactionPathway[], input: { remaining: number; capitalCeiling: number | null; exclude?: Set<string> }): PathwayCombination | null {
   const pool = pathways
-    .filter((p) => !input.exclude?.has(p.correlationGroup) && p.contribution.p90 > 0 && !p.gaps.includes('CLOSED') && !p.gaps.includes('NO_MARGIN') && !unfundedDeal(p, input.capitalCeiling))
+    .filter((p) => !input.exclude?.has(p.correlationGroup) && p.contribution.p90 > 0 && !p.gaps.includes('CLOSED') && !p.gaps.includes('NO_MARGIN') && !p.gaps.includes('NO_SUPPLIER') && !unfundedDeal(p, input.capitalCeiling))
     .sort((a, b) => b.contribution.p50 - a.contribution.p50 || b.contribution.p90 - a.contribution.p90);
   if (pool.length === 0) return null;
   const members: TransactionPathway[] = [];
