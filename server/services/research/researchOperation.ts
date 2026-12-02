@@ -286,8 +286,8 @@ export async function runResearchFunnel(goalId: string, now: Date = new Date(), 
   const memory = await import('../failureMemory/cycles.ts');
   // Failure memory, ASSIGNMENT: research is allocated against the goal's own terms, never another goal's (R22), after
   // any exclusion the stored goal gained since its contract was established has been carried into it.
-  const { carryStoredExclusions } = await import('../planning/sessionPlanning.ts');
-  await carryStoredExclusions(goalId).catch((e) => console.warn('[research] carrying stored exclusions failed:', (e as Error).message));
+  const { carryStoredExclusionsReported } = await import('../planning/sessionPlanning.ts');
+  await carryStoredExclusionsReported(goalId, 'research');
   await memory.termsSourcedAtAssignment('RESEARCH', goalId, projectId, 'research_funnel');
   const inputs = await funnelInputs(goalId, now);
   if (!inputs) return { goalId, recorded: false, reason: 'no inputs' };
