@@ -371,6 +371,18 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     ownerAction: 'Reconnect an account only when Fleet says "Reconnect required".',
   },
   {
+    id: 'claude-code-headless',
+    name: 'Claude Code (headless, subscription)',
+    purpose: 'The engineering incubation delegates assignments to Claude Code on a runner (claude -p), on the subscription, never a paid API key.',
+    heldBy: 'BRAIN',
+    credentials: [actions('CLAUDE_CODE_OAUTH_TOKEN', { required: false })],
+    consumers: [{ component: 'Engineering incubation: delegation cycle', path: '.github/workflows/engineering-incubation.yml' }],
+    capabilities: ['BUILD_SOFTWARE'],
+    probe: null,
+    dailyCeiling: null,
+    ownerAction: 'Run `claude setup-token` and save the result as the repository secret CLAUDE_CODE_OAUTH_TOKEN, only if the measured Claude delegation cycle is wanted.',
+  },
+  {
     id: 'cheap-lane',
     name: 'Cheap model lane (RunPod vLLM)',
     purpose: 'The low-cost model Brain uses for bulk reading (§85, §86).',
