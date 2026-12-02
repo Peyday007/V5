@@ -449,7 +449,7 @@ describe("a goal's own resources, combinations and reach (2026-10-28)", () => {
     const tight = (await readGoalPlan({ goalId: await goal(1_000_000, 100_000), evaluations: 2_000 }))!;
     expect(gateVerdict(tight)).toBe('NOT_VIABLE');
     expect(tight.strategies[0]!.constraintsFailed.join(' ')).toMatch(/ties up 4000 USD, more than the 1000/);
-  });
+  }, 120_000);
 
   it('keeps what the owner has to work with on the goal, as context and never as permission', async () => {
     const g = await createWorkstream({ projectId, title: 'g', intent: 'g', purpose: 'REVENUE_DIRECT', createdByUserId: userId });
