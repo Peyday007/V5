@@ -234,6 +234,25 @@ describe('the most important work fires first', () => {
     expect((await idleCounts()).executableWork).toBe(beforeRefusal);
     await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [unserved]);
     await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [intent.id]);
+    /*
+     * A bin whose activation was just sent is capacity already spent on it, not idle capacity beside it: the fired
+     * session is booting and the bin stays READY until it checks in. Production, 2026-12-02: "9 executable item(s),
+     * 9 eligible surface(s), 0 active against a target of 12: capacity is unexplainedly idle" fourteen times, each
+     * clearing by itself on arrival. Past the dispatcher's no-show window it is idle work again.
+     */
+    const { markDispatchSent } = await import('../server/repos/bins.ts');
+    const { NO_SHOW_WINDOW_MS } = await import('../server/services/dispatch/candidates.ts');
+    const fired = await make('fired, session booting', 5);
+    await ensureDispatchIntent((await getBin(fired))!);
+    const beforeFire = (await idleCounts()).executableWork;
+    const sent = (await claim())!;
+    expect(sent.binId).toBe(fired);
+    await markDispatchSent(sent.id, { routineRef: 'trig_in_flight_test', sessionRef: null });
+    expect((await idleCounts()).executableWork).toBe(beforeFire - 1);
+    const afterNoShow = new Date(Date.now() + NO_SHOW_WINDOW_MS + 60_000);
+    expect((await idleCounts(afterNoShow)).executableWork).toBe(beforeFire);
+    await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [fired]);
+    await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [sent.id]);
     const older = await make('older, ordinary', 5);
     await ensureDispatchIntent((await getBin(older))!);
     const urgent = await make('newer, revenue goal', 8);

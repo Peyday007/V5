@@ -16,6 +16,7 @@ import { idleCheck } from '../../domain/engineering.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
+import { NO_SHOW_WINDOW_MS } from '../dispatch/candidates.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
@@ -134,6 +135,14 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
   // bounded by its own time — and an intent re-deferred for longer than `DEFERRAL_TRUSTED_MS` without ever being sent
   // is counted again whatever its next attempt says: a dispatcher that keeps deferring is the fault this alarm is for.
+  //
+  // And a bin whose current intent was SENT within the dispatcher's own arrival window (`NO_SHOW_WINDOW_MS`) is
+  // capacity already spent on it: the fired session is booting and the bin stays READY, unleased, until it checks in.
+  // Counting it read "9 executable item(s), 9 eligible surface(s), 0 active against a target of 12: capacity is
+  // unexplainedly idle" fourteen times on 2026-12-02, each episode clearing by itself on arrival, and the watchdog
+  // answered each with another dispatch tick over the very capacity it had just used. The same window
+  // `reopenNoShowDispatches` uses, so a fire stops being in flight at the instant it becomes a reopenable no-show and
+  // the alarm counts that bin again: a session that never arrives is still idle capacity beside work.
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -149,7 +158,10 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
-             AND d.created_at > ?)`,
+             AND d.created_at > ?)
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'SENT' AND d.sent_at > ?)`,
     [
       iso,
       iso,
@@ -160,6 +172,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
       iso,
       new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
+      new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString(),
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
