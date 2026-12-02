@@ -1157,6 +1157,16 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect(await svc.recordHandoffDecisions(g)).toEqual([]);
   }, 240_000);
 
+  it('release 05: a queued verification with no instruction binding is retired, once, and the binding of new work is current', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { enqueueWork, getWorkItem } = await import('../server/repos/workQueue.ts');
+    const legacy = await enqueueWork({ projectId: world.projectId, workType: svc.PLAN_VERIFY_WORK, payload: { goalId: g, needId: 'need_legacy', attempt: 1, researcherPrincipal: 'someone', claimIds: [], instructions: 'old', ownerIntent: null }, requiredScopes: ['project:read', 'queue:complete'], correlationId: `plan-verify:need_legacy:1:${g}:unbound`, createdByType: 'SYSTEM', createdById: 'test' } as never);
+    const retired = await svc.retireUnboundVerifications(g);
+    expect(retired).toContain(legacy.id);
+    expect((await getWorkItem(legacy.id))?.state).toBe('CANCELLED');
+    expect(await svc.retireUnboundVerifications(g)).toEqual([]);
+  }, 60_000);
+
   it('an unreadable governing objective holds the transition with its reason and routes the failure; other work continues once it is readable', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const gate = await import('../server/services/intent/gate.ts');
