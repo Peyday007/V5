@@ -1,6 +1,6 @@
-lanes=free
-group=holdout
-cases=h01-rate-cache,h02-cursor-pagination,h03-out-of-order-delivery,b01-negated-payment-terms
+lanes=gpu,free
+group=dev
+cases=
 attempts=3
-parallel=4
-mode=engineer
+parallel=3
+mode=review
