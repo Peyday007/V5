@@ -115,7 +115,9 @@ export function judgeRepo(d: BrainDefect, dir: string, baseline: Map<string, boo
     output: '',
     timedOut: false,
   };
-  const regressions = [...benchRegressions, ...failingFiles];
+  const tsc = run(dir, 'npx tsc --noEmit 2>&1 | tail -8; echo "TSC-EXIT ${PIPESTATUS[0]}"');
+  const typecheck = /TSC-EXIT 0\s*$/.test(tsc.out.trim()) ? [] : [`typecheck fails: ${tsc.out.split('\n').filter((l) => /error TS/.test(l)).slice(0, 2).join(' | ').slice(0, 400)}`];
+  const regressions = [...benchRegressions, ...failingFiles, ...typecheck];
   return {
     acceptance,
     original: { passed: 0, failed: 0, failing: [], passing: [], output: vitest.out.slice(-2000), timedOut: false },
@@ -142,7 +144,7 @@ export async function runBrainDefect(d: BrainDefect, checkout: string, ref: stri
     largeRepo: true,
     judge: (w) => judgeRepo(d, w, baseline),
     repositoryNote:
-      'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. Find the owning code with search; run only the test files that cover your change (npx vitest run tests/<file>.test.ts), and the planning benchmark with npx tsx scripts/bench.ts --suite feasibility. Never run the whole suite.',
+      'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. Find the owning code with search; run only the test files that cover your change (npx vitest run tests/<file>.test.ts), and the planning benchmark with npx tsx scripts/bench.ts --suite feasibility. The repository must typecheck (npx tsc --noEmit). Never run the whole suite.',
     log,
   });
   return { run: agentRun, dir, baselineBench: { passed: [...baseline.values()].filter(Boolean).length, total: baseline.size } };

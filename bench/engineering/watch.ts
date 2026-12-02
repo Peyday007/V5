@@ -98,10 +98,15 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
     vitestLine = (/Test Files.*$/m.exec(v.out) ?? [''])[0].trim();
     vitestOk = /VITEST-EXIT 0\s*$/.test(v.out.trim());
   }
+  // The repository typechecks (AC-3): the first delivered fix passed the benchmark and its tests and broke tsc.
+  const tsc = sh(dir, 'npx tsc --noEmit 2>&1 | tail -8; echo "TSC-EXIT ${PIPESTATUS[0]}"');
+  const tscOk = /TSC-EXIT 0\s*$/.test(tsc.out.trim());
+  if (!tscOk) vitestOk = false;
+  if (!tscOk) vitestLine = `typecheck fails: ${tsc.out.split('\n').filter((l) => /error TS/.test(l)).slice(0, 2).join(' | ').slice(0, 400)}`;
   const changed = sh(dir, 'git diff --name-only HEAD; git ls-files --others --exclude-standard').out.split('\n').filter((p) => p && p !== 'node_modules');
   const testsChanged = changed.filter((p) => p.startsWith('bench/'));
   const acceptance: TestRun = { passed: targetOk ? 1 : 0, failed: targetOk ? 0 : 1, failing: targetOk ? [] : [`bench ${target}`], passing: targetOk ? [`bench ${target}`] : [], output: '', timedOut: false };
-  const regressions = [...benchRegressions, ...(vitestOk ? [] : [`covering tests: ${vitestLine || 'did not pass'}`])];
+  const regressions = [...benchRegressions, ...(vitestOk ? [] : [vitestLine.startsWith('typecheck') ? vitestLine : `covering tests: ${vitestLine || 'did not pass'}`])];
   return {
     acceptance,
     original: { passed: 0, failed: 0, failing: [], passing: tests, output: vitestLine, timedOut: false },
@@ -192,9 +197,28 @@ async function main(): Promise<void> {
   const { pass: baseline, observed } = runBench(probe);
   const failures = await loadFailures(probe, observed);
   sh(checkout, `git worktree remove --force ${probe}`);
-  const delivered = new Set(
-    sh(checkout, 'git ls-remote --heads "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "engineering/watch-*"', 120_000, true).out.split('\n').map((l) => /refs\/heads\/engineering\/watch-(.+)-\d+$/.exec(l.trim())?.[1]).filter(Boolean) as string[],
-  );
+  const remote = '"https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY"';
+  const branches = sh(checkout, `git ls-remote --heads ${remote} "engineering/watch-*"`, 120_000, true).out.split('\n').map((l) => /refs\/heads\/(engineering\/watch-(.+)-(\d+))$/.exec(l.trim())).filter(Boolean) as RegExpExecArray[];
+  const verdictTags = sh(checkout, `git ls-remote --tags ${remote} "engineering-verified/*" "engineering-rejected/*"`, 120_000, true).out;
+  const delivered = new Set<string>();
+  const rejectedFeedback = new Map<string, string>();
+  // A delivered branch is judged again by the current acceptance until it is verified or rejected: a branch is a claim, not a result.
+  for (const [, branch, caseId, runId] of branches) {
+    if (verdictTags.includes(`engineering-rejected/${caseId}/${runId}`)) continue;
+    if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`)) {
+      delivered.add(caseId!);
+      continue;
+    }
+    sh(checkout, `git fetch -q ${remote} "${branch}:refs/remotes/watch/${runId}"`, 300_000, true);
+    const wt = prepareWorktree(checkout, `refs/remotes/watch/${runId}`, `rejudge-${caseId}`);
+    const v = judge(wt, caseId!, baseline);
+    sh(checkout, `git worktree remove --force ${wt}`);
+    const verdict = v.outcomeAchieved ? 'verified' : 'rejected';
+    sh(checkout, `git push -q ${remote} refs/remotes/watch/${runId}:refs/tags/engineering-${verdict}/${caseId}/${runId} 2>&1`, 120_000, true);
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: v.outcomeAchieved ? 'DELIVERED_VERIFIED' : 'DELIVERED_REJECTED', case: caseId, branch, failing: [...v.acceptance.failing, ...v.regressions] })}`);
+    if (v.outcomeAchieved) delivered.add(caseId!);
+    else rejectedFeedback.set(caseId!, `${branch} made the case pass but ${[...v.acceptance.failing, ...v.regressions].join('; ')}`);
+  }
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DISCOVER', ref, benchPassed: [...baseline.values()].filter(Boolean).length, benchTotal: baseline.size, failing: failures.map((f) => f.id), delivered: [...delivered] })}`);
 
   // 1b. FOLLOW UP what was delegated: judge the Factory branch itself, never its report.
@@ -224,6 +248,7 @@ async function main(): Promise<void> {
 
   // 2. SELECT the first case nobody delivered, with a lane and method not already tried on it.
   for (const caseId of delegated.keys()) delivered.add(caseId);
+  for (const caseId of rejectedFeedback.keys()) for (const t of [...tried]) if (t.startsWith(`${caseId}:`)) tried.delete(t);
   const pick = choose(failures, delivered, tried, lanes, methods);
   if (!pick) {
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'IDLE', reason: failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case' })}`);
@@ -236,7 +261,8 @@ async function main(): Promise<void> {
     const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
     if (pod) endpoint.url = pod.url;
   }
-  const problem = problemOf(next);
+  const earlier = rejectedFeedback.get(next.id);
+  const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
 
   // 3-4. ENGINEER and VERIFY on a fresh worktree.
@@ -249,7 +275,7 @@ async function main(): Promise<void> {
     method,
     judge: (w) => judge(w, next.id, baseline),
     repositoryNote:
-      'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. The benchmark case lives in bench/feasibility/cases.ts and its judge in bench/feasibility/judge.ts; the behaviour lives in server/. Run one case with npx tsx scripts/bench.ts --suite feasibility --only <id>; run only the test files that cover your change.',
+      'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. The benchmark case lives in bench/feasibility/cases.ts and its judge in bench/feasibility/judge.ts; the behaviour lives in server/. Run one case with npx tsx scripts/bench.ts --suite feasibility --only <id>; run only the test files that cover your change, and the repository must typecheck (npx tsc --noEmit).',
     log: (l) => console.log(`[${next.id}]${l}`),
   });
 
