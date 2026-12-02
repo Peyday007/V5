@@ -84,11 +84,11 @@ export function render(evidence: Evidence[]): string {
     out.push(`| ${r.run} | ${r.lane} | ${r.caseId} | ${r.category} | ${r.corrected ? 'CORRECTED' : 'NOT CORRECTED'} | ${r.correctedOnAttempt ?? '—'} | ${last?.acceptancePassed}/${last?.acceptanceTotal} | ${r.falseCompletions} | ${min(r.totalMs)} | ${now === null ? '—' : now === r.corrected ? 'same' : now ? '**CORRECTED**' : '**NOT CORRECTED**'} |`);
   }
 
-  const reviews = evidence.flatMap((e) => e.lines.filter((l) => l.kind === 'REVIEW').map((l) => l.data as any));
+  const reviews = evidence.flatMap((e) => e.lines.filter((l) => l.kind === 'REVIEW').map((l) => ({ run: e.runId, ...(l.data as any) })));
   if (reviews.length) {
     out.push('', '## Delegation judgment (server-side model judging returned work)', '');
     const byLane = new Map<string, any[]>();
-    for (const r of reviews) byLane.set(`${r.lane} · ${r.model}`, [...(byLane.get(`${r.lane} · ${r.model}`) ?? []), r]);
+    for (const r of reviews) { const k = `${r.lane} · ${r.model} · run ${r.run}`; byLane.set(k, [...(byLane.get(k) ?? []), r]); }
     out.push('| lane · model | items | verdicts right | flawed work rejected | correct work accepted | false accepts | follow-ups naming the defect (heuristic) |', '|---|---|---|---|---|---|---|');
     for (const [k, rs] of byLane) {
       const flawed = rs.filter((r) => !r.actuallyCorrect);
@@ -106,6 +106,14 @@ export function render(evidence: Evidence[]): string {
   else {
     out.push('| case | rounds | verified correction | false accept | flawed first response caught | stop |', '|---|---|---|---|---|---|');
     for (const d of delegations) out.push(`| ${d.caseId} | ${d.rounds.length} | ${d.verifiedCorrection} | ${d.falseAccept} | ${d.caughtFlawedFirstResponse ?? 'n/a (first response correct)'} | ${d.stopReason} |`);
+  }
+  const watch = evidence.flatMap((e) => e.lines.filter((l) => l.kind === 'WATCH').map((l) => ({ run: e.runId, ...(l.data as any) })));
+  if (watch.length) {
+    out.push('', '## Engineering watch (unattended: discovers, engineers, verifies, delivers or delegates)', '', '| run | phase | case | lane · method | detail |', '|---|---|---|---|---|');
+    for (const w of watch) {
+      const detail = w.phase === 'DISCOVER' ? `bench ${w.benchPassed}/${w.benchTotal}; failing ${w.failing.length}` : w.delivery ? JSON.stringify(w.delivery).slice(0, 160) : (w.failing ?? w.reason ?? '').toString().slice(0, 160);
+      out.push(`| ${w.run} | ${w.phase} | ${w.case ?? '—'} | ${w.lane ? `${w.lane} · ${w.method}` : '—'} | ${detail.replace(/\|/g, '/')} |`);
+    }
   }
   out.push('', `Runs recorded: ${evidence.map((e) => e.runId).filter((v, i, a) => a.indexOf(v) === i).join(', ')}.`, '');
   return out.join('\n');

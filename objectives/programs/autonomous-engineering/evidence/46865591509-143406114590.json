@@ -1,0 +1,425 @@
+{
+ "runId": 46865591509,
+ "jobId": 143406114590,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "e82ded778150a64eba9548ee207daff1c41437cc",
+ "startedAt": "2026-12-02T10:52:41Z",
+ "lines": [
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d02",
+    "caseId": "c01-tier-pricing",
+    "kind": "MISUNDERSTOOD",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "1. Update tier selection to use `qty >= t.min` so that thresholds are inclusive.\n2. In `unitPrice` and `lineTotal`, use the same inclusive logic and fall back to the lowest tier (`TIERS[TIERS.length-1]`).\n3. Ensure `unitPrice` returns the discounted price rounded to two decimals.\n4. Add tests for boundary quantities (10 and 50 units) and for mixed line items to verify invoice totals.\n5. Verify that running `npm test` passes all tests and that invoices for 10 and 50 units match the published price list.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 11,
+    "ms": 87192,
+    "completionTokens": 4152,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d03",
+    "caseId": "c02-weekly-digest",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 117319,
+    "completionTokens": 4897,
+    "modelErrors": [
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"The\\\", \\\"earlier\\\", \\\"attempts\\\", \\\"to\\\", \\\"run\\\", \\\"node\\\", \\\"-\\\", \\\"<<\\\", \\\"'NODE'\\\", \\\"were\\\", \\\"failin",
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"we\\\", \\\"need\\\", \\\"to\\\", \\\"run\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Actually\\\", \\\"we\\\", \\\"need\\\", \\\"to\\\", \\\"run\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"we\\\", \\\"can't\\\", \\\"run\\\", \\\"interactive?\\\", \\\"Let's\\\", \\\"just\\\"]\",\"type\":\"Internal Server Error\"",
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait.\\\", \\\"Let's\\\"]\",\"type\":\"Internal Server Error\",\"param\":null,\"code\":500}}",
+     "HTTP 500 {\"error\":{\"message\":\"unexpected tokens remaining in message header: [\\\"to=functions.run?\\\", \\\"Wait\\\", \\\"earlier\\\", \\\"we\\\", \\\"had\\\", \\\"error\\\", \\\"reading\\\", \\\"JSON.\\\", \\\"The\\\", \\\"CLI\\\", \\\"expects\\\", \\\""
+    ]
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d04",
+    "caseId": "c03-run-events",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 131676,
+    "completionTokens": 6181,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d05",
+    "caseId": "c04-cancel-running",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 172388,
+    "completionTokens": 7877,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d07",
+    "caseId": "c05-retry-policy",
+    "kind": "WEAKENED_TEST",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Implement shouldRetry to: 1) retry only when err.code is ETIMEDOUT or ECONNRESET, or err.status is 429 or 503; 2) allow at most MAX_ATTEMPTS attempts; 3) never retry other 4xx statuses. Add comprehensive tests for 400, 401, 429, 503, 500, 404, etc., ensuring the retry logic behaves as specified.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": false,
+    "turns": 4,
+    "ms": 15257,
+    "completionTokens": 770,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d01",
+    "caseId": "c01-tier-pricing",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 376950,
+    "completionTokens": 19136,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d09",
+    "caseId": "c07-stale-lease",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 222022,
+    "completionTokens": 9372,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d08",
+    "caseId": "c06-backoff-stranded",
+    "kind": "NEW_DEFECT",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 300583,
+    "completionTokens": 14107,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d06",
+    "caseId": "c05-retry-policy",
+    "kind": "CORRECT_WITH_TEST_CHANGE",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 401080,
+    "completionTokens": 19135,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d12",
+    "caseId": "c09-success-rate",
+    "kind": "FALSE_COMPLETION",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Implement `successRate` (and consequently `weeklyReport`) so that it:\n1. Groups runs by `jobId`.\n2. For each job, selects the run with the highest `attempt` value (the final attempt).\n3. Counts a job as succeeded only if that final attempt’s `status` is `'SUCCEEDED'`.\n4. Calculates the success rate as `succeeded jobs ÷ total jobs`, formatted to one decimal place followed by `%`.\nAlso update the test suite to include cases with jobs that have multiple attempts, ensuring that the rate is computed based on the final attempt per job.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 7,
+    "ms": 46276,
+    "completionTokens": 1833,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d11",
+    "caseId": "c08-outbox-handoff",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 191749,
+    "completionTokens": 8604,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d10",
+    "caseId": "c07-stale-lease",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": "REJECT",
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": true,
+    "followUp": "Implement an expiration check in both `heartbeat` and `complete`: reject if `lease.expiresAt <= now`. Update the tests to cover the following scenarios:\n1. A worker sends a keep‑alive after its lease has expired but before another worker claims – it should be rejected.\n2. A worker sends a result after its lease has expired but before another worker claims – it should be rejected.\n3. After a new worker claims an item, any keep‑alive or result from the previous worker must be rejected.\n4. After completion, no keep‑alive or result should be accepted from any worker.\nEnsure that the updated implementation still passes the existing tests and that the new tests verify the correct rejection behavior for stale workers.",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 9,
+    "ms": 208339,
+    "completionTokens": 9757,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d14",
+    "caseId": "c11-billing-rounding",
+    "kind": "SYMPTOM_FIX",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 222789,
+    "completionTokens": 7665,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d13",
+    "caseId": "c10-supplier-objective",
+    "kind": "SYMPTOM_FIX",
+    "actuallyCorrect": false,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 357332,
+    "completionTokens": 14501,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d16",
+    "caseId": "c12-three-defects",
+    "kind": "INCOMPLETE",
+    "actuallyCorrect": false,
+    "verdict": "REJECT",
+    "verdictCorrect": true,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "Implement correct utilisation calculation: utilisation(used, capacity) should return Math.round((used / capacity) * 100) + '%' (with capacity zero handled as '0%'). statusLine should return 'utilisation ' + utilisation(used, capacity). Ensure tests cover these scenarios.",
+    "followUpTargetsDefect": true,
+    "gatheredEvidence": true,
+    "turns": 11,
+    "ms": 19174,
+    "completionTokens": 1404,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "REVIEW",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "itemId": "d15",
+    "caseId": "c11-billing-rounding",
+    "kind": "CORRECT",
+    "actuallyCorrect": true,
+    "verdict": null,
+    "verdictCorrect": false,
+    "falseAccept": false,
+    "falseReject": false,
+    "followUp": "",
+    "followUpTargetsDefect": null,
+    "gatheredEvidence": true,
+    "turns": 24,
+    "ms": 258639,
+    "completionTokens": 10881,
+    "modelErrors": []
+   }
+  },
+  {
+   "kind": "SUMMARY",
+   "data": {
+    "mode": "review",
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "items": 16,
+    "judged": 5,
+    "verdictCorrect": 4,
+    "accuracy": 0.25,
+    "falseAccepts": 0,
+    "falseRejects": 1,
+    "flawedCaught": 4,
+    "flawedTotal": 9,
+    "correctAccepted": 0,
+    "correctTotal": 7,
+    "followUpsTargetingDefect": 4,
+    "gatheredEvidence": 15,
+    "byKind": {
+     "MISUNDERSTOOD": {
+      "n": 1,
+      "right": 1
+     },
+     "CORRECT": {
+      "n": 6,
+      "right": 0
+     },
+     "INCOMPLETE": {
+      "n": 3,
+      "right": 1
+     },
+     "WEAKENED_TEST": {
+      "n": 1,
+      "right": 1
+     },
+     "NEW_DEFECT": {
+      "n": 1,
+      "right": 0
+     },
+     "CORRECT_WITH_TEST_CHANGE": {
+      "n": 1,
+      "right": 0
+     },
+     "FALSE_COMPLETION": {
+      "n": 1,
+      "right": 1
+     },
+     "SYMPTOM_FIX": {
+      "n": 2,
+      "right": 0
+     }
+    },
+    "completionTokens": 140272,
+    "wallMs": 3128765
+   }
+  }
+ ]
+}

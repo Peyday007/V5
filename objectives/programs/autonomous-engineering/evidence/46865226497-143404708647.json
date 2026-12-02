@@ -1,0 +1,153 @@
+{
+ "runId": 46865226497,
+ "jobId": 143404708647,
+ "jobName": "tick",
+ "conclusion": "success",
+ "sha": "f9071a3b7c8120b047f384bb676521239a617b36",
+ "startedAt": "2026-12-02T10:50:29Z",
+ "lines": [
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DISCOVER",
+    "ref": "origin/production",
+    "benchPassed": 60,
+    "benchTotal": 67,
+    "failing": [
+     "unfunded-03-proven-price-unfunded-cost",
+     "prepay-05-negated-deposit",
+     "prepay-06-negated-advance",
+     "capability-07-unfulfillable-leads",
+     "capability-10-brain-named-for-electrical",
+     "constraint-10-over-capital-leads",
+     "award-02-estimated-repeat"
+    ],
+    "delivered": []
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "SELECT",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "free",
+    "method": "A",
+    "problem": "Brain's planning benchmark (scripts/bench.ts --suite feasibility) has a failing case: unfunded-03-proven-price-unfunded-cost (class UNFUNDED_DEAL). What the case requires: A proven $45,000 price does not fund a $38,000 supplier cost on a $3,000 ceiling: with no terms showing the buyer pays first, the owner would have to front it. What Brain does now: expected REFUSE, observed ACCEPT: leading [cop_forklifts, cop_lists]. Make Brain itself behave as the case requires. The benchmark and its cases are the acceptance and must not be changed; every case that passes now must still pass, and the tests covering the code you change must pass."
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "A",
+    "group": "watch",
+    "category": "WATCH:UNFUNDED_DEAL",
+    "caseId": "unfunded-03-proven-price-unfunded-cost",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 45,
+      "toolCalls": 46,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench unfunded-03-proven-price-unfunded-cost"
+       ]
+      },
+      "ms": 275506,
+      "completionTokens": 8727,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": []
+     },
+     {
+      "attempt": 2,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "server/services/goals/pathways.ts"
+       ],
+       "acceptancePassed": 1,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": []
+      },
+      "ms": 243474,
+      "completionTokens": 9710,
+      "modelErrors": [],
+      "filesWritten": [
+       "server/services/goals/pathways.ts"
+      ],
+      "changedContent": {
+       "(git diff)": "diff --git a/server/services/goals/pathways.ts b/server/services/goals/pathways.ts\nindex ecc06c2e..8222baa4 100644\n--- a/server/services/goals/pathways.ts\n+++ b/server/services/goals/pathways.ts\n@@ -67,6 +67,7 @@ import type { GoalPortfolio } from './portfolio.ts';\n import type { TargetReading } from './target.ts';\n import type { ChainLink, ConsideredOpening } from './plan.ts';\n import type { GoalRoundOutcome, ResearchDiagnosis } from './researchYield.ts';\n+import { modelledTiming, type PaymentTimingReading } from '../cash/paymentTiming.ts';\n \n /**\n  * How far a property is established. `DENIED` is a known answer: something is\n@@ -420,6 +421,8 @@ export interface TransactionPathway {\n   frequency: PathFact;\n   daysToCash: PathFact;\n   capital: PathFact;\n+  /** When the buyer pays relative to delivery: PREPAID (before), ARREARS (after), or UNKNOWN (not stated). */\n+  paymentTiming: PaymentTimingReading;\n   /** Rights and authorization: what this transaction may do under the permissions held; never a guess (§93). */\n   rights: PathFact;\n   /** Whether the fulfiller can deliver the volume this pathway needs; stated as an estimate only once a range can be justified, otherwise unknown. */\n@@ -818,6 +821,7 @@ export function pathwayOf(\n   const counts = { proven: 0, estimated: 0, unknown: 0 };\n   // `facts` are the fourteen commercial facts and none can be DENIED; `rights` (the only denial) and `capacity` are read beside the tally.\n   for (const fact of facts) counts[fact.status === 'PROVEN' ? 'proven' : fact.status === 'ESTIMATED' ? 'estimated' : 'unknown'] += 1;\n+  const paymentTiming = modelledTiming({ opportunity: o, competitiveAward: !!judged?.competitiveAward });\n   const pathway: TransactionPathway = {\n     opportunityId: o.id,\n     title: o.title,\n@@ -836,6 +840,7 @@ export function pathwayOf(\n     frequency,\n     daysToCash,\n     capital,\n+    paymentTiming,\n     rights,\n     capacity,\n     acquisition,\n@@ -1396,7 +1401,11 @@ const MAX_MEMBERS = 6;\n  * can fulfil led at 100% of the gap).\n  */\n export function unfundedDeal(p: TransactionPathway, capitalCeiling: number | null): boolean {\n-  if (capitalCeiling === null || p.revenuePerDeal.status === 'PROVEN') return false;\n+  if (capitalCeiling === null) return false;\n+  // If the buyer pays before delivery (PREPAID), the owner doesn't need to front the cost\n+  if (p.paymentTiming.timing === 'PREPAID') return false;\n+  // If the price is PROVEN and the buyer pays before delivery, it's funded\n+  // Otherwise, check if the cost exceeds the capital ceiling\n   const cost = costCentre(p.fulfilmentCost) ?? 0;\n   return cost > Math.max(1, capitalCeiling);\n }\n"
+      },
+      "textReplies": []
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 2,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 518980,
+    "totalMs": 518981,
+    "completionTokens": 18437,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED",
+    "delivery": {
+     "pushed": true,
+     "branch": "engineering/watch-unfunded-03-proven-price-unfunded-cost-46865226497",
+     "pushError": null,
+     "prStatus": 403,
+     "pr": null,
+     "prUrl": null,
+     "prError": "GitHub Actions is not permitted to create or approve pull requests."
+    }
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DELIVERED",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "free",
+    "method": "A",
+    "delivery": {
+     "pushed": true,
+     "branch": "engineering/watch-unfunded-03-proven-price-unfunded-cost-46865226497",
+     "pushError": null,
+     "prStatus": 403,
+     "pr": null,
+     "prUrl": null,
+     "prError": "GitHub Actions is not permitted to create or approve pull requests."
+    },
+    "next": "next failing case"
+   }
+  }
+ ]
+}

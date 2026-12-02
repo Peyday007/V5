@@ -28,7 +28,7 @@ export function parseLog(log: string): { kind: string; data: Record<string, unkn
       out.push({ kind: 'BLOCKED', data: { reason: blocked[1]! } });
       continue;
     }
-    const m = /^ENGINEERING-(RESULT|REVIEW|DELEGATION|SUMMARY) (\{.*\})\s*$/.exec(line);
+    const m = /^ENGINEERING-(RESULT|REVIEW|DELEGATION|SUMMARY|WATCH) (\{.*\})\s*$/.exec(line);
     if (!m) continue;
     try {
       out.push({ kind: m[1]!, data: JSON.parse(m[2]!) as Record<string, unknown> });
@@ -44,7 +44,7 @@ function main(): void {
   for (const runId of process.argv.slice(2)) {
     const run = JSON.parse(gh(`repos/${REPO}/actions/runs/${runId}`)) as { head_sha: string; run_started_at: string; status: string };
     const jobs = (JSON.parse(gh(`repos/${REPO}/actions/runs/${runId}/jobs`)) as { jobs: { id: number; name: string; status: string; conclusion: string | null }[] }).jobs;
-    for (const job of jobs.filter((j) => j.name.startsWith('engineer'))) {
+    for (const job of jobs.filter((j) => j.name.startsWith('engineer') || j.name === 'tick')) {
       if (job.status !== 'completed') {
         console.log(`skip ${runId}/${job.id}: ${job.status}`);
         continue;
