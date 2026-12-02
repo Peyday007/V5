@@ -192,19 +192,26 @@ corrected. Remaining, named:
 - The ~94-day age is **one** RESEARCH_FRAGMENT in prj_01645343… (a project no current claimant serves: an orphan to retire
   by cause). The rest of the 5,329 ready items are RESEARCH_FRAGMENT work in the owner's goal project (270, oldest 27.5 d)
   and ~60 persona/evaluation projects (15–77 each, ~7 d): claimable (`queue:claim`, `claims:write`, no target worker) and
-  waiting on the free lane's four slots (5,249 waiting, 4/4 running) — a capacity disposition the report states through
-  `queueWork.waitingBecause`, owned by the research glass ball's allocation (audit F-09/F-10), not a routing defect.
+  waiting on the free lane's four slots (5,249 waiting, 4/4 running) — a capacity disposition the served report states through
+  `queueWork.waitingBecause` (on the `brain_operator_capacity` path; the diagnose script's own reading leaves it null),
+  owned by the research glass ball's allocation (audit F-09/F-10), not a routing defect.
 - **Resume-and-verify for the goal-less execution finding (evaluation 3, condition 4):** the watchdog's idle finding is
   now INVESTIGATION → RESUMED (when its continuation tick sends activations) → VERIFIED (when the watchdog next reads the
   condition cleared), in failure memory under one operation (`dispatch_idle_with_executable_work`);
   `tests/brainUtilization.test.ts` pins it. The abandoned-tick and stale-supervision findings remain investigated only.
+  **Not yet live (fifth evaluation):** the Deploy of #1512 (run 46839676967) failed on `tests/dispatchTickStuck.test.ts`,
+  which counted every `db.all` caller, unrelated background readers included. The test now counts only the hung
+  statement's re-issue (passes 3/3); until a Deploy carrying it succeeds and production rows show a RESUMED/VERIFIED pair,
+  this path is test-only.
 
 ## 13. Post-boot reading (run 46841611080, 08:29Z) and `stale-ready` completed (run 46841799780, 08:30Z)
 
 - `nextLaunchable(20)` 6.0 s, `launchableByProject` 3.3 s; readiness backfill complete (7,049 queued rows derived, 0 NULL);
   due intents 0; bins counted executable with no running intent 0; planning continuation 1–3 goals every hour 02h–08h.
 - `DISPATCH_TICK_STUCK:STALLED=2` in the hour: the stuck-tick detector fired on production (two ticks held > 5 min after
-  a restart); neither reached the 20-min abandonment bound. Both are investigated in failure memory.
+  a restart); neither reached the 20-min abandonment bound. Correction (fifth evaluation): at that release only the
+  20-min abandonment reached failure memory; the 5-min stall wrote a `bin_events` row alone. It now also reports
+  `dispatch_tick_stuck` through `reportFailure` (`tests/dispatchTickStuck.test.ts`).
 - Ready queue by age: <1 d 1,080 · 1–7 d 4,128 · 7–30 d 135 · >30 d 1 (the orphan in prj_01645343…).
 - The 6 h operator backstop is now spread across an hour per intent (`operatorBackstopMs`), answering the post-restart
   wave (580/h); 213/h in the hour to 08:29Z, before that change is live.
@@ -221,7 +228,7 @@ corrected. Remaining, named:
 | connectors/providers unavailable | Caleb + Factory surface 1: quarantined, probed, owner intervention named | connectionReliability | the next recovery probe that lifts a quarantine without a person |
 | identity/access/capability change | not observed (no fleet/membership write since release) | projectRouting, factoryReadinessRouting | the next membership/fleet write: its held intents re-armed in one tick |
 | database pressure, capacity exhaustion | continuation every hour through the 23h pressure episode; stuck-tick detector fired | planningContinuationUnderPressure, dispatchTickStuck | one SHEDDING episode with continuation still hourly and no abandonment |
-| missed dependency wakeup | none past the sweep window since 05:23Z | researchIdlePacketSweep | the next packet past 4 h is advanced within 4 h + 1 h |
+| missed dependency wakeup | correction (fifth evaluation): run 46841611080 read 1 packet (orc_81a15cdb…, AUDITING, idle since 04:18Z, 2 fragments BLOCKED) past the 4 h window — inside the sweep's own recovery (advance at 4 h, hourly retry, concluded at the 5 h progress deadline). The report counted it as a defect; it now counts only a packet live past deadline + one retry (6 h) | researchIdlePacketSweep | that packet concluded or advanced by 10:18Z; `packetsPastSweepWindow` 0 thereafter, any non-zero is a defect |
 | results accepted but not consumed | not observed | failureMemory (checkAcceptedConsumed) | `handoffs` and failure-memory CONSUMPTION findings per day |
 | deployment with work unfinished | 4 releases observed; boot redrive each time | bootRetry | every deploy, as restart |
 

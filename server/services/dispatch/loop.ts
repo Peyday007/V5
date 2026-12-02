@@ -1205,6 +1205,7 @@ function noteStuckTick(): void {
       outcome: 'STALLED',
       reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled`,
     }).catch(() => undefined);
+    reportTickDefect('dispatch_tick_stuck', `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling.`);
   }
   if (held >= DISPATCH_TICK_ABANDON_MS) {
     void recordBinEvent({
@@ -1212,21 +1213,18 @@ function noteStuckTick(): void {
       outcome: 'ABANDONED',
       reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
     }).catch(() => undefined);
-    // An execution defect in Brain, investigated through the shared failure memory (§129).
-    void import('../failureMemory/guard.ts')
-      .then(({ reportFailure }) =>
-        reportFailure({
-          cycle: 'ENGINEERING',
-          entryPoint: 'RECOVERY',
-          goalId: null,
-          operation: 'dispatch_tick_abandoned',
-          message: `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`,
-          classification: null,
-        }),
-      )
-      .catch(() => undefined);
+    reportTickDefect('dispatch_tick_abandoned', `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`);
     running = false;
   }
+}
+
+/** A stalled or abandoned tick is an execution defect in Brain, investigated through the shared failure memory (§129). */
+function reportTickDefect(operation: string, message: string): void {
+  void import('../failureMemory/guard.ts')
+    .then(({ reportFailure }) =>
+      reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation, message, classification: null }),
+    )
+    .catch(() => undefined);
 }
 
 /** A settled tick releases the loop only if it is still the one holding it. */
