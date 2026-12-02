@@ -292,14 +292,27 @@ export async function verifyRepairs(): Promise<{ verified: string[]; reopened: s
       // A failure also recurs through the reactive door (`reportFailure`: an INVESTIGATION with this failure code and no
       // check id) — the way a FREE_LANE_FAILURE, PACKET_STALL or CAPABILITY_BROKEN comes back. Reading only the check
       // rows left such a repair open forever, or VERIFIED it on a check that passed elsewhere while the failure recurred.
-      const reactive = await getDb().get<{ n: number | string | null }>(
-        `SELECT SUM(occurrences) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND failure_code = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'}`,
-        r.goal_id ? [r.failure_code, r.last_at, r.goal_id] : [r.failure_code, r.last_at],
+      // Investigations are coalesced per key and hour, so a row that began before the repair carries occurrences from
+      // before it: such a row proves one recurrence after the repair, not its whole count (a lower bound, said so).
+      const reactive = await getDb().get<{ n: number | string | null; straddling: number | string | null }>(
+        `SELECT SUM(CASE WHEN first_at > ? THEN occurrences ELSE 1 END) AS n, SUM(CASE WHEN first_at > ? THEN 0 ELSE 1 END) AS straddling
+           FROM failure_events WHERE kind = 'INVESTIGATION' AND failure_code = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'}`,
+        r.goal_id ? [r.last_at, r.last_at, r.failure_code, r.last_at, r.goal_id] : [r.last_at, r.last_at, r.failure_code, r.last_at],
       );
-      const again = after.filter((a) => a.kind !== 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0) + (Number(reactive?.n ?? 0) || 0);
+      const detected = after.filter((a) => a.kind === 'DETECTED').reduce((s, a) => s + (Number(a.n) || 0), 0);
+      const byCheck = after.filter((a) => a.kind !== 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
+      // A check's DETECTED is investigated by `applyChecks` through `reportFailure` (one INVESTIGATION occurrence each):
+      // that occurrence is the same recurrence, already counted by the check, so only the excess came by the other door.
+      const byReport = Math.max(0, (Number(reactive?.n ?? 0) || 0) - detected);
+      const atLeast = (Number(reactive?.straddling ?? 0) || 0) > 0 && byReport > 0;
+      const again = byCheck + byReport;
       const passed = after.filter((a) => a.kind === 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
       if (again > 0) {
-        await recordFailureEvent({ kind: 'REOPENED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `the check ${r.failure_code} detected the failure again after the repair (${again} time(s))` });
+        const doors = [
+          byCheck > 0 ? `the check ${r.failure_code} detected it ${byCheck} time(s)` : null,
+          byReport > 0 ? `it was reported again through reportFailure ${atLeast ? 'at least ' : ''}${byReport} time(s)` : null,
+        ].filter(Boolean).join('; ');
+        await recordFailureEvent({ kind: 'REOPENED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `${r.failure_code} recurred after the repair: ${doors}` });
         out.reopened.push(r.work_ref ?? r.id);
       } else if (passed > 0) {
         await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `the check ${r.failure_code} passed ${passed} time(s) on the goal after the repair` });

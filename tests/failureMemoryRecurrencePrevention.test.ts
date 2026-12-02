@@ -14,7 +14,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, teardown } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { noteCheck, recordFailureEvent } from '../server/repos/failureMemory.ts';
-import { reportFailure, verifyRepairs } from '../server/services/failureMemory/guard.ts';
+import { applyChecks, reportFailure, verifyRepairs } from '../server/services/failureMemory/guard.ts';
 
 const GOAL = 'wst_recurrence_goal';
 const CODE = 'PACKET_STALL';
@@ -35,6 +35,11 @@ function checkPassed(): void {
 async function recurredReactively(): Promise<void> {
   const inv = await reportFailure({ cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', goalId: GOAL, operation: 'research_pass', message: 'the packet stalled again with no worker', failureCode: CODE, classification: 'BROKEN_SOFTWARE_OR_HANDOFF' });
   expect(inv).not.toBeNull();
+}
+
+async function reopenedDetail(workRef: string): Promise<string> {
+  const row = await getDb().get<{ detail: string | null }>(`SELECT detail FROM failure_events WHERE kind = 'REOPENED' AND work_ref = ?`, [workRef]);
+  return row?.detail ?? '';
 }
 
 async function kindsFor(workRef: string): Promise<string[]> {
@@ -85,5 +90,42 @@ describe('a repaired failure that recurs through the reactive path', () => {
     const again = await verifyRepairs();
     expect(again.reopened).toEqual([]);
     expect(await kindsFor('imc_once')).toEqual(['REPAIRED', 'REOPENED']);
+  });
+
+  it('names the door it came through: a reactive recurrence is not attributed to the check', async () => {
+    await repaired('imc_door');
+    await recurredReactively();
+    await verifyRepairs();
+    const detail = await reopenedDetail('imc_door');
+    expect(detail).toContain('reported again through reportFailure 1 time(s)');
+    expect(detail).not.toContain('the check');
+  });
+
+  it('counts a check detection once, though applyChecks also investigates it through reportFailure', async () => {
+    await repaired('imc_check');
+    await applyChecks({ cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', goalId: GOAL, operation: 'research_pass' }, [
+      { checkId: CODE, mechanismId: 'M-WORK-WITHOUT-ROUTE', outcome: 'DETECTED', detail: 'the packet stalled again', classification: 'BROKEN_SOFTWARE_OR_HANDOFF' },
+    ]);
+    const out = await verifyRepairs();
+    expect(out.reopened).toContain('imc_check');
+    const detail = await reopenedDetail('imc_check');
+    expect(detail).toContain(`the check ${CODE} detected it 1 time(s)`);
+    expect(detail).not.toContain('reportFailure');
+  });
+
+  it('does not count occurrences from before the repair that share its hourly investigation row', async () => {
+    await recurredReactively();
+    await recurredReactively();
+    // Those two happened before the repair (the row began two minutes ago); one more comes after it, into the same row.
+    const before = new Date(Date.now() - 120_000).toISOString();
+    await getDb().run(`UPDATE failure_events SET first_at = ?, last_at = ? WHERE kind = 'INVESTIGATION' AND goal_id = ?`, [before, before, GOAL]);
+    await repaired('imc_straddle');
+    await recurredReactively();
+    const rows = await getDb().all<{ occurrences: number }>(`SELECT occurrences FROM failure_events WHERE kind = 'INVESTIGATION' AND goal_id = ?`, [GOAL]);
+    expect(rows.map((r) => Number(r.occurrences))).toEqual([3]);
+    await verifyRepairs();
+    const detail = await reopenedDetail('imc_straddle');
+    expect(detail).toContain('reported again through reportFailure at least 1 time(s)');
+    expect(detail).not.toContain('3 time(s)');
   });
 });
