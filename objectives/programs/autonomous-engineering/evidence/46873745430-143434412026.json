@@ -9,6 +9,17 @@
   {
    "kind": "WATCH",
    "data": {
+    "phase": "DELIVERED_REJECTED",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "branch": "engineering/watch-unfunded-03-proven-price-unfunded-cost-46865226497",
+    "failing": [
+     "typecheck fails: tests/program-ea512f54-goals-d1-p1-planset.test.ts(276,3): error TS2322: Type '{ opportunityId: string; title: string; origin: \"FOUND\" | \"CONSTRUCTED\"; buyer: PathFact; motivation: PathFact; channel: PathFact; offer: PathFact; fulfiller: PathFact; revenuePerDeal: PathFact; ... 24 more ...; counts: { proven: number; estimated: number; unknown: number; }; }' is not assignable to type 'TransactionPat"
+    ]
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
     "phase": "DISCOVER",
     "ref": "origin/production",
     "benchPassed": 60,
@@ -23,6 +34,16 @@
      "award-02-estimated-repeat"
     ],
     "delivered": []
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "SELECT",
+    "case": "unfunded-03-proven-price-unfunded-cost",
+    "lane": "gpu",
+    "method": "A",
+    "problem": "Brain's planning benchmark (scripts/bench.ts --suite feasibility) has a failing case: unfunded-03-proven-price-unfunded-cost (class UNFUNDED_DEAL). What the case requires: A proven $45,000 price does not fund a $38,000 supplier cost on a $3,000 ceiling: with no terms showing the buyer pays first, the owner would have to front it. What Brain does now: expected REFUSE, observed ACCEPT: leading [cop_forklifts, cop_lists]. Make Brain itself behave as the case requires. The benchmark and its cases are the acceptance and must not be changed; every case that passes now must still pass, and the tests covering the code you change must pass. An earlier change was rejected: engineering/watch-unfunded-03-proven-price-unfunded-cost-46865226497 made the case pass but typecheck fails: tests/program-ea512f54-goals-d1-p1-planset.test.ts(276,3): error TS2322: Type '{ opportunityId: string; title: string; origin: \"FOUND\" | \"CONSTRUCTED\"; buyer: PathFact; motivation: PathFact; channel: PathFact; offer: PathFact; fulfiller: PathFact; revenuePerDeal: PathFact; ... 24 more ...; counts: { proven: number; estimated: number; unknown: number; }; }' is not assignable to type 'TransactionPat. Fix that as well."
    }
   },
   {

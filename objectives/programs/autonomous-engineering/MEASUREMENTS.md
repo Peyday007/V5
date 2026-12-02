@@ -172,7 +172,9 @@ No delegation cycle has run yet.
 | 46865226497 | DISCOVER | — | — | bench 60/67; failing 7 |
 | 46865226497 | SELECT | unfunded-03-proven-price-unfunded-cost | free · A |  |
 | 46865226497 | DELIVERED | unfunded-03-proven-price-unfunded-cost | free · A | {"pushed":true,"branch":"engineering/watch-unfunded-03-proven-price-unfunded-cost-46865226497","pushError":null,"prStatus":403,"pr":null,"prUrl":null,"prError": |
+| 46873745430 | DELIVERED_REJECTED | unfunded-03-proven-price-unfunded-cost | — | typecheck fails: tests/program-ea512f54-goals-d1-p1-planset.test.ts(276,3): error TS2322: Type '{ opportunityId: string; title: string; origin: "FOUND" / "CONST |
 | 46873745430 | DISCOVER | — | — | bench 60/67; failing 7 |
+| 46873745430 | SELECT | unfunded-03-proven-price-unfunded-cost | gpu · A |  |
 | 46873745430 | FAILED | unfunded-03-proven-price-unfunded-cost | gpu · A | {"pushed":false,"triedTag":"engineering-tried/unfunded-03-proven-price-unfunded-cost/gpu-A","tagPushed":false} |
 
 Runs recorded: 46852838521, 46853922425, 46854649520, 46854663085, 46855688361, 46857044553, 46857813328, 46857832656, 46858984119, 46860009014, 46865226454, 46865226497, 46865591509, 46873745430.

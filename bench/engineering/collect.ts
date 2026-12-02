@@ -21,8 +21,10 @@ function gh(path: string): string {
 
 export function parseLog(log: string): { kind: string; data: Record<string, unknown> }[] {
   const out: { kind: string; data: Record<string, unknown> }[] = [];
+  // The workflow echoes its summary lines again as annotations; a record counts once.
+  const seen = new Set<string>();
   for (const raw of log.split('\n')) {
-    const line = raw.replace(/^\S+Z /, '');
+    const line = raw.replace(/^\S+Z /, '').replace(/^##\[(error|warning|notice)\]/, '');
     const blocked = /^ENGINEERING-BLOCKED (.*)$/.exec(line);
     if (blocked) {
       out.push({ kind: 'BLOCKED', data: { reason: blocked[1]! } });
@@ -30,6 +32,8 @@ export function parseLog(log: string): { kind: string; data: Record<string, unkn
     }
     const m = /^ENGINEERING-(RESULT|REVIEW|DELEGATION|SUMMARY|WATCH) (\{.*\})\s*$/.exec(line);
     if (!m) continue;
+    if (seen.has(m[0])) continue;
+    seen.add(m[0]);
     try {
       out.push({ kind: m[1]!, data: JSON.parse(m[2]!) as Record<string, unknown> });
     } catch {
