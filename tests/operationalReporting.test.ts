@@ -86,3 +86,11 @@ describe('production corrections (2026-12-02 first live pass)', () => {
     expect(e.waitingBecause).toMatch(/1112 routine dispatch intent\(s\) BLOCKED on NO_SURFACE_SERVES_THIS_PROJECT — next transition: an operator write/);
   });
 });
+
+describe('operator failures name their cause', () => {
+  it('a tool call written as text is a model tool-call failure, not lost tool access', () => {
+    const why = toolAccessFailure({ toolCalls: [], error: null, preflight: 'HTTP 200 in 120 ms; tools/list 14 tool(s); all 14 operator tool(s) listed', final: '{"name":"brain_operator_decide","arguments":{"kind":"SUBMIT_FIX"}}' });
+    expect(why).toMatch(/the model wrote a call to brain_operator_decide as text instead of making it \(a model tool-call failure, not tool access\)/);
+  });
+});
+
