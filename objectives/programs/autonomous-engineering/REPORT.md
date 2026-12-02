@@ -204,3 +204,34 @@ Resources:
 - the existing GPU authorization and free route;
 - GitHub Actions minutes, about 1–2 hours a day for the watch;
 - the owner's two one-time actions, B1 and B2.
+
+## Progress questions (§10), answered from the record
+
+| question | answer |
+|---|---|
+| What problems did it discover? | [FACT] The watch read Brain's feasibility benchmark on production and found 7 failing cases (60/67), with no person naming them (runs 46860009014, 46865226497). The incubation suites supplied the rest. |
+| What problems did it independently diagnose? | [FACT] On small systems it diagnosed every case it reported on (free route, dev 12/12). On the real repository it diagnosed r01 in both lanes and unfunded-03 (watch). The GPU lane rarely reported a diagnosis at all (see MEASUREMENTS, "diagnosed"). |
+| What problems did it actually fix? | [FACT] Small systems: 21/22 dev, 22 held-out corrections, the multi-defect case, the misleading-success trap. Real Brain: r01 (two lanes) and unfunded-03 (watch). |
+| Which corrections were independently verified? | [FACT] Every correction above was judged by acceptance the engineer never controlled. An independent review of the three real-repository fixes found two defective: unfunded-03 breaks `tsc` (AC-3); the GPU's r01 fails the general negation check (6/7). The free route's r01 could not be re-judged (truncated record, AC-2). |
+| What did it fail to fix? | [FACT] c11 (free route), r02 award-as-repeat (both lanes), b01 isolated (free route), and unfunded-03 in watch tick 1 (GPU). |
+| Why did it fail? | [FACT] Each failure had a recorded cause: (1) c11 and b01: incomplete repairs declared complete. (2) unfunded-03, tick 1: tool arguments the harness did not accept, a harness defect. (3) r02: never located the owning code across goalScenario and the engine. |
+| What is it doing about those failures? | [FACT] The tool-argument fault is fixed, the typecheck is now part of acceptance, delivered branches are re-judged and rejected ones re-engineered with feedback, a failed case moves to another lane or method, and after two failed approaches it is delegated to Factory. |
+| What engineering capabilities have been demonstrated? | See CAPABILITY-MATRIX: blind single-defect repair, generalization to held-out cases, recovery after feedback, judging delegated work (free route), real-repo repair, unattended discovery → repair. |
+| What capabilities remain unproven? | Claude delegation end to end; complex cross-system failures; design defects; maintaining the existing teams; production verification; monitoring for recurrence. |
+| What responsibilities can it safely assume today? | Producing candidate fixes on `engineering/*` branches for review, and judging delegated work beside a person. Nothing that merges or deploys. |
+| What responsibilities can it not yet assume? | Merging, deploying, certifying its own completion, any subsystem's maintenance (Level 4+). |
+| What changed since the previous report? | This is the first report. Within the day: real-repo repair went from 0 to 3 attempts passing acceptance (2 found defective under review), and the watch from not existing to delivering. |
+| Is its engineering competence improving? | [FACT] On the real repository, yes. Before the tool and judge fixes the GPU changed nothing in 45 calls, and the judge refused a correct change. After them, both lanes corrected r01. Small-system rates were already near ceiling. [DERIVED] Most gains came from fixing the harness, not the models. |
+| Is owner intervention decreasing? | [FACT] Owner interventions are 0 in every recorded run. Two one-time owner actions remain (B1, B2). |
+| What is the next meaningful capability milestone? | A real-repository fix that passes the strengthened acceptance (bench, impacted tests, tsc, hidden cases) and is merged by a reviewer. Then the first delegated Claude fix judged by the watch. |
+| How long is the remaining work expected to take? | See §13. |
+
+### Concurrency and the earliest safe real assignment (§13)
+
+- [FACT] What ran concurrently today:
+  - the lanes, as separate jobs;
+  - development and held-out sets, as separate workflow runs;
+  - review beside engineering;
+  - the watch beside incubation.
+- [DERIVED] The limit is the shared GPU (slot target 8 with Brain's research), not the runners.
+- [FACT] Real Brain defects were safe to assign from the start, on worktrees whose output is a branch. They were assigned once isolated competence was shown (dev run, 11/12), the same day.
