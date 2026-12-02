@@ -15,6 +15,8 @@
  * something else, and the same defect reaches the same campaign again. Nothing
  * here approves, merges or deploys.
  *
+ * With `--status`, the handoff is instead a coordination.status/v1 event posted to the coordinator.
+ *
  * Prints `DELEGATE-RESULT <json>` (the commission result) or `DELEGATE-REFUSED <reason>`.
  */
 import { readFileSync } from 'node:fs';
@@ -59,6 +61,13 @@ async function main(): Promise<void> {
   } catch {
     console.log('DELEGATE-REFUSED the handoff is not base64 JSON');
     process.exit(1);
+  }
+  if (process.argv.includes('--status')) {
+    // The watch's status into the coordinator's hourly owner report (§130), through the teams' versioned interface.
+    const { postTeamStatus } = await import('../server/services/coordinator/coordinator.ts');
+    const r = await postTeamStatus(h as unknown, 'engineering-watch');
+    console.log(`DELEGATE-RESULT ${JSON.stringify('refused' in r ? { refused: r.refused } : { stored: r.stored, duplicate: r.duplicate })}`);
+    process.exit(0);
   }
   const { commission } = await import('../server/services/operator/director.ts');
   const result = await commission(diagnosisOf(h));

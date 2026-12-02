@@ -119,11 +119,11 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
 }
 
 /** Commissions the handoff on the deployed Brain (scripts/engineering-delegate.sh) over the operator terminal. */
-export function delegate(handoff: ReturnType<typeof handoffOf>): Record<string, unknown> | null {
+export function delegate(handoff: unknown, mode: 'commission' | 'status' = 'commission'): Record<string, unknown> | null {
   const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
   if (!app || !process.env['FLY_API_TOKEN']) return { refused: 'no Fly app or FLY_API_TOKEN on this runner' };
   const b64 = Buffer.from(JSON.stringify(handoff)).toString('base64');
-  const r = sh(process.cwd(), `timeout 600 flyctl ssh console --app "${app}" -C "sh -c 'echo ${b64} | sh /app/scripts/engineering-delegate.sh'" 2>&1`, 660_000, 'fly');
+  const r = sh(process.cwd(), `timeout 600 flyctl ssh console --app "${app}" -C "sh -c 'echo ${b64} | sh /app/scripts/engineering-delegate.sh${mode === 'status' ? ' --status' : ''}'" 2>&1`, 660_000, 'fly');
   const m = /DELEGATE-RESULT (\{.*\})/.exec(r.out);
   if (m) {
     try {
@@ -251,7 +251,9 @@ async function main(): Promise<void> {
   for (const caseId of rejectedFeedback.keys()) for (const t of [...tried]) if (t.startsWith(`${caseId}:`)) tried.delete(t);
   const pick = choose(failures, delivered, tried, lanes, methods);
   if (!pick) {
-    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'IDLE', reason: failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case' })}`);
+    const reason = failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case';
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'IDLE', reason })}`);
+    report('WAITING', reason, baseline);
     return;
   }
   const { failure: next, lane, method } = pick;
@@ -325,6 +327,34 @@ async function main(): Promise<void> {
   console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);
   sh(checkout, `git worktree remove --force ${dir}`);
+  report(run.corrected ? 'RUNNING' : 'RUNNING', `${next.id} (${lane}/${method}): ${run.corrected ? `corrected, branch ${String(delivery['branch'] ?? '')}` : 'not corrected; the next tick changes approach or delegates'}`, baseline);
+}
+
+/** One status per tick into the coordinator's owner report (§130): what the watch found, did, and what is next. */
+export function statusEvent(status: 'RUNNING' | 'WAITING' | 'BLOCKED', summary: string, benchPassed: number, benchTotal: number, runId: string, now = new Date()) {
+  return {
+    schema: 'coordination.status/v1',
+    eventId: `engineering-watch-${runId}`,
+    objective: null,
+    objectiveClass: 'SUPPORT_INFRASTRUCTURE',
+    subject: { kind: 'SYSTEM', ref: 'engineering-watch' },
+    producer: 'IMPROVEMENT',
+    observedAt: now.toISOString(),
+    sequence: Math.floor(now.getTime() / 1000),
+    status,
+    evidence: [{ kind: 'WORKFLOW_RUN', ref: `engineering-watch ${runId}` }],
+    finding: null,
+    responsibleOwner: 'IMPROVEMENT',
+    nextAction: `Feasibility benchmark ${benchPassed}/${benchTotal}. ${summary}`.slice(0, 900),
+    dependencies: [],
+    resolutionCondition: 'Every feasibility case passes on production through reviewed, merged fixes.',
+  };
+}
+
+function report(status: 'RUNNING' | 'WAITING' | 'BLOCKED', summary: string, baseline: Map<string, boolean>): void {
+  if (!process.env['FLY_API_TOKEN']) return;
+  const r = delegate(statusEvent(status, summary, [...baseline.values()].filter(Boolean).length, baseline.size, process.env['GITHUB_RUN_ID'] ?? 'local'), 'status');
+  console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'REPORTED', result: r })}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

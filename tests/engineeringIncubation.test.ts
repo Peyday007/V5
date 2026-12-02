@@ -221,3 +221,12 @@ describe('the watch hands what it cannot fix to Factory, with what it learned', 
     expect(handoffOf(f, problemOf(f), null, 2, '124', 'factory/campaign/fcp_x leaves bench prepay-05').problem).toMatch(/did not meet it: factory\/campaign\/fcp_x leaves bench prepay-05/);
   });
 });
+
+describe('the watch reports into the coordinator', () => {
+  it('builds a status event the coordinator accepts', async () => {
+    const { statusEvent } = await import('../bench/engineering/watch.ts');
+    const { validateStatusEvent } = await import('../server/domain/coordinator.ts');
+    const e = statusEvent('RUNNING', 'unfunded-03 (free/A): corrected', 61, 67, '123', new Date('2026-12-02T12:00:00Z'));
+    expect(validateStatusEvent(e).problems).toEqual([]);
+  });
+});
