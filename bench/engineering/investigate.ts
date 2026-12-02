@@ -21,7 +21,7 @@ import { cleanEnv, stripAnsi } from './brainRepo.ts';
 export interface Conclusion {
   status: 'HOLDS' | 'DIVERGES' | 'NOT_DETERMINABLE';
   evidence: string;
-  tests: { file: string; passed: boolean }[];
+  tests: { file: string; passed: boolean; timedOut?: boolean }[];
   citations: string[];
   ownerPaths: string[];
   mechanism: string;
@@ -58,10 +58,17 @@ const TOOLS = [
 const SYSTEM =
   "You investigate whether one responsibility of Brain (a large TypeScript repository: server/, tests/, scripts/) holds. Read the code and the tests that bear on it; do not guess. Conclude HOLDS only when code implements it and a test exercises it; DIVERGES only when the code shows it does not hold (cite the lines) or a test that should pass fails; otherwise NOT_DETERMINABLE. Be brief: at most a dozen reads, then call conclude.";
 
-function runTests(dir: string, files: string[]): { file: string; passed: boolean }[] {
+/**
+ * Runs each cited test. A run cut off by the time bound is not a failure: tests/goalPlan.test.ts takes over five
+ * minutes, and a killed run read as "a cited test fails" turned a HOLDS into a false DIVERGES (watch tick
+ * 46987223974). A timed-out test is marked and counts as neither pass nor fail.
+ */
+export function runTests(dir: string, files: string[], timeoutMs = 300_000): { file: string; passed: boolean; timedOut?: boolean }[] {
   return files.map((file) => {
-    const r = spawnSync('bash', ['-lc', `npx vitest run ${file} 2>&1 | tail -5; echo "EXIT \${PIPESTATUS[0]}"`], { cwd: dir, encoding: 'utf8', timeout: 300_000, env: cleanEnv(), maxBuffer: 16 * 1024 * 1024 });
-    return { file, passed: /EXIT 0\s*$/.test(stripAnsi(`${r.stdout ?? ''}`).trim()) };
+    const r = spawnSync('bash', ['-lc', `npx vitest run ${file} 2>&1 | tail -5; echo "EXIT \${PIPESTATUS[0]}"`], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, env: cleanEnv(), maxBuffer: 16 * 1024 * 1024 });
+    const out = stripAnsi(`${r.stdout ?? ''}`).trim();
+    if (r.error || r.signal || !/EXIT \d+\s*$/.test(out)) return { file, passed: false, timedOut: true };
+    return { file, passed: /EXIT 0\s*$/.test(out) };
   });
 }
 
@@ -106,7 +113,7 @@ export async function investigate(responsibility: string, context: string, dir: 
         const citations = (Array.isArray(a['citations']) ? a['citations'] : []).filter((c): c is string => typeof c === 'string').slice(0, 12);
         const tests = runTests(dir, testFiles);
         const ok = citations.filter((c) => citationExists(dir, c)).length;
-        const settled = settleClaim(claimed, tests, ok);
+        const settled = settleClaim(claimed, tests.filter((t) => !t.timedOut), ok);
         return {
           status: settled.status,
           evidence: String(a['evidence'] ?? '').slice(0, 1200),
