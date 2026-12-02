@@ -374,6 +374,8 @@ describe('release 02: a divergence counts only when its evidence is in what the 
     expect(grounded('Deploy 4/11 failed on the canonical branch', corpus)).toBe(true);
     expect(grounded('the reading says RELEASE_QUEUE held 68% of critical-path time (median 148 min', corpus)).toBe(true);
     expect(grounded('see dfx_000000000000', corpus)).toBe(false);
+    // Quoting an empty field back is not evidence (third survey run).
+    expect(grounded('BRAIN RECORDS: {"deficiencies":[],"inventory":[],"engineering":[]}', JSON.stringify({ records: { deficiencies: [], inventory: [], engineering: [] } }))).toBe(false);
   });
 });
 

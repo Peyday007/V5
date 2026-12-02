@@ -24,19 +24,6 @@ async function main(): Promise<void> {
   const { initDatabase, closeDatabase } = await import('../server/db/database.ts');
   await initDatabase();
   const director = await import('../server/services/operator/director.ts');
-  const deficiencies = await bounded('deficiencies', async () =>
-    (await director.readDeficiencies()).map((one) => ({
-      id: director.readingId(one),
-      intervention: one.intervention,
-      deficiency: one.diagnosis.deficiency,
-      title: one.diagnosis.title,
-      observed: one.diagnosis.observed.slice(0, 700),
-      evidence: one.diagnosis.evidence.slice(0, 500),
-      cause: one.diagnosis.cause?.slice(0, 400) ?? null,
-      ownerPaths: one.diagnosis.ownerPaths,
-      blocksGoal: one.diagnosis.blocksGoal,
-    })),
-  );
   const capacity = await bounded('capacity', async () => {
     const { utilizationWithin } = await import('../server/services/engineering/watchdog.ts');
     const reading = (await utilizationWithin()) as { pools?: unknown };
@@ -58,6 +45,22 @@ async function main(): Promise<void> {
       factory: o.factory ? { status: o.factory.status, detail: (o.factory as { detail?: string }).detail?.slice(0, 300) ?? null, prUrl: o.factory.prUrl, deployed: o.factory.deployed, verified: o.factory.verified } : null,
       decision: o.decision,
     })),
+  );
+  // Last and longest: the detectors read much of the database, and a read that outlives its bound still holds a
+  // connection, which starved every read after it (third survey run, pool of 1).
+  const deficiencies = await bounded('deficiencies', async () =>
+    (await director.readDeficiencies()).map((one) => ({
+      id: director.readingId(one),
+      intervention: one.intervention,
+      deficiency: one.diagnosis.deficiency,
+      title: one.diagnosis.title,
+      observed: one.diagnosis.observed.slice(0, 700),
+      evidence: one.diagnosis.evidence.slice(0, 500),
+      cause: one.diagnosis.cause?.slice(0, 400) ?? null,
+      ownerPaths: one.diagnosis.ownerPaths,
+      blocksGoal: one.diagnosis.blocksGoal,
+    })),
+    400_000,
   );
   console.log(`SURVEY-EVIDENCE ${JSON.stringify({ at: new Date().toISOString(), revision: process.env['BRAIN_REVISION'] ?? null, deficiencies, capacity, inventory, engineering })}`);
   await closeDatabase();
