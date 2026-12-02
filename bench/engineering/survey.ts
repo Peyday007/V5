@@ -422,14 +422,16 @@ async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | 
   const prompt = promptFor(spec, objective, files, records, workflows, capacity);
   let parsed: ReturnType<typeof parseReport> = null;
   let error: string | null = null;
+  let served: string | null = null;
   for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
     const r = await chat([{ role: 'user', content: prompt }], [REPORT_TOOL], 6000, 'report_system');
     error = r.error;
+    served = r.served ?? served;
     parsed = parseReport(r.toolCalls.find((c) => c.name === 'report_system')?.args ?? null);
   }
   // Absences are not evidence: empty lists and nulls are left out of what a claim may quote.
   const corpus = JSON.stringify({ records, workflows: workflows.map((w) => ({ ...w, summary: `${w.name} ${w.failures}/${w.runs}` })), capacity }, (_k, v) => (v === null || (Array.isArray(v) && v.length === 0) ? undefined : v));
-  return { spec, objectiveChars: objective.length, files, records, corpus, parsed, error, ms: Date.now() - started };
+  return { spec, objectiveChars: objective.length, objective, files, records, corpus, parsed, error, served, ms: Date.now() - started };
 }
 
 /** At most `n` at a time, in order. */
@@ -480,7 +482,12 @@ async function main(): Promise<void> {
     for (const raw of r.parsed?.responsibilities ?? []) {
       // A status the inputs do not support is not a finding: an unsupported FULFILLED, PARTIAL or NOT_FULFILLED is
       // UNTESTED — an experiment to measure it, never a defect and never a pass.
-      const resp = raw.status !== 'UNTESTED' && !grounded(raw.evidence, r.corpus) ? { ...raw, status: 'UNTESTED' as const, divergence: '', mechanism: 'unknown' } : raw;
+      // Refused claims are told apart: one that quotes its governing document says what was intended or assessed there
+      // (possibly stale), not what was observed; one that matches nothing it was given is unsupported (claim audit
+      // 2026-12-02: 18 of 34 refusals were document quotes, several still true). Both stay UNTESTED until an
+      // experiment settles them.
+      const refused = raw.status !== 'UNTESTED' && !grounded(raw.evidence, r.corpus);
+      const resp = refused ? { ...raw, status: 'UNTESTED' as const, divergence: '', mechanism: 'unknown', refusal: grounded(raw.evidence, r.objective) ? 'DOCUMENTED_ONLY' : 'UNSUPPORTED' } : raw;
       if (resp !== raw) ungrounded += 1;
       judged.push({ ...resp, claimed: raw.status });
       counts[resp.status] += 1;
@@ -499,7 +506,7 @@ async function main(): Promise<void> {
     totals.untested += counts.UNTESTED;
     totals.fulfilled += counts.FULFILLED;
     console.log(
-      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
+      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, served: r.served, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
     );
   }
 
