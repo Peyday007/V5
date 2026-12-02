@@ -1,6 +1,6 @@
-lanes=gpu
-group=dev
+lanes=gpu,free
+group=brain
 cases=
 attempts=3
-parallel=3
-mode=review
+parallel=1
+mode=brain

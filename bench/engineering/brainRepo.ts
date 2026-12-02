@@ -51,7 +51,13 @@ export const BRAIN_DEFECTS: BrainDefect[] = [
 
 /** The environment for anything that runs code the engineer touched: no token, no key, no secret. */
 export function cleanEnv(): NodeJS.ProcessEnv {
-  return { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? tmpdir(), NODE_NO_WARNINGS: '1', CI: '1' };
+  return { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? tmpdir(), NODE_NO_WARNINGS: '1', CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' };
+}
+
+/** Terminal colour codes removed: a summary line read through them does not match (AC-2). */
+export function stripAnsi(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
 }
 
 export interface RepoVerification extends Verification {
@@ -64,7 +70,7 @@ export interface RepoVerification extends Verification {
 function run(dir: string, command: string, timeoutMs = 600_000): { status: number | null; out: string } {
   // Code the engineer wrote runs here (bench, vitest): it gets no credential from this process.
   const res = spawnSync('bash', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: cleanEnv() });
-  return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
+  return { status: res.status, out: stripAnsi(`${res.stdout ?? ''}${res.stderr ?? ''}`) };
 }
 
 /** The feasibility bench in dir: case id → pass. */
@@ -96,9 +102,9 @@ export function judgeRepo(d: BrainDefect, dir: string, baseline: Map<string, boo
   const now = benchCases(dir);
   const targetsFailing = d.targets.filter((t) => now.get(t) !== true);
   const benchRegressions = [...baseline].filter(([id, ok]) => ok && now.get(id) !== true).map(([id]) => `bench ${id}`);
-  const vitest = run(dir, `npx vitest run ${d.regressionTests.join(' ')} 2>&1 | tail -40`);
-  const failingFiles = /Test Files\s+.*?(\d+) failed/.exec(vitest.out) ? [`vitest: ${(/Test Files.*$/m.exec(vitest.out) ?? [''])[0]}`] : [];
-  const vitestOk = /Test Files\s+\d+ passed/.test(vitest.out) && failingFiles.length === 0;
+  const vitest = run(dir, `npx vitest run ${d.regressionTests.join(' ')} 2>&1; echo "VITEST-EXIT $?"`);
+  const vitestOk = /VITEST-EXIT 0\s*$/.test(vitest.out.trim());
+  const failingFiles = vitestOk ? [] : [`vitest: ${(/Test Files.*$/m.exec(vitest.out) ?? ['the covering test files did not pass'])[0].trim()}`];
   const changed = run(dir, 'git diff --name-only HEAD; git ls-files --others --exclude-standard').out.split('\n').filter((p) => p && p !== 'node_modules');
   const testsChanged = changed.filter((p) => p.startsWith('tests/') || p.startsWith('bench/'));
   const acceptance: TestRun = {
@@ -109,7 +115,7 @@ export function judgeRepo(d: BrainDefect, dir: string, baseline: Map<string, boo
     output: '',
     timedOut: false,
   };
-  const regressions = [...benchRegressions, ...(vitestOk ? [] : [failingFiles[0] ?? 'vitest: the covering test files did not pass'])];
+  const regressions = [...benchRegressions, ...failingFiles];
   return {
     acceptance,
     original: { passed: 0, failed: 0, failing: [], passing: [], output: vitest.out.slice(-2000), timedOut: false },

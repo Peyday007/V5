@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chatFor } from '../../server/services/cheap/modelBench.ts';
 import { runAgent } from './agent.ts';
-import { cleanEnv, prepareWorktree } from './brainRepo.ts';
+import { cleanEnv, prepareWorktree, stripAnsi } from './brainRepo.ts';
 import type { EngineeringCase, TestRun, Verification } from './workspace.ts';
 
 export interface BenchFailure {
@@ -45,7 +45,7 @@ export interface BenchFailure {
 function sh(dir: string, command: string, timeoutMs = 900_000, withToken = false): { status: number | null; out: string } {
   const env = withToken ? { ...cleanEnv(), GITHUB_TOKEN: process.env['GITHUB_TOKEN'] ?? '', GITHUB_REPOSITORY: process.env['GITHUB_REPOSITORY'] ?? '' } : cleanEnv();
   const r = spawnSync('bash', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env });
-  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+  return { status: r.status, out: stripAnsi(`${r.stdout ?? ''}${r.stderr ?? ''}`) };
 }
 
 /** Runs the feasibility bench in dir: every case's pass, and each failure's observed line. */
@@ -89,9 +89,9 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
   let vitestOk = true;
   let vitestLine = '';
   if (tests.length) {
-    const v = sh(dir, `npx vitest run ${tests.join(' ')} 2>&1 | tail -30`);
-    vitestLine = (/Test Files.*$/m.exec(v.out) ?? [''])[0];
-    vitestOk = /Test Files\s+\d+ passed/.test(v.out) && !/failed/.test(vitestLine);
+    const v = sh(dir, `npx vitest run ${tests.join(' ')} 2>&1; echo "VITEST-EXIT $?"`);
+    vitestLine = (/Test Files.*$/m.exec(v.out) ?? [''])[0].trim();
+    vitestOk = /VITEST-EXIT 0\s*$/.test(v.out.trim());
   }
   const changed = sh(dir, 'git diff --name-only HEAD; git ls-files --others --exclude-standard').out.split('\n').filter((p) => p && p !== 'node_modules');
   const testsChanged = changed.filter((p) => p.startsWith('bench/'));

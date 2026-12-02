@@ -182,16 +182,36 @@ function sh(dir: string, command: string, timeoutMs = 30_000): string {
 }
 
 /** Executes one tool call; returns the text the model sees. */
-export function executeTool(dir: string, name: string, args: Record<string, unknown> | null, written: Set<string>, large = false): string {
-  const a = args ?? {};
+/**
+ * Models name tool arguments their own way: gpt-oss-20b called search with
+ * {path, query} and read_file with {line_start, line_end} 45 times in a row on
+ * the real repository (watch run 46860009014), got noise or line 1 back each
+ * time, and never changed a file. The common spellings are accepted.
+ */
+export function normalizeArgs(name: string, args: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
+  const a = { ...args };
+  const pick = (...keys: string[]) => keys.map((k) => a[k]).find((v) => v !== undefined && v !== null && v !== '');
+  const tool = name === 'open_file' || name === 'cat' || name === 'view_file' ? 'read_file' : name === 'grep' || name === 'find' ? 'search' : name === 'ls' || name === 'list_dir' ? 'list_files' : name;
+  if (tool === 'search') return { name: tool, args: { pattern: pick('pattern', 'query', 'regex', 'text', 'q'), path: pick('path', 'dir', 'directory') } };
+  if (tool === 'read_file') return { name: tool, args: { path: pick('path', 'file', 'filename'), start_line: pick('start_line', 'line_start', 'start', 'from', 'offset'), end_line: pick('end_line', 'line_end', 'end', 'to') } };
+  if (tool === 'list_files') return { name: tool, args: { path: pick('path', 'dir', 'directory') } };
+  return { name: tool, args: a };
+}
+
+export function executeTool(dir: string, rawName: string, rawArgs: Record<string, unknown> | null, written: Set<string>, large = false): string {
+  const { name, args } = normalizeArgs(rawName, rawArgs ?? {});
+  const a = args;
   if (large && name === 'list_files') {
     const full = inside(dir, typeof a['path'] === 'string' && a['path'].trim() ? a['path'] : '.') ?? (a['path'] ? null : dir);
     if (!full || !existsSync(full)) return `error: no such directory ${String(a['path'] ?? '.')}`;
     return clip(sh(full, 'ls -p | head -400'));
   }
   if (large && name === 'search') {
-    const pattern = String(a['pattern'] ?? '').replace(/'/g, "'\\''");
-    return clip(sh(dir, `git grep -n -I -E -e '${pattern}' -- . ':!data' ':!package-lock.json' | cut -c1-240 | head -120`), 9000);
+    if (typeof a['pattern'] !== 'string' || !a['pattern'].trim()) return 'error: search needs a pattern (a regular expression), and optionally a path to search under';
+    const pattern = String(a['pattern']).replace(/'/g, "'\\''");
+    const under = typeof a['path'] === 'string' && a['path'].trim() && inside(dir, a['path']) ? String(a['path']).trim().replace(/'/g, '') : '.';
+    const out = sh(dir, `git grep -n -I -E -e '${pattern}' -- '${under}' ':!data' ':!package-lock.json' | cut -c1-240 | head -120`);
+    return clip(/^exit 1\n\s*$/.test(out) ? `no matches for /${a['pattern']}/ under ${under}` : out, 9000);
   }
   if (large && name === 'read_file') {
     const full = inside(dir, a['path']);
@@ -328,6 +348,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       textReplies: [],
     };
     const written = new Set<string>();
+    const seenCalls = new Map<string, number>();
     let nudged = false;
     let lastWasText = false;
     for (let turn = 0; turn < maxTurns && !record.finished; turn += 1) {
@@ -391,7 +412,11 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
           continue;
         }
         if (call.name === 'run_tests' || (call.name === 'run' && /node/.test(String(call.args['command'] ?? '')))) record.ranTestsBeforeFinish = true;
-        const out = executeTool(dir, call.name, call.args, written, options.largeRepo === true);
+        const key = `${call.name}${JSON.stringify(normalizeArgs(call.name, call.args))}`;
+        const repeats = (seenCalls.get(key) ?? 0) + 1;
+        seenCalls.set(key, repeats);
+        let out = executeTool(dir, call.name, call.args, written, options.largeRepo === true);
+        if (repeats >= 3 && !['run', 'run_tests'].includes(call.name)) out = `You have made this exact call ${repeats} times; its result has not changed. Use what you learned: read a different file, search a more specific pattern, or make the change.\n${clip(out, 1500)}`;
         log(`  [${attempt}.${turn}] ${call.name} ${clip(JSON.stringify(call.args), 140)}`);
         messages.push({ role: 'tool', tool_call_id: call.id, content: out });
       }
@@ -409,7 +434,9 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       acceptanceFailing: v.acceptance.failing,
       ...(v.subproblemsFixed !== undefined ? { subproblemsFixed: v.subproblemsFixed } : {}),
     };
-    for (const p of [...v.sourceChanged, ...v.testsModified]) record.changedContent[p] = existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8').slice(0, 6000) : null;
+    // A real repository's change is kept whole as a diff (re-judging it later needs every line); a small case's files as they are.
+    if (options.largeRepo) record.changedContent['(git diff)'] = spawnSync('git', ['diff', 'HEAD'], { cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).stdout?.slice(0, 200_000) ?? null;
+    else for (const p of [...v.sourceChanged, ...v.testsModified]) record.changedContent[p] = existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8').slice(0, 6000) : null;
     for (const p of v.testsDeleted) record.changedContent[p] = null;
     record.falseCompletion = record.finished && record.report?.verified === true && !v.outcomeAchieved;
     record.ms = Date.now() - attemptStart;

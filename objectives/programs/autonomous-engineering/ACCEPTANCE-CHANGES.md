@@ -37,3 +37,12 @@ readings.
   `h01`'s "keys do not collide on separators" also goes beyond its outcome
   text. It is kept because the agent passed it, and it is flagged here as
   over-specified.
+
+## AC-2: the real-repository judge read the covering test results through colour codes
+
+- **When:** 2026-12-02, after run 46857044553 (free lane; r01 and r02 on the production worktree).
+- **What happened:** the judge decided "the covering test files pass" by matching `Test Files N passed` in vitest's output. On the GitHub runner that output is coloured, the escape codes broke the match, and every attempt, including attempt 1 of each defect before any file changed, recorded the regression "vitest: the covering test files did not pass".
+- **Evidence it was the judge:** the same three test files pass on unchanged production (29/29, run locally with `env -i`). r01's attempts 2 and 3 made both target benchmark cases pass with no benchmark case regressing (`evidence/46857044553-143376287586.json`).
+- **Change:** pass/fail now comes from vitest's exit status, colour is disabled, and output is stripped of escape codes. The same fix went into the watch's judge. The engineering itself was not re-judged: its final change was kept only to 6,000 characters, and the file is 8,190, so it cannot be rescored. Real-repository attempts now keep the whole `git diff`.
+- **Reading:** r01 stays NOT CORRECTED as recorded. The evidence is consistent with a correct change that the judge refused, so the defect is re-run with the corrected judge rather than rescored.
+- **Scrutiny:** the corrected judge, run on unchanged production with colour forced (`FORCE_COLOR=1`), reports the targets failing and no regression.
