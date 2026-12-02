@@ -193,21 +193,21 @@ describe('the gate', () => {
     expect(reading.strategies[0]!.constraintsFailed.join(' ')).toMatch(/more than the 500 the owner said this goal may commit/);
   });
 
-  it('a complete chain whose cautious numbers reach the target is a candidate, not an accepted plan, without a calibrated 90%', async () => {
+  it('a complete chain whose cautious numbers reach the target is a candidate, not an accepted plan, without a defensible probability', async () => {
     // Fulfilment is a real proof: Brain renders and verifies a sample of the deliverable.
     expect((await proveCapabilities()).SPREADSHEET.available).toBe(true);
     const o = await play({ title: 'Agreed monthly reports', priceCents: 400_000, days: 7, capitalCents: 0, hours: 3, costCents: 2_000 });
     await insertAgreement({ projectId, opportunityId: o.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-1', recordedBy: 'PERSON', requestKey: 'agree-1' });
     const id = await goal(1_000_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
-    // Owner, 2026-11-09: acceptance needs a defensible 90% chance; a point reading is not one.
+    // A point reading is not a defensible probability; the goal states no likelihood, so no 90% is required (F-04).
     expect(reading.verdict).toBe('NEEDS_EVIDENCE');
     expect(reading.strategies.some((one) => one.verdict === 'RECOMMENDABLE')).toBe(false);
     expect(reading.acceptance.status).toBe('CANDIDATE_ONLY');
     expect(reading.acceptance.probability).toBeNull();
     expect(reading.acceptance.accepted).toBeNull();
     expect(reading.acceptance.candidate?.opportunityIds).toContain(o.id);
-    expect(reading.acceptance.shortfalls.join(' ')).toMatch(/point reading, not a 90% probability/);
+    expect(reading.acceptance.shortfalls.join(' ')).toMatch(/point reading, not a defensible probability/);
     expect(reading.summary).toMatch(reading.adoption.source === 'RECONSTRUCTED' ? /^The plan is the reconstruction/ : /qualified candidate, not an accepted plan/);
     expect(reading.strategies[0]!.chainComplete).toBe(true);
     expect(reading.strategies[0]!.links.every((one) => one.ok)).toBe(true);

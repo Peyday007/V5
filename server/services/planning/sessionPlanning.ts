@@ -30,6 +30,10 @@ import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
+import { readinessStage, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
+import { handedOver, handoffDecisions, type HandoffDecision } from '../../domain/planningHandoff.ts';
+import { compareArrangements } from '../../domain/planningAlternatives.ts';
+import { cashEngineCard } from '../cash/engineCard.ts';
 import {
   checkProblem,
   checkRevision,
@@ -80,6 +84,11 @@ export const PLANNING_EVENTS = {
   research: 'PLANNING_RESEARCH',
   /** What the goal's continuation queued, and each change of its state (`continuePlanning`). */
   continuation: 'PLANNING_CONTINUATION',
+  /**
+   * Planning's decision on an opening research handed over (`RESEARCH_FUNNEL_PASS` `ready`): ADOPTED, REJECTED,
+   * DEFERRED or UNCHANGED_JUSTIFIED, with its reason (`handoffDecisions`; research-system release 04).
+   */
+  handoff: 'PLANNING_HANDOFF_DECISION',
   /** An independent reviewer's challenge of a proposed stop (`recordStopReview`). */
   stopReview: 'PLANNING_STOP_REVIEW',
 } as const;
@@ -538,6 +547,8 @@ export interface SessionOpening {
   /** Brain's planner's judgement of each chain link for this opening, with the basis that decides it. */
   links: { link: string; ok: boolean; basis: string }[];
   facts: { field: string; value: string | null; kind: string }[];
+  /** Its readiness stage (F-05): EXPLORATORY lists the core links resting on an estimate or unknown. Absent on older runs. */
+  readiness?: OpeningReadiness;
 }
 
 const OPENING_FIELDS = ['payer', 'reachableChannel', 'buyingSignal', 'signalObservedAt', 'offerScope', 'acceptanceCondition', 'priceCents', 'currency', 'paymentTerms', 'fulfillmentOwner', 'deliveryMethod', 'requiredInputs', 'deadline', 'economicsNote', 'peakFundingCents', 'humanHours', 'requiredCapabilities', 'industry', 'mechanism', 'state'] as const;
@@ -573,7 +584,7 @@ function recordOf(
  * agreement reads in one 45-minute process, ~2,700 s of pool wait between them — and that wait is what held the free
  * research lane at "database contended" while 4,500 research items queued.
  */
-async function openingRecords(opportunityIds: readonly string[]): Promise<Map<string, OpeningRecord & { opening: CashOpportunity | null }>> {
+async function openingRecords(opportunityIds: readonly string[]): Promise<Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null }>> {
   const ids = [...new Set(opportunityIds)];
   const { agreementsForMany } = await import('../../repos/cashJourney.ts');
   const [openings, agreements, facts] = await Promise.all([
@@ -581,10 +592,24 @@ async function openingRecords(opportunityIds: readonly string[]): Promise<Map<st
     agreementsForMany(ids).catch(() => new Map<string, CashAgreement[]>()),
     cardFactsForMany(ids).catch(() => new Map<string, CashCardFact[]>()),
   ]);
-  const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null }>();
+  const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null }>();
   for (const id of ids) {
     const opening = openings.get(id) ?? null;
-    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts.get(id) ?? []), opening });
+    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts.get(id) ?? []), opening, readiness: opening ? readinessOfCard(opening, facts.get(id) ?? []) : null });
+  }
+  return out;
+}
+
+/** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
+function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): OpeningReadiness {
+  return readinessStage(cashEngineCard({ opportunity: opening, facts }).entries);
+}
+
+/** The readiness stage of each opening, in the form the revision check reads (`BrainFacts.readiness`). */
+async function readinessFacts(ids: readonly string[]): Promise<NonNullable<BrainFacts['readiness']>> {
+  const out: NonNullable<BrainFacts['readiness']> = {};
+  for (const [id, r] of await openingRecords(ids)) {
+    if (r.readiness) out[id] = { stage: r.readiness.stage, estimates: [...r.readiness.estimates], unknowns: [...r.readiness.unknowns], links: unestablishedChainLinks(r.readiness) };
   }
   return out;
 }
@@ -599,7 +624,8 @@ async function consideredOpenings(reading: { considered: { opportunityId: string
     const strategy = (reading.strategies ?? []).find((one) => one.opportunityIds.length === 1 && one.opportunityIds[0] === c.opportunityId)
       ?? (reading.strategies ?? []).find((one) => one.opportunityIds.includes(c.opportunityId));
     const links = (strategy?.links ?? []).map((l) => ({ link: l.link, ok: l.ok, basis: l.basis }));
-    out.push({ opportunityId: c.opportunityId, title: c.title, missing: [...c.missing], stage: c.stage, supportedReach: c.supportedReach, potentialReach: c.potentialReach, card, agreements, links, facts });
+    const readiness = records.get(c.opportunityId)!.readiness;
+    out.push({ opportunityId: c.opportunityId, title: c.title, missing: [...c.missing], stage: c.stage, supportedReach: c.supportedReach, potentialReach: c.potentialReach, card, agreements, links, facts, ...(readiness ? { readiness } : {}) });
   }
   return out;
 }
@@ -1397,7 +1423,8 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const facts = await cardFactsOf(weighed);
   const reviewConditions = r.parentRevisionId ? await conditionsOn(goalId, r.parentRevisionId) : [];
   const owner = await ownerExclusionsOf(contract.terms.exclusions, r);
-  const brain: BrainFacts = { ...owner, research: await researchedNeeds(goalId), inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
+  const readiness = await readinessFacts(r.strategy.opportunityIds).catch(() => ({}));
+  const brain: BrainFacts = { ...owner, readiness, research: await researchedNeeds(goalId), inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
   const today = input.today ?? new Date().toISOString().slice(0, 10);
   const problems: CheckProblem[] = [
     ...missing.map((k) => checkProblem('INCOMPLETE_OUTPUT', `the submission has no "${k}"`, k)),
@@ -1409,7 +1436,7 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const intentStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision, intent: intentStamp }, actorRef: actorOf(input.actor) });
   const trace = cashTrace(r, contract.terms);
-  const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? 0.9, probability: null, acceptedIds: null } };
+  const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? null, probability: null, acceptedIds: null } };
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.check, summary: `Revision ${revision.revisionId} saved; forecast pending`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: pending, basis }, actorRef: 'brain:session-planning' });
   const done = completeRevisionCheck({ revision, contract, problems, trace, brainRun, basis });
   const budget = Math.max(0, Math.min(input.budgetMs ?? BRAIN_CALL_BUDGET_MS, BRAIN_CALL_BUDGET_MS) - (Date.now() - began));
@@ -1437,7 +1464,7 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
     const { revisionId: _id, digest, author: _author, createdAt: _created, ...r } = revision;
     const problems = [...input.problems];
     let brainRun = input.brainRun.financial?.status === 'EVALUATION_PENDING' ? { ...input.brainRun, financial: input.brainRun.goalFinancial ?? null } : input.brainRun;
-    const { forecastRevision, RECOMMENDATION_POLICY } = await import('../goals/plan.ts');
+    const { forecastRevision, requiredProbabilityFor } = await import('../goals/plan.ts');
     try {
       const evaluated = await forecastRevision({ goalId: r.goalId, revision: { ...r, digest }, contract, considered: (brainRun.openings ?? []).map((o) => ({ opportunityId: o.opportunityId, missing: o.missing })) });
       brainRun = { ...brainRun, goalFinancial: brainRun.goalFinancial ?? brainRun.financial, financial: evaluated.financial, ...(evaluated.execution ? { revisionEvaluation: evaluated.execution, committee: evaluated.execution.committee ?? brainRun.committee } : {}) };
@@ -1445,7 +1472,7 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
       const gap = error instanceof Error ? error.message : String(error);
       // A failed evaluation is the software's state: it qualifies nothing and says nothing about the business.
       const grounds = [grounded('SOFTWARE_LIMITATION', `the whole-plan evaluation failed: ${gap}`)];
-      const financial: FinancialAcceptance = { status: 'EVALUATION_FAILED', required: RECOMMENDATION_POLICY.requiredProbability, probability: null, acceptedIds: null, revisionForecast: null, gaps: grounds.map((g) => g.detail), grounds };
+      const financial: FinancialAcceptance = { status: 'EVALUATION_FAILED', required: await requiredProbabilityFor(r.goalId, contract).catch(() => null), probability: null, acceptedIds: null, revisionForecast: null, gaps: grounds.map((g) => g.detail), grounds };
       brainRun = { ...brainRun, financial, revisionEvaluation: { financial, gaps: grounds.map((g) => g.detail), grounds, modelIdentity: 'failed', legs: [] } };
     }
     // The quantitative evidence is part of the basis only when it produced this revision's exact-plan forecast; a check
@@ -1886,7 +1913,8 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   /*
    * The owner's financial-success requirement (2026-11-28): checked and independently reviewed is not "meets the goal".
    * A revision is delivered as the goal's plan only when Brain's own acceptance, recorded with this revision's check,
-   * gives a defensible probability of at least RECOMMENDATION_POLICY.requiredProbability for exactly these openings.
+   * evaluated exactly these openings as a whole plan with no gap — and, only where the owner's words require a likelihood
+   * (`requiredProbabilityFor`; F-04), with a defensible probability at least that. Without one, the probability is reported.
    * Anything else is still stored and published — an experiment, a conditional test or a finding — but is labelled as
    * not qualifying, so nothing presents it as the finished plan.
    */
@@ -1897,7 +1925,9 @@ export async function finalizePlan(input: { goalId: string; revisionId: string; 
   const summary = qualification.qualifies && state.contract.terms.targetCents === null
     ? `Published starter plan ${rev.revisionId}: checked, independently reviewed and executable; the owner set no numerical target, so no reach is claimed`
     : qualification.qualifies
-    ? `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
+    ? qualification.required === null
+      ? `Published qualifying plan ${rev.revisionId}: structurally sound with every input evidenced; Brain's lower bound ${qualification.probability?.lowerBound ?? 'n/a'} is reported (the goal requires no likelihood)`
+      : `Published qualifying plan ${rev.revisionId}: Brain's lower bound ${qualification.probability!.lowerBound} meets the required ${qualification.required}`
     : `Published ${rev.stance} revision ${rev.revisionId} as an experiment, NOT a plan that meets the goal: ${qualification.reasons[0] ?? 'not qualified'}`;
   // Who constructed it is part of what is published: an assistant-written plan Brain checked is not Brain's plan (P09).
   const authored = detail.producer === 'BRAIN' ? 'constructed by Brain' : `constructed by ${detail.producer === 'OWNER' ? 'the owner' : 'an assistant session'} and checked by Brain`;
@@ -1943,7 +1973,7 @@ export async function linkOpening(input: { goalId: string; opportunityId: string
 /** The queue's work type for the planning work a continuation leaves for a session: one item per set of actions. */
 export const PLAN_CONTINUE_WORK = 'PLAN_CONTINUE';
 /** The actions a planning session performs (by a revision, a route or research it records); the rest have their own owners. */
-const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION']);
+const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'COMPARE_ARRANGEMENT', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION']);
 /** The commercial action each owner-only request waits on (`COMMERCIAL_ACTIONS`); null when no authority row can grant it. */
 const AUTHORITY_ACTION: Record<string, string | null> = { AUTHORIZE_CONTACT: 'CONTACT_BUYER', AUTHORIZE_SPEND: 'SPEND_FROM_ALLOWANCE', PAID_TEST: 'RUN_PAID_TEST', CREDENTIAL: null, CHANGE_GOAL: null };
 
@@ -1951,7 +1981,9 @@ const CONTINUE_INSTRUCTIONS =
   'Planning work a goal still has after a finding, a review or a publication. Read brain_planning_state for goalId: its `continuation` ' +
   'lists each action this item carries (payload.actions) with what it should resolve. Weigh each listed opening in a revision (chain or ' +
   'strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route ' +
-  '(brain_planning_admit_routes) or state why it is not pursued; revise on an authority now granted; re-plan a stale plan. Submit the ' +
+  '(brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy\'s offer through other ' +
+  'channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now ' +
+  'granted; re-plan a stale plan. Submit the ' +
   'revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or ' +
   'change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.';
 
@@ -2072,6 +2104,41 @@ export async function reissueStrandedJudges(goalId: string, projectId: string): 
   return moved;
 }
 
+/** The research funnel's pass record (`FUNNEL_EVENT` in `researchOperation.ts`), named here so planning does not load research. */
+const FUNNEL_PASS_EVENT = 'RESEARCH_FUNNEL_PASS';
+
+/** Each opening research's funnel handed to planning for this goal (a pass's `ready`), once, at its first handoff. */
+export async function handedOpenings(goalId: string): Promise<{ opportunityId: string; at: string }[]> {
+  const passes = (await workstreamEventsOfKind(goalId, FUNNEL_PASS_EVENT, SINCE_EVER, 200)).map((e) => ({ at: String((e.detail as { at?: unknown }).at ?? e.createdAt), ready: Array.isArray(e.detail['ready']) ? (e.detail['ready'] as unknown[]).filter((x): x is string => typeof x === 'string') : [] }));
+  return handedOver(passes);
+}
+
+/**
+ * Record planning's decision on each opening research handed over that has no current decision (ADOPTED, REJECTED,
+ * DEFERRED, UNCHANGED_JUSTIFIED, with its reason), read from the current revision and Brain's planner's exclusions.
+ * Idempotent: an unchanged decision is not recorded again. Returns what it recorded.
+ */
+export async function recordHandoffDecisions(goalId: string): Promise<HandoffDecision[]> {
+  const handed = await handedOpenings(goalId);
+  if (!handed.length) return [];
+  const current = (await revisions(goalId)).at(-1) ?? null;
+  const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
+  const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
+  const recorded = (await events(goalId, PLANNING_EVENTS.handoff)).map((e) => e.detail as unknown as HandoffDecision);
+  const decided = handoffDecisions({ handed, current, ruledOut, recorded });
+  for (const d of decided) {
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.handoff, summary: `Research handoff ${d.opportunityId}: ${d.decision} — ${d.reason}`.slice(0, 400), detail: { ...d }, actorRef: 'brain:session-planning' });
+  }
+  return decided;
+}
+
+/** Planning's latest decision on each handed-over opening, for a report to show research affecting decisions. */
+export async function handoffConsumption(goalId: string): Promise<HandoffDecision[]> {
+  const latest = new Map<string, HandoffDecision>();
+  for (const e of await events(goalId, PLANNING_EVENTS.handoff)) latest.set(String(e.detail['opportunityId']), e.detail as unknown as HandoffDecision);
+  return [...latest.values()];
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -2097,7 +2164,9 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   const weighed = new Set(current ? [...current.strategy.opportunityIds, ...(current.chain ?? []).map((c) => c.opportunityId)] : []);
   const setAside = new Map((current?.excluded ?? []).map((x) => [x.opportunityId, x.why]));
   const openings: ContinuationFacts['openings'] = [];
-  const accounted = await accountForIds(goalId);
+  // The openings research handed over are the goal's to weigh too: one no revision weighed is evaluated like its own.
+  const handed = (await handedOpenings(goalId)).map((h) => h.opportunityId);
+  const accounted = [...new Set([...(await accountForIds(goalId)), ...handed])];
   const openingRows = await openingRecords(accounted).catch(() => new Map<string, OpeningRecord & { opening: CashOpportunity | null }>());
   for (const id of accounted) {
     const record = openingRows.get(id);
@@ -2136,8 +2205,18 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   }
   const records = (await events(goalId, PLANNING_EVENTS.continuation)).map((e) => e.detail);
   const stopReviews = (await events(goalId, PLANNING_EVENTS.stopReview)).map((e) => e.detail as unknown as ContinuationFacts['stopReviews'][number]);
+  // F-15: whether the current revision compared arrangements, or only channel variants of its own offer.
+  const arrangements = current
+    ? compareArrangements({
+        strategy: current.strategy,
+        alternatives: current.alternatives ?? [],
+        excluded: current.excluded ?? [],
+        openings: [...openingRows.values()].flatMap((x) => (x.opening ? [{ opportunityId: x.opening.id, title: x.opening.title, mechanism: x.opening.mechanism ?? null, offer: x.opening.offerScope ?? null }] : [])),
+      })
+    : null;
   const facts: ContinuationFacts = {
     stopPoint,
+    arrangements,
     revisionId: current?.revisionId ?? null,
     openings,
     alternatives: (current?.alternatives ?? []).map((a) => ({ title: a.title, why: a.why ?? '' })),
@@ -2160,6 +2239,8 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
 export async function continuePlanning(goalId: string): Promise<{ continuation: PlanningContinuation; queued: { research: { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[]; item: { id: string; created: boolean } | null; stopItem: { id: string; created: boolean } | null; cancelled: string[] }; intent?: unknown }> {
   // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
   await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
+  // Research's handoff reaches planning as a recorded decision on each opening it handed over (release 04).
+  await recordHandoffDecisions(goalId).catch((e) => console.warn('[planning] recording handoff decisions failed:', (e as Error).message));
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
