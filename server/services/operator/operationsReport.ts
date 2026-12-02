@@ -679,6 +679,8 @@ const reportState = {
   inFlightSince: 0,
   doneHour: '',
   lastFailureMs: 0,
+  lastFailure: '',
+  lastRecordedMs: 0,
   bootMs: Date.now(),
 };
 
@@ -688,6 +690,8 @@ export function resetReportScheduleForTests(bootMs = 0): void {
   reportState.inFlightSince = 0;
   reportState.doneHour = '';
   reportState.lastFailureMs = 0;
+  reportState.lastFailure = '';
+  reportState.lastRecordedMs = 0;
   reportState.bootMs = bootMs;
 }
 
@@ -715,6 +719,7 @@ async function generateDue(nowMs: number, hour: string): Promise<void> {
     console.info(`operations report: ${result?.created ? 'recorded' : 'already present'} ${reportNoticeId(end)} in ${Date.now() - started} ms${result?.partial.length ? `, PARTIAL (${result.partial.length} read(s) unavailable)` : ''}`);
   }
   if (missing.length <= 2) reportState.doneHour = hour;
+  reportState.lastRecordedMs = Date.now();
 }
 
 /**
@@ -733,6 +738,7 @@ export function operationsReportTick(nowMs = Date.now()): 'STARTED' | 'IN_FLIGHT
   reportState.inFlightSince = nowMs;
   const run = generateDue(nowMs, hour).catch((error: unknown) => {
     reportState.lastFailureMs = nowMs; // the attempt's own clock, so the pause is measured on one clock
+    reportState.lastFailure = String((error as Error)?.message ?? error).slice(0, 300);
     console.warn(`operations report: generation failed, retrying in ${REPORT_RETRY_MS / 60_000} min: ${String((error as Error)?.message ?? error).slice(0, 300)}`);
   });
   const mine = run.finally(() => {
@@ -740,6 +746,82 @@ export function operationsReportTick(nowMs = Date.now()): 'STARTED' | 'IN_FLIGHT
   });
   reportState.inFlight = mine;
   return 'STARTED';
+}
+
+/**
+ * Where this hour's report stands in this process, read without building anything: whether it is recorded,
+ * whether a generation is running and since when, the last failure and when the next attempt is allowed. The
+ * scheduling memory is this process's own, so after a restart it says so (bootedAt) rather than reading as
+ * "never attempted".
+ */
+export async function reportGenerationStatus(nowMs = Date.now()): Promise<{
+  hourEnding: string;
+  recorded: boolean;
+  bootedAt: string;
+  firstAttemptAllowedAt: string;
+  inFlightSince: string | null;
+  lastFailureAt: string | null;
+  lastFailure: string | null;
+  nextRetryAt: string | null;
+  lastPassFinishedAt: string | null;
+}> {
+  const hour = reportHour(nowMs).end;
+  const { readOwnerNotice } = await import('../ownerNotices.ts');
+  const recorded = !!(await readOwnerNotice(reportNoticeId(hour)));
+  const iso = (ms: number): string | null => (ms > 0 ? new Date(ms).toISOString() : null);
+  const retry = reportState.lastFailureMs > 0 ? reportState.lastFailureMs + REPORT_RETRY_MS : 0;
+  return {
+    hourEnding: hour,
+    recorded,
+    bootedAt: new Date(reportState.bootMs).toISOString(),
+    firstAttemptAllowedAt: new Date(reportState.bootMs + REPORT_BOOT_GRACE_MS).toISOString(),
+    inFlightSince: reportState.inFlight ? iso(reportState.inFlightSince) : null,
+    lastFailureAt: iso(reportState.lastFailureMs),
+    lastFailure: reportState.lastFailure || null,
+    nextRetryAt: retry > nowMs ? new Date(retry).toISOString() : null,
+    lastPassFinishedAt: iso(reportState.lastRecordedMs),
+  };
+}
+
+/**
+ * The latest recorded hourly reports of one project, newest first, from the stored rows only (never built here):
+ * each with when it was recorded, its age, whether it was delivered, and the sections it could not read.
+ */
+export async function recordedReportsFor(projectId: string, limit = 1, nowMs = Date.now()): Promise<{
+  noticeId: string;
+  hourEnding: string | null;
+  readyAt: string;
+  ageSeconds: number;
+  deliveredAt: string | null;
+  unavailableSections: string[];
+  recovered: boolean;
+  subject: string;
+  text: string;
+}[]> {
+  const rows = await getDb().all<{ entity_id: string; payload: string }>(
+    `SELECT entity_id, payload FROM project_events WHERE event_type = 'OWNER_OPERATIONS_REPORT' AND project_id = ? AND payload LIKE '%"status":"READY"%'
+      ORDER BY entity_id DESC LIMIT ?`,
+    [projectId, Math.max(1, Math.min(24, limit))],
+  );
+  const { readOwnerNotice } = await import('../ownerNotices.ts');
+  const out = [];
+  for (const row of rows) {
+    const notice = await readOwnerNotice(row.entity_id);
+    if (!notice) continue;
+    const payload = JSON.parse(row.payload) as { hourEnding?: unknown; partial?: unknown; recovered?: unknown };
+    out.push({
+      noticeId: notice.noticeId,
+      hourEnding: typeof payload.hourEnding === 'string' ? payload.hourEnding : null,
+      readyAt: notice.readyAt,
+      ageSeconds: Math.max(0, Math.round((nowMs - Date.parse(notice.readyAt)) / 1000)),
+      deliveredAt: notice.deliveredAt,
+      unavailableSections: Array.isArray(payload.partial) ? payload.partial.map(String) : [],
+      recovered: payload.recovered === true,
+      subject: notice.subject,
+      text: notice.text,
+    });
+  }
+  return out;
 }
 
 /** The latest report's bottlenecks, for the operator's brief: what to act on first. */

@@ -1557,6 +1557,11 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const revision: PlanRevision = { ...r, revisionId: `rev_${digest.slice(0, 12)}_${randomBytes(3).toString('hex')}`, digest, author: input.actor, createdAt: new Date().toISOString() };
   // Instruction fidelity (release 02): every revision carries the governing intent it was produced against.
   const intentStamp = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+  // Release 05: the gate's verdict controls the revision, not only its display. A refusal, or a governing intent that
+  // cannot be read, is a check problem: the revision is kept (the author's work is not lost) but it is never sent to
+  // review, its reason is on the record, and the author's next step is the named correction, not a retry.
+  const instruction = await revisionInstructionHold(goalId, revision, contract, problems.length, input.actor, intentStamp);
+  if (instruction.problem) problems.push(instruction.problem);
   await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.revision, summary: `Revision ${revision.revisionId} (${r.stance})`, detail: { revision, intent: intentStamp }, actorRef: actorOf(input.actor) });
   const trace = cashTrace(r, contract.terms);
   const pending: BrainRunSummary = { ...brainRun, goalFinancial: brainRun.financial, financial: { status: 'EVALUATION_PENDING', required: brainRun.financial?.required ?? null, probability: null, acceptedIds: null } };
@@ -1566,15 +1571,45 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const result = await Promise.race([done, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budget); })]);
-    // Instruction fidelity: how the gate reads this revision now (who built it, its structural defects). Finalization
-    // enforces it; here it is shown so the author corrects a defect before review, not after.
-    const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
-    const plan = readingOfRevision(revision, contract, { checkProblems: result ? result.problems.length : null, reviewPassed: false });
-    const intent = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'submit_revision', goalId: revision.goalId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', plan, constraints: constraintsOf(contract), evidence: [], producer: `submitRevision (${input.actor.kind} ${input.actor.id})` }).then((d) => ({ ...d.intent, verdict: d.verdict, producer: plan.producer, violations: d.violations, structural: d.structural })).catch(() => null);
+    // Instruction fidelity: the gate's reading of this revision (who built it, its structural defects), judged once
+    // before the revision was recorded. A REFUSE there is already a check problem that holds review (release 05).
+    const intent = instruction.intent;
     return result ? { revision, trace, ...result, running: false, intent } : { revision, problems, trace, brain: pending, reviewItem: null, running: true, intent };
   } finally { if (timer) clearTimeout(timer); }
 }
 
+
+/**
+ * The instruction gate at revision submission (release 05). Returns the check problem that holds the revision from
+ * review, or null when the gate allowed it. Every hold is a PLANNING_HELD event; an unreadable intent is also routed to
+ * the shared failure memory (the gate itself records a REFUSE there as PREVENTED).
+ */
+async function revisionInstructionHold(goalId: string, revision: PlanRevision, contract: GoalContract, checkProblems: number, actor: PlanExecutor, stamp: unknown) {
+  let problem: CheckProblem | null = null;
+  let intent: Record<string, unknown> | null = null;
+  if (!stamp) {
+    problem = checkProblem('INSTRUCTION_UNREADABLE', 'the governing planning objective could not be read, so this revision cannot be shown to follow it; it is kept and will not be reviewed until the objective is readable — submit it again then');
+  } else {
+    try {
+      const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
+      const plan = readingOfRevision(revision, contract, { checkProblems, reviewPassed: false });
+      const d = await (await fidelity()).intentGate({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', operation: 'submit_revision', goalId, workRef: revision.revisionId }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', plan, constraints: constraintsOf(contract), evidence: [], producer: `submitRevision (${actor.kind} ${actor.id})` });
+      intent = { ...d.intent, verdict: d.verdict, producer: plan.producer, violations: d.violations, structural: d.structural };
+      if (d.verdict === 'REFUSE') {
+        problem = checkProblem('INSTRUCTION_REFUSED', `the instruction gate refused this revision: ${d.violations.map((v) => `${v.code} — ${v.detail}`).join('; ').slice(0, 700)}. Revise what it names; the revision is kept and is not reviewed.`);
+      }
+    } catch (error) {
+      problem = checkProblem('INSTRUCTION_UNREADABLE', `the instruction gate could not judge this revision (${String((error as Error)?.message ?? error).slice(0, 200)}); it is kept and will not be reviewed until the gate can judge it`);
+    }
+  }
+  if (!problem) return { problem, intent };
+  await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.held, summary: `Held submit_revision ${revision.revisionId}: ${problem.code}`, detail: { operation: 'submit_revision', subject: { kind: 'PLAN_REVISION', ref: revision.revisionId }, reason: problem.detail, code: problem.code }, actorRef: 'BRAIN' }).catch(() => null);
+  if (problem.code === 'INSTRUCTION_UNREADABLE') {
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', goalId, operation: 'submit_revision', message: problem.detail, resource: 'instruction-referee', workRef: revision.revisionId } as never, { mechanismId: 'M-INSTRUCTION-DRIFT' }).catch(() => null);
+  }
+  return { problem, intent };
+}
 
 /** Work is already saved before this runs; a tool timeout never loses the revision. */
 const activeRevisionForecasts = new Map<string, Promise<{ problems: CheckProblem[]; brain: BrainRunSummary; reviewItem: { id: string; created: boolean } | null; reviewHeld?: string }>>();
@@ -1713,6 +1748,15 @@ async function reviewHoldOf(goalId: string, revisionId: string): Promise<{ outag
   if (!verdict) return { outage: true, codes: [], reason };
   const codes = verdict.verdict === 'REJECTED' ? [verdict.firstDivergence?.code ?? 'REFEREE_REJECTED'] : [...new Set([...reason.matchAll(/(?:^|; |: )([A-Z][A-Z_]{3,}) —/g)].map((m) => m[1]!))];
   return { outage: false, codes: codes.length ? codes : ['DISPATCH_REFUSED'], reason };
+}
+
+/** The instruction gate's hold on a revision at submission (release 05), read from its latest check, as defects. */
+function instructionDefects(revisionId: string, check: { revisionId: string; problems: CheckProblem[] } | null | undefined): { revisionId: string; codes: string[]; detail: string } | null {
+  if (!check || check.revisionId !== revisionId) return null;
+  const held = check.problems.filter((p) => p.code === 'INSTRUCTION_REFUSED' || p.code === 'INSTRUCTION_UNREADABLE');
+  if (!held.length) return null;
+  const named = [...new Set(held.flatMap((p) => [...p.detail.matchAll(/(?:^|; |: )([A-Z][A-Z_]{3,}) —/g)].map((m) => m[1]!)))];
+  return { revisionId, codes: named.length ? named : held.map((p) => p.code), detail: held.map((p) => p.detail).join(' | ').slice(0, 600) };
 }
 
 /** Re-request a review the referee held for want of a verdict, on the revision's latest clean check. */
@@ -2350,11 +2394,54 @@ export async function recordHandoffDecisions(goalId: string): Promise<HandoffDec
   const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
   const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
   const recorded = (await events(goalId, PLANNING_EVENTS.handoff)).map((e) => e.detail as unknown as HandoffDecision);
-  const decided = handoffDecisions({ handed, current, ruledOut, recorded });
+  /*
+   * Release 05: accepting research's handoff is a planning decision under the governing objective. Every decision is
+   * bound to the governing intent it was made under; with that intent unreadable nothing is decided (the handoffs stay
+   * undecided, the dependency is recorded and routed, and the next continuation decides them). An opening is ADOPTED
+   * only into a revision that carries the current intent: a revision under a superseded or missing stamp is referred to
+   * the instruction referee, and what it holds is DEFERRED with the referee's reason — never adopted by default.
+   */
+  const governing = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+  if (!governing) {
+    const reason = 'the governing planning objective could not be read; research handoffs stay undecided until it can';
+    // Recorded once per outage, not on every continuation pass (the hold history other readers page through stays legible).
+    const lastHold = (await events(goalId, PLANNING_EVENTS.held)).filter((e) => e.detail['operation'] === 'record_handoff_decisions').pop();
+    if (lastHold && lastHold.detail['reason'] === reason) return [];
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.held, summary: `Held record_handoff_decisions: ${reason}`, detail: { operation: 'record_handoff_decisions', reason, handed: handed.length }, actorRef: 'BRAIN' }).catch(() => null);
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', goalId, operation: 'record_handoff_decisions', message: reason, resource: 'instruction-referee', workRef: goalId } as never, { mechanismId: 'M-INSTRUCTION-DRIFT' }).catch(() => null);
+    return [];
+  }
+  let all = handoffDecisions({ handed, current, ruledOut, recorded: [] });
+  const stamp = current ? await revisionIntentStamp(goalId, current.revisionId) : null;
+  // A revision the instruction gate held at submission adopts nothing either, whatever its stamp (release 05).
+  const heldAtSubmit = current ? instructionDefects(current.revisionId, (await planningState(goalId).catch(() => null))?.currentCheck) : null;
+  const unbound = !!current && (!stamp || stamp.intentId !== governing.intentId || stamp.digest !== governing.digest);
+  if (heldAtSubmit) all = all.map((d) => (d.decision === 'ADOPTED' ? { ...d, decision: 'DEFERRED' as const, reason: `not adopted: the revision that would adopt it was held by the instruction gate — ${heldAtSubmit.detail}`.slice(0, 600) } : d));
+  const deferAdoption = (reason: string) => all.map((d) => (d.decision === 'ADOPTED' ? { ...d, decision: 'DEFERRED' as const, reason } : d));
+  if (unbound && all.some((d) => d.decision === 'ADOPTED')) {
+    const tentative = newHandoffDecisions(deferAdoption('held by the instruction referee'), recorded);
+    if (tentative.some((d) => d.decision === 'DEFERRED' && all.find((a) => a.opportunityId === d.opportunityId)?.decision === 'ADOPTED')) {
+      const hold = await refereeHold(goalId, 'record_handoff_decisions', 'REVIEW', { kind: 'REVISION', ref: `revision:${goalId}:${current!.revisionId}`, carries: stamp });
+      if (hold) all = deferAdoption(`not adopted: the revision that would adopt it is held by the instruction referee — ${hold}`.slice(0, 600));
+    } else {
+      all = deferAdoption('held by the instruction referee');
+    }
+  }
+  const decided = newHandoffDecisions(all, recorded);
   for (const d of decided) {
-    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.handoff, summary: `Research handoff ${d.opportunityId}${d.stage ? ` (${d.stage})` : ''}: ${d.decision} — ${d.reason}`.slice(0, 400), detail: { ...d }, actorRef: 'brain:session-planning' });
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.handoff, summary: `Research handoff ${d.opportunityId}${d.stage ? ` (${d.stage})` : ''}: ${d.decision} — ${d.reason}`.slice(0, 400), detail: { ...d, intent: governing }, actorRef: 'brain:session-planning' });
   }
   return decided;
+}
+
+/** The decisions that differ from the latest recorded one for their opening (the comparison `handoffDecisions` makes). */
+function newHandoffDecisions(all: HandoffDecision[], recorded: HandoffDecision[]): HandoffDecision[] {
+  return all.filter((d) => {
+    const prior = [...recorded].reverse().find((r) => r.opportunityId === d.opportunityId);
+    const sameStage = prior?.stage === undefined || prior.stage === null || d.stage === null || prior.stage === d.stage;
+    return !(prior && prior.decision === d.decision && (prior.revisionId ?? null) === d.revisionId && sameStage);
+  });
 }
 
 /** Planning's latest decision on each handed-over opening, for a report to show research affecting decisions. */
@@ -2384,9 +2471,15 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   // retried by `continuePlanning`; a refusal is a structural defect of the revision that the continuation repairs.
   const reviewHold = current && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
   const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
+  // Release 05 (independent evaluation): a revision the instruction gate refused at submission, or could not judge, is
+  // never a finding to act on — not a NO_PLAN stop, not an owner-authority request. It is a structural defect the
+  // continuation repairs through the existing REPAIR_STRUCTURE route (a revision with no readable stamp cannot pass review
+  // either, so both are repaired by a corrected resubmission).
+  const instructionHeld = current ? instructionDefects(current.revisionId, state.currentCheck) : null;
   const stopPoint = state.final
     ? state.satisfiesGoal ? 'a published plan that meets the goal' : `a published ${state.final.plan.stance} revision that does not satisfy the goal (an experiment)`
     : stalePublished ? 'a published plan that has gone stale'
+      : instructionHeld ? 'a revision with a known structural defect'
       : current?.stance === 'NO_PLAN' ? 'a NO_PLAN finding'
         : reviewed ? 'a completed independent review'
           : reviewPending ? 'a revision awaiting its independent review'
@@ -2425,7 +2518,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     else if (i.workType === PLAN_REVIEW_WORK && current && i.payload['revisionId'] === current.revisionId && !judged) pending.push({ itemId: i.id, workType: i.workType, subject: current.revisionId, stop: false });
   }
   let authority: ContinuationFacts['authority'] = null;
-  if (current && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
+  if (current && !instructionHeld && (current.ownerAction || current.noPlan?.basis === 'MISSING_AUTHORITY')) {
     const kind = current.ownerAction?.kind ?? 'UNNAMED';
     const action = AUTHORITY_ACTION[kind] ?? null;
     const gap = current.ownerAction?.gap ?? current.noPlan?.decisiveGap ?? 'the authority the finding names';
@@ -2462,7 +2555,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     attempts: attemptsOf(records, items),
     stopReviews,
     reviewHeldOutage: !!reviewHold?.outage,
-    defects: refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
+    defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
   return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
 }
@@ -2477,7 +2570,11 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   // Instruction fidelity (§128): a contract carrying a stand-in or an inherited limit is corrected before the work resumes.
   await correctContractDrift(goalId).catch((error: unknown) => console.warn(`instruction fidelity: contract drift on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`));
   // Research's handoff reaches planning as a recorded decision on each opening it handed over (release 04).
-  await recordHandoffDecisions(goalId).catch((e) => console.warn('[planning] recording handoff decisions failed:', (e as Error).message));
+  // A failure here leaves research's handoffs undecided: it is routed to the shared failure memory (release 05), not only logged.
+  await recordHandoffDecisions(goalId).catch(async (e) => {
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', goalId, operation: 'record_handoff_decisions', message: `recording research handoff decisions failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, workRef: goalId } as never).catch(() => null);
+  });
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
