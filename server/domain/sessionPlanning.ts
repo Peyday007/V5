@@ -702,7 +702,12 @@ export type CheckCode =
   | 'OWNER_ACTION_UNGROUNDED'
   | 'EXPLORATORY_OPENING_AS_SUPPORTED'
   | 'INSTRUCTION_REFUSED'
-  | 'INSTRUCTION_UNREADABLE';
+  | 'INSTRUCTION_UNREADABLE'
+  | 'SCHEDULE_CONFLICT'
+  | 'CAPACITY_SHORT'
+  | 'COMMITMENT_WITHOUT_STOP'
+  | 'ESTIMATE_AS_EVIDENCE'
+  | 'EVIDENCE_NOT_YET_OBSERVED';
 
 export interface CheckProblem {
   code: CheckCode;
@@ -767,6 +772,13 @@ export const CHECK_BASIS: Record<CheckCode, BlockerBasis> = {
   // The shared instruction gate refused the revision, or could not judge it (release 05): it is kept, never reviewed.
   INSTRUCTION_REFUSED: 'OWNER_CONSTRAINT',
   INSTRUCTION_UNREADABLE: 'SOFTWARE_LIMITATION',
+  // Defect injection (planning-system release 04, 2026-12-02): the plan's own records contradict each other or the
+  // owner's terms — it is revised, never researched.
+  SCHEDULE_CONFLICT: 'OWNER_CONSTRAINT',
+  CAPACITY_SHORT: 'OWNER_CONSTRAINT',
+  COMMITMENT_WITHOUT_STOP: 'OWNER_CONSTRAINT',
+  ESTIMATE_AS_EVIDENCE: 'MISSING_EVIDENCE',
+  EVIDENCE_NOT_YET_OBSERVED: 'MISSING_EVIDENCE',
 };
 
 /** A check problem with its ground: the code's default unless the case states its own. */
@@ -904,6 +916,29 @@ export function cashTrace(r: Pick<PlanRevisionInput, 'cash' | 'proofDay'>, terms
     netCents: collected - refunds - spent,
   };
 }
+
+/**
+ * A quantity that names a price or fee, as a word: "data feed cost" is a cost, not a fee (defect injection,
+ * 2026-12-02: a sound starter plan was refused EVIDENCE_TRANSFER because /fee/ matched "feed").
+ */
+const PRICE_NAME = /\b(?:pric(?:e|es|ing)|fees?)\b/i;
+/** A source whose own words give an asking or listed price — what a seller asks, not what a buyer paid (release 02). */
+const ASKING_PRICE = /\b(?:asking|asks?|posted|advertis(?:es|ed|ing)|rate card|price list|lists?\b[^.]{0,80}?\bat\s*\$|listed at)\b/i;
+/** A source whose own words say it is an estimate, a projection or a benchmark, not a measurement. */
+const ESTIMATE_WORDING = /\b(?:estimat(?:e|es|ed|ion)|project(?:s|ed|ion|ions)|forecast(?:s|ed)?|assum(?:e|es|ed|ption)|benchmarks?|typical(?:ly)?|industry average|expected)\b/i;
+/** Physical work by the owner, in the words a plan's step uses (FORBIDDEN binds every kind of step, not only DELIVER). */
+/**
+ * Structural defects no deterministic check can read, which the independent reviewer is told to look for (planning-system
+ * release 04 defect injection, 2026-12-02: each survived every check across four different objectives). The ids are the
+ * permanent regression cases in bench/planningReliability/defectInjection.ts.
+ */
+export const STRUCTURAL_REVIEW_CASES = [
+  { id: 'UI-3', check: 'a market-volume or buyer-count figure counts the market (a list, register or census), never one buyer\'s order or one company\'s branches' },
+  { id: 'UI-4', check: 'every source cited for a price, rate or count describes this plan\'s buyer in this geography and period, whatever its matchesBuyer flag says' },
+  { id: 'SA-3', check: 'no opening set aside is better than the one built on in price, cost, capital or settlement on its own card, and the reason it was set aside is what its card shows' },
+] as const;
+
+const PHYSICAL_WORK = /deliver|install|drop|ship|visit|drive|on[- ]site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ing)?\b|\bcourier\b/i;
 
 const CHAIN: { need: StepKind[]; label: string }[] = [
   { need: ['REACH', 'OFFER', 'SELL'], label: 'reaching buyers (REACH/OFFER/SELL)' },
@@ -1118,6 +1153,8 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
 
   if (brain) {
     const accounted = new Set([...r.strategy.opportunityIds, ...(r.chain ?? []).map((c) => c.opportunityId), ...(r.excluded ?? []).map((x) => x.opportunityId)]);
+    // Set aside is accounted for only with its reason: an empty why dismisses an opening without weighing it.
+    for (const x of r.excluded ?? []) if (!(x.why ?? '').trim()) add('OPENING_UNACCOUNTED', `opening ${x.opportunityId} is set aside with no reason; say why (\`excluded[].why\`) from its record, or weigh it`, x.opportunityId);
     for (const id of brain.accountFor ?? brain.admittedOpportunityIds) if (!accounted.has(id)) add('OPENING_UNACCOUNTED', `opening ${id} is on this goal but the revision neither weighs it (\`chain\`) nor sets it aside (\`excluded\` with why, e.g. outside the objective's scope)`, id);
   }
 
@@ -1139,7 +1176,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
       if (s.evidence.length === 0) add('STEP_FIELD_ABSENT', 'the step names no evidence or quantity it rests on', s.id);
       if (s.costCents === null && r.stance === 'EXECUTABLE') add('UNKNOWN_IN_EXECUTABLE', 'the step cost is unknown; a plan resting on an unknown cost is CONDITIONAL, not EXECUTABLE', s.id);
       if (s.costCents !== null && (!Number.isFinite(s.costCents) || s.costCents < 0)) add('STEP_FIELD_ABSENT', 'the step cost must be a non-negative number or null (unknown)', s.id);
-      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && /deliver|install|drop|ship|visit|drive|on[- ]site/i.test(`${s.label} ${s.kind}`)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id, 'OWNER_CONSTRAINT');
+      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && PHYSICAL_WORK.test(`${s.label} ${s.kind}`)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id, 'OWNER_CONSTRAINT');
     }
     if (r.stance === 'CONDITIONAL' && (!r.validation || !r.validation.proof.trim() || r.validation.stop.length === 0)) add('CONDITIONAL_WITHOUT_VALIDATION', 'a conditional plan must state the proof condition it tests and when it stops');
     /*
@@ -1282,11 +1319,68 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   }
   if (t.preProofSpendCapCents !== null && r.proofDay !== null && trace.preProofCents > t.preProofSpendCapCents) {
     add('PRE_PROOF_SPEND_OVER', `spending and commitments before proof (day ${r.proofDay}) reach ${trace.preProofCents / 100}, over the ${t.preProofSpendCapCents / 100} pre-proof cap`);
+  } else if (t.preProofSpendCapCents !== null && r.proofDay !== null) {
+    /*
+     * A cost is incurred when its step runs, whenever the invoice is paid: a purchase made before proof and paid on net
+     * terms after it is pre-proof spending (defect injection 2026-12-02, UC-2: a listing package bought on day 2 and
+     * invoiced after the proof day left the pre-proof cap reading clean).
+     */
+    // A fee, or anything a collection step pays, is taken out of the receipts it depends on: it is not money risked before
+    // proof (rehearsal: card processing fees on the proof day's collection, settled the day after).
+    const proofDay = r.proofDay;
+    const dayOf = new Map(r.steps.filter((s) => s.kind !== 'COLLECT').map((s) => [s.id, s.day]));
+    const deferred = r.cash.filter((e) => (e.kind === 'SPEND' || e.kind === 'COMMIT') && e.day > proofDay && !!e.stepId && (dayOf.get(e.stepId) ?? Infinity) <= proofDay);
+    const incurred = trace.preProofCents + deferred.reduce((x, e) => x + e.amountCents, 0);
+    if (incurred > t.preProofSpendCapCents) add('PRE_PROOF_SPEND_OVER', `the steps that run before proof (day ${proofDay}) incur ${incurred / 100}, over the ${t.preProofSpendCapCents / 100} pre-proof cap: ${deferred.map((e) => `"${e.label}" is paid on day ${e.day}, but step ${e.stepId} commits it on day ${dayOf.get(e.stepId!)}`).join('; ')}`);
   }
   if (t.preProofSpendCapCents !== null && r.proofDay === null && r.stance !== 'NO_PLAN') add('PRE_PROOF_SPEND_OVER', 'the contract has a pre-proof cap but the plan states no proof day, so nothing separates pre-proof spending');
   if (t.exposureCapCents !== null && trace.maxExposureCents > t.exposureCapCents) add('EXPOSURE_OVER', `out-of-pocket reaches ${trace.maxExposureCents / 100}, over the ${t.exposureCapCents / 100} exposure cap`);
   if (trace.minCashCents < 0) add('CASH_SHORTFALL', `cash goes to ${trace.minCashCents / 100} on day ${trace.minCashDay}: final profit does not cover an interim shortfall`, trace.minCashDay === null ? null : `day ${trace.minCashDay}`);
   for (const e of r.cash) if (e.kind === 'RECEIPT' && t.windowDays !== null && e.day > t.windowDays) add('COLLECTION_AFTER_DEADLINE', `"${e.label}" is collected on day ${e.day}, after the ${t.windowDays}-day window`, `day ${e.day}`);
+  // The money reaches the bank on its settlement day (defect injection 2026-12-02, ID-3: invoiced inside the window, net-30).
+  for (const e of r.cash) if (e.kind === 'RECEIPT' && t.windowDays !== null && e.day <= t.windowDays && e.settlesDay != null && e.settlesDay > t.windowDays) add('COLLECTION_AFTER_DEADLINE', `"${e.label}" is invoiced on day ${e.day} but settles on day ${e.settlesDay}, after the ${t.windowDays}-day window: it is not collected in the window`, `day ${e.settlesDay}`);
+
+  /*
+   * The plan's own sequence (planning-system release 04, defect injection 2026-12-02). Each is the plan's records
+   * contradicting each other, which no single-field check sees: a step scheduled before the step it follows, a
+   * dependency on nothing or in a cycle, money received before any step collects it, proof evaluated before the step
+   * that produces it, spending after proof with nothing that stops it, and more deliveries sold than the performer can make.
+   */
+  if (r.stance !== 'NO_PLAN') {
+    const byId = new Map(r.steps.map((s) => [s.id, s]));
+    for (const s of r.steps) {
+      if (!s.dependsOn) continue;
+      const dep = byId.get(s.dependsOn);
+      if (!dep) { add('SCHEDULE_CONFLICT', `step ${s.id} follows ${s.dependsOn}, which the plan does not have`, s.id); continue; }
+      if (dep.day !== null && s.day !== null && s.day < dep.day) add('SCHEDULE_CONFLICT', `step ${s.id} runs on day ${s.day}, before step ${dep.id} it follows (day ${dep.day})`, s.id);
+      const seen = new Set<string>([s.id]);
+      for (let at: PlanStepInput | undefined = dep; at; at = at.dependsOn ? byId.get(at.dependsOn) : undefined) {
+        if (at.dependsOn === s.id) { add('SCHEDULE_CONFLICT', `step ${s.id} depends on itself through ${[...seen].slice(1).concat(at.id).join(' → ')}`, s.id); break; }
+        if (seen.has(at.id)) break;
+        seen.add(at.id);
+      }
+    }
+    const collects = r.steps.filter((s) => s.kind === 'COLLECT' && s.day !== null).map((s) => s.day!);
+    const firstCollect = collects.length ? Math.min(...collects) : null;
+    for (const e of r.cash) if (e.kind === 'RECEIPT' && firstCollect !== null && e.day < firstCollect) add('SCHEDULE_CONFLICT', `"${e.label}" is received on day ${e.day}, before any step collects payment (the first COLLECT runs on day ${firstCollect})`, `day ${e.day}`);
+    if (r.proofDay !== null) {
+      const proofDay = r.proofDay;
+      const tests = r.steps.filter((s) => s.kind === 'TEST' && s.day !== null).map((s) => s.day!);
+      const produces = tests.length ? Math.max(...tests) : firstCollect;
+      if (produces !== null && proofDay < produces) add('SCHEDULE_CONFLICT', `proof is evaluated on day ${proofDay}, before the ${tests.length ? 'test' : 'first collection'} that produces it runs (day ${produces}): spending after day ${proofDay} would be released on a result nobody has seen`, `day ${proofDay}`);
+    }
+    // An obligation the plan never releases (an annual contract, a non-returnable buy) is irreversible: it is entered only
+    // under a stop rule that says what halts the plan if proof fails.
+    const released = new Map<string, number>();
+    for (const e of r.cash) if (e.kind === 'RELEASE' && e.stepId) released.set(e.stepId, (released.get(e.stepId) ?? 0) + e.amountCents);
+    const open = r.cash.filter((e) => e.kind === 'COMMIT' && e.amountCents > (e.stepId ? released.get(e.stepId) ?? 0 : 0));
+    if (open.length && !(r.validation?.stop ?? []).some((x) => x.trim())) add('COMMITMENT_WITHOUT_STOP', `${open.slice(0, 3).map((e) => `"${e.label}" (day ${e.day})`).join(', ')} ${open.length === 1 ? 'is a commitment' : 'are commitments'} the plan never releases, and no stop rule says what halts the plan if proof fails: state it in \`validation.stop\``, null);
+    for (const m of r.members ?? []) {
+      if (!r.strategy.opportunityIds.includes(m.opportunityId) || m.deals === null) continue;
+      if (typeof m.capacity === 'number' && m.deals > m.capacity) add('CAPACITY_SHORT', `${m.opportunityId} sells ${m.deals} deals, but its performer can deliver ${m.capacity} in the window (members.capacity)`, m.opportunityId);
+      if (r.stance === 'EXECUTABLE' && typeof m.dealsMax === 'number' && m.deals > m.dealsMax) add('CAPACITY_SHORT', `${m.opportunityId} sells ${m.deals} deals, more than the ${m.dealsMax} its payer population supports (dealsMax)`, m.opportunityId);
+    }
+  }
   if (r.stance === 'EXECUTABLE' && t.targetCents !== null && trace.collectedInWindowCents < t.targetCents) add('TARGET_NOT_CARRIED', `the plan collects ${trace.collectedInWindowCents / 100} net of refunds in the window, under the ${t.targetCents / 100} target; it can only be CONDITIONAL or NO_PLAN`);
 
   // Unknowns, evidence relevance, dates and calibration.
@@ -1312,18 +1406,51 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
     for (const sid of q.sources) {
       const s = sources.get(sid);
       if (!s) { add('SOURCE_UNREFERENCED', `"${q.name}" cites source ${sid}, which the revision does not list`, q.name); continue; }
-      if (!s.matchesBuyer && /demand|conversion|buyer|order|close|reply|uptake/i.test(q.name) && !verifiedInference) {
+      // What the source measures decides a transfer, not only the quantity's name: a source that counts a funnel stage
+      // measures buyer behaviour (defect injection 2026-12-02, UI-1: "paid audits per 100 emails" named no keyword).
+      const measuresBuyers = (s.stage ?? funnelStageOfClaim(s.claim ?? '')) !== null;
+      if (!s.matchesBuyer && (/demand|conversion|buyer|order|close|reply|uptake/i.test(q.name) || measuresBuyers) && !verifiedInference) {
         add('EVIDENCE_TRANSFER', `"${q.name}" rests on ${s.id}, which measures ${s.population}, not this plan's buyer; use a justified Brain quantitative reconstruction referenced in inference, or mark the quantity UNKNOWN; this does not require our own sales`, q.name);
       }
       // A posted or asking price, or another market's, is not what this plan's buyers pay (release 02: posted price as
       // willingness to pay — production rev_d2ddadd5fc10 priced the selected edition from other operators' $150–$300 asks).
-      if (q.status === 'EVIDENCED' && /price|fee/i.test(q.name) && !verifiedInference && q.sources.every((x) => sources.get(x)?.matchesBuyer === false)) {
+      if (q.status === 'EVIDENCED' && PRICE_NAME.test(q.name) && !verifiedInference && q.sources.every((x) => sources.get(x)?.matchesBuyer === false)) {
         if (sid === q.sources[0]) add('EVIDENCE_TRANSFER', `"${q.name}" is called EVIDENCED but every source describes other sellers' asking prices or another population, not what this plan's buyers pay; mark it ESTIMATE with the research or test that would establish it`, q.name);
       }
+      // A source dated after today reports something not yet observed: the plan's own test, counted before it runs.
+      if ((q.status === 'EVIDENCED' || q.status === 'ESTIMATE') && s.dated && Date.parse(s.dated) > Date.parse(today)) add('EVIDENCE_NOT_YET_OBSERVED', `${s.id} is dated ${s.dated}, after today (${today}): a result not yet observed is not evidence; carry "${q.name}" as UNKNOWN with the test that measures it`, q.name);
       // An old source may be historical context; presented as current evidence it is stale.
       if (q.status === 'EVIDENCED' && s.dated && Date.parse(s.dated) < Date.parse(today) - 3 * 365 * 86_400_000) add('STALE_SOURCE', `${s.id} is dated ${s.dated}, over three years old; restate it as historical context or find current evidence`, s.id);
     }
   }
+  /*
+   * Asking prices and estimates by their own words (defect injection 2026-12-02): matchesBuyer and status are the
+   * author's flags, so a price whose every source gives what sellers ask (UI-2), or a figure whose every source says it
+   * is an estimate (UM-1), is not EVIDENCED whatever the flags say. A source that counts a purchase is a payment, and a
+   * comparable offer's current price stands when the plan also measures this buyer's purchases (COMPLETION-SPEC §2,
+   * run 12); alone it is sc-01's posted price read as willingness to pay.
+   */
+  const paid = (s: SourceInput) => { const st = s.stage ?? funnelStageOfClaim(s.claim ?? ''); return st === 'ORDERED' || st === 'PAID'; };
+  const purchaseMeasured = r.quantities.some((q) => q.status === 'EVIDENCED' && q.sources.some((id) => { const s = sources.get(id); return !!s && s.matchesBuyer && paid(s); }));
+  for (const q of r.quantities) {
+    if (q.status !== 'EVIDENCED' || q.inference) continue;
+    const cited = q.sources.map((id) => sources.get(id)).filter((s): s is SourceInput => !!s);
+    if (!cited.length) continue;
+    if (PRICE_NAME.test(q.name) && !purchaseMeasured && cited.every((s) => ASKING_PRICE.test(s.claim ?? '') && !paid(s))) add('EVIDENCE_TRANSFER', `"${q.name}" is called EVIDENCED but every source gives what sellers ask (${cited.map((s) => s.id).join(', ')}), not what this plan's buyers pay; mark it ESTIMATE with the research or test that would establish it`, q.name);
+    if (cited.every((s) => ESTIMATE_WORDING.test(s.claim ?? ''))) add('ESTIMATE_AS_EVIDENCE', `"${q.name}" is called EVIDENCED but every source states an estimate, projection or benchmark (${cited.map((s) => s.id).join(', ')}): mark it ESTIMATE, or reference a justified Brain inference`, q.name);
+  }
+  /*
+   * An executable plan rests on no author's own estimate: an ESTIMATE its steps rest on enters through Brain's verified
+   * inference, or the plan is CONDITIONAL — the rule the whole-plan forecast already applies to money goals, here for
+   * every goal, starter plans included (defect injection 2026-12-02, UM-3).
+   */
+  if (r.stance === 'EXECUTABLE') {
+    const cites = new Set(r.steps.flatMap((s) => s.evidence));
+    for (const q of r.quantities) if (q.status === 'ESTIMATE' && !q.inference && cites.has(q.name)) add('UNKNOWN_IN_EXECUTABLE', `"${q.name}" is the author's own estimate and the steps rest on it: reference a justified Brain inference, or the plan is at most CONDITIONAL`, q.name);
+  }
+  // A probability is Brain's forecast to state, never the revision's: a calibration flag the author sets is not
+  // calibration (financialQualification never reads it; defect injection 2026-12-02, OM-3: a self-certified "90%" passed).
+  if (r.reach && r.reach.presentedAs === 'PROBABILITY' && r.reach.calibrated) add('REACH_UNCALIBRATED', `the revision presents a reach of ${r.reach.value} as a calibrated probability on its own word; a probability is Brain's forecast to state — present the simulation as coverage`);
   if (r.reach && r.reach.presentedAs === 'PROBABILITY' && !r.reach.calibrated) add('REACH_UNCALIBRATED', `a simulated reach of ${r.reach.value} is presented as a probability without calibration against resolved outcomes; present it as coverage of stated ranges`);
 
   // The owner's exclusions bind: an opening or step whose own text falls in one is not built on.

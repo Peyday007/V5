@@ -50,6 +50,7 @@ import {
   planningContinuationOf,
   revisionDigest,
   REVISION_SCHEMA,
+  STRUCTURAL_REVIEW_CASES,
   wageWording,
   type BrainFacts,
   type QuantitativeInference,
@@ -1713,7 +1714,7 @@ const REVIEW_INSTRUCTIONS =
         'this item names (revisionId — not whichever is current) skeptically from the evidence, recomputing the arithmetic for every opening it weighs (deals at the evidenced price ' +
         'against the target, capital per cycle against the limits, when the cash settles against the window) and checking that any ' +
         'test does not take buyers’ orders before the opening’s fulfilment is shown possible, and that passing it at its threshold carries ' +
-  'the target; record brain_planning_review with verdict PASS or REVISE, ' +
+  'the target. Check what Brain\'s checks cannot read: ' + STRUCTURAL_REVIEW_CASES.map((c) => c.check).join('; ') + '. Record brain_planning_review with verdict PASS or REVISE, ' +
         'reasons and findings — any condition (a link you judge unestablished) goes in `conditions` with the card fact or missing ' +
   'prerequisite it rests on; against a price Brain’s planner establishes, name its `defect` (PERSON_WORD, CONTRADICTED or NOT_A_PURCHASE with `nonPurchase`: the reward, bounty, grant, prize, rebate, settlement, wage or other buyer\'s claim it is) or let it stand; a directly comparable offer\'s current price is an evidenced price, never a non-purchase — ' +
         'then brain_complete_work. The author of the revision may not review it: release the item if that is you.';
