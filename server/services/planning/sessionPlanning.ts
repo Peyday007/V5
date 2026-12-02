@@ -2499,17 +2499,20 @@ export async function retireUnboundVerifications(goalId: string): Promise<string
   if (!projectId) return [];
   const { getDb } = await import('../../db/database.ts');
   const { cancelWork } = await import('../../repos/workQueue.ts');
-  const rows = await getDb().all<{ id: string; payload: unknown }>(`SELECT id, payload FROM work_items WHERE project_id = ? AND work_type = ? AND state = 'QUEUED'`, [projectId, PLAN_VERIFY_WORK]);
+  // Continuation items too (2026-12-02, production `planning enforce`: two PLAN_CONTINUE items with no binding stayed
+  // QUEUED, since the continuation's own cleanup is skipped when a goal has no stop point). A cancelled item is no
+  // attempt (`attemptsOf`), so its actions are re-dispatched under the governing intent on the next pass.
+  const rows = await getDb().all<{ id: string; work_type: string; payload: unknown }>(`SELECT id, work_type, payload FROM work_items WHERE project_id = ? AND work_type IN (?, ?) AND state = 'QUEUED'`, [projectId, PLAN_VERIFY_WORK, PLAN_CONTINUE_WORK]);
   const cancelled: string[] = [];
   for (const row of rows) {
     const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as { goalId?: string; needId?: string; ownerIntent?: { digest?: string; intentId?: string; version?: number } | null };
     if (p.goalId !== goalId) continue;
     const carried = p.ownerIntent?.digest ?? null;
     if (carried === governing.digest) continue;
-    const reason = `handed out under ${carried ? `${p.ownerIntent?.intentId ?? 'an intent'} v${p.ownerIntent?.version ?? '?'}` : 'no governing intent'}; ${governing.intentId} v${governing.version} governs now — the question returns to research under it`;
+    const reason = `handed out under ${carried ? `${p.ownerIntent?.intentId ?? 'an intent'} v${p.ownerIntent?.version ?? '?'}` : 'no governing intent'}; ${governing.intentId} v${governing.version} governs now — ${row.work_type === PLAN_CONTINUE_WORK ? 'its actions are re-dispatched under it' : 'the question returns to research under it'}`;
     if ((await cancelWork(row.id, reason)).ok) {
       cancelled.push(row.id);
-      await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.held, summary: `Retired verification ${row.id}: ${reason}`.slice(0, 400), detail: { operation: 'retire_unbound_verification', itemId: row.id, needId: p.needId ?? null, carried, governing: { intentId: governing.intentId, version: governing.version, digest: governing.digest } }, actorRef: 'BRAIN' }).catch(() => null);
+      await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.held, summary: `Retired ${row.work_type === PLAN_CONTINUE_WORK ? 'continuation' : 'verification'} ${row.id}: ${reason}`.slice(0, 400), detail: { operation: 'retire_unbound_verification', itemId: row.id, needId: p.needId ?? null, carried, governing: { intentId: governing.intentId, version: governing.version, digest: governing.digest } }, actorRef: 'BRAIN' }).catch(() => null);
     }
   }
   return cancelled;
