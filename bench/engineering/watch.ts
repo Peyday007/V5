@@ -31,6 +31,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chatFor } from '../../server/services/cheap/modelBench.ts';
 import { runAgent } from './agent.ts';
+import { admit, settle, type AssignmentRecord } from './assignment.ts';
+import { ROUTE_CAPABILITY } from './systems.ts';
 import { cleanEnv, prepareWorktree, stripAnsi } from './brainRepo.ts';
 import type { EngineeringCase, TestRun, Verification } from './workspace.ts';
 
@@ -124,6 +126,43 @@ export function hiddenVerdict(cases: { id: string; class: string }[], production
     else if (c.class !== targetClass && production.get(c.id) === true && !now) failing.push(`hidden ${c.id} regressed`);
   }
   return { ok: failing.length === 0, failing, checked: cases.length };
+}
+
+/** The record a watch case carries into engineering (release 02, §7–§8), its prediction from the route's measured capability. */
+export function watchRecord(f: BenchFailure, problem: string, lane: string, method: string, model: string, now: Date): AssignmentRecord {
+  const cap = ROUTE_CAPABILITY.WATCH;
+  return {
+    id: `asg-watch-${f.id}-${lane}-${method}`,
+    system: 'Planning glass ball',
+    route: 'WATCH',
+    governingObjective: 'Plans and pathways must not treat a hypothetical answer to a constraint as available (feasibility benchmark, planning-system releases).',
+    problem,
+    evidence: `scripts/bench.ts --suite feasibility on production: ${f.id} fails — ${f.observed}`.slice(0, 800),
+    intendedOutcome: `Feasibility case ${f.id} passes on production, no other case regresses, and the fix generalizes to the hidden cases of class ${f.cls}.`,
+    demonstratedCapabilities: cap.demonstrated,
+    unprovenCapabilities: cap.unproven,
+    approach: `Server-side engineering on an isolated worktree (lane ${lane}, model ${model}, method ${method}); the engineer is given the outcome, not the diagnosis.`,
+    responsible: `engineering watch (${lane} lane)`,
+    dependencies: ['the GPU pod or free route answers', 'the release lane, for the branch to reach production'],
+    estimatedMinutes: cap.medianMinutes,
+    estimatedResources: `one runner, up to 3 attempts x 45 turns on the ${lane} lane`,
+    acceptance: 'The case passes; no baseline-passing case fails; transitive covering tests and tsc pass; every hidden case of its class passes (AC-3..AC-6).',
+    verificationMethod: "The next tick re-judges the pushed branch under the current acceptance, including the evolution evaluator's hidden cases.",
+    progress: 'SELECTED by the watch',
+    blockers: [],
+    results: [],
+    discovery: { independent: false, knownAs: `feasibility:${f.id}` },
+    prediction: {
+      expectsToSolve: cap.expects,
+      basis: cap.basis,
+      difficulty: 'HIGH',
+      durationMinutes: cap.medianMinutes,
+      resources: `one runner on the ${lane} lane`,
+      dependencies: ['the lane answers'],
+      uncertainties: ['whether a fix generalizes beyond the public examples', ...cap.unproven.slice(0, 1)],
+      madeAt: now.toISOString(),
+    },
+  };
 }
 
 /** The problem statement, written from the benchmark's own words: what is expected and what was observed, never why. */
@@ -431,6 +470,15 @@ async function main(): Promise<void> {
     const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
 
+    // The record is the gate (release 02, §7): no record, no engineering. The prediction is written now and kept.
+    const record = watchRecord(next, problem, lane, method, endpoint.model, new Date());
+    const gate = admit(record, 'DISPATCH');
+    if (!gate.ok) {
+      console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...record, progress: 'REFUSED AT DISPATCH: record incomplete', blockers: gate.refused })}`);
+      return { caseId: next.id, lane, method, corrected: false, branch: null };
+    }
+    const engineeringStarted = Date.now();
+
     // 3-4. ENGINEER and VERIFY on a fresh worktree.
     const dir = prepareWorktree(checkout, ref, next.id);
     const pseudo: EngineeringCase = { id: next.id, group: 'brain', category: `WATCH:${next.cls}`, outcome: problem, truth: { files: [], keywords: [] }, workspace: {}, hidden: '' };
@@ -489,6 +537,14 @@ async function main(): Promise<void> {
       }
     }
     console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
+    // The actual result beside the prediction: delivered is not verified — the next tick's independent re-judge decides.
+    const settled = settle(record, {
+      outcome: run.corrected ? 'DELIVERED_UNVERIFIED' : 'FAILED',
+      durationMinutes: Math.round((Date.now() - engineeringStarted) / 60_000),
+      evidence: run.corrected ? `branch ${String(delivery['branch'] ?? '(not pushed)')}; verified only by the next tick's re-judge and hidden check` : `not corrected in ${run.attempts.length} attempt(s)`,
+      at: new Date().toISOString(),
+    });
+    console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...settled, progress: run.corrected ? 'DELIVERED, awaiting independent verification' : 'FAILED; the next tick changes lane or method' })}`);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);
     sh(checkout, `git worktree remove --force ${dir}`);
 

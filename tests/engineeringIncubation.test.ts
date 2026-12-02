@@ -347,3 +347,14 @@ describe('release 02: the assignment record is the gate, and the survey decides 
     expect(knownAs({ divergence: 'Coordinator reports are never delivered after a restart', evidence: '', knownAs: 'dfx_9' }, records, brain)).toBeNull();
   });
 });
+
+describe('release 02: the watch cannot engineer without its record', () => {
+  it("a watch case's record is complete at dispatch and carries a prediction from measured history", async () => {
+    const { watchRecord } = await import('../bench/engineering/watch.ts');
+    const { admit } = await import('../bench/engineering/assignment.ts');
+    const r = watchRecord({ id: 'prepay-05', cls: 'PREPAYMENT_UNEVIDENCED', description: 'd', observed: 'reads PREPAID' }, 'problem text from the benchmark', 'free', 'A', 'auto/best-coding', new Date(0));
+    expect(admit(r, 'DISPATCH')).toEqual({ ok: true });
+    expect(r.prediction.basis).toMatch(/MEASUREMENTS/);
+    expect(admit(r, 'COMPLETE').ok).toBe(false);
+  });
+});
