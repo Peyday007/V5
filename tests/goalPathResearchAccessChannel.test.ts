@@ -1,0 +1,99 @@
+/**
+ * ORIGINATED:UNMET_NEED:field-access — 208 openings blocked on one open "Access for …" need.
+ *
+ * Most of them were a posted request: a federal prize or challenge, a jobs page, a market's published submission
+ * specs. The `access` question asked research only for a directory of buyers, which a posted request does not have —
+ * the request is the buyer reaching out — so the research answered nothing, and every re-asking turned to "other kinds
+ * of source" for the same directory. For a posted request the channel is its own submission route, and what decides
+ * access is who may submit (GSA's prize toolkit: eligibility, not a data channel; Challenge.gov sunset 2026-03-30, each
+ * challenge now on its sponsor's own site).
+ *
+ * The first test drives the real pass over a real opening row and reads the need it raises; the second reads the
+ * re-asking method the pass uses after a failed mission.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { getCashMode } from '../server/repos/cashMode.ts';
+import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
+import { differentMethod, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
+import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import type { ConsideredOpening } from '../server/services/goals/plan.ts';
+
+let projectId = '';
+let userId = '';
+let cashModeId = '';
+const now = new Date();
+
+beforeEach(async () => {
+  projectId = (await freshProject()).project.id;
+  userId = (await createUser({ email: `access-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+  expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+  cashModeId = (await getCashMode(projectId))!.id;
+});
+
+const CHALLENGE =
+  'Paid task: federal government-sponsored prize/challenge competitions listed on Challenge.gov that request a specific deliverable or work product';
+
+function reading(openings: ConsideredOpening[]): PathResearchReading {
+  return { considered: openings, target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+}
+
+describe('field-access: a posted request is asked for its own submission route and who may submit', () => {
+  it('reproduces the failure class: the access question on a prize/challenge opening asks for its submission route, deadline, format and eligibility', async () => {
+    const id = (
+      await createOpportunity({
+        projectId,
+        cashModeId,
+        ownerUserId: userId,
+        title: CHALLENGE,
+        mechanism: 'PRODUCTIZED_SERVICE',
+        currency: 'USD',
+        sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`,
+        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+      })
+    ).id;
+    const opening: ConsideredOpening = {
+      opportunityId: id,
+      title: CHALLENGE,
+      modelled: true,
+      missing: ['REACHABLE_BUYER'],
+      supportedReach: 10_000,
+      potentialReach: 10_000,
+      competitiveAward: false,
+      volumeEstablished: true,
+      paysOnce: false,
+      stage: 'A_THEORETICAL',
+    };
+    await researchGoalPaths({ reading: reading([opening]), projectId, now });
+    const access = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === `question:${id}:access`);
+    expect(access).toBeDefined();
+    expect(access!.blockerKey).toBe('FIELD:access');
+    // Before the change it asked only for "a directory, register, marketplace category, association list…".
+    expect(access!.nextStep).toMatch(/posted request/);
+    expect(access!.nextStep).toMatch(/own submission or application route/);
+    expect(access!.nextStep).toMatch(/deadline and the submission format/);
+    expect(access!.nextStep).toMatch(/eligibility conditions that decide who\s+may submit/);
+    expect(access!.nextStep).toMatch(/not eligible/);
+    expect(access!.nextStep).toMatch(/sponsor’s\s+own rules page/);
+    // The directory branch stays for buyers who did not post a request.
+    expect(access!.nextStep).toMatch(/directory, register, marketplace/);
+    // Research, not a person: the need is raised by Brain and asks nothing of the owner.
+    expect(access!.nextStep).not.toMatch(/\bask the owner\b|\byou\b/i);
+  });
+
+  it('a re-asked access question turns to the request’s own rules and submission page, never another directory search', () => {
+    const ask = 'Find the published channel …';
+    const why = 'No directory of challenge sponsors was found.';
+    const again = differentMethod(ask, 2, why, 'access');
+    expect(again).toMatch(/Do not search for a directory of buyers again/);
+    expect(again).toMatch(/rules,\s+submission or application page/);
+    expect(again).toMatch(/sponsor’s or publisher’s own site/);
+    expect(again).toMatch(/eligibility conditions/);
+    expect(again).toContain(why);
+    // Every other field keeps the method it had, so nothing else changes how it is re-asked.
+    expect(differentMethod(ask, 2, why, 'payer')).toBe(differentMethod(ask, 2, why));
+    expect(differentMethod(ask, 3, why)).toMatch(/closest comparable published cases/);
+  });
+});

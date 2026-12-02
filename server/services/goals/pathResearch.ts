@@ -70,8 +70,21 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
     },
     {
       field: 'access',
+      /*
+       * ORIGINATED:UNMET_NEED:field-access: 208 openings sat on one open "Access for …" need, most of them a posted
+       * request — a prize or challenge, a tender, an RFQ, a bounty, a jobs page, a call for submissions. Asked only for a
+       * directory of buyers, research found none (there is none: the request is the buyer reaching out), and every
+       * re-asking searched for another directory. For a posted request the channel is its own submission route, and
+       * what decides access is who may submit (GSA's prize toolkit: eligibility, not a data channel). An aggregator that
+       * listed it may be gone (Challenge.gov, sunset 2026-03-30), so the sponsor's own rules page is the source.
+       */
       ask:
-        'Find the published channel through which these buyers can be reached for this offer — a directory, register, marketplace ' +
+        'If this opening is itself a posted request — a prize or challenge, tender, RFQ, bounty, posted job or call for submissions — ' +
+        'its channel is that request’s own submission or application route: name the portal, form, address or repository it is submitted ' +
+        'through with its URL, the deadline and the submission format its rules require, and the eligibility conditions that decide who ' +
+        'may submit (citizenship or residency, incorporation or place of business, accreditation, age), saying plainly when a seller ' +
+        'like this one is not eligible; when the listing it was found on is retired or only an aggregator, follow it to the sponsor’s ' +
+        'own rules page. Otherwise, find the published channel through which these buyers can be reached for this offer — a directory, register, marketplace ' +
         'category, association list or the buyers’ own published contact pages — with its source, how many buyers it reaches, and ' +
         'what acquiring each buyer through it costs where that is published (ad spend, listing or platform fees, referral commission).',
     },
@@ -424,7 +437,7 @@ export async function researchGoalPaths(input: {
         });
         if (!closed.ok) continue;
         keys.delete(key);
-        nextStep = differentMethod(ask, stale.occurrence + 1, ended.reason);
+        nextStep = differentMethod(ask, stale.occurrence + 1, ended.reason, field);
       }
       if (input.remedyInstruction?.trim()) nextStep = `${nextStep} ${input.remedyInstruction.trim()}`;
       if (input.dryRun) {
@@ -467,11 +480,20 @@ export async function researchGoalPaths(input: {
  * The same question, asked a different way. The second asking names what went
  * wrong and turns to other kinds of source; the third answers from comparable
  * published cases. Never the identical search twice.
+ *
+ * A re-asked `access` question turns to where the buyer itself said how to reach it: the posted request's own rules
+ * and submission page and its sponsor's site. Turning instead to "other kinds of source" for a directory repeated the
+ * search that had already failed (ORIGINATED:UNMET_NEED:field-access).
  */
-export function differentMethod(ask: string, asking: number, previous: string): string {
+export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
-    asking <= 2
+    field === 'access'
+      ? 'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
+        'submission or application page and its sponsor’s or publisher’s own site (an agency, company or programme page; an archived copy ' +
+        'when the listing that carried it is gone), and quote the route, the deadline and the eligibility conditions it states, with source ' +
+        'and date. Say plainly if the buyer publishes no route at all, or if a seller like this one is not eligible.'
+      : asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
   return `${ask} An earlier attempt ended without an answer: ${why}. ${method}`;
