@@ -47,6 +47,8 @@ export interface BrainEvidence {
   inventory: { id: string; status: string; severity: string; capability: string; symptom: string; owner: string | null }[];
   engineering: { candidateId: string; title: string; status: string; factory: unknown }[];
   followUp?: { candidateId: string; title: string; status: string; next: string; sentence: string; factory: { status: string; detail: string | null; prUrl: string | null; deployed: boolean; verified: boolean } | null; decision: string | null; decisionReason: string | null }[];
+  /** Factory bins parked for a person, with the reason they stopped. */
+  parked?: { id: string; kind: string; title: string; attempts: string; terminalReason: string | null; lastRefusal: string | null; refusals: number; updatedAt: string }[];
 }
 
 function arg(name: string): string | undefined {
@@ -80,7 +82,7 @@ export function readBrainEvidence(candidates: string[] = []): BrainEvidence | nu
   const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
   const unreadable = Object.fromEntries(Object.entries(raw).filter(([, v]) => v && typeof v === 'object' && 'unreadable' in (v as object)).map(([k, v]) => [k, (v as { unreadable: string }).unreadable]));
   if (Object.keys(unreadable).length) console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'partly unreadable', unreadable })}`);
-  return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']), followUp: list(raw['followUp']) };
+  return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']), followUp: list(raw['followUp']), parked: list(raw['parked']) };
 }
 
 interface WorkflowHealth {
@@ -561,6 +563,7 @@ async function main(): Promise<void> {
   // the improvement loop's decision — and an attempt that failed or needs another is commissioned again with what
   // was learned, never repeated unchanged. Verified only when Brain's own measurement kept it.
   const { delegate: delegateFollowUp } = await import('./watch.ts');
+  for (const b of brain?.parked ?? []) console.log(`ENGINEERING-PARKED ${JSON.stringify(b)}`);
   for (const o of brain?.followUp ?? []) {
     const entry = Object.entries(memory.commissioned).find(([, c]) => c.candidateId === o.candidateId);
     if (!entry) continue;
@@ -569,6 +572,10 @@ async function main(): Promise<void> {
     const verified = o.decision === 'KEPT';
     let action = 'WAIT';
     let result: unknown = null;
+    // A stage parked for a person is not waiting on time: name the bin and why it stopped, so the cause is routed.
+    const binId = /\b(bin_[0-9a-f]{20})\b/.exec(o.factory?.detail ?? '')?.[1] ?? null;
+    const parkedBin = binId ? (brain?.parked ?? []).find((b) => b.id === binId) ?? null : null;
+    if (!verified && !failed && o.next === 'UNBLOCK') action = parkedBin ? 'PARKED' : 'BLOCKED';
     if (verified) action = 'VERIFIED';
     else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN']) {
       action = 'RECOMMISSIONED';
@@ -587,7 +594,7 @@ async function main(): Promise<void> {
       memory.commissioned[key] = { ...c, candidateId: cid ?? null, attempts: (c.attempts ?? 1) + 1, status: 'RECOMMISSIONED', at: new Date().toISOString() };
     } else if (failed) action = 'EXHAUSTED';
     memory.commissioned[key] = { ...memory.commissioned[key]!, status: action === 'WAIT' ? `${o.status}/${o.next}` : action };
-    console.log(`ENGINEERING-FOLLOW-UP ${JSON.stringify({ key, candidateId: o.candidateId, status: o.status, next: o.next, factory: o.factory, decision: o.decision, action, result })}`);
+    console.log(`ENGINEERING-FOLLOW-UP ${JSON.stringify({ key, candidateId: o.candidateId, status: o.status, next: o.next, factory: o.factory, decision: o.decision, action, parked: parkedBin, result })}`);
   }
 
   // Dispatch: the record is the gate. A refused assignment is printed with what it lacks and not dispatched.

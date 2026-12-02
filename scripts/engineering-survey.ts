@@ -62,6 +62,21 @@ async function main(): Promise<void> {
         })),
       )
     : [];
+  // Why Factory work waits for a person: every parked Factory bin with its terminal reason and last refusal, so a
+  // follow-up names the cause instead of "blocked" (2026-12-02: three commissioned campaigns sat behind such bins).
+  const parked = await bounded('parked', async () => {
+    const { listBins } = await import('../server/repos/bins.ts');
+    return (await listBins({ states: ['NEEDS_HUMAN'], kindPrefix: 'FACTORY_', limit: 100 })).map((b) => ({
+      id: b.id,
+      kind: b.kind,
+      title: b.title.slice(0, 160),
+      attempts: `${b.attemptCount}/${b.maxAttempts}`,
+      terminalReason: b.terminalReason?.slice(0, 500) ?? null,
+      lastRefusal: b.lastRefusal?.slice(0, 300) ?? null,
+      refusals: b.refusalCount,
+      updatedAt: b.updatedAt,
+    }));
+  });
   // Last and longest: the detectors read much of the database, and a read that outlives its bound still holds a
   // connection, which starved every read after it (third survey run, pool of 1).
   const deficiencies = await bounded('deficiencies', async () =>
@@ -78,7 +93,7 @@ async function main(): Promise<void> {
     })),
     400_000,
   );
-  console.log(`SURVEY-EVIDENCE ${JSON.stringify({ at: new Date().toISOString(), revision: process.env['BRAIN_REVISION'] ?? null, deficiencies, capacity, inventory, engineering, followUp })}`);
+  console.log(`SURVEY-EVIDENCE ${JSON.stringify({ at: new Date().toISOString(), revision: process.env['BRAIN_REVISION'] ?? null, deficiencies, capacity, inventory, engineering, followUp, parked })}`);
   await closeDatabase();
   process.exit(0);
 }
