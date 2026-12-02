@@ -81,17 +81,18 @@ involved in any run below.
 
 ## 4. Does autonomous Claude delegation work?
 
-**Not demonstrated: blocked on one credential (B1).**
-- [FACT] The full cycle is built and tested with a scripted delegate:
-  assignment, Claude Code, judgment, follow-up, verified outcome.
-- [FACT] The server's judgment of returned work was measured on 16 items.
-  The free route got 12/16 verdicts right: it rejected 6/9 flawed pieces,
-  accepted 6/7 correct ones, made 0 false rejects and 1 false accept (a
-  symptom fix in the caller), and gave no verdict on 3. The GPU judged only
-  2/16 (both right) before the forced-verdict fix; the re-run is in flight.
-- [FACT] Brain's existing delegation through Factory and routines produced 5
-  PRs in the last 100. One merged, and its deploy failed with no revert
-  possible. Four are stalled at person-only gates or the PR permission.
+**It exists and has run unattended, but its judgment and its finish are not trustworthy.**
+- [FACT] The audit by the parallel session covers all 235 Factory PRs (`evidence/factory-delegation-audit-2026-12-02.md`). Brain's own chain needs no new credential and no owner prompt: director → improvement loop → Factory → a Claude Code routine implements → review session → repair follow-ups → release gate. Its record:
+  - 130 merges;
+  - 38 automatic follow-up attempts, of which 18 were verified;
+  - 101 of 130 merges carried NOT_MET acceptance conditions in their own PR body;
+  - "verified" means only that the merged revision serves /healthz;
+  - automatic rollback failed 9 of 9 times (GitHub Actions may not open PRs).
+
+  The server identifies, assigns, submits, receives and follows up. Its judgment of the returned work (NOT_MET merged) and its verification (liveness only) are the weak links.
+- [FACT] The diagnosis step was broken: cause-less code questions went to web research. PR #1515 from the parallel session routes them to investigation-first Factory work. The watch now supplies Factory a server-side diagnosis (`scripts/engineering-delegate.ts`) and judges Factory's branch itself with the same benchmark, typecheck and impacted tests it uses on its own work. That covers verification of what the delegate delivers.
+- [FACT] A headless Claude Code delegate on a runner (`bench/engineering/delegate.ts`, built and tested) is blocked only by the missing CLAUDE_CODE_OAUTH_TOKEN secret (B1). It would give a controlled measurement on the blind suite; it is not the only path.
+- [FACT] The server's judgment of returned work, measured on 16 items: the free route got 12/16 right, with 1 false accept and 0 false rejects. The GPU judged too few items to read.
 
 ## 5. Defects attempted and outcomes
 
