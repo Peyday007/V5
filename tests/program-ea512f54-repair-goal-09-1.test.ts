@@ -54,7 +54,7 @@ async function goal(amountCents: number, days = 30): Promise<string> {
 
 function judged(row: { verdict: string; forecast: string | null }): string | null {
   const acceptance = row.forecast ? (JSON.parse(row.forecast) as { acceptance?: unknown }).acceptance ?? null : null;
-  return readingProblem(row.verdict, acceptance as Parameters<typeof readingProblem>[1], RECOMMENDATION_POLICY.requiredProbability);
+  return readingProblem(row.verdict, acceptance as Parameters<typeof readingProblem>[1]);
 }
 
 function portfolio(basis: 'PROBABILITY' | 'COVERAGE', reach: number): GoalPortfolio {
@@ -79,7 +79,8 @@ describe('GOAL-09: every persisted reading carries an acceptance that keeps the 
     expect(acceptance.status).not.toBe('ACCEPTED');
     expect(acceptance.probability).toBeNull();
     expect(acceptance.accepted).toBeNull();
-    expect(acceptance.required).toBe(RECOMMENDATION_POLICY.requiredProbability);
+    // The goal states no likelihood: no probability requirement is recorded (F-04).
+    expect(acceptance.required).toBeNull();
     expect(row.verdict).not.toBe('RECOMMENDABLE');
     expect(judged(row)).toBeNull();
     // Planning unproven does not stop execution: the goal's project is still pursued.

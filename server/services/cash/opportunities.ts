@@ -72,6 +72,7 @@ import {
 import { evidenceCard } from './card.ts';
 import { cashEngineCard, ENGINE_FIELDS } from './engineCard.ts';
 import { cashTier } from './tier.ts';
+import { readinessStage, type OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { discoveryAllowed } from './lifecycle.ts';
 import { cashPosition, checkMoneyEntry } from './money.ts';
 import { goalSpendingRefusal } from '../goals/spending.ts';
@@ -424,7 +425,7 @@ export const MARKET_REFUSED_STATES: readonly CashOpportunityState[] = ['DECLINED
 export async function markReady(input: {
   opportunityId: string;
   actorRef: string;
-}): Promise<Outcome<CashOpportunity>> {
+}): Promise<Outcome<CashOpportunity> & { stage?: OpeningReadiness }> {
   const opportunity = await getOpportunity(input.opportunityId);
   if (!opportunity) return refuse('No opportunity with that id.');
   const card = evidenceCard(opportunity);
@@ -444,9 +445,16 @@ export async function markReady(input: {
    * production piece was READY, and every one of the thirty-one was short of
    * the short card too.
    */
+  const engine = cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) });
+  /*
+   * Which stage READY is (F-05, research-system release 04): SUPPORTED only when payer, offer and price, fulfilment
+   * and payment are each established; otherwise EXPLORATORY, with every estimated or unknown core link listed. READY
+   * admits an opening to exploratory planning; it never presents an estimate as established.
+   */
+  const stage = readinessStage(engine.entries);
   const reading = cashTier({
     opportunity,
-    card: cashEngineCard({ opportunity, facts: await cardFactsFor(opportunity.id) }),
+    card: engine,
     readiness: card.readiness,
     // A SQUEEZE goal sells on what a responsible offer needs; the rest is learned from the sale.
     policy: opportunity.projectId ? await executionPolicyForProject(opportunity.projectId) : 'EVIDENCE_FIRST',
@@ -473,10 +481,11 @@ export async function markReady(input: {
     opportunityId: opportunity.id,
     kind: 'CASH_OPPORTUNITY_READY',
     actorRef: input.actorRef,
-    summary: 'The card is complete and this is ready to test.',
+    summary: `The card is complete and this is ready to test — ${stage.summary}.`,
+    detail: { stage: stage.stage, estimates: stage.estimates, unknowns: stage.unknowns, links: stage.links },
   });
   const after = await getOpportunity(opportunity.id);
-  return { ok: true, value: after!, message: card.readiness.summary };
+  return { ok: true, value: after!, message: `${card.readiness.summary} ${stage.summary}.`, stage };
 }
 
 /**

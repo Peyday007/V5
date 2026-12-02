@@ -127,7 +127,7 @@ import { committeeOf, type CommitteeContext, type CommitteeReading } from './com
 import { armSpecialistReview, committeeContextOf } from './committeeSpecialists.ts';
 import { armRouteProposal } from './routeProposal.ts';
 import { readCapabilityInventory, stepExecutor, type CapabilityInventory, type OperationRequest, type StepExecutor, type StepOperation } from './stepExecutor.ts';
-import { goalObjective, readOutcome, tradeOffs, type EnforceableCommitment, type GoalObjective, type OutcomeReading, type PlanTradeOff } from './objective.ts';
+import { goalObjective, readOutcome, statedConfidence, tradeOffs, type EnforceableCommitment, type GoalObjective, type OutcomeReading, type PlanTradeOff } from './objective.ts';
 import { buildPlanSet, calibrationFor, candidateFromArrangement, candidateFromPathway, candidateFromStrategy, rebuildAfter, type AcceptanceCondition, type Calibration, type PlanCandidate, type PlanChange, type PlanSet, type Rebuild } from './planSet.ts';
 import { blockerResolutions, type Resolution } from './resolution.ts';
 import { effectiveDueAtOfRow } from '../../domain/executionWindow.ts';
@@ -162,10 +162,14 @@ export const RECOMMENDATION_POLICY = {
   /** The lower bound of that rate a quoted chance must clear to be called likely. */
   likelyLowerBound: 0.5,
   /**
-   * The owner's hard acceptance condition (2026-11-09): a plan meets a cash
-   * goal only when a defensible probability of collecting the target before
-   * the deadline is at least this — read at the lower bound of its interval,
-   * never at a point estimate, and never from coverage of tested conditions.
+   * INT-FINANCIAL-90's standard, and the aim the reconstruction search pushes
+   * toward. It is a requirement ONLY where the goal's own words (or its
+   * contract, sourced from them) explicitly require a likelihood — then read at
+   * the lower bound of its interval, never at a point estimate, and never from
+   * coverage of tested conditions. A goal that states none has no probability
+   * requirement (`requiredProbabilityFor` → null; F-04, research-system
+   * release 04): its plans qualify on structural soundness and report their
+   * probability.
    */
   requiredProbability: 0.9,
 } as const;
@@ -236,7 +240,12 @@ export interface PlanAcceptance {
    * Never read from a mere lack of found openings (§65).
    */
   status: 'ACCEPTED' | 'CANDIDATE_ONLY' | 'NO_CANDIDATE' | 'NOT_SUPPORTED';
-  required: number;
+  /**
+   * The likelihood the goal requires, or null when its words require none (INT-FINANCIAL-90): then ACCEPTED means
+   * structurally sound — every input evidenced, every link established, every leg executable — with the
+   * probability reported, never compared with an imported number.
+   */
+  required: number | null;
   /** Only a defensible probability: the ledger, an all-evidence Monte Carlo, or this Brain's own record. */
   probability: { value: number; lowerBound: number; basis: 'TARGET_MET' | 'EVIDENCED_PORTFOLIO' | 'MEASURED_RECORD'; sample: number; note: string } | null;
   /** The plan that meets the objective, when one does. */
@@ -1666,6 +1675,23 @@ export function permissionBlocker(legs: readonly LegFeasibility[] | null): strin
   return missing.length > 0 ? `selling and collecting wait only on ${missing.join(', ')}, which the owner grants or connects` : null;
 }
 
+/**
+ * The reach the reconstruction search pushes toward: the goal's own requirement, or — when its words require no
+ * likelihood — `RECOMMENDATION_POLICY.requiredProbability` as an aim. An aim directs how hard Brain searches; it is
+ * never a requirement a plan is accepted or refused by (F-04).
+ */
+export function searchAim(required: number | null): number {
+  return required ?? RECOMMENDATION_POLICY.requiredProbability;
+}
+
+/**
+ * The reach under which the goal as stated is called arithmetically out of reach: its own requirement, or — with
+ * none — any reach at all, so an unstated likelihood never makes a goal NOT_SUPPORTED.
+ */
+export function feasibilityBar(required: number | null): number {
+  return required ?? Number.EPSILON;
+}
+
 export function judgeAcceptance(input: {
   achieved: boolean;
   chosen: StrategyReading | null;
@@ -1673,12 +1699,18 @@ export function judgeAcceptance(input: {
   measuredChance: PlanReading['measuredChance'];
   considered: Pick<ConsideredOpening, 'opportunityId' | 'missing'>[];
   pathways?: (Pick<PathwayReading, 'portfolio'> & Partial<Pick<PathwayReading, 'pathways'>>) | null;
-  required?: number;
-  /** The goal's configured objective (GOAL-18-4): its required confidence governs, stated or recorded default. */
+  /** An explicit requirement; null = the goal requires no likelihood. */
+  required?: number | null;
+  /**
+   * The goal's configured objective (GOAL-18-4): the likelihood its own words require governs, or none when they
+   * state none (INT-FINANCIAL-90). Only a caller passing neither is judged against `RECOMMENDATION_POLICY`'s standard.
+   */
   objective?: Pick<GoalObjective, 'requiredConfidence'> | null;
 }): PlanAcceptance {
-  const required = input.required ?? input.objective?.requiredConfidence.value ?? RECOMMENDATION_POLICY.requiredProbability;
+  const required: number | null = input.required !== undefined ? input.required : input.objective ? input.objective.requiredConfidence.value : RECOMMENDATION_POLICY.requiredProbability;
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  /** The requirement in words: a percentage, or that the goal states none. */
+  const need = required === null ? 'the goal\'s stated requirement (it states none)' : pct(required);
   const best = input.portfolio?.best ?? null;
   const bestIds = best ? [...new Set(best.members.map((m) => m.opportunityId))] : [];
   /*
@@ -1815,17 +1847,17 @@ export function judgeAcceptance(input: {
       );
     } else if (missingLinks.length > 0) {
       shortfalls.push(`the evidenced combination's chain is incomplete: ${missingLinks.slice(0, 4).join('; ')}`);
-    } else if (!assurance || !assurance.range || (required >= RECOMMENDATION_POLICY.requiredProbability && !assurance.claimsAtLeast90)) {
+    } else if (!assurance || !assurance.range || (required !== null && required >= RECOMMENDATION_POLICY.requiredProbability && !assurance.claimsAtLeast90)) {
       shortfalls.push(
         interval && interval.basis === 'EVIDENCE' && assurance?.status === 'RANGE'
-          ? `the evidenced combination reaches the target with a 5th–95th percentile of ${pct(interval.low)}–${pct(interval.high)} under the uncertainty of its evidenced inputs; the 5th percentile is under ${pct(required)}` +
+          ? `the evidenced combination reaches the target with a 5th–95th percentile of ${pct(interval.low)}–${pct(interval.high)} under the uncertainty of its evidenced inputs; the 5th percentile is under ${need}` +
               (assurance.limitingInputs?.[0] ? `, limited most by ${assurance.limitingInputs[0].input}` : '')
           : `the evidenced combination reaches the target in ${pct(best.reach)} of ${worlds} simulated worlds, but simulated worlds are not evidence: ` +
               (assurance
-                ? `the engine's assurance does not claim ${pct(required)} (${assurance.reason ?? assurance.status})`
+                ? `the engine's assurance does not claim ${required === null ? 'a defensible range' : pct(required)} (${assurance.reason ?? assurance.status})`
                 : 'the engine stated no assurance over the samples behind its inputs'),
       );
-    } else if (bounds.low < required) {
+    } else if (required !== null && bounds.low < required) {
       shortfalls.push(`the evidenced combination's defensible lower bound is ${pct(bounds.low)} over its smallest sample${sample ? ` (${sample})` : ''}, under the required ${pct(required)}`);
     } else if (bestUnsupported) {
       // Complete feasibility before acceptance: a counted leg nobody can reach, offer, fulfil or collect from is not executable, however its inputs were measured.
@@ -1848,7 +1880,7 @@ export function judgeAcceptance(input: {
         candidate,
         shortfalls: [],
         ...(bestLegs ? { legs: bestLegs, blocker } : {}),
-        sentence: `Accepted: the evidenced combination collects the target before the deadline with a defensible lower bound of ${pct(bounds.low)} ≥ ${pct(required)} ${interval ? `(5th percentile under parameter uncertainty, weakest input ${sample} events)` : `over its smallest evidence sample (${sample})`}.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
+        sentence: `Accepted: the evidenced combination collects the target before the deadline with a defensible lower bound of ${pct(bounds.low)}${required === null ? ' (reported; the goal requires no likelihood, so it is accepted on evidence at every input, link and leg)' : ` ≥ ${pct(required)}`} ${interval ? `(5th percentile under parameter uncertainty, weakest input ${sample} events)` : `over its smallest evidence sample (${sample})`}.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
         verdict: 'CONFIDENCE_VERIFIED',
         construction,
       };
@@ -1860,10 +1892,11 @@ export function judgeAcceptance(input: {
   const m = input.measuredChance;
   const chosenLegs = input.chosen ? judge([...input.chosen.opportunityIds, ...(input.chosen.arrangementIds ?? [])]) : null;
   const chosenUnsupported = !!chosenLegs?.some((l) => !l.supported);
-  if (input.chosen?.chainComplete && m && m.lowerBound >= required && chosenUnsupported) {
+  const recordMeets = !!m && (required === null || m.lowerBound >= required);
+  if (input.chosen?.chainComplete && m && recordMeets && chosenUnsupported) {
     shortfalls.push(`"${input.chosen.label.slice(0, 120)}" has every chain link established, but counts money from legs that cannot be executed yet: ${lacksSentence(chosenLegs!, titles)}`);
   }
-  if (input.chosen?.chainComplete && m && m.lowerBound >= required && !chosenUnsupported) {
+  if (input.chosen?.chainComplete && m && recordMeets && !chosenUnsupported) {
     const blocker = permissionBlocker(chosenLegs);
     return {
       status: 'ACCEPTED',
@@ -1873,17 +1906,17 @@ export function judgeAcceptance(input: {
       candidate,
       shortfalls: [],
       ...(chosenLegs ? { legs: chosenLegs, blocker } : {}),
-      sentence: `Accepted: "${input.chosen.label}" has every link established, and ${m.sampleSize} accepted plans like it ended with a success rate whose lower bound is ${pct(m.lowerBound)} ≥ ${pct(required)}.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
+      sentence: `Accepted: "${input.chosen.label}" has every link established, and ${m.sampleSize} accepted plans like it ended with a success rate whose lower bound is ${pct(m.lowerBound)}${required === null ? ' (reported; the goal requires no likelihood)' : ` ≥ ${pct(required)}`}.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
       verdict: 'CONFIDENCE_VERIFIED',
       construction,
     };
   }
   shortfalls.push(
     m
-      ? `this Brain's record of accepted plans has a lower bound of ${pct(m.lowerBound)} over ${m.sampleSize}, under ${pct(required)}${input.chosen?.chainComplete ? '' : ', and the chosen strategy\'s chain is not complete'}`
+      ? `this Brain's record of accepted plans has a lower bound of ${pct(m.lowerBound)} over ${m.sampleSize}${required === null ? '' : `, under ${pct(required)}`}${input.chosen?.chainComplete ? '' : ', and the chosen strategy\'s chain is not complete'}`
       : `this Brain has too few finished accepted plans (under ${RECOMMENDATION_POLICY.minPlanOutcomes}) to calibrate a success rate`,
   );
-  if (input.chosen?.chainComplete) shortfalls.push(`"${input.chosen.label}" has every link established and its cautious numbers reach the target — a qualified candidate, but that is a point reading, not a ${pct(required)} probability`);
+  if (input.chosen?.chainComplete) shortfalls.push(`"${input.chosen.label}" has every link established and its cautious numbers reach the target — a qualified candidate, but that is a point reading, not ${required === null ? 'a defensible probability' : `a ${pct(required)} probability`}`);
   /*
    * Constructed, or improvement required (Q2-8). Constructed: the portfolio's
    * inputs are all evidence, every member's chain is complete, and its reach
@@ -1906,7 +1939,7 @@ export function judgeAcceptance(input: {
     construction,
   };
   if (constructed && construction?.interval) {
-    out.sentence = `QUANTITATIVELY CONSTRUCTED, not yet confidence-verified: "${candidate!.label.slice(0, 160)}" rests on evidence at every input and link and reaches the target with a 5th–95th percentile of ${pct(construction.interval.low)}–${pct(construction.interval.high)} (median ${pct(construction.interval.p50)}) under the uncertainty of that evidence; ${pct(required)} needs the 5th percentile there.${construction.improve[0] ? ` What would raise it most: ${construction.improve[0].slice(0, 300)}.` : ''}`;
+    out.sentence = `QUANTITATIVELY CONSTRUCTED, not yet confidence-verified: "${candidate!.label.slice(0, 160)}" rests on evidence at every input and link and reaches the target with a 5th–95th percentile of ${pct(construction.interval.low)}–${pct(construction.interval.high)} (median ${pct(construction.interval.p50)}) under the uncertainty of that evidence; ${required === null ? 'its executable legs are not yet all established' : `${pct(required)} needs the 5th percentile there`}.${construction.improve[0] ? ` What would raise it most: ${construction.improve[0].slice(0, 300)}.` : ''}`;
   }
   return out;
 }
@@ -1948,11 +1981,13 @@ export function verdictOf(acceptance: PlanAcceptance): AcceptanceVerdict {
 }
 
 /** The sentence a reading that holds no accepted plan says about its strongest candidate. */
-export function candidateSentence(candidate: PlanAcceptance['candidate'], required: number): string {
+export function candidateSentence(candidate: PlanAcceptance['candidate'], required: number | null): string {
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
   if (!candidate) return 'NOT ACCEPTED: no candidate plan yet; Brain keeps constructing and comparing strategies.';
   return (
-    `NOT ACCEPTED: no plan has a defensible ${pct(required)} probability of collecting the target before the deadline. ` +
+    (required === null
+      ? 'NOT ACCEPTED: no plan yet rests on evidence at every input, link and leg (the goal requires no likelihood; a probability is reported, never required). '
+      : `NOT ACCEPTED: no plan has a defensible ${pct(required)} probability of collecting the target before the deadline. `) +
     `The strongest candidate is ${candidate.source === 'RECONSTRUCTED' ? 'the reconstructed plan ' : ''}"${candidate.label.slice(0, 160)}"` +
     (candidate.reach !== null
       ? candidate.unsupported?.length
@@ -2521,13 +2556,13 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const model = await composeGoalModel({ goal, target, now, arrangements, delivers });
   trace('composed');
   const measuredChance = await measuredPlanChance();
-  // The goal's configured objective (GOAL-18-4): its own required confidence, or the recorded default, governs acceptance.
-  const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, RECOMMENDATION_POLICY.requiredProbability);
-  const required = objective.requiredConfidence.value;
+  // The goal's configured objective (GOAL-18-4): the likelihood its own words require governs acceptance, or none (F-04).
+  const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now);
+  const aim = searchAim(objective.requiredConfidence.value);
   const base = { goalId: goal.id, target, excluded: model.excluded, measuredChance };
   const outcomeRecorded = await goalOutcomeRecorded(goal.id);
   if (model.refusal) {
-    const refusedReconstruction = target.achieved ? null : await reconstructionFor(model, required, { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now) });
+    const refusedReconstruction = target.achieved ? null : await reconstructionFor(model, aim, { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now) });
     let refusedAcceptance = judgeAcceptance({ achieved: target.achieved, chosen: null, portfolio: model.portfolio, measuredChance, considered: [], objective });
     const refusedPlan = adoptReconstruction({ reconstruction: refusedReconstruction, baseline: model.portfolio, openings: planOpenings(model) });
     if (refusedPlan.candidate && refusedAcceptance.status !== 'ACCEPTED') {
@@ -2536,7 +2571,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     const refusedInfeasible =
       refusedAcceptance.status === 'ACCEPTED' || agreedInReach(model.considered, target.daysLeft, countsNet(target.metric)) >= target.remainingCents / 100 - 0.5
         ? null
-        : judgeFeasibility(feasibilityInput(refusedReconstruction, null, model.portfolio, target, refusedAcceptance.required));
+        : judgeFeasibility(feasibilityInput(refusedReconstruction, null, model.portfolio, target, feasibilityBar(refusedAcceptance.required)));
     if (refusedInfeasible) refusedAcceptance = notSupported(refusedAcceptance, refusedInfeasible);
     /*
      * One lead (transfer test, 2026-11-19, goal wst_4f0c312400e1425dab2e): the
@@ -3036,7 +3071,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
       s.nextTest ??= {
         link: 'CONVERSION',
         test:
-          `Every link is established and the cautious numbers reach the target, but no calibrated evidence shows a ${Math.round(acceptance.required * 100)}% chance of collecting it before the deadline: ` +
+          `Every link is established and the cautious numbers reach the target, but no calibrated evidence shows ${acceptance.required === null ? 'a defensible' : `a ${Math.round(acceptance.required * 100)}%`} chance of collecting it before the deadline: ` +
           'sell to measure conversion, add independent openings, and try other transaction sizes, prices, channels and combinations until one does.',
         by: 'BRAIN',
         blocker: null,
@@ -3044,7 +3079,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     }
   }
   // A plan short of its requirement is reconstructed, not just re-read (§99).
-  const reconstruction = acceptance.status !== 'ACCEPTED' ? await reconstructionFor(model, acceptance.required, { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now) }) : null;
+  const reconstruction = acceptance.status !== 'ACCEPTED' ? await reconstructionFor(model, searchAim(acceptance.required), { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now) }) : null;
   trace('reconstruction');
   /*
    * One plan (C-6). The reconstruction's strongest plan, when it beats the plan
@@ -3063,13 +3098,13 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const infeasible =
     acceptance.status === 'ACCEPTED' || target.achieved
       ? null
-      : ((agreedInReach(model.considered, target.daysLeft, net) >= target.remainingCents / 100 - 0.5 ? null : judgeFeasibility(feasibilityInput(reconstruction, pathways.structures, model.portfolio, target, acceptance.required))) ??
+      : ((agreedInReach(model.considered, target.daysLeft, net) >= target.remainingCents / 100 - 0.5 ? null : judgeFeasibility(feasibilityInput(reconstruction, pathways.structures, model.portfolio, target, feasibilityBar(acceptance.required)))) ??
         judgeHeldMarkets({
           openings: model.considered.filter((one) => !isArrangementId(one.opportunity.id)),
           remaining: target.remainingCents / 100,
           net,
           limits: { daysLeft: target.daysLeft, capitalCeiling: target.capitalCeilingCents === null ? null : target.capitalCeilingCents / 100 },
-          required: acceptance.required,
+          required: feasibilityBar(acceptance.required),
         }));
   // What would resolve the no-plan conclusion's blocker (§3a): advice beside the verdict, never a change of it.
   const resolutions = acceptance.status === 'ACCEPTED' ? [] : resolutionsOf(strategies, model.included, target, acceptance);
@@ -3572,23 +3607,35 @@ export function forecastRevision(input: {
 }
 
 /**
- * The probability a revision must reach to qualify: the highest of Brain's standing requirement, the goal's own
- * configured confidence and the contract's. The one reading every qualification path uses, so it never drifts.
+ * The likelihood a contract's own owner words require. A contract's `requiredProbability` term counts only when
+ * the words it records state a likelihood (`statedConfidence`); a term nobody's words state is a number imported
+ * into the goal, never owner authority (§128, INT-FINANCIAL-90). Pure.
  */
-export async function requiredProbabilityFor(goalId: string, contract: Pick<GoalContract, 'terms'> | null, now: Date = new Date()): Promise<number> {
-  const required = RECOMMENDATION_POLICY.requiredProbability;
+export function contractRequirement(contract: Pick<GoalContract, 'terms' | 'words'> | null): number | null {
+  if (!contract) return null;
+  const stated = statedConfidence(contract.words.replace(/\s+/g, ' '));
+  if (!stated) return null;
+  return requiredProbabilityOf(stated.value, contract.terms.requiredProbability);
+}
+
+/**
+ * The probability a revision must reach to qualify, or null when nothing the owner said requires one: the highest
+ * of the goal's own stated confidence and the contract's owner-sourced requirement (`contractRequirement`). There is
+ * no standing floor (F-04): INT-FINANCIAL-90 applies its 90% only "if a goal explicitly requires a defensible 90%
+ * likelihood". The one reading every qualification path uses, so it never drifts.
+ */
+export async function requiredProbabilityFor(goalId: string, contract: Pick<GoalContract, 'terms' | 'words'> | null, now: Date = new Date()): Promise<number | null> {
   const goal = await getWorkstream(goalId);
   const target = goal ? await readTarget(goal, now).catch(() => null) : null;
-  const configured = goal && target ? goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, required).requiredConfidence.value : null;
-  return requiredProbabilityOf(required, configured, contract?.terms.requiredProbability);
+  const configured = goal ? goalObjective({ ...goal, target: target ? { amountCents: target.targetCents } : null }, now).requiredConfidence.value : null;
+  return requiredProbabilityOf(configured, contractRequirement(contract));
 }
 
 async function forecastRevisionUnscoped(input: Parameters<typeof forecastRevision>[0]): Promise<RevisionForecastReading> {
   const now = input.now ?? new Date();
-  const required = RECOMMENDATION_POLICY.requiredProbability;
   // A goal or target Brain cannot read is the software's state, never a finding about the plan.
   const unevaluated = (gaps: string[], applied: string[] = [], status = 'NOT_EVALUATED'): RevisionForecastReading => ({
-    financial: { status, required, probability: null, acceptedIds: null, revisionForecast: null, gaps, grounds: gaps.map((g) => grounded('SOFTWARE_LIMITATION', g)), applied },
+    financial: { status, required: null, probability: null, acceptedIds: null, revisionForecast: null, gaps, grounds: gaps.map((g) => grounded('SOFTWARE_LIMITATION', g)), applied },
     acceptance: null,
     portfolio: null,
   });
@@ -3596,9 +3643,9 @@ async function forecastRevisionUnscoped(input: Parameters<typeof forecastRevisio
   if (!goal) return unevaluated([`no goal ${input.goalId}`]);
   const target = await readTarget(goal, now);
   if (!target) return unevaluated(['the goal has no target Brain can read']);
-  const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now, required);
-  // The highest configured requirement: Brain's standing one, the goal's own words, and the contract's.
-  const bar = requiredProbabilityOf(required, objective.requiredConfidence.value, input.contract.terms.requiredProbability);
+  const objective = goalObjective({ ...goal, target: { amountCents: target.targetCents } }, now);
+  // The goal's own words and the contract's owner-sourced requirement; null when neither states a likelihood (F-04).
+  const bar = requiredProbabilityOf(objective.requiredConfidence.value, contractRequirement(input.contract));
   if (target.achieved) {
     // The ledger already holds the target: that is TARGET_MET, read from money received, not a forecast.
     const met = judgeAcceptance({ achieved: true, chosen: null, portfolio: null, measuredChance: null, considered: [], objective });
@@ -4319,7 +4366,7 @@ function resolutionsOf(strategies: StrategyReading[], included: ModelledOpportun
     capitalBeforeProof: target.capitalBeforeProofCents === null || target.proven ? null : target.capitalBeforeProofCents / 100,
     net: countsNet(target.metric),
     researchDays: RESEARCH_TURNAROUND_DAYS,
-    value: acceptance.required - (acceptance.candidate?.reach ?? 0),
+    value: searchAim(acceptance.required) - (acceptance.candidate?.reach ?? 0),
   });
 }
 

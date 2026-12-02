@@ -34,21 +34,28 @@ const DEFENSIBLE_BASES = new Set(['TARGET_MET', 'EVIDENCED_PORTFOLIO', 'MEASURED
 
 interface Acceptance {
   status?: string;
-  required?: number;
+  /** The goal's own requirement; null when its words require no likelihood (F-04). */
+  required?: number | null;
   probability?: { basis?: string; lowerBound?: number } | null;
   accepted?: unknown;
 }
 
-/** Why a persisted reading contradicts the acceptance rule, or null when it keeps it. Pure. */
-export function readingProblem(verdict: string, acceptance: Acceptance | null, requiredProbability: number): string | null {
+/**
+ * Why a persisted reading contradicts the acceptance rule, or null when it keeps it. Pure. `requiredProbability` is a
+ * bar the caller knows the goal requires; null judges the reading against its own recorded requirement only — there is
+ * no standing floor (F-04: INT-FINANCIAL-90 applies only where the goal explicitly requires a likelihood).
+ */
+export function readingProblem(verdict: string, acceptance: Acceptance | null, requiredProbability: number | null = null): string | null {
   if (!acceptance || typeof acceptance.status !== 'string') return 'carries no acceptance record';
   const { status, probability, accepted } = acceptance;
   if (status === 'ACCEPTED') {
     if (verdict !== 'RECOMMENDABLE') return 'is ACCEPTED but its verdict is not RECOMMENDABLE';
     if (!probability || !accepted) return 'is ACCEPTED without a probability and an accepted plan';
     if (!probability.basis || !DEFENSIBLE_BASES.has(probability.basis)) return `is ACCEPTED on basis "${probability.basis ?? 'none'}", which is not a defensible probability`;
-    if (typeof acceptance.required !== 'number' || acceptance.required < requiredProbability) return 'was accepted under a bar lower than the one required';
-    if (probability.basis !== 'TARGET_MET' && !(typeof probability.lowerBound === 'number' && probability.lowerBound >= acceptance.required)) {
+    const own = typeof acceptance.required === 'number' ? acceptance.required : null;
+    if (acceptance.required !== null && own === null) return 'was accepted with no recorded requirement';
+    if (requiredProbability !== null && (own === null || own < requiredProbability)) return 'was accepted under a bar lower than the one required';
+    if (own !== null && probability.basis !== 'TARGET_MET' && !(typeof probability.lowerBound === 'number' && probability.lowerBound >= own)) {
       return 'is ACCEPTED with a lower bound under the required probability';
     }
     return null;
@@ -74,7 +81,6 @@ function parse(json: string | null): Record<string, unknown> | null {
 
 export async function goalAcceptanceHoldsOnRows(): Promise<ProbeResult> {
   const db = getDb();
-  const { RECOMMENDATION_POLICY } = await import('../../../goals/plan.ts');
   forgetExecutionPolicies();
   const goals = await db.all<{ id: string; target_project_id: string }>(
     `SELECT id, target_project_id FROM workstreams
@@ -109,7 +115,7 @@ export async function goalAcceptanceHoldsOnRows(): Promise<ProbeResult> {
   let candidates = 0;
   for (const r of readings) {
     const acceptance = (parse(r.forecast)?.acceptance ?? null) as Acceptance | null;
-    const problem = readingProblem(r.verdict, acceptance, RECOMMENDATION_POLICY.requiredProbability);
+    const problem = readingProblem(r.verdict, acceptance);
     if (problem) return { ok: false, detail: `plan reading ${r.id} (goal ${r.workstream_id}) ${problem}` };
     if (acceptance!.status === 'ACCEPTED') accepted += 1;
     else candidates += 1;
