@@ -319,3 +319,12 @@ describe('episodes of a routed finding (pure fold over its routing and close row
     expect(foldEpisodes([row('K', '2026-12-02T03:45:00Z')], closed).has('K')).toBe(false);
   });
 });
+
+describe('a coordinator silence is the supervisor\'s to recover, and the owner\'s only when it persists', () => {
+  it('escalates COORDINATOR_INACTIVE only after two report periods (2026-12-02: a 30-min deploy-window gap reached the owner)', async () => {
+    const { shouldEscalate, FINDING_ROUTES } = await import('../server/domain/coordinator.ts');
+    const f = (since: string) => ({ key: 'COORDINATOR_INACTIVE:-:COORDINATOR', code: 'COORDINATOR_INACTIVE', severity: 'HIGH', objectiveClass: 'SUPPORT_INFRASTRUCTURE', goalId: null, subject: 'COORDINATOR', detail: '', evidence: [], nextAction: '', resolutionCondition: '', blocksObjective: false, since, handoff: null, stage: 'ACKNOWLEDGED', route: FINDING_ROUTES.COORDINATOR_INACTIVE }) as unknown as Parameters<typeof shouldEscalate>[0];
+    expect(shouldEscalate(f('2026-12-02T06:05:00Z'), '2026-12-02T06:44:00Z', EXISTING_OWNER_CADENCE)).toBe(false);
+    expect(shouldEscalate(f('2026-12-02T04:00:00Z'), '2026-12-02T06:44:00Z', EXISTING_OWNER_CADENCE)).toBe(true);
+  });
+});
