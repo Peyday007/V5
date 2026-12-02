@@ -314,6 +314,8 @@ export async function researchGoalPaths(input: {
    * MAX_ASKINGS times.
    */
   planOpenings?: readonly { opportunityId: string; title: string; links: readonly ChainLink[]; estimates?: readonly { name: string; link: ChainLink }[] }[];
+  /** The goal this research serves: its own terms decide which openings may be asked about (release 03). */
+  goalId?: string;
 }): Promise<string[]> {
   const spare = Math.max(0, Math.trunc(input.spare ?? 0));
   const openingCap = PATH_RESEARCH_OPENINGS + spare;
@@ -476,6 +478,16 @@ export async function researchGoalPaths(input: {
     });
     const opportunity = await getOpportunity(one.opportunityId);
     if (!opportunity) continue;
+    // Instruction fidelity (release 03): this goal's own terms decide whether its research may ask about an opening.
+    if (input.goalId) {
+      const { goalTermsRefusal, recordGoalTermsRefusal } = await import('../research/researchOperation.ts');
+      const byGoal = await goalTermsRefusal(opportunity, now, [input.goalId]);
+      if (byGoal) {
+        note(`${one.title.slice(0, 60)}: not asked — ${byGoal.reason.slice(0, 200)}`);
+        if (!input.dryRun) await recordGoalTermsRefusal(byGoal, { projectId: input.projectId, operation: 'path_research', workRef: `${input.goalId}:${opportunity.id}` });
+        continue;
+      }
+    }
     if (diveOwnsItsQuestions(opportunity)) {
       note(`${one.title.slice(0, 60)}: its deep dive owns these questions (${opportunity.validationState})`);
       continue;
