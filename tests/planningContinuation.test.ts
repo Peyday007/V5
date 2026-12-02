@@ -24,6 +24,18 @@ const facts = (over: Partial<ContinuationFacts> = {}): ContinuationFacts => ({
 const opening = (id: string, over: Partial<ContinuationFacts['openings'][number]> = {}) => ({ opportunityId: id, title: `Opening ${id}`, weighed: false, excludedWhy: null, ruledOutBy: null, fingerprint: `fp-${id}`, ...over });
 
 describe('planningContinuationOf (pure)', () => {
+  it('a goal with no revision queues constructing the first one; an attempt in flight is in progress; one that ended without a revision is a named blocker (release 04)', () => {
+    // Production 2026-12-02 (wst_ac38f085f926438fb9f5): a fresh goal read ACTIVE "still constructing" with no action, so nothing was ever queued.
+    const fresh = planningContinuationOf(facts({ stopPoint: null, revisionId: null }));
+    expect(fresh.status).toBe('ACTIVE');
+    expect(fresh.actions[0]).toMatchObject({ kind: 'CONSTRUCT_PLAN', state: 'READY' });
+    const running = planningContinuationOf(facts({ stopPoint: null, revisionId: null, attempts: [{ key: 'construct:first-revision', ref: 'wi_1', terminal: false, outcome: null }] as never }));
+    expect(running.actions[0]).toMatchObject({ kind: 'CONSTRUCT_PLAN', state: 'IN_PROGRESS' });
+    const ended = planningContinuationOf(facts({ stopPoint: null, revisionId: null, attempts: [{ key: 'construct:first-revision', ref: 'wi_1', terminal: true, outcome: 'COMPLETED' }] as never }));
+    expect(ended.status).toBe('BLOCKED');
+    expect(ended.actions[0]).toMatchObject({ kind: 'CONSTRUCT_PLAN', state: 'BLOCKED', dependency: { kind: 'RESOURCE' } });
+  });
+
   it('1. a NO_PLAN finding with an unevaluated promising opening keeps the search active; a weighed or reasoned-out one does not', () => {
     const c = planningContinuationOf(facts({ openings: [opening('a', { weighed: true }), opening('b'), opening('c', { excludedWhy: 'its buyers are excluded by the owner' }), opening('d', { ruledOutBy: 'ruled out by its card' })] }));
     expect(c.status).toBe('ACTIVE');
