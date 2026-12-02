@@ -46,6 +46,7 @@ export interface BrainEvidence {
   capacity: unknown;
   inventory: { id: string; status: string; severity: string; capability: string; symptom: string; owner: string | null }[];
   engineering: { candidateId: string; title: string; status: string; factory: unknown }[];
+  followUp?: { candidateId: string; title: string; status: string; next: string; sentence: string; factory: { status: string; detail: string | null; prUrl: string | null; deployed: boolean; verified: boolean } | null; decision: string | null; decisionReason: string | null }[];
 }
 
 function arg(name: string): string | undefined {
@@ -59,14 +60,16 @@ function sh(command: string, env: Record<string, string>, timeoutMs = 600_000): 
 }
 
 /** Brain's own rows, read on the deployed Brain. The deployed script when it is there, else this checkout's copy. */
-export function readBrainEvidence(): BrainEvidence | null {
+export function readBrainEvidence(candidates: string[] = []): BrainEvidence | null {
   const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
   const token = process.env['FLY_API_TOKEN'];
   if (!app || !token) return null;
   const b64 = Buffer.from(readFileSync('scripts/engineering-survey.ts', 'utf8')).toString('base64');
   // No shell variables: the command passes through two shells, and the outer one would expand them empty.
   const run = 'env BRAIN_DATABASE_POOL_SIZE=2 timeout 900 node --import tsx';
-  const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts; rm -f scripts/.engineering-survey.ts; fi`;
+  const ids = candidates.filter((c) => /^imp_[A-Za-z0-9]+$/.test(c)).slice(0, 40).join(',');
+  const args = ids ? ` --candidates ${ids}` : '';
+  const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts${args}; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts${args}; rm -f scripts/.engineering-survey.ts; fi`;
   const r = sh(`timeout 960 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 1_000_000);
   const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
   if (!m) {
@@ -77,7 +80,7 @@ export function readBrainEvidence(): BrainEvidence | null {
   const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
   const unreadable = Object.fromEntries(Object.entries(raw).filter(([, v]) => v && typeof v === 'object' && 'unreadable' in (v as object)).map(([k, v]) => [k, (v as { unreadable: string }).unreadable]));
   if (Object.keys(unreadable).length) console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'partly unreadable', unreadable })}`);
-  return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']) };
+  return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']), followUp: list(raw['followUp']) };
 }
 
 interface WorkflowHealth {
@@ -350,7 +353,7 @@ export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibilit
  */
 export interface SurveyMemory {
   experiments: Record<string, { status: string; at: string; tries: number; run: string }>;
-  commissioned: Record<string, { at: string; run: string; result: string }>;
+  commissioned: Record<string, { at: string; run: string; result: string; candidateId?: string | null; attempts?: number; title?: string; status?: string }>;
 }
 
 const MEMORY_BRANCH = 'engineering/survey-memory';
@@ -443,7 +446,7 @@ async function main(): Promise<void> {
   const started = Date.now();
 
   const memory = readMemory();
-  const brain = readBrainEvidence();
+  const brain = readBrainEvidence(Object.values(memory.commissioned).map((c) => c.candidateId ?? '').filter(Boolean));
   const workflows = await readWorkflows([...new Set(systems.flatMap((s) => s.workflows))], process.env['GITHUB_REPOSITORY'] ?? '', process.env['GITHUB_TOKEN'] ?? '');
   console.log(`ENGINEERING-SURVEY-EVIDENCE ${JSON.stringify({ brain: brain ? { deficiencies: brain.deficiencies.length, inventory: brain.inventory.length, engineering: brain.engineering.length } : null, workflows: workflows.map((w) => `${w.name} ${w.failures}/${w.runs} failed, last ${w.last}`) })}`);
 
@@ -554,6 +557,39 @@ async function main(): Promise<void> {
     }
   }
 
+  // Follow-up (§11): what was commissioned earlier is read back from Brain — Factory's status, the pull request,
+  // the improvement loop's decision — and an attempt that failed or needs another is commissioned again with what
+  // was learned, never repeated unchanged. Verified only when Brain's own measurement kept it.
+  const { delegate: delegateFollowUp } = await import('./watch.ts');
+  for (const o of brain?.followUp ?? []) {
+    const entry = Object.entries(memory.commissioned).find(([, c]) => c.candidateId === o.candidateId);
+    if (!entry) continue;
+    const [key, c] = entry;
+    const failed = ['NEW_ATTEMPT', 'CHANGE_STRATEGY'].includes(o.next) || o.factory?.status === 'FAILED' || ['REVERTED', 'REJECTED', 'KEPT_NO_EFFECT'].includes(o.decision ?? '');
+    const verified = o.decision === 'KEPT';
+    let action = 'WAIT';
+    let result: unknown = null;
+    if (verified) action = 'VERIFIED';
+    else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN']) {
+      action = 'RECOMMISSIONED';
+      result = delegateFollowUp({
+        caseId: `asg-followup-${o.candidateId}`,
+        title: (c.title ?? o.title).slice(0, 160),
+        problem: `${c.title ?? o.title}\nAn earlier attempt (${o.candidateId}) did not achieve it: ${o.sentence} ${o.factory?.detail ?? ''} ${o.decisionReason ?? ''}`.slice(0, 3000),
+        evidence: `${o.candidateId}: status ${o.status}, next ${o.next}, factory ${o.factory?.status ?? 'none'}${o.factory?.prUrl ? ` ${o.factory.prUrl}` : ''}, decision ${o.decision ?? 'none'}`,
+        cause: null,
+        ownerPaths: [],
+        acceptance: `The earlier attempt's failure (${o.next}) does not recur and the intended outcome holds on production.`,
+        attempts: (c.attempts ?? 1) + 1,
+        runId: process.env['GITHUB_RUN_ID'] ?? 'local',
+      });
+      const cid = result && typeof (result as Record<string, unknown>)['candidateId'] === 'string' ? ((result as Record<string, unknown>)['candidateId'] as string) : c.candidateId;
+      memory.commissioned[key] = { ...c, candidateId: cid ?? null, attempts: (c.attempts ?? 1) + 1, status: 'RECOMMISSIONED', at: new Date().toISOString() };
+    } else if (failed) action = 'EXHAUSTED';
+    memory.commissioned[key] = { ...memory.commissioned[key]!, status: action === 'WAIT' ? `${o.status}/${o.next}` : action };
+    console.log(`ENGINEERING-FOLLOW-UP ${JSON.stringify({ key, candidateId: o.candidateId, status: o.status, next: o.next, factory: o.factory, decision: o.decision, action, result })}`);
+  }
+
   // Dispatch: the record is the gate. A refused assignment is printed with what it lacks and not dispatched.
   const maxCommission = Math.max(0, Number(arg('commission') ?? 0));
   let commissioned = 0;
@@ -581,7 +617,8 @@ async function main(): Promise<void> {
         runId: process.env['GITHUB_RUN_ID'] ?? 'local',
       });
       commissioned += 1;
-      memory.commissioned[ckey] = { at: new Date().toISOString(), run: process.env['GITHUB_RUN_ID'] ?? 'local', result: JSON.stringify(dispatched).slice(0, 300) };
+      const cid = dispatched && typeof (dispatched as Record<string, unknown>)['candidateId'] === 'string' ? ((dispatched as Record<string, unknown>)['candidateId'] as string) : null;
+      memory.commissioned[ckey] = { at: new Date().toISOString(), run: process.env['GITHUB_RUN_ID'] ?? 'local', result: JSON.stringify(dispatched).slice(0, 300), candidateId: cid, attempts: 1, title: `${a.system}: ${a.problem}`.slice(0, 160), status: 'COMMISSIONED' };
     }
     console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...a, progress: dispatched ? 'DISPATCHED to Factory' : a.progress, results: dispatched ? [{ outcome: 'PENDING', durationMinutes: null, evidence: JSON.stringify(dispatched).slice(0, 400), at: new Date().toISOString() }] : [] })}`);
   }

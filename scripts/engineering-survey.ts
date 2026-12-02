@@ -46,6 +46,22 @@ async function main(): Promise<void> {
       decision: o.decision,
     })),
   );
+  // The engineering this survey commissioned earlier, by candidate id (fast: no scan), for its follow-up.
+  const ids = (process.argv[process.argv.indexOf('--candidates') + 1] ?? '').split(',').filter((x) => /^imp_[A-Za-z0-9]+$/.test(x));
+  const followUp = process.argv.includes('--candidates') && ids.length
+    ? await bounded('followUp', async () =>
+        (await director.engineeringOutcomes({ includeClosed: true, candidateIds: ids })).map((o) => ({
+          candidateId: o.candidateId,
+          title: o.title,
+          status: o.status,
+          next: o.next,
+          sentence: o.sentence,
+          factory: o.factory ? { status: o.factory.status, detail: (o.factory as { detail?: string }).detail?.slice(0, 400) ?? null, prUrl: o.factory.prUrl, deployed: o.factory.deployed, verified: o.factory.verified } : null,
+          decision: o.decision,
+          decisionReason: o.decisionReason,
+        })),
+      )
+    : [];
   // Last and longest: the detectors read much of the database, and a read that outlives its bound still holds a
   // connection, which starved every read after it (third survey run, pool of 1).
   const deficiencies = await bounded('deficiencies', async () =>
@@ -62,7 +78,7 @@ async function main(): Promise<void> {
     })),
     400_000,
   );
-  console.log(`SURVEY-EVIDENCE ${JSON.stringify({ at: new Date().toISOString(), revision: process.env['BRAIN_REVISION'] ?? null, deficiencies, capacity, inventory, engineering })}`);
+  console.log(`SURVEY-EVIDENCE ${JSON.stringify({ at: new Date().toISOString(), revision: process.env['BRAIN_REVISION'] ?? null, deficiencies, capacity, inventory, engineering, followUp })}`);
   await closeDatabase();
   process.exit(0);
 }

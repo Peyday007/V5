@@ -30,7 +30,7 @@ export function parseLog(log: string): { kind: string; data: Record<string, unkn
       out.push({ kind: 'BLOCKED', data: { reason: blocked[1]! } });
       continue;
     }
-    const m = /^ENGINEERING-(RESULT|REVIEW|DELEGATION|SUMMARY|WATCH|SURVEY|SURVEY-SUMMARY|SURVEY-EVIDENCE|SURVEY-WARNING|ASSIGNMENT|EXPERIMENT) (\{.*\})\s*$/.exec(line);
+    const m = /^ENGINEERING-(RESULT|REVIEW|DELEGATION|SUMMARY|WATCH|SURVEY|SURVEY-SUMMARY|SURVEY-EVIDENCE|SURVEY-WARNING|ASSIGNMENT|EXPERIMENT|FOLLOW-UP) (\{.*\})\s*$/.exec(line);
     if (!m) continue;
     if (seen.has(m[0])) continue;
     seen.add(m[0]);
