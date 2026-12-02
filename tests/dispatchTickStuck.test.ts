@@ -76,12 +76,14 @@ describe('a dispatch tick that never settles', () => {
     const ahead = Date.now() + DISPATCH_TICK_ABANDON_MS + DISPATCH_TICK_STUCK_MS + 60_000;
     vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
     vi.setSystemTime(ahead);
-    const deadline = Date.now() + 5_000;
+    // One dispatcher, left running until both findings close: a tick on Postgres can take longer than a short window,
+    // and stopping the loop between windows would leave the clean settle that closes them unobserved.
+    startDispatcher(200);
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline && ((await closed('dispatch_tick_stuck')).size < 2 || (await closed('dispatch_tick_abandoned')).size < 2)) {
-      startDispatcher(200);
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      stopDispatcher();
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
+    stopDispatcher();
     for (const operation of ['dispatch_tick_stuck', 'dispatch_tick_abandoned']) {
       expect([...(await closed(operation))].sort()).toEqual(['RESUMED', 'VERIFIED']);
     }
