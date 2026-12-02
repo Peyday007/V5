@@ -1141,6 +1141,29 @@ async function executionCheck(): Promise<void> {
   await idleWhy();
 }
 
+/** Ready queue work nobody claims, oldest first, grouped by what would have to claim it (§129). Read-only. */
+async function staleReady(): Promise<void> {
+  const now = new Date().toISOString();
+  console.log(`DIAGNOSE: stale-ready at ${now}`);
+  const groups = await getDb().all<{ work_type: string; project_id: string; required_scopes: string | null; target_worker_id: string | null; n: number | string; oldest: string }>(
+    `SELECT work_type, project_id, required_scopes, target_worker_id, COUNT(*) AS n, MIN(available_at) AS oldest
+       FROM work_items WHERE state = 'QUEUED' AND available_at <= ?
+      GROUP BY work_type, project_id, required_scopes, target_worker_id
+      ORDER BY MIN(available_at) LIMIT 40`,
+    [now],
+  );
+  for (const g of groups) {
+    const days = Math.round((Date.parse(now) - Date.parse(g.oldest)) / 8_640_000) / 10;
+    console.log(`  ${String(g.n).padStart(5)} ${g.work_type} project=${g.project_id} oldest=${days}d scopes=${g.required_scopes ?? '-'} target=${g.target_worker_id ?? '-'}`);
+  }
+  const ages = await getDb().all<{ bucket: string; n: number | string }>(
+    `SELECT CASE WHEN available_at > ? THEN '<1d' WHEN available_at > ? THEN '1-7d' WHEN available_at > ? THEN '7-30d' ELSE '>30d' END AS bucket, COUNT(*) AS n
+       FROM work_items WHERE state = 'QUEUED' AND available_at <= ? GROUP BY CASE WHEN available_at > ? THEN '<1d' WHEN available_at > ? THEN '1-7d' WHEN available_at > ? THEN '7-30d' ELSE '>30d' END`,
+    (() => { const d = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString(); return [d(1), d(7), d(30), now, d(1), d(7), d(30)]; })(),
+  );
+  console.log(`  ready by age: ${ages.map((a) => `${a.bucket}=${a.n}`).join(' ')}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -1161,6 +1184,7 @@ async function main(): Promise<void> {
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
     else if (command === 'idle-why') await idleWhy();
     else if (command === 'execution-check') await executionCheck();
+    else if (command === 'stale-ready') await staleReady();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
