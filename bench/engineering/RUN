@@ -1,6 +1,6 @@
-lanes=gpu,free
-group=holdout2
+lanes=gpu
+group=dev
 cases=
 attempts=3
 parallel=3
-mode=engineer-b
+mode=review

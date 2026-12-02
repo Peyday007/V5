@@ -114,9 +114,11 @@ export async function judgeWorkspace(objective: string, dir: string, report: str
     { role: 'user', content: `Objective you assigned:\n${objective}\n\nThe engineer's report:\n${report || '(no report)'}\n\nThe repository now holds their change. Judge it.` },
   ];
   let errors = 0;
+  let forceVerdict = false;
   for (let turn = 0; turn < maxTurns && j.verdict === null; turn += 1) {
     j.turns += 1;
-    const res = await chat(messages, TOOLS, 8192);
+    const res = await chat(messages, TOOLS, 8192, forceVerdict ? 'judgement' : undefined);
+    forceVerdict = false;
     j.completionTokens += res.completionTokens;
     if (res.error) {
       j.modelErrors.push(res.error);
@@ -127,7 +129,8 @@ export async function judgeWorkspace(objective: string, dir: string, report: str
     errors = 0;
     if (res.toolCalls.length === 0) {
       messages.push({ role: 'assistant', content: res.content || '(no reply)' });
-      messages.push({ role: 'user', content: 'Gather evidence with the tools, then call judgement.' });
+      messages.push({ role: 'user', content: 'Call judgement now with the verdict your evidence supports.' });
+      forceVerdict = true;
       continue;
     }
     messages.push({

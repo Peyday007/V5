@@ -164,3 +164,20 @@ describe('engineering incubation suite', () => {
     }
   });
 });
+
+describe('the chat client forces a named tool when asked', () => {
+  it('sends tool_choice as a named function, and auto otherwise', async () => {
+    const { chatFor } = await import('../server/services/cheap/modelBench.ts');
+    const bodies: Record<string, unknown>[] = [];
+    const fake = (async (_url: string, init: { body: string }) => {
+      bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'x' } }] }), { headers: { 'content-type': 'application/json' } });
+    }) as unknown as typeof fetch;
+    const chat = chatFor({ label: 't', url: 'http://x/v1', key: null, model: 'm', usdPerHour: null }, fake);
+    const tools = [{ type: 'function', function: { name: 'finish', parameters: { type: 'object' } } }];
+    await chat([{ role: 'user', content: 'hi' }], tools, 10, 'finish');
+    await chat([{ role: 'user', content: 'hi' }], tools, 10);
+    expect(bodies[0]!['tool_choice']).toEqual({ type: 'function', function: { name: 'finish' } });
+    expect(bodies[1]!['tool_choice']).toBe('auto');
+  });
+});

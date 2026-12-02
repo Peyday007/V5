@@ -59,7 +59,8 @@ export interface ChatResult {
 }
 
 export type Message = Record<string, unknown>;
-export type ChatFn = (messages: Message[], tools?: unknown[], maxTokens?: number) => Promise<ChatResult>;
+/** `toolChoice` names one tool the reply must call (an OpenAI named tool_choice); omitted, the model chooses. */
+export type ChatFn = (messages: Message[], tools?: unknown[], maxTokens?: number, toolChoice?: string) => Promise<ChatResult>;
 
 export interface TaskScore {
   task: string;
@@ -78,7 +79,7 @@ export interface TaskScore {
 
 /** One chat call; never throws. */
 export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch, timeoutMs = 240_000): ChatFn {
-  return async (messages, tools, maxTokens = 4096) => {
+  return async (messages, tools, maxTokens = 4096, toolChoice) => {
     const started = Date.now();
     try {
       const res = await fetchImpl(`${endpoint.url.replace(/\/+$/, '')}/chat/completions`, {
@@ -89,7 +90,7 @@ export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch
           messages,
           temperature: 0.3,
           max_tokens: maxTokens,
-          ...(tools && tools.length > 0 ? { tools, tool_choice: 'auto' } : { stream: true }),
+          ...(tools && tools.length > 0 ? { tools, tool_choice: toolChoice ? { type: 'function', function: { name: toolChoice } } : 'auto' } : { stream: true }),
         }),
         signal: AbortSignal.timeout(timeoutMs),
       });
