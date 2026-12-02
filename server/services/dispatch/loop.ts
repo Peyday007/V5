@@ -266,6 +266,9 @@ const FREE_LANE_WORKERS_SQL = "(SELECT k.id FROM workers k WHERE k.name IN ('fre
 /** At most this many stranded improvement-research bins are handed off per pass: a page, not the world. */
 export const IMPROVEMENT_HANDOFF_LIMIT = 10;
 
+/** The head of the claim order (`bins.priority` is 0..9): where a handed-off bin is lifted to. */
+export const IMPROVEMENT_HANDOFF_PRIORITY = 9;
+
 /**
  * Improvement research the free lane left unclaimed is offered to the Claude send pass.
  *
@@ -313,7 +316,26 @@ export async function handOffStuckImprovementResearch(now: Date = new Date()): P
   for (const { id } of rows) {
     const bin = await getBin(id);
     if (!bin || !isDispatchable(bin) || !(await binPurposeAdmits(bin.id)) || !(await binWorkReady(bin))) continue;
-    if (!(await ensureDispatchIntent(bin))) continue;
+    const intended = await ensureDispatchIntent(bin);
+    /*
+     * An intent alone is not a claim. Review of the first version: the fire it
+     * earns starts a session, and that session's check-in (`assignNextBin`)
+     * orders by priority, so with the priority-9 bins that kept this one off
+     * the dispatch page still claimable, the arriving session was handed one of
+     * *them* — the research stayed QUEUED and `recoverIfStuck` recorded the
+     * same IDLE_WITH_EXECUTABLE_WORK an hour later. So the stranded bin is also
+     * lifted to the head priority of the claim order, guarded in the statement
+     * (still live, still below it), which makes it the bin the next eligible
+     * check-in is handed: it has waited the whole stuck window, so it is older
+     * than any bin queued after it at that priority. Nothing is admitted that
+     * was not already admitted; only the order among admitted bins changes.
+     */
+    const lifted = await getDb().run(
+      `UPDATE bins SET priority = ?, updated_at = ? WHERE id = ? AND priority < ? AND state IN ('READY', 'LEASED')`,
+      [IMPROVEMENT_HANDOFF_PRIORITY, now.toISOString(), bin.id, IMPROVEMENT_HANDOFF_PRIORITY],
+    );
+    const raised = Number(lifted.changes) > 0;
+    if (!intended && !raised) continue;
     await recordBinEvent({
       eventType: 'DISPATCH_IMPROVEMENT_HANDOFF',
       binId: bin.id,
@@ -321,7 +343,9 @@ export async function handOffStuckImprovementResearch(now: Date = new Date()): P
       orchestrationId: bin.orchestrationId,
       leaseGeneration: bin.leaseGeneration,
       outcome: 'PENDING',
-      reason: `improvement research claimable for ${IMPROVEMENT_RESEARCH_STUCK_MINUTES} min with no free-lane claim; offered to the Claude send pass`,
+      reason:
+        `improvement research claimable for ${IMPROVEMENT_RESEARCH_STUCK_MINUTES} min with no free-lane claim; offered to the Claude send pass` +
+        (raised ? ` and lifted from priority ${bin.priority} to ${IMPROVEMENT_HANDOFF_PRIORITY} so the next check-in is handed it` : ''),
     });
     handed.push(bin.id);
   }

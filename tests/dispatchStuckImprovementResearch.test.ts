@@ -17,7 +17,7 @@
  * hand-off, while a bin the free lane is working, a bin that is not
  * BRAIN_IMPROVEMENT, and work still inside the free lane's hour are left alone.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import {
@@ -38,7 +38,16 @@ import { createLayer } from '../server/repos/layers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createResearchGoal } from '../server/repos/russellAuthority.ts';
 import { IMPROVEMENT_RESEARCH_STUCK_MINUTES } from '../server/domain/improvement.ts';
-import { handOffStuckImprovementResearch } from '../server/services/dispatch/loop.ts';
+import { handOffStuckImprovementResearch, IMPROVEMENT_HANDOFF_PRIORITY } from '../server/services/dispatch/loop.ts';
+import { assignNextBin } from '../server/repos/bins.ts';
+import { createWorker, setWorkerRouting } from '../server/repos/identity.ts';
+import { classesForFamilies } from '../server/services/bins/routing.ts';
+import { getWorkItem } from '../server/repos/workQueue.ts';
+import { setProjectRepository } from '../server/repos/factory.ts';
+import { evaluateActivation, resetActivationCache } from '../server/services/improvement/activation.ts';
+import { nextItemInBin } from '../server/services/bins/service.ts';
+import type { Principal } from '../server/domain/types.ts';
+import type { AssignedBin, BinProof } from '../server/repos/bins.ts';
 
 let play: TestProject;
 let seq = 0;
@@ -155,9 +164,66 @@ async function stuck(p: Packet, minutes = IMPROVEMENT_RESEARCH_STUCK_MINUTES + 3
   await getDb().run('UPDATE work_items SET available_at = ?, created_at = ? WHERE id = ?', [since, since, p.itemId]);
 }
 
+/** The free lane is configured, has slots, has had an answer accepted, and research results reach Factory: the activation is ACTIVE. */
+async function laneActive(): Promise<void> {
+  process.env['BRAIN_CHEAP_LLM_URL'] = 'http://lane.test/v1';
+  process.env['BRAIN_CHEAP_LLM_MODELS'] = 'brain-a,brain-b';
+  resetActivationCache();
+  const brain = (await getDb().get<{ id: string }>("SELECT id FROM projects WHERE slug = 'brain-architecture'"))!;
+  await setProjectRepository({ projectId: brain.id, grantId: 'brain', repositoryId: 'peyday007/v5', scopeKind: 'WHOLE_REPOSITORY', pathScope: [], reason: 'test', setBy: 'test' });
+  const at = new Date().toISOString();
+  await getDb().run(
+    `INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 4, 4, ?, 'test')
+     ON CONFLICT (model) DO NOTHING`,
+    [at],
+  );
+  // An accepted answer on other work: the lane is operating, just not on this research.
+  await recordBinEvent({ eventType: 'FREE_LANE_ITEM', workloadClass: 'RESEARCH_FRAGMENT', outcome: 'SUBMITTED', reason: 'model brain-a', evidenceClass: 'MEASURED' });
+}
+
+/** Rule 9's record from the activation, which is what production counted seven times. */
+async function idleRecords(): Promise<number> {
+  const row = await getDb().get<{ n: number | string }>(
+    "SELECT COUNT(*) AS n FROM engineering_interventions WHERE kind = 'IDLE_WITH_EXECUTABLE_WORK' AND actor_id = 'improvement:activation'",
+  );
+  return Number(row?.n ?? 0);
+}
+
+/** A Claude routine as production registers one: it serves research and general work. */
+const ROUTINE_FAMILIES = ['RESEARCH', 'GENERAL'] as const;
+async function routine() {
+  const worker = await createWorker({ name: `routine-${(seq += 1)}`, createdByType: 'SYSTEM', createdById: 'test' });
+  await setWorkerRouting({ workerId: worker.id, families: [...ROUTINE_FAMILIES], repositories: [], capabilities: [], reason: 'test', setBy: 'test' });
+  return worker;
+}
+
+function principalFor(workerId: string, projectId: string): Principal {
+  return {
+    type: 'WORKER',
+    id: workerId,
+    handle: `worker-${workerId}`,
+    displayName: 'Routine',
+    isBrainAdmin: false,
+    mustChangePassword: false,
+    credentialId: `cred-${workerId}`,
+    authMethod: 'WORKER_BEARER',
+    memberships: [{ projectId, role: null, scopes: [...workType('RESEARCH_FRAGMENT').requiredScopes, 'queue:read', 'queue:claim', 'queue:heartbeat', 'queue:complete'], active: true }] as Principal['memberships'],
+    requestId: 'test-request',
+  };
+}
+
+function proofFrom(assigned: AssignedBin, workerId: string): BinProof {
+  return { binId: assigned.bin.id, leaseId: assigned.leaseId, leaseGeneration: assigned.leaseGeneration, workerId };
+}
+
 async function handoffs(binId: string) {
   return (await listBinEvents(binId)).filter((e) => e.eventType === 'DISPATCH_IMPROVEMENT_HANDOFF');
 }
+
+afterEach(() => {
+  delete process.env['BRAIN_CHEAP_LLM_URL'];
+  delete process.env['BRAIN_CHEAP_LLM_MODELS'];
+});
 
 describe('improvement research the free lane left unclaimed', () => {
   let brainId = '';
@@ -173,7 +239,7 @@ describe('improvement research the free lane left unclaimed', () => {
     brainLayer = (await createLayer({ projectId: brainId, name: `Methods ${(seq += 1)}`, orderIndex: seq })).id;
   });
 
-  it('reproduces the stranding: a BRAIN_IMPROVEMENT packet behind the dispatch page earns no intent', async () => {
+  it('reproduces the stranding: a BRAIN_IMPROVEMENT packet behind the dispatch page earns no intent, and its check-in is handed the bin ahead', async () => {
     const ours = await packet(brainId, brainLayer, 'Improve: source judging', 5);
     await ownedByImprovement(brainId, ours);
     await stuck(ours);
@@ -183,18 +249,56 @@ describe('improvement research the free lane left unclaimed', () => {
     const page = await listDispatchableBinHeads(1, { onlyWithoutIntent: true });
     expect(page.map((b) => b.id)).toEqual([ahead.binId]);
     expect(await listDispatchesForBin(ours.binId)).toHaveLength(0);
+    // The activation reads it as idle beside executable work: the recorded failure.
+    await laneActive();
+    expect((await evaluateActivation(new Date(), 'TICK')).recovered).toMatch(/1 improvement research item\(s\) claimable for 60 min with no free-lane claim/);
+    expect(await idleRecords()).toBe(1);
+    // Without a hand-off, an arriving session is handed the bin ahead, never ours.
+    const worker = await routine();
+    const before = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES) });
+    expect(before?.bin.id).toBe(ahead.binId);
+  });
 
-    // The fix: the dispatch pass gives it its intent outside the page, once.
+  it('feeds the capacity: the hand-off is what the next check-in is handed, its research is claimed, and the idle record stops', async () => {
+    const ours = await packet(brainId, brainLayer, 'Improve: source judging', 5);
+    await ownedByImprovement(brainId, ours);
+    await stuck(ours);
+    // The bin ahead stays claimable throughout — the condition the first version ignored.
+    const ahead = await packet(brainId, brainLayer, 'Routine work ahead', 9);
+    await laneActive();
+    const t0 = new Date();
+    expect((await evaluateActivation(t0, 'TICK')).recovered).not.toBeNull();
+    expect(await idleRecords()).toBe(1);
+
+    // The fix: the dispatch pass gives it its intent outside the page, and the head of the claim order, once.
     expect(await handOffStuckImprovementResearch()).toEqual([ours.binId]);
     const intents = await listDispatchesForBin(ours.binId);
     expect(intents).toHaveLength(1);
     expect(intents[0]!.state).toBe('PENDING');
     expect(await handoffs(ours.binId)).toHaveLength(1);
-    // Idempotent: the intent is keyed on (bin, generation), so a second pass adds nothing.
+    expect((await getBin(ours.binId))?.priority).toBe(IMPROVEMENT_HANDOFF_PRIORITY);
+    // Idempotent: the intent is keyed on (bin, generation) and the lift is guarded, so a second pass adds nothing.
     expect(await handOffStuckImprovementResearch()).toEqual([]);
     expect(await listDispatchesForBin(ours.binId)).toHaveLength(1);
+    expect(await handoffs(ours.binId)).toHaveLength(1);
     // Only the improvement loop's research is handed off, never the bin ahead of it.
     expect(await handoffs(ahead.binId)).toHaveLength(0);
+
+    // The session the fire starts checks in with the bin ahead still claimable, and is handed ours.
+    const worker = await routine();
+    const assigned = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES) });
+    expect(assigned?.bin.id).toBe(ours.binId);
+    expect((await getBin(ahead.binId))?.state).toBe('READY');
+    // It claims the stranded research item inside the bin it holds.
+    const claimed = await nextItemInBin({ principal: principalFor(worker.id, brainId), workerId: worker.id, proof: proofFrom(assigned!, worker.id) });
+    if (!claimed.held) throw new Error('the worker should still hold its bin');
+    expect(claimed.item?.workItemId).toBe(ours.itemId);
+    expect((await getWorkItem(ours.itemId))?.state).toBe('LEASED');
+
+    // The activation's next reading, past its hourly limit, no longer finds idle capacity beside this work.
+    const later = new Date(t0.getTime() + 61 * 60_000);
+    expect((await evaluateActivation(later, 'TICK')).recovered).toBeNull();
+    expect(await idleRecords()).toBe(1);
   });
 
   it('leaves the free lane its hour', async () => {
