@@ -178,7 +178,9 @@ async function readGoals(nowMs: number): Promise<GoalReading[]> {
       GROUP BY workstream_id, kind`,
     [dayAgo, ...ids, since, ...PLANNING_ANY, 'RESEARCH_FUNNEL_PASS'],
   );
-  const contracts = new Set((await getDb().all<{ workstream_id: string }>(`SELECT DISTINCT workstream_id FROM workstream_events WHERE workstream_id IN (${marks}) AND kind = 'PLANNING_CONTRACT'`, ids)).map((r) => r.workstream_id));
+  const contractRows = await getDb().all<{ workstream_id: string; first_at: string }>(`SELECT workstream_id, MIN(created_at) AS first_at FROM workstream_events WHERE workstream_id IN (${marks}) AND kind = 'PLANNING_CONTRACT' GROUP BY workstream_id`, ids);
+  const contracts = new Set(contractRows.map((r) => r.workstream_id));
+  const contractAt = new Map(contractRows.map((r) => [r.workstream_id, r.first_at]));
   const funnel = await getDb().all<{ workstream_id: string; detail: string; created_at: string }>(
     `SELECT workstream_id, detail, created_at FROM workstream_events WHERE workstream_id IN (${marks}) AND kind = 'RESEARCH_FUNNEL_PASS' AND created_at >= ? ORDER BY created_at DESC LIMIT 600`,
     [...ids, isoDaysAgo(nowMs, 3)],
@@ -198,6 +200,7 @@ async function readGoals(nowMs: number): Promise<GoalReading[]> {
       paused: !!g.paused_at,
       terms: { targetAmountCents: g.target_amount_cents, currency: g.target_currency, capitalCeilingCents: g.capital_ceiling_cents, dueAt: g.due_at, executionWindowDays: g.execution_window_days },
       hasPlanningContract: contracts.has(g.id),
+      planningContractAt: contractAt.get(g.id) ?? null,
       lastPlanningEventAt: lastOf(PLANNING_ANY),
       lastPlanningProgressAt: lastOf(PLANNING_PROGRESS),
       lastPlanningWorkAt: lastOf([...PLANNING_PROGRESS, 'PLANNING_RESEARCH', 'PLANNING_CONTINUATION', 'PLANNING_BRAIN_RUN', 'PLANNING_CONTRIBUTION']),
