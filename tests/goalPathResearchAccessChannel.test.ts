@@ -17,7 +17,8 @@ import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, listNeeds } from '../server/repos/cashPortfolio.ts';
-import { differentMethod, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
+import { getDb } from '../server/db/database.ts';
+import { differentMethod, ELIGIBILITY_IS_THE_ANSWER, researchGoalPaths } from '../server/services/goals/pathResearch.ts';
 import type { PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
@@ -75,7 +76,8 @@ describe('field-access: a posted request is asked for its own submission route a
     expect(access!.nextStep).toMatch(/own submission or application route/);
     expect(access!.nextStep).toMatch(/deadline and the submission format/);
     expect(access!.nextStep).toMatch(/eligibility conditions that decide who\s+may submit/);
-    expect(access!.nextStep).toMatch(/not eligible/);
+    // Who may submit is asked as the published conditions; the seller's own standing is not researched (see below).
+    expect(access!.nextStep).toContain(ELIGIBILITY_IS_THE_ANSWER);
     expect(access!.nextStep).toMatch(/sponsor’s\s+own rules page/);
     // The directory branch stays for buyers who did not post a request.
     expect(access!.nextStep).toMatch(/directory, register, marketplace/);
@@ -92,8 +94,60 @@ describe('field-access: a posted request is asked for its own submission route a
     expect(again).toMatch(/sponsor’s or publisher’s own site/);
     expect(again).toMatch(/eligibility conditions/);
     expect(again).toContain(why);
+    expect(again).toContain(ELIGIBILITY_IS_THE_ANSWER);
+    expect(again).not.toMatch(/seller like this one is not eligible/);
     // Every other field keeps the method it had, so nothing else changes how it is re-asked.
     expect(differentMethod(ask, 2, why, 'payer')).toBe(differentMethod(ask, 2, why));
     expect(differentMethod(ask, 3, why)).toMatch(/closest comparable published cases/);
+  });
+
+  it('attempt 2 was REVERTED on owner interventions: eligibility is a research answer, never a fact asked of the owner', async () => {
+    /*
+     * The revert's measure is Needs-You requests plus packets settled NEEDS_HUMAN. Asking research to judge "when a
+     * seller like this one is not eligible" asked it for this company's own citizenship, incorporation or
+     * accreditation — which no source publishes and only a person establishes (§42) — so the required answer could not
+     * be met from sources and the packet parked on a person. The ask now names the published conditions as the whole
+     * answer and rules the seller's standing out of the question, on the first asking and on every re-asking.
+     */
+    const id = (
+      await createOpportunity({
+        projectId,
+        cashModeId,
+        ownerUserId: userId,
+        title: CHALLENGE,
+        mechanism: 'PRODUCTIZED_SERVICE',
+        currency: 'USD',
+        sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`,
+        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+      })
+    ).id;
+    const opening: ConsideredOpening = {
+      opportunityId: id,
+      title: CHALLENGE,
+      modelled: true,
+      missing: ['REACHABLE_BUYER'],
+      supportedReach: 10_000,
+      potentialReach: 10_000,
+      competitiveAward: false,
+      volumeEstablished: true,
+      paysOnce: false,
+      stage: 'A_THEORETICAL',
+    };
+    await researchGoalPaths({ reading: reading([opening]), projectId, now });
+    const access = (await listNeeds({ projectId, states: ['OPEN'] })).find((one) => one.requestKey === `question:${id}:access`);
+    expect(access).toBeDefined();
+    const asks = [access!.nextStep, differentMethod(access!.nextStep, 2, 'No route was found.', 'access')];
+    for (const ask of asks) {
+      // No question about this seller's own standing is put to research…
+      expect(ask).not.toMatch(/seller like this one is not eligible/);
+      expect(ask).toMatch(/published conditions are themselves the answer/);
+      expect(ask).toMatch(/whether this seller meets them is not part of this question/);
+      // …and an unmet or unknown condition never stops the research or turns into a question for a person.
+      expect(ask).toMatch(/never a reason to stop, leave the answer incomplete or ask a person/);
+    }
+    // The need is a research field, not a person's: its blocker is the field, and the pass opened no Needs-You request.
+    expect(access!.blockerKey).toBe('FIELD:access');
+    const asked = await getDb().get<{ n: number | string }>('SELECT COUNT(*) AS n FROM russell_human_requests WHERE project_id = ?', [projectId]);
+    expect(Number(asked?.n ?? 0)).toBe(0);
   });
 });
