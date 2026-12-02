@@ -529,15 +529,19 @@ export function missionSpecReady(judgment: Record<string, unknown>): 0 | 1 {
  * the table at boot. Each row is read and written by primary key; a row a writer changed in between is simply
  * written again by its own writer. Returns how many rows were derived.
  */
-export async function deriveMissionSpecReady(limit = 200): Promise<number> {
-  const rows = await getDb().all<{ id: string; ready: number | string }>(
-    `SELECT id, CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END AS ready FROM russell_candidates
-      WHERE state = 'QUEUED' AND mission_spec_ready IS NULL
-      LIMIT ?`,
+export async function deriveMissionSpecReady(limit = 1000): Promise<number> {
+  /*
+   * One bounded statement rather than a read and a write per row. Production 2026-12-02: at 200 rows a Russell tick
+   * and ticks of ~18 min under load, the 6,768 rows written before the column existed would have taken about ten
+   * hours, the launch window reading their judgments all the while. The `IS NULL` guard in the outer statement keeps
+   * it from overwriting a value a writer set in between.
+   */
+  const result = await getDb().run(
+    `UPDATE russell_candidates
+        SET mission_spec_ready = CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END
+      WHERE mission_spec_ready IS NULL
+        AND id IN (SELECT id FROM russell_candidates WHERE state = 'QUEUED' AND mission_spec_ready IS NULL LIMIT ?)`,
     [Math.max(1, limit)],
   );
-  for (const row of rows) {
-    await getDb().run('UPDATE russell_candidates SET mission_spec_ready = ? WHERE id = ? AND mission_spec_ready IS NULL', [Number(row.ready), row.id]);
-  }
-  return rows.length;
+  return result.changes;
 }
