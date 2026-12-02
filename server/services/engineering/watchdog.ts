@@ -622,7 +622,13 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     [since],
   );
 
-  const { PACKET_STALL_WINDOW_MS } = await import('../research/packetRunner.ts');
+  const { PACKET_PROGRESS_DEADLINE_MS, PACKET_NOOP_RETRY_MS } = await import('../research/packetRunner.ts');
+  /*
+   * The sweep's own bounds: it advances an idle packet at 4 h, retries an advance that changed nothing hourly, and
+   * concludes it at the 5 h progress deadline. A packet is a missed wake-up only once it outlives that — live past
+   * the deadline plus one retry interval. Between 4 h and 6 h it is inside the sweep's own recovery (§129).
+   */
+  const sweepBoundMs = PACKET_PROGRESS_DEADLINE_MS + PACKET_NOOP_RETRY_MS;
   const liveStatuses = ['PLANNING', 'RESEARCHING', 'VERIFYING', 'SYNTHESIZING', 'AUDITING', 'AWAITING_REPAIR'];
   // A packet whose plan waits for a person's approval is blocked on that authority, not owed a wakeup: the packet
   // runner returns "a person to approve N proposed fragment(s)" for it and leaves it PLANNING (production 2026-12-02:
@@ -638,7 +644,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       [...liveStatuses, before],
     );
   const packetsAwaitingAdvance = (await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString(), false)).length;
-  const packetsPastSweepWindow = (await idlePackets(new Date(now.getTime() - PACKET_STALL_WINDOW_MS).toISOString(), false)).length;
+  const packetsPastSweepWindow = (await idlePackets(new Date(now.getTime() - sweepBoundMs).toISOString(), false)).length;
   const awaitingApproval = await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString(), true);
 
   const alive = await db.get<{ at: string | null }>('SELECT MAX(alive_at) AS at FROM runtime_liveness');
@@ -716,7 +722,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     handoffs: {
       packetsAwaitingAdvance,
       packetsPastSweepWindow,
-      sweepWindowMinutes: Math.round(PACKET_STALL_WINDOW_MS / 60_000),
+      sweepWindowMinutes: Math.round(sweepBoundMs / 60_000),
       packetsAwaitingPlanApproval: awaitingApproval.length,
     },
     supervision: {

@@ -138,6 +138,21 @@ export const OPERATOR_RESOLVED_KINDS: readonly string[] = [
 export const SCOPE_DEFER_MS = 6 * 60 * 60_000;
 
 /**
+ * The operator backstop for one intent: `SCOPE_DEFER_MS` plus up to an hour, fixed by the intent's id.
+ *
+ * Production, 2026-12-02 06:43Z: after a restart the ~1,100 operator-held intents were all re-asked inside one hour
+ * (580 NO_SURFACE_SERVES_THIS_PROJECT refusals), because they had been deferred together and their backstops came due
+ * together — the historical "hundreds of repeated dispatch attempts" pattern on a six-hour cadence. Spreading each
+ * intent across the hour by a stable hash keeps the backstop (a write still wakes it at once, through the re-arm) and
+ * turns the wave into a trickle. Stable rather than random, so a re-deferral of the same intent lands in the same slot.
+ */
+export function operatorBackstopMs(intentId: string): number {
+  let hash = 0;
+  for (let i = 0; i < intentId.length; i += 1) hash = (hash * 31 + intentId.charCodeAt(i)) >>> 0;
+  return SCOPE_DEFER_MS + (hash % 60) * 60_000;
+}
+
+/**
  * How long an intent whose bin has nothing claimable waits before it is asked
  * again. Short enough that work becoming claimable is picked up within a few
  * minutes; long enough that a packet waiting on a person writes a handful of
@@ -839,7 +854,7 @@ export async function dispatchTick(
         refusal: decision.refusal,
         message: decision.reason,
         retryAfterMs: waitsForOperator(decision.refusal)
-          ? (retryAfterMs ?? SCOPE_DEFER_MS)
+          ? (retryAfterMs ?? operatorBackstopMs(intent.id))
           : retryAfterMs,
       });
       result.deferred += 1;
@@ -1190,6 +1205,7 @@ function noteStuckTick(): void {
       outcome: 'STALLED',
       reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled`,
     }).catch(() => undefined);
+    reportTickDefect('dispatch_tick_stuck', `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling.`);
   }
   if (held >= DISPATCH_TICK_ABANDON_MS) {
     void recordBinEvent({
@@ -1197,21 +1213,18 @@ function noteStuckTick(): void {
       outcome: 'ABANDONED',
       reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
     }).catch(() => undefined);
-    // An execution defect in Brain, investigated through the shared failure memory (§129).
-    void import('../failureMemory/guard.ts')
-      .then(({ reportFailure }) =>
-        reportFailure({
-          cycle: 'ENGINEERING',
-          entryPoint: 'RECOVERY',
-          goalId: null,
-          operation: 'dispatch_tick_abandoned',
-          message: `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`,
-          classification: null,
-        }),
-      )
-      .catch(() => undefined);
+    reportTickDefect('dispatch_tick_abandoned', `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`);
     running = false;
   }
+}
+
+/** A stalled or abandoned tick is an execution defect in Brain, investigated through the shared failure memory (§129). */
+function reportTickDefect(operation: string, message: string): void {
+  void import('../failureMemory/guard.ts')
+    .then(({ reportFailure }) =>
+      reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation, message, classification: null }),
+    )
+    .catch(() => undefined);
 }
 
 /** A settled tick releases the loop only if it is still the one holding it. */

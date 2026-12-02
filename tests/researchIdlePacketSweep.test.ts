@@ -513,3 +513,17 @@ describe('a plan that waits for a person is blocked on that authority, not a mis
     expect(reading.handoffs.packetsPastSweepWindow).toBe(0);
   });
 });
+
+describe('a packet inside the sweep\'s own recovery is not a missed wakeup (§129)', () => {
+  it('counts a packet only once it outlives the progress deadline plus one retry', async () => {
+    const { PACKET_NOOP_RETRY_MS } = await import('../server/services/research/packetRunner.ts');
+    const { executionLifecycle } = await import('../server/services/engineering/watchdog.ts');
+    await packet('AUDITING', PACKET_STALL_WINDOW_MS + 15 * 60_000);
+    let reading = await executionLifecycle(new Date(), 0);
+    expect(reading.handoffs.packetsPastSweepWindow).toBe(0);
+    expect(reading.handoffs.sweepWindowMinutes).toBe(Math.round((PACKET_PROGRESS_DEADLINE_MS + PACKET_NOOP_RETRY_MS) / 60_000));
+    await packet('AUDITING', PACKET_PROGRESS_DEADLINE_MS + PACKET_NOOP_RETRY_MS + 60_000);
+    reading = await executionLifecycle(new Date(), 0);
+    expect(reading.handoffs.packetsPastSweepWindow).toBe(1);
+  });
+});

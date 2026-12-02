@@ -70,7 +70,7 @@ import {
   routeBin,
   waitsForOperator,
 } from '../server/services/dispatch/router.ts';
-import { dispatchTick, SCOPE_DEFER_MS } from '../server/services/dispatch/loop.ts';
+import { dispatchTick, operatorBackstopMs, SCOPE_DEFER_MS } from '../server/services/dispatch/loop.ts';
 import { findTool } from '../server/mcp/tools.ts';
 import type { Bin, BinManifest, Principal, WorkerScope } from '../server/domain/types.ts';
 
@@ -650,5 +650,19 @@ describe('the re-arm watermark moves only on a write that can change a routing a
     });
     expect(await rearmSurfaceDeferredIntents({ kinds: OPERATOR_RESOLVED_ROUTING_REFUSALS, routesNow })).toBe(1);
     expect(asked).toBe(baseline + 1);
+  });
+});
+
+describe('the operator backstop is spread, so a restart does not re-ask the whole held set at once (2026-12-02)', () => {
+  it('lands each intent in a stable slot within the hour after the six-hour backstop', () => {
+    const ids = Array.from({ length: 400 }, (_, i) => `dsp_${i.toString(16).padStart(24, '0')}`);
+    const slots = ids.map((id) => operatorBackstopMs(id));
+    for (const ms of slots) {
+      expect(ms).toBeGreaterThanOrEqual(SCOPE_DEFER_MS);
+      expect(ms).toBeLessThan(SCOPE_DEFER_MS + 60 * 60_000);
+    }
+    // Spread across the hour, not bunched: at least 40 distinct minutes among 400 intents.
+    expect(new Set(slots).size).toBeGreaterThanOrEqual(40);
+    expect(operatorBackstopMs(ids[7]!)).toBe(operatorBackstopMs(ids[7]!));
   });
 });

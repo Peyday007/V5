@@ -23,14 +23,17 @@ describe('a dispatch tick that never settles', () => {
     const db = getDb();
     const original = db.all.bind(db);
     let hung = false;
+    let hungSql = '';
     let callsAfterHang = 0;
-    // The first statement the first tick reads never answers; every later one does.
+    // The first statement the first tick reads never answers; every later one does. Only a later tick issues that
+    // statement again, so it alone is counted — other background readers share `db.all` and are not the loop.
     vi.spyOn(db, 'all').mockImplementation(((sql: string, params?: unknown[]) => {
       if (!hung) {
         hung = true;
+        hungSql = sql;
         return new Promise(() => undefined);
       }
-      callsAfterHang += 1;
+      if (sql === hungSql) callsAfterHang += 1;
       return original(sql, params as never);
     }) as typeof db.all);
 
@@ -55,10 +58,12 @@ describe('a dispatch tick that never settles', () => {
     stuck = await original<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_TICK_ABANDONED'", []);
     expect(Number(stuck[0]?.n ?? 0)).toBe(1);
     // And the defect is investigated through the shared failure memory, not only recorded.
-    const investigated = await original<{ n: number | string }>(
-      "SELECT COUNT(*) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'dispatch_tick_abandoned'",
-      [],
-    );
-    expect(Number(investigated[0]?.n ?? 0)).toBe(1);
+    for (const operation of ['dispatch_tick_stuck', 'dispatch_tick_abandoned']) {
+      const investigated = await original<{ n: number | string }>(
+        "SELECT COUNT(*) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = ?",
+        [operation],
+      );
+      expect(Number(investigated[0]?.n ?? 0)).toBe(1);
+    }
   });
 });
