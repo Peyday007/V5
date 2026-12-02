@@ -48,6 +48,8 @@ export interface AttemptRecord {
   filesWritten: string[];
   /** Every changed file's content at the end of the attempt (source and tests), for audit of what was actually done. */
   changedContent: Record<string, string | null>;
+  /** What the model said when it answered without a tool call (first 400 characters of each, at most 5). */
+  textReplies: string[];
 }
 
 export interface AgentRun {
@@ -323,6 +325,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       modelErrors: [],
       filesWritten: [],
       changedContent: {},
+      textReplies: [],
     };
     const written = new Set<string>();
     let nudged = false;
@@ -333,20 +336,24 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       record.completionTokens += res.completionTokens;
       if (res.error) {
         record.modelErrors.push(res.error);
-        consecutiveModelErrors += 1;
-        log(`  model error: ${res.error}`);
+        // vLLM's gpt-oss tool parser fails on some of the model's own turns ("unexpected tokens remaining in message
+        // header"): the endpoint is up and a resend usually parses, so those get more tries and no back-off.
+        const parseFault = /unexpected tokens remaining in message header|HarmonyError/i.test(res.error);
+        consecutiveModelErrors += parseFault ? 0.5 : 1;
+        log(`  model error: ${res.error.slice(0, 160)}`);
         if (consecutiveModelErrors >= 4) {
           modelUnavailable = true;
           break;
         }
-        await new Promise((r) => setTimeout(r, 5000 * consecutiveModelErrors));
+        if (!parseFault) await new Promise((r) => setTimeout(r, 5000 * consecutiveModelErrors));
         continue;
       }
       consecutiveModelErrors = 0;
       if (res.toolCalls.length === 0) {
+        if (record.textReplies.length < 5) record.textReplies.push((res.content || '(empty)').slice(0, 400));
         messages.push({ role: 'assistant', content: res.content || '(no reply)' });
         if (nudged && turn > maxTurns - 3) break;
-        messages.push({ role: 'user', content: 'Continue the work using the tools. Call finish only when the outcome is demonstrated.' });
+        messages.push({ role: 'user', content: 'Reply only with a tool call. If you have demonstrated the whole objective, call the finish tool now with your report; otherwise continue with the other tools.' });
         nudged = true;
         continue;
       }

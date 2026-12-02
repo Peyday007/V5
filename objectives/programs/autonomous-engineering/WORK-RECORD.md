@@ -1,0 +1,98 @@
+# Autonomous engineering — work record
+
+Owner's words: `release-01.md` (verbatim). Numbers: `MEASUREMENTS.md`, generated
+from `evidence/` by `bench/engineering/report.ts`. Acceptance changes:
+`ACCEPTANCE-CHANGES.md`. On resume, read this file, then re-collect any run
+listed under "In flight" (`npx tsx bench/engineering/collect.ts <run>`) and
+regenerate `MEASUREMENTS.md`.
+
+Labels: **[FACT]** read from code, rows, the forge or a run log. **[DERIVED]**
+a conclusion drawn from facts. **[ESTIMATE]** a forecast. **[UNKNOWN]** not
+established.
+
+## 1. Infrastructure inventory (2026-12-02)
+
+| item | what exists (verified) | reusable for autonomous engineering |
+|---|---|---|
+| Server-side models | [FACT] Two OpenAI-compatible lanes. (1) The RunPod GPU runs `openai/gpt-oss-20b` on vLLM (64K context, tool calls), under the owner's standing §121 authorization ($0.50/h ceiling, pod at $0.22/h, spend tracked). (2) The free switchboard OmniRoute (`northline-cheap.fly.dev`), route `auto/best-coding`. That route is a combo across free providers: run 46854649520 was served by `poolside/laguna-xs-2.1`. Client: `server/services/cheap/modelBench.ts` `chatFor`. | Yes: `chatFor` is the incubation's only model client. |
+| GPU / free capacity | [FACT] `brain_operator_capacity`: FREE_LANE 16/20 running with 5,347 waiting; GPU slot target 8, "Brain database saturated"; balance $162. | Shared with research; the incubation adds a few concurrent calls. |
+| GitHub | [FACT] This session's token: admin on `Peyday007/V5`. From this container the proxy refuses `/actions/secrets`, `/actions/variables` and Actions permission settings; it allows run/job/log reads. Workflow secrets present (by name in workflows): `RUNPOD_*`, `OMNIROUTE_*`, `FLY_API_TOKEN`, `BRAIN_ROUTINE_TOKEN`, others. **No** `CLAUDE_CODE_OAUTH_TOKEN`. [FACT] The repository setting "Allow GitHub Actions to create and approve pull requests" is off: Factory's revert PR failed with `403 GitHub Actions is not permitted to create or approve pull requests` (imp_4f6a145d…). | Actions runners work as isolated engineering servers. PR creation from Actions is blocked by that setting. |
+| Engineering execution environments | [FACT] GitHub Actions `ubuntu-latest` (Node 22). The Brain production machine on Fly has no `.git` checkout. Factory's local plane (`executors/localCli.ts`, `claude -p`) needs a machine holding a Claude login. | Actions = the incubation server (`.github/workflows/engineering-incubation.yml`). |
+| Claude Code subscriptions / routines | [FACT] `dispatch/fire.ts` fires claude.ai Routines with per-routine bearer tokens and **sends no text**: a session learns its work by signing in to Brain's MCP and claiming a bin. Brain never reads a session back; results arrive through MCP calls and the forge. ROUTINES pool capacity 12. `ownerInterventions` shows 4 member surfaces (Caleb 3-A…D) with exhausted probes (NO_MCP), Factory surface 1 REAUTH_REQUIRED and Factory surface 3 AMBIGUOUS. | The hosted Factory is the existing autonomous delegation path; it is partly degraded. |
+| Existing engineering agents | [FACT] Factory hosted plane (plan → implement → integrate → review → deliver bins, drained by Claude routine sessions; release gate `factory-release.yml`). The operator (Hermes app, free models, `operator/run.ts`) can commission Factory. [FACT] **No server-side model edits code anywhere in production.** | Factory and the operator commission path. |
+| Factory record (last 100 PRs) | [FACT] 5 Factory PRs: #1429 merged and deployed, then Deploy failed and the revert PR was refused (403 above). #1434, #1494, #1498 and #1504 are open and stalled (one "Merging and deploying is a person's decision", one FACTORY_PLAN bin "waiting for a person"). | Shows delegation happens; completion through the gates does not. |
+| Operator diagnosis record | [FACT] `brain_operator_engineering`: 10 interventions. 1 delivered (unverified after deploy failure), 2 not started, 3 blocked on a person or permission. 4 "root cause" questions about Brain's own code — the feasibility accuracy deficit three times, ROUTINES idle once — were sent to *web research* and answered with Flyvbjerg's megaproject studies and .NET ThreadPool docs, and the operator closed each one REJECTED. | [DERIVED] The current server-side manager cannot diagnose internal code: it has no tool that reads code or runs it. |
+| Black-box evaluation | [FACT] `evolution/experiments.ts` + `evolution-eval.yml`: hidden cases stored in the DB and scored by a sandboxed evaluator; suites feasibility, planSpeed, mootRequests, planningReliability, researchReliability. None tests general code. | The incubation suite follows the same principle (hidden acceptance never shown). Registering it as an evolution suite is a later step. |
+| Independent referee | [FACT] `intent/gate.ts`: deterministic rules plus a *recorded* semantic verdict from an independent principal. No model runs it server-side. | Reused for requirement fidelity, not for code judgment. |
+| Failure memory / coordinator | [FACT] `failureMemory/guard.ts`, `coordinator/coordinator.ts` (Russell and dispatch ticks) route findings to owners and write owner notices. | The route by which the engineer's findings would reach work. |
+| Detection | [FACT] `brain_operator_deficiencies` lists live discrepancies with evidence: the feasibility suite misses its target 20/20, planSpeed 15/20, mootRequests 20/20, RELEASE_QUEUE takes 48% of the engineering cycle, and goal research rounds end ABANDONED. | Problem discovery already exists. Diagnosis is the missing link. |
+| Testing / deploy / production verification | [FACT] `deploy.yml` (dispatch only, canonical guard, sharded suite, healthz plus revision observation); `postgres-suite.yml` on canonical push; `production-guard.yml` hourly. | Reused unchanged; the incubation never deploys. |
+
+## 2. What the incubation added (all in `bench/engineering/`, no production code changed)
+
+- A blind-defect suite with three sets. 12 development cases cover the ten
+  categories in §5A plus a misleading-success trap and a three-defect case;
+  3 + 5 cases are held out; 1 case is an isolated copy of a live Brain defect.
+  `validate.ts` proves every hidden acceptance fails on the shipped defect and
+  passes on a reference, and that the shallow fix passes the visible tests but
+  not the acceptance.
+- `agent.ts`: a server-side engineering loop (one model, file/search/test/shell
+  tools, hidden acceptance judged after it stops, outcome-level feedback on
+  failure), with method A (as developed) and method B (acceptance first).
+- `review.ts`: delegation judgment. 16 pieces of returned work (correct,
+  misunderstood, incomplete, symptom-only, new defect, weakened test, false
+  completion) are judged by a read-only server-side reviewer and scored
+  against the hidden acceptance.
+- `delegate.ts`: the full autonomous delegation cycle. The server writes the
+  assignment; Claude Code runs headless on the subscription; the server judges
+  the result and writes follow-ups. It is blocked on one secret (§4).
+- `brainRepo.ts`: real Brain engineering on a production worktree, judged by
+  Brain's own feasibility benchmark plus the covering test files. On success
+  the harness pushes an `engineering/` branch and opens a draft PR; the
+  engineer itself holds no credential.
+- `collect.ts` / `report.ts`: evidence from run logs → `MEASUREMENTS.md`.
+
+## 3. Results so far
+
+Every number is in `MEASUREMENTS.md`, regenerated from `evidence/`. Summary
+of the readings, labelled:
+
+- [FACT] Free lane, development set (run 46852838521): 11/12 corrected, 9 on
+  the first attempt, 2 recovered after outcome-level feedback; 4 false
+  completion declarations; the misleading-success trap (c11) was never solved.
+- [FACT] Free lane, first held-out set plus the isolated Brain defect (run
+  46854649520): 2/4 under the original acceptance, 3/4 after correcting an
+  over-specified hidden test (AC-1). b01, the real Brain defect, failed: the
+  engineer negated prepayment correctly, but a genuine "deposit at signing,
+  balance on delivery" then read ARREARS. It declared that verified twice.
+- [FACT] Free lane, delegation judgment (run 46854663085): 12/16 verdicts
+  right. 6/9 flawed pieces of work rejected and 6/7 correct ones accepted. One
+  false accept: a symptom fix in the caller (d13). No false rejects. Three
+  items got no verdict within 24 turns.
+- [FACT] GPU lane: the first run never reached the model; every call returned
+  HTTP 404 because the secret's pod address was stale after Brain's
+  supervisor recreated the pod. The lane now finds the live pod. Re-run
+  results are in flight.
+
+## 4. Blockers
+
+- **B1 — Claude delegation transport (MISSING_AUTHORITY).** [FACT] Run
+  46855688361: `ENGINEERING-BLOCKED … no CLAUDE_CODE_OAUTH_TOKEN`. The
+  supported subscription mechanism for unattended Claude Code is a token from
+  `claude setup-token`, saved as the repository secret
+  `CLAUDE_CODE_OAUTH_TOKEN`. Only the account holder can create it. Brain's
+  existing alternative, the routine fire, deliberately carries no text and
+  cannot return results.
+- **B2 — Pull requests from Actions (owner setting).** [FACT] The repository
+  refuses PR creation by GitHub Actions (Factory's 403). The server's own
+  branches still push; draft PRs need Settings → Actions → General →
+  "Allow GitHub Actions to create and approve pull requests". This session's
+  proxy refuses that settings API, and the objective forbids granting the
+  permission silently.
+
+## 5. In flight
+
+See the runs list at the end of `MEASUREMENTS.md`, and the tasks:
+- GPU lane dev re-run (46853922425); GPU review (46854663085, gpu job).
+- Real Brain repository, r01 and r02, free lane (46857044553).
+- Held-out-2, method A (46857813328) and method B (46857832656), both lanes.

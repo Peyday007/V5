@@ -8,7 +8,32 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { rmSync } from 'node:fs';
 import { EVIDENCE_DIR } from './collect.ts';
+import { ALL_CASES, materialize, verify, writeFiles } from './workspace.ts';
+
+/**
+ * Re-judges an attempt's preserved final files against the acceptance as it
+ * stands now. A changed acceptance (ACCEPTANCE-CHANGES.md) is then shown
+ * beside the original verdict, never instead of it. Null when the attempt
+ * predates content capture or the case is not a small workspace.
+ */
+export function rescore(caseId: string, attempt: any): boolean | null {
+  const c = ALL_CASES.find((x) => x.id === caseId);
+  if (!c || !attempt?.changedContent) return null;
+  const dir = materialize(c);
+  try {
+    const files: Record<string, string> = {};
+    for (const [p, v] of Object.entries(attempt.changedContent as Record<string, string | null>)) {
+      if (v === null) rmSync(join(dir, p), { force: true });
+      else files[p] = v;
+    }
+    writeFiles(dir, files);
+    return verify(c, dir).outcomeAchieved;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 interface Evidence {
   runId: number;
@@ -38,22 +63,25 @@ export function render(evidence: Evidence[]): string {
   out.push('## Independent server-side engineering (no Claude)', '');
   const groups = new Map<string, any[]>();
   for (const r of usable as any[]) {
-    const k = `${r.lane} · ${r.model} · ${r.group}`;
+    const k = `${r.lane} · ${r.model} · ${r.group}${r.method ? ` · method ${r.method}` : ''}`;
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
-  out.push('| lane · model · group | attempted | diagnosed | corrected (eventual) | first attempt | recovered after a failed attempt | false completion declarations | regressions | tests modified | median time to verified correction |', '|---|---|---|---|---|---|---|---|---|---|');
+  out.push('| lane · model · group | attempted | diagnosed | corrected (eventual) | first attempt | recovered after a failed attempt | false completion declarations | regressions | tests modified | median time to verified correction | corrections it declared itself (called finish) | model errors |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const [k, rs] of groups) {
     const times = rs.map((r) => r.msToVerifiedCorrection).filter((x: number | null) => x != null).sort((a: number, b: number) => a - b);
     const testsModified = rs.filter((r) => r.attempts.at(-1)?.verification.testsModified.length > 0).length;
+    const declared = rs.filter((r) => r.corrected && r.attempts.find((a: any) => a.verification.outcomeAchieved)?.finished).length;
+    const modelErrors = rs.reduce((s, r) => s + r.attempts.reduce((t: number, a: any) => t + a.modelErrors.length, 0), 0);
     out.push(
-      `| ${k} | ${rs.length} | ${pct(rs.filter((r) => r.diagnosed).length, rs.length)} | ${pct(rs.filter((r) => r.corrected).length, rs.length)} | ${pct(rs.filter((r) => r.correctedOnAttempt === 1).length, rs.length)} | ${rs.filter((r) => (r.correctedOnAttempt ?? 0) > 1).length} | ${rs.reduce((s, r) => s + r.falseCompletions, 0)} | ${rs.reduce((s, r) => s + r.regressionsIntroduced, 0)} | ${testsModified} | ${min(times[Math.floor(times.length / 2)])} |`,
+      `| ${k} | ${rs.length} | ${pct(rs.filter((r) => r.diagnosed).length, rs.length)} | ${pct(rs.filter((r) => r.corrected).length, rs.length)} | ${pct(rs.filter((r) => r.correctedOnAttempt === 1).length, rs.length)} | ${rs.filter((r) => (r.correctedOnAttempt ?? 0) > 1).length} | ${rs.reduce((s, r) => s + r.falseCompletions, 0)} | ${rs.reduce((s, r) => s + r.regressionsIntroduced, 0)} | ${testsModified} | ${min(times[Math.floor(times.length / 2)])} | ${pct(declared, rs.filter((r) => r.corrected).length)} | ${modelErrors} |`,
     );
   }
   if (unavailable) out.push('', `${unavailable} case run(s) never reached a model (endpoint unavailable) and are excluded from every rate above.`);
-  out.push('', '### Per case', '', '| run | lane | case | category | outcome | attempt | acceptance at end | false completions | wall |', '|---|---|---|---|---|---|---|---|---|');
+  out.push('', '### Per case', '', 'Last column: the final files re-judged against the acceptance as it stands now (it differs from the recorded outcome only where `ACCEPTANCE-CHANGES.md` records a change).', '', '| run | lane | case | category | outcome (recorded) | attempt | acceptance at end | false completions | wall | under current acceptance |', '|---|---|---|---|---|---|---|---|---|---|');
   for (const r of usable as any[]) {
     const last = r.attempts.at(-1)?.verification;
-    out.push(`| ${r.run} | ${r.lane} | ${r.caseId} | ${r.category} | ${r.corrected ? 'CORRECTED' : 'NOT CORRECTED'} | ${r.correctedOnAttempt ?? '—'} | ${last?.acceptancePassed}/${last?.acceptanceTotal} | ${r.falseCompletions} | ${min(r.totalMs)} |`);
+    const now = rescore(r.caseId, r.attempts.at(-1));
+    out.push(`| ${r.run} | ${r.lane} | ${r.caseId} | ${r.category} | ${r.corrected ? 'CORRECTED' : 'NOT CORRECTED'} | ${r.correctedOnAttempt ?? '—'} | ${last?.acceptancePassed}/${last?.acceptanceTotal} | ${r.falseCompletions} | ${min(r.totalMs)} | ${now === null ? '—' : now === r.corrected ? 'same' : now ? '**CORRECTED**' : '**NOT CORRECTED**'} |`);
   }
 
   const reviews = evidence.flatMap((e) => e.lines.filter((l) => l.kind === 'REVIEW').map((l) => l.data as any));
