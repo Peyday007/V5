@@ -1095,6 +1095,24 @@ async function executionCheck(): Promise<void> {
     [new Date(now.getTime() - 60 * 60_000).toISOString()],
   );
   console.log(`  dispatch events last hour: ${events.map((e) => `${e.k}=${e.n}`).join(' ')}`);
+  const past = await getDb().all<{ id: string; status: string; updated_at: string; project_id: string; provider: string }>(
+    `SELECT o.id, o.status, o.updated_at, o.project_id, o.provider FROM research_orchestrations o
+      WHERE o.status IN ('PLANNING','RESEARCHING','VERIFYING','SYNTHESIZING','AUDITING','AWAITING_REPAIR') AND o.updated_at < ?
+        AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.orchestration_id = o.id AND w.state IN ('QUEUED','LEASED'))
+      ORDER BY o.updated_at LIMIT 10`,
+    [new Date(now.getTime() - 4 * 60 * 60_000).toISOString()],
+  );
+  for (const o of past) {
+    const items = await getDb().all<{ k: string; n: number | string }>(
+      "SELECT work_type || ':' || state AS k, COUNT(*) AS n FROM work_items WHERE orchestration_id = ? GROUP BY work_type || ':' || state",
+      [o.id],
+    );
+    const frags = await getDb().all<{ k: string; n: number | string }>(
+      'SELECT status AS k, COUNT(*) AS n FROM research_fragments WHERE orchestration_id = ? GROUP BY status',
+      [o.id],
+    );
+    console.log(`  past-sweep ${o.id} ${o.status} ${o.provider} updated=${o.updated_at} project=${o.project_id} items=${items.map((i) => `${i.k}=${i.n}`).join(',')} fragments=${frags.map((f) => `${f.k}=${f.n}`).join(',')}`);
+  }
   await idleWhy();
 }
 

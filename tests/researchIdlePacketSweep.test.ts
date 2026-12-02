@@ -487,3 +487,29 @@ describe('a repair whose retry time has passed is due, not a wait', () => {
     expect(after.updatedAt).toBe(before.updatedAt);
   });
 });
+
+describe('a plan that waits for a person is blocked on that authority, not a missed wakeup (§129)', () => {
+  it('is counted as awaiting plan approval and listed as an owner intervention', async () => {
+    const id = await packet('PLANNING', STALE);
+    await createFragments([{
+      orchestrationId: id,
+      projectId,
+      layerId,
+      fragmentIndex: 0,
+      fragmentKey: 'f0',
+      question: 'q',
+      requiredEvidence: [],
+      acceptableSourceTypes: [],
+      excludedSourceTypes: [],
+      completionCriteria: [],
+      dependsOn: [],
+      minIndependentSources: 1,
+    }]);
+    await getDb().run('UPDATE research_orchestrations SET updated_at = ? WHERE id = ?', [new Date(Date.now() - STALE).toISOString(), id]);
+    const { executionLifecycle } = await import('../server/services/engineering/watchdog.ts');
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.handoffs.packetsAwaitingPlanApproval).toBeGreaterThanOrEqual(1);
+    expect(reading.ownerInterventions).toContainEqual(expect.objectContaining({ kind: 'PLAN_APPROVAL', subject: id }));
+    expect(reading.handoffs.packetsPastSweepWindow).toBe(0);
+  });
+});
