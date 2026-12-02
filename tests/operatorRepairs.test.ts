@@ -408,6 +408,11 @@ describe('Surge B: a standing mission, a findings inventory, and the next attemp
       { principal: operator, requestId: 'r' },
     )).value as { ok: boolean; created: boolean; candidateId: string; item: { status: string } };
     expect(created).toMatchObject({ ok: true, created: true, item: { status: 'DISCOVERED' } });
+    // An owned finding is skipped by the director; an empty owner releases it back (ENG-ROLLBACK, 2026-12-02).
+    const absent = (await tool.run({ action: 'upsert', id, note: 'touch' }, { principal: operator, requestId: 'r' })).value as { item: { owner: string | null } };
+    expect(absent.item.owner).toBe('server/domain/operator.ts');
+    const cleared = (await tool.run({ action: 'upsert', id, owner: ' ' }, { principal: operator, requestId: 'r' })).value as { item: { owner: string | null } };
+    expect(cleared.item.owner).toBeNull();
     // ROOT_CAUSE_CONFIRMED needs a root cause; then it moves.
     expect((await tool.run({ action: 'set_status', id, status: 'ROOT_CAUSE_CONFIRMED' }, { principal: operator, requestId: 'r' })).value).toMatchObject({ ok: false });
     await tool.run({ action: 'upsert', id, root_cause: 'operatorBrief takes no mission input' }, { principal: operator, requestId: 'r' });
