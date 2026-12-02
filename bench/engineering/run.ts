@@ -113,7 +113,7 @@ async function main(): Promise<void> {
       // The server's own branch and pull request, made by the harness after the engineer stopped (the engineer holds no credential).
       let delivery: Record<string, unknown> = { pushed: false };
       if (run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
-        const branch = `engineering/incubation-${d.id}-${process.env['GITHUB_RUN_ID'] ?? Date.now()}`;
+        const branch = `engineering/incubation-${d.id}-${lane}-${process.env["GITHUB_RUN_ID"] ?? Date.now()}`;
         const sh = (c: string) => spawnSync('bash', ['-lc', c], { cwd: dir, encoding: 'utf8', env: { ...process.env } });
         sh(`rm -f node_modules && git add -A && git -c user.email=incubation@brain -c user.name="Brain engineering incubation" commit -qm "${d.id}: server-side engineering fix (incubation, unreviewed)"`);
         const push = sh(`git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/${branch}`);

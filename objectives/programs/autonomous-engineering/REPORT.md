@@ -50,7 +50,9 @@ involved in any run below.
 | held-out 1 (3 cases) | 2/3 as recorded; 3/3 after correcting one over-strict acceptance (AC-1) | not run |
 | held-out 2 (5 unseen cases) | 5/5 first attempt, both methods | 5/5 first attempt, both methods |
 | real Brain defect, isolated copy (b01) | 0/1: declared fixed twice; one genuine deposit-with-balance case still wrong | not run |
-| real Brain defects on the production worktree (r01, r02) | in flight | — |
+| real Brain defects on Brain's own repository, production worktree, judged by the feasibility benchmark + covering tests (+ tsc from AC-3) | r01 negated terms: corrected on attempt 2, diagnosed, no false completion (run 46865226454). r02 award-as-repeat: not corrected (both runs) | r01: corrected on attempt 2, diagnosed (run 46865226454); typechecks. Independent hidden check: 6/7, **overfit** — "We do not take prepayment" still reads PREPAID. r02: not corrected |
+| unattended watch: discovers and selects its own problem on production | — | tick 1: unfunded-03, GPU, failed (tool-argument fault, since fixed) |
+| | tick 2: same case after the strategy change: **corrected on attempt 2, branch pushed** (bench 60→61/67, no regression). Independent check: breaks `tsc` (a fixture lacks the new field) → AC-3 | — |
 
 - [FACT] Regressions introduced: 0 in every run.
 - [FACT] Owner interventions: 0.
@@ -63,7 +65,16 @@ involved in any run below.
   corrections). It ends its turns in prose, and vLLM's parser failed 13
   times in one run. Both are fixed in the harness: a forced closing tool
   call and parser-fault retries.
-- [DERIVED] These defects are small: one to three files, under 100 lines.
+- [FACT] On Brain's real repository, about 2,000 files, the server-side models found and changed the right code without Claude.
+  - r01: both lanes fixed it.
+  - unfunded-03: fixed by the watch, unattended.
+- [FACT] On r01 and unfunded-03, all three acceptance-passing changes went through an independent check. Each was defective, in a way the acceptance it passed could not see:
+  - one broke the typecheck;
+  - one fitted the benchmark's exact phrases instead of the rule;
+  - the third, the free route's r01 change, was not preserved in full and could not be re-judged.
+- [FACT] Neither lane has fixed r02, the award defect, which spans goalScenario and the engine.
+- [DERIVED] Real-repo competence is now demonstrated but not yet trustworthy. The acceptance has to be as strong as the objective: the hidden cases in Brain's evaluator, the typecheck, and review. Each gap that was found has been closed as a mechanism (AC-2, AC-3, and the hidden feasibility case `evh_cffaffbc39ba4b96ae1f`), not patched as an instance.
+- [DERIVED] The small-system cases are small: one to three files, under 100 lines.
   The evidence shows the models can find and fix a single defect from an
   outcome statement. It does not yet show they can do that across Brain's
   ~2,000-file codebase. That is what r01/r02 and the watch measure.
@@ -119,8 +130,11 @@ acceptance and wall time.
 1. [FACT] Self-verification is weaker than outside verification: false
    completions (free route); the GPU's missing completion reports, now
    being fixed.
-2. [UNKNOWN] Engineering on the real 2,000-file Brain repository (r01, r02,
-   watch in flight).
+2. [FACT] Real-repository fixes pass the visible acceptance and still carry
+   defects it cannot see: a typecheck failure, and fitting to the benchmark's
+   examples. Nothing the server produces may merge without a reviewer until
+   its acceptance includes hidden cases and review. It has no merge authority
+   today.
 3. [FACT] Claude delegation cannot run without the subscription token (B1).
 4. [FACT] PR creation from Actions is refused (B2).
 5. [FACT] The free route's model identity changes with provider
@@ -181,7 +195,7 @@ GPU, 1–3 minutes on the free route; real-repo attempts run 20–40 minutes.
 | First successful unfamiliar repair | done: held-out 1 and 2 | runs 46854649520, 46857813328 |
 | First multi-problem assignment | done in isolation (c12: 3 defects, both lanes); on real Brain, the watch is in flight | run 46852838521 |
 | First successful autonomous Claude delegation | about 1 hour after the token secret exists | harness built and tested |
-| First verified repair of a real Brain defect | hours (r01/r02 and the watch in flight); unknown if the models fail on the large repo | — |
+| First verified repair of a real Brain defect | **reached against the benchmark on 2026-12-02** (r01 both lanes; unfunded-03 by the unattended watch). Not yet clean under independent checks: each needs its typecheck/overfit fault fixed, and the watch now re-judges and re-engineers | runs 46865226454, 46865226497 |
 | Limited responsibility for one subsystem (Level 4) | 1–2 weeks of watch ticks, if real-repo repairs keep passing review | 8 ticks/day; 7 open cases |
 | Broader accountability (Levels 5–6) | not estimable yet | depends on real-repo and delegation evidence |
 
