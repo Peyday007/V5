@@ -241,6 +241,14 @@ async function openEpisodes(anchor: string, nowMs: number): Promise<Map<string, 
   const since = isoDaysAgo(nowMs, HISTORY_DAYS);
   const opened = await anchorEvents(anchor, COORDINATION_EVENTS.finding, since, 3000);
   const closed = await anchorEvents(anchor, COORDINATION_EVENTS.closed, since, 3000);
+  return foldEpisodes(opened, closed);
+}
+
+/** Fold routing and close rows into open episodes (pure, so its rule is tested without a live database). */
+export function foldEpisodes(
+  opened: Array<{ entity_id: string | null; created_at: string; payload: string }>,
+  closed: Array<{ entity_id: string | null; created_at: string }>,
+): Map<string, { at: string; payload: Record<string, unknown> }> {
   const lastClose = new Map<string, string>();
   for (const c of closed) {
     const k = String(c.entity_id ?? '').replace(/^coord-finding\./, '');
