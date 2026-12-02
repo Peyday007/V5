@@ -80,7 +80,13 @@ describe('which intervention a deficiency has earned', () => {
     expect(decideIntervention(diagnosis()).intervention).toBe('ENGINEERING');
   });
   it('does not turn every problem into a coding assignment', () => {
-    expect(decideIntervention(diagnosis({ cause: null })).intervention).toBe('EVIDENCE');
+    // No cause and no code named as its owner: research or measurement first.
+    expect(decideIntervention(diagnosis({ cause: null, ownerPaths: [] })).intervention).toBe('EVIDENCE');
+    expect(decideIntervention(diagnosis({ cause: null, ownerPaths: ['tests/needsHuman.test.ts'] })).intervention).toBe('EVIDENCE');
+    // No cause, but a gap in what Brain knows about the world rather than a defect in its code.
+    expect(decideIntervention(diagnosis({ cause: null, deficiency: 'PLANNING_ASSUMPTION' })).intervention).toBe('EVIDENCE');
+    // No cause, seen once: watched, not investigated.
+    expect(decideIntervention(diagnosis({ cause: null, recurrence: 1 })).intervention).toBe('EVIDENCE');
     expect(decideIntervention(diagnosis({ recurrence: 1 })).intervention).toBe('WATCH');
     expect(decideIntervention(diagnosis({ modelLimited: true })).intervention).toBe('MODEL');
     expect(decideIntervention(diagnosis({ personOnly: true })).intervention).toBe('PERSON');
@@ -88,9 +94,21 @@ describe('which intervention a deficiency has earned', () => {
     expect(decideIntervention(diagnosis({ capacityIdle: true, capacityTried: true })).intervention).toBe('ENGINEERING');
     expect(decideIntervention(diagnosis({ deficiency: 'REPEATED_STRATEGIC_MISTAKE', ownerPaths: [] })).intervention).toBe('STRATEGY');
   });
+  it('investigates an undiagnosed defect in the code that owns it, instead of researching it on the web', () => {
+    // imp_cd90a819 & co.: "why does the feasibility benchmark miss its target" went to method research and
+    // came back as infrastructure-cost literature, REJECTED four times. The code was named; nobody read it.
+    const decided = decideIntervention(
+      diagnosis({ cause: null, deficiency: 'CAPABILITY_BELOW_TARGET', ownerPaths: ['bench/feasibility/judge.ts'], recurrence: 3 }),
+    );
+    expect(decided.intervention).toBe('ENGINEERING');
+    expect(decided.why).toContain('investigates it in the code');
+    expect(decideIntervention(diagnosis({ cause: null })).intervention).toBe('ENGINEERING');
+    // A broken integration fails every time it is used: once is enough.
+    expect(decideIntervention(diagnosis({ cause: null, deficiency: 'BROKEN_INTEGRATION', recurrence: 1 })).intervention).toBe('ENGINEERING');
+  });
   it('honours a less invasive proposal and overrules engineering the rows do not support', () => {
     expect(decideIntervention(diagnosis({ proposed: 'STRATEGY' })).intervention).toBe('STRATEGY');
-    const overruled = decideIntervention(diagnosis({ proposed: 'ENGINEERING', cause: null }));
+    const overruled = decideIntervention(diagnosis({ proposed: 'ENGINEERING', cause: null, ownerPaths: [] }));
     expect(overruled.intervention).toBe('EVIDENCE');
     expect(overruled.overruled).toContain('proposed ENGINEERING');
   });
@@ -305,9 +323,20 @@ describe('commissioning on real rows', () => {
     expect(submitted).toHaveLength(1);
   });
 
-  it('does not send a problem without an established cause to Factory', async () => {
+  it('sends an undiagnosed defect in named code to Factory as an investigation, never with a guessed cause', async () => {
     const { commission } = await import('../server/services/operator/director.ts');
-    const result = await commission(request({ cause: null, proposed: 'ENGINEERING' }));
+    const result = await commission(request({ cause: null }));
+    expect(result.intervention).toBe('ENGINEERING');
+    expect(submitted).toHaveLength(1);
+    const objective = String(submitted[0]!['objective']);
+    expect(objective).toContain('this is an investigation first');
+    expect(objective).toContain('reproduce the failure in a test that fails before');
+    expect(objective).not.toContain('Diagnosis from the rows');
+  });
+
+  it('does not send a problem without an established cause or a code owner to Factory', async () => {
+    const { commission } = await import('../server/services/operator/director.ts');
+    const result = await commission(request({ cause: null, ownerPaths: [], proposed: 'ENGINEERING' }));
     expect(result.intervention).toBe('EVIDENCE');
     expect(result.overruled).toContain('proposed ENGINEERING');
     expect(submitted).toHaveLength(0);
