@@ -280,3 +280,70 @@ describe('the watch prioritizes several problems', () => {
     expect(hiddenVerdict(cases, prod, new Map(), 'SUPPLY').ok).toBe(false);
   });
 });
+
+describe('release 02: the assignment record is the gate, and the survey decides discovery by code', () => {
+  const base = async () => {
+    const { assignmentOf } = await import('../bench/engineering/survey.ts');
+    const { SYSTEMS } = await import('../bench/engineering/systems.ts');
+    const spec = SYSTEMS.find((s) => s.id === 'engineering')!;
+    return assignmentOf(spec, 'Brain engineering reaches production verified.', {
+      responsibility: 'A measured regression is rolled back on production',
+      status: 'NOT_FULFILLED',
+      evidence: '9 of 9 revert attempts ended in a 403 (ENG-ROLLBACK-2)',
+      divergence: 'reverts never land; the regression stays live',
+      mechanism: 'the revert PR is opened by GitHub Actions, which the repository refuses',
+      correction: 'push the revert through a path the workflow may use',
+      verification: 'a measured regression is reverted on production within one release cycle',
+      ownerPaths: ['scripts/factory-release.ts'],
+      knownAs: null,
+    }, ['scripts/factory-release.ts'], null);
+  };
+
+  it('a complete record is admitted at dispatch; a missing field is refused by name', async () => {
+    const { admit } = await import('../bench/engineering/assignment.ts');
+    const a = await base();
+    expect(a.route).toBe('FACTORY');
+    expect(admit(a, 'DISPATCH')).toEqual({ ok: true });
+    const r = admit({ ...a, acceptance: '', prediction: { ...a.prediction, basis: '' } }, 'DISPATCH');
+    expect(r.ok).toBe(false);
+    expect((r as { refused: string[] }).refused).toEqual(expect.arrayContaining(['acceptance', 'prediction']));
+  });
+
+  it('completion needs outcome evidence and verification needs someone other than the responsible resource', async () => {
+    const { admit } = await import('../bench/engineering/assignment.ts');
+    const a = await base();
+    expect((admit(a, 'COMPLETE') as { refused: string[] }).refused).toContain('outcomeEvidence');
+    const done = { ...a, outcomeEvidence: 'Deploy 1 reached Fly and the revert is live', verification: { by: a.responsible, ref: 'run 1 on production', detail: 'checked by the same resource' } };
+    expect(admit(done, 'COMPLETE')).toEqual({ ok: true });
+    expect((admit(done, 'VERIFY') as { refused: string[] }).refused[0]).toMatch(/independent/);
+    expect(admit({ ...done, verification: { ...done.verification, by: 'engineering watch' } }, 'VERIFY')).toEqual({ ok: true });
+  });
+
+  it('an unknown becomes an experiment admitted on its own record, so learning never deadlocks', async () => {
+    const { assignmentOf } = await import('../bench/engineering/survey.ts');
+    const { admit } = await import('../bench/engineering/assignment.ts');
+    const { SYSTEMS } = await import('../bench/engineering/systems.ts');
+    const e = assignmentOf(SYSTEMS[0]!, 'Plans are reliable.', { responsibility: 'Plans are reproducible across runs', status: 'UNTESTED', evidence: '', divergence: '', mechanism: 'unknown', correction: '', verification: '', ownerPaths: [], knownAs: null }, [], null);
+    expect(e.route).toBe('EXPERIMENT');
+    expect(e.experiment?.decisionItChanges).toBeTruthy();
+    expect(admit(e, 'DISPATCH')).toEqual({ ok: true });
+  });
+
+  it('a prediction is kept beside the actual result, and the comparison is computed', async () => {
+    const { settle, predictionError } = await import('../bench/engineering/assignment.ts');
+    const a = await base();
+    const yes = { ...a, prediction: { ...a.prediction, expectsToSolve: 'YES' as const, durationMinutes: 30 } };
+    const after = settle(yes, { outcome: 'FAILED', durationMinutes: 90, evidence: 'rejected by the hidden check', at: 'now' });
+    expect(after.prediction).toEqual(yes.prediction);
+    expect(predictionError(after.prediction, after.results[0]!)).toEqual({ capability: 'OVERESTIMATED', durationErrorMinutes: 60 });
+  });
+
+  it('a divergence is known only when a record id is cited or its text repeats a record; otherwise it is independent', async () => {
+    const { knownAs } = await import('../bench/engineering/survey.ts');
+    const brain = { deficiencies: [{ id: 'dfx_1', intervention: 'ENGINEERING', title: 'Routines pool idle beside executable work', observed: 'routines pool idle executable work surfaces', ownerPaths: [] }], capacity: null, inventory: [], engineering: [] };
+    const records = { deficiencies: brain.deficiencies, inventory: [], engineering: [] };
+    expect(knownAs({ divergence: 'x', evidence: 'see dfx_1', knownAs: null }, records, brain)).toBe('dfx_1');
+    expect(knownAs({ divergence: 'The routines pool sits idle beside executable work', evidence: '', knownAs: null }, records, brain)).toBe('dfx_1');
+    expect(knownAs({ divergence: 'Coordinator reports are never delivered after a restart', evidence: '', knownAs: 'dfx_9' }, records, brain)).toBeNull();
+  });
+});

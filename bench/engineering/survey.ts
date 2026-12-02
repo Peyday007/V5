@@ -1,0 +1,427 @@
+/**
+ * The engineering survey: whole-system diagnosis by the server itself (release 02, §3).
+ *
+ *   npx tsx bench/engineering/survey.ts [--systems a,b] [--lane free|gpu] [--commission N] [--concurrency 4]
+ *
+ * For every existing system (`systems.ts`) it gathers, without being told what is wrong:
+ *   - the governing objective, from the documents the owner's words live in;
+ *   - the code that implements it (file names);
+ *   - production evidence: Brain's own rows (deficiencies, capacity pools, open findings, the engineering it
+ *     commissioned — read on the deployed Brain over the operator terminal, read-only) and the forge (each
+ *     workflow's recent conclusions and its latest failing job and step);
+ * and has a server-side model state the system's material responsibilities, which are fulfilled, partly
+ * fulfilled, not fulfilled or never tested, where behaviour diverges, the mechanism, the correction and the
+ * evidence that would show it works. Code, not the model, decides which divergences carry evidence, which
+ * were already in Brain's records (known) and which the survey found itself (independent).
+ *
+ * Each divergence becomes an assignment with the full record (`assignment.ts`) and a prediction from the
+ * measured route capability. An assignment whose record is incomplete is refused at dispatch, printed as
+ * such, and not dispatched. A FACTORY assignment is commissioned through the same door the watch uses
+ * (`scripts/engineering-delegate.sh`), bounded by `--commission`; Brain's rules decide what it becomes.
+ *
+ * Prints `ENGINEERING-SURVEY <json>` (one per system), `ENGINEERING-ASSIGNMENT <json>` (one per assignment)
+ * and `ENGINEERING-SURVEY-SUMMARY <json>`.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { chatFor, type ChatFn } from '../../server/services/cheap/modelBench.ts';
+import { admit, type AssignmentRecord, type Route } from './assignment.ts';
+import { ROUTE_CAPABILITY, SYSTEMS, type SystemSpec } from './systems.ts';
+
+export interface Responsibility {
+  responsibility: string;
+  status: 'FULFILLED' | 'PARTIAL' | 'NOT_FULFILLED' | 'UNTESTED';
+  evidence: string;
+  divergence: string;
+  mechanism: string;
+  correction: string;
+  verification: string;
+  ownerPaths: string[];
+  knownAs: string | null;
+}
+
+export interface BrainEvidence {
+  deficiencies: { id: string; intervention: string; title: string; observed: string; ownerPaths: string[] }[];
+  capacity: unknown;
+  inventory: { id: string; status: string; severity: string; capability: string; symptom: string; owner: string | null }[];
+  engineering: { candidateId: string; title: string; status: string; factory: unknown }[];
+}
+
+function arg(name: string): string | undefined {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+function sh(command: string, env: Record<string, string>, timeoutMs = 600_000): { status: number | null; out: string } {
+  const r = spawnSync('bash', ['-lc', command], { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? '', ...env } });
+  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
+}
+
+/** Brain's own rows, read on the deployed Brain. The deployed script when it is there, else this checkout's copy. */
+export function readBrainEvidence(): BrainEvidence | null {
+  const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
+  const token = process.env['FLY_API_TOKEN'];
+  if (!app || !token) return null;
+  const b64 = Buffer.from(readFileSync('scripts/engineering-survey.ts', 'utf8')).toString('base64');
+  const inner = `cd /app && if [ ! -f scripts/engineering-survey.ts ]; then echo ${b64} | base64 -d > scripts/.engineering-survey.ts; f=scripts/.engineering-survey.ts; else f=scripts/engineering-survey.ts; fi; env BRAIN_DATABASE_POOL_SIZE=1 timeout 300 node --import tsx $f; rm -f scripts/.engineering-survey.ts`;
+  const r = sh(`timeout 420 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 450_000);
+  const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
+  if (!m) {
+    console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail: r.out.slice(-300) })}`);
+    return null;
+  }
+  const raw = JSON.parse(m[1]!) as Record<string, unknown>;
+  const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+  return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']) };
+}
+
+interface WorkflowHealth {
+  name: string;
+  runs: number;
+  failures: number;
+  last: string | null;
+  latestFailure: { url: string; at: string; failedJobs: string[] } | null;
+}
+
+/** Each workflow's recent conclusions on the canonical branch, and its latest failure's failing jobs and steps. */
+export async function readWorkflows(names: string[], repo: string, token: string, fetchImpl: typeof fetch = fetch): Promise<WorkflowHealth[]> {
+  if (!repo || !token || names.length === 0) return [];
+  const headers = { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' };
+  const res = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs?branch=production&status=completed&per_page=100`, { headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  if (!res?.ok) return [];
+  const runs = ((await res.json()) as { workflow_runs?: { id: number; name: string; conclusion: string | null; html_url: string; created_at: string }[] }).workflow_runs ?? [];
+  const out: WorkflowHealth[] = [];
+  for (const name of names) {
+    const mine = runs.filter((r) => r.name === name).slice(0, 12);
+    const fail = mine.find((r) => r.conclusion === 'failure');
+    let failedJobs: string[] = [];
+    if (fail) {
+      const jobs = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs/${fail.id}/jobs?per_page=50`, { headers, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+      if (jobs?.ok) {
+        const body = (await jobs.json()) as { jobs?: { name: string; conclusion: string | null; steps?: { name: string; conclusion: string | null }[] }[] };
+        failedJobs = (body.jobs ?? []).filter((j) => j.conclusion === 'failure').map((j) => `${j.name}: ${(j.steps ?? []).filter((s) => s.conclusion === 'failure').map((s) => s.name).join(', ')}`);
+      }
+    }
+    out.push({ name, runs: mine.length, failures: mine.filter((r) => r.conclusion === 'failure').length, last: mine[0]?.conclusion ?? null, latestFailure: fail ? { url: fail.html_url, at: fail.created_at, failedJobs } : null });
+  }
+  return out;
+}
+
+/** The governing objective's text: each document (or `file#N` architecture section), most authoritative first, bounded. */
+export function objectiveText(spec: SystemSpec, root = '.', max = 14_000): string {
+  const parts: string[] = [];
+  for (const ref of spec.objectives) {
+    const [file, section] = ref.split('#');
+    const path = join(root, file!);
+    if (!existsSync(path)) continue;
+    let body = readFileSync(path, 'utf8');
+    if (section) {
+      const start = body.indexOf(`\n## ${section}. `);
+      if (start < 0) continue;
+      const end = body.indexOf('\n## ', start + 5);
+      body = body.slice(start, end < 0 ? undefined : end);
+    }
+    parts.push(`=== ${ref} ===\n${body.trim()}`);
+  }
+  return parts.join('\n\n').slice(0, max);
+}
+
+/** The implementation's file names (the model names owner paths from these, not from memory). */
+export function codeIndex(spec: SystemSpec, root = '.', max = 120): string[] {
+  const out: string[] = [];
+  const walk = (p: string): void => {
+    if (out.length >= max || !existsSync(join(root, p))) return;
+    if (statSync(join(root, p)).isFile()) {
+      out.push(p);
+      return;
+    }
+    for (const e of readdirSync(join(root, p)).sort()) if (!e.startsWith('.') || p === '.claude') walk(`${p}/${e}`);
+  };
+  for (const c of spec.code) walk(c);
+  return out;
+}
+
+/** The Brain records that bear on a system, by its keywords. */
+export function relevantRecords(spec: SystemSpec, brain: BrainEvidence | null): { deficiencies: BrainEvidence['deficiencies']; inventory: BrainEvidence['inventory']; engineering: BrainEvidence['engineering'] } {
+  if (!brain) return { deficiencies: [], inventory: [], engineering: [] };
+  const hit = (s: string) => spec.keywords.test(s);
+  return {
+    deficiencies: brain.deficiencies.filter((d) => hit(`${d.title} ${d.observed} ${d.ownerPaths.join(' ')}`) || d.ownerPaths.some((p) => spec.code.some((c) => p.startsWith(c)))).slice(0, 12),
+    inventory: brain.inventory.filter((i) => hit(`${i.capability} ${i.symptom}`)).slice(0, 12),
+    engineering: brain.engineering.filter((e) => hit(e.title)).slice(0, 8),
+  };
+}
+
+const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
+function overlap(a: string, b: string): number {
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return 0;
+  let n = 0;
+  for (const w of x) if (y.has(w)) n += 1;
+  return n / Math.min(x.size, y.size);
+}
+
+/**
+ * Whether Brain's records already named a divergence — decided by code, not the model's say-so: a record id
+ * cited in it, or a record whose text it substantially repeats. Anything else the survey found itself.
+ */
+export function knownAs(r: Pick<Responsibility, 'divergence' | 'evidence' | 'knownAs'>, records: ReturnType<typeof relevantRecords>, all: BrainEvidence | null): string | null {
+  const text = `${r.divergence} ${r.evidence}`;
+  const ids = [...(all?.deficiencies ?? []).map((d) => d.id), ...(all?.inventory ?? []).map((i) => i.id), ...(all?.engineering ?? []).map((e) => e.candidateId)];
+  const cited = ids.find((id) => text.includes(id));
+  if (cited) return cited;
+  for (const d of records.deficiencies) if (overlap(r.divergence, `${d.title} ${d.observed}`) >= 0.45) return d.id;
+  for (const i of records.inventory) if (overlap(r.divergence, `${i.capability} ${i.symptom}`) >= 0.45) return i.id;
+  return null;
+}
+
+const REPORT_TOOL = {
+  type: 'function',
+  function: {
+    name: 'report_system',
+    description: "Report the system's governing purpose and every material responsibility with its status.",
+    parameters: {
+      type: 'object',
+      properties: {
+        purpose: { type: 'string', description: 'What the system is supposed to accomplish, from its governing objective.' },
+        responsibilities: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              responsibility: { type: 'string', description: 'One material responsibility, stated as an observable outcome.' },
+              status: { type: 'string', enum: ['FULFILLED', 'PARTIAL', 'NOT_FULFILLED', 'UNTESTED'] },
+              evidence: { type: 'string', description: 'The production evidence the status rests on, quoting it (ids, numbers, workflow names). UNTESTED when none bears on it.' },
+              divergence: { type: 'string', description: 'Where actual behaviour departs from the responsibility; empty when FULFILLED.' },
+              mechanism: { type: 'string', description: 'The underlying mechanism that causes the divergence, or "unknown".' },
+              correction: { type: 'string', description: 'The engineering change that would correct it.' },
+              verification: { type: 'string', description: 'The observable evidence that would establish the correction works.' },
+              owner_paths: { type: 'array', items: { type: 'string' }, description: 'Files from the implementation list that own the behaviour.' },
+              known_as: { type: 'string', description: 'The id of a Brain record that already names this divergence, or empty.' },
+            },
+            required: ['responsibility', 'status', 'evidence'],
+          },
+        },
+      },
+      required: ['purpose', 'responsibilities'],
+    },
+  },
+};
+
+export function promptFor(spec: SystemSpec, objective: string, files: string[], records: ReturnType<typeof relevantRecords>, workflows: WorkflowHealth[], capacity: unknown): string {
+  return [
+    `You are the engineering lead responsible for Brain's "${spec.name}". Nobody will tell you what is wrong with it: establish it from the evidence below.`,
+    'Read the governing objective and list the system\'s complete MATERIAL responsibilities (6 to 14), each as an observable outcome. For each, decide from the production evidence whether it is FULFILLED, PARTIAL, NOT_FULFILLED or UNTESTED (no evidence bears on it — say so rather than guessing). For anything not FULFILLED state the divergence, its underlying mechanism (or "unknown"), the correction, the evidence that would prove the correction works, and the owner files from the implementation list. Cite record ids, numbers and workflow names exactly; never invent evidence. Call report_system once.',
+    `\nGOVERNING OBJECTIVE:\n${objective}`,
+    `\nIMPLEMENTATION FILES (${files.length}):\n${files.join('\n')}`,
+    `\nBRAIN'S OWN RECORDS THAT BEAR ON IT (deficiencies its detectors raised, open findings, commissioned engineering):\n${JSON.stringify(records).slice(0, 7000)}`,
+    `\nWORKFLOWS ON THE CANONICAL BRANCH (last runs):\n${JSON.stringify(workflows).slice(0, 2500)}`,
+    `\nCAPACITY POOLS (measured):\n${JSON.stringify(capacity).slice(0, 2000)}`,
+  ].join('\n');
+}
+
+/** The model's report, normalized; a responsibility without evidence or with an unknown status is dropped. */
+export function parseReport(args: Record<string, unknown> | null): { purpose: string; responsibilities: Responsibility[] } | null {
+  if (!args || typeof args['purpose'] !== 'string' || !Array.isArray(args['responsibilities'])) return null;
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const out: Responsibility[] = [];
+  for (const raw of args['responsibilities'] as Record<string, unknown>[]) {
+    const status = str(raw['status']).toUpperCase();
+    if (!['FULFILLED', 'PARTIAL', 'NOT_FULFILLED', 'UNTESTED'].includes(status) || !str(raw['responsibility'])) continue;
+    out.push({
+      responsibility: str(raw['responsibility']).slice(0, 400),
+      status: status as Responsibility['status'],
+      evidence: str(raw['evidence']).slice(0, 800),
+      divergence: str(raw['divergence']).slice(0, 800),
+      mechanism: str(raw['mechanism']).slice(0, 600),
+      correction: str(raw['correction']).slice(0, 600),
+      verification: str(raw['verification']).slice(0, 500),
+      ownerPaths: Array.isArray(raw['owner_paths']) ? (raw['owner_paths'] as unknown[]).filter((p): p is string => typeof p === 'string').slice(0, 8) : [],
+      knownAs: str(raw['known_as']) || null,
+    });
+  }
+  return { purpose: str(args['purpose']).slice(0, 800), responsibilities: out };
+}
+
+/** The route an engineering divergence takes: an experiment when its mechanism or owner is not known, else Factory. */
+export function routeOf(r: Responsibility, files: string[]): Route {
+  const owned = r.ownerPaths.filter((p) => files.includes(p) || existsSync(p));
+  if (r.status === 'UNTESTED') return 'EXPERIMENT';
+  if (!owned.length || !r.mechanism || /^unknown/i.test(r.mechanism)) return 'EXPERIMENT';
+  return 'FACTORY';
+}
+
+/** The assignment a divergence becomes, with its whole record and a prediction from the route's measured capability. */
+export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibility, files: string[], known: string | null, now = new Date()): AssignmentRecord {
+  const route = routeOf(r, files);
+  const cap = ROUTE_CAPABILITY[route];
+  const id = `asg-${spec.id}-${Buffer.from(r.responsibility).toString('base64url').slice(0, 10)}`;
+  const problem = r.divergence || `${r.responsibility}: status ${r.status}, never shown to hold`;
+  return {
+    id,
+    system: spec.name,
+    route,
+    governingObjective: `${purpose} — responsibility: ${r.responsibility} (from ${spec.objectives.join(', ')})`,
+    problem,
+    evidence: r.evidence || `No production evidence bears on it (${r.status}): that absence is what the experiment resolves.`,
+    intendedOutcome: r.responsibility,
+    demonstratedCapabilities: cap.demonstrated,
+    unprovenCapabilities: cap.unproven,
+    approach: route === 'EXPERIMENT' ? `Establish whether "${r.responsibility}" holds and what owns it before changing code.` : r.correction,
+    ownerPaths: r.ownerPaths.filter((p) => files.includes(p) || existsSync(p)),
+    responsible: route === 'FACTORY' ? 'Factory (Brain campaign → Claude Code routine workers)' : 'engineering survey experiment (server-side)',
+    dependencies: route === 'FACTORY' ? ['Factory line has a free surface', 'release lane (Deploy reaches Fly)'] : [],
+    estimatedMinutes: cap.medianMinutes,
+    estimatedResources: route === 'FACTORY' ? 'one Factory campaign (Claude Code subscription routines), CI minutes' : 'one runner, free-lane model calls',
+    acceptance: r.verification || `Production evidence shows "${r.responsibility}" holds.`,
+    verificationMethod: route === 'FACTORY' ? 'the watch judges the campaign branch itself (case, typecheck, transitive tests) and Brain measures the metric after release' : 'a measurement against production rows or workflows, recorded with its numbers',
+    progress: 'DISCOVERED by the engineering survey',
+    blockers: [],
+    results: [],
+    discovery: { independent: known === null, knownAs: known },
+    prediction: {
+      expectsToSolve: cap.expects,
+      basis: cap.basis,
+      difficulty: route === 'EXPERIMENT' ? 'MEDIUM' : 'HIGH',
+      durationMinutes: cap.medianMinutes || 1,
+      resources: route === 'FACTORY' ? 'one Factory campaign' : 'one GitHub runner and free-lane calls',
+      dependencies: route === 'FACTORY' ? ['release lane'] : [],
+      uncertainties: [r.mechanism && !/^unknown/i.test(r.mechanism) ? `the stated mechanism (${r.mechanism.slice(0, 120)}) is the model's, not yet reproduced` : 'the mechanism is unknown', ...cap.unproven.slice(0, 1)],
+      madeAt: now.toISOString(),
+    },
+    ...(route === 'EXPERIMENT'
+      ? {
+          experiment: {
+            unknown: `whether "${r.responsibility}" holds in production, and what owns it`,
+            whyItMatters: `it is a material responsibility of the ${spec.name} (${r.status})`,
+            experiment: r.verification || `measure "${r.responsibility}" on production rows and workflow runs`,
+            expectedMinutes: 60,
+            expectedResources: 'one runner and read-only production queries',
+            success: 'a measurement that shows it holds, or a reproduced divergence with its owner files',
+            failure: 'no measurement can be taken: recorded as UNKNOWN with the reason',
+            decisionItChanges: 'whether an engineering assignment is commissioned for it, and to whom',
+          },
+        }
+      : {}),
+  };
+}
+
+async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | null, workflows: WorkflowHealth[], capacity: unknown) {
+  const started = Date.now();
+  const objective = objectiveText(spec);
+  const files = codeIndex(spec);
+  const records = relevantRecords(spec, brain);
+  const prompt = promptFor(spec, objective, files, records, workflows, capacity);
+  let parsed: ReturnType<typeof parseReport> = null;
+  let error: string | null = null;
+  for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
+    const r = await chat([{ role: 'user', content: prompt }], [REPORT_TOOL], 6000, 'report_system');
+    error = r.error;
+    parsed = parseReport(r.toolCalls.find((c) => c.name === 'report_system')?.args ?? null);
+  }
+  return { spec, objectiveChars: objective.length, files, records, parsed, error, ms: Date.now() - started };
+}
+
+/** At most `n` at a time, in order. */
+async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  }));
+  return out;
+}
+
+async function main(): Promise<void> {
+  const { endpointFor } = await import('./run.ts');
+  const only = arg('systems')?.split(',');
+  const systems = SYSTEMS.filter((s) => !only || only.includes(s.id));
+  const lane = arg('lane') ?? 'free';
+  const endpoint = endpointFor(lane);
+  const chat = chatFor(endpoint, fetch, 300_000);
+  const started = Date.now();
+
+  const brain = readBrainEvidence();
+  const workflows = await readWorkflows([...new Set(systems.flatMap((s) => s.workflows))], process.env['GITHUB_REPOSITORY'] ?? '', process.env['GITHUB_TOKEN'] ?? '');
+  console.log(`ENGINEERING-SURVEY-EVIDENCE ${JSON.stringify({ brain: brain ? { deficiencies: brain.deficiencies.length, inventory: brain.inventory.length, engineering: brain.engineering.length } : null, workflows: workflows.map((w) => `${w.name} ${w.failures}/${w.runs} failed, last ${w.last}`) })}`);
+
+  const results = await pool(systems, Math.max(1, Number(arg('concurrency') ?? 4)), (spec) =>
+    surveyOne(spec, chat, brain, workflows.filter((w) => spec.workflows.includes(w.name)), brain?.capacity ?? null),
+  );
+
+  const assignments: AssignmentRecord[] = [];
+  for (const r of results) {
+    const counts = { FULFILLED: 0, PARTIAL: 0, NOT_FULFILLED: 0, UNTESTED: 0 };
+    let independent = 0;
+    let known = 0;
+    for (const resp of r.parsed?.responsibilities ?? []) {
+      counts[resp.status] += 1;
+      if (resp.status === 'FULFILLED') continue;
+      // A divergence the model asserts without evidence is not a discovery.
+      if (resp.status !== 'UNTESTED' && resp.evidence.length < 20) continue;
+      const k = knownAs(resp, r.records, brain);
+      if (k) known += 1;
+      else independent += 1;
+      assignments.push(assignmentOf(r.spec, r.parsed!.purpose, resp, r.files, k));
+    }
+    console.log(
+      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: r.parsed?.responsibilities ?? [], counts, discoveries: { independent, known } })}`,
+    );
+  }
+
+  // Dispatch: the record is the gate. A refused assignment is printed with what it lacks and not dispatched.
+  const maxCommission = Math.max(0, Number(arg('commission') ?? 0));
+  let commissioned = 0;
+  const refused: { id: string; refused: string[] }[] = [];
+  const { delegate } = await import('./watch.ts');
+  for (const a of assignments) {
+    const gate = admit(a, 'DISPATCH');
+    if (!gate.ok) {
+      refused.push({ id: a.id, refused: gate.refused });
+      console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...a, progress: 'REFUSED AT DISPATCH: record incomplete', blockers: gate.refused })}`);
+      continue;
+    }
+    let dispatched: unknown = null;
+    if (a.route === 'FACTORY' && commissioned < maxCommission && process.env['FLY_API_TOKEN']) {
+      dispatched = delegate({
+        caseId: a.id,
+        title: `${a.system}: ${a.problem}`.slice(0, 160),
+        problem: `${a.problem}\nGoverning objective: ${a.governingObjective}`.slice(0, 3000),
+        evidence: a.evidence,
+        cause: null,
+        ownerPaths: a.ownerPaths ?? [],
+        acceptance: a.acceptance,
+        attempts: 2,
+        runId: process.env['GITHUB_RUN_ID'] ?? 'local',
+      });
+      commissioned += 1;
+    }
+    console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...a, progress: dispatched ? 'DISPATCHED to Factory' : a.progress, results: dispatched ? [{ outcome: 'PENDING', durationMinutes: null, evidence: JSON.stringify(dispatched).slice(0, 400), at: new Date().toISOString() }] : [] })}`);
+  }
+  const understood = results.filter((r) => r.parsed).length;
+  console.log(
+    `ENGINEERING-SURVEY-SUMMARY ${JSON.stringify({
+      systems: results.length,
+      understood,
+      minutes: Math.round((Date.now() - started) / 600) / 100,
+      assignments: assignments.length,
+      independent: assignments.filter((a) => a.discovery.independent).length,
+      known: assignments.filter((a) => !a.discovery.independent).length,
+      byRoute: assignments.reduce<Record<string, number>>((m, a) => ((m[a.route] = (m[a.route] ?? 0) + 1), m), {}),
+      refusedAtDispatch: refused.length,
+      commissioned,
+    })}`,
+  );
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => {
+    console.log(`ENGINEERING-SURVEY-FAILED ${String((e as Error)?.message ?? e).slice(0, 400)}`);
+    process.exit(1);
+  });
+}

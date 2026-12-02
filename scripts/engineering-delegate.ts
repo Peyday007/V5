@@ -43,7 +43,10 @@ export function diagnosisOf(h: Handoff) {
     cause: h.cause && h.cause.trim().length >= 20 ? h.cause.trim() : null,
     ownerPaths: h.ownerPaths.slice(0, 8),
     recurrence: Math.max(2, h.attempts),
-    expectedBenefit: `Feasibility benchmark case ${h.caseId} passes, so plans stop treating a hypothetical answer to a constraint as available.`,
+    // A survey assignment (asg-…) carries its own outcome; a watch case is a feasibility benchmark case.
+    expectedBenefit: h.caseId.startsWith('asg-')
+      ? `The intended outcome holds on production: ${h.acceptance}`.slice(0, 600)
+      : `Feasibility benchmark case ${h.caseId} passes, so plans stop treating a hypothetical answer to a constraint as available.`,
     acceptance: h.acceptance,
     metric: null,
     blocksGoal: false,
