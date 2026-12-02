@@ -305,3 +305,57 @@ the owner's goal project on four free-lane slots (research allocation owner); Fa
 connector recovery probe's own schedule); `waitingBecause` on the diagnose path; `watchIdle({ continueWork: true })`
 bypassing the no-overlap guard (manual command only).
 
+
+## 17. ed24586 on production; the recovery drill run there (admin run 46946013562, 18:59Z)
+
+**Release.** Deploy 46908494147 (4f4efca) failed its SQLite gate on `tests/investmentCommitteeWorld.test.ts` — a
+failure already present at 1e1cc75 and absent at 218d473, bisected to 17db88b (#1530, a `NO_SUPPLIER` filter in
+`goals/pathways.ts` `combine()`, merged as "watch, unreviewed"). The gate is the canonical branch's release path for
+every session, so the filter was reverted (#1536) rather than the test edited; its owner can bring it back with the
+committee test it broke. Deploy 46922391955 (94ac61f) then failed Postgres shard 5 on this program's own
+`dispatchTickStuck` test: a Postgres tick outlasted the 400 ms windows between which the test stopped the dispatcher,
+so the clean settle that closes the findings was never observed. The test now keeps one dispatcher running until both
+findings close (≤30 s) (#1537). Deploy 46930362373 released ed24586 (#1534 + #1536 + #1537), 16:59Z; production has
+since advanced to 1b4c3e7, which contains it.
+
+**The drill, on production.** `execution demonstrate` (Capability Lab RECOVERY_DRILL, TECHNICAL project
+`execution-recovery-drill`, SYNTHETIC_ECHO, zero spend, no Routine, no live work): experiment cex_70ec9d0cf7aa4b5ab670
+COMPLETE — worker `execution-drill-abandoner` claims and stops; after the 6 s lease, `execution-drill-rescuer` takes the
+expired lease over; the abandoner's late completion is refused (STALE_GENERATION); a completion after cancellation is
+refused. Measured beside it (24 h): consumption checked 54, consumed 2, stranded 0, not owed 52, succeeded after a
+retaken lease 234; recovery investigated 74, resumed 2, verified 9, repaired 0, reopened 0; supervision fresh (dispatch
+18:59:47Z, Russell 18:47Z, planning continuation 18:39Z, 7 goals in the hour).
+
+**Steady state** (run 46919979253, 15:55Z, first full hour on 218d473): operator-held routing refusals 64 in the hour
+(508 the hour before, counted across the restart — the backstop spread holds); handoffs: 0 packets past the 6 h sweep
+window.
+
+**The seventh evaluation (19:10Z) rejected on one remaining point, and it is answered here.** Findings 1, 3 and 4 of
+the sixth were judged resolved, with `supervision_stale` open at 19:00Z judged expected lag across the 18:5xZ
+restart (detection and closure both run in the Russell tick's idle-watch pass), not a closing-path defect. Finding 2
+was not: `executionInvestigations` read *every* goal-less ENGINEERING investigation, so on production a referee
+REJECTED verdict on a Factory release (`factory_release`), an operator run's failure (`operator:run`) and a coordinator
+finding the coordinator already routes (`coordinator:OPERATOR_TOOLS_UNAVAILABLE`) would each have become an
+`EXECUTION:` candidate scoped to the dispatcher — repair work aimed at the wrong owner, occupying the dispatcher's one
+objective slot. Now:
+
+- the route reads only `EXECUTION_OPERATIONS` (the operations the execution path itself records and closes:
+  the three tick defects, idle-with-executable-work, stale supervision), and `executionDefectWeaknesses` refuses any
+  other operation — no dispatcher fallback scope remains;
+- the report's `recovery` counts those same operations and reads a close whichever cycle recorded it, as
+  `executionFindingState` does; other goal-less findings are named in `recovery.ownedElsewhere`, not counted as
+  execution recovery;
+- the report says whether the repair route can act (`recovery.repairRouteEnabled`, the improvement loop's switch);
+- a pool read that throws no longer skips the supervision verify in `brainUtilization`.
+
+Pinned by `tests/brainUtilization.test.ts` (a `factory_release` investigation is neither read nor raised; a SHARED-cycle
+VERIFIED closes the report's finding; `operator:run` is named elsewhere, not open).
+
+**Re-reading after the next Russell pass (run 46951083920, 19:22Z) — a defect, repaired.** `supervision_stale` was
+still open with supervision reading fresh, and verified rose 9 → 11: it was being closed and raised again. Cause: a
+Russell tick runs for many minutes (ticks ended 18:47Z and 19:18Z) and stamps `last_ran_at` only when it ends, so the
+idle-watch pass *inside* a tick read the previous tick's end, saw more than 30 minutes, and reported Russell stale while
+Russell was running it — every long tick raised a finding against itself. The reading now takes the later of the tick
+claim (`updated_at`) and its end: Russell is stale only when no tick has started or finished within the bound. Pinned by
+`tests/brainUtilization.test.ts` (a tick claimed a minute ago after one that ended 40 minutes ago reads alive; neither
+within the bound reads stale).

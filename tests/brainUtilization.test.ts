@@ -368,6 +368,8 @@ describe('an execution defect its continuation does not clear is routed to repai
     );
     expect(out.map((w) => w.key).sort()).toEqual(['EXECUTION:dispatch_tick_abandoned', 'EXECUTION:dispatch_tick_stuck']);
     expect(out.every((w) => w.metric === 'AUTO_RECOVERY_RATE' && w.mutationScope.length > 0)).toBe(true);
+    // A goal-less finding the execution path does not own (a referee verdict, an operator run) raises nothing here.
+    expect(executionDefectWeaknesses([{ ...base, operation: 'factory_release', lastAt: ago(2 * 3_600_000) }], now)).toEqual([]);
   });
 
   it('reads the rows, and a delivered repair resumes the work, is verified after its watch, or reopens on recurrence', async () => {
@@ -377,6 +379,9 @@ describe('an execution defect its continuation does not clear is routed to repai
     await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation: 'dispatch_tick_failed', message: 'a tick threw', classification: null });
     const rows = await executionInvestigations(new Date(Date.now() - 3_600_000).toISOString());
     expect(rows.find((r) => r.operation === 'dispatch_tick_failed')?.occurrences).toBe(1);
+    // Only the execution route's own operations are read: other goal-less findings have their own owners.
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'factory_release', message: 'referee REJECTED', classification: null });
+    expect((await executionInvestigations(new Date(Date.now() - 3_600_000).toISOString())).map((r) => r.operation)).not.toContain('factory_release');
     const candidate = { id: 'imp_exec_test', weaknessKey: 'EXECUTION:dispatch_tick_failed', deliveredRef: 'pr:1', deliveredAt: new Date().toISOString() };
     expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(true);
     expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(false);
@@ -437,5 +442,31 @@ describe('downstream consumption and recovery are measured in the execution repo
     expect(recovery.investigated).toBeGreaterThanOrEqual(1);
     expect(recovery.resumed).toBeGreaterThanOrEqual(1);
     expect(recovery.open).toContain('dispatch_tick_failed');
+    // A close recorded under another cycle still closes the finding in the report, as it does in executionFindingState.
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', operation: 'dispatch_tick_failed', detail: 'closed elsewhere' });
+    const closed = (await executionLifecycle(new Date(), 0)).recovery;
+    expect(closed.open).not.toContain('dispatch_tick_failed');
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'operator:run', message: 'synthetic', classification: null });
+    const named = (await executionLifecycle(new Date(), 0)).recovery;
+    expect(named.open).not.toContain('operator:run');
+    expect(named.ownedElsewhere).toContain('operator:run');
+  });
+});
+
+describe('a Russell tick in progress is not read as stopped supervision (seventh evaluation)', () => {
+  it('reads alive from the tick claim when the previous tick ended past the bound', async () => {
+    await freshProject();
+    const { claimCycle, getCycle } = await import('../server/repos/russellCycle.ts');
+    await claimCycle({ owner: 'test-russell' });
+    expect(await getCycle()).not.toBeNull();
+    const ended = new Date(Date.now() - 40 * 60_000).toISOString();
+    // The previous tick ended 40 min ago and the current one was claimed 40 min ago too: stopped.
+    await getDb().run('UPDATE russell_cycle SET last_ran_at = ?, updated_at = ?', [ended, ended]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).toMatch(/no Russell tick started or finished since/);
+    // A tick claimed a minute ago is running: alive, though the last one to finish ended 40 min ago.
+    await getDb().run('UPDATE russell_cycle SET updated_at = ?', [new Date(Date.now() - 60_000).toISOString()]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).not.toMatch(/Russell/);
   });
 });

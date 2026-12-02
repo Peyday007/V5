@@ -15,6 +15,7 @@ import { getDb } from '../db/database.ts';
 import { newId, nowIso } from './util.ts';
 import type { FailureEventRow } from '../domain/types.ts';
 import type { EventKind, ExecutionInvestigation, FailureEventView, OpenInvestigation, FailureClass, Cycle } from '../domain/failureMemory.ts';
+import { EXECUTION_OPERATIONS } from '../domain/failureMemory.ts';
 
 export interface FailureEventInput {
   mechanismId?: string | null;
@@ -165,20 +166,22 @@ export async function priorInvestigations(goalId: string | null, failureCode: st
  * operation since `sinceIso`, with when each was last closed and how many episodes were closed in the window. What the
  * improvement loop's execution-defect detector reads (`executionDefectWeaknesses`).
  */
-export async function executionInvestigations(sinceIso: string): Promise<ExecutionInvestigation[]> {
+export async function executionInvestigations(sinceIso: string, operations: readonly string[] = EXECUTION_OPERATIONS): Promise<ExecutionInvestigation[]> {
+  if (operations.length === 0) return [];
+  const marks = operations.map(() => '?').join(', ');
   const rows = await getDb().all<{ operation: string; detail: string | null; n: number | string; first_at: string; last_at: string }>(
     `SELECT operation, MAX(detail) AS detail, SUM(occurrences) AS n, MIN(first_at) AS first_at, MAX(last_at) AS last_at
        FROM failure_events
-      WHERE kind = 'INVESTIGATION' AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IS NOT NULL AND last_at >= ?
+      WHERE kind = 'INVESTIGATION' AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
       GROUP BY operation`,
-    [sinceIso],
+    [...operations, sinceIso],
   );
   if (rows.length === 0) return [];
   const closes = await getDb().all<{ operation: string; kind: string; n: number | string; last_at: string }>(
     `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last_at FROM failure_events
-      WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED') AND goal_id IS NULL AND operation IS NOT NULL AND last_at >= ?
+      WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED') AND goal_id IS NULL AND operation IN (${marks}) AND last_at >= ?
       GROUP BY operation, kind`,
-    [sinceIso],
+    [...operations, sinceIso],
   );
   return rows.map((r) => {
     const of = (kind: string) => closes.find((c) => c.operation === r.operation && c.kind === kind);

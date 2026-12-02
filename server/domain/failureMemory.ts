@@ -908,6 +908,14 @@ const EXECUTION_SCOPE: Record<string, string[]> = {
 };
 
 /**
+ * The execution operations this route owns — the ones the execution path itself records and closes (RESUMED →
+ * VERIFIED). Other goal-less ENGINEERING investigations are not execution defects and have their own owners: a referee
+ * verdict on a Factory release is an enforced outcome (§128), the coordinator routes its own findings to improvement
+ * (§130), an operator run's failure is the operator's. Reading them here would send unrelated work at the dispatcher.
+ */
+export const EXECUTION_OPERATIONS: readonly string[] = Object.keys(EXECUTION_SCOPE);
+
+/**
  * The second route out of failure memory (assignment §5: detect, classify, investigate, route, verify): a goal-less
  * execution finding that its own continuation did not clear within its bound, or that keeps recurring, is engineering
  * work for the improvement loop — keyed `EXECUTION:<operation>`, so every recurrence is one candidate. A finding that
@@ -918,6 +926,8 @@ export function executionDefectWeaknesses(rows: readonly ExecutionInvestigation[
   const now = Date.parse(nowIso);
   const out: Weakness[] = [];
   for (const r of rows) {
+    const scope = EXECUTION_SCOPE[r.operation];
+    if (!scope) continue;
     const open = !(r.closedAt && r.closedAt >= r.lastAt);
     const stuckOpen = open && now - Date.parse(r.lastAt) >= EXECUTION_OPEN_BOUND_MS;
     const recurring = r.episodesClosed >= EXECUTION_RECURRING_EPISODES && r.occurrences >= EXECUTION_RECURRING_EPISODES;
@@ -929,8 +939,8 @@ export function executionDefectWeaknesses(rows: readonly ExecutionInvestigation[
       problem: `${r.detail.slice(0, 400)} (${r.occurrences} occurrence(s) ${r.firstAt} → ${r.lastAt}; ${r.episodesClosed} episode(s) verified cleared; ${open ? `open, ${r.resumedAt && r.resumedAt >= r.lastAt ? 'resumed' : 'not resumed'} since its last occurrence` : 'currently clear'})`,
       metric: 'AUTO_RECOVERY_RATE',
       downstreamMetric: 'OWNER_INTERVENTIONS_PER_DAY',
-      ownerComponent: (EXECUTION_SCOPE[r.operation] ?? ['server/services/dispatch/loop.ts'])[0]!.replace('/**', '/'),
-      mutationScope: EXECUTION_SCOPE[r.operation] ?? ['server/services/dispatch/**', 'server/services/engineering/watchdog.ts', 'tests/dispatch*.test.ts'],
+      ownerComponent: scope[0]!.replace('/**', '/'),
+      mutationScope: scope,
       frequency: r.occurrences,
       denominator: r.occurrences,
       scope: 'GENERAL',
