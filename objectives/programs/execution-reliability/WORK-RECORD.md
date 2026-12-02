@@ -365,7 +365,32 @@ within the bound reads stale).
 alive 22:09:06Z, `stale: false`); verified rose 11 → 23 and resumed 4 → 17 with `reopened: 0`. `factory_release` no
 longer appears; `coordinator:OPERATOR_TOOLS_UNAVAILABLE` and `operator:run` are reported under
 `recovery.ownedElsewhere`, and `recovery.repairRouteEnabled: true`. The one open execution finding is
-`dispatch_idle_with_executable_work`: 1,185 intents are BLOCKED on `NO_SURFACE_SERVES_THIS_PROJECT` (an operator
-write — a membership, Routine binding or fleet change — which Brain may not make), with the re-arm pass named as the
-transition owner; it is an owner intervention, not a defect in the execution path. Consumption: 65 checked, 0
+`dispatch_idle_with_executable_work`. *(Corrected by the eighth evaluation, below: this paragraph first blamed the
+1,185 operator-held intents, which the watchdog does not count.)* Consumption: 65 checked, 0
 stranded, 239 succeeded after a retake.
+
+**The eighth evaluation (22:2xZ) rejected, rightly, and the defect is repaired.** The open
+`dispatch_idle_with_executable_work` was not the operator-held intents (`idleCounts` excludes those): the same
+reading's idle-why named five BRAIN_IMPROVEMENT research bins in `prj_ac780d726f394a8ca81d`, READY at their generation,
+whose intents were ABANDONED on `SUPERSEDED` — two at 15/15, the re-arm ceiling. Cause: the tick claimed a due intent
+(charging an attempt) whose bin was inside its fire backoff (`dispatch_not_before`, set by an admission refusal), found
+`isDispatchable` false, and recorded `SUPERSEDED` with a retry of seconds — five ticks inside one backoff abandoned it,
+and each re-arm after the cool-off met the next refusal backoff the same way, until the ceiling. Past it nothing would
+fire for the bin again, the watchdog still counted it executable (so the finding could never close), and the lifecycle
+report showed it nowhere. The mechanism was named in `rearm.ts` and answered only by re-arming; now it is closed at its
+source:
+
+- the tick defers an intent whose bin is only waiting (fire backoff, or a goal hold) at the same generation, uncharged,
+  until the backoff ends (`FIRE_BACKOFF` / `HELD_BY_GOAL`), as a NO_CLAIMABLE_WORK intent is; `SUPERSEDED` is left
+  for a bin that really moved on;
+- one predicate, `exhaustedIntentSql` (`server/repos/bins.ts`), says when an intent has no re-arm left, read by
+  `dispatchExhaustedFor`, the re-arm pass, Factory's stranded resolver and line reading, the idle watchdog and the
+  lifecycle report — so none reads "executable" where another reads "exhausted";
+- a `SUPERSEDED` abandonment gets two more rounds (`SUPERSEDED_REARM_CEILING` = 25), which recovers the intents
+  production drove to 15 on this cause, still bounded;
+- an exhausted intent on a READY bin is not counted executable and is reported as `DISPATCH_EXHAUSTED`, BLOCKED, with
+  its lifting transition (a worker that checks in on its own starts a new generation); `reconcileBins` no longer says
+  "nothing answered" for a cause that was not a fire.
+
+Pinned by `tests/dispatchRearmStranded.test.ts` (the refusal path now waits uncharged and fires after the backoff; an
+intent at 15 on SUPERSEDED is re-armed and fired; at its own ceiling it is exhausted, not executable, and reported).

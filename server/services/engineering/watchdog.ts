@@ -10,7 +10,7 @@
  * intervention rather than a row every ten seconds.
  */
 import { getDb } from '../../db/database.ts';
-import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
+import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, exhaustedIntentSql, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
@@ -147,6 +147,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation AND ${exhaustedIntentSql('d.')})
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
@@ -594,6 +596,26 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     })
     .sort((a, b) => b.intents - a.intents);
 
+  /*
+   * An intent with no re-arm left on a bin still READY at its generation: nothing will fire for that bin again, so the
+   * idle reading does not count it executable (the dispatcher would never fire it) and it is named here instead of
+   * disappearing — BLOCKED, with the transitions that lift it.
+   */
+  const exhausted = await db.get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bins b JOIN bin_dispatch d ON d.bin_id = b.id AND d.lease_generation = b.lease_generation
+      WHERE b.state = 'READY' AND ${exhaustedIntentSql('d.')}`,
+  );
+  if (n(exhausted) > 0) {
+    deferred.push({
+      refusal: 'DISPATCH_EXHAUSTED',
+      waits: 'OPERATOR',
+      disposition: 'BLOCKED',
+      intents: n(exhausted),
+      nextAttemptAt: null,
+      nextTransitionOwner:
+        'no fire: the bin stays READY for a worker that checks in on its own, whose lease starts a new generation and a fresh intent; reconcileBins names each bin as DISPATCH_EXHAUSTED',
+    });
+  }
   const due = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_dispatch WHERE state = 'PENDING' AND next_attempt_at <= ?", [iso]);
   const sent = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_dispatch WHERE state = 'SENT' AND sent_at > ?", [new Date(now.getTime() - 30 * 60_000).toISOString()]);
   const binRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);

@@ -28,6 +28,12 @@
  *      intact, and its one intent is ABANDONED for a reason that was never
  *      about the work.
  *
+ * Step 3 is closed at its source since 2026-12-02: the tick defers such an
+ * intent uncharged until the bin's backoff ends (`FIRE_BACKOFF`), so the path
+ * no longer abandons. Intents production had already driven to the ceiling on
+ * it are re-armed up to `SUPERSEDED_REARM_CEILING`, and an intent with no
+ * re-arm left is read through `exhaustedIntentSql` by every reader.
+ *
  * Every fire a *chosen surface* refuses is refunded (`refundAttempt`), so the
  * charged abandonments are the ones whose cause was the bin's momentary state
  * or a missing trigger — which is why they are re-armed rather than escalated.
@@ -71,6 +77,7 @@ import {
   FIREABLE_SQL,
   MAX_ABANDONED_REVIVALS,
   binNow,
+  exhaustedIntentSql,
   recordBinEvent,
   workReadySql,
 } from '../../repos/bins.ts';
@@ -111,7 +118,10 @@ async function fleetWatermark(): Promise<string> {
 
 /** One re-arm adds one intent's worth of fires, as a revival does. */
 export const STRANDED_REARM_STEP = 5;
-/** Every intent starts at 5; past this it has no re-arm left (same bound as a no-show revival). */
+/**
+ * Every intent starts at 5; past this it has no re-arm left (same bound as a no-show revival) — except a SUPERSEDED
+ * abandonment, which has `SUPERSEDED_REARM_CEILING`. The pass reads both through `exhaustedIntentSql`.
+ */
 export const STRANDED_REARM_CEILING = 5 + STRANDED_REARM_STEP * MAX_ABANDONED_REVIVALS;
 /** The longer of the two cool-offs: a stranded intent never refires faster than the refire guard allows. */
 export const STRANDED_REARM_AFTER_MS = Math.max(BIN_REFIRE_COOLDOWN_MS, ABANDONED_REVIVE_AFTER_MS);
@@ -144,7 +154,7 @@ export async function rearmStrandedIntents(
           SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'ABANDONED' AND COALESCE(d.last_error_kind, '') <> 'NO_SHOW'
-             AND d.updated_at <= ? AND d.max_attempts < ?
+             AND d.updated_at <= ? AND NOT ${exhaustedIntentSql('d.')}
              AND (COALESCE(d.last_error_kind, '') NOT IN (${deterministic}) OR d.updated_at < ?))
       ORDER BY bins.priority DESC, bins.created_at, bins.id
       LIMIT ?`,
@@ -154,7 +164,6 @@ export async function rearmStrandedIntents(
       now,
       now,
       before,
-      STRANDED_REARM_CEILING,
       ...DETERMINISTIC_ABANDONMENT_KINDS,
       watermark,
       Math.max(1, limit),
@@ -173,7 +182,7 @@ export async function rearmStrandedIntents(
           SET state = 'PENDING', max_attempts = max_attempts + ?, next_attempt_at = ?, updated_at = ?,
               last_error = 'Re-armed: the bin is still executable and its only intent had given up, so nothing else would ever fire for it.'
         WHERE id = ? AND state = 'ABANDONED' AND COALESCE(last_error_kind, '') <> 'NO_SHOW'
-          AND updated_at <= ? AND max_attempts < ?
+          AND updated_at <= ? AND NOT ${exhaustedIntentSql('')}
           AND (COALESCE(last_error_kind, '') NOT IN (${deterministic}) OR updated_at < ?)`,
       [
         STRANDED_REARM_STEP,
@@ -181,7 +190,6 @@ export async function rearmStrandedIntents(
         now,
         intent.id,
         before,
-        STRANDED_REARM_CEILING,
         ...DETERMINISTIC_ABANDONMENT_KINDS,
         watermark,
       ],

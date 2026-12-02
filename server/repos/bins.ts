@@ -3849,6 +3849,32 @@ export const MAX_ABANDONED_REVIVALS = 2;
 const REVIVAL_STEP = 5;
 /** `ensureDispatchIntent` creates every intent at 5; past this it has no revival left. */
 const REVIVED_CEILING = 5 + REVIVAL_STEP * MAX_ABANDONED_REVIVALS;
+/**
+ * An intent abandoned on `SUPERSEDED` gets two more rounds than any other.
+ *
+ * Its charged attempts were for the bin's own momentary state (a fire backoff, a hold), never a fire at anybody:
+ * until the tick deferred such an intent uncharged, five ticks inside one refusal backoff abandoned it, and the
+ * re-arms that followed reached the ceiling on the same cause. Production, 2026-12-02 22:09Z (dispatch-diagnose
+ * idle-why): BRAIN_IMPROVEMENT research bins READY at their generation with intents ABANDONED on SUPERSEDED at 15/15 —
+ * executable work nothing would ever fire for again. Still a bound, not a loop.
+ */
+export const SUPERSEDED_REARM_CEILING = REVIVED_CEILING + 2 * REVIVAL_STEP;
+
+/**
+ * An intent that gave up with no re-arm or revival left — the one state in which nothing will fire for its bin at
+ * that generation again. Shared by `dispatchExhaustedFor`, the re-arm pass, the idle watchdog and the lifecycle report,
+ * so none of them reads "executable" or "re-armable" where another reads "exhausted". No parameters.
+ */
+export function intentCeiling(lastErrorKind: string | null): number {
+  return lastErrorKind === 'SUPERSEDED' ? SUPERSEDED_REARM_CEILING : REVIVED_CEILING;
+}
+
+export function exhaustedIntentSql(d: string): string {
+  return (
+    `(${d}state = 'ABANDONED' AND ${d}max_attempts >= CASE WHEN COALESCE(${d}last_error_kind, '') = 'SUPERSEDED'` +
+    ` THEN ${SUPERSEDED_REARM_CEILING} ELSE ${REVIVED_CEILING} END)`
+  );
+}
 
 /**
  * Give an intent that gave up on unanswered fires a bounded second life.
@@ -3937,16 +3963,11 @@ export async function abandonedRevivals(binId: string, leaseGeneration: number):
  */
 export async function dispatchExhaustedFor(binId: string, leaseGeneration: number): Promise<boolean> {
   const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM bin_dispatch
-      WHERE bin_id = ? AND lease_generation = ? AND state = 'ABANDONED'`,
+    `SELECT COUNT(*) AS n FROM bin_dispatch d
+      WHERE d.bin_id = ? AND d.lease_generation = ? AND ${exhaustedIntentSql('d.')}`,
     [binId, leaseGeneration],
   );
-  if (Number(row?.n ?? 0) === 0) return false;
-  const ceiling = await getDb().get<{ m: number | string | null }>(
-    `SELECT MAX(max_attempts) AS m FROM bin_dispatch WHERE bin_id = ? AND lease_generation = ?`,
-    [binId, leaseGeneration],
-  );
-  return Number(ceiling?.m ?? 0) >= REVIVED_CEILING;
+  return Number(row?.n ?? 0) > 0;
 }
 
 /** How many times one intent's attempt is refunded for Brain's own outage. */

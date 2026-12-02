@@ -51,11 +51,12 @@ import {
   admissionRefusedBinIds,
   binNeedsWeb,
   binPurposeAdmits,
+  intentCeiling,
   isDispatchable,
   listBins,
   listDispatchesForBin,
 } from '../../repos/bins.ts';
-import { STRANDED_REARM_AFTER_MS, STRANDED_REARM_CEILING } from '../dispatch/rearm.ts';
+import { STRANDED_REARM_AFTER_MS } from '../dispatch/rearm.ts';
 import { approveObjective } from './contract.ts';
 import { campaignSpecFor } from './remote.ts';
 import { INITIAL_LANE_TARGET } from './scheduler.ts';
@@ -539,7 +540,7 @@ async function dispatcherWait(
   // fires, `rearmStrandedIntents` for the rest) once its cool-off has passed
   // and while it is under the shared ceiling. Until then that is the
   // dispatcher's wait, with its time; at the ceiling it is `strandedIntent`.
-  if (intent && intent.state === 'ABANDONED' && intent.maxAttempts < STRANDED_REARM_CEILING) {
+  if (intent && intent.state === 'ABANDONED' && intent.maxAttempts < intentCeiling(intent.lastErrorKind)) {
     const coolOff = intent.lastErrorKind === 'NO_SHOW' ? ABANDONED_REVIVE_AFTER_MS : STRANDED_REARM_AFTER_MS;
     const rearmAt = new Date(Date.parse(intent.updatedAt) + coolOff).toISOString();
     if (rearmAt > nowIso) {
@@ -607,8 +608,8 @@ function strandedIntent(bin: Bin, dispatches: BinDispatches): string | null {
   const intent = currentIntent(bin, dispatches);
   if (!intent) return null;
   if (intent.state === 'SUPERSEDED') return 'its only intent at this generation was superseded';
-  if (intent.state === 'ABANDONED' && intent.maxAttempts >= STRANDED_REARM_CEILING) {
-    return `its only intent gave up (${intent.lastErrorKind ?? 'unknown'}) at the re-arm ceiling of ${STRANDED_REARM_CEILING} fires`;
+  if (intent.state === 'ABANDONED' && intent.maxAttempts >= intentCeiling(intent.lastErrorKind)) {
+    return `its only intent gave up (${intent.lastErrorKind ?? 'unknown'}) at the re-arm ceiling of ${intentCeiling(intent.lastErrorKind)} fires`;
   }
   return null;
 }

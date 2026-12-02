@@ -68,6 +68,7 @@ import {
   binPurposeAdmits,
   listDispatchableBinHeads,
   markDispatchDeferred,
+  binNow,
   markDispatchFailed,
   markDispatchSent,
   rearmSurfaceDeferredIntents,
@@ -688,6 +689,33 @@ export async function dispatchTick(
     // the milliseconds since, and an activation for a bin somebody already
     // holds is a wasted one.
     const bin = await getBin(intent.binId);
+    /*
+     * A bin still READY at the intent's generation that is only waiting — its fire backoff has not ended, or a goal
+     * holds it — has not moved on: the intent is still the one that will fire for it. Charging it SUPERSEDED with a
+     * retry of seconds abandoned it within one refusal backoff, and the re-arms after reached the ceiling on the same
+     * cause (production 2026-12-02 22:09Z: BRAIN_IMPROVEMENT bins READY with intents ABANDONED on SUPERSEDED at 15/15,
+     * which nothing would fire again). So it waits uncharged until the backoff ends, as a NO_CLAIMABLE_WORK intent does.
+     */
+    const nowIso = binNow();
+    if (
+      bin &&
+      bin.leaseGeneration === intent.leaseGeneration &&
+      ((bin.dispatchNotBefore !== null && bin.dispatchNotBefore > nowIso) || bin.heldByWorkstreamId !== null) &&
+      isDispatchable({ ...bin, dispatchNotBefore: null, heldByWorkstreamId: null }, nowIso)
+    ) {
+      const backoff = bin.dispatchNotBefore !== null && bin.dispatchNotBefore > nowIso;
+      await markDispatchDeferred(intent.id, {
+        refusal: backoff ? 'FIRE_BACKOFF' : 'HELD_BY_GOAL',
+        message: backoff
+          ? `The bin's fire backoff runs to ${bin.dispatchNotBefore}; this intent fires after it, uncharged.`
+          : 'A goal holds this bin; the intent waits for the hold to lift, uncharged.',
+        retryAfterMs: backoff
+          ? Math.max(1_000, Date.parse(bin.dispatchNotBefore!) - Date.parse(nowIso))
+          : null,
+      });
+      result.deferred += 1;
+      continue;
+    }
     if (
       !bin ||
       !isDispatchable(bin) ||

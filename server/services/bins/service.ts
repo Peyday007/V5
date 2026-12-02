@@ -2019,7 +2019,8 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
           binId: bin.id,
           disposition: 'DISPATCH_EXHAUSTED',
           reason:
-            'Brain fired for this bin and nothing answered, through every revival it allows. ' +
+            "Brain's only intent for this bin at its generation gave up through every re-arm it allows " +
+            '(its last failure is on the intent). ' +
             'Check the fleet with `npm run fleet -- show`; a surface that is repaired is fired ' +
             'at by the next intent this bin earns.',
         });
