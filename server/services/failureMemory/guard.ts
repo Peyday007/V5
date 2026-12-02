@@ -292,6 +292,7 @@ export async function verifyRepairs(): Promise<{ verified: string[]; reopened: s
       // A failure also recurs through the reactive door (`reportFailure`: an INVESTIGATION with this failure code and no
       // check id) — the way a FREE_LANE_FAILURE, PACKET_STALL or CAPABILITY_BROKEN comes back. Reading only the check
       // rows left such a repair open forever, or VERIFIED it on a check that passed elsewhere while the failure recurred.
+      // Benchmark case asg-failure-memory-UHJldmVudC (tests/failureMemoryRecurrencePrevention.test.ts) holds this in both cycles.
       // Investigations are coalesced per key and hour, so a row that began before the repair carries occurrences from
       // before it: such a row proves one recurrence after the repair, not its whole count (a lower bound, said so).
       const reactive = await getDb().get<{ n: number | string | null; straddling: number | string | null }>(

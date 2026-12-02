@@ -13,8 +13,9 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, teardown } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
-import { noteCheck, recordFailureEvent } from '../server/repos/failureMemory.ts';
-import { applyChecks, reportFailure, verifyRepairs } from '../server/services/failureMemory/guard.ts';
+import { noteCheck, openInvestigations, recordFailureEvent } from '../server/repos/failureMemory.ts';
+import { afterRepairDelivered, applyChecks, reportFailure, verifyRepairs } from '../server/services/failureMemory/guard.ts';
+import { failureMemoryWeaknesses, type Cycle } from '../server/domain/failureMemory.ts';
 
 const GOAL = 'wst_recurrence_goal';
 const CODE = 'PACKET_STALL';
@@ -128,4 +129,48 @@ describe('a repaired failure that recurs through the reactive path', () => {
     expect(detail).toContain('reported again through reportFailure at least 1 time(s)');
     expect(detail).not.toContain('3 time(s)');
   });
+});
+
+/**
+ * Benchmark case asg-failure-memory-UHJldmVudC (Failure memory and correction): "Prevent established failure
+ * mechanisms and detect emerging failures proactively", in BOTH the planning and the research cycle. Exercised end to
+ * end through the improvement loop's own inputs (`openInvestigations` → `failureMemoryWeaknesses`, read by
+ * `server/services/improvement/loop.ts`) and its repair pass (`afterRepairDelivered` → `verifyRepairs`): a failure on a
+ * live goal becomes engineering work, a delivered repair silences it, and when the same mechanism recurs after the
+ * repair it is detected again — the repair REOPENED and the engineering work raised again — rather than staying closed.
+ */
+describe('benchmark case asg-failure-memory-UHJldmVudC: an established failure is prevented from recurring silently', () => {
+  for (const cycle of ['PLANNING', 'RESEARCH'] as const satisfies readonly Cycle[]) {
+    it(`in the ${cycle.toLowerCase()} cycle: detected, repaired, and on recurrence reopened and raised again`, async () => {
+      const p = await freshProject();
+      const goal = `wst_bench_${cycle.toLowerCase()}`;
+      const now = new Date().toISOString();
+      await getDb().run(`INSERT INTO workstreams (id, project_id, title, intent, purpose, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, [goal, p.project.id, 'goal', 'a live goal', 'REVENUE_DIRECT', now, now]);
+      const fail = (message: string) => reportFailure({ cycle, entryPoint: 'ASSIGNMENT', goalId: goal, operation: `${cycle.toLowerCase()}_pass`, message, failureCode: CODE, classification: 'BROKEN_SOFTWARE_OR_HANDOFF' });
+      const raised = async () => failureMemoryWeaknesses(await openInvestigations(new Date(Date.now() - 3_600_000).toISOString())).map((w) => w.key);
+
+      // Detected: the failure on a live goal is engineering work on the loop's next pass.
+      expect(await fail('the packet stalled with no worker')).not.toBeNull();
+      const [key] = await raised();
+      expect(key).toMatch(new RegExp(`^FAILURE:${goal}:[^:]+:${CODE}$`));
+      // The investigation happened two minutes ago; the repair below lands after it.
+      const twoAgo = new Date(Date.now() - 120_000).toISOString();
+      await getDb().run(`UPDATE failure_events SET first_at = ?, last_at = ?, created_at = ? WHERE kind = 'INVESTIGATION' AND goal_id = ?`, [twoAgo, twoAgo, twoAgo, goal]);
+
+      // Repaired: the delivered repair is recorded against the goal and silences the blocker.
+      const candidate = `imc_bench_${cycle.toLowerCase()}`;
+      expect((await afterRepairDelivered({ id: candidate, weaknessKey: key!, deliveredRef: 'pr#1', deliveredAt: now }))?.resumed).toBe(true);
+      const oneAgo = new Date(Date.now() - 60_000).toISOString();
+      await getDb().run(`UPDATE failure_events SET first_at = ?, last_at = ?, created_at = ? WHERE kind IN ('REPAIRED', 'RESUMED') AND work_ref = ?`, [oneAgo, oneAgo, oneAgo, candidate]);
+      expect(await raised()).toEqual([]);
+
+      // Recurs: the established mechanism comes back on the goal. It is detected, not left closed.
+      expect(await fail('the packet stalled again with no worker')).not.toBeNull();
+      const out = await verifyRepairs();
+      expect(out.reopened).toContain(candidate);
+      expect(out.verified).not.toContain(candidate);
+      expect(await kindsFor(candidate)).toEqual(['REPAIRED', 'RESUMED', 'REOPENED']);
+      expect(await raised()).toEqual([key]);
+    });
+  }
 });
