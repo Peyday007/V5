@@ -172,6 +172,9 @@ corrected. Remaining, named:
 
 ## 11. Production with every change live (131712c on Fly 06:3xZ; `execution-check` run 46826390964, 06:43Z)
 
+- Correction (fourth evaluation): this 06:43Z reading was taken ~10 min after a restart and also showed
+  `nextLaunchable(20)` 90.7 s, `launchableByProject` 56.8 s and 186 due intents. Re-read at 08:29Z (§13): 6.0 s, 3.3 s and
+  0 due — boot-time load, not a regression.
 - The served report is truthful: `unmeasured` names the delays not yet measured; 132 synthetic probes counted apart;
   planning continuation read from rows (last 06:23Z, 3 goals in the hour); supervision not stale after the restart.
 - **New finding, open:** the oldest ready queue item has waited **~94 days** (`oldestReadyAgeMin` 135,329) beside 5,329
@@ -189,9 +192,62 @@ corrected. Remaining, named:
 - The ~94-day age is **one** RESEARCH_FRAGMENT in prj_01645343… (a project no current claimant serves: an orphan to retire
   by cause). The rest of the 5,329 ready items are RESEARCH_FRAGMENT work in the owner's goal project (270, oldest 27.5 d)
   and ~60 persona/evaluation projects (15–77 each, ~7 d): claimable (`queue:claim`, `claims:write`, no target worker) and
-  waiting on the free lane's four slots (5,249 waiting, 4/4 running) — a capacity disposition the report states through
-  `queueWork.waitingBecause`, owned by the research glass ball's allocation (audit F-09/F-10), not a routing defect.
+  waiting on the free lane's four slots (5,249 waiting, 4/4 running) — a capacity disposition the served report states through
+  `queueWork.waitingBecause` (on the `brain_operator_capacity` path; the diagnose script's own reading leaves it null),
+  owned by the research glass ball's allocation (audit F-09/F-10), not a routing defect.
 - **Resume-and-verify for the goal-less execution finding (evaluation 3, condition 4):** the watchdog's idle finding is
   now INVESTIGATION → RESUMED (when its continuation tick sends activations) → VERIFIED (when the watchdog next reads the
   condition cleared), in failure memory under one operation (`dispatch_idle_with_executable_work`);
   `tests/brainUtilization.test.ts` pins it. The abandoned-tick and stale-supervision findings remain investigated only.
+  **Not yet live (fifth evaluation):** the Deploy of #1512 (run 46839676967) failed on `tests/dispatchTickStuck.test.ts`,
+  which counted every `db.all` caller, unrelated background readers included. The test now counts only the hung
+  statement's re-issue (passes 3/3); until a Deploy carrying it succeeds and production rows show a RESUMED/VERIFIED pair,
+  this path is test-only.
+
+## 13. Post-boot reading (run 46841611080, 08:29Z) and `stale-ready` completed (run 46841799780, 08:30Z)
+
+- `nextLaunchable(20)` 6.0 s, `launchableByProject` 3.3 s; readiness backfill complete (7,049 queued rows derived, 0 NULL);
+  due intents 0; bins counted executable with no running intent 0; planning continuation 1–3 goals every hour 02h–08h.
+- `DISPATCH_TICK_STUCK:STALLED=2` in the hour: the stuck-tick detector fired on production (two ticks held > 5 min after
+  a restart); neither reached the 20-min abandonment bound. Correction (fifth evaluation): at that release only the
+  20-min abandonment reached failure memory; the 5-min stall wrote a `bin_events` row alone. It now also reports
+  `dispatch_tick_stuck` through `reportFailure` (`tests/dispatchTickStuck.test.ts`).
+- Ready queue by age: <1 d 1,080 · 1–7 d 4,128 · 7–30 d 135 · >30 d 1 (the orphan in prj_01645343…).
+- The 6 h operator backstop is now spread across an hour per intent (`operatorBackstopMs`), answering the post-restart
+  wave (580/h); 213/h in the hour to 08:29Z, before that change is live.
+
+## 14. Every section-8 case: where it is shown, and its observation plan
+
+| case | production | tests | observation plan (from the mechanism) |
+|---|---|---|---|
+| worker death after claim | re-leases: 262–286/24 h finished after >1 lease (same worker identity) | bins, mcp, workerRoutingBoundaries | daily `execution-check` `takeover`; the first item finished by a different worker closes it |
+| service restart with unfinished work | boot redrive 2–4 per restart; 0 stranded bins after each | bootRetry, bins | every deploy restart: `execution-check` within 30 min shows 0 intent-less executable bins |
+| lost dispatch acknowledgement | not observed (no real no-show on an ENABLED surface since release) | connectionRecovery, connectorRecoveryProbe | the next `DISPATCH_NO_SHOW` row: its intent reopened within the in-flight window |
+| expired lease → takeover | re-leases as above | bins, workerRoutingBoundaries | as worker death |
+| duplicate delivery, stale-worker writes | not observable without injecting a fault | mcp, binReopen (FENCE_LOST / STALE_GENERATION) | count of STALE_GENERATION refusals per day in the effect log; any accepted duplicate effect is a defect |
+| connectors/providers unavailable | Caleb + Factory surface 1: quarantined, probed, owner intervention named | connectionReliability | the next recovery probe that lifts a quarantine without a person |
+| identity/access/capability change | not observed (no fleet/membership write since release) | projectRouting, factoryReadinessRouting | the next membership/fleet write: its held intents re-armed in one tick |
+| database pressure, capacity exhaustion | continuation every hour through the 23h pressure episode; stuck-tick detector fired | planningContinuationUnderPressure, dispatchTickStuck | one SHEDDING episode with continuation still hourly and no abandonment |
+| missed dependency wakeup | correction (fifth evaluation): run 46841611080 read 1 packet (orc_81a15cdb…, AUDITING, idle since 04:18Z, 2 fragments BLOCKED) past the 4 h window — inside the sweep's own recovery (advance at 4 h, hourly retry, concluded at the 5 h progress deadline). The report counted it as a defect; it now counts only a packet live past deadline + one retry (6 h) | researchIdlePacketSweep | that packet concluded or advanced by 10:18Z; `packetsPastSweepWindow` 0 thereafter, any non-zero is a defect |
+| results accepted but not consumed | not observed | failureMemory (checkAcceptedConsumed) | `handoffs` and failure-memory CONSUMPTION findings per day |
+| deployment with work unfinished | 4 releases observed; boot redrive each time | bootRetry | every deploy, as restart |
+
+Unresolved (named): resume-and-verify for the abandoned-tick and stale-supervision findings (only the idle finding has it);
+fairness between the owner's goal project (270 ready fragments, 27.5 d) and ~60 evaluation projects on four free-lane
+slots — the research glass ball's allocation owner.
+
+## 15. After #1514 merged (run 46861311015, 10:30Z, serving 08fbbbb; 5e6041b's Deploy superseded by #1516's)
+
+- The packet the fifth evaluation named (orc_81a15cdb…) is no longer past the window: the sweep's own recovery reached it
+  inside its bounds. `packetsPastSweepWindow` 0. Two packets older than the window are PLAN_APPROVAL (a person's
+  authority, listed as owner interventions), not missed wake-ups.
+- **The abandonment bound fired on production:** `DISPATCH_TICK_STUCK:STALLED=2`, `DISPATCH_TICK_ABANDONED:ABANDONED=1`
+  in the hour after the 08fbbbb boot; the next tick started, the dispatcher's liveness stayed fresh (10:29:58Z) and three
+  sessions were routed, sent and arrived in the same hour. The hung statement itself is not identified (named unresolved:
+  the tick does not record which statement it was waiting on).
+- Operator-held refusals 44/h (213/h at 08:29Z, 580/h after the earlier restart), before the backstop spread is live.
+- Due intents 0; 0 bins counted executable without an intent; continuation 1–3 goals every hour 04h–09h; 257 items
+  finished after a re-lease, 0 by a different worker; queue throughput 24 h: 403 fragments, 171 verifications, 37 plans,
+  75 syntheses, 239 audits, 5 plan continuations, 1 plan review.
+- `nextLaunchable(20)` 8.4 s and `launchableByProject` 9.8 s in the first hour after a boot (6.0 s / 3.3 s at 08:29Z,
+  two hours after one).

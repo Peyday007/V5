@@ -1156,11 +1156,15 @@ async function staleReady(): Promise<void> {
     const days = Math.round((Date.parse(now) - Date.parse(g.oldest)) / 8_640_000) / 10;
     console.log(`  ${String(g.n).padStart(5)} ${g.work_type} project=${g.project_id} oldest=${days}d scopes=${g.required_scopes ?? '-'} target=${g.target_worker_id ?? '-'}`);
   }
-  const ages = await getDb().all<{ bucket: string; n: number | string }>(
-    `SELECT CASE WHEN available_at > ? THEN '<1d' WHEN available_at > ? THEN '1-7d' WHEN available_at > ? THEN '7-30d' ELSE '>30d' END AS bucket, COUNT(*) AS n
-       FROM work_items WHERE state = 'QUEUED' AND available_at <= ? GROUP BY CASE WHEN available_at > ? THEN '<1d' WHEN available_at > ? THEN '1-7d' WHEN available_at > ? THEN '7-30d' ELSE '>30d' END`,
-    (() => { const d = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString(); return [d(1), d(7), d(30), now, d(1), d(7), d(30)]; })(),
-  );
+  const d = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const ages: { bucket: string; n: number }[] = [];
+  for (const [bucket, newer, older] of [['<1d', d(1), now], ['1-7d', d(7), d(1)], ['7-30d', d(30), d(7)], ['>30d', '0000', d(30)]] as const) {
+    const row = await getDb().get<{ n: number | string }>(
+      "SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at > ? AND available_at <= ?",
+      [newer, older],
+    );
+    ages.push({ bucket, n: Number(row?.n ?? 0) });
+  }
   console.log(`  ready by age: ${ages.map((a) => `${a.bucket}=${a.n}`).join(' ')}`);
 }
 

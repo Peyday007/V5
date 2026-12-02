@@ -6933,7 +6933,11 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_
   if (now.getTime() - (lastContinuation.get(goalId) ?? 0) < PLANNING_CONTINUATION_MS) return 'NOT_DUE';
   lastContinuation.set(goalId, now.getTime());
   const planned = await getDb().get<{ id: string }>(`SELECT id FROM workstream_events WHERE workstream_id = ? AND kind = 'PLANNING_CONTRACT' LIMIT 1`, [goalId]);
-  if (!planned) return 'NOT_PLANNED';
+  // A starter goal (no numerical target) has no other planning path: Brain's money planner does not apply to it, so
+  // without a contract it was never planned unless a person opened a session (release 04 production evaluation,
+  // 2026-12-02). Its continuation queues constructing the first revision (CONSTRUCT_PLAN). A goal with a target keeps
+  // Brain's own planner each pass and enters the session path once a session contracts it.
+  if (!planned && (await getWorkstream(goalId))?.target) return 'NOT_PLANNED';
   try {
     const { continuePlanning } = await import('../planning/sessionPlanning.ts');
     await continuePlanning(goalId);
@@ -7012,6 +7016,19 @@ export async function advanceGoalPlans(
   {
     const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
     await sweepPlanningJudges(now).catch((e) => console.warn(`planning judge sweep failed: ${String((e as Error)?.message ?? e)}`));
+  }
+  // Starter goals (no numerical target) are not in the list above, which is the money planner's. One created from the
+  // owner's objective has no other planning path, so its session continuation runs here on the same clock: it queues
+  // constructing the first revision (release 04 production evaluation, 2026-12-02; owner: "For a starter-plan request
+  // with no new revenue target, support that request directly"). Deferred under pressure like the rest (§63).
+  if (options.maxReads === undefined) {
+    const starters = await getDb().all<{ id: string }>(
+      `SELECT w.id FROM workstreams w
+        WHERE w.target_metric IS NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL
+          AND EXISTS (SELECT 1 FROM workstream_events e WHERE e.workstream_id = w.id AND e.kind = 'WORKSTREAM_OPENED' AND e.summary LIKE 'Created from the objective in words%')
+        ORDER BY w.created_at, w.id`,
+    );
+    for (const one of starters) await continueSessionPlanning(one.id, now);
   }
   let read = 0;
   let outcomes = 0;

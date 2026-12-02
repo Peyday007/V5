@@ -1712,6 +1712,12 @@ export function financialQualification(input: {
  * and the condition that resumes it. Pure: the service gathers the facts and queues what this returns.
  */
 export const CONTINUATION_ACTIONS = [
+  /**
+   * No revision exists yet: construct the first one (contract, Brain's planner, research, revision). Release 04
+   * production evaluation (2026-12-02): a fresh goal read ACTIVE "still constructing" while nothing was queued and no
+   * session was constructing it, so it would never be planned unless a person opened a session.
+   */
+  'CONSTRUCT_PLAN',
   /** A promising opening (the goal's own, or one Brain's planner weighed) that no revision weighed or rejected with a reason. */
   'EVALUATE_OPENING',
   /** An alternative a revision named without saying why it was not pursued. */
@@ -1887,7 +1893,17 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
   const live = actions.filter((a) => a.state === 'READY' || a.state === 'IN_PROGRESS');
   const held = actions.filter((a) => a.state === 'WAITING' || a.state === 'BLOCKED');
   const base = { stopKey: null, stopRound: 0 };
-  if (!f.revisionId) return { ...base, status: 'ACTIVE', continues: true, reason: 'no plan revision is recorded yet: the planning session is still constructing one', actions, resumeWhen: [] };
+  if (!f.revisionId) {
+    const construct = settle({ key: 'construct:first-revision', kind: 'CONSTRUCT_PLAN', subject: 'first revision', resolves: "state the goal contract from the owner's words, run Brain's planner, research the decisive unknowns and submit the first revision", why: 'no plan revision is recorded yet' });
+    // Constructed once and still no revision: a named blocker with its evidence, never a silent "still constructing".
+    actions.unshift(construct.state === 'EXHAUSTED'
+      ? { ...construct, state: 'BLOCKED', why: `${construct.why}; the construction attempt ended without one`, dependency: { kind: 'RESOURCE', ref: 'first-revision', resumeWhen: 'a session submits a revision for this goal, or the goal changes' } }
+      : construct);
+    const reason = construct.state === 'READY' ? 'no plan revision is recorded yet: constructing the first one is queued for a planning session'
+      : construct.state === 'IN_PROGRESS' ? 'no plan revision is recorded yet: a planning session is constructing the first one'
+      : 'no plan revision is recorded yet: an attempt to construct one ended without a revision';
+    return { ...base, status: construct.state === 'EXHAUSTED' ? 'BLOCKED' : 'ACTIVE', continues: true, reason, actions, resumeWhen: construct.state === 'EXHAUSTED' ? ['a session submits a revision for this goal, or the goal changes'] : [] };
+  }
   if (live.length) {
     return { ...base, status: 'ACTIVE', continues: true, reason: `${live.length} useful action(s) remain${f.stopPoint ? ` after ${f.stopPoint}` : ''}: ${live.map((a) => a.kind.toLowerCase()).filter((v, i, all) => all.indexOf(v) === i).join(', ')}${held.length ? `; ${held.length} other(s) wait on a named dependency without holding them back` : ''}`, actions, resumeWhen: [] };
   }

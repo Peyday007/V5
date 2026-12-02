@@ -567,7 +567,13 @@ export function composeObjective(
     (candidate.evidence['origination']
       ? `Brain originated this from its own observation of the rows (${String((candidate.evidence['origination'] as { family?: string }).family ?? '')}): ${String((candidate.evidence['origination'] as { judgment?: string }).judgment ?? '')} `
       : '') +
-    (candidate.evidence['knownCause'] ? `Diagnosis from the rows: ${String(candidate.evidence['knownCause'])} ` : '') +
+    (candidate.evidence['knownCause']
+      ? `Diagnosis from the rows: ${String(candidate.evidence['knownCause'])} `
+      : directiveOf(candidate)?.intervention === 'ENGINEERING'
+        ? 'No cause is established: this is an investigation first. Find the cause in the code — reproduce the failure in a test that fails before ' +
+          'any behaviour changes, then state the cause you found (file and line) in the pull request description — and change only what you ' +
+          'showed causes it. If you cannot reproduce it, say so in the pull request and change nothing. '
+        : '') +
     directiveSentence(candidate) +
     `Recorded failure reasons, verbatim: ${samples.map((s) => JSON.stringify(s)).join('; ')}. ` +
     (methods.length
@@ -1431,8 +1437,10 @@ async function advance(candidate: ImprovementCandidate, busyOwners: Set<string>,
       // `decideIntervention`): engineering goes to Factory, evidence to method research. The
       // valuation is still recorded beside it, so a disagreement is visible in the gap loop.
       const directive = directiveOf(candidate);
+      // An ENGINEERING directive with no established cause is still in DIAGNOSE: Factory is its
+      // investigator (`decideIntervention`'s investigable defect), so it goes to Factory, not research.
       const directed =
-        directive?.intervention === 'ENGINEERING' && stage === 'ENGINEER'
+        directive?.intervention === 'ENGINEERING'
           ? 'FACTORY_CHANGE'
           : directive?.intervention === 'EVIDENCE' && !candidate.researchGoalId
             ? 'COMMISSION_RESEARCH'

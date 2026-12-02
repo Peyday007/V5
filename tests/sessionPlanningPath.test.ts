@@ -1167,6 +1167,22 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect(await svc.retireUnboundVerifications(g)).toEqual([]);
   }, 60_000);
 
+  it('release 05 follow-up: a queued continuation with no instruction binding is retired by the continuation, and open continuation work carries the current binding', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { enqueueWork, getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const legacy = await enqueueWork({ projectId: world.projectId, workType: 'PLAN_CONTINUE', payload: { goalId: g, revisionId: null, actions: [], instructions: 'old', ownerIntent: null }, requiredScopes: ['project:read', 'queue:complete'], correlationId: `plan-continue:${g}:legacy:unbound`, createdByType: 'SYSTEM', createdById: 'test' } as never);
+    await svc.continuePlanning(g);
+    expect((await getWorkItem(legacy.id))?.state).toBe('CANCELLED');
+    const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+    const open = await getDb().all<{ payload: string }>(`SELECT payload FROM work_items WHERE project_id = ? AND work_type = 'PLAN_CONTINUE' AND state IN ('QUEUED','LEASED')`, [world.projectId]);
+    for (const r of open) {
+      const p = JSON.parse(r.payload) as { goalId?: string; ownerIntent?: { digest?: string } | null };
+      if (p.goalId === g) expect(p.ownerIntent?.digest).toBe(governing.digest);
+    }
+  }, 240_000);
+
   it('an unreadable governing objective holds the transition with its reason and routes the failure; other work continues once it is readable', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const gate = await import('../server/services/intent/gate.ts');

@@ -103,6 +103,37 @@ export interface InterventionDecision {
  * (STRATEGY over ENGINEERING) is honoured; a more invasive one the rows do
  * not support is overruled with the reason.
  */
+/**
+ * The deficiency classes whose cause lives in Brain's own code. The others (economic reasoning, a
+ * planning assumption, a strategic mistake) are gaps in what Brain knows about the world, which
+ * research answers.
+ */
+export const CODE_DEFECT_CLASSES: readonly DeficiencyClass[] = [
+  'RECURRING_OPERATIONAL_FAILURE',
+  'BROKEN_INTEGRATION',
+  'INEFFICIENT_ALGORITHM',
+  'MISSING_CAPABILITY',
+  'CAPABILITY_BELOW_TARGET',
+  'RESOURCE_ALLOCATION',
+];
+
+/** The named owner paths that are code, not tests. */
+export function codeOwners(d: Pick<Diagnosis, 'ownerPaths'>): string[] {
+  return d.ownerPaths.filter((p) => !/^tests\//.test(p) && !/\.test\.[cm]?[jt]sx?$/.test(p));
+}
+
+/**
+ * An undiagnosed defect Factory can investigate: its class is a code defect, code owns it, and it
+ * recurred (or is a broken integration, which fails every time it is used).
+ */
+export function investigable(d: Diagnosis): boolean {
+  return (
+    CODE_DEFECT_CLASSES.includes(d.deficiency) &&
+    codeOwners(d).length > 0 &&
+    (d.recurrence >= 2 || d.deficiency === 'BROKEN_INTEGRATION')
+  );
+}
+
 export function decideIntervention(d: Diagnosis): InterventionDecision {
   const rule = ((): { intervention: Intervention; why: string } => {
     if (d.personOnly) return { intervention: 'PERSON', why: 'only a person holds what is missing (rule 11: MISSING_AUTHORITY)' };
@@ -111,7 +142,19 @@ export function decideIntervention(d: Diagnosis): InterventionDecision {
       return { intervention: 'CAPACITY', why: 'work waits beside idle capacity; its own scheduler continues it first (§98)' };
     }
     if (!d.cause || d.cause.trim().length < 20) {
-      return { intervention: 'EVIDENCE', why: 'the cause is not established; research or measurement first, never a guess sent to Factory' };
+      // A defect the code is named as owning is investigated in that code, not researched on the web:
+      // method research answered "why does Brain's feasibility benchmark miss its target" with
+      // infrastructure-cost literature four times (imp_cd90a819, imp_243041e3, imp_098fdd36,
+      // imp_0dae18e6, all REJECTED), while a blind engineer given only the symptom finds the cause
+      // in the code (bench/engineering). Factory is sent the symptom, not a guess, and must reproduce
+      // it in a failing test and state the cause before it changes behaviour (`investigateFirst`).
+      if (investigable(d)) {
+        return {
+          intervention: 'ENGINEERING',
+          why: `the cause is not established but ${codeOwners(d).length} code path(s) own it and it recurred ${d.recurrence} time(s): Factory investigates it in the code, reproducing it in a failing test and stating the cause before changing behaviour`,
+        };
+      }
+      return { intervention: 'EVIDENCE', why: 'the cause is not established and no code is named as owning it; research or measurement first, never a guess sent to Factory' };
     }
     if (d.recurrence < 2 && d.deficiency !== 'BROKEN_INTEGRATION') {
       return { intervention: 'WATCH', why: 'observed once; recorded, and engineered only if it recurs' };
