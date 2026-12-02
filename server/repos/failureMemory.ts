@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import { getDb } from '../db/database.ts';
 import { newId, nowIso } from './util.ts';
 import type { FailureEventRow } from '../domain/types.ts';
-import type { EventKind, FailureEventView, OpenInvestigation, FailureClass, Cycle } from '../domain/failureMemory.ts';
+import type { EventKind, ExecutionInvestigation, FailureEventView, OpenInvestigation, FailureClass, Cycle } from '../domain/failureMemory.ts';
 
 export interface FailureEventInput {
   mechanismId?: string | null;
@@ -158,6 +158,42 @@ export async function priorInvestigations(goalId: string | null, failureCode: st
     goalId ? [failureCode, operation, goalId] : [failureCode, operation],
   );
   return Number(row?.n ?? 0) || 0;
+}
+
+/**
+ * Goal-less execution investigations (cycle ENGINEERING: a stalled tick, idle capacity, stale supervision), per
+ * operation since `sinceIso`, with when each was last closed and how many episodes were closed in the window. What the
+ * improvement loop's execution-defect detector reads (`executionDefectWeaknesses`).
+ */
+export async function executionInvestigations(sinceIso: string): Promise<ExecutionInvestigation[]> {
+  const rows = await getDb().all<{ operation: string; detail: string | null; n: number | string; first_at: string; last_at: string }>(
+    `SELECT operation, MAX(detail) AS detail, SUM(occurrences) AS n, MIN(first_at) AS first_at, MAX(last_at) AS last_at
+       FROM failure_events
+      WHERE kind = 'INVESTIGATION' AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IS NOT NULL AND last_at >= ?
+      GROUP BY operation`,
+    [sinceIso],
+  );
+  if (rows.length === 0) return [];
+  const closes = await getDb().all<{ operation: string; kind: string; n: number | string; last_at: string }>(
+    `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last_at FROM failure_events
+      WHERE kind IN ('RESUMED', 'VERIFIED', 'REPAIRED') AND goal_id IS NULL AND operation IS NOT NULL AND last_at >= ?
+      GROUP BY operation, kind`,
+    [sinceIso],
+  );
+  return rows.map((r) => {
+    const of = (kind: string) => closes.find((c) => c.operation === r.operation && c.kind === kind);
+    const closedAt = [of('VERIFIED')?.last_at, of('REPAIRED')?.last_at].filter((x): x is string => !!x).sort().pop() ?? null;
+    return {
+      operation: r.operation,
+      detail: r.detail ?? '',
+      occurrences: Number(r.n) || 0,
+      firstAt: r.first_at,
+      lastAt: r.last_at,
+      resumedAt: of('RESUMED')?.last_at ?? null,
+      closedAt,
+      episodesClosed: Number(of('VERIFIED')?.n ?? 0) || 0,
+    };
+  });
 }
 
 /**

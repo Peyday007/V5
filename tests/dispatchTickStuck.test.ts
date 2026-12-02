@@ -66,5 +66,24 @@ describe('a dispatch tick that never settles', () => {
       // At least once: the bin event above is the once-per-stall record; failure memory may coalesce a repeat.
       expect(Number(investigated[0]?.n ?? 0)).toBeGreaterThanOrEqual(1);
     }
+    // The tick that started after the abandonment settled cleanly: the loop's work resumed and the transition holds
+    // again, so each finding is RESUMED then VERIFIED by the loop itself — closed without a person.
+    const closed = async (operation: string) => {
+      const rows = await original<{ kind: string }>("SELECT kind FROM failure_events WHERE operation = ? AND kind IN ('RESUMED', 'VERIFIED')", [operation]);
+      return new Set(rows.map((r) => r.kind));
+    };
+    // The rows above were stamped on the faked clock, ~26 min ahead; the closing ticks run on a clock still ahead of it.
+    const ahead = Date.now() + DISPATCH_TICK_ABANDON_MS + DISPATCH_TICK_STUCK_MS + 60_000;
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    vi.setSystemTime(ahead);
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && ((await closed('dispatch_tick_stuck')).size < 2 || (await closed('dispatch_tick_abandoned')).size < 2)) {
+      startDispatcher(200);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      stopDispatcher();
+    }
+    for (const operation of ['dispatch_tick_stuck', 'dispatch_tick_abandoned']) {
+      expect([...(await closed(operation))].sort()).toEqual(['RESUMED', 'VERIFIED']);
+    }
   });
 });

@@ -7030,6 +7030,19 @@ export async function advanceGoalPlans(
     );
     for (const one of starters) await continueSessionPlanning(one.id, now);
   }
+  // The planning session's continuation, on its own clock, for every live goal before any plan read: a held search
+  // resumes when its condition clears. It ran inside the read loop below, so it waited behind every earlier goal's
+  // read — a whole pass, up to its 30-minute limit, and the first pass after a restart reads every goal afresh:
+  // 2026-12-02, no `continue_planning` for the hour after a deploy restart. Deferred under database pressure like every
+  // other optional pass (§63, the throttled branch below keeps its bounded path), and never past the deadline (C-10).
+  if (options.maxReads === undefined) {
+    for (const row of goals) {
+      if (row.paused_at) continue;
+      const due = effectiveDueAtOfRow(row, now);
+      if (due !== null && Date.parse(due) <= now.getTime()) continue;
+      await continueSessionPlanning(row.id, now);
+    }
+  }
   let read = 0;
   let outcomes = 0;
   let asked = 0;
@@ -7069,7 +7082,7 @@ export async function advanceGoalPlans(
     if (pausedAt) continue;
     // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
     // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
-    if (options.maxReads === undefined && !(dueAt !== null && Date.parse(dueAt) <= now.getTime())) await continueSessionPlanning(id, now);
+    // (The planning session's continuation ran for every goal before this loop: see above.)
     /*
      * A goal with no route and a last route ask that yielded none is asked
      * again on any pass, whatever this pass reads or widens. The ask was armed

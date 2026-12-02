@@ -479,6 +479,7 @@ const HELP = `Usage: npm run admin -- <area> <command> [...] [--admin someone@ex
   utilization show | run   (every capacity pool: waiting, running, capacity, idle beside work, §98)
   deadline  history | plan --text-b64 <json> | record --text-b64 <json>   (§113: measured estimates, staffing, learning)
   intent    show | demonstrate <planning goal> [research goal] | resume <planning goal> [research goal]   (§128)
+  execution demonstrate   (a lease-recovery drill in a TECHNICAL scope, synthetic, zero spend; consumption and recovery readings)
   free-lane show | run [ticks]             (free models do the displaced research, §85)
   sources   show [hours] | compare [n]     (how research reads public pages, and what each route recovered)
   capacity  show | adopt <user|email> <trig_…>
@@ -1817,6 +1818,47 @@ async function main(): Promise<void> {
       expect(ev.verdict === 'ACCEPTED', 'the planning evaluator applies the owner-authorized definition of structural soundness');
       if (failures.length) throw new Error(`intent referee: ${failures.join('; ')}`);
       console.log('  REFEREE LIVE: every step held');
+      break;
+    }
+    case 'execution demonstrate': {
+      // Assignment "dependable scheduling, execution and recovery", section 8, on production with safe authorized
+      // work: the Capability Lab's own recovery drill (labRunners.runRecoveryDrill), run in a TECHNICAL scope where
+      // ordinary views, totals and dispatch never look, on SYNTHETIC_ECHO (declared HARMLESS, touching no document,
+      // claim, audit or knowledge row), by two lab claimants holding queue:claim there and nothing else. Zero spend, no
+      // Routine fired. A worker claims and dies; a different worker takes the expired lease over; the dead owner's late
+      // completion is fenced; cancellation wins over a live lease. Then the execution report's measured consumption
+      // and recovery figures are printed beside it.
+      const { createProject, getProjectBySlug } = await import('../server/repos/projects.ts');
+      const { createWorker, getWorkerByName, grantMembership } = await import('../server/repos/identity.ts');
+      const lab = await import('../server/services/fleet/lab.ts');
+      const slug = 'execution-recovery-drill';
+      const project = (await getProjectBySlug(slug)) ?? (await createProject({ name: 'Execution recovery drill', slug, purpose: 'TECHNICAL' }));
+      if (project.purpose !== 'TECHNICAL') throw new Error(`execution demonstrate: ${slug} is not a TECHNICAL scope; refusing to run a drill in it`);
+      for (const suffix of ['abandoner', 'rescuer']) {
+        const name = `execution-drill-${suffix}`;
+        const worker = (await getWorkerByName(name)) ?? (await createWorker({ name, createdByType: 'SYSTEM', createdById: 'admin-execution-demonstrate' }));
+        await grantMembership({ projectId: project.id, principalType: 'WORKER', principalId: worker.id, scopes: ['queue:claim'], grantedByType: 'SYSTEM', grantedById: 'admin-execution-demonstrate' }).catch(() => undefined);
+      }
+      const declared = await lab.declareExperiment({
+        projectId: project.id,
+        mode: 'RECOVERY_DRILL',
+        title: `execution-reliability recovery drill ${new Date().toISOString()}`,
+        envelope: { ceiling: 1, durationMinutes: 2, stopConditions: ['the one drill item is settled'], cleanup: 'cancel what is left', rollback: 'nothing applied', workloadClass: 'SYNTHETIC', workKind: 'SYNTHETIC' },
+        actor: 'admin-execution-demonstrate',
+      });
+      const ran = await lab.runExperiment({ id: declared.id, pressureAuthorized: true });
+      const result = (ran.result ?? {}) as { whatHappened?: string; bottleneck?: { value?: string } };
+      console.log(`  DRILL ${ran.id} ${ran.state}: ${result.whatHappened ?? '(no result)'}`);
+      console.log(`  DRILL verdict: ${result.bottleneck?.value ?? '(none)'}`);
+      const { executionLifecycle } = await import('../server/services/engineering/watchdog.ts');
+      const reading = await executionLifecycle(new Date(), 0);
+      console.log(`  CONSUMPTION 24h ${JSON.stringify(reading.consumption)}`);
+      console.log(`  RECOVERY 24h ${JSON.stringify(reading.recovery)}`);
+      console.log(`  SUPERVISION ${JSON.stringify(reading.supervision)}`);
+      if (ran.state !== 'COMPLETE' || !/lease taken over: true; late completion fenced: true/.test(result.whatHappened ?? '')) {
+        throw new Error('execution demonstrate: a recovery guarantee did not hold');
+      }
+      console.log('  EXECUTION DEMONSTRATED: lease takeover by a different worker, fenced late write, cancellation wins');
       break;
     }
     case 'intent demonstrate': {
