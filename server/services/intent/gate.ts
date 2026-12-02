@@ -293,8 +293,8 @@ export async function auditAndRoute(ctx: GateContext, input: { kind: 'IMPLEMENTA
 }
 
 /** Record a refusal a caller enforced itself (e.g. a contract term with no owner source) as a prevented drift. */
-export async function recordRefusal(ctx: GateContext, violations: readonly Violation[], producer: string): Promise<void> {
-  const g = await governing().catch(() => null);
+export async function recordRefusal(ctx: GateContext, violations: readonly Violation[], producer: string, intentId: string = PLANNER_INTENT): Promise<void> {
+  const g = await governing(intentId).catch(() => null);
   const { applyChecks } = await import('../failureMemory/guard.ts');
   await applyChecks(
     { cycle: ctx.cycle, entryPoint: ctx.entryPoint, goalId: ctx.goalId ?? null, projectId: ctx.projectId ?? null, operation: ctx.operation, workRef: ctx.workRef ?? null },

@@ -135,9 +135,10 @@ describe('the evidence acceptance transition', () => {
     const stale = await acceptanceTransition({ id: 'frg_stale', projectId }, 'RESEARCH', { stamp: { intentId: h.intentId, version: h.version + 1, digest: h.digest } });
     expect(stale.allowed).toBe(false);
     expect(stale.code).toBe('STALE_INTENT');
-    // A planning session's verification is judged by the planner's objective, not research's.
+    // A planning session's verification is judged by the planning glass ball's governing goal (INT-PLANNING-SYSTEM,
+    // release 02), not research's and not the planner-readiness intent it superseded.
     const planning = await acceptanceTransition({ id: 'frg_plan', projectId }, 'PLANNING', { stamp: null });
-    expect(planning.intent?.intentId).toBe(gate.PLANNER_INTENT);
+    expect(planning.intent?.intentId).toBe(gate.PLANNING_SYSTEM_INTENT);
   });
 });
 

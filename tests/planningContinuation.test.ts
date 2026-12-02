@@ -67,6 +67,31 @@ describe('planningContinuationOf (pure)', () => {
     expect(objected.status).toBe('ACTIVE');
     expect(objected.actions.some((a) => a.kind === 'ANSWER_STOP_OBJECTION' && a.state === 'READY')).toBe(true);
   });
+
+  it('a known structural defect is repaired, and a repair that leaves it is a blocker — planning never stops past it (release 03, independent audit finding 1)', () => {
+    const defects = { revisionId: 'rev_1', codes: ['APPROVAL_OF_INCOMPLETE_PLAN'], detail: 'settlement MISSING' };
+    const first = planningContinuationOf(facts({ stopPoint: 'a revision with a known structural defect', defects }));
+    expect(first.status).toBe('ACTIVE');
+    const repair = first.actions.find((a) => a.kind === 'REPAIR_STRUCTURE')!;
+    expect(repair.state).toBe('READY');
+    // Even a stop an independent reviewer already upheld does not end planning while the defect is known.
+    const tried = planningContinuationOf(facts({ stopPoint: 'a revision with a known structural defect', defects, attempts: [{ key: repair.key, ref: 'wi_r', terminal: true, outcome: 'item succeeded' }] }));
+    expect(tried.status).toBe('BLOCKED');
+    expect(tried.actions.find((a) => a.kind === 'REPAIR_STRUCTURE')).toMatchObject({ state: 'BLOCKED', dependency: { kind: 'RESOURCE', ref: 'rev_1' } });
+    expect(tried.actions.some((a) => a.kind === 'CHALLENGE_STOP')).toBe(false);
+  });
+});
+
+describe('a published plan rests on the governing owner intent (release 03, independent audit finding 2)', () => {
+  it('is stale once the owner corrects the intent, or when it predates the referee; unchanged or unreadable is no change', async () => {
+    const { intentDrift } = await import('../server/services/planning/sessionPlanning.ts');
+    const v2 = { intentId: 'INT-PLANNING-SYSTEM', version: 2, digest: 'd2' };
+    const v3 = { intentId: 'INT-PLANNING-SYSTEM', version: 3, digest: 'd3' };
+    expect(intentDrift(v2, v2)).toBeNull();
+    expect(intentDrift(v2, null)).toBeNull();
+    expect(intentDrift(v2, v3)).toMatch(/changed since publication \(INT-PLANNING-SYSTEM v2 → INT-PLANNING-SYSTEM v3\)/);
+    expect(intentDrift(null, v3)).toMatch(/carries no governing-intent stamp/);
+  });
 });
 
 // ----------------------------------------------------------------------------- on Brain's real services
@@ -204,7 +229,12 @@ describe('planning continuation on real Brain services', () => {
     // The review lands: a completed review is not the end either while that research runs.
     await svc.recordReview({ goalId, revisionId: r.revision.revisionId, reviewer: REVIEWER, verdict: 'PASS', reasons: 'a sound conditional test', findings: [] });
     const reviewed = await svc.planningContinuation(goalId);
-    expect(reviewed.facts.stopPoint).toBe('a completed independent review');
+    // This PASS approves a revision whose evidence chain is still open, so the instruction gate refuses it as evidence
+    // (APPROVAL_AS_EVIDENCE): it is not a completed review to stop on, and the defect it names is repair work (release 03,
+    // independent audit finding 1). The research keeps running beside it.
+    expect(reviewed.facts.stopPoint).toBe('a revision with a known structural defect');
+    expect(reviewed.facts.defects?.codes).toContain('APPROVAL_AS_EVIDENCE');
+    expect(reviewed.actions.some((x) => x.kind === 'REPAIR_STRUCTURE')).toBe(true);
     expect(reviewed.status).toBe('ACTIVE');
     expect(reviewed.actions.some((x) => x.kind === 'REVIEW_REVISION')).toBe(false);
   }, 300_000);

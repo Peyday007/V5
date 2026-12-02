@@ -1061,6 +1061,29 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect(await svc.refereeHold(g, 'probe_faithful', 'EXECUTION', { kind: 'REVISION', ref: `probe:${g}:faithful`, carries: current, optimizes: 'PLAN_CONSTRUCTION' }, { kind: 'DISPATCH', subject: 'PLAN_CONSTRUCTION', evidence: [], producer: 'probe' })).toBeNull();
   }, 60_000);
 
+  it('a reviewer PASS the gate refused never lets planning stop: the continuation repairs the defect, and a repair that leaves it is a blocker, never a stop (independent audit, finding 1)', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const state = await svc.planningState(g);
+    const sub = await svc.submitRevision({ revision: revision(g, state.contract!.digest, opp2, { chain: [{ opportunityId: opp2, missing: [] }], resolves: [] }), actor: AUTHOR, today: '2026-12-02' });
+    const revId = sub.revision.revisionId;
+    // The review exactly as recordReview writes a PASS the shared policies refused (P04: approval of a structurally
+    // incomplete plan): the reviewer's judgment is kept, with the gate's REFUSE and its violations beside it.
+    const review = { revisionId: revId, revisionDigest: sub.revision.digest, author: AUTHOR, reviewer: REVIEWER, verdict: 'PASS', reasons: 'looks complete', findings: [], resolution: null, at: new Date().toISOString() };
+    await recordWorkstreamEvent({ workstreamId: g, kind: svc.PLANNING_EVENTS.review, summary: 'refused PASS', detail: { review, conditions: [], independent: true, intent: { verdict: 'REFUSE', violations: [{ code: 'APPROVAL_OF_INCOMPLETE_PLAN', detail: 'the chain leaves settlement MISSING' }] } }, actorRef: 'test' });
+    const c = await svc.planningContinuation(g);
+    expect(c.facts.stopPoint).toBe('a revision with a known structural defect');
+    expect(c.facts.defects?.codes).toEqual(['APPROVAL_OF_INCOMPLETE_PLAN']);
+    expect(c.status).toBe('ACTIVE');
+    expect(c.actions.find((a) => a.kind === 'REPAIR_STRUCTURE')?.state).toBe('READY');
+    // Queued as the session's repair work, never as a stop for an independent reviewer to wave through.
+    const run = await svc.continuePlanning(g);
+    expect(run.queued.stopItem).toBeNull();
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    const item = await getWorkItem(run.queued.item!.id);
+    expect(((item?.payload as { actions: { kind: string }[] }).actions).map((a) => a.kind)).toContain('REPAIR_STRUCTURE');
+  }, 240_000);
+
   it('an unreadable governing objective holds the transition with its reason and routes the failure; other work continues once it is readable', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const gate = await import('../server/services/intent/gate.ts');

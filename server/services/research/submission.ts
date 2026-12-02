@@ -347,7 +347,9 @@ async function createdAfterStamping(fragmentId: string): Promise<boolean> {
 export async function acceptanceTransition(fragment: Pick<ResearchFragment, 'id' | 'projectId'>, cycle: 'PLANNING' | 'RESEARCH', opts: { stamp?: import('../../domain/instructionFidelity.ts').IntentHeader | null } = {}) {
   const gate = await import('../intent/gate.ts');
   const stamp = opts.stamp !== undefined ? opts.stamp : await fragmentIntentStamp(fragment.id);
-  const intentId = cycle === 'PLANNING' ? gate.PLANNER_INTENT : gate.RESEARCH_INTENT;
+  // Release 03 (independent audit, finding 3): planning's research is accepted under the planning glass ball's
+  // governing goal, INT-PLANNING-SYSTEM — not the planner-readiness intent it superseded.
+  const intentId = cycle === 'PLANNING' ? gate.PLANNING_SYSTEM_INTENT : gate.RESEARCH_INTENT;
   // A fragment stamped under another cycle's objective (a planning question verified by research, or the reverse) is
   // judged by its own cycle's objective; only a stamp of the same intent can be stale.
   let carries: import('../../domain/instructionFidelity.ts').IntentHeader | null | undefined = stamp && stamp.intentId === intentId ? stamp : undefined;
