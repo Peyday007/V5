@@ -6,6 +6,13 @@
  * Measured at af2557c, not reproduced: SQLite ~3 ms; Postgres 16 ~144 ms at 4,000 bins and ~406 ms at 16,000 bins
  * on unanalyzed tables (the planner, estimating one row, BitmapAnds idx_bins_purpose into every per-item probe), and
  * 6.8 ms once `ANALYZE` has run, as autovacuum keeps it in production. The 20 s pools read is not in this query.
+ *
+ * The bound is held structurally, not by a stopwatch. A wall-clock assertion in a shared CI shard fails on load
+ * alone (M-RELEASE-CONTENTION: "a test timeout on a shard without a code change") and says nothing about why a
+ * read got slow. What makes this read cost seconds on a large queue is its shape, and the shape is deterministic:
+ *   - one statement per read, never a statement per queued item or per bin;
+ *   - the bins probe keyed by `id` or `orchestration_id` (an index search), never a scan of bins per item;
+ * and, on both backends, the count the original query gives. The elapsed time is still printed, as a measurement.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
@@ -16,6 +23,8 @@ import { createFragments, createOrchestration } from '../server/repos/research.t
 import { enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { readCapacity, waitingNow } from '../server/services/freeLane/capacity.ts';
+
+const POSTGRES = Boolean(process.env['BRAIN_TEST_DATABASE_URL']);
 
 const ITEMS = 2_600;
 const BINS = 4_000;
@@ -32,17 +41,39 @@ async function clone(table: string, templateId: string, n: number, override: (i:
 }
 
 /** The pre-change query, verbatim: the reference the count must equal. */
-async function referenceCount(): Promise<number> {
-  const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM work_items w
+const REFERENCE_SQL = `SELECT COUNT(*) AS n FROM work_items w
       WHERE w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts
         AND w.work_type IN ('RESEARCH_PLAN', 'RESEARCH_FRAGMENT', 'RESEARCH_VERIFY', 'RESEARCH_SYNTHESIZE', 'RESEARCH_AUDIT')
         AND EXISTS (SELECT 1 FROM bins b
                      WHERE (b.id = w.bin_id OR (b.orchestration_id IS NOT NULL AND b.orchestration_id = w.orchestration_id))
-                       AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT'))`,
-    [new Date().toISOString()],
-  );
+                       AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT'))`;
+
+async function referenceCount(): Promise<number> {
+  const row = await getDb().get<{ n: number | string }>(REFERENCE_SQL, [new Date().toISOString()]);
   return Number(row?.n ?? 0);
+}
+
+/** Every statement the database layer is handed while `body` runs. */
+async function statementsDuring(body: () => Promise<void>): Promise<string[]> {
+  const db = getDb();
+  const seen: string[] = [];
+  const originals = { all: db.all, get: db.get, run: db.run };
+  db.all = ((sql: string, params?: SqlParam[]) => { seen.push(sql); return originals.all.call(db, sql, params); }) as typeof db.all;
+  db.get = ((sql: string, params?: SqlParam[]) => { seen.push(sql); return originals.get.call(db, sql, params); }) as typeof db.get;
+  db.run = ((sql: string, params?: SqlParam[]) => { seen.push(sql); return originals.run.call(db, sql, params); }) as typeof db.run;
+  try {
+    await body();
+  } finally {
+    db.all = originals.all;
+    db.get = originals.get;
+    db.run = originals.run;
+  }
+  return seen;
+}
+
+interface PgPlanNode { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; Plans?: PgPlanNode[] }
+function pgNodes(node: PgPlanNode): PgPlanNode[] {
+  return [node, ...(node.Plans ?? []).flatMap(pgNodes)];
 }
 
 beforeAll(async () => {
@@ -87,15 +118,56 @@ afterAll(async () => {
 });
 
 describe('the FREE_LANE row-path capacity read on a production-sized queue', () => {
-  it('answers inside the <1 s bound with the count the original query gives', async () => {
+  it('reads in one statement per table, with the count the original query gives', async () => {
     const expected = await referenceCount();
     expect(expected).toBeGreaterThan(500);
+    let n = -1;
     const started = performance.now();
-    await readCapacity();
-    const n = await waitingNow({ includeImprovement: false });
+    const statements = await statementsDuring(async () => {
+      await readCapacity();
+      n = await waitingNow({ includeImprovement: false });
+    });
     const ms = performance.now() - started;
-    console.log(`FREE_LANE row-path read: ${ms.toFixed(1)} ms over ${ITEMS} items / ${BINS} bins, count ${n}`);
+    console.log(`FREE_LANE row-path read: ${ms.toFixed(1)} ms over ${ITEMS} items / ${BINS} bins, count ${n}, ${statements.length} statements`);
     expect(n).toBe(expected);
-    expect(ms).toBeLessThan(1_000);
+    // No statement per queued item or per bin: the whole read is two statements, whatever the queue holds.
+    expect(statements.filter((sql) => /FROM work_items/.test(sql))).toHaveLength(1);
+    expect(statements.filter((sql) => /FROM free_lane_capacity/.test(sql))).toHaveLength(1);
+    expect(statements).toHaveLength(2);
+  });
+
+  it.skipIf(POSTGRES)('probes bins by key for each queued item, never by a scan', async () => {
+    const plan = await getDb().all<{ detail: string }>(`EXPLAIN QUERY PLAN ${REFERENCE_SQL}`, [new Date().toISOString()]);
+    const lines = plan.map((row) => row.detail);
+    const text = lines.join(' | ');
+    expect(lines.some((l) => /^SEARCH w USING INDEX/.test(l))).toBe(true);
+    expect(text).toMatch(/SEARCH b USING INDEX \S+ \(id=\?\)/);
+    expect(text).toMatch(/SEARCH b USING INDEX idx_bins_orchestration \(orchestration_id=\?\)/);
+    expect(text).not.toMatch(/SCAN b\b/);
+    expect(text).not.toMatch(/SCAN w\b/);
+  });
+
+  it.skipIf(!POSTGRES)('reaches bins by key or in one pass on the backend production runs', async () => {
+    await getDb().run('ANALYZE bins', []);
+    await getDb().run('ANALYZE work_items', []);
+    const rows = await getDb().all<{ 'QUERY PLAN': unknown }>(`EXPLAIN (FORMAT JSON) ${REFERENCE_SQL}`, [new Date().toISOString()]);
+    const raw = rows[0]?.['QUERY PLAN'];
+    const root = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Array<{ Plan: PgPlanNode }>;
+    const nodes = pgNodes(root[0]!.Plan);
+    const onBins = nodes.filter((node) => node['Relation Name'] === 'bins');
+    expect(onBins.length).toBeGreaterThan(0);
+    // Either bins is probed through a key (its primary key or idx_bins_orchestration), or it is read once into a
+    // hash/merge semi-join. What may not happen is a sequential scan of bins repeated under a nested loop.
+    const nestedLoopOverSeqScan = nodes.some((node) => node['Node Type'] === 'Nested Loop'
+      && pgNodes(node).some((inner) => inner['Relation Name'] === 'bins' && inner['Node Type'] === 'Seq Scan'));
+    expect(nestedLoopOverSeqScan).toBe(false);
+    // A Bitmap Index Scan carries the index name and no relation, so read index names beneath each bins node too.
+    const indexed = onBins.flatMap(pgNodes).filter((b) => b['Index Name']).map((b) => b['Index Name']!);
+    const seqScanned = onBins.some((b) => b['Node Type'] === 'Seq Scan');
+    expect(indexed.length > 0 || seqScanned).toBe(true);
+    if (indexed.length > 0) {
+      // A per-item probe must be keyed: purpose alone matches most of bins and is the scan the planner chose unanalyzed.
+      expect(indexed.some((name) => /^(bins_pkey|idx_bins_orchestration|idx_bins_goal_packet_live)$/.test(name))).toBe(true);
+    }
   });
 });
