@@ -356,7 +356,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       elide(messages);
       // After a reply without a tool call, the next turn must be the closing call: a model that ends its turns in
       // prose (gpt-oss on vLLM) otherwise never reports, and its verified claim is what false completion is read from.
-      const res = await chat(messages, options.largeRepo ? LARGE_TOOLS : TOOLS, options.maxTokensPerTurn ?? 8192, nudged && lastWasText ? 'finish' : undefined);
+      const res = await chat(messages, options.largeRepo ? LARGE_TOOLS : TOOLS, options.maxTokensPerTurn ?? 8192, (nudged && lastWasText) || turn === maxTurns - 1 ? 'finish' : undefined);
       lastWasText = false;
       record.completionTokens += res.completionTokens;
       if (res.error) {

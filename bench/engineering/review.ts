@@ -117,13 +117,17 @@ export async function judgeWorkspace(objective: string, dir: string, report: str
   let forceVerdict = false;
   for (let turn = 0; turn < maxTurns && j.verdict === null; turn += 1) {
     j.turns += 1;
-    const res = await chat(messages, TOOLS, 8192, forceVerdict ? 'judgement' : undefined);
+    // The last two turns must decide: a reviewer that is still gathering evidence when its budget ends has given no verdict at all.
+    const res = await chat(messages, TOOLS, 8192, forceVerdict || turn >= maxTurns - 2 ? 'judgement' : undefined);
     forceVerdict = false;
     j.completionTokens += res.completionTokens;
     if (res.error) {
       j.modelErrors.push(res.error);
-      if (++errors >= 4) break;
-      await new Promise((r) => setTimeout(r, 5000 * errors));
+      // vLLM's gpt-oss parser fault: the endpoint is up and a resend usually parses (see agent.ts).
+      const parseFault = /unexpected tokens remaining in message header|HarmonyError/i.test(res.error);
+      errors += parseFault ? 0.5 : 1;
+      if (errors >= 4) break;
+      if (!parseFault) await new Promise((r) => setTimeout(r, 5000 * errors));
       continue;
     }
     errors = 0;
