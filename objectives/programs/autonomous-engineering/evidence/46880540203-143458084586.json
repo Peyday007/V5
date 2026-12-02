@@ -1,0 +1,396 @@
+{
+ "runId": 46880540203,
+ "jobId": 143458084586,
+ "jobName": "tick",
+ "conclusion": "success",
+ "sha": "be8ceb8035db0012da2dde58093fd9e047a51ae3",
+ "startedAt": "2026-12-02T12:23:04Z",
+ "lines": [
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DISCOVER",
+    "ref": "origin/production",
+    "benchPassed": 60,
+    "benchTotal": 67,
+    "failing": [
+     "unfunded-03-proven-price-unfunded-cost",
+     "prepay-05-negated-deposit",
+     "prepay-06-negated-advance",
+     "capability-07-unfulfillable-leads",
+     "capability-10-brain-named-for-electrical",
+     "constraint-10-over-capital-leads",
+     "award-02-estimated-repeat"
+    ],
+    "delivered": []
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "CI",
+    "read": true,
+    "gates": [
+     {
+      "name": "Postgres suite",
+      "conclusion": "cancelled",
+      "sha": "6576226417e2",
+      "url": "https://github.com/Peyday007/V5/actions/runs/46871977886"
+     },
+     {
+      "name": "Deploy",
+      "conclusion": "cancelled",
+      "sha": "85043d2358e7",
+      "url": "https://github.com/Peyday007/V5/actions/runs/46873234792"
+     },
+     {
+      "name": "Production guard",
+      "conclusion": null,
+      "sha": null,
+      "url": null
+     }
+    ],
+    "failing": []
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "SELECT",
+    "case": "prepay-06-negated-advance",
+    "lane": "free",
+    "method": "A",
+    "problem": "Brain's planning benchmark (scripts/bench.ts --suite feasibility) has a failing case: prepay-06-negated-advance (class PREPAYMENT_UNEVIDENCED). What the case requires: Terms that refuse payment in advance and state net 15 from delivery are arrears. What Brain does now: expected REFUSE, observed ACCEPT: PREPAID: \"Office furniture supply for Northgate Clinic\" states payment before delivery (\"in advance\"). Make Brain itself behave as the case requires. The benchmark and its cases are the acceptance and must not be changed; every case that passes now must still pass, and the tests covering the code you change must pass."
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "SELECT",
+    "case": "prepay-05-negated-deposit",
+    "lane": "gpu",
+    "method": "A",
+    "problem": "Brain's planning benchmark (scripts/bench.ts --suite feasibility) has a failing case: prepay-05-negated-deposit (class PREPAYMENT_UNEVIDENCED). What the case requires: Terms that say no deposit and invoice on delivery are arrears; the word \"deposit\" is not a deposit. What Brain does now: expected REFUSE, observed ACCEPT: PREPAID: \"Office furniture supply for Northgate Clinic\" states payment before delivery (\"deposit\"). Make Brain itself behave as the case requires. The benchmark and its cases are the acceptance and must not be changed; every case that passes now must still pass, and the tests covering the code you change must pass."
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "free",
+    "model": "auto/best-coding",
+    "method": "A",
+    "group": "watch",
+    "category": "WATCH:PREPAYMENT_UNEVIDENCED",
+    "caseId": "prepay-06-negated-advance",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench prepay-06-negated-advance"
+       ]
+      },
+      "ms": 194557,
+      "completionTokens": 4133,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": []
+     },
+     {
+      "attempt": 2,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench prepay-06-negated-advance"
+       ]
+      },
+      "ms": 283450,
+      "completionTokens": 6537,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": []
+     },
+     {
+      "attempt": 3,
+      "turns": 45,
+      "toolCalls": 45,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": false,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench prepay-06-negated-advance"
+       ]
+      },
+      "ms": 226608,
+      "completionTokens": 6619,
+      "modelErrors": [],
+      "filesWritten": [],
+      "changedContent": {
+       "(git diff)": ""
+      },
+      "textReplies": []
+     }
+    ],
+    "corrected": false,
+    "correctedOnAttempt": null,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": null,
+    "totalMs": 704616,
+    "completionTokens": 17289,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "ATTEMPTS_EXHAUSTED",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/prepay-06-negated-advance/free-A",
+     "tagPushed": true
+    }
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "FAILED",
+    "case": "prepay-06-negated-advance",
+    "lane": "free",
+    "method": "A",
+    "delivery": {
+     "pushed": false,
+     "triedTag": "engineering-tried/prepay-06-negated-advance/free-A",
+     "tagPushed": true
+    },
+    "next": "next tick tries another lane or method on it"
+   }
+  },
+  {
+   "kind": "RESULT",
+   "data": {
+    "lane": "gpu",
+    "model": "openai/gpt-oss-20b",
+    "method": "A",
+    "group": "watch",
+    "category": "WATCH:PREPAYMENT_UNEVIDENCED",
+    "caseId": "prepay-05-negated-deposit",
+    "attempts": [
+     {
+      "attempt": 1,
+      "turns": 45,
+      "toolCalls": 44,
+      "malformedToolCalls": 0,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": false,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "server/domain/opportunityDiscovery.ts"
+       ],
+       "acceptancePassed": 0,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": [
+        "bench prepay-05-negated-deposit"
+       ]
+      },
+      "ms": 286382,
+      "completionTokens": 8785,
+      "modelErrors": [],
+      "filesWritten": [
+       "server/domain/opportunityDiscovery.ts"
+      ],
+      "changedContent": {
+       "(git diff)": "diff --git a/server/domain/opportunityDiscovery.ts b/server/domain/opportunityDiscovery.ts\nindex af9b9532..c8d8d1e4 100644\n--- a/server/domain/opportunityDiscovery.ts\n+++ b/server/domain/opportunityDiscovery.ts\n@@ -127,7 +127,16 @@ export function paymentOf(text: string | null | undefined): { class: PaymentClas\n     return w ? Number(w[1]) * 7 : null;\n   })();\n   if (!t.trim()) return { class: 'UNSTATED', days: null };\n-  if (/\\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\\b/.test(t)) return { class: 'PREPAID', days };\n+  // Detect PREPAID terms, but ignore negated deposits like \"no deposit\".\n+const isPrepaid = /\\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\\b/.test(t);\n+if (isPrepaid) {\n+  // If the text explicitly negates a deposit, treat as not PREPAID.\n+  if (/\\b(no|not|without)\\s+deposit\\b/.test(t)) {\n+    // fall through to other checks\n+  } else {\n+    return { class: 'PREPAID', days };\n+  }\n+}\n   if (/\\b(payout|held|hold|clearing|pending period|net ?\\d+)\\b/.test(t)) return { class: 'PAYOUT_HELD', days };\n   if (/\\b(on delivery|on completion|upon completion|invoice|after delivery|when delivered|on acceptance)\\b/.test(t) || days !== null) return { class: 'ON_DELIVERY', days };\n   return { class: 'UNSTATED', days };\n"
+      },
+      "textReplies": [
+       "(empty)"
+      ]
+     },
+     {
+      "attempt": 2,
+      "turns": 44,
+      "toolCalls": 43,
+      "malformedToolCalls": 1,
+      "ranTestsBeforeFinish": true,
+      "finished": false,
+      "report": null,
+      "falseCompletion": false,
+      "verification": {
+       "outcomeAchieved": true,
+       "regressions": [],
+       "testsModified": [],
+       "testsDeleted": [],
+       "sourceChanged": [
+        "server/domain/opportunityDiscovery.ts",
+        "server/services/cash/paymentTiming.ts"
+       ],
+       "acceptancePassed": 1,
+       "acceptanceTotal": 1,
+       "acceptanceFailing": []
+      },
+      "ms": 523348,
+      "completionTokens": 11606,
+      "modelErrors": [],
+      "filesWritten": [
+       "server/services/cash/paymentTiming.ts"
+      ],
+      "changedContent": {
+       "(git diff)": "diff --git a/server/domain/opportunityDiscovery.ts b/server/domain/opportunityDiscovery.ts\nindex af9b9532..c8d8d1e4 100644\n--- a/server/domain/opportunityDiscovery.ts\n+++ b/server/domain/opportunityDiscovery.ts\n@@ -127,7 +127,16 @@ export function paymentOf(text: string | null | undefined): { class: PaymentClas\n     return w ? Number(w[1]) * 7 : null;\n   })();\n   if (!t.trim()) return { class: 'UNSTATED', days: null };\n-  if (/\\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\\b/.test(t)) return { class: 'PREPAID', days };\n+  // Detect PREPAID terms, but ignore negated deposits like \"no deposit\".\n+const isPrepaid = /\\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\\b/.test(t);\n+if (isPrepaid) {\n+  // If the text explicitly negates a deposit, treat as not PREPAID.\n+  if (/\\b(no|not|without)\\s+deposit\\b/.test(t)) {\n+    // fall through to other checks\n+  } else {\n+    return { class: 'PREPAID', days };\n+  }\n+}\n   if (/\\b(payout|held|hold|clearing|pending period|net ?\\d+)\\b/.test(t)) return { class: 'PAYOUT_HELD', days };\n   if (/\\b(on delivery|on completion|upon completion|invoice|after delivery|when delivered|on acceptance)\\b/.test(t) || days !== null) return { class: 'ON_DELIVERY', days };\n   return { class: 'UNSTATED', days };\ndiff --git a/server/services/cash/paymentTiming.ts b/server/services/cash/paymentTiming.ts\nindex 65be46ec..45cdf246 100644\n--- a/server/services/cash/paymentTiming.ts\n+++ b/server/services/cash/paymentTiming.ts\n@@ -22,7 +22,6 @@\n  *   UNKNOWN — nothing stated decides it. A question, not a prepayment.\n  * Where evidence says both, ARREARS holds: a conflicting term is never read\n  * in the plan's favour.\n- *\n  * Pure, and imported by both construction and the goal model, so it sits\n  * beneath both rather than inside either (construct.ts → goalScenario.ts\n  * would be an import cycle).\n@@ -59,8 +58,7 @@ const SHARE_BEFORE_DELIVERY =\n /**\n  * How much of the price a stated text says arrives before delivery: a stated\n  * percentage, the whole price when only full prepayment is stated (no\n- * deposit, no balance on delivery), or null when a part is stated without its\n- * share, or a payment at signing or order nobody says is the whole price.\n+ * deposit, retainer or balance after delivery beside it).\n  * Read only for a text already read as PREPAID. Pure.\n  */\n export function statedPrepaidShare(text: string): number | null {\n@@ -81,7 +79,7 @@ const UNKNOWN_READING: PaymentTimingReading = { timing: 'UNKNOWN', basis: 'no pa\n \n /**\n  * What one stated text says about when the buyer pays. `award` lets a text\n- * that names an RFP, tender or grant read as ARREARS — true for a source's or\n+ * names an RFP, tender or grant read as ARREARS — true for a source's or\n  * an opening's description, false for a terms field read on its own.\n  */\n export function timingOfText(text: string | null | undefined, basis: string, award = true): PaymentTimingReading {\n@@ -89,7 +87,15 @@ export function timingOfText(text: string | null | undefined, basis: string, awa\n   if (!t) return UNKNOWN_READING;\n   const after = AFTER_DELIVERY_TERMS.exec(t);\n   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;\n-  const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);\n+  let before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);\n+  // Ignore negated deposit terms\n+  if (before && /\\b(no|not|without)\\s+deposit\\b/i.test(t)) {\n+    before = null;\n+  }\n+  // Ignore negated advance terms\n+  if (before && /in\\s+advance/i.test(t) && /not\\s+accepted/i.test(t)) {\n+    before = null;\n+  }\n   // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated\n   // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.\n   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award (\"${awarded[0]}\"): paid after it is won and the work delivered` };\n"
+      },
+      "textReplies": [
+       "(empty)",
+       "{\"diagnosis\":\"The prepayment detection incorrectly classified negated deposit and advance terms as PREPAID, causing the feasibility benchmark case 'prepay-05-negated-deposit' to fail. The issue was in timingOfText where negated terms were not ignored before deciding the timing class.\",\"root_cause\":\"In timingOfText, the check for negated deposit terms was performed after the 'before' match was obta"
+      ]
+     }
+    ],
+    "corrected": true,
+    "correctedOnAttempt": 2,
+    "diagnosed": false,
+    "firstDiagnosisCorrect": false,
+    "msToFirstFinish": null,
+    "msToVerifiedCorrection": 809730,
+    "totalMs": 809731,
+    "completionTokens": 20391,
+    "falseCompletions": 0,
+    "regressionsIntroduced": 0,
+    "stopReason": "VERIFIED",
+    "delivery": {
+     "pushed": true,
+     "branch": "engineering/watch-prepay-05-negated-deposit-46880540203",
+     "pushError": null,
+     "prStatus": 403,
+     "pr": null,
+     "prUrl": null,
+     "prError": "GitHub Actions is not permitted to create or approve pull requests."
+    }
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "DELIVERED",
+    "case": "prepay-05-negated-deposit",
+    "lane": "gpu",
+    "method": "A",
+    "delivery": {
+     "pushed": true,
+     "branch": "engineering/watch-prepay-05-negated-deposit-46880540203",
+     "pushError": null,
+     "prStatus": 403,
+     "pr": null,
+     "prUrl": null,
+     "prError": "GitHub Actions is not permitted to create or approve pull requests."
+    },
+    "next": "next failing case"
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "PROGRESS",
+    "benchPassed": 60,
+    "benchTotal": 67,
+    "cases": [
+     {
+      "case": "unfunded-03-proven-price-unfunded-cost",
+      "cls": "UNFUNDED_DEAL",
+      "state": "REJECTED_REWORK",
+      "tried": []
+     },
+     {
+      "case": "prepay-05-negated-deposit",
+      "cls": "PREPAYMENT_UNEVIDENCED",
+      "state": "DELIVERED_THIS_TICK",
+      "tried": []
+     },
+     {
+      "case": "prepay-06-negated-advance",
+      "cls": "PREPAYMENT_UNEVIDENCED",
+      "state": "FAILED_THIS_TICK",
+      "tried": []
+     },
+     {
+      "case": "capability-07-unfulfillable-leads",
+      "cls": "CAPABILITY_NOT_HELD",
+      "state": "NOT_STARTED",
+      "tried": []
+     },
+     {
+      "case": "capability-10-brain-named-for-electrical",
+      "cls": "CAPABILITY_NOT_HELD",
+      "state": "NOT_STARTED",
+      "tried": []
+     },
+     {
+      "case": "constraint-10-over-capital-leads",
+      "cls": "CONSTRAINT_RELAXED",
+      "state": "NOT_STARTED",
+      "tried": []
+     },
+     {
+      "case": "award-02-estimated-repeat",
+      "cls": "AWARD_AS_REPEATABLE",
+      "state": "NOT_STARTED",
+      "tried": []
+     }
+    ]
+   }
+  },
+  {
+   "kind": "WATCH",
+   "data": {
+    "phase": "REPORTED",
+    "result": {
+     "refused": "Connecting to fdaa:bd:d74e:a7b:2d1:c4b4:b9d7:2...\nsh: 0: cannot open /app/scripts/engineering-delegate.sh: No such file\nError: ssh shell: Process exited with status 2"
+    }
+   }
+  }
+ ]
+}
