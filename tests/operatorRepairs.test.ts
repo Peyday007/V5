@@ -137,6 +137,31 @@ describe('H-3: capacity answers inside the call limit', () => {
     expect(none).toMatchObject({ source: 'NONE', pools: null, readAt: null });
     await later(250, null);
   });
+
+  it('after a restart, serves the pools the last hourly report saved, with their own reading time, and a failed refresh erases nothing', async () => {
+    // Production 2026-12-02 01:45 and 03:44: a deploy or secrets restart emptied the process, the first live read
+    // took over 20 s, and capacity answered NONE although every hourly report had saved the pools.
+    const projectId = (await freshProject()).project.id;
+    const savedAt = new Date(Date.now() - 600_000).toISOString();
+    await recordEvent({
+      projectId, entityType: 'PROJECT', entityId: 'ops-report.20991231T23', eventType: 'OWNER_OPERATIONS_REPORT',
+      payload: { status: 'READY', noticeId: 'ops-report.20991231T23', subject: 's', text: 't',
+        window: { pools: [{ pool: 'FREE_LANE', waiting: 5257, running: 10, capacity: 9, idle: false, because: 'database connections contended', ageSeconds: 120, source: 'cached' }, { pool: 'NOT_A_POOL', waiting: 1, running: 0, capacity: 0, idle: false }] } },
+    });
+    await getDb().run(`UPDATE project_events SET created_at = ? WHERE entity_id = 'ops-report.20991231T23'`, [savedAt]);
+    const slow = await utilizationWithin(20, () => later(200, [pool('ROUTINES')]));
+    expect(slow.source).toBe('CACHED');
+    expect(slow.pools!.map((p) => [p.pool, p.waiting, p.running])).toEqual([['FREE_LANE', 5257, 10]]);
+    expect(slow.readAt).toBe(new Date(Date.parse(savedAt) - 120_000).toISOString()); // when the pools were read, not when the report was written
+    expect(slow.ageSeconds).toBeGreaterThanOrEqual(720);
+    expect(slow.note).toMatch(/hourly report ops-report\.20991231T23/);
+    await later(250, null);
+    forgetUtilization();
+    const failed = await utilizationWithin(1_000, async () => { throw new Error('pool checkout timed out'); });
+    expect(failed.source).toBe('CACHED'); // a failed refresh reads as a failure beside the saved reading, never as zero or idle
+    expect(failed.note).toMatch(/live read failed \(pool checkout timed out\)/);
+    expect(failed.pools![0]!.waiting).toBe(5257);
+  });
 });
 
 describe('H-3: continue_idle starts its pass in the background and returns what it started', () => {
