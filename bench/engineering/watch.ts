@@ -118,6 +118,26 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
   };
 }
 
+/** The latest completed run of each gate on the canonical branch: which pass, which fail, at which commit. */
+export async function readCi(repo: string, token: string, gates = ['Postgres suite', 'Deploy', 'Production guard'], fetchImpl: typeof fetch = fetch): Promise<{ read: boolean; gates: { name: string; conclusion: string | null; sha: string | null; url: string | null }[]; failing: string[] }> {
+  if (!repo || !token) return { read: false, gates: [], failing: [] };
+  try {
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}/actions/runs?branch=production&status=completed&per_page=100`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = (await res.json()) as { workflow_runs?: { name: string; conclusion: string | null; head_sha: string; html_url: string }[] };
+    const runs = body.workflow_runs ?? [];
+    const out = gates.map((name) => {
+      const r = runs.find((x) => x.name === name);
+      return { name, conclusion: r?.conclusion ?? null, sha: r?.head_sha?.slice(0, 12) ?? null, url: r?.html_url ?? null };
+    });
+    return { read: res.ok, gates: out, failing: out.filter((g) => g.conclusion === 'failure').map((g) => `${g.name} @ ${g.sha}`) };
+  } catch {
+    return { read: false, gates: [], failing: [] };
+  }
+}
+
 /** Commissions the handoff on the deployed Brain (scripts/engineering-delegate.sh) over the operator terminal. */
 export function delegate(handoff: unknown, mode: 'commission' | 'status' = 'commission'): Record<string, unknown> | null {
   const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
@@ -228,6 +248,10 @@ async function main(): Promise<void> {
     }
   }
   console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DISCOVER', ref, benchPassed: [...baseline.values()].filter(Boolean).length, benchTotal: baseline.size, failing: failures.map((f) => f.id), delivered: [...delivered] })}`);
+
+  // 1a. CI: the canonical branch's own verdicts, read from the forge — a failing gate is a discrepancy like a failing case.
+  const ci = await readCi(process.env['GITHUB_REPOSITORY'] ?? '', process.env['GITHUB_TOKEN'] ?? '');
+  console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'CI', ...ci })}`);
 
   // 1b. FOLLOW UP what was delegated: judge the Factory branch itself, never its report.
   const delegated = delegatedFromTags(sh(checkout, 'git ls-remote --tags "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "engineering-delegated/*"', 120_000, true).out);

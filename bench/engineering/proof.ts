@@ -22,6 +22,7 @@
  *   delegation-blocked       the delegation run recorded its blocker
  *   no-owner                 every recorded run reports zero owner interventions
  *   watch-rejudges           the watch re-judged a branch it had delivered and rejected it under the current acceptance
+ *   ci-read                  the watch read the canonical branch's CI and deploy verdicts from the forge
  *   pr-refused               a delivery recorded GitHub's refusal to open a pull request from Actions
  */
 import { loadEvidence } from './report.ts';
@@ -99,6 +100,10 @@ function check(claim: string, arg: string | undefined): [boolean, string] {
       const r = watch.filter((w) => w.phase === 'DELIVERED_REJECTED' || w.phase === 'DELIVERED_VERIFIED');
       const re = watch.filter((w) => w.phase === 'SELECT' && r.some((x) => x.case === w.case && x.run === w.run));
       return [r.length > 0 && re.length > 0, `${r.length} re-judgment(s) of delivered branches; ${re.length} re-engineered in the same tick`];
+    }
+    case 'ci-read': {
+      const c = watch.filter((w) => w.phase === 'CI' && w.read && w.gates?.length > 0);
+      return [c.length > 0, c.map((w) => `${w.run}: ${w.gates.map((g: any) => `${g.name}=${g.conclusion}`).join(', ')}`).join(' | ')];
     }
     case 'pr-refused': {
       const r = [...results, ...watch].filter((x) => x.delivery?.prStatus === 403);

@@ -239,3 +239,18 @@ describe('a rejected delivery starts a new round of approaches', () => {
     expect(choose([f], new Set(), tried, ['gpu', 'free'], ['A', 'B'])).toEqual({ failure: f, lane: 'free', method: 'A' });
   });
 });
+
+describe('the watch reads CI from the forge', () => {
+  it('reports each gate\'s latest verdict and which fail', async () => {
+    const { readCi } = await import('../bench/engineering/watch.ts');
+    const fake = (async () =>
+      new Response(JSON.stringify({ workflow_runs: [
+        { name: 'Deploy', conclusion: 'failure', head_sha: 'abcdef1234567890', html_url: 'u1' },
+        { name: 'Postgres suite', conclusion: 'success', head_sha: 'abcdef1234567890', html_url: 'u2' },
+        { name: 'Deploy', conclusion: 'success', head_sha: 'older', html_url: 'u3' },
+      ] }))) as unknown as typeof fetch;
+    const r = await readCi('o/r', 't', ['Postgres suite', 'Deploy'], fake);
+    expect(r.failing).toEqual(['Deploy @ abcdef123456']);
+    expect(r.gates.map((g) => g.conclusion)).toEqual(['success', 'failure']);
+  });
+});
