@@ -23,6 +23,8 @@
  *   no-owner                 every recorded run reports zero owner interventions
  *   watch-rejudges           the watch re-judged a branch it had delivered and rejected it under the current acceptance
  *   ci-read                  the watch read the canonical branch's CI and deploy verdicts from the forge
+ *   concurrent               one tick engineered two different cases at once
+ *   progress                 a tick recorded every failing case's state (an account of overall progress)
  *   pr-refused               a delivery recorded GitHub's refusal to open a pull request from Actions
  */
 import { loadEvidence } from './report.ts';
@@ -104,6 +106,16 @@ function check(claim: string, arg: string | undefined): [boolean, string] {
     case 'ci-read': {
       const c = watch.filter((w) => w.phase === 'CI' && w.read && w.gates?.length > 0);
       return [c.length > 0, c.map((w) => `${w.run}: ${w.gates.map((g: any) => `${g.name}=${g.conclusion}`).join(', ')}`).join(' | ')];
+    }
+    case 'concurrent': {
+      const byRun = new Map<number, Set<string>>();
+      for (const w of watch.filter((x) => x.phase === 'SELECT')) byRun.set(w.run, (byRun.get(w.run) ?? new Set()).add(w.case));
+      const hit = [...byRun].filter(([, cases]) => cases.size >= 2);
+      return [hit.length > 0, hit.map(([run, cases]) => `${run}: ${[...cases].join(' + ')}`).join(' | ') || 'no tick selected two cases'];
+    }
+    case 'progress': {
+      const p = watch.filter((w) => w.phase === 'PROGRESS' && Array.isArray(w.cases) && w.cases.length > 0);
+      return [p.length > 0, p.map((w) => `${w.run}: ${w.cases.map((c: any) => `${c.case}=${c.state}`).join(', ')}`).join(' | ').slice(0, 400)];
     }
     case 'pr-refused': {
       const r = [...results, ...watch].filter((x) => x.delivery?.prStatus === 403);
