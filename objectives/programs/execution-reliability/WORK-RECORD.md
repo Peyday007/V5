@@ -1,0 +1,92 @@
+# Execution reliability — work record (release 01)
+
+Owner text: `release-01.md` (verbatim). Architecture decision and repairs: `docs/ARCHITECTURE-RECORD.md` §129.
+Every figure below is labelled MEASURED (read from production rows or workflow logs, with its source), DERIVED
+(computed from measured figures), FORECAST or UNKNOWN.
+
+## 1. The journey, boundary by boundary (owner, stored state, trigger, failure handling, evidence)
+
+| boundary | owner | state | trigger | failure handling | evidence |
+|---|---|---|---|---|---|
+| goal → task (planning) | `continuePlanning` (planning/sessionPlanning.ts), called by recording calls and `continueSessionPlanning` (goals/plan.ts) | `work_items` PLAN_VERIFY/PLAN_REVIEW/PLAN_CONTINUE, `cash_needs` | a worker's recording call; the goal pass every 5 min | **was** skipped entirely while the database shed; now ≤3 per throttled pass | `tests/planningContinuationUnderPressure.test.ts` |
+| goal → task (research) | packet runner `advanceOnce` / `enqueueResearchItem` (research/packetRunner.ts); launch pass `nextLaunchable` (russell/loop.ts) | `research_fragments.depends_on`, `work_items`, `russell_candidates` | `brain_complete_work` → `advanceAfter` (3 retries); `advanceIdlePackets` after 4 h | readiness recomputed from rows; a missed advance recovers by the idle sweep | `tests/researchIdlePacketSweep.test.ts` |
+| task → eligibility | `claimableStateSql` / `DISPATCHABLE_SQL` / `workReadySql` / `purposeAdmitsSql` (repos/bins.ts) | `bins` | dispatch tick (10 s) | one predicate shared by assigner, dispatcher, re-arm | — |
+| eligibility → dispatch | `listDispatchableBinHeads` → `ensureDispatchIntent` (dispatch/loop.ts) | `bin_dispatch` (one intent per bin+generation) | dispatch tick | **was**: bins without an intent starved behind a page of held ones | `tests/databaseLoad.test.ts` |
+| dispatch → routing | `routeBin` (dispatch/router.ts) | intent `last_error_kind`, `next_attempt_at` | dispatch tick | OPERATOR refusals wait for a fleet/membership write (re-arm) or 6 h | `tests/projectRouting.test.ts` |
+| routing → fire → arrival | `fire.ts`, `claimRoutineFireSlot` CAS; arrival = `brain_check_in` with the provider session | `bin_dispatch` SENT, `bin_events` DISPATCH_SESSION_ARRIVED | fire | no-show reopen; infra incidents excuse; quarantine after 3 real no-shows; auto-probe | existing suites (`connectionReliability`, `dispatchAuthQuarantine`) |
+| arrival → claim/lease | `assignNextBin`, `claimWork` (repos/workQueue.ts) | lease generation, `lease_expires_at` | worker call | an expired lease is claimable by predicate; a stale holder's write fails STALE_GENERATION | `tests/bins.test.ts`, `tests/mcp.test.ts` |
+| execution → accepted result | `brain_complete_work` refuses an item that recorded nothing (`researchItemRecorded`) | `work_items` SUCCEEDED, claims, documents | worker call | effects with idempotency keys; UNKNOWN never auto-retried (§20, §26) | existing effect suites |
+| accepted → consumed | research: `advanceAfter`; planning: recording calls → `continuePlanning`; failure memory `checkAcceptedConsumed` on planning paths | next-stage rows | completion | idle sweep (research), continuation (planning) | — |
+| supervision | dispatch tick (`runtime_liveness`), Russell tick (`russell_cycle.last_ran_at`), watchdog | rows | timers | **was**: a never-settling dispatch tick stopped the loop silently; now bounded at 5 min | `tests/dispatchTickStuck.test.ts` |
+
+## 2. Confirmed causes (production, 2026-12-01) and repairs
+
+1. **Stranded bins (earliest current break).** MEASURED, dispatch-diagnose `idle-why` run 46750132033, 21:33Z: 61
+   bins counted executable, **every one with no dispatch intent** (50 PLAY_RESEARCH, 6 BRAIN_IMPROVEMENT, 5 GRUNT),
+   ROUTINES "58 executable, 9 eligible, 0 active". Cause: page-then-filter in `listDispatchableBinHeads` behind ~1,000
+   held intents. Repair: exclusion in SQL before the limit.
+2. **Watchdog/dispatcher disagreement.** The watchdog restated a list of refusals; any other deferral
+   (NO_ELIGIBLE_AUDIT_SESSION, capacity) read as idle. Repair: one rule — a PENDING intent with a recorded refusal and a
+   future next attempt is the dispatcher's decision.
+3. **Repeated impossible routing.** MEASURED, `routing-why` liveness 15:22–15:33Z: 1,934 re-arm skip stamps, 4,096
+   single-bin reads in 11 min; 214,635 cumulative NO_SURFACE_SERVES_THIS_PROJECT refusals. Cause: fires/arrivals moved
+   the re-arm watermark. Repair: operational counters no longer stamp `fleet_routines.updated_at`.
+4. **Recovery shed under pressure.** MEASURED: free lane shrank on "Brain database saturated" over 1,000 times
+   (routing-why `free-lane-capacity-events`); all 13 goals NOT_DERIVED "too busy" (research audit E-GOALS). Cause: a
+   throttled goal pass skipped `continuePlanning` for every goal. Repair: ≤3 continuations per throttled pass.
+5. **Research launch read cost.** MEASURED, query-times run 46753470285: `nextLaunchable(20)` 161.9 s,
+   `launchableByProject` 120.1 s, the `missionSpec` LIKE over 6,872 queued candidates 62.6 s, research-slot read 237 s.
+   Repair: `mission_spec_ready` column (both chains), derived in batches of 200 per tick; the window reads judgments
+   only for the rows it keeps.
+6. **Supervision could stop silently.** A dispatch tick that never settles held the loop's guard for ever. Repair:
+   the loop still never overlaps a *slow* tick (`tests/tickOverlap.test.ts`); a tick held 5 min is recorded once
+   (DISPATCH_TICK_STUCK), and one held 20 min — four times anything a statement bounded by `statement_timeout` can take
+   — is abandoned (DISPATCH_TICK_ABANDONED) and the next tick starts; a late-settling abandoned tick cannot clear its
+   replacement's guard. The execution report reads this instance's own liveness, so a healthy second instance cannot
+   hide a stalled one.
+7. **Owner could not see the operating state.** MEASURED: `brain_operator_capacity` returned "Brain holds no earlier
+   reading" for 36+ min after a restart (full read 311–336 s). Repair: the measured `execution` lifecycle beside the
+   pools; items 5 and the stranded-bin fix shorten the read.
+
+## 3. Configured detection/recovery bounds (DERIVED from code constants)
+
+| case | bound |
+|---|---|
+| expired lease → takeover | the lease TTL; the next claim takes it at a new generation; the old holder is fenced |
+| worker death after claim | same as above (no heartbeat → lease expiry) |
+| lost dispatch acknowledgement / no-show | reopen after the in-flight window (30 min); infra incidents excuse; quarantine only after 3 real no-shows |
+| service restart / deployment | `recoverDispatchAtBoot` redrives intents at boot; every pass derives from rows; boot grace 10 min for optional passes |
+| missed research wakeup | `advanceIdlePackets`: 4 h idle window, no-op retry after 1 h |
+| missed planning wakeup | `continueSessionPlanning`: 5 min per goal at normal pressure; under SHEDDING one throttled pass per 20 min, ≤3 goals each |
+| operator-held routing | wakes on the fleet/membership write that answers it (re-arm), backstop 6 h |
+| stuck dispatch tick | recorded at 5 min; abandoned and the loop resumes at 20 min |
+| supervision stopped | `execution.supervision.stale` when dispatch liveness > 5 min or Russell tick > 15 min old |
+
+## 4. Owner interventions (UNKNOWN to Brain how to resolve without a person)
+
+- **Caleb's account (worker-04):** Caleb 3-A..3-D QUARANTINED since 03:38–04:26Z. Connector HEALTHY, but probe
+  crp_cc8adcd7591349dd9f69 (22:08Z): the provider started session cse_012JJmbdeTvqPGX7fYeC3ZAM, the token was used at
+  22:09:00Z, and nothing called `brain_check_in` within 15 min; last check-in 2026-11-30 10:43Z. Brain refused nothing
+  (no arrival recorded), so the routine in that account stops before checking in. Auto-probe continues on its backoff.
+- **Factory surface 1:** connector HUMAN_REAUTH_REQUIRED (every refresh token expired); 40 failed probes.
+- **Thirty planning-evaluation projects (fm1126b-f01…f30):** ~1,000 READY research bins no Routine's worker holds a
+  membership for. BLOCKED on authority with a resolution condition (a membership grant); §84 reserves routines, so
+  Brain does not grant it itself.
+
+## 5. Timeline
+
+- Implementation and release 1: started 21:08Z, merged 22:44Z (#1479, 3a3118b). MEASURED.
+- Deploy: median 35 min, p90 45 min (research audit E-DEPLOY). FORECAST for each further release.
+- Observation needed to establish dependable operation (DERIVED from the mechanisms): two consecutive capacity
+  readings with no bin both executable and intent-less (minutes); the readiness backfill completing (6,872 rows / 200
+  per 30 s tick ≈ 17 min); one SHEDDING episode with continuations recorded (depends on load, UNKNOWN); one deploy
+  restart with the boot redrive and no stranded bins (next deploy).
+
+## 6. Independent evaluation (2026-12-01, a separate agent that read release-01.md and the diff, not this record)
+
+Verdict on release 1 from code: REJECT for DONE, ACCEPT WITH CONDITIONS as a partial release. Conditions and what was
+done: throughput query fixed (completed_at, index, test); this record's item 6 corrected; the stuck tick is now
+abandoned past a hung bound; §129 lists every shipped change. Also fixed from its findings: failed fires no longer
+move the re-arm watermark; supervision reads this instance's own liveness; long-deferred intents count again.
+Open from its findings: section 5 (execution defects routed through failure memory and resumed after repair) and
+section 8 journeys proven on production.

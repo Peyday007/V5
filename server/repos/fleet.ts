@@ -613,8 +613,11 @@ export async function setRoutineSecret(input: {
  * hundred intents a tick for bins no Routine's worker may be given (1,934
  * "skipped" stamps and 4,096 single-bin reads in eleven minutes, the heaviest
  * statements on a database the free lane was shrinking for as "saturated").
- * The writes that *can* change routing — state, worker, capabilities,
- * connector, secret, a proven delivery — still stamp it.
+ * A failed fire does not either: a rate limit's `retry_at` passes by the clock and
+ * is read by the router directly, and a provider failure that should take a
+ * surface out does so through `setRoutineState`, which stamps it. The writes that
+ * *can* change routing — state, worker, capabilities, connector, secret, a proven
+ * delivery — still stamp it.
  */
 /** A Routine's session arrived. Health counters reset on evidence, not on hope. */
 export async function recordRoutineCheckIn(routineId: string): Promise<void> {
@@ -730,9 +733,9 @@ export async function recordRoutineFire(input: {
         SET total_refusals = total_refusals + 1,
             consecutive_failures = CASE WHEN ? = 1 THEN consecutive_failures
                                         ELSE consecutive_failures + 1 END,
-            retry_at = ?, updated_at = ?
+            retry_at = ?
       WHERE id = ?`,
-    [input.rateLimited ? 1 : 0, input.retryAt ?? null, at, input.routineId],
+    [input.rateLimited ? 1 : 0, input.retryAt ?? null, input.routineId],
   );
 }
 

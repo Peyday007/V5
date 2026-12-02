@@ -272,7 +272,7 @@ export function recordUnservedArrival(input: { workerId: string; sessionRef: str
 /* Restarts                                                                   */
 /* ------------------------------------------------------------------------- */
 
-const INSTANCE_ID = newId('proc');
+export const INSTANCE_ID = newId('proc');
 const PROCESS_STARTED_AT = new Date().toISOString();
 let lastLiveness = 0;
 const LIVENESS_EVERY_MS = 30_000;
