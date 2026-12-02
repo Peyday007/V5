@@ -172,6 +172,9 @@ corrected. Remaining, named:
 
 ## 11. Production with every change live (131712c on Fly 06:3xZ; `execution-check` run 46826390964, 06:43Z)
 
+- Correction (fourth evaluation): this 06:43Z reading was taken ~10 min after a restart and also showed
+  `nextLaunchable(20)` 90.7 s, `launchableByProject` 56.8 s and 186 due intents. Re-read at 08:29Z (§13): 6.0 s, 3.3 s and
+  0 due — boot-time load, not a regression.
 - The served report is truthful: `unmeasured` names the delays not yet measured; 132 synthetic probes counted apart;
   planning continuation read from rows (last 06:23Z, 3 goals in the hour); supervision not stale after the restart.
 - **New finding, open:** the oldest ready queue item has waited **~94 days** (`oldestReadyAgeMin` 135,329) beside 5,329
@@ -195,3 +198,33 @@ corrected. Remaining, named:
   now INVESTIGATION → RESUMED (when its continuation tick sends activations) → VERIFIED (when the watchdog next reads the
   condition cleared), in failure memory under one operation (`dispatch_idle_with_executable_work`);
   `tests/brainUtilization.test.ts` pins it. The abandoned-tick and stale-supervision findings remain investigated only.
+
+## 13. Post-boot reading (run 46841611080, 08:29Z) and `stale-ready` completed (run 46841799780, 08:30Z)
+
+- `nextLaunchable(20)` 6.0 s, `launchableByProject` 3.3 s; readiness backfill complete (7,049 queued rows derived, 0 NULL);
+  due intents 0; bins counted executable with no running intent 0; planning continuation 1–3 goals every hour 02h–08h.
+- `DISPATCH_TICK_STUCK:STALLED=2` in the hour: the stuck-tick detector fired on production (two ticks held > 5 min after
+  a restart); neither reached the 20-min abandonment bound. Both are investigated in failure memory.
+- Ready queue by age: <1 d 1,080 · 1–7 d 4,128 · 7–30 d 135 · >30 d 1 (the orphan in prj_01645343…).
+- The 6 h operator backstop is now spread across an hour per intent (`operatorBackstopMs`), answering the post-restart
+  wave (580/h); 213/h in the hour to 08:29Z, before that change is live.
+
+## 14. Every section-8 case: where it is shown, and its observation plan
+
+| case | production | tests | observation plan (from the mechanism) |
+|---|---|---|---|
+| worker death after claim | re-leases: 262–286/24 h finished after >1 lease (same worker identity) | bins, mcp, workerRoutingBoundaries | daily `execution-check` `takeover`; the first item finished by a different worker closes it |
+| service restart with unfinished work | boot redrive 2–4 per restart; 0 stranded bins after each | bootRetry, bins | every deploy restart: `execution-check` within 30 min shows 0 intent-less executable bins |
+| lost dispatch acknowledgement | not observed (no real no-show on an ENABLED surface since release) | connectionRecovery, connectorRecoveryProbe | the next `DISPATCH_NO_SHOW` row: its intent reopened within the in-flight window |
+| expired lease → takeover | re-leases as above | bins, workerRoutingBoundaries | as worker death |
+| duplicate delivery, stale-worker writes | not observable without injecting a fault | mcp, binReopen (FENCE_LOST / STALE_GENERATION) | count of STALE_GENERATION refusals per day in the effect log; any accepted duplicate effect is a defect |
+| connectors/providers unavailable | Caleb + Factory surface 1: quarantined, probed, owner intervention named | connectionReliability | the next recovery probe that lifts a quarantine without a person |
+| identity/access/capability change | not observed (no fleet/membership write since release) | projectRouting, factoryReadinessRouting | the next membership/fleet write: its held intents re-armed in one tick |
+| database pressure, capacity exhaustion | continuation every hour through the 23h pressure episode; stuck-tick detector fired | planningContinuationUnderPressure, dispatchTickStuck | one SHEDDING episode with continuation still hourly and no abandonment |
+| missed dependency wakeup | none past the sweep window since 05:23Z | researchIdlePacketSweep | the next packet past 4 h is advanced within 4 h + 1 h |
+| results accepted but not consumed | not observed | failureMemory (checkAcceptedConsumed) | `handoffs` and failure-memory CONSUMPTION findings per day |
+| deployment with work unfinished | 4 releases observed; boot redrive each time | bootRetry | every deploy, as restart |
+
+Unresolved (named): resume-and-verify for the abandoned-tick and stale-supervision findings (only the idle finding has it);
+fairness between the owner's goal project (270 ready fragments, 27.5 d) and ~60 evaluation projects on four free-lane
+slots — the research glass ball's allocation owner.
