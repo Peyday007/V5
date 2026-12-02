@@ -383,7 +383,7 @@ export const FINDING_ROUTES: Record<Exclude<FindingCode, 'NO_ELIGIBLE_OWNER'>, F
   OWNER_UPDATE_FAILED: { owner: 'OWNER_CHANNEL', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: true },
   OWNER_UPDATE_MISSED: { owner: 'OWNER_CHANNEL', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: true },
   OWNER_UPDATE_UNKNOWN: { owner: 'OWNER_CHANNEL', mechanismId: 'M-UNKNOWN-EFFECT', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
-  COORDINATOR_INACTIVE: { owner: 'EXECUTION', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: true },
+  COORDINATOR_INACTIVE: { owner: 'EXECUTION', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   STAGNATION: { owner: 'OPERATOR', mechanismId: 'M-NO-OUTCOME-PROGRESS', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   IDLE_BESIDE_WORK: { owner: 'EXECUTION', mechanismId: 'M-PHANTOM-CAPACITY', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   TEAM_REPORTED_FINDING: { owner: 'FAILURE_MEMORY', mechanismId: 'M-LOST-HANDOFF', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
@@ -1142,6 +1142,9 @@ export function shouldEscalate(f: Finding, nowIso: string, cadence: Cadence): bo
   if (f.code === 'NO_ELIGIBLE_OWNER') return true;
   if (f.route?.classification === 'MISSING_INFORMATION_OR_OWNER_AUTHORITY') return true;
   if (f.route?.escalate) return true;
+  // A coordinator silence is a recoverable fault the supervisor restarts (2026-12-02: a deploy window's 30-min gap reached
+  // the owner as an escalation); it becomes the owner's business only when it outlives two report periods.
+  if (f.code === 'COORDINATOR_INACTIVE') return f.since != null && minutesBetween(f.since, nowIso) > 2 * cadence.intervalMinutes;
   // An unresolved critical finding that has outlived two report periods is consequential.
   return f.severity === 'CRITICAL' && f.since != null && minutesBetween(f.since, nowIso) > 2 * cadence.intervalMinutes;
 }
