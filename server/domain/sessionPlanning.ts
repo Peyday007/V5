@@ -1605,6 +1605,8 @@ export const CONTINUATION_ACTIONS = [
   'ANSWER_STOP_OBJECTION',
   /** Nothing useful is left: an independent reviewer challenges the stop before it is final. */
   'CHALLENGE_STOP',
+  /** A known critical structural defect in the current revision (a reviewer's PASS the instruction gate refused): repair it. */
+  'REPAIR_STRUCTURE',
 ] as const;
 export type ContinuationActionKind = (typeof CONTINUATION_ACTIONS)[number];
 
@@ -1653,6 +1655,13 @@ export interface ContinuationFacts {
   stopReviews: { stopKey: string; verdict: 'PASS' | 'REVISE'; reviewer: string; reasons: string; independent: boolean }[];
   /** Whether the current revision compared arrangements or only channel variants (`compareArrangements`); absent, not read. */
   arrangements?: ArrangementComparison | null;
+  /**
+   * Known critical structural defects of the current revision: what the instruction gate refused when an independent
+   * reviewer passed it (release 03). Absent or empty: none known. Planning never stops while one remains.
+   */
+  defects?: { revisionId: string; codes: string[]; detail: string } | null;
+  /** The current revision's review dispatch was held because the referee reached no verdict; it is retried. */
+  reviewHeldOutage?: boolean;
 }
 
 export interface PlanningContinuation {
@@ -1730,6 +1739,16 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
     const what = a.action ?? a.kind;
     if (a.granted) actions.push(settle({ key: `authority:${a.kind}:${f.revisionId ?? ''}`, kind: 'REVISE_ON_AUTHORITY', subject: what, resolves: `revise the plan now that ${what} is granted (${a.gap.slice(0, 160)})`, why: `the authority the finding waited on (${what}) is now granted` }));
     else actions.push({ key: `authority:${a.kind}:${f.revisionId ?? ''}`, kind: 'OWNER_AUTHORIZATION', subject: what, resolves: a.gap, state: 'BLOCKED', why: `only the owner can grant ${what}`, dependency: { kind: 'AUTHORITY', ref: what, resumeWhen: a.action ? `the owner grants ${a.action} for this project (${a.gap.slice(0, 160)})` : `the owner grants what the finding names: ${a.gap.slice(0, 200)}` } });
+  }
+  if (f.defects?.codes.length) {
+    // Release 03 (independent audit, finding 1): a known critical structural defect is never a stopping point. The repair
+    // is a session action; once a repair on these same defects has run and left them, it is a genuine blocker with its
+    // evidence — never an exhausted action a stop can step past.
+    const d = f.defects;
+    const repair = settle({ key: `repair:${d.revisionId}:${d.codes.slice().sort().join(',')}`, kind: 'REPAIR_STRUCTURE', subject: d.revisionId, resolves: `repair the structural defect(s) ${d.codes.join(', ')} in a new revision: ${d.detail.slice(0, 200)}`, why: 'an independent PASS was refused by the instruction gate: the revision is structurally incomplete' });
+    actions.push(repair.state === 'EXHAUSTED'
+      ? { ...repair, state: 'BLOCKED', why: `${repair.why}; the known structural defect(s) remain, so planning cannot stop on this revision`, dependency: { kind: 'RESOURCE', ref: d.revisionId, resumeWhen: `a revision that repairs ${d.codes.join(', ')}, or evidence that changes what the gate refused` } }
+      : repair);
   }
   if (f.stale) actions.push(settle({ key: `replan:${f.stale.revisionId}:${digestOf(f.stale.because)}`, kind: 'REPLAN_STALE', subject: f.stale.revisionId, resolves: `plan the goal as it now stands: ${f.stale.because.join('; ').slice(0, 240)}`, why: 'the published plan is stale' }));
 

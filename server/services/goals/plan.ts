@@ -6950,6 +6950,7 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_
     const { recordPlanningForecast } = await import('../planning/planningMeter.ts');
     await recordPlanningForecast(goalId, now).catch((error: unknown) => console.warn(`goal ${goalId}: planning forecast failed: ${String((error as Error)?.message ?? error)}`));
   }
+  ranContinuations.set(goalId, now.getTime());
   return 'RAN';
 }
 
@@ -6965,6 +6966,14 @@ async function continueSessionPlanning(goalId: string, now: Date): Promise<'NOT_
  * turn whatever the order of plan readings.
  */
 export const THROTTLED_CONTINUATIONS = 3;
+
+/** The planning continuations this process ran, newest first: the planning glass ball's recovery pass, as a reading. */
+export function planningContinuationsRan(): Array<{ goalId: string; at: string }> {
+  return [...ranContinuations.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([goalId, at]) => ({ goalId, at: new Date(at).toISOString() }));
+}
+const ranContinuations = new Map<string, number>();
 /** How often a planning goal's forecast is re-read for recording; it is appended only when it changed. */
 export const PLANNING_FORECAST_MS = 60 * 60_000;
 const lastForecast = new Map<string, number>();

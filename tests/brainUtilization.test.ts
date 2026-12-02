@@ -228,6 +228,10 @@ describe('the most important work fires first', () => {
     expect((await idleCounts()).executableWork).toBe(beforeRefusal - 1);
     // Once it is due and still not fired, it is executable work again.
     expect((await idleCounts(anHourOn)).executableWork).toBe(beforeRefusal);
+    // And an intent the dispatcher has kept deferring for hours without ever sending counts again, whatever its next
+    // attempt says: a dispatcher that keeps deferring is the fault this alarm exists for.
+    await getDb().run('UPDATE bin_dispatch SET created_at = ? WHERE id = ?', [new Date(Date.now() - 3 * 60 * 60_000).toISOString(), intent.id]);
+    expect((await idleCounts()).executableWork).toBe(beforeRefusal);
     await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [unserved]);
     await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [intent.id]);
     const older = await make('older, ordinary', 5);
@@ -278,5 +282,17 @@ describe('the execution lifecycle is read from rows, with every deferral named (
     expect(held.nextTransitionOwner).toMatch(/operator write/);
     // Nothing in this database has ticked, so supervision reads as stopped rather than as fine.
     expect(reading.supervision.stale).toBe(true);
+    // Accepted throughput is read by completion time: a completed item has no lease left to range on.
+    const { enqueueWork } = await import('../server/repos/workQueue.ts');
+    const queued = await enqueueWork({ projectId, workType: 'SYNTHETIC_ECHO', payload: { value: 'x' }, createdByType: 'SYSTEM', requiredScopes: [] });
+    // As `completeWork` leaves it: SUCCEEDED, completed, and the lease cleared.
+    const leasedAt = new Date(Date.now() - 4 * 60_000).toISOString();
+    await getDb().run(
+      "UPDATE work_items SET state = 'SUCCEEDED', leased_at = ?, completed_at = ?, lease_expires_at = NULL WHERE id = ?",
+      [leasedAt, new Date().toISOString(), queued.id],
+    );
+    const after = await executionLifecycle(new Date(), 0);
+    expect(after.queueWork.succeeded24h['SYNTHETIC_ECHO']).toBe(1);
+    expect(after.queueWork.executionMedianMin).not.toBeNull();
   });
 });

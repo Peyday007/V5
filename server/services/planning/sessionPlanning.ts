@@ -224,6 +224,7 @@ const fidelity = async () => {
     auditAndRoute: (ctx: Parameters<typeof g.auditAndRoute>[0], input: Parameters<typeof g.auditAndRoute>[1], intentId: string = id) => g.auditAndRoute(ctx, input, intentId),
     bindArtifact: (kind: Parameters<typeof g.bindArtifact>[0], ref: string, requirementIds: string[] = [], intentId: string = id) => g.bindArtifact(kind, ref, requirementIds, intentId),
     reportIntentBlock: (scopeRef?: string, intentId: string = id) => g.reportIntentBlock(scopeRef, intentId),
+    recordRefusal: (ctx: Parameters<typeof g.recordRefusal>[0], violations: Parameters<typeof g.recordRefusal>[1], producer: string, intentId: string = id) => g.recordRefusal(ctx, violations, producer, intentId),
   };
 };
 const intentBlock = async (goalId: string) => (await fidelity()).reportIntentBlock(goalId).catch(() => null);
@@ -1347,6 +1348,17 @@ async function brainOpening(goalId: string, opportunityId: string) {
 
 // ------------------------------------------------------------------------------------ revisions
 
+/**
+ * Why a plan stamped with `published` no longer rests on the governing owner intent `now`, or null when it does (or the
+ * governing intent cannot be read). A plan with no stamp was produced before the referee and is not certified current.
+ */
+export function intentDrift(published: { intentId: string; version: number; digest: string } | null, now: { intentId: string; version: number; digest: string } | null): string | null {
+  if (!now) return null;
+  if (!published) return `the published plan carries no governing-intent stamp; it was produced before ${now.intentId} v${now.version} governed planning`;
+  if (published.intentId !== now.intentId || published.digest !== now.digest) return `the governing owner intent changed since publication (${published.intentId} v${published.version} → ${now.intentId} v${now.version})`;
+  return null;
+}
+
 /** The intent header a revision was stamped with when it was submitted (null: produced before the referee, or unbound). */
 export async function revisionIntentStamp(goalId: string, revisionId: string): Promise<import('../../domain/instructionFidelity.ts').IntentHeader | null> {
   const e = (await events(goalId, PLANNING_EVENTS.revision)).find((x) => (x.detail['revision'] as PlanRevision).revisionId === revisionId);
@@ -1580,10 +1592,7 @@ function completeRevisionCheck(input: { revision: PlanRevision; contract: GoalCo
     for (const detail of await basisChanges(r.goalId, basis, r)) problems.push(checkProblem('BASIS_CHANGED_DURING_CHECK', detail));
     await recordWorkstreamEvent({ workstreamId: r.goalId, kind: PLANNING_EVENTS.check, summary: `Checks on ${revision.revisionId}: ${problems.length} problem(s)`, detail: { revisionId: revision.revisionId, digest, contractDigest: contract.digest, problems, trace, brain: brainRun, basis }, actorRef: 'brain:session-planning' });
     const latest = (await revisions(r.goalId)).pop();
-    // What the review would be handed: the revision's own reading and what its strategy says it is for (release 03).
-    const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
-    const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
-    const judged = { claim: { kind: 'DISPATCH' as const, subject: 'PLAN_CONSTRUCTION' as const, plan: readingOfRevision(revision, contract, { checkProblems: problems.length, reviewPassed: false }), constraints: constraintsOf(contract), evidence: [], producer: `revision author ${revision.author.kind} ${revision.author.id}` }, optimizes: milestoneOf(`${r.strategy.title}. ${r.strategy.why}`) ?? ('PLAN_CONSTRUCTION' as const) };
+    const judged = await reviewJudgment(revision, contract, problems.length);
     const requested = problems.length === 0 && latest?.revisionId === revision.revisionId ? await requestReview(r.goalId, revision, judged) : null;
     // A review the referee held was never dispatched: no item stands for it, and the reason is on the record.
     const reviewItem = requested && !requested.held ? requested : null;
@@ -1671,6 +1680,36 @@ const principalOf = (id: string) => (id.includes('/') ? id.slice(0, id.indexOf('
  * Enqueue the review of one revision (idempotent: one item per revision). The payload names the revision and its
  * author's principal and tells the claimant what to do; nothing in it is authority — the lease is.
  */
+/** What a review dispatch is judged on: the revision's own reading and what its strategy says it is for (release 03). */
+async function reviewJudgment(revision: PlanRevision, contract: GoalContract, checkProblems: number) {
+  const { readingOfRevision, constraintsOf } = await import('../intent/planning.ts');
+  const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
+  return { claim: { kind: 'DISPATCH' as const, subject: 'PLAN_CONSTRUCTION' as const, plan: readingOfRevision(revision, contract, { checkProblems, reviewPassed: false }), constraints: constraintsOf(contract), evidence: [], producer: `revision author ${revision.author.kind} ${revision.author.id}` }, optimizes: milestoneOf(`${revision.strategy.title}. ${revision.strategy.why}`) ?? ('PLAN_CONSTRUCTION' as const) };
+}
+
+/**
+ * The latest hold on dispatching a revision's review (release 03, independent audit finding 4): `outage` when the referee
+ * reached no verdict — retried once it can judge — or the codes it refused the revision for, which are defects to repair.
+ */
+async function reviewHoldOf(goalId: string, revisionId: string): Promise<{ outage: boolean; codes: string[]; reason: string } | null> {
+  const ref = `revision:${goalId}:${revisionId}`;
+  const e = (await events(goalId, PLANNING_EVENTS.held)).filter((x) => x.detail['operation'] === 'dispatch_review' && (x.detail['subject'] as { ref?: string } | undefined)?.ref === ref).pop();
+  if (!e) return null;
+  const reason = String(e.detail['reason'] ?? '');
+  const verdict = e.detail['verdict'] as { verdict?: string; firstDivergence?: { code?: string } | null } | null;
+  if (!verdict) return { outage: true, codes: [], reason };
+  const codes = verdict.verdict === 'REJECTED' ? [verdict.firstDivergence?.code ?? 'REFEREE_REJECTED'] : [...new Set([...reason.matchAll(/(?:^|; |: )([A-Z][A-Z_]{3,}) —/g)].map((m) => m[1]!))];
+  return { outage: false, codes: codes.length ? codes : ['DISPATCH_REFUSED'], reason };
+}
+
+/** Re-request a review the referee held for want of a verdict, on the revision's latest clean check. */
+async function retryHeldReview(goalId: string, revisionId: string): Promise<void> {
+  const state = await planningState(goalId);
+  const rev = state.current;
+  if (!rev || rev.revisionId !== revisionId || !state.contract || state.currentCheck?.revisionId !== revisionId || state.currentCheck.problems.length) return;
+  await requestReview(goalId, rev, await reviewJudgment(rev, state.contract, 0));
+}
+
 export async function requestReview(
   goalId: string,
   revision: Pick<PlanRevision, 'revisionId' | 'digest' | 'author'>,
@@ -1870,6 +1909,14 @@ export async function planningState(goalId: string) {
     }
     const dissent = activeIndependentReviews(reviews.filter((r) => r.revisionId === final.revisionId && r.revisionDigest === final.digest), final.plan.author).filter((r) => r.verdict === 'REVISE');
     if (dissent.length) changed.push('an independent reviewer has an unresolved objection to the published revision');
+    // Release 03 (independent audit, finding 2): a plan published under superseded owner instructions is history. The
+    // governing intent is part of what a plan rests on, so a correction makes it stale and the continuation re-plans it
+    // (REPLAN_STALE) instead of leaving the old plan reading as current. An unreadable intent changes nothing here — the
+    // transitions that need it hold on their own.
+    const governingNow = await (await fidelity()).intentHeaders().then((h) => h.governing).catch(() => null);
+    const publishedUnder = await revisionIntentStamp(goalId, final.revisionId);
+    const drift = intentDrift(publishedUnder, governingNow);
+    if (drift) changed.push(drift);
     // Do not perpetuate a historical qualification that used only matching opening IDs.
     if (contract && current && final.revisionId === current.revisionId) {
       const { requiredProbabilityFor } = await import('../goals/plan.ts');
@@ -2087,6 +2134,21 @@ export async function sessionReviewFor(goalId: string): Promise<{ review: PlanRe
   return { review: counted.find((r) => r.verdict === 'REVISE') ?? counted.filter((r) => r.verdict === 'PASS').pop() ?? counted.pop() ?? null, planDigest: rev.digest };
 }
 
+/**
+ * The known critical structural defects of a revision: what the instruction gate refused when an independent reviewer
+ * passed it (null: no refused PASS on it). The codes are the gate's own violations, so a repair is judged on the same terms.
+ */
+export async function refusedPassDefects(goalId: string, revisionId: string): Promise<{ revisionId: string; codes: string[]; detail: string } | null> {
+  const refused = (await events(goalId, PLANNING_EVENTS.review)).filter((e) => {
+    const r = e.detail['review'] as PlanReview | undefined;
+    return r?.revisionId === revisionId && r.verdict === 'PASS' && (e.detail['intent'] as { verdict?: string } | null | undefined)?.verdict === 'REFUSE';
+  });
+  if (!refused.length) return null;
+  const violations = refused.flatMap((e) => ((e.detail['intent'] as { violations?: { code: string; detail: string }[] } | null)?.violations ?? []));
+  const codes = [...new Set(violations.map((v) => v.code))];
+  return { revisionId, codes: codes.length ? codes : ['REVIEW_APPROVAL_REFUSED'], detail: violations.map((v) => `${v.code}: ${v.detail}`).join('; ').slice(0, 600) || 'the instruction gate refused the reviewer approval as evidence of a sound plan' };
+}
+
 /** Reviews recorded as PASS that the instruction gate refused (a structurally incomplete plan approved), keyed `revisionId|at`. */
 export async function refusedPasses(goalId: string): Promise<Set<string>> {
   return new Set((await events(goalId, PLANNING_EVENTS.review))
@@ -2117,7 +2179,7 @@ export async function linkOpening(input: { goalId: string; opportunityId: string
 /** The queue's work type for the planning work a continuation leaves for a session: one item per set of actions. */
 export const PLAN_CONTINUE_WORK = 'PLAN_CONTINUE';
 /** The actions a planning session performs (by a revision, a route or research it records); the rest have their own owners. */
-const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'COMPARE_ARRANGEMENT', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION']);
+const SESSION_ACTIONS = new Set(['EVALUATE_OPENING', 'EVALUATE_ALTERNATIVE', 'COMPARE_ARRANGEMENT', 'REVISE_ON_AUTHORITY', 'REPLAN_STALE', 'ANSWER_STOP_OBJECTION', 'REPAIR_STRUCTURE']);
 /** The commercial action each owner-only request waits on (`COMMERCIAL_ACTIONS`); null when no authority row can grant it. */
 const AUTHORITY_ACTION: Record<string, string | null> = { AUTHORIZE_CONTACT: 'CONTACT_BUYER', AUTHORIZE_SPEND: 'SPEND_FROM_ALLOWANCE', PAID_TEST: 'RUN_PAID_TEST', CREDENTIAL: null, CHANGE_GOAL: null };
 
@@ -2127,7 +2189,8 @@ const CONTINUE_INSTRUCTIONS =
   'strategy) or set it aside in `excluded` with an evidence-backed reason; file each listed alternative as a route ' +
   '(brain_planning_admit_routes) or state why it is not pursued; where the alternatives are only the strategy\'s offer through other ' +
   'channels, weigh an opening of a materially different arrangement or record why none is relevant; revise on an authority now ' +
-  'granted; re-plan a stale plan. Submit the ' +
+  'granted; re-plan a stale plan; repair each structural defect a REPAIR_STRUCTURE action names (the gate refused a reviewer\'s PASS ' +
+  'for it) in a new revision. Submit the ' +
   'revision with brain_planning_submit_revision, then brain_complete_work. Planning authority only: never spend, contact anyone or ' +
   'change the goal. Repeating an earlier attempt on unchanged evidence is not progress: say what is different.';
 
@@ -2297,9 +2360,16 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
   const items = projectId ? await planningItems(goalId, projectId) : [];
   const open = items.filter(isOpen);
   const authorPrincipal = current ? principalOf(current.author.id) : null;
-  const reviewed = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal);
+  // Release 03 (independent audit, finding 1): a PASS the instruction gate refused is a judgment, never a completed review
+  // to stop on; the defects it was refused for become the continuation's repair work.
+  const refusedOnCurrent = current ? await refusedPassDefects(goalId, current.revisionId) : null;
+  const refusedKeys = await refusedPasses(goalId);
+  const reviewed = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict === 'PASS' && principalOf(r.reviewer.id) !== authorPrincipal && !refusedKeys.has(`${r.revisionId}|${r.at}`));
   const judged = !!current && state.reviews.some((r) => r.revisionId === current.revisionId && r.verdict !== 'UNAVAILABLE' && principalOf(r.reviewer.id) !== authorPrincipal);
   const reviewPending = !judged && !!current && open.some((i) => i.workType === PLAN_REVIEW_WORK && !i.payload['stop'] && i.payload['revisionId'] === current.revisionId);
+  // A review dispatch the referee held is not silently dropped (release 03, independent audit finding 4): an outage is
+  // retried by `continuePlanning`; a refusal is a structural defect of the revision that the continuation repairs.
+  const reviewHold = current && !judged && !reviewPending && !items.some((i) => i.correlation === reviewCorrelation(current.revisionId)) ? await reviewHoldOf(goalId, current.revisionId) : null;
   const stalePublished = state.staleFinal && current && state.staleFinal.revisionId === current.revisionId ? state.staleFinal : null;
   const stopPoint = state.final
     ? state.satisfiesGoal ? 'a published plan that meets the goal' : `a published ${state.final.plan.stance} revision that does not satisfy the goal (an experiment)`
@@ -2307,7 +2377,10 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
       : current?.stance === 'NO_PLAN' ? 'a NO_PLAN finding'
         : reviewed ? 'a completed independent review'
           : reviewPending ? 'a revision awaiting its independent review'
-            : null;
+            // Release 03: a revision with a known structural defect (a refused PASS or a refused review dispatch) is a
+            // point the continuation must act on — never one where planning silently stops (independent audit, 1 and 4).
+            : refusedOnCurrent || (reviewHold && !reviewHold.outage) ? 'a revision with a known structural defect'
+              : null;
   const run = (await events(goalId, PLANNING_EVENTS.brain)).pop()?.detail['summary'] as BrainRunSummary | undefined;
   const ruledOut = new Map((run?.excluded ?? []).map((x) => [x.opportunityId, x.reason]));
   const weighed = new Set(current ? [...current.strategy.opportunityIds, ...(current.chain ?? []).map((c) => c.opportunityId)] : []);
@@ -2375,6 +2448,8 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
     attempts: attemptsOf(records, items),
     stopReviews,
+    reviewHeldOutage: !!reviewHold?.outage,
+    defects: refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
   };
   return { ...planningContinuationOf(facts), facts, projectId, authorPrincipal };
 }
@@ -2398,6 +2473,8 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
   if (c.projectId) await closeJudgedVerifications(goalId, c.projectId).catch((e) => console.warn('[planning] closing judged verifications failed:', (e as Error).message));
   if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
+  // A review dispatch held because the referee could not judge is retried once it can (independent audit, finding 4).
+  if (c.facts.reviewHeldOutage && c.facts.revisionId) await retryHeldReview(goalId, c.facts.revisionId).catch((e) => console.warn('[planning] retry of a held review failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
@@ -2468,7 +2545,9 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
     const correlation = stopCorrelation(goalId, c.stopKey, c.stopRound);
     const existing = items.find((i) => i.correlation === correlation);
     if (existing) queued.stopItem = { id: existing.id, created: false };
-    else {
+    // Release 03 (independent audit, (b)): dispatching a stop challenge is a transition like any other — the revision the
+    // stop rests on must carry the governing intent, and an unreadable intent holds the dispatch with its reason.
+    else if (!(await refereeHold(goalId, 'dispatch_stop_review', 'EXECUTION', { kind: 'REVISION', ref: `stop:${goalId}:${c.stopKey}:${c.stopRound}`, carries: c.facts.revisionId ? await revisionIntentStamp(goalId, c.facts.revisionId) : null }))) {
       const author = c.authorPrincipal ?? 'unknown';
       // Release 03: the stop reviewer receives the owner's governing words verbatim, and the item carries them.
       const stopIntent = await (await fidelity()).governing().catch(() => null);
