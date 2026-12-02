@@ -234,6 +234,39 @@ describe('the most important work fires first', () => {
     expect((await idleCounts()).executableWork).toBe(beforeRefusal);
     await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [unserved]);
     await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [intent.id]);
+    /*
+     * A bin whose activation was just sent is capacity already spent on it, not idle capacity beside it: the fired
+     * session is booting and the bin stays READY until it checks in. Production, 2026-12-02: "9 executable item(s),
+     * 9 eligible surface(s), 0 active against a target of 12: capacity is unexplainedly idle" fourteen times, each
+     * clearing by itself on arrival. Past the dispatcher's no-show window it is idle work again.
+     */
+    const { markDispatchSent } = await import('../server/repos/bins.ts');
+    const { NO_SHOW_WINDOW_MS } = await import('../server/services/dispatch/candidates.ts');
+    const fired = await make('fired, session booting', 5);
+    await ensureDispatchIntent((await getBin(fired))!);
+    const beforeFire = (await idleCounts()).executableWork;
+    const sent = (await claim())!;
+    expect(sent.binId).toBe(fired);
+    const { idleEvidence } = await import('../server/services/engineering/watchdog.ts');
+    const heldBefore = (await idleCounts()).inFlight;
+    await markDispatchSent(sent.id, { routineRef: 'trig_in_flight_test', sessionRef: null });
+    expect((await idleCounts()).executableWork).toBe(beforeFire - 1);
+    /*
+     * And the reading says so from rows, so an episode's cause is never assumed (review F1: the 2026-12-02 diagnosis
+     * was stated, not shown). The held-out fire is counted, and the evidence recorded on an idle intervention names
+     * each counted bin's current intent state — in flight, never fired, fired and unanswered — read from bin_dispatch.
+     */
+    expect((await idleCounts()).inFlight).toBe(heldBefore + 1);
+    expect(await idleEvidence()).toContain(`held out as in flight (SENT within ${NO_SHOW_WINDOW_MS / 60_000} min): ${heldBefore + 1}.`);
+    expect(await idleEvidence()).not.toMatch(/(^|[ ,:])SENT ×/);
+    const afterNoShow = new Date(Date.now() + NO_SHOW_WINDOW_MS + 60_000);
+    expect((await idleCounts(afterNoShow)).executableWork).toBe(beforeFire);
+    expect((await idleCounts(afterNoShow)).inFlight).toBe(0);
+    // Past the arrival window the same bin is counted again, and the evidence names it as a fire nobody answered.
+    expect(await idleEvidence(afterNoShow)).toMatch(/SENT ×1\b/);
+    expect(await idleEvidence(afterNoShow)).toContain(`held out as in flight (SENT within ${NO_SHOW_WINDOW_MS / 60_000} min): 0.`);
+    await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [fired]);
+    await getDb().run("UPDATE bin_dispatch SET state = 'SUPERSEDED' WHERE id = ?", [sent.id]);
     const older = await make('older, ordinary', 5);
     await ensureDispatchIntent((await getBin(older))!);
     const urgent = await make('newer, revenue goal', 8);
