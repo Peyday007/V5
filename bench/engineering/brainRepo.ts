@@ -49,6 +49,11 @@ export const BRAIN_DEFECTS: BrainDefect[] = [
   },
 ];
 
+/** The environment for anything that runs code the engineer touched: no token, no key, no secret. */
+export function cleanEnv(): NodeJS.ProcessEnv {
+  return { PATH: process.env['PATH'] ?? '', HOME: process.env['HOME'] ?? tmpdir(), NODE_NO_WARNINGS: '1', CI: '1' };
+}
+
 export interface RepoVerification extends Verification {
   benchPassed: number;
   benchTotal: number;
@@ -57,7 +62,8 @@ export interface RepoVerification extends Verification {
 }
 
 function run(dir: string, command: string, timeoutMs = 600_000): { status: number | null; out: string } {
-  const res = spawnSync('bash', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NODE_NO_WARNINGS: '1' } });
+  // Code the engineer wrote runs here (bench, vitest): it gets no credential from this process.
+  const res = spawnSync('bash', ['-lc', command], { cwd: dir, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, env: cleanEnv() });
   return { status: res.status, out: `${res.stdout ?? ''}${res.stderr ?? ''}` };
 }
 

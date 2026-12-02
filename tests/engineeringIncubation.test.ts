@@ -181,3 +181,24 @@ describe('the chat client forces a named tool when asked', () => {
     expect(bodies[1]!['tool_choice']).toBe('auto');
   });
 });
+
+describe('the engineering watch selects its own next problem', () => {
+  it('reads attempts from tags, skips delivered cases, and changes lane or method before repeating', async () => {
+    const { triedFromTags, choose, problemOf } = await import('../bench/engineering/watch.ts');
+    const tried = triedFromTags('abc\trefs/tags/engineering-tried/prepay-05/gpu-A\ndef\trefs/tags/engineering-tried/prepay-05/free-A\n');
+    expect([...tried].sort()).toEqual(['prepay-05:free:A', 'prepay-05:gpu:A']);
+    const f = (id: string) => ({ id, cls: 'C', description: 'd', observed: 'o' });
+    expect(choose([f('prepay-05'), f('award-02')], new Set(), tried, ['gpu', 'free'], ['A', 'B'])).toEqual({ failure: f('prepay-05'), lane: 'gpu', method: 'B' });
+    expect(choose([f('prepay-05'), f('award-02')], new Set(['prepay-05']), tried, ['gpu', 'free'], ['A'])).toEqual({ failure: f('award-02'), lane: 'gpu', method: 'A' });
+    expect(choose([f('prepay-05')], new Set(), tried, ['gpu', 'free'], ['A'])).toBeNull();
+    // The problem is the benchmark's own words: what it requires and what Brain does, never a diagnosis.
+    expect(problemOf({ id: 'x', cls: 'K', description: 'Must refuse.', observed: 'expected REFUSE, observed ACCEPT' })).toMatch(/Must refuse\..*expected REFUSE, observed ACCEPT/);
+  });
+
+  it('gives code the engineer touched no credential', async () => {
+    const { cleanEnv } = await import('../bench/engineering/brainRepo.ts');
+    process.env['GITHUB_TOKEN'] = 'secret-test-value';
+    expect(Object.values(cleanEnv())).not.toContain('secret-test-value');
+    delete process.env['GITHUB_TOKEN'];
+  });
+});
