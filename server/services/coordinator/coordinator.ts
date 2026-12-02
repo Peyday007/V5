@@ -250,7 +250,9 @@ async function openEpisodes(anchor: string, nowMs: number): Promise<Map<string, 
   for (const o of opened) {
     const k = String(o.entity_id ?? '').replace(/^coord-finding\./, '');
     if (lastClose.has(k) && lastClose.get(k)! >= o.created_at) continue;
-    if (!out.has(k) || out.get(k)!.at < o.created_at) out.set(k, { at: o.created_at, payload: parse(o.payload) });
+    // The episode is dated by its FIRST routing after the last close, so a repeated routing row (2026-12-02: the read
+    // budget left routed episodes unread and every pass re-routed) never mints a new episode or a second escalation.
+    if (!out.has(k) || out.get(k)!.at > o.created_at) out.set(k, { at: o.created_at, payload: parse(o.payload) });
   }
   return out;
 }

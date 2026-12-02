@@ -140,3 +140,30 @@ the Postgres suite on `tests/researchFunnelRepairs.test.ts` F-03 (`price_cents =
 
 **Still open:** durable record of report-generation failures (process log only); the free lane's database contention;
 the Agents/operator deploy restarting the Brain on every run by rotating its key.
+
+## 7. Production evidence (2026-12-02)
+
+- **Released.** #1480 merged as 6a2953e; it reached Fly inside 173c097 (Deploy 46799720692, Fly step success 03:42 UTC;
+  the 6a2953e Deploy itself was superseded before its Fly step). Operator app with the tools/list preflight: agents.yml
+  run 46789249473 (01:43; its 13 tests, including the two new, passed inside the image). #1496 (corrections) merged as
+  f1df64b; #1502 (one escalation per episode) follows.
+- **Coordinator on production.** Admin run 46804558585 (`coordinator pass`, 03:44): serving revision 173c097; routed 8
+  findings to failure memory (all ACKNOWLEDGED by an INVESTIGATION row); planning governed by INT-PLANNER-READINESS v2 and
+  INT-PLANNING-SYSTEM v2, research by INT-RESEARCH-SYSTEM v1, support by INT-COORDINATOR / INT-INSTRUCTION-*; 61
+  commercial goals each under its own row's terms; report `coord-report.2026-12-02T030000Z` generated.
+- **Execution readings against the same window.** Research: free-lane-a / free-lane-b (server workers in northline-brain)
+  44 done / 10 failed in the hour, airynworker2 holding a lease with no heartbeat for 6.7 days (reported unknown, not
+  running), 5,282 ready with a 28.5 h median wait. Direct reading brain_operator_capacity 03:4x: FREE_LANE held ("database
+  connections contended; holding"), GPU pod RUNNING. Planning: 2 PLAN_REVIEW items 632 min old with no executor; the
+  execution owner's lifecycle holds 1,112 routine intents BLOCKED on NO_SURFACE_SERVES_THIS_PROJECT (an operator write).
+- **Defects the first pass exposed in the coordinator's own reading, repaired in #1496:** false starvation (the controller
+  was holding), false duplicates (shared '{}' payload), read budget spent before its own reads, serving process read from
+  the asking process, commercial findings shown under planning, text tool calls read as lost tool access.
+- **Owner delivery verified.** 04:15 UTC, report conversation session_01QF5Tk69LyLQTvY71zyqeDz: the delivery task read
+  `brain_owner_notices`, announced the 04:00 coordinator report, the 04:00 operations report and the escalations, sent a
+  push notification ("BRAIN COORDINATOR — ESCALATION: PUBLISHED_UNREFEREED …"), and recorded DELIVERED receipts for each
+  (coord-report.2026-12-02T040000Z, ops-report.20261202T04, four escalations). Defect found: the two findings were
+  escalated twice (episodes 03:45 and 04:03) — repaired by #1496 (no routing when episodes are unread) and #1502 (an
+  episode is dated by its first routing).
+- **Hermes.** Runs since 01:43: opr_3ad0fa89 (02:56) and opr_3ed06893 (03:27) reached their tools; opr_569c7268 (03:10)
+  had its tools listed and wrote a brain_operator_decide call as text (a model tool-call failure, now named as such).
