@@ -2451,6 +2451,35 @@ export async function handoffConsumption(goalId: string): Promise<HandoffDecisio
   return [...latest.values()];
 }
 
+/**
+ * Cancel this goal's QUEUED verification items whose binding is missing or superseded (release 05). Leased items are left
+ * to finish: their acceptance is judged by the referee at `verifyResearch`. Nothing happens while the governing intent
+ * cannot be read (the dependency is held elsewhere). Returns the cancelled ids.
+ */
+export async function retireUnboundVerifications(goalId: string): Promise<string[]> {
+  const governing = await (await fidelity()).governing().catch(() => null);
+  if (!governing) return [];
+  const goal = await liveGoal(goalId);
+  const projectId = goal.target?.projectId ?? goal.projectId ?? null;
+  if (!projectId) return [];
+  const { getDb } = await import('../../db/database.ts');
+  const { cancelWork } = await import('../../repos/workQueue.ts');
+  const rows = await getDb().all<{ id: string; payload: unknown }>(`SELECT id, payload FROM work_items WHERE project_id = ? AND work_type = ? AND state = 'QUEUED'`, [projectId, PLAN_VERIFY_WORK]);
+  const cancelled: string[] = [];
+  for (const row of rows) {
+    const p = (typeof row.payload === 'string' ? JSON.parse(row.payload || '{}') : (row.payload ?? {})) as { goalId?: string; needId?: string; ownerIntent?: { digest?: string; intentId?: string; version?: number } | null };
+    if (p.goalId !== goalId) continue;
+    const carried = p.ownerIntent?.digest ?? null;
+    if (carried === governing.digest) continue;
+    const reason = `handed out under ${carried ? `${p.ownerIntent?.intentId ?? 'an intent'} v${p.ownerIntent?.version ?? '?'}` : 'no governing intent'}; ${governing.intentId} v${governing.version} governs now — the question returns to research under it`;
+    if ((await cancelWork(row.id, reason)).ok) {
+      cancelled.push(row.id);
+      await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.held, summary: `Retired verification ${row.id}: ${reason}`.slice(0, 400), detail: { operation: 'retire_unbound_verification', itemId: row.id, needId: p.needId ?? null, carried, governing: { intentId: governing.intentId, version: governing.version, digest: governing.digest } }, actorRef: 'BRAIN' }).catch(() => null);
+    }
+  }
+  return cancelled;
+}
+
 /** What the goal's planning still has to do, and whether it continues, waits, is blocked or may stop. */
 export async function planningContinuation(goalId: string): Promise<PlanningContinuation & { facts: ContinuationFacts; projectId: string | null; authorPrincipal: string | null }> {
   const goal = await liveGoal(goalId);
@@ -2574,6 +2603,12 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   await recordHandoffDecisions(goalId).catch(async (e) => {
     const { reportFailure } = await import('../failureMemory/guard.ts');
     await reportFailure({ cycle: 'PLANNING', entryPoint: 'ACCEPTANCE', goalId, operation: 'record_handoff_decisions', message: `recording research handoff decisions failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, workRef: goalId } as never).catch(() => null);
+  });
+  // Release 05: a queued verification handed out under no or a superseded instruction binding is retired, so its question
+  // returns to research under the current objective instead of waiting on a verifier briefed with other words.
+  await retireUnboundVerifications(goalId).catch(async (e) => {
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', goalId, operation: 'retire_unbound_verifications', message: String((e as Error)?.message ?? e).slice(0, 300), workRef: goalId } as never).catch(() => null);
   });
   const c = await planningContinuation(goalId);
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };

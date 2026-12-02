@@ -2450,6 +2450,7 @@ async function main(): Promise<void> {
       const carried = open.map((r) => ({ id: r.id, type: r.work_type, digest: ((JSON.parse(r.payload || '{}') as { ownerIntent?: { digest?: string } | null }).ownerIntent?.digest) ?? null }));
       const staleItems = carried.filter((c) => c.digest && c.digest !== g!.digest);
       const unboundItems = carried.filter((c) => !c.digest);
+      for (const u of [...unboundItems, ...staleItems]) console.log(`    ${u.digest ? 'stale' : 'unbound'} ${u.type} ${u.id}`);
       if (ran === 'ran' && carried.length === 0) notShown('open-work-carries-current-binding', 'continuation ran; no open planning item to examine');
       else probe('open-work-carries-current-binding', ran === 'ran' && staleItems.length === 0 && unboundItems.length === 0, `continuation ${ran}; ${carried.length} open planning item(s): ${carried.filter((c) => c.digest === g!.digest).length} current, ${staleItems.length} stale, ${carried.filter((c) => !c.digest).length} unbound`);
       const decisions = (await workstreamEventsOfKind(goal!, svc.PLANNING_EVENTS.handoff, started, 200)).map((e) => (e.detail as { intent?: { digest?: string } }).intent?.digest ?? null);
