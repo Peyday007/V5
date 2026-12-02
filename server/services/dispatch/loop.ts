@@ -259,6 +259,75 @@ export function forgetUnansweredRead(): void {
 /** How often the brain-only pass runs inside the tick. */
 const BRAIN_ONLY_PASS_MS = 60_000;
 let lastBrainOnlyPass = 0;
+
+/** The free lane's own workers, as the activation and coverage readers name them. */
+const FREE_LANE_WORKERS_SQL = "(SELECT k.id FROM workers k WHERE k.name IN ('free-lane-a', 'free-lane-b'))";
+
+/** At most this many stranded improvement-research bins are handed off per pass: a page, not the world. */
+export const IMPROVEMENT_HANDOFF_LIMIT = 10;
+
+/**
+ * Improvement research the free lane left unclaimed is offered to the Claude send pass.
+ *
+ * ORIGINATED:IDLE_CAPACITY:improvement-activation (production, 24 h to
+ * 2026-12-01): `improvement:activation` recorded "<n> improvement research
+ * item(s) claimable for 60 min with no free-lane claim" seven times. Its only
+ * remedy (`recoverIfStuck`) re-reads the free lane's memberships and restarts
+ * its pool; when the free lane still does not admit the work — its database
+ * pressure reading, its slot cap, or simply other work first — nothing else was
+ * asked, and the same record came back an hour later. The bins holding that
+ * research are BRAIN_IMPROVEMENT, which the Claude routines are reserved for and
+ * already admitted to, yet `listDispatchableBinHeads` reads one page of 200 by
+ * priority, so a priority-8 research packet behind a full page of priority-9
+ * bins never earned a dispatch intent.
+ *
+ * So, after the free lane's hour (the same stuck window, the same three reads
+ * `recoverIfStuck` makes, per orchestration): a READY or claimable
+ * BRAIN_IMPROVEMENT bin owning such work is given its dispatch intent here,
+ * outside the page. Nothing is widened: the bin must still be dispatchable
+ * (attempts, fire backoff, goal hold), admitted by purpose and hold claimable
+ * work, the intent is the ordinary one keyed on (bin, generation), and the
+ * router decides the surface at the fire. The free lane keeps first claim for
+ * the hour. Each hand-off is a `DISPATCH_IMPROVEMENT_HANDOFF` bin event, so the
+ * next reading can tell a fed bin from a stranded one.
+ */
+export async function handOffStuckImprovementResearch(now: Date = new Date()): Promise<string[]> {
+  const { IMPROVEMENT_RESEARCH_ITEM } = await import('../improvement/activation.ts');
+  const { IMPROVEMENT_RESEARCH_STUCK_MINUTES } = await import('../../domain/improvement.ts');
+  const stuckSince = new Date(now.getTime() - IMPROVEMENT_RESEARCH_STUCK_MINUTES * 60_000).toISOString();
+  const rows = await getDb().all<{ id: string }>(
+    `SELECT DISTINCT b.id AS id FROM bins b
+       JOIN work_items w ON (w.bin_id = b.id OR (b.orchestration_id IS NOT NULL AND w.orchestration_id = b.orchestration_id))
+      WHERE b.purpose = 'BRAIN_IMPROVEMENT' AND b.state IN ('READY', 'LEASED')
+        AND w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts
+        AND ${IMPROVEMENT_RESEARCH_ITEM}
+        AND NOT EXISTS (SELECT 1 FROM bin_events e JOIN work_items f ON f.id = e.work_item_id
+                         WHERE e.event_type = 'FREE_LANE_ITEM' AND e.at >= ? AND f.orchestration_id = w.orchestration_id)
+        AND NOT EXISTS (SELECT 1 FROM work_items l
+                         WHERE l.state = 'LEASED' AND l.worker_id IN ${FREE_LANE_WORKERS_SQL} AND l.orchestration_id = w.orchestration_id)
+      ORDER BY b.id
+      LIMIT ?`,
+    [stuckSince, stuckSince, IMPROVEMENT_HANDOFF_LIMIT],
+  );
+  const handed: string[] = [];
+  for (const { id } of rows) {
+    const bin = await getBin(id);
+    if (!bin || !isDispatchable(bin) || !(await binPurposeAdmits(bin.id)) || !(await binWorkReady(bin))) continue;
+    if (!(await ensureDispatchIntent(bin))) continue;
+    await recordBinEvent({
+      eventType: 'DISPATCH_IMPROVEMENT_HANDOFF',
+      binId: bin.id,
+      projectId: bin.projectId,
+      orchestrationId: bin.orchestrationId,
+      leaseGeneration: bin.leaseGeneration,
+      outcome: 'PENDING',
+      reason: `improvement research claimable for ${IMPROVEMENT_RESEARCH_STUCK_MINUTES} min with no free-lane claim; offered to the Claude send pass`,
+    });
+    handed.push(bin.id);
+  }
+  return handed;
+}
+
 /** How often the free lane's model-output incidents are read (a day of answers per read). */
 const MODEL_OUTPUT_PASS_MS = 5 * 60_000;
 let lastModelOutputPass = 0;
@@ -330,6 +399,17 @@ export async function dispatchTick(
       await activationFallback();
     } catch (error) {
       console.warn('[dispatch] improvement activation fallback failed:', (error as Error).message);
+    }
+    /*
+     * And the improvement research the free lane has left alone for the
+     * activation's stuck window is offered to the Claude send pass, which
+     * BRAIN_IMPROVEMENT bins are already admitted to (§84). See
+     * `handOffStuckImprovementResearch`.
+     */
+    try {
+      await handOffStuckImprovementResearch();
+    } catch (error) {
+      console.warn('[dispatch] improvement research hand-off failed:', (error as Error).message);
     }
     /*
      * Throughput self-correction, each bounded by its own interval: account

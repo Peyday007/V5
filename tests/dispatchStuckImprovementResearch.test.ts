@@ -1,0 +1,233 @@
+/**
+ * Improvement research the free lane left unclaimed is offered to the Claude send pass.
+ *
+ * ORIGINATED:IDLE_CAPACITY:improvement-activation — `improvement:activation`
+ * recorded "<n> improvement research item(s) claimable for 60 min with no
+ * free-lane claim" seven times in 24 hours. Its only remedy re-read the free
+ * lane's memberships and restarted its pool; when the free lane still did not
+ * take the work, nothing else was asked, although the bins holding it are
+ * BRAIN_IMPROVEMENT and the Claude routines are admitted to them — and the
+ * dispatch page (`listDispatchableBinHeads`, by priority) never reached a
+ * lower-priority research packet behind a full page of other bins.
+ *
+ * These tests reproduce that state — a BRAIN_IMPROVEMENT research packet of an
+ * improvement candidate's research goal, its fragment claimable for more than
+ * the stuck window, no free-lane claim, and the bin outside the dispatch page —
+ * and hold the fix: the dispatch pass gives that bin its intent and records the
+ * hand-off, while a bin the free lane is working, a bin that is not
+ * BRAIN_IMPROVEMENT, and work still inside the free lane's hour are left alone.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject, type TestProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import {
+  createBin,
+  getBin,
+  listBinEvents,
+  listDispatchableBinHeads,
+  listDispatchesForBin,
+  recordBinEvent,
+} from '../server/repos/bins.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration } from '../server/repos/research.ts';
+import { enqueueWork } from '../server/repos/workQueue.ts';
+import { workType } from '../server/services/queue/workTypes.ts';
+import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
+import { createLayer } from '../server/repos/layers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { createResearchGoal } from '../server/repos/russellAuthority.ts';
+import { IMPROVEMENT_RESEARCH_STUCK_MINUTES } from '../server/domain/improvement.ts';
+import { handOffStuckImprovementResearch } from '../server/services/dispatch/loop.ts';
+
+let play: TestProject;
+let seq = 0;
+
+interface Packet {
+  binId: string;
+  orchestrationId: string;
+  itemId: string;
+}
+
+/** A research packet with one queued fragment item, its bin READY. */
+async function packet(projectId: string, layerId: string, title: string, priority = 5): Promise<Packet> {
+  const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: title });
+  const orchestration = await createOrchestration({
+    projectId,
+    layerId,
+    runId: run.id,
+    title,
+    assignment: 'How should Brain judge a source?',
+    provider: 'WORKER',
+    autoApprove: false,
+  });
+  const [fragment] = await createFragments([
+    {
+      orchestrationId: orchestration.id,
+      projectId,
+      layerId,
+      fragmentIndex: 0,
+      fragmentKey: `method-${(seq += 1)}`,
+      question: 'What makes a source primary?',
+      geography: 'Global',
+      timeframe: '2026',
+      population: 'Research sources',
+      definitions: 'Primary source',
+      requiredEvidence: [{ id: 'def', description: 'a published definition', necessity: 'REQUIRED' }],
+      acceptableSourceTypes: ['documentation'],
+      excludedSourceTypes: [],
+      completionCriteria: ['One definition'],
+      dependsOn: [],
+      minIndependentSources: 1,
+      status: 'QUEUED',
+    },
+  ]);
+  const bin = await createBin({
+    projectId,
+    kind: 'RESEARCH_PACKET',
+    title,
+    objective: title,
+    orchestrationId: orchestration.id,
+    priority,
+    manifest: {
+      objective: title,
+      why: 'test',
+      lineage: { projectId, layerId, goal: title, orchestrationId: orchestration.id },
+      units: [],
+      acceptableSources: [],
+      excludedSources: [],
+      evidence: [],
+      outputs: [],
+      authorizedActions: [],
+      prohibitedActions: [],
+      budgetUnits: 1,
+      retry: { maxAttempts: 3, backoffSeconds: 60 },
+      stoppingConditions: [],
+    },
+    completionContract: 'RESEARCH_PACKET_V1',
+    createdByType: 'SYSTEM',
+    createdById: 'test',
+    ready: true,
+  });
+  const definition = workType('RESEARCH_FRAGMENT');
+  const item = await enqueueWork({
+    projectId,
+    workType: 'RESEARCH_FRAGMENT',
+    payload: definition.validate({}),
+    requiredScopes: definition.requiredScopes,
+    orchestrationId: orchestration.id,
+    fragmentId: fragment!.id,
+    binId: bin.id,
+    createdByType: 'SYSTEM',
+  });
+  return { binId: bin.id, orchestrationId: orchestration.id, itemId: item.id };
+}
+
+/** Make the packet the improvement loop's own research: its goal is an open candidate's research goal. */
+async function ownedByImprovement(projectId: string, p: Packet): Promise<void> {
+  const owner = await createUser({
+    email: `imp-${(seq += 1)}@example.com`,
+    displayName: 'Owner',
+    password: 'correct horse battery staple 1',
+    isBrainAdmin: true,
+  });
+  const goal = await createResearchGoal({
+    projectId,
+    ownerUserId: owner.id,
+    createdByUserId: owner.id,
+    name: `Improve ${seq}`,
+    maxPackets: 1,
+    maxFragments: 4,
+    deadline: new Date(Date.now() + 86_400_000).toISOString(),
+  });
+  await getDb().run('UPDATE research_orchestrations SET goal_id = ? WHERE id = ?', [goal.id, p.orchestrationId]);
+  const at = new Date().toISOString();
+  await getDb().run(
+    `INSERT INTO improvement_candidates (id, weakness_key, kind, title, problem, metric_key, owner_component, scope, severity, research_goal_id, created_at, updated_at)
+     VALUES (?, ?, 'FREE_LANE_FAILURE', 't', 'p', 'FREE_LANE_FRAGMENT_PASS_RATE', 'server/services/freeLane/worker.ts', 'GENERAL', 'HIGH', ?, ?, ?)`,
+    [`imp_${seq}`, `FREE_LANE:K${seq}`, goal.id, at, at],
+  );
+}
+
+/** Claimable for longer than the activation's stuck window. */
+async function stuck(p: Packet, minutes = IMPROVEMENT_RESEARCH_STUCK_MINUTES + 30): Promise<void> {
+  const since = new Date(Date.now() - minutes * 60_000).toISOString();
+  await getDb().run('UPDATE work_items SET available_at = ?, created_at = ? WHERE id = ?', [since, since, p.itemId]);
+}
+
+async function handoffs(binId: string) {
+  return (await listBinEvents(binId)).filter((e) => e.eventType === 'DISPATCH_IMPROVEMENT_HANDOFF');
+}
+
+describe('improvement research the free lane left unclaimed', () => {
+  let brainId = '';
+  let brainLayer = '';
+
+  beforeEach(async () => {
+    play = await freshProject();
+    await setBrainOnlyMode(true, 'test', 'improvement hand-off suite');
+    const brain =
+      (await getDb().get<{ id: string }>("SELECT id FROM projects WHERE slug = 'brain-architecture'")) ??
+      (await createProject({ name: 'Brain Architecture', slug: 'brain-architecture' }));
+    brainId = brain.id;
+    brainLayer = (await createLayer({ projectId: brainId, name: `Methods ${(seq += 1)}`, orderIndex: seq })).id;
+  });
+
+  it('reproduces the stranding: a BRAIN_IMPROVEMENT packet behind the dispatch page earns no intent', async () => {
+    const ours = await packet(brainId, brainLayer, 'Improve: source judging', 5);
+    await ownedByImprovement(brainId, ours);
+    await stuck(ours);
+    // A higher-priority bin fills the page (scaled from production's 200 to 1).
+    const ahead = await packet(brainId, brainLayer, 'Routine work ahead', 9);
+    expect((await getBin(ours.binId))?.purpose).toBe('BRAIN_IMPROVEMENT');
+    const page = await listDispatchableBinHeads(1, { onlyWithoutIntent: true });
+    expect(page.map((b) => b.id)).toEqual([ahead.binId]);
+    expect(await listDispatchesForBin(ours.binId)).toHaveLength(0);
+
+    // The fix: the dispatch pass gives it its intent outside the page, once.
+    expect(await handOffStuckImprovementResearch()).toEqual([ours.binId]);
+    const intents = await listDispatchesForBin(ours.binId);
+    expect(intents).toHaveLength(1);
+    expect(intents[0]!.state).toBe('PENDING');
+    expect(await handoffs(ours.binId)).toHaveLength(1);
+    // Idempotent: the intent is keyed on (bin, generation), so a second pass adds nothing.
+    expect(await handOffStuckImprovementResearch()).toEqual([]);
+    expect(await listDispatchesForBin(ours.binId)).toHaveLength(1);
+    // Only the improvement loop's research is handed off, never the bin ahead of it.
+    expect(await handoffs(ahead.binId)).toHaveLength(0);
+  });
+
+  it('leaves the free lane its hour', async () => {
+    const ours = await packet(brainId, brainLayer, 'Improve: fresh', 5);
+    await ownedByImprovement(brainId, ours);
+    await stuck(ours, IMPROVEMENT_RESEARCH_STUCK_MINUTES - 10);
+    expect(await handOffStuckImprovementResearch()).toEqual([]);
+    expect(await listDispatchesForBin(ours.binId)).toHaveLength(0);
+  });
+
+  it('does not hand off research the free lane is working', async () => {
+    const ours = await packet(brainId, brainLayer, 'Improve: in the lane', 5);
+    await ownedByImprovement(brainId, ours);
+    await stuck(ours);
+    await recordBinEvent({ eventType: 'FREE_LANE_ITEM', binId: ours.binId, projectId: brainId, workItemId: ours.itemId, outcome: 'SUBMITTED' });
+    expect(await handOffStuckImprovementResearch()).toEqual([]);
+    expect(await handoffs(ours.binId)).toHaveLength(0);
+  });
+
+  it('never makes a bin that is not BRAIN_IMPROVEMENT eligible', async () => {
+    const layer = (await play.layerByName('Monetization Logic')).id;
+    const theirs = await packet(play.project.id, layer, 'AI receptionist pricing', 5);
+    await ownedByImprovement(play.project.id, theirs);
+    await stuck(theirs);
+    expect((await getBin(theirs.binId))?.purpose).not.toBe('BRAIN_IMPROVEMENT');
+    expect(await handOffStuckImprovementResearch()).toEqual([]);
+    expect(await listDispatchesForBin(theirs.binId)).toHaveLength(0);
+  });
+
+  it('does not hand off research that is not the improvement loop’s', async () => {
+    const other = await packet(brainId, brainLayer, 'Brain packet, no candidate', 5);
+    await stuck(other);
+    expect(await handOffStuckImprovementResearch()).toEqual([]);
+    expect(await listDispatchesForBin(other.binId)).toHaveLength(0);
+  });
+});
