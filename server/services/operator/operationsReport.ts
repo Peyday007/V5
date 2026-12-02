@@ -525,7 +525,12 @@ export interface BuiltReport {
 let readPoolsLive = async (budgetMs: number): Promise<OpsWindow['pools']> => {
   const { utilizationWithin } = await import('../engineering/watchdog.ts');
   const read = await utilizationWithin(Math.max(1_000, Math.min(15_000, budgetMs)));
-  return read.pools ? read.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle, because: one.because, ageSeconds: 0, source: 'live reading' })) : null;
+  // A reading served from a cache (this process's, or the one an earlier report saved) keeps its own age and source,
+  // so a stale reading is never re-saved as a live one of age 0.
+  const live = read.source === 'LIVE';
+  const ageSeconds = live ? 0 : (read.ageSeconds ?? null);
+  const source = live ? 'live reading' : `cached reading taken ${read.readAt ?? 'at an unknown time'}`;
+  return read.pools ? read.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle, because: one.because, ageSeconds, source })) : null;
 };
 /** Tests: replace the live pool reading. */
 export function setPoolReaderForTests(reader: (budgetMs: number) => Promise<OpsWindow['pools']>): void {

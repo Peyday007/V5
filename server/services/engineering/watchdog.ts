@@ -728,6 +728,46 @@ export function forgetUtilization(): void {
   lastExecution = null;
 }
 
+/** How long the saved-reading lookup may take: one indexed row, so this bound is only a guard against a stalled pool. */
+export const SAVED_UTILIZATION_READ_MS = 3_000;
+
+/**
+ * The newest pool reading saved durably — the pools the latest hourly operations report recorded (`project_events`,
+ * OWNER_OPERATIONS_REPORT, `window.pools`) — with the time it was taken: the report row's time less the reading's age
+ * when the report was built. Only readings that were themselves measured (a live or cached pool read) are returned.
+ */
+export async function savedUtilization(nowMs = Date.now()): Promise<{ pools: PoolReading[]; readAt: string; ageSeconds: number; from: string } | null> {
+  const POOLS = new Set(['ROUTINES', 'FREE_LANE', 'RESEARCH_SLOTS', 'FACTORY']);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), SAVED_UTILIZATION_READ_MS);
+    (timer as { unref?: () => void }).unref?.();
+  });
+  const row = await Promise.race([
+    getDb().get<{ entity_id: string; payload: string; created_at: string }>(
+      `SELECT entity_id, payload, created_at FROM project_events WHERE event_type = 'OWNER_OPERATIONS_REPORT' AND payload LIKE '%"status":"READY"%'
+        ORDER BY entity_id DESC LIMIT 1`,
+      [],
+    ),
+    bound,
+  ]).finally(() => timer && clearTimeout(timer));
+  if (!row) return null;
+  const payload = JSON.parse(row.payload) as { window?: { pools?: unknown } };
+  const raw = Array.isArray(payload.window?.pools) ? (payload.window!.pools as Record<string, unknown>[]) : [];
+  const pools: PoolReading[] = [];
+  let age = 0;
+  for (const one of raw) {
+    if (!POOLS.has(String(one['pool']))) continue;
+    if (typeof one['waiting'] !== 'number' || typeof one['running'] !== 'number' || typeof one['capacity'] !== 'number') continue;
+    pools.push({ pool: one['pool'] as PoolReading['pool'], waiting: one['waiting'], running: one['running'], capacity: one['capacity'], idle: one['idle'] === true, because: String(one['because'] ?? '') });
+    if (typeof one['ageSeconds'] === 'number') age = Math.max(age, one['ageSeconds']);
+  }
+  if (pools.length === 0) return null;
+  const takenMs = Date.parse(row.created_at) - age * 1000;
+  if (!Number.isFinite(takenMs)) return null;
+  return { pools, readAt: new Date(takenMs).toISOString(), ageSeconds: Math.max(0, Math.round((nowMs - takenMs) / 1000)), from: `the hourly report ${row.entity_id}` };
+}
+
 /**
  * Every pool, read live when that finishes within `boundMs`; otherwise the last
  * complete reading, with its age, while the live read finishes in the
@@ -769,7 +809,15 @@ export async function utilizationWithin(
   const why = outcome === 'TIMEOUT'
     ? `a live read did not finish within ${Math.round(boundMs / 1000)} s; it continues in the background and the next read serves it`
     : `the live read failed (${error ?? 'unknown error'})`;
-  if (!lastUtilization) return { pools: null, readAt: null, ageSeconds: null, source: 'NONE', note: `${why}; Brain holds no earlier reading` };
+  if (!lastUtilization) {
+    // This process holds no reading (it restarted). The pools each hourly report saved are durable rows: serve the
+    // newest with its own reading time, rather than nothing. A failed refresh never writes over them.
+    const saved = await savedUtilization().catch(() => null);
+    if (saved) {
+      return { pools: saved.pools, readAt: saved.readAt, ageSeconds: saved.ageSeconds, source: 'CACHED', note: `${why}; this process holds no reading since it started, so served the reading saved with ${saved.from}, taken ${saved.ageSeconds} s ago` };
+    }
+    return { pools: null, readAt: null, ageSeconds: null, source: 'NONE', note: `${why}; Brain holds no earlier reading` };
+  }
   const ageSeconds = Math.max(0, Math.round((Date.now() - Date.parse(lastUtilization.readAt)) / 1000));
   return { pools: lastUtilization.pools, readAt: lastUtilization.readAt, ageSeconds, source: 'CACHED', note: `${why}; served the reading taken ${ageSeconds} s ago` };
 }
