@@ -15,7 +15,13 @@
  * the stuck window, no free-lane claim, and the bin outside the dispatch page —
  * and hold the fix: the dispatch pass gives that bin its intent and records the
  * hand-off, while a bin the free lane is working, a bin that is not
- * BRAIN_IMPROVEMENT, and work still inside the free lane's hour are left alone.
+ * BRAIN_IMPROVEMENT, and work still inside the free lane's window are left alone.
+ *
+ * repair-F4: the hand-off first waited the same 60 minutes the activation waits
+ * before recording IDLE_WITH_EXECUTABLE_WORK, and the tick ran the activation
+ * fallback first, so every stuck episode was recorded as idle before the
+ * hand-off could act. The last block holds that the hand-off acts strictly
+ * inside the defect window, and is asked before the fallback in the tick.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
@@ -38,7 +44,8 @@ import { createLayer } from '../server/repos/layers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createResearchGoal } from '../server/repos/russellAuthority.ts';
 import { IMPROVEMENT_RESEARCH_STUCK_MINUTES } from '../server/domain/improvement.ts';
-import { handOffStuckImprovementResearch } from '../server/services/dispatch/loop.ts';
+import { readFileSync } from 'node:fs';
+import { IMPROVEMENT_HANDOFF_MINUTES, handOffStuckImprovementResearch } from '../server/services/dispatch/loop.ts';
 
 let play: TestProject;
 let seq = 0;
@@ -197,10 +204,10 @@ describe('improvement research the free lane left unclaimed', () => {
     expect(await handoffs(ahead.binId)).toHaveLength(0);
   });
 
-  it('leaves the free lane its hour', async () => {
+  it('leaves the free lane its hand-off window', async () => {
     const ours = await packet(brainId, brainLayer, 'Improve: fresh', 5);
     await ownedByImprovement(brainId, ours);
-    await stuck(ours, IMPROVEMENT_RESEARCH_STUCK_MINUTES - 10);
+    await stuck(ours, IMPROVEMENT_HANDOFF_MINUTES - 10);
     expect(await handOffStuckImprovementResearch()).toEqual([]);
     expect(await listDispatchesForBin(ours.binId)).toHaveLength(0);
   });
@@ -229,5 +236,35 @@ describe('improvement research the free lane left unclaimed', () => {
     await stuck(other);
     expect(await handOffStuckImprovementResearch()).toEqual([]);
     expect(await listDispatchesForBin(other.binId)).toHaveLength(0);
+  });
+
+  describe('the hand-off acts before the idle defect is recorded (repair-F4)', () => {
+    it('hands off strictly inside the activation stuck window', () => {
+      expect(IMPROVEMENT_HANDOFF_MINUTES).toBeGreaterThan(0);
+      expect(IMPROVEMENT_HANDOFF_MINUTES).toBeLessThan(IMPROVEMENT_RESEARCH_STUCK_MINUTES);
+    });
+
+    it('offers research stuck past the hand-off window but not yet past the defect window', async () => {
+      const ours = await packet(brainId, brainLayer, 'Improve: before the record', 5);
+      await ownedByImprovement(brainId, ours);
+      // Between the two windows: recoverIfStuck would not yet record IDLE_WITH_EXECUTABLE_WORK.
+      const minutes = Math.floor((IMPROVEMENT_HANDOFF_MINUTES + IMPROVEMENT_RESEARCH_STUCK_MINUTES) / 2);
+      expect(minutes).toBeGreaterThan(IMPROVEMENT_HANDOFF_MINUTES);
+      expect(minutes).toBeLessThan(IMPROVEMENT_RESEARCH_STUCK_MINUTES);
+      await stuck(ours, minutes);
+      expect(await handOffStuckImprovementResearch()).toEqual([ours.binId]);
+      expect(await listDispatchesForBin(ours.binId)).toHaveLength(1);
+      expect(await handoffs(ours.binId)).toHaveLength(1);
+    });
+
+    it('is asked before the activation fallback in the dispatch tick', () => {
+      const source = readFileSync(new URL('../server/services/dispatch/loop.ts', import.meta.url), 'utf8');
+      const tick = source.slice(source.indexOf('export async function dispatchTick'));
+      const handOff = tick.indexOf('await handOffStuckImprovementResearch()');
+      const fallback = tick.indexOf('await activationFallback()');
+      expect(handOff).toBeGreaterThan(-1);
+      expect(fallback).toBeGreaterThan(-1);
+      expect(handOff).toBeLessThan(fallback);
+    });
   });
 });
