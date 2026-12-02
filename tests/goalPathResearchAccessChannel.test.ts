@@ -96,4 +96,25 @@ describe('field-access: a posted request is asked for its own submission route a
     expect(differentMethod(ask, 2, why, 'payer')).toBe(differentMethod(ask, 2, why));
     expect(differentMethod(ask, 3, why)).toMatch(/closest comparable published cases/);
   });
+  it('a re-asked access question on an opening that is not a posted request (Solarize, an outsourcing share) gets a method that fits it', () => {
+    // Recorded blocked openings that are markets, not requests: the posted-request method alone does not fit them.
+    const ask = 'Find the published channel through which these buyers can be reached …';
+    const why = 'Access for "Market: United States residential solar PV (Solarize programs, Oregon, Massachusetts, Connecticut)": no directory found.';
+    for (const asking of [2, 3]) {
+      const again = differentMethod(ask, asking, why, 'access');
+      // Both branches are carried, as in the first ask: the re-ask cannot tell a request from a market by the row.
+      expect(again).toMatch(/If this opening is itself a posted request/);
+      expect(again).toMatch(/Otherwise — a market,\s+programme or industry rather than a request/);
+      // Neither branch repeats the failed directory search.
+      expect(again).toMatch(/Do not search for a directory of buyers again/);
+    }
+    // Second asking: how these buyers already buy — the intermediary and its vendor or partner route.
+    const second = differentMethod(ask, 2, why, 'access');
+    expect(second).toMatch(/programme administrator, procurement office, distributor, platform or other\s+intermediary/);
+    expect(second).toMatch(/vendor, supplier, partner or installer application route/);
+    // Third asking: comparable sellers' published routes, never the identical search twice.
+    const third = differentMethod(ask, 3, why, 'access');
+    expect(third).toMatch(/comparable sellers that already reach these buyers/);
+    expect(third).not.toBe(second);
+  });
 });
