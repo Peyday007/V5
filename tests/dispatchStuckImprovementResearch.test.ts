@@ -356,16 +356,24 @@ describe('improvement research the free lane left unclaimed', () => {
     const layer = (await play.layerByName('Monetization Logic')).id;
     const elsewhere = await packet(play.project.id, layer, 'Out of scope', 5);
     const local = await packet(brainId, brainLayer, 'In scope', 5);
-    const intentAt = new Date().toISOString();
-    await getDb().run(
-      `INSERT INTO bin_dispatch (id, bin_id, lease_generation, state, attempt_count, next_attempt_at, session_ref, created_at, updated_at)
-       SELECT 'dsp_scope_test', id, lease_generation, 'SENT', 1, ?, 'cse_scoped_fire', ?, ? FROM bins WHERE id = ?`,
-      [intentAt, intentAt, intentAt, elsewhere.binId],
-    );
+    const generation = (await getBin(elsewhere.binId))!.leaseGeneration;
+    await recordBinEvent({ eventType: 'DISPATCH_IMPROVEMENT_HANDOFF', binId: elsewhere.binId, leaseGeneration: generation, outcome: 'PENDING' });
+    await recordBinEvent({ eventType: 'DISPATCH_SENT', binId: elsewhere.binId, leaseGeneration: generation, sessionRef: 'cse_scoped_fire', outcome: 'SENT' });
     const worker = await routine();
     const assigned = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES), sessionRef: 'cse_scoped_fire' });
     expect(assigned?.bin.id).toBe(local.binId);
     expect((await getBin(elsewhere.binId))?.state).toBe('READY');
+  });
+
+  it('leaves an ordinary fire’s arrival on the unchanged order', async () => {
+    // A fire for a bin the hand-off never touched: the arriving session gets the head of the order, as before.
+    const ahead = await packet(brainId, brainLayer, 'Head of the order', 9);
+    const ordinary = await packet(brainId, brainLayer, 'Ordinary fired bin', 5);
+    const generation = (await getBin(ordinary.binId))!.leaseGeneration;
+    await recordBinEvent({ eventType: 'DISPATCH_SENT', binId: ordinary.binId, leaseGeneration: generation, sessionRef: 'cse_ordinary_fire', outcome: 'SENT' });
+    const worker = await routine();
+    const assigned = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES), sessionRef: 'cse_ordinary_fire' });
+    expect(assigned?.bin.id).toBe(ahead.binId);
   });
 
   it('leaves the free lane its hand-off window', async () => {
