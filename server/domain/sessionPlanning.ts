@@ -252,15 +252,24 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
     out.push('the pre-proof cap exceeds the total-spend cap; the pre-proof allowance is part of the total');
   }
   // The owner's exclusions and physical-work limit are kept, never dropped by a restatement.
-  for (const x of stored.exclusions ?? []) {
-    if (!terms.exclusions.includes(x) && !(explanations.exclusions ?? '').trim()) out.push(`exclusions: the stored goal excludes ${x}; the contract must keep it`);
-  }
+  for (const x of storedExclusionsMissing(terms, stored, explanations)) out.push(`exclusions: the stored goal excludes ${x}; the contract must keep it`);
   if (stored.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== 'FORBIDDEN' && !(explanations.ownerPhysicalWork ?? '').trim()) out.push(`ownerPhysicalWork: the stored goal forbids owner physical work; the contract says ${terms.ownerPhysicalWork}`);
   // A requirement is raised, never lowered: the higher configured probability stands.
   const req = terms.requiredProbability;
   if (req !== undefined && req !== null && (!Number.isFinite(req) || req < 0 || req > 1)) out.push('requiredProbability: must be between 0 and 1, or null');
   else if (req != null && stored.requiredProbability != null && req < stored.requiredProbability - 1e-12) out.push(`requiredProbability: the contract's ${req} is below the goal's configured ${stored.requiredProbability}; a requirement is never lowered`);
   return out;
+}
+
+/**
+ * The stored goal's exclusions the contract lacks and no explanation covers: the one rule `contractMismatches` applies
+ * to exclusions, and what `carryStoredExclusions` narrows a contract by when the stored goal gained an exclusion after
+ * its contract was established (production, 2026-12-01, goal wst_5e3a85b8ae854e2a9cc4: WEBSITE_REPAIR and
+ * DOMAIN_SPECULATION reached the stored goal later, and every pass recorded the stale contract as a Brain defect).
+ */
+export function storedExclusionsMissing(terms: Pick<ContractTerms, 'exclusions'>, stored: Pick<StoredGoalTerms, 'exclusions'>, explanations: GoalContract['explanations'] = {}): string[] {
+  if ((explanations.exclusions ?? '').trim()) return [];
+  return [...new Set((stored.exclusions ?? []).filter((x) => !terms.exclusions.includes(x)))];
 }
 
 /** The probability a qualifying plan must reach: the highest of every configured requirement. */

@@ -36,6 +36,7 @@ import {
   contractChanges,
   contractDigest,
   contractMismatches,
+  storedExclusionsMissing,
   cashTrace,
   grounded,
   sameTerms,
@@ -195,6 +196,11 @@ export async function establishContract(input: {
   terms: ContractTerms;
   explanations?: GoalContract['explanations'];
   actor: PlanExecutor;
+  /**
+   * Exclusions carried from the stored goal record (`carryStoredExclusions`): the explanation of that narrowing, given
+   * on the change itself rather than in `explanations`, so it never excuses a later dropped exclusion.
+   */
+  carried?: { exclusions: string[]; why: string };
 }): Promise<{ contract: GoalContract; changed: boolean; invalidated: string[] }> {
   await liveGoal(input.goalId);
   if (!input.words.trim()) throw new PlanningRefusal('the owner’s words are required verbatim', 'planning:contract');
@@ -212,11 +218,19 @@ export async function establishContract(input: {
     return { contract: prior, changed: false, invalidated: [] };
   }
   // A meaning changes only explicitly: with the owner's words unchanged, every changed term carries its explanation.
-  const changes = prior ? contractChanges(prior.terms, input.terms, explanations) : [];
+  const carried = input.carried;
+  const changes = (prior ? contractChanges(prior.terms, input.terms, explanations) : []).map((c) => {
+    if (c.why || !carried || c.term !== 'exclusions') return c;
+    // Only a pure narrowing by exactly the carried exclusions takes the carry's explanation: nothing dropped, nothing else added.
+    const from = (c.from as string[] | null) ?? [];
+    const to = (c.to as string[] | null) ?? [];
+    const narrowing = from.every((x) => to.includes(x)) && to.filter((x) => !from.includes(x)).every((x) => carried.exclusions.includes(x));
+    return narrowing ? { ...c, why: carried.why } : c;
+  });
   const silent = prior && prior.words.trim() === input.words.trim() ? changes.filter((c) => !c.why) : [];
   if (silent.length) throw new PlanningRefusal(`the owner's words are unchanged, so a changed meaning needs its explanation: ${silent.map((c) => `${c.term} ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`).join('; ')}`, 'planning:contract');
   const contract: GoalContract = { goalId: input.goalId, words: input.words, source: input.source, terms: input.terms, explanations, version: (prior?.version ?? 0) + 1, digest, ...(prior ? { changes } : {}) };
-  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null }, actorRef: actorOf(input.actor) });
+  await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.contract, summary: `Planning contract v${contract.version} (${digest})${changes.length ? `: ${changes.map((c) => c.term).join(', ')} changed` : ''}`, detail: { contract, previous: prior?.digest ?? null, ...(carried ? { carried: { exclusions: carried.exclusions, source: { kind: 'GOAL_RECORD', ref: input.goalId } } } : {}) }, actorRef: actorOf(input.actor) });
   const invalidated: string[] = [];
   if (prior) {
     for (const rev of await revisions(input.goalId)) {
@@ -227,6 +241,34 @@ export async function establishContract(input: {
     }
   }
   return { contract, changed: true, invalidated };
+}
+
+/** Who carries a stored exclusion into a contract: Brain's own planning loop, never a session or a person. */
+const CARRY_ACTOR: PlanExecutor = { kind: 'OPERATOR', id: 'brain:carry-stored-exclusions', model: null };
+
+/**
+ * Keep the current contract's exclusions in step with the stored goal. The stored exclusions can grow after a contract
+ * was established (the goal's words or resources, or the ACTIVE Cash Mode objective's additions, `goalExclusions`), and
+ * nothing restated the contract, so every pass compared a stale contract with the newer record and recorded
+ * CONTRACT_TERMS_SOURCED as a Brain defect (production, 2026-12-01, goal wst_5e3a85b8ae854e2a9cc4: WEBSITE_REPAIR and
+ * DOMAIN_SPECULATION). This establishes the next version through `establishContract` with the missing stored exclusions
+ * added: a narrowing only. No term is dropped or loosened, an exclusion the contract states and the record no longer
+ * does is left as it is, and a contract that drops a stored exclusion is still refused. Returns what it added; when
+ * `establishContract` refuses for another reason, nothing is added and the refusal is returned for the check to record.
+ */
+export async function carryStoredExclusions(goalId: string): Promise<{ added: string[]; version: number | null; refused?: string }> {
+  const prior = await currentContract(goalId);
+  if (!prior) return { added: [], version: null };
+  const missing = storedExclusionsMissing(prior.terms, await storedTerms(goalId), prior.explanations);
+  if (!missing.length) return { added: [], version: prior.version };
+  const why = `carried from the stored goal record ${goalId}, which now excludes ${missing.join(', ')}; an exclusion the goal states is always kept`;
+  try {
+    const r = await establishContract({ goalId, words: prior.words, source: prior.source, terms: { ...prior.terms, exclusions: [...prior.terms.exclusions, ...missing] }, explanations: prior.explanations, actor: CARRY_ACTOR, carried: { exclusions: missing, why } });
+    return { added: missing, version: r.contract.version };
+  } catch (e) {
+    if (e instanceof PlanningRefusal) return { added: [], version: prior.version, refused: e.message };
+    throw e;
+  }
 }
 
 // ------------------------------------------------------------------------------------- context
@@ -1887,7 +1929,9 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   const queued = { research: [] as { key: string; needId: string; outcome: string; reason?: string; candidateId?: string }[], item: null as { id: string; created: boolean } | null, stopItem: null as { id: string; created: boolean } | null, cancelled: [] as string[] };
   const strip = (x: typeof c): PlanningContinuation => { const { facts: _f, projectId: _p, authorPrincipal: _a, ...rest } = x; return rest; };
   const memory = await import('../failureMemory/cycles.ts');
-  // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass.
+  // Failure memory, ASSIGNMENT: the terms the goal's work is held to are the goal's own (R22), checked on every pass,
+  // after any exclusion the stored goal gained since its contract was established has been carried into it.
+  if (c.projectId) await carryStoredExclusions(goalId).catch((e) => console.warn('[planning] carrying stored exclusions failed:', (e as Error).message));
   if (c.projectId) await memory.termsSourcedAtAssignment('PLANNING', goalId, c.projectId, 'continue_planning');
   if (c.projectId) await reissueStrandedJudges(goalId, c.projectId).catch((e) => console.warn('[planning] re-issue of stranded judges failed:', (e as Error).message));
   if (!c.facts.stopPoint || !c.projectId) return { continuation: strip(c), queued };
