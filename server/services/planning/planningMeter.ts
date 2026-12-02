@@ -325,10 +325,15 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   if (!('error' in structural) && structural.forecast.status === 'READY') {
     // What the readiness rests on, named for what it is: the structural rubric across several cases is about the planner;
     // a result resting on one case — one goal's plan — is evidence about that goal only (P13, EXAMPLE_AS_SYSTEM).
+    // The owner's standard is unfamiliar objectives (release 02): readiness rests on held-out or hidden cases the planner
+    // was not fitted to, and passes them. Familiar cases alone, however many, are evidence about those cases — not the
+    // system (independent audit, finding 5).
     const evaluated = structural.baseline?.cases ?? 0;
-    const evidence = evaluated >= 2
-      ? [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability: ${evaluated} case(s) (${structural.forecast.basis.slice(0, 200)})` }]
-      : [{ kind: 'SINGLE_GOAL_PLAN' as const, ref: `planningReliability rests on ${evaluated} case(s)` }];
+    const unfamiliar = structural.baseline?.unfamiliar ?? { cases: 0, failing: 0 };
+    const unfamiliarSound = unfamiliar.cases - unfamiliar.failing;
+    const evidence = evaluated >= 2 && unfamiliarSound >= 2
+      ? [{ kind: 'STRUCTURAL_CHECK' as const, ref: `planningReliability: ${evaluated} case(s), ${unfamiliarSound} unfamiliar sound (${structural.forecast.basis.slice(0, 200)})` }]
+      : [{ kind: 'SINGLE_GOAL_PLAN' as const, ref: `planningReliability rests on ${evaluated} case(s), of which ${unfamiliarSound} unfamiliar and sound; the standard is unfamiliar objectives` }];
     const claim = await gate.intentGate({ cycle: 'PLANNING', entryPoint: 'COMPLETION', operation: 'report_planner_ready', goalId }, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence, producer: 'planningReport' }, gate.PLANNING_SYSTEM_INTENT).catch(() => null);
     readinessClaim = claim ? { verdict: claim.verdict, violations: claim.violations.map((v) => ({ code: v.code, detail: v.detail })) } : null;
     if (!claim || claim.verdict !== 'PASS') {
@@ -574,7 +579,7 @@ export async function recordPlanningForecast(goalId: string, now: Date = new Dat
     await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_FORECAST_EVENT, summary: `Known-work forecast: ${knownMin} min (${f.knownWork.bottleneck ?? 'no bottleneck'})`, detail: { ...base, predicts: 'KNOWN_WORK', forecastMin: knownMin, forecast: f.knownWork }, actorRef: 'brain:planning-meter' });
   }
   if (outcomeMin !== null) {
-    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_FORECAST_EVENT, summary: `Outcome forecast: ${outcomeMin} min (base rate)`, detail: { ...base, predicts: 'OUTCOME', forecastMin: outcomeMin, forecast: f.outcome }, actorRef: 'brain:planning-meter' });
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_FORECAST_EVENT, summary: `Outcome forecast: ${outcomeMin} min (base rate)`, detail: { ...base, predicts: 'OUTCOME', forecastMin: outcomeMin, forecast: f.outcome, scope: 'THIS_GOAL_PLAN', governsSystemReadiness: false, why: 'a base-rate time to one goal\'s qualifying plan; the planning glass ball\'s readiness is the structural READINESS forecast (INT-PLANNING-SYSTEM)' }, actorRef: 'brain:planning-meter' });
   }
   if (!('error' in report.readiness)) {
     const r = report.readiness;
