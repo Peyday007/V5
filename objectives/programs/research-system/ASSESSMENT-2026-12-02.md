@@ -2,7 +2,7 @@
 
 Owner text: `release-06.md` (verbatim). Governing objective: `INT-RESEARCH-SYSTEM` v1 (`1e5ad32df3f0…`), general
 opportunity intelligence. No individual commercial goal is used as the measure. Read from production on 2026-12-02,
-04:00–05:30 UTC, serving revision 173c097 (release 04 + 05). No spending or outside contact.
+04:00–07:20 UTC (inventory at 07:20Z, serving revision 46f88b3). No spending or outside contact.
 
 Labels: **[FACT]** read from a production row or log (run id given), **[DERIVED]** computed from facts here,
 **[CODE]** what the deployed code does (file:line), **[EST]** an estimate with its basis, **[UNKNOWN]** not
@@ -11,11 +11,118 @@ established, with what is missing.
 Sources:
 - Admin runs: `coordinator status` 46809919751, `research backlog` 46810162057, `research funnel` 46810281684,
   `research report` (the $10K goal) 46810355214, `research report` (Detroit persona goal) 46810485522,
-  `utilization show` 46810548996, `routines trace` 46810734454, `research inventory` INVENTORY_RUN.
+  `utilization show` 46810548996, `routines trace` 46810734454, `research inventory` 46831827817 (07:20Z).
 - `brain_operator_capacity` at 04:25Z.
 - The baseline audit `AUDIT-2026-12-01.md` (2026-12-01 ~20:00Z).
 
-<!-- INVENTORY-SECTIONS -->
+
+## 15. Owner scorecard (plain language)
+
+| Question | Answer | Basis |
+|---|---|---|
+| How many unique opportunities do we have? | **2,611** after removing 775 rows Brain itself marked as duplicates (3,386 rows in total). Another 508 share a title with an earlier one, so the number of distinct ideas is nearer **2,100** | [FACT] inventory |
+| How many are genuinely promising? | **1** carries a promising verdict (the Campo Brokers vehicle-auction access opening). A wider reading: **68** have payer, offer and price, fulfilment and payment all backed by evidence; none of them has been planned | [FACT] |
+| How many are weak or rejected? | **374** rejected or archived. Main reasons: freelance-marketplace listings this operation does not take (93), expired (85), capital too high (50), superseded by a better route. **2,029** more are held with research blocked | [FACT] |
+| How many are researched enough to build a plan around today? | **0** by the strict reading: no opportunity yet has demand, acquisition and costs established as well as the core chain. The 68 above can carry a *conditional* plan whose unknowns are named | [FACT]; see the correction note below |
+| How many are ready for testing or execution? | **1** marked READY (Campo). The planner reviewed it and **deferred** it as EXPLORATORY, because its offer, fulfilment, demand, acquisition and costs are estimates or unknown. **0** are executing | [FACT] |
+| What are our strongest opportunities? | Philadelphia lead-safe certification booking (a city mandate; 6,053 certificates in 3 months; named fulfiller; $79–$99); done-for-you email campaigns for small Shopify stores ($1,000); weekly building-permit report for sub-trades ($99/month); IFTA fuel-tax filing from ELD data ($99 per quarter, due 31 Jan 2027); Google Business Profile optimisation ($300). See §2 | [FACT] card fields; prices are published prices, not proof anyone pays *us* |
+| How much commercially useful information per day? | **849** accepted claims in the last 24 h (1,147 not accepted). **0** new opportunities reached the strict plan-ready bar, and 1 crossed the core-chain bar. Useful information that changed a decision: **not measured** (see E1) | [FACT] |
+| Are we discovering better opportunities than days ago? | **No measurable improvement.** 1,645 new unique openings in 7 days (594 in 72 h, 166 in 24 h, 0 in the last hour), but the ready count is the same single opening as at the 2026-12-01 baseline. 46 of the 68 core-chain openings arrived this week, the only upward sign | [FACT] |
+| What is the main limitation? | **Prioritisation and research intelligence**, then execution. Research goes to openings that cannot win (expired or rejected), every question ties in value, and the acquisition, demand and cost links are not being closed. More capacity would add activity, not qualified openings | [DERIVED] §4, §7, §9 |
+| Most consequential defects? | A1 value ties; A2 research on dead openings; A3 the tier order is inverted against measured impact; D1 launches cannot fill idle capacity; E1 progress is measured as repairs, not research | §13 |
+| Fastest defensible path? | 1) Unblock the release (done today: PR #1506 merged). 2) Stop funding dead openings and break the tie. 3) Fill idle capacity. 4) Measure decision-changing output. 5) Enforce the checks that only report. 6) Add geography and combination facts | §14 |
+| How long? | **≈ 2–3 weeks** of engineering for the known scope [EST]: one release per 1–2 days, at the measured cadence of releases 01–05. The first meaningful milestone, research no longer flowing to dead openings and no tied values, is **≈ 2–4 days** out. Whether qualified openings then rise is [UNKNOWN] | §14 |
+
+**Correction note.** The first inventory run mis-read three links. It looked for demand, acquisition and costs under
+field names production cards do not use (they use `buyingEvidence`, `buyerVolume`, `access`, `directCosts` and
+`requiredCapital`). The "0 with demand, price, cost and acquisition established" figure is therefore a lower bound,
+and the strict plan-ready count may rise. PR #1510 corrects the mapping. The re-run follows its deploy, and its
+figures replace this row. Every other figure here is unaffected.
+
+**What this assessment authorised:** nothing commercial. No spending, outside contact or execution.
+
+## 1. Commercial inventory (production, 2026-12-02 07:20Z, run 46831827817)
+
+Counts are of **unique opportunity rows** (`cash_opportunities` without `duplicate_of_id`), not fragments, claims or work
+items. Windows are by creation time.
+
+| Category | Total | 1 h | 24 h | 72 h | 7 d | Criterion |
+|---|---|---|---|---|---|---|
+| Discovered (unique) | 2,611 | 0 | 166 | 594 | 1,645 | An opportunity row not marked as a duplicate |
+| Screened | 2,560 | 0 | 165 | 588 | 1,639 | Has a decision, a funnel verdict or a validation state |
+| Rejected | 374 | 0 | 7 | 63 | 188 | ARCHIVED/DECLINED, or a current REJECT on any goal |
+| Promising | 1 | 0 | 0 | 0 | 0 | Live, and a current PRIORITIZE, ever READY in the funnel, or state READY |
+| Preliminary research | 1,399 | 0 | 68 | 357 | 841 | Live, with 1–6 research fragments |
+| Deep research | 222 | 0 | 0 | 0 | 20 | Live, with more than 6 fragments |
+| Awaiting material evidence | 685 | 0 | 95 | 333 | 590 | Live, with open fragments or validation PENDING/RUNNING |
+| Demand, price, costs and acquisition established | 0* | — | — | — | — | All four links backed by EVIDENCE (*a lower bound, see the correction note) |
+| Core chain supported (payer, offer/price, fulfilment, payment) | 68 | 0 | 1 | 15 | 46 | All four core links backed by EVIDENCE |
+| Enough to build a plan around now | 68 (conditional) / 0 (strict) | | | | | Core chain supported, or the handoff says SUPPORTED. Strict: all seven links |
+| Ready for commercial testing | 1 | 0 | 0 | 0 | 0 | State READY |
+| Ready for or in execution | 0 | | | | | EXECUTING, DELIVERING or COLLECTED |
+| Combined with another opportunity | 0 | | | | | Appears with another opportunity in one plan revision |
+| Delivered to the planner | 1 | 0 | 0 | 1 | 1 | Funnel verdict READY (Campo) |
+| Consumed by the planner | 8 | | | | | An ADOPTED handoff, or named in a plan revision. All 8 come from revisions; the one handoff decision is DEFERRED |
+
+Other readings [FACT]:
+- **State:** DISCOVERED 2,371, ARCHIVED 239, READY 1.
+- **Validation:** BLOCKED 2,029, none 257, PENDING 157, COMPLETE 101, RUNNING 64, NEEDS_PERSON 3.
+- **Mechanisms:** explicit paid request 713, productised service 708, existing buying signal 396, pain-triggered
+  implementation 154, temporary exploit 129, resale/asset 106, subcontracted fulfilment 103, information asymmetry 97,
+  supply/demand mismatch 92, diagnostic 53, capability arbitrage 51, jigsaw combination **9**.
+- **Origin:** 1,692 (65%) come from Brain's own route or scout proposals, which are hypotheses with no published source
+  at creation. The rest come from published sources: Wikipedia 93, Freelancer.com about 50, state and city
+  procurement, auctions and so on.
+- **Industries:** 831 distinct labels. 919 have none. The top five labelled industries hold 40% of the labelled
+  rows (e-commerce, moving, real estate, home services, pet services). There is no country field (§3).
+- **Planner:** 68 plan revisions (12 in 24 h). 8 opportunities appear in revisions. **0 revisions combine two
+  opportunities.** 10 final plans cover 3 opportunities.
+- **Constructed arrangements:** 230,627 generated (6,916 in 24 h). 4,294 evaluated, 201 picked, 97 judged
+  (40 confirmed, 57 refuted). 99.96% are never judged.
+
+## 2. The 15 strongest distinct opportunities
+
+**How they are ranked:** by how many links are backed by evidence, then by verdicts. Nothing is ranked by projected
+revenue. Every price below is a **published market price** [FACT, from the card's source]. It is not evidence that a
+buyer would pay *Brain*.
+
+**Common to all 15:**
+- None has been planned.
+- Every one but Campo is HOLD (MISSING_FACTS) on the goals that read it.
+- **Automation potential** is not recorded on any card [UNKNOWN].
+- **Competitive position** is not recorded on any card [UNKNOWN].
+- **Time to first revenue** is the card's payment-timing fact. For the card-paid offers that is Stripe's published
+  payout schedule (about 7–14 days after a first sale) [FACT]. The time to make the first sale is [UNKNOWN].
+
+| # | Opportunity (id) | Who pays, for what | Mechanism / where | Price [FACT] | Capital / hours [card] | Evidence for demand and price | Acquisition / fulfilment | Material unknowns | Readiness / plan today? | What would make it actionable |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Lead-safe certification booking for Philadelphia landlords (`eb44f652`) | Landlords of pre-1978 rentals; the city requires a lead-safe certificate before a rental licence | Pain-triggered; Philadelphia | $79–$99 per booking | $0 / 2 h | City dataset: 6,053 certificates in 3 months; Thumbtack price listings | Thumbtack request forms (route); named fulfiller Lead Safe Resources | Whether landlords would book through a broker; the fulfiller's margin | Core chain ESTABLISHED. HOLD MISSING_FACTS | Fulfiller's referral terms; the conversion of a cold landlord list |
+| 2 | Done-for-you email campaigns for small Shopify stores (`7833dae6`) | Store owners, for holiday and January campaigns | Productised service; US (unstated) | $1,000 | $250 / 0 | A Shopify Community job post (dated) | Cold email (Instantly); Brain writes, a person reviews | Response and close rates for this population; seasonality | Core chain ESTABLISHED. HOLD | Measured reply rate on a comparable list |
+| 3 | AI chat assistant for HVAC contractors (`d9967d43`) | HVAC firms, monthly | Productised; US | $379 | $0 / 0.5 h | Competitor price | Cold email | Demand evidence is thin (no buyer signal on the card) | Core chain ESTABLISHED. HOLD | A buyer-side signal and the churn rate |
+| 4 | Philadelphia lead-safe certification broker (`de66788c`) | Same as #1 | Productised | $79 | $0 / 0.5 h | Thumbtack hires | Thumbtack | **The card's economics net $0** (price = fulfiller cost) | Core chain ESTABLISHED. HOLD | Duplicate idea of #1; should merge |
+| 5 | Lead-safe certification broker (`8c7d44dc`) | Same as #1 | Pain-triggered | $99 | $0 / 0.5 h | City dataset | Rental-licence list | **The card's economics are −$191** | Core chain ESTABLISHED. HOLD | Duplicate of #1; the arithmetic shows it loses money as modelled |
+| 6 | DC government "national digital newspaper program" service (`76e389df`) | A DC authority, via an aggregator listing | Temporary exploit; DC | $325,000 | $7 / — | The solicitation itself | Email or telephone to the NEH | Eligibility, the bid requirements, capacity to deliver a federal programme | Core chain ESTABLISHED. HOLD | Almost certainly infeasible for this operation; should be screened out on delivery capability |
+| 7 | Fun For Kidz magazine paid submissions (`42eee22d`) | The magazine, per accepted piece | Explicit paid request; Ohio | not on the card | $1.69 / — | Published submission guidelines | Postal submission | Acceptance rate, payment amount | Core chain ESTABLISHED. HOLD | Tiny value |
+| 8 | Google Business Profile optimisation (`13e673c7`) | Small local businesses | Productised; US | $300 | $0 / 0.5 h | Upwork job listings | Cold email (CAN-SPAM noted) | Conversion from cold email | Core chain ESTABLISHED. HOLD | Reply-rate measurement |
+| 9 | Live2D model resale to VTubers (`ebb27fff`) | New VTubers | Information asymmetry; global | $200 | — | A blog citing VTuber model prices | not on the card | Supply source, rights | Core chain ESTABLISHED. HOLD | Supplier terms |
+| 10 | Shared direct-mail postcard slots (`481dec0c`) | Local businesses, per slot | Productised; US | $500 per slot | **$1,300** / — | Operator-trainer statements | Lists built from Google Maps | Fill rate before print | Core chain ESTABLISHED; **REJECT CAPITAL_TOO_HIGH** on one goal | Pre-sold slots before printing |
+| 11 | Virtual staging for listing agents (`583759f5`) | Listing agents, per photo | Productised; US | $10 per photo | $60 / **48 h** | Published per-photo prices | not on the card | Volume per agent | Core chain ESTABLISHED. HOLD | Agent demand; automation of the staging |
+| 12 | TaskRabbit furniture assembly (`821eba07`) | Consumers | Existing buying signal | $150 | $0 / 2 h | TaskRabbit listing | TaskRabbit | **Physical work by the owner**, which the owner's rules exclude | Core chain ESTABLISHED. HOLD | Should be screened out (owner does no physical work, §91) |
+| 13 | AI virtual staging per photo (`16b034f1`) | Listing agents | Productised; US | $30 | $192 / — | BoxBrownie price; an OnlineJobs post | Texas licensee open data | Volume | **REJECT CAPITAL_TOO_HIGH** on one goal | — |
+| 14 | Weekly building-permit report for sub-trades (`9b52a12b`) | Specialty trades and suppliers, monthly | Existing buying signal; one metro | $99 | $0 / 0 | not on the card | Cold email | Demand evidence missing | Core chain ESTABLISHED. HOLD | A buyer signal |
+| 15 | IFTA Q4-2026 fuel-tax filing from ELD data (`2c26edb3`) | Small interstate carriers | Existing buying signal; US | $99 per quarter | $150 / 0.05 h | A TruckersReport thread; FMCSA census emails | FMCSA census | Deadline 31 Jan 2027; the liability of filing | Core chain ESTABLISHED; REJECT CAPITAL_TOO_HIGH on one goal | Liability terms; the deadline makes it time-bound |
+
+**Also the only READY opening:** Campo Brokers vehicle-auction access (`6ec9dafa`). Its card prices it at $5 against
+$800 of money out, which is **−$795 as modelled**. The planner deferred it as EXPLORATORY.
+
+**What the list shows** [DERIVED]:
+- Four of the 15 are the same idea: lead-safe certification (#1, #4 and #5), and virtual staging (#11 and #13).
+  Duplicates of an idea are not merged when they come from different routes.
+- Two have card arithmetic that loses money (#5, and Campo).
+- Two fail the owner's standing constraints (#6 on capability; #12 on physical work) and should not be on the list.
+- The strongest genuine candidates are #1, #2, #8, #14 and #15. Each lacks exactly the three links nobody researches
+  (demand, acquisition, costs; §4).
+
 
 ## 3. Discovery intelligence
 
@@ -50,7 +157,20 @@ its card has a named payer, offer and channel. Market evidence enters afterwards
 Brain therefore cannot report, or deliberately vary, the countries it explores. Persona goals in Mexico City, Lisbon,
 Manchester and Toronto exist [FACT, funnel run], but the opportunities found for them carry no market field.
 
-Concentration, repetition, origin and examples are in the inventory sections above (from `research inventory`).
+Concentration, repetition, origin and examples [FACT, inventory]:
+- **Origin:** 65% of openings are Brain's own route hypotheses, not published market evidence. Published-source
+  discoveries (procurement, auctions, paid requests) are the minority.
+- **Concentration:**
+  - Labelled industries are spread (831 labels; top five hold 40%).
+  - Mechanisms concentrate: explicit paid requests and productised services are 54%; jigsaw combinations are 0.3%.
+- **Repetition:**
+  - 775 rows marked duplicate, plus 508 more sharing a title.
+  - The same idea recurs across routes: lead-safe certification ×3 and virtual staging ×2 in the top 15.
+- **Examples:**
+  - *Strong, original:* the Philadelphia lead-safe mandate.
+  - *Repetitive:* 4 Texas jewellery lots with one copied packet.
+  - *Weak:* the DC $325,000 solicitation (beyond delivery capability).
+  - *Rejected:* 93 freelance listings, outside this operation's scope.
 
 ## 4. Research intelligence
 
@@ -96,7 +216,19 @@ Concentration, repetition, origin and examples are in the inventory sections abo
 - *Redirects to stronger openings*: no measured effect. Strength does not enter `decisionValue` except through
   regret against the plan cut.
 
-Research histories are in the inventory section.
+Research histories (production rows, run 46831827817) [FACT]:
+
+| Opening | From discovery to now | What Brain learned | Decisions it changed | Still unknown | Did it resolve what mattered? |
+|---|---|---|---|---|---|
+| **Texas Facilities Commission gold-jewellery lots J12/J18** (`f5a08ae3`) | Found 2026-10-16. 18 fragments (all BLOCKED), 62 claims (12 accepted). REJECT EXPIRED on 8 successive days (11-08 → 11-14). The funnel then rejected it as EXPIRED **21 more times**, 11-30 → 12-02 | Lot weights and bids; the auction closed 2026-10-29 | None after 10-29: the opening was dead | Resale price, buyer, costs | **No.** Substantial research that never reached payer or price, then continued for a month after the auction closed |
+| **Texas lots J10, J24 and J20** (`b064456e`, `af9c9356`, `cef3f088`) | The same 18-fragment packet, copied to each lot. 66–72 claims each | J20: payer, fulfilment and payment established | REJECT EXPIRED repeatedly | Resale demand, costs | **No.** The same research was run four times (one packet per lot), all after or around the close |
+| **PublicSurplus iMac 27" lot** (`6df4caf7`) | 18 fragments, 0 done | Payer and fulfilment established | — | Price, payment, demand | **No.** The heaviest effort tier with nothing completed |
+| **Campo Brokers vehicle-auction access** (`6ec9dafa`, the only READY) | Found 2026-09-17 by a jigsaw question. 5 fragments (1 accepted, 4 blocked), 21 claims (18 accepted). HOLD NO_CAPITAL_ROUTE_TO_CONFIRM daily 11-09 → 11-24. The funnel has said **READY on every pass** since 11-30. The planner handoff **DEFERRED** it (EXPLORATORY) | The payer, access route, eligibility, payout timing and disqualifiers are all evidence | The handoff now records a planner decision (release 05) | Whether any unlicensed buyer would pay a third party on top of Campo. The card's own economics are −$795 | **Partly.** It learned enough to show the offer does not pay as modelled, but the funnel keeps calling it READY, so nothing redirects |
+| **Philadelphia lead-safe certification booking** (`eb44f652`) | Created 2026-11-30 as a route. **2 fragments, both done**. Core chain established within about 2 days | City mandate, 6,053 recent certificates, named fulfiller and price, Stripe payout timing | HOLD MISSING_FACTS on three goals | Whether landlords use a broker; the fulfiller's referral margin | **Yes for the core chain, cheaply.** The best ratio of research to resolution in the inventory |
+
+The contrast is the finding. The two efficient histories start from a specific buyer obligation and research the
+links in order. The wasteful ones are scrape-derived listings: the funnel cannot stop on them (A2), and the same
+packet is copied once per lot (D6).
 
 ## 5. Structural soundness of research
 
@@ -147,7 +279,13 @@ verifier (§12).
 against owner hours and capital. Complementary offers, shared channels and supplier-to-buyer matches appear only as
 prompt text in the JIGSAW bucket.
 
-Combinations found in production are in the inventory section.
+Combinations found in production [FACT, run 46831827817]:
+- **0 plan revisions combine two or more opportunities** (68 revisions, 8 opportunities in revisions).
+- 10 final plans cover 3 opportunities, one each.
+- 9 opportunities carry the JIGSAW_COMBINATION mechanism. The best of them, Campo, is a supplier-to-buyer pairing that
+  research showed loses money as modelled.
+- The portfolio simulation evaluates bundles inside planning runs, but no bundle has reached a revision.
+- **There is no combination to show.**
 
 **Conclusion** [DERIVED]: Brain can allocate across openings, but it cannot yet represent why a combination is worth
 more than its parts.
@@ -200,7 +338,47 @@ enter only through goal constraints at screening and planning, not into research
 **Does the planner narrow discovery?** Planner-driven tiers are funded first, but 82% of the backlog is goal-free
 discovery, so discovery is not starved by the planner. It is starved by the launch rate (§9).
 
-<!-- FUNNEL-SECTION -->
+## 8. Research funnel performance (unique opportunities, run 46831827817)
+
+| Stage | Entering | Advancing | Rejected | Waiting | Conversion to next | Waiting time | Main cause of stagnation |
+|---|---|---|---|---|---|---|---|
+| Discovery | 2,611 | 2,560 screened | — | 51 unscreened | 98% | minutes | — |
+| Screening | 2,560 | 1,621 with research | 374 | 565 with no research yet | 63% | — | Most are HOLD (MISSING_FACTS) with research BLOCKED |
+| Preliminary investigation (1–6 fragments) | 1,399 | — | — | 685 awaiting evidence | — | queued fragments: **median 104 h, p90 159 h**; oldest from 2026-08-29 | Launch rate (D1); 9,890 BLOCKED fragments |
+| Deep investigation (>6 fragments) | 222 | — | — | — | — | — | The packet is copied across near-identical lots |
+| Quantification (core chain on evidence) | 68 | 68 | — | — | **4.2% of the researched** | — | Demand, acquisition and costs never asked (pending the #1510 re-read) |
+| Independent verification | validation COMPLETE 101 | — | — | 64 running, 157 pending | — | verify items queued: median 17 h, p90 42 h | 335 verify items queued |
+| Planning readiness (READY) | 1 | 1 delivered | — | — | **1 of 68** | — | The funnel's READY needs a funnel pass; 9 ADVANCE per goal is a cap |
+| Planner consumption | 1 handed off; 8 in revisions | 0 ADOPTED | 1 DEFERRED | — | 0% adopted | — | The one ready opening is weak |
+| Combination | 0 | — | — | — | — | — | Synergy is not represented (§6) |
+| Execution | 0 | — | — | — | — | — | No authorisation in this assessment |
+
+**Funnel passes** [FACT]: 285 in 72 h, 165 in 24 h. Ever: 464 advanced, 645 deferred, 132 rejected, 1 ready. Each
+goal's latest pass advances exactly **9** openings (a cap) and leaves most WAITING. The $10K goal waits on 438 and the
+Detroit persona goal on 496.
+
+**Where the greatest loss happens** [DERIVED]:
+1. **Screening to quantification: 2,560 → 68.**
+   - Most loss here is not rejection. It is openings parked HOLD (MISSING_FACTS) whose research is BLOCKED (9,890
+     blocked fragments) or queued for 4–7 days.
+   - This is *preventable* failure to develop, not healthy rejection.
+2. **Quantification to planning: 68 → 1.**
+   - 67 openings have an evidence-backed core chain and were never handed to a planner, because no funnel pass
+     marked them READY.
+   - The handoff is gated on the funnel's verdict, not on the card's state.
+   - This is the cheapest gain available: work already done is not consumed.
+
+**Healthy vs preventable rejection:**
+- **Healthy:** the 374 rejections (freelance listings outside scope, expired, capital too high, superseded).
+- **Preventable:**
+  - research continuing on 34 open fragments on rejected openings, and on expired lots;
+  - 1,779 duplicate open fragments across packets;
+  - the 67 core-chain openings that never reached the planner.
+
+**Is completed work consumed?** Partly:
+- 2,812 fragments succeeded in 7 days, producing 11,088 accepted claims.
+- But only 8 opportunities reached a plan revision, and none was adopted from the handoff.
+
 
 ## 9. Execution and resource efficiency — reconciling the coordinator's conditions
 
@@ -210,7 +388,7 @@ discovery, so discovery is not starved by the planner. It is starved by the laun
 | 30 completed / 9 failed per hour | [FACT] coordinator 04:27Z window: 46 done / 8 failed. 24 h: 401 fragments, 197 verify, 82 synthesize, 245 audit, 38 plan done; 113 failed | About 15% of items fail; the failure mix is in the inventory |
 | 5,280 ready tasks | [FACT] free-lane waiting 5,285 | Persistent: 5,264 at 02:52Z → 5,285 at 04:23Z. Inflow exceeds service |
 | 28.5-hour median queue wait | [FACT] now: median wait of executed items 4.15 min; oldest ready 93.9 days | The 28.5 h figure was the wait over the ready queue. Executed items are picked fresh, so the old tail starves. Both are true; they measure different populations |
-| 4,984 duplicated fragments | Counted from identical payloads. The inventory counts open fragments with the same question, within one packet and across packets | Identical payloads across goals can be legitimate per-goal research. Semantics in the inventory section |
+| 4,984 duplicated fragments | Counted from identical payloads. The inventory counts open fragments with the same question, within one packet and across packets | By question text: 1,779 excess open fragments across packets (309 groups) and 21 within packets [FACT]. Identical payloads across goals can be legitimate per-goal research; the Texas lots show copied packets that are not |
 | 304 duplicated verification items | Same payload rule | See the inventory |
 | 429 idle research slots | [FACT] 427 idle; 315–332 launchable ideas waiting; the count falls 3–5 per pass (02:30Z 330 → 04:26Z 315) | The slots are a permission limit, not workers. The launch pass is the bottleneck: about 20 launches in 2 h |
 | Database connection contention | [FACT] free lane held at target 4 (of 16 GPU slots) "database connections contended"; GPU running, $0.22/h, 333 accepted jobs / 24 h | The binding constraint on the free lane is the database, not the model or the GPU |
@@ -235,7 +413,19 @@ More capacity would add activity, not qualified openings, until the following ar
 - project membership for Routines;
 - the prioritization defects (§4, §7).
 
-The fractions of work that are useful, repeated, on rejected openings, waiting or retrying are in the inventory section.
+Shares of the work [FACT, inventory; DERIVED where marked]:
+- **Producing accepted claims:** 849 claims a day (24 h).
+- **Repeating:**
+  - Open duplicate fragments: 1,779 excess across packets and 21 within packets. This means the same question text
+    in another packet. Some of it is legitimate per-goal research; the Texas lots show much of it is not.
+  - Identical payloads alone were not counted, per the instruction.
+- **On rejected openings:** 34 open fragments. A further cost comes from funnel and question value on expired openings
+  (§4).
+- **Waiting:** 4,998 queued fragments (median 104 h); 335 verify items (median 17 h).
+- **Failing and retried:**
+  - 530 fragment failures in 7 days against 2,812 successes (16%).
+  - 3,149 fragments have failed in total.
+- **Completed but not consumed:** 67 core-chain openings never handed to the planner (§8).
 
 ## 10. Learning and continuous improvement
 
@@ -359,6 +549,9 @@ must change); correction; and the test that shows it is resolved.
 | C2 | Combinations cannot express synergy, dependency or shared buyers | §6: `allocationReading.ts` never fills `synergies`, `dependsOn`, `buyerPools` | DESIGN | `allocationReading.ts`, card facts | Card facts for shared buyer and supplier-to-buyer links; research questions ask for them | A revision combining two openings carries a non-empty synergy or dependency |
 | C3 | Discovery yield never steers where Brain looks | `yieldBalance` has no callers | IMPLEMENTATION | `discovery.ts` `fairOrder` | Order buckets and lenses by yield of qualified openings, with an exploration reserve | Bucket order changes with yield; recall bench |
 
+| C4 | The same idea is not merged across routes (lead-safe ×3, virtual staging ×2 in the top 15) | §2 | INTELLIGENCE | `duplicate_of_id` marking | Mark an idea duplicate on payer + offer + market, not on title | No idea appears twice in the strongest list |
+| C5 | Cards whose own arithmetic loses money (Campo −$795, #5 −$191) or that break standing owner constraints (physical work, federal-programme capability) stay live and rank high | §2 | VERIFICATION | screening | Reject on negative card economics or a failed standing constraint, with the reason | No live opening with negative card economics |
+
 ### Cause D — execution capacity is bound by things other than slots
 
 | ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
@@ -386,6 +579,8 @@ must change); correction; and the test that shows it is resolved.
 | F1 | The research toolkit is not used on persona goals (Detroit: 0 reads) | §4 | IMPLEMENTATION | persona-goal fragment path | Route persona-goal fragments through the toolkit like the $10K project | Detroit reads > 0 |
 | F2 | The prioritization defects never became failure-memory entries | §11 | DESIGN | failure memory detectors | Detectors for A1 (ties) and A2 (research on rejected openings) | Failure memory records them on production |
 | F3 | The single ready opening has not been adopted by a plan | §10 | DESIGN | handoff (release 05) | Planner decides ADOPT/DEFER with a reason (recorded since release 05) | A handoff decision exists for cop_6ec9dafa |
+| F5 | 67 openings with an evidence-backed core chain were never handed to the planner; the handoff waits on a funnel READY verdict | §8: 68 core-chain, 1 delivered | INTEGRATION | `researchHandoff.ts`, the funnel | Hand over any live opening whose core chain is evidence-backed, as CONDITIONAL with its unknowns | Delivered ≥ core-chain count |
+| F6 | The funnel re-issues READY for Campo on every pass after the planner deferred it, so nothing redirects | §4 histories | INTEGRATION | funnel | A DEFERRED handoff with a reason changes the funnel verdict until the evidence changes | Campo leaves READY or gains new evidence |
 | F4 | Release pipeline: the Postgres suite failed on production 53fb658 (coordinator test raced a background pass), so no deploy reached Fly after 173c097 | runs 46817467241, 46817593032 | IMPLEMENTATION | `tests/coordinator.test.ts` | PR #1506 awaits the in-flight pass | Deploy of the canonical tip reaches Fly |
 
 ## 14. Integrated path to readiness
