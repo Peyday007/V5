@@ -289,7 +289,14 @@ export async function verifyRepairs(): Promise<{ verified: string[]; reopened: s
         `SELECT kind, SUM(occurrences) AS n FROM failure_events WHERE check_id = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'} AND kind IN ('ALLOWED', 'DETECTED', 'PREVENTED') GROUP BY kind`,
         r.goal_id ? [r.failure_code, r.last_at, r.goal_id] : [r.failure_code, r.last_at],
       );
-      const again = after.filter((a) => a.kind !== 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
+      // A failure also recurs through the reactive door (`reportFailure`: an INVESTIGATION with this failure code and no
+      // check id) — the way a FREE_LANE_FAILURE, PACKET_STALL or CAPABILITY_BROKEN comes back. Reading only the check
+      // rows left such a repair open forever, or VERIFIED it on a check that passed elsewhere while the failure recurred.
+      const reactive = await getDb().get<{ n: number | string | null }>(
+        `SELECT SUM(occurrences) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND failure_code = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'}`,
+        r.goal_id ? [r.failure_code, r.last_at, r.goal_id] : [r.failure_code, r.last_at],
+      );
+      const again = after.filter((a) => a.kind !== 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0) + (Number(reactive?.n ?? 0) || 0);
       const passed = after.filter((a) => a.kind === 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
       if (again > 0) {
         await recordFailureEvent({ kind: 'REOPENED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `the check ${r.failure_code} detected the failure again after the repair (${again} time(s))` });
