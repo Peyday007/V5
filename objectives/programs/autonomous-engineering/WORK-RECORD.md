@@ -109,3 +109,36 @@ of the readings, labelled:
 3. On B1 (token): run `RUN mode=delegate` for the measured Claude delegation cycle.
 4. On B2 (Actions PR setting): watch deliveries become draft PRs.
 5. Extend discovery to the mootRequests and planSpeed suites, and to the coordinator's open findings.
+
+## 7. Release 02 (received 2026-12-02 ~20:15 UTC): from one problem source to every system
+
+The owner's text is `release-02.md`, verbatim. Milestone reports are one-shot scheduled tasks:
+- 21:15 (1 h), 23:15 (3 h), 02:15 (6 h) and 08:15 UTC (12 h);
+- trigger ids trig_015Gq7DCe25BryDoSqD3nDT8, trig_015Tha6Cpx4wTt1kXaCTVdVx, trig_01CMQKn7CiDPLGKjmTa9jja3 and trig_01Pi6mD9RXfaWiixEG9MQ84G.
+
+What already existed and is reused rather than rebuilt:
+- the watch (benchmark discovery, engineering, rotation of approaches, re-judge, hidden check, Factory delegation);
+- Factory and the director's commission;
+- the evolution evaluator's hidden cases;
+- the coordinator's status interface.
+
+What release 02 adds, all on GitHub runners with no new spend:
+
+- **The whole-system survey** (`bench/engineering/survey.ts`, `systems.ts`, `scripts/engineering-survey.ts`).
+  - For each of the 11 systems the owner listed, it gathers four inputs: the governing objective (the program release files), the implementation's file list, Brain's own records (deficiencies, capacity pools, open findings, commissioned engineering; read-only, over the operator terminal), and each workflow's health on the canonical branch.
+  - A server-side model then states the system's responsibilities, their status, the divergences, the mechanisms and the corrections.
+  - Code, not the model, decides two things. A status counts only if its evidence is in the inputs (`grounded`). A discovery is "known" only if a Brain record already names it (`knownAs`).
+- **The assignment record is the gate** (`assignment.ts`).
+  - Dispatch, execution, review, completion, verification and authorization each pass `admit`, which refuses an incomplete record with the missing fields named. The watch's own engineering now goes through it too.
+  - An experiment is admitted on its own smaller record, so an unknown never blocks the experiment that would resolve it.
+  - Predictions are written before the work and kept beside the actual result (`settle`, `predictionError`).
+- **Experiments** (`investigate.ts`). A read-only investigator resolves an UNTESTED responsibility from the repository. Code runs every test it cites and checks every citation; a claim those checks do not support is downgraded.
+- **The standing director commissions idle-line ENGINEERING findings** (PR #1543, merged 49ed80a). ENG-ROLLBACK-2, ENG-NOTMET-MERGE and ENG-RELEASE-LANE had sat uncommissioned for a day while Factory stood idle. Brain's operator never acted on them, and the director only took deficiencies that block a goal.
+- **The survey runs each watch tick**, concurrently with the watch (`engineering-watch.yml` job `survey`). It commissions at most 2 assignments per tick and investigates 6 experiments.
+
+Measured so far (incubation runs 46965664335, 46966435518):
+- Objective understanding: 11/11 systems understood by the free lane in 3.0–3.5 min at concurrency 4. The responsibilities track the governing documents.
+- Discovery before grounding: 190 "independent discoveries", most resting on "no evidence provided" or on the objective's own words. Absence of evidence was read as a defect. This is a measured limitation of the model, and the code now refuses it.
+- GPU lane: the first run never reached the model (stale pod URL, HTTP 404). The survey now finds the live pod.
+- Brain's records: unreadable in both runs. Run 1 was the quoting fault. Run 2 read the records empty, cause not yet established; the survey now names any part it cannot read. Discovery is weaker without them.
+- Dispatch gate: 4 Factory assignments that named no correction were refused at dispatch (run 2).

@@ -96,7 +96,29 @@ jobs:
       - name: Claude Code for the delegate (subscription, never an API key)
         if: needs.plan.outputs.mode == 'delegate'
         run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund
+      # The whole-system survey reads Brain's rows over the operator terminal (read-only) and the forge.
+      - if: needs.plan.outputs.mode == 'survey'
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Survey
+        if: needs.plan.outputs.mode == 'survey'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
+          RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
+          RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
+          LANE: ${{ matrix.lane }}
+          CASES: ${{ needs.plan.outputs.cases }}
+          PARALLEL: ${{ needs.plan.outputs.parallel }}
+          COMMISSION: ${{ needs.plan.outputs.attempts }}
+        run: |
+          set -o pipefail
+          npx tsx bench/engineering/survey.ts --lane "$LANE" ${CASES:+--systems "$CASES"} --concurrency "$PARALLEL" --commission "$COMMISSION" --investigate 6 | tee run.txt
+          grep '^ENGINEERING-SURVEY-SUMMARY' run.txt | sed 's/^/::notice title=engineering survey ('"$LANE"')::/' | cut -c1-4000 || true
       - name: Engineer
+        if: needs.plan.outputs.mode != 'survey'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.mode == 'delegate' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           ENG_SCRUB: '1'

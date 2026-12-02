@@ -1,0 +1,326 @@
+{
+ "runId": 46967860553,
+ "jobId": 143773926021,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "3671e0de06507cb17f73b19128d0c25b3f30d0ec",
+ "startedAt": "2026-12-02T20:50:53Z",
+ "lines": [
+  {
+   "kind": "SURVEY-WARNING",
+   "data": {
+    "brainEvidence": "partly unreadable",
+    "unreadable": {
+     "deficiencies": "deficiencies: no answer within 150000 ms",
+     "inventory": "The database pool had no free connection within 10000ms: 1/1 connection(s) in use, 0 idle, 3 caller(s) waiting, ceiling 1. Every connection was checked out, so this is the ceiling or something holding one too long, not an unreachable database. BRAIN_DATABASE_POOL_SIZE sets the ceiling."
+    }
+   }
+  },
+  {
+   "kind": "SURVEY-EVIDENCE",
+   "data": {
+    "brain": {
+     "deficiencies": 0,
+     "inventory": 0,
+     "engineering": 30
+    },
+    "workflows": [
+     "Goals 4/12 failed, last skipped",
+     "Bench 0/12 failed, last skipped",
+     "Engineering cycle 2/12 failed, last skipped",
+     "Dispatch diagnose 0/5 failed, last success",
+     "Evolution eval 0/12 failed, last skipped",
+     "Deploy 4/12 failed, last cancelled",
+     "Postgres suite 1/12 failed, last cancelled",
+     "Factory release 0/12 failed, last success",
+     "Engineering watch 0/1 failed, last success",
+     "Production guard 0/1 failed, last success",
+     "Admin 0/4 failed, last success"
+    ]
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "planning",
+    "name": "Planning glass ball",
+    "ms": 103232,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "opportunity",
+    "name": "Opportunity glass ball",
+    "ms": 121030,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "referee",
+    "name": "Independent referee",
+    "ms": 142727,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "instruction-fidelity",
+    "name": "Instruction-fidelity system",
+    "ms": 98822,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "failure-memory",
+    "name": "Failure memory and correction",
+    "ms": 190381,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": "HTTP 524 <!DOCTYPE html>\n<!--[if lt IE 7]> <html class=\"no-js ie6 oldie\" lang=\"en-US\"> <![endif]-->\n<!--[if IE 7]>    <html class=\"no-js ie7 oldie\" lang=\"en-US\"> <![endif]-->\n<!--[if IE 8]>    <html class=\"no-",
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "scheduling",
+    "name": "Scheduling and execution",
+    "ms": 114861,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "coordinator",
+    "name": "Coordinator",
+    "ms": 56311,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "research",
+    "name": "Research toolkit",
+    "ms": 93713,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "black-box",
+    "name": "Black-box evaluation",
+    "ms": 107716,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "engineering",
+    "name": "Engineering infrastructure",
+    "ms": 96340,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "integrations",
+    "name": "Integrations between systems",
+    "ms": 67095,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY-SUMMARY",
+   "data": {
+    "systems": 11,
+    "understood": 0,
+    "minutes": 9.56,
+    "assignments": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0,
+     "ungrounded": 0,
+     "untested": 0,
+     "fulfilled": 0
+    },
+    "byRoute": {},
+    "refusedAtDispatch": 0,
+    "commissioned": 0
+   }
+  }
+ ]
+}

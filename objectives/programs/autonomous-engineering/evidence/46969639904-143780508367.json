@@ -1,0 +1,325 @@
+{
+ "runId": 46969639904,
+ "jobId": 143780508367,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "34850db4c2efeb1c41456d19523f25a892d29388",
+ "startedAt": "2026-12-02T21:00:41Z",
+ "lines": [
+  {
+   "kind": "SURVEY-WARNING",
+   "data": {
+    "brainEvidence": "partly unreadable",
+    "unreadable": {
+     "engineering": "engineering: no answer within 150000 ms"
+    }
+   }
+  },
+  {
+   "kind": "SURVEY-EVIDENCE",
+   "data": {
+    "brain": {
+     "deficiencies": 18,
+     "inventory": 52,
+     "engineering": 0
+    },
+    "workflows": [
+     "Goals 4/12 failed, last skipped",
+     "Bench 0/12 failed, last skipped",
+     "Engineering cycle 2/12 failed, last skipped",
+     "Dispatch diagnose 0/5 failed, last success",
+     "Evolution eval 0/12 failed, last skipped",
+     "Deploy 4/11 failed, last cancelled",
+     "Postgres suite 1/12 failed, last success",
+     "Factory release 0/12 failed, last success",
+     "Engineering watch 0/2 failed, last cancelled",
+     "Production guard 0/1 failed, last success",
+     "Admin 0/4 failed, last success"
+    ]
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "planning",
+    "name": "Planning glass ball",
+    "ms": 139764,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "opportunity",
+    "name": "Opportunity glass ball",
+    "ms": 146105,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "referee",
+    "name": "Independent referee",
+    "ms": 208773,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "instruction-fidelity",
+    "name": "Instruction-fidelity system",
+    "ms": 96136,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "failure-memory",
+    "name": "Failure memory and correction",
+    "ms": 181057,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "scheduling",
+    "name": "Scheduling and execution",
+    "ms": 196285,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "coordinator",
+    "name": "Coordinator",
+    "ms": 146165,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "research",
+    "name": "Research toolkit",
+    "ms": 169439,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "black-box",
+    "name": "Black-box evaluation",
+    "ms": 171897,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "engineering",
+    "name": "Engineering infrastructure",
+    "ms": 153183,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "integrations",
+    "name": "Integrations between systems",
+    "ms": 102359,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "ungrounded": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY-SUMMARY",
+   "data": {
+    "systems": 11,
+    "understood": 0,
+    "minutes": 10.53,
+    "assignments": 0,
+    "discoveries": {
+     "independent": 0,
+     "known": 0,
+     "ungrounded": 0,
+     "untested": 0,
+     "fulfilled": 0
+    },
+    "byRoute": {},
+    "refusedAtDispatch": 0,
+    "commissioned": 0
+   }
+  }
+ ]
+}

@@ -1,6 +1,7 @@
-lanes=gpu
+lanes=free
 group=dev
 cases=
-attempts=3
-parallel=3
-mode=review
+attempts=2
+parallel=4
+mode=survey
+# rev 5

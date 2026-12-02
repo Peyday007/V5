@@ -1,0 +1,23 @@
+
+
+## Snapshot 2026-12-02T21:23:31.994Z
+
+Computed by `bench/engineering/scorecard.ts` from the survey runs in `evidence/`; parentheses show the change since the previous snapshot.
+
+| system | responsibilities | fulfilled / partial / not / untested | discovered (independent / known) | experiments resolved (diverged) | dispatched | verified corrections | failed repairs | remaining defects | est. remaining h |
+|---|---|---|---|---|---|---|---|---|---|
+| Black-box evaluation | 8 | 0 / 0 / 0 / 8 | 0 / 0 | 0 (0) | 0 | 0 | 0 | 0 | 2 |
+| Coordinator | 11 | 0 / 0 / 4 / 7 | 1 / 3 | 0 (0) | 0 | 0 | 0 | 0 | 2.3 |
+| Engineering infrastructure | 6 | 1 / 2 / 3 / 0 | 2 / 3 | 0 (0) | 0 | 0 | 0 | 2 | 3.6 |
+| Failure memory and correction | 10 | 0 / 1 / 7 / 2 | 0 / 8 | 1 (0) | 1 | 0 | 0 | 2 | 4.9 |
+| Independent referee | 7 | 0 / 0 / 1 / 6 | 0 / 1 | 1 (0) | 0 | 0 | 0 | 0 | 1.5 |
+| Instruction-fidelity system | 9 | 0 / 0 / 0 / 9 | 0 / 0 | 0 (0) | 0 | 0 | 0 | 0 | 2.3 |
+| Integrations between systems | 8 | 0 / 0 / 2 / 6 | 0 / 2 | 0 (0) | 0 | 0 | 0 | 0 | 1.5 |
+| Opportunity glass ball | 7 | 0 / 0 / 0 / 7 | 0 / 0 | 0 (0) | 0 | 0 | 0 | 0 | 1.8 |
+| Planning glass ball | 6 | 0 / 1 / 3 / 2 | 0 / 4 | 1 (0) | 0 | 0 | 0 | 0 | 0.8 |
+| Research toolkit | 8 | 0 / 0 / 0 / 8 | 0 / 0 | 0 (0) | 0 | 0 | 0 | 0 | 2 |
+| Scheduling and execution | 6 | 0 / 0 / 1 / 5 | 1 / 0 | 0 (0) | 1 | 0 | 0 | 1 | 2.9 |
+
+Predictions recorded before work, compared with what happened: {"settled":0,"correct":0,"overestimated":0,"underestimated":0,"unsettled":2,"medianDurationErrorMinutes":null}
+
+<!-- rows [{"system":"Black-box evaluation","run":46972057133,"responsibilities":8,"fulfilled":0,"partial":0,"notFulfilled":0,"untested":8,"independent":0,"known":0,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":2},{"system":"Coordinator","run":46972057133,"responsibilities":11,"fulfilled":0,"partial":0,"notFulfilled":4,"untested":7,"independent":1,"known":3,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":2.3},{"system":"Engineering infrastructure","run":46972057133,"responsibilities":6,"fulfilled":1,"partial":2,"notFulfilled":3,"untested":0,"independent":2,"known":3,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":2,"estimateHours":3.6},{"system":"Failure memory and correction","run":46972057133,"responsibilities":10,"fulfilled":0,"partial":1,"notFulfilled":7,"untested":2,"independent":0,"known":8,"experimentsResolved":1,"experimentsDiverged":0,"dispatched":1,"verified":0,"failed":0,"remaining":2,"estimateHours":4.9},{"system":"Independent referee","run":46972057133,"responsibilities":7,"fulfilled":0,"partial":0,"notFulfilled":1,"untested":6,"independent":0,"known":1,"experimentsResolved":1,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":1.5},{"system":"Instruction-fidelity system","run":46972057133,"responsibilities":9,"fulfilled":0,"partial":0,"notFulfilled":0,"untested":9,"independent":0,"known":0,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":2.3},{"system":"Integrations between systems","run":46972057133,"responsibilities":8,"fulfilled":0,"partial":0,"notFulfilled":2,"untested":6,"independent":0,"known":2,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":1.5},{"system":"Opportunity glass ball","run":46972057133,"responsibilities":7,"fulfilled":0,"partial":0,"notFulfilled":0,"untested":7,"independent":0,"known":0,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":1.8},{"system":"Planning glass ball","run":46972057133,"responsibilities":6,"fulfilled":0,"partial":1,"notFulfilled":3,"untested":2,"independent":0,"known":4,"experimentsResolved":1,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":0.8},{"system":"Research toolkit","run":46972057133,"responsibilities":8,"fulfilled":0,"partial":0,"notFulfilled":0,"untested":8,"independent":0,"known":0,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":0,"verified":0,"failed":0,"remaining":0,"estimateHours":2},{"system":"Scheduling and execution","run":46972057133,"responsibilities":6,"fulfilled":0,"partial":0,"notFulfilled":1,"untested":5,"independent":1,"known":0,"experimentsResolved":0,"experimentsDiverged":0,"dispatched":1,"verified":0,"failed":0,"remaining":1,"estimateHours":2.9}] -->

@@ -31,6 +31,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chatFor } from '../../server/services/cheap/modelBench.ts';
 import { runAgent } from './agent.ts';
+import { admit, settle, type AssignmentRecord } from './assignment.ts';
+import { ROUTE_CAPABILITY } from './systems.ts';
 import { cleanEnv, prepareWorktree, stripAnsi } from './brainRepo.ts';
 import type { EngineeringCase, TestRun, Verification } from './workspace.ts';
 
@@ -126,6 +128,43 @@ export function hiddenVerdict(cases: { id: string; class: string }[], production
   return { ok: failing.length === 0, failing, checked: cases.length };
 }
 
+/** The record a watch case carries into engineering (release 02, §7–§8), its prediction from the route's measured capability. */
+export function watchRecord(f: BenchFailure, problem: string, lane: string, method: string, model: string, now: Date): AssignmentRecord {
+  const cap = ROUTE_CAPABILITY.WATCH;
+  return {
+    id: `asg-watch-${f.id}-${lane}-${method}`,
+    system: 'Planning glass ball',
+    route: 'WATCH',
+    governingObjective: 'Plans and pathways must not treat a hypothetical answer to a constraint as available (feasibility benchmark, planning-system releases).',
+    problem,
+    evidence: `scripts/bench.ts --suite feasibility on production: ${f.id} fails — ${f.observed}`.slice(0, 800),
+    intendedOutcome: `Feasibility case ${f.id} passes on production, no other case regresses, and the fix generalizes to the hidden cases of class ${f.cls}.`,
+    demonstratedCapabilities: cap.demonstrated,
+    unprovenCapabilities: cap.unproven,
+    approach: `Server-side engineering on an isolated worktree (lane ${lane}, model ${model}, method ${method}); the engineer is given the outcome, not the diagnosis.`,
+    responsible: `engineering watch (${lane} lane)`,
+    dependencies: ['the GPU pod or free route answers', 'the release lane, for the branch to reach production'],
+    estimatedMinutes: cap.medianMinutes,
+    estimatedResources: `one runner, up to 3 attempts x 45 turns on the ${lane} lane`,
+    acceptance: 'The case passes; no baseline-passing case fails; transitive covering tests and tsc pass; every hidden case of its class passes (AC-3..AC-6).',
+    verificationMethod: "The next tick re-judges the pushed branch under the current acceptance, including the evolution evaluator's hidden cases.",
+    progress: 'SELECTED by the watch',
+    blockers: [],
+    results: [],
+    discovery: { independent: false, knownAs: `feasibility:${f.id}` },
+    prediction: {
+      expectsToSolve: cap.expects,
+      basis: cap.basis,
+      difficulty: 'HIGH',
+      durationMinutes: cap.medianMinutes,
+      resources: `one runner on the ${lane} lane`,
+      dependencies: ['the lane answers'],
+      uncertainties: ['whether a fix generalizes beyond the public examples', ...cap.unproven.slice(0, 1)],
+      madeAt: now.toISOString(),
+    },
+  };
+}
+
 /** The problem statement, written from the benchmark's own words: what is expected and what was observed, never why. */
 export function problemOf(f: BenchFailure): string {
   return (
@@ -141,13 +180,16 @@ export async function loadFailures(dir: string, observed: Map<string, string>): 
   return mod.PUBLIC_CASES.filter((c) => observed.has(c.id)).map((c) => ({ id: c.id, cls: c.class, description: c.description, observed: observed.get(c.id)! }));
 }
 
-function judge(dir: string, target: string, baseline: Map<string, boolean>): Verification {
+function judge(dir: string, target: string, baseline: Map<string, boolean>, full = true): Verification {
   const now = runBench(dir).pass;
   const targetOk = now.get(target) === true;
   const benchRegressions = [...baseline].filter(([id, ok]) => ok && now.get(id) !== true).map(([id]) => `bench ${id}`);
   // Through the module graph (AC-5): the first merged watch fix broke a planner world test that reaches the changed
   // file only transitively, and direct importers alone did not run it.
-  const list = sh(dir, 'node scripts/test-impacted.mjs --list --transitive 2>/dev/null').out;
+  // Full (a delivered branch's verdict): through the module graph. An attempt inside the engineering loop runs the
+  // direct importers only — the transitive set made one attempt take tens of minutes, and a tick of two cases ran past
+  // its 120-minute limit (46946329226); the branch is re-judged in full before it can count as verified.
+  const list = sh(dir, `node scripts/test-impacted.mjs --list${full ? ' --transitive' : ''} 2>/dev/null`).out;
   const tests = [...new Set(list.split('\n').map((l) => l.trim()).filter((l) => /^tests\/\S+\.test\.tsx?$/.test(l)))];
   let vitestOk = true;
   let vitestLine = '';
@@ -162,6 +204,12 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
   if (!tscOk) vitestOk = false;
   if (!tscOk) vitestLine = `typecheck fails: ${tsc.out.split('\n').filter((l) => /error TS/.test(l)).slice(0, 2).join(' | ').slice(0, 400)}`;
   const changed = sh(dir, 'git diff --name-only HEAD; git ls-files --others --exclude-standard').out.split('\n').filter((p) => p && p !== 'node_modules');
+  // A judgement that ran no covering test is not a pass: a change with source files and no selected test is unverified.
+  const committed = sh(dir, `git diff --name-only $(git merge-base origin/production HEAD 2>/dev/null || echo HEAD) HEAD`).out.split('\n').filter((p) => /^(server|scripts|bench)\//.test(p));
+  if (tests.length === 0 && (committed.length > 0 || changed.some((p) => /^(server|scripts)\//.test(p)))) {
+    vitestOk = false;
+    vitestLine = 'no covering test was selected for the changed files: the change was not tested';
+  }
   const testsChanged = changed.filter((p) => p.startsWith('bench/'));
   const acceptance: TestRun = { passed: targetOk ? 1 : 0, failed: targetOk ? 0 : 1, failing: targetOk ? [] : [`bench ${target}`], passing: targetOk ? [`bench ${target}`] : [], output: '', timedOut: false };
   const regressions = [...benchRegressions, ...(vitestOk ? [] : [vitestLine.startsWith('typecheck') ? vitestLine : `covering tests: ${vitestLine || 'did not pass'}`])];
@@ -276,6 +324,7 @@ async function main(): Promise<void> {
   const methods = (arg('methods') ?? 'A,B').split(',').filter((m): m is 'A' | 'B' => m === 'A' || m === 'B');
   const ref = arg('ref') ?? 'origin/production';
   const checkout = process.cwd();
+  const tickStarted = Date.now();
   const tried = triedFromTags(sh(checkout, 'git ls-remote --tags "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "engineering-tried/*"', 120_000, true).out);
 
   // 1. DISCOVER on the production code itself.
@@ -323,6 +372,16 @@ async function main(): Promise<void> {
     }
     if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`) && verdictTags.includes(`engineering-rejected/${caseId}/${runId}`)) continue;
     sh(checkout, `git fetch -q ${remote} "${branch}:refs/remotes/watch/${runId}"`, 300_000, true);
+    // Already in production's history while its case fails there: it was merged and reverted. Its change set against
+    // production is empty, so a re-judge would select no test and read as verified (capability-07, tick 46946329226).
+    if (sh(checkout, `git merge-base --is-ancestor refs/remotes/watch/${runId} ${ref} && echo MERGED`).out.includes('MERGED')) {
+      sh(checkout, `git push -q ${remote} refs/remotes/watch/${runId}:refs/tags/engineering-rejected/${caseId}/${runId} 2>&1`, 120_000, true);
+      const why = 'it was merged into production and reverted; the case fails on production again';
+      console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'DELIVERED_REJECTED', case: caseId, branch, failing: [why] })}`);
+      rejectedFeedback.set(caseId!, `${branch}: ${why} (a change that passes the case can still break the planner's world tests)`);
+      rejectedRun.set(caseId!, runId!);
+      continue;
+    }
     const wt = prepareWorktree(checkout, `refs/remotes/watch/${runId}`, `rejudge-${caseId}`);
     const v = judge(wt, caseId!, baseline);
     // The public acceptance is necessary, not sufficient: the evaluator's hidden cases decide verified (AC-4).
@@ -410,7 +469,22 @@ async function main(): Promise<void> {
     }
     picks.push(more);
   }
-  const outcomes = await Promise.all(picks.map((p) => engineerOne(p.failure, p.lane, p.method)));
+  // The tick reports before its job ends: engineering still running at the budget is recorded as such and the tick
+  // moves on to PROGRESS and REPORTED (a tick that ran past its limit reported nothing, 46946329226).
+  const budgetMs = Math.max(10, Number(arg('budget-minutes') ?? 140)) * 60_000 - (Date.now() - tickStarted);
+  const outcomes = await Promise.all(
+    picks.map((p) =>
+      Promise.race([
+        engineerOne(p.failure, p.lane, p.method),
+        new Promise<{ caseId: string; lane: string; method: string; corrected: boolean; branch: string | null }>((resolve) =>
+          setTimeout(() => {
+            console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'BUDGET', case: p.failure.id, lane: p.lane, method: p.method, note: 'still engineering at the tick budget; recorded as not corrected this tick' })}`);
+            resolve({ caseId: p.failure.id, lane: p.lane, method: p.method, corrected: false, branch: null });
+          }, Math.max(60_000, budgetMs)).unref(),
+        ),
+      ]),
+    ),
+  );
   // An accurate account of overall progress: every failing case and where it stands.
   const state = failures.map((f) => {
     const done = outcomes.find((o) => o.caseId === f.id);
@@ -431,6 +505,15 @@ async function main(): Promise<void> {
     const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
 
+    // The record is the gate (release 02, §7): no record, no engineering. The prediction is written now and kept.
+    const record = watchRecord(next, problem, lane, method, endpoint.model, new Date());
+    const gate = admit(record, 'DISPATCH');
+    if (!gate.ok) {
+      console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...record, progress: 'REFUSED AT DISPATCH: record incomplete', blockers: gate.refused })}`);
+      return { caseId: next.id, lane, method, corrected: false, branch: null };
+    }
+    const engineeringStarted = Date.now();
+
     // 3-4. ENGINEER and VERIFY on a fresh worktree.
     const dir = prepareWorktree(checkout, ref, next.id);
     const pseudo: EngineeringCase = { id: next.id, group: 'brain', category: `WATCH:${next.cls}`, outcome: problem, truth: { files: [], keywords: [] }, workspace: {}, hidden: '' };
@@ -439,7 +522,7 @@ async function main(): Promise<void> {
       maxTurnsPerAttempt: 45,
       largeRepo: true,
       method,
-      judge: (w) => judge(w, next.id, baseline),
+      judge: (w) => judge(w, next.id, baseline, false),
       repositoryNote:
         'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. The benchmark case lives in bench/feasibility/cases.ts and its judge in bench/feasibility/judge.ts; the behaviour lives in server/. Run one case with npx tsx scripts/bench.ts --suite feasibility --only <id>; run only the test files that cover your change, and the repository must typecheck (npx tsc --noEmit).',
       log: (l) => console.log(`[${next.id}]${l}`),
@@ -489,6 +572,14 @@ async function main(): Promise<void> {
       }
     }
     console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
+    // The actual result beside the prediction: delivered is not verified — the next tick's independent re-judge decides.
+    const settled = settle(record, {
+      outcome: run.corrected ? 'DELIVERED_UNVERIFIED' : 'FAILED',
+      durationMinutes: Math.round((Date.now() - engineeringStarted) / 60_000),
+      evidence: run.corrected ? `branch ${String(delivery['branch'] ?? '(not pushed)')}; verified only by the next tick's re-judge and hidden check` : `not corrected in ${run.attempts.length} attempt(s)`,
+      at: new Date().toISOString(),
+    });
+    console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...settled, progress: run.corrected ? 'DELIVERED, awaiting independent verification' : 'FAILED; the next tick changes lane or method' })}`);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);
     sh(checkout, `git worktree remove --force ${dir}`);
 
@@ -524,8 +615,12 @@ function report(status: 'RUNNING' | 'WAITING' | 'BLOCKED', summary: string, base
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((e) => {
-    console.error(e);
-    process.exit(1);
-  });
+  // Exit once reported: engineering left running at the budget must not hold the job open.
+  main().then(
+    () => process.exit(0),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    },
+  );
 }

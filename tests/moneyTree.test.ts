@@ -107,7 +107,9 @@ describe('the money tree', () => {
 
     // Once per interval: a second tick composes nothing.
     expect((await standingLibraryPass(projectId)).skipped).toBe('composed recently');
-  });
+    // Its own bound: it composes a whole library and reads it back (about 10 s alone), and on a loaded CI shard it took
+    // 32.8 s against the 30 s default, failing Deploy 46963945262 with nothing wrong in it.
+  }, 90_000);
 
   it('skips a project with no buyer population and no payer', async () => {
     const pass = await standingLibraryPass(projectId);

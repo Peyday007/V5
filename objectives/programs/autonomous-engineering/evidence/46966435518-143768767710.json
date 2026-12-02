@@ -1,0 +1,300 @@
+{
+ "runId": 46966435518,
+ "jobId": 143768767710,
+ "jobName": "engineer (gpu)",
+ "conclusion": "success",
+ "sha": "ac6773d5b9ada66245d74d6b295cec1851f98360",
+ "startedAt": "2026-12-02T20:43:06Z",
+ "lines": [
+  {
+   "kind": "SURVEY-EVIDENCE",
+   "data": {
+    "brain": {
+     "deficiencies": 0,
+     "inventory": 0,
+     "engineering": 0
+    },
+    "workflows": [
+     "Goals 4/12 failed, last skipped",
+     "Bench 0/12 failed, last skipped",
+     "Engineering cycle 2/12 failed, last skipped",
+     "Dispatch diagnose 0/5 failed, last success",
+     "Evolution eval 0/12 failed, last skipped",
+     "Deploy 4/11 failed, last failure",
+     "Postgres suite 1/12 failed, last cancelled",
+     "Factory release 0/12 failed, last success",
+     "Engineering watch 0/1 failed, last success",
+     "Production guard 0/1 failed, last success",
+     "Admin 0/4 failed, last success"
+    ]
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "planning",
+    "name": "Planning glass ball",
+    "ms": 84924,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "opportunity",
+    "name": "Opportunity glass ball",
+    "ms": 130579,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "referee",
+    "name": "Independent referee",
+    "ms": 84501,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "instruction-fidelity",
+    "name": "Instruction-fidelity system",
+    "ms": 81016,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "failure-memory",
+    "name": "Failure memory and correction",
+    "ms": 168756,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "scheduling",
+    "name": "Scheduling and execution",
+    "ms": 120702,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "coordinator",
+    "name": "Coordinator",
+    "ms": 78126,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "research",
+    "name": "Research toolkit",
+    "ms": 74369,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "black-box",
+    "name": "Black-box evaluation",
+    "ms": 122313,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "engineering",
+    "name": "Engineering infrastructure",
+    "ms": 74302,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY",
+   "data": {
+    "system": "integrations",
+    "name": "Integrations between systems",
+    "ms": 65262,
+    "model": "openai/gpt-oss-20b",
+    "understood": false,
+    "error": null,
+    "purpose": null,
+    "responsibilities": [],
+    "counts": {
+     "FULFILLED": 0,
+     "PARTIAL": 0,
+     "NOT_FULFILLED": 0,
+     "UNTESTED": 0
+    },
+    "discoveries": {
+     "independent": 0,
+     "known": 0
+    }
+   }
+  },
+  {
+   "kind": "SURVEY-SUMMARY",
+   "data": {
+    "systems": 11,
+    "understood": 0,
+    "minutes": 7.02,
+    "assignments": 0,
+    "independent": 0,
+    "known": 0,
+    "byRoute": {},
+    "refusedAtDispatch": 0,
+    "commissioned": 0
+   }
+  }
+ ]
+}
