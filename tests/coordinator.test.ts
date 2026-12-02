@@ -301,6 +301,18 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     expect((await listFailureEvents({ kinds: ['INVESTIGATION'] })).some((e) => e.failureCode === 'COORDINATOR_INACTIVE')).toBe(true);
   });
 
+  it('the supervisor starts a pass when the period\'s report is not recorded (2026-12-02: the 07:00 report was generated at 07:21, after its delivery)', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    const { reportNoticeId, reportPeriod } = await import('../server/domain/coordinator.ts');
+    const { recordOwnerNotice } = await import('../server/services/ownerNotices.ts');
+    const anchor = (await svc.coordinatorAnchor())!;
+    const cadence = await svc.readCadence(anchor);
+    const at = Date.now() + 50 * H;
+    expect(await svc.currentReportMissing(at)).toBe(true);
+    await recordOwnerNotice({ kind: 'COORDINATION', projectId: anchor, noticeId: reportNoticeId(reportPeriod(at, cadence.intervalMinutes).end), subject: 'SYNTHETIC', text: 'SYNTHETIC report', detail: {} });
+    expect(await svc.currentReportMissing(at)).toBe(false);
+  });
+
 });
 
 describe('episodes of a routed finding (pure fold over its routing and close rows)', () => {

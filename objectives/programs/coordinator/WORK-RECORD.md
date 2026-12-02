@@ -190,3 +190,15 @@ the Agents/operator deploy restarting the Brain on every run by rotating its key
   pending tool result (named); opr_38fa371e (04:30) FAILED "reached none of its tools" with preflight listing all 23.
 - **Defect found and repaired (#1508).** A 30-min coordinator gap across the deploy restart escalated to the owner as
   COORDINATOR_INACTIVE; it is a recoverable fault the supervisor restarts, so it now escalates only past two report periods.
+- **07:15 delivery and the 07:25 same-window comparison** (serving 46f88b3, process proc_2090f679 up 07:13:51; admin run
+  46832536901; brain_operator_capacity read 07:20 cached / GPU 07:29 live). The delivery task delivered the backlog the
+  old image had minted (PUBLISHED_UNREFEREED episodes 05:36, 05:49, 06:03 — all before 131712c) and the one
+  COORDINATOR_INACTIVE escalation of 06:44, plus the late receipts for coord-report 06:00 and ops-report 06 (the 06:00
+  report moved from UNKNOWN to DELIVERED). **No escalation was minted after 131712c reached Fly** (newest 06:03; the pass
+  at 07:25 escalated none and routed none). COORDINATOR_INACTIVE closed as VERIFIED at 07:27. Coordinator vs direct:
+  FREE_LANE idle 0 / waiting 5,325 "busy, not starved" ↔ capacity FREE_LANE 4/4 running, 5,327 waiting, held by database
+  contention (GPU BUSY, 4 in flight); planning 1,144 intents BLOCKED NO_SURFACE_SERVES_THIS_PROJECT in both;
+  RESEARCH_SLOTS idle 447 / waiting 2,262 ↔ 539 capacity, 105 running, 2,248 waiting, idle (grant slots, not workers).
+- **Defect: the 07:00 report was generated at 07:21**, after its 07:15 delivery read (a deploy restarted the process at
+  07:13 and the supervisor waits 30 min after start). Repaired in #1508: the supervisor starts a pass whenever the current
+  period's report is not recorded, even in a fresh process.

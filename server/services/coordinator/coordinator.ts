@@ -669,6 +669,16 @@ export async function coordinatorLastPass(): Promise<string | null> {
 export const COORDINATOR_SILENT_MS = 30 * 60_000;
 const processStartMs = Date.now();
 
+/** Whether the current report period's coordinator report is not yet recorded. */
+export async function currentReportMissing(nowMs: number): Promise<boolean> {
+  const anchor = await coordinatorAnchor();
+  if (!anchor) return false;
+  const cadence = await readCadence(anchor);
+  const { readOwnerNotice } = await import('../ownerNotices.ts');
+  return !(await readOwnerNotice(reportNoticeId(reportPeriod(nowMs, cadence.intervalMinutes).end)));
+}
+
+
 /**
  * The independent supervisor's check, run by the engineering watchdog's pass (§98's owner), not by the coordinator:
  * when the coordinator has recorded no pass for COORDINATOR_SILENT_MS, the silence is reported to failure memory
@@ -676,10 +686,17 @@ const processStartMs = Date.now();
  * never depends on its own pass — or on any reasoning session — staying alive. Outside Brain, the owner's delivery task
  * is the last supervisor: a period with no report is announced to the owner as "not available", with the reason.
  */
-export async function superviseCoordinator(nowMs = Date.now()): Promise<'OK' | 'RESTARTED' | 'NOT_YET'> {
-  if (nowMs - processStartMs < COORDINATOR_SILENT_MS) return 'NOT_YET';
+export async function superviseCoordinator(nowMs = Date.now()): Promise<'OK' | 'RESTARTED' | 'NOT_YET' | 'REPORT_DUE'> {
+  // A period's report is owed before the owner's delivery task reads (cron :15). On production (2026-12-02) the 07:00
+  // report was generated at 07:21 — a deploy restarted the process at 07:13 and the Russell tick that runs the pass had
+  // not come round — so it missed its delivery by an hour. When the current period's report is not yet recorded, a pass
+  // is started now, even in a process that just started (the tick's own guards still hold: one pass at a time, and none
+  // within ten minutes of the last recorded one).
+  const reportDue = await currentReportMissing(nowMs).catch(() => false);
+  if (reportDue) coordinatorTick(nowMs);
+  if (nowMs - processStartMs < COORDINATOR_SILENT_MS) return reportDue ? 'REPORT_DUE' : 'NOT_YET';
   const last = await coordinatorLastPass();
-  if (last && nowMs - Date.parse(last) < COORDINATOR_SILENT_MS) return 'OK';
+  if (last && nowMs - Date.parse(last) < COORDINATOR_SILENT_MS) return reportDue ? 'REPORT_DUE' : 'OK';
   const anchor = await coordinatorAnchor();
   const { reportFailure } = await import('../failureMemory/guard.ts');
   await reportFailure(
