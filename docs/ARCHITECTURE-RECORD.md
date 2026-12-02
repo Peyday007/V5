@@ -18044,7 +18044,9 @@ by re-enqueueing an executor's PENDING workflows — docs.dbos.dev/production/wo
 
 **Execution defects enter the shared failure memory.** The watchdog's idle-with-work finding and an abandoned dispatch
 tick each open an ENGINEERING investigation through `reportFailure` (coalesced per operation and hour), so they are
-classified and routed like any other defect rather than only recorded as an intervention.
+classified and routed like any other defect rather than only recorded as an intervention. The idle finding is closed by
+the system that found it: its continuation tick records RESUMED when it sends work, and the next clear reading records
+VERIFIED (`verifyIdleFindingCleared`).
 
 **The execution report.** `brain_operator_capacity` carries `execution` (`executionLifecycle`, MEASURED): routine work
 ready / due / awaiting arrival / running / recovering, each deferral with its refusal, disposition (BLOCKED for an

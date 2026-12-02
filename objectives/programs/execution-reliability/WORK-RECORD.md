@@ -183,3 +183,15 @@ corrected. Remaining, named:
   rather than every few minutes; staggering the backstop or leaving it to the re-arm alone is the next step.
 - Hosted verification of that release: first pass interrupted by a machine restart at 06:29:17Z (SIGINT, reboot) not
   caused by this work; second pass 275/276, its one failure the beacon the interrupted pass never wrote.
+
+## 12. The ready backlog, named (`stale-ready` run 46837901249, 08:04Z) and the resume-and-verify path
+
+- The ~94-day age is **one** RESEARCH_FRAGMENT in prj_01645343… (a project no current claimant serves: an orphan to retire
+  by cause). The rest of the 5,329 ready items are RESEARCH_FRAGMENT work in the owner's goal project (270, oldest 27.5 d)
+  and ~60 persona/evaluation projects (15–77 each, ~7 d): claimable (`queue:claim`, `claims:write`, no target worker) and
+  waiting on the free lane's four slots (5,249 waiting, 4/4 running) — a capacity disposition the report states through
+  `queueWork.waitingBecause`, owned by the research glass ball's allocation (audit F-09/F-10), not a routing defect.
+- **Resume-and-verify for the goal-less execution finding (evaluation 3, condition 4):** the watchdog's idle finding is
+  now INVESTIGATION → RESUMED (when its continuation tick sends activations) → VERIFIED (when the watchdog next reads the
+  condition cleared), in failure memory under one operation (`dispatch_idle_with_executable_work`);
+  `tests/brainUtilization.test.ts` pins it. The abandoned-tick and stale-supervision findings remain investigated only.

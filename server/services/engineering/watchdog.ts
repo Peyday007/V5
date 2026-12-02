@@ -12,12 +12,35 @@
 import { getDb } from '../../db/database.ts';
 import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
+import { recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
+/** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
+export const IDLE_OPERATION = 'dispatch_idle_with_executable_work';
+
+/** Record VERIFIED for the idle finding when one is open and the condition has cleared (§129, assignment §5). */
+export async function verifyIdleFindingCleared(counts: { executableWork: number; activeWork: number; eligibleCapacity: number }): Promise<boolean> {
+  const open = await getDb().get<{ investigated: string | null; verified: string | null }>(
+    `SELECT MAX(CASE WHEN kind = 'INVESTIGATION' THEN last_at END) AS investigated,
+            MAX(CASE WHEN kind = 'VERIFIED' THEN last_at END) AS verified
+       FROM failure_events WHERE operation = ?`,
+    [IDLE_OPERATION],
+  );
+  if (!open?.investigated || (open.verified && open.verified >= open.investigated)) return false;
+  await recordFailureEvent({
+    kind: 'VERIFIED',
+    cycle: 'ENGINEERING',
+    entryPoint: 'MONITORING',
+    operation: IDLE_OPERATION,
+    detail: `The watchdog no longer reads executable work beside idle capacity (${counts.executableWork} executable, ${counts.activeWork} active, ${counts.eligibleCapacity} eligible).`,
+    signature: { ...counts },
+  });
+  return true;
+}
 /** How long the dispatcher's own deferral of an intent is taken as the reason a bin waits; past it, the bin counts as idle work again. */
 export const DEFERRAL_TRUSTED_MS = 2 * 60 * 60_000;
 /** A bin the router refused this recently waits on that refusal's named limit, not on idle capacity. */
@@ -190,7 +213,7 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
         cycle: 'ENGINEERING',
         entryPoint: 'MONITORING',
         goalId: null,
-        operation: 'dispatch_idle_with_executable_work',
+        operation: IDLE_OPERATION,
         message: `Executable work beside eligible capacity with nothing running: ${check.reason}`,
         classification: null,
       });
@@ -198,7 +221,21 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
     if (options.continueWork !== false) {
       const tick = await dispatchTick();
       fired = tick.fired;
+      // The affected work resumed through the existing continuation: recorded against the finding it answers.
+      if (fired > 0) {
+        await recordCoalesced(`RESUMED||${IDLE_OPERATION}`, {
+          kind: 'RESUMED',
+          cycle: 'ENGINEERING',
+          entryPoint: 'RECOVERY',
+          operation: IDLE_OPERATION,
+          detail: `${fired} activation(s) sent for executable work that sat beside idle capacity`,
+        }).catch(() => undefined);
+      }
     }
+  } else {
+    // The formerly broken transition now holds: a finding still open (no VERIFIED since its last INVESTIGATION) is
+    // verified by the watchdog's own reading, so a defect is closed by the system it described, not by a person.
+    await verifyIdleFindingCleared(counts).catch(() => undefined);
   }
   return { ...counts, ...check, intervened, fired };
 }

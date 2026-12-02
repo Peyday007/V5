@@ -324,3 +324,21 @@ describe('the planning continuation is read from rows, so every process sees it 
     expect(reading.supervision.planningContinuationsLastHour).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('an execution defect is verified closed by the watchdog that found it (§129, assignment §5)', () => {
+  it('records VERIFIED for an open idle finding once the condition clears, and only once', async () => {
+    await freshProject();
+    const { watchIdle, IDLE_OPERATION } = await import('../server/services/engineering/watchdog.ts');
+    const { reportFailure } = await import('../server/services/failureMemory/guard.ts');
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: IDLE_OPERATION, message: 'test finding', classification: null });
+    const count = async (kind: string) =>
+      Number((await getDb().get<{ n: number | string }>('SELECT COUNT(*) AS n FROM failure_events WHERE operation = ? AND kind = ?', [IDLE_OPERATION, kind]))?.n ?? 0);
+    expect(await count('INVESTIGATION')).toBe(1);
+    // Nothing executable now: the watchdog reads the condition cleared and closes the finding.
+    const reading = await watchIdle({ continueWork: false });
+    expect(reading.idle).toBe(false);
+    expect(await count('VERIFIED')).toBe(1);
+    await watchIdle({ continueWork: false });
+    expect(await count('VERIFIED')).toBe(1);
+  });
+});
