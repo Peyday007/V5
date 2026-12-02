@@ -231,10 +231,12 @@ export async function createOpportunity(input: NewOpportunity): Promise<CashOppo
   );
   const created = await getOpportunity(id);
   if (created) {
-    // Instruction fidelity, opportunity creation (§128): an opening is a research finding, never a plan; recorded
-    // against the governing owner intent. Best effort and never in the caller's way.
+    // Instruction fidelity, opportunity creation (§128): an opening is a research finding — an explicit hypothesis — never
+    // a plan, recorded against the research glass ball's own objective (INT-RESEARCH-SYSTEM; release 03 of instruction
+    // fidelity: it was judged under the planner's). Discovery is exploration and is not held here; what may be done with
+    // an opening is decided at the boundaries that act on it (research launch by its goals' terms, acceptance, planning).
     void import('../services/intent/gate.ts')
-      .then((g) => g.intentGate({ cycle: 'RESEARCH', entryPoint: 'ACCEPTANCE', operation: 'opportunity_creation', projectId: input.projectId, workRef: id }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: input.sourceClaimId ? 'SOURCED_FACT' : 'ASSUMPTION', ref: input.sourceClaimId ?? `opening ${id}` }], producer: `createOpportunity (${input.source ?? 'unknown'})` }))
+      .then((g) => g.intentGate({ cycle: 'RESEARCH', entryPoint: 'ACCEPTANCE', operation: 'opportunity_creation', projectId: input.projectId, workRef: id }, { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: input.sourceClaimId ? 'SOURCED_FACT' : 'ASSUMPTION', ref: input.sourceClaimId ?? `opening ${id}` }], producer: `createOpportunity (${input.source ?? 'unknown'})` }, g.RESEARCH_INTENT))
       .catch(() => null);
     return created;
   }

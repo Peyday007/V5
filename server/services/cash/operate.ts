@@ -1430,6 +1430,14 @@ export async function startDependentWork(projectId: string): Promise<DependentWo
     }
     // A question the opening's own fact rules out is never launched (access-for-v).
     if (await needQuestionUnanswerable(projectId, opportunity, need)) continue;
+    // Instruction fidelity (release 03): the same goal-terms check as `startNeedWork`, at this launch.
+    {
+      const { goalTermsRefusal } = await import('../research/researchOperation.ts');
+      const byGoal = await goalTermsRefusal(opportunity);
+      // Not recorded here: this pass runs every tick over the same open needs; path research and `startNeedWork`
+      // record the refusal where the question is chosen and where it is launched.
+      if (byGoal) continue;
+    }
     const candidate = await createCandidate({
       projectId,
       visibility: 'SHARED',
@@ -1527,6 +1535,14 @@ export async function startNeedWork(need: CashNeed, route: AcquiringRoute): Prom
     }
     const unanswerable = await needQuestionUnanswerable(need.projectId, opportunity, need);
     if (unanswerable) return { kind: 'REFUSED', needId: need.id, reason: `its question has no answer to find: ${unanswerable}` };
+    // Instruction fidelity (release 03): research is launched only where a goal it serves admits the opening by its own
+    // terms; unreadable terms hold the launch. The need stays open, so a corrected goal or opening launches it later.
+    const { goalTermsRefusal, recordGoalTermsRefusal } = await import('../research/researchOperation.ts');
+    const byGoal = await goalTermsRefusal(opportunity);
+    if (byGoal) {
+      await recordGoalTermsRefusal(byGoal, { projectId: need.projectId, operation: 'start_need_work', workRef: need.id });
+      return { kind: 'REFUSED', needId: need.id, reason: byGoal.kind === 'HELD' ? `held: ${byGoal.reason}` : `its opening is outside the goals it serves: ${byGoal.reason}` };
+    }
   }
   const asked = opportunity ? marketHistoryAsk(opportunity, need) : null;
   if (opportunity && !asked) {

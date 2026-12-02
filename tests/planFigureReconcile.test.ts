@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest';
 import { bestLabel, candidateLine, figureContradictions, outcomeLines, planHeaderLines, reconcileFigures } from '../server/services/goals/figures.ts';
 import { judgeAcceptance, stepsLegOf, type PlanAcceptance, type PlanReading } from '../server/services/goals/plan.ts';
-import { heldCentreOf, sampler, type GoalPortfolio, type PortfolioCombination } from '../server/services/goals/portfolio.ts';
+import { atFloor, heldCentreOf, sampler, type GoalPortfolio, type PortfolioCombination } from '../server/services/goals/portfolio.ts';
 import { renderPathways, type PathFact, type PathwayReading } from '../server/services/goals/pathways.ts';
 import { reviewRole, type CommitteeInput, type CommitteeLeg } from '../server/services/goals/committee.ts';
 import type { ModelInput } from '../server/services/cash/goalScenario.ts';
@@ -127,6 +127,23 @@ describe('a simulated price never above the price every other line prints', () =
     expect(heldCentreOf({ ...widened, inferred: { ...widened.inferred!, p90: 500 } }, 'LOW')).toBe(111);
     // No reconstruction: the range's centre, as before.
     expect(heldCentreOf({ ...widened, inferred: undefined }, 'LOW')).toBe(111);
+  });
+
+  it('reads an unestablished input at the unfavourable end of its range for the adverse case, and leaves an established one drawn', () => {
+    // fam-13: an unsized volume swept 1–200 deals is read at 1 in the adverse case, never at a tenth of the way up the convention.
+    const volume: ModelInput = { value: null, low: 1, high: 200, provenance: 'UNKNOWN', source: null, note: 'swept' };
+    expect(atFloor(volume, 'LOW')).toMatchObject({ value: 1, low: 1, high: 1 });
+    expect(atFloor({ ...volume, distribution: { kind: 'RANGE', min: 2, max: 50 } }, 'LOW')).toMatchObject({ value: 2 });
+    expect(atFloor({ ...volume, distribution: { kind: 'RANGE', min: 2, max: 50 } }, 'LOW')!.distribution).toBeUndefined();
+    // A cost or a delay floors at its high end.
+    expect(atFloor({ ...volume, low: 8, high: 44 }, 'HIGH')).toMatchObject({ value: 44 });
+    // Established: drawn from its own distribution, never pinned.
+    expect(atFloor({ ...volume, provenance: 'EVIDENCE' }, 'LOW')).toBeNull();
+    expect(atFloor({ ...volume, value: 120 }, 'LOW')).toBeNull();
+    // Pinned, the sampler reads exactly the floor in every world.
+    let i = 0;
+    const rng = () => ((i++ + 0.5) * 0.6180339887) % 1;
+    expect(new Set(Array.from({ length: 200 }, sampler(atFloor(widened, 'LOW')!, rng, 'LOW')))).toEqual(new Set([29]));
   });
 
   it('flags a demand row priced above its pathway on a price nobody established', () => {
