@@ -2281,7 +2281,7 @@ async function main(): Promise<void> {
       const started = Date.now();
       const inv = await researchInventory();
       for (const [k, v] of Object.entries(inv)) {
-        if (k === 'strongest') for (const one of v as unknown[]) console.log(`INVENTORY strongest ${JSON.stringify(one)}`);
+        if (k === 'strongest' || k === 'histories') for (const one of v as unknown[]) console.log(`INVENTORY ${k} ${JSON.stringify(one)}`);
         else console.log(`INVENTORY ${k} ${JSON.stringify(v)}`);
       }
       console.log(`  read in ${Date.now() - started} ms`);
