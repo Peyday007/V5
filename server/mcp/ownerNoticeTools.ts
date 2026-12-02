@@ -78,4 +78,39 @@ const deliveredTool: McpTool = {
   },
 };
 
-export const OWNER_NOTICE_TOOLS: readonly McpTool[] = [noticesTool, deliveredTool];
+/**
+ * The latest saved hourly report on demand, read-only. It never builds a report and never marks anything read or
+ * delivered: it serves what is recorded with its age and delivery state, and where this hour's generation stands, so
+ * a reader can tell "late" from "failed" from "recorded but not yet delivered" without a second, expensive read.
+ */
+const latestReportTool: McpTool = {
+  name: 'brain_owner_latest_report',
+  title: "The latest saved hourly report",
+  description:
+    "The latest recorded hourly operations report(s) for the goal's project, delivered or not, from stored rows only: " +
+    'each with when it was recorded, its age, when it was delivered, and the sections it could not read. Also where the ' +
+    "current hour's report stands: recorded or not, generating since, last failure, next retry, and when this process booted. " +
+    'Cheap: it reads saved rows and never builds or re-reads a report.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project_id: { type: 'string', description: "The goal's project id." },
+      limit: { type: 'number', description: 'How many recent reports (1-24, default 1).' },
+    },
+    required: ['project_id'],
+    additionalProperties: false,
+  },
+  annotations: { title: 'Latest saved report', ...READ_ONLY },
+  run: async (args, { principal }) => {
+    const projectId = requiredString(args, 'project_id');
+    await authorize(principal, projectId, 'READ', 'project:read');
+    const raw = args['limit'];
+    if (raw !== undefined && (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1 || raw > 24)) throw invalidInput('limit must be an integer from 1 to 24');
+    const { recordedReportsFor, reportGenerationStatus } = await import('../services/operator/operationsReport.ts');
+    const reports = await withProjectExistence(projectId, () => recordedReportsFor(projectId, typeof raw === 'number' ? raw : 1));
+    const generation = await reportGenerationStatus();
+    return { projectId, value: { reports, generation } };
+  },
+};
+
+export const OWNER_NOTICE_TOOLS: readonly McpTool[] = [noticesTool, deliveredTool, latestReportTool];
