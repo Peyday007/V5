@@ -545,7 +545,11 @@ Each production defect found, its repair, and its status:
 |---|---|---|
 | a revenue target read as a capital ceiling | `intent.ts` BEFORE_PROOF / CAPITAL patterns (#1499) | LIVE 131712c7; regression `objectiveFreshPhrasings` |
 | a goal without a target lost its stated limits | `storedTerms` reads the words (#1499) | LIVE: production context for wst_ac38… stores capitalBeforeProofCents 30000, ownerPhysicalWork FORBIDDEN; regression `researchGoalTermsGate` |
-| a starter goal (no target) made the money planner return "no reading", recorded as a failure; every revision then carried BRAIN_CHECK_FAILED and could not publish without the forbidden $1 placeholder | `runBrain` records a STARTER_PLAN reading; checkRevision still judges evidence, cash, chain and limits (#1509) | merged 72a7adae; deploy pending; regression `starterGoalPlanner` |
+| a starter goal (no target) made the money planner return "no reading", recorded as a failure; every revision then carried BRAIN_CHECK_FAILED and could not publish without the forbidden $1 placeholder | `runBrain` records a STARTER_PLAN reading; checkRevision still judges evidence, cash, chain and limits (#1509) | LIVE 2026-12-02T10:16Z: STARTER_PLAN readings recorded on all three fresh goals; regression `starterGoalPlanner` |
+| a fresh starter goal stayed ACTIVE with no action and nothing queued: the goal tick read only goals with a target, and the continuation had no "construct the first revision" action | `CONSTRUCT_PLAN` continuation action, queued as PLAN_CONTINUE for targetless goals created from the owner's words (#1518) | LIVE: production continuation on all three goals shows CONSTRUCT_PLAN IN_PROGRESS with its work item (wki_f9e8…, wki_0d7f…, wki_f2d8…); regression `starterGoalPlanner`, `planningContinuation` |
+| (regression from #1518) `coordinator.test.ts` 2/24 failed: the new continuation broke the coordinator's stagnation reading | fixed by session_01QF5Tk7Dz4KxoSi5g6Hranu in #1524 (stagnation measured from the first PLANNING_CONTRACT); my overlapping #1525 closed | LIVE with #1518. Lesson: a continuation change runs `coordinator.test.ts` too |
+| the contract for "…using no more than $300 before the first client pays…" could not be stated: the contract gate demanded the stored 30000 pre-proof cap, the fidelity check refused 30000 as "not stated" because `negatesNumber` read the "no" in "no more than" as a negation | a bound ("no/not more than", "not to exceed", "never spend more than") is stripped before the negation test (#1538) | merged 14446377; deploy pending; regression in `instructionFidelity.test.ts` |
+| (CI headroom) `goalPlan.test.ts` "unstated capital" runs ~27 s against the 30 s default and refused Deploy 46873242676 | explicit 120 s timeout (#1527) | LIVE |
 
 ### Readiness timeline (two separate parts)
 
@@ -557,8 +561,8 @@ Each production defect found, its repair, and its status:
 
   It establishes that the deterministic checks catch the classes listed above on the bench. It does not establish
   that unfamiliar objectives are planned soundly end to end.
-- **Adversarial evaluation (separate).** Its first production pass found three defects in the objective-to-plan path,
-  before any plan was drafted. Remaining:
+- **Adversarial evaluation (separate).** Its first production pass found five defects in the objective-to-plan path
+  (four in production behaviour, one a regression the repair itself introduced), all before a plan could be drafted. Remaining:
   - the fresh objectives' full cycle (contract, planner, revision, independent review, finalize);
   - a seeded UI-3 / UI-4 / SA-3 revision put to the existing reviewers;
   - whether discovery attaches openings to a goal without a target.
