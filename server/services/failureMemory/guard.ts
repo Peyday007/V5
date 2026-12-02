@@ -117,6 +117,123 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
   }
 }
 
+/* ------------------------------------------------------------------------- */
+/* Execution findings: investigated → resumed → verified (§129, assignment §5) */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Where one goal-less execution finding (a stalled tick, idle capacity, stale supervision) stands: the last time it
+ * was investigated, and whether the affected work was resumed and the transition verified since then. A finding is
+ * open while no VERIFIED or REPAIRED follows its last investigation.
+ */
+export async function executionFindingState(operation: string): Promise<{ open: boolean; investigatedAt: string | null; resumedAt: string | null; verifiedAt: string | null }> {
+  const { getDb } = await import('../../db/database.ts');
+  const row = await getDb().get<{ investigated: string | null; resumed: string | null; verified: string | null }>(
+    `SELECT MAX(CASE WHEN kind = 'INVESTIGATION' THEN last_at END) AS investigated,
+            MAX(CASE WHEN kind = 'RESUMED' THEN last_at END) AS resumed,
+            MAX(CASE WHEN kind IN ('VERIFIED', 'REPAIRED') THEN last_at END) AS verified
+       FROM failure_events WHERE operation = ? AND goal_id IS NULL`,
+    [operation],
+  );
+  const investigatedAt = row?.investigated ?? null;
+  const verifiedAt = row?.verified ?? null;
+  return { open: !!investigatedAt && !(verifiedAt && verifiedAt >= investigatedAt), investigatedAt, resumedAt: row?.resumed ?? null, verifiedAt };
+}
+
+/** The affected work of an open finding was sent on again by its own continuation: recorded once per episode. */
+export async function noteExecutionResumed(operation: string, detail: string): Promise<boolean> {
+  try {
+    const s = await executionFindingState(operation);
+    if (!s.open || (s.resumedAt && s.investigatedAt && s.resumedAt >= s.investigatedAt)) return false;
+    await recordFailureEvent({ kind: 'RESUMED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation, detail });
+    return true;
+  } catch (error) {
+    warn(`recording ${operation} resumed`, error);
+    return false;
+  }
+}
+
+/**
+ * The formerly broken transition holds again: VERIFIED, but only for an open finding whose work was resumed after it
+ * was investigated — a finding nothing resumed stays open (and, past its bound, becomes repair work).
+ */
+export async function verifyExecutionFinding(operation: string, detail: string, signature: Record<string, unknown> = {}): Promise<boolean> {
+  try {
+    const s = await executionFindingState(operation);
+    if (!s.open || !s.investigatedAt || !s.resumedAt || s.resumedAt < s.investigatedAt) return false;
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation, detail, signature });
+    return true;
+  } catch (error) {
+    warn(`verifying ${operation}`, error);
+    return false;
+  }
+}
+
+/** The improvement-loop key of an execution defect: `EXECUTION:<operation>`. */
+export function operationOfExecutionKey(key: string): string | null {
+  const m = /^EXECUTION:([^#]+)/.exec(key);
+  return m ? m[1]! : null;
+}
+
+/** How long a delivered execution repair is watched before it is verified; a recurrence inside it reopens it. */
+export const EXECUTION_REPAIR_WATCH_MS = 6 * 3_600_000;
+
+/**
+ * Engineering for an execution defect was delivered: record the repair, send the affected work on through the
+ * dispatcher's guarded pass, and record that. The repair is verified by `verifyExecutionRepairs` once it has held for
+ * its watch window, and reopened if the finding recurs inside it.
+ */
+export async function afterExecutionRepairDelivered(candidate: { id: string; weaknessKey: string; deliveredRef: string | null; deliveredAt: string | null }): Promise<{ resumed: boolean; detail: string } | null> {
+  const operation = operationOfExecutionKey(candidate.weaknessKey);
+  if (!operation) return null;
+  try {
+    const { getDb } = await import('../../db/database.ts');
+    const done = await getDb().get<{ id: string }>(`SELECT id FROM failure_events WHERE kind = 'REPAIRED' AND work_ref = ?`, [candidate.id]);
+    if (done) return { resumed: false, detail: 'already recorded' };
+    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id, evidenceRef: candidate.deliveredRef, detail: `engineering delivered ${candidate.deliveredRef ?? '(no ref)'} at ${candidate.deliveredAt ?? 'unknown'} for ${candidate.weaknessKey}` });
+    const { dispatchTickIfIdle } = await import('../dispatch/loop.ts');
+    const ran = await dispatchTickIfIdle({});
+    const detail = ran ? 'a dispatch pass ran after the repair' : 'the dispatch loop was already running a pass';
+    await recordFailureEvent({ kind: 'RESUMED', cycle: 'ENGINEERING', entryPoint: 'RECOVERY', operation, failureCode: `EXECUTION:${operation}`, workRef: candidate.id, detail });
+    return { resumed: true, detail };
+  } catch (error) {
+    warn(`resuming ${operation} after ${candidate.id}`, error);
+    return null;
+  }
+}
+
+/** A delivered execution repair is VERIFIED once it held for its watch window, REOPENED if the finding recurred. */
+export async function verifyExecutionRepairs(nowMs = Date.now()): Promise<{ verified: string[]; reopened: string[] }> {
+  const out = { verified: [] as string[], reopened: [] as string[] };
+  try {
+    const { getDb } = await import('../../db/database.ts');
+    const repairs = await getDb().all<{ operation: string | null; work_ref: string | null; last_at: string }>(
+      `SELECT r.operation, r.work_ref, r.last_at FROM failure_events r
+        WHERE r.kind = 'REPAIRED' AND r.failure_code LIKE 'EXECUTION:%'
+          AND NOT EXISTS (SELECT 1 FROM failure_events v WHERE v.kind IN ('VERIFIED', 'REOPENED') AND v.work_ref = r.work_ref)`,
+    );
+    for (const r of repairs) {
+      if (!r.operation || !r.work_ref) continue;
+      const again = await getDb().get<{ n: number | string | null }>(
+        `SELECT SUM(occurrences) AS n FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = ? AND goal_id IS NULL AND last_at > ?`,
+        [r.operation, r.last_at],
+      );
+      const recurred = Number(again?.n ?? 0) || 0;
+      const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation: r.operation, failureCode: `EXECUTION:${r.operation}`, workRef: r.work_ref };
+      if (recurred > 0) {
+        await recordFailureEvent({ ...base, kind: 'REOPENED', detail: `${r.operation} was investigated again ${recurred} time(s) after the repair` });
+        out.reopened.push(r.work_ref);
+      } else if (nowMs - Date.parse(r.last_at) >= EXECUTION_REPAIR_WATCH_MS) {
+        await recordFailureEvent({ ...base, kind: 'VERIFIED', detail: `${r.operation} did not recur in the ${EXECUTION_REPAIR_WATCH_MS / 3_600_000} h after the repair` });
+        out.verified.push(r.work_ref);
+      }
+    }
+  } catch (error) {
+    warn('verifying execution repairs', error);
+  }
+  return out;
+}
+
 /** The key the improvement loop's failure-memory weaknesses carry: `FAILURE:<goal>:<mechanism>:<code>`. */
 export function goalOfFailureKey(key: string): string | null {
   const m = /^FAILURE:([^:]+):/.exec(key);

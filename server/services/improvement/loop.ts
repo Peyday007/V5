@@ -162,8 +162,14 @@ async function detectAll(now: Date): Promise<{ weaknesses: Weakness[]; originate
   const { openInvestigations } = await import('../../repos/failureMemory.ts');
   const { failureMemoryWeaknesses } = await import('../../domain/failureMemory.ts');
   const blockers = failureMemoryWeaknesses(await openInvestigations(week).catch(() => []));
+  // And its execution route (assignment §5): a goal-less execution finding its own continuation did not clear inside
+  // its bound, or that keeps recurring, is repair work — routed here rather than left as an investigation row.
+  const { executionInvestigations } = await import('../../repos/failureMemory.ts');
+  const { executionDefectWeaknesses } = await import('../../domain/failureMemory.ts');
+  const execution = executionDefectWeaknesses(await executionInvestigations(week).catch(() => []), to);
   const detected = [
     ...blockers,
+    ...execution,
     ...planningDefectWeaknesses(planning.causes, planning.checks),
     ...researchDefectWeaknesses(research.causes, research.resolved),
     ...ownerInterventionWeaknesses(asks.causes, asks.total),
@@ -1794,11 +1800,18 @@ export async function improvementTick(now = new Date()): Promise<ImprovementTick
   // Failure memory: a delivered repair of a goal's blocker resumes that goal now, and the check that found the failure
   // verifies the repair (or reopens it) when it next runs on that goal.
   try {
-    const { afterRepairDelivered, verifyRepairs } = await import('../failureMemory/guard.ts');
+    const { afterRepairDelivered, afterExecutionRepairDelivered, verifyExecutionRepairs, verifyRepairs } = await import('../failureMemory/guard.ts');
     for (const c of (await listCandidates()).filter((x) => x.weaknessKey.startsWith('FAILURE:') && x.deliveredAt)) {
       const resumed = await afterRepairDelivered(c);
       if (resumed?.resumed) report.advanced.push(`${c.weaknessKey}: goal resumed after the repair (${resumed.detail.slice(0, 120)})`);
     }
+    for (const c of (await listCandidates()).filter((x) => x.weaknessKey.startsWith('EXECUTION:') && x.deliveredAt)) {
+      const resumed = await afterExecutionRepairDelivered(c);
+      if (resumed?.resumed) report.advanced.push(`${c.weaknessKey}: affected work resumed after the repair (${resumed.detail.slice(0, 120)})`);
+    }
+    const ev = await verifyExecutionRepairs(now.getTime());
+    for (const id of ev.verified) report.advanced.push(`${id}: execution repair verified (no recurrence in its watch window)`);
+    for (const id of ev.reopened) report.advanced.push(`${id}: execution repair reopened — the finding recurred`);
     const v = await verifyRepairs();
     for (const id of v.verified) report.advanced.push(`${id}: repair verified by its check`);
     for (const id of v.reopened) report.advanced.push(`${id}: repair reopened — the check detected the failure again`);

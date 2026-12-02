@@ -1218,13 +1218,42 @@ function noteStuckTick(): void {
   }
 }
 
-/** A stalled or abandoned tick is an execution defect in Brain, investigated through the shared failure memory (§129). */
-function reportTickDefect(operation: string, message: string): void {
+/** The tick defects failure memory may hold open; a settled tick resumes and verifies them. */
+const TICK_DEFECTS = ['dispatch_tick_stuck', 'dispatch_tick_abandoned', 'dispatch_tick_failed'] as const;
+/** Whether a tick defect may be open: set when one is reported, and once at boot (a finding from before a restart). */
+let tickDefectMayBeOpen = true;
+
+/** A stalled, abandoned or failed tick is an execution defect in Brain, investigated through the shared failure memory (§129). */
+function reportTickDefect(operation: (typeof TICK_DEFECTS)[number], message: string): void {
+  tickDefectMayBeOpen = true;
   void import('../failureMemory/guard.ts')
     .then(({ reportFailure }) =>
       reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation, message, classification: null }),
     )
     .catch(() => undefined);
+}
+
+/**
+ * A tick settled cleanly after a tick defect: the loop's work resumed (this tick started and ran its pass) and the
+ * transition that broke — a tick that settles — holds again. Recorded RESUMED then VERIFIED against each open finding,
+ * so a stall closes itself; one that does not, or keeps recurring, becomes repair work (`executionDefectWeaknesses`).
+ */
+function resolveTickDefects(): void {
+  if (!tickDefectMayBeOpen) return;
+  tickDefectMayBeOpen = false;
+  void import('../failureMemory/guard.ts')
+    .then(async ({ executionFindingState, noteExecutionResumed, verifyExecutionFinding }) => {
+      const at = new Date().toISOString();
+      for (const operation of TICK_DEFECTS) {
+        await noteExecutionResumed(operation, `a dispatch tick ran its pass and settled at ${at}`);
+        await verifyExecutionFinding(operation, `a dispatch tick settled cleanly at ${at}`);
+        // An investigation still being written when this ran is caught by the next clean tick.
+        if ((await executionFindingState(operation)).open) tickDefectMayBeOpen = true;
+      }
+    })
+    .catch(() => {
+      tickDefectMayBeOpen = true;
+    });
 }
 
 /** A settled tick releases the loop only if it is still the one holding it. */
@@ -1254,16 +1283,18 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
     running = true;
     runningSince = Date.now();
     currentSettled = false;
+    let failed = false;
     const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick())
       .catch(async (error: unknown) => {
-        await recordBinEvent({
-          eventType: 'DISPATCH_TICK_FAILED',
-          outcome: 'ERROR',
-          reason: error instanceof Error ? error.message : String(error),
-        });
+        failed = true;
+        const reason = error instanceof Error ? error.message : String(error);
+        reportTickDefect('dispatch_tick_failed', `A dispatch tick threw: ${reason.slice(0, 400)}`);
+        await recordBinEvent({ eventType: 'DISPATCH_TICK_FAILED', outcome: 'ERROR', reason });
       })
       .finally(() => {
         running = false;
+        // Only the tick holding the loop speaks for it: an abandoned tick that wakes late proves nothing.
+        if (!failed && tick === current) resolveTickDefects();
         settle(tick);
         // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
         // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).

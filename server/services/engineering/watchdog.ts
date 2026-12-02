@@ -12,7 +12,6 @@
 import { getDb } from '../../db/database.ts';
 import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
-import { recordCoalesced, recordFailureEvent } from '../../repos/failureMemory.ts';
 import { idleCheck } from '../../domain/engineering.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
@@ -22,24 +21,17 @@ export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
 export const IDLE_OPERATION = 'dispatch_idle_with_executable_work';
 
-/** Record VERIFIED for the idle finding when one is open and the condition has cleared (§129, assignment §5). */
+/**
+ * Record VERIFIED for the idle finding when one is open, its work was resumed after it was investigated, and the
+ * condition has cleared (§129, assignment §5). A finding nothing resumed stays open, and past its bound is repair work.
+ */
 export async function verifyIdleFindingCleared(counts: { executableWork: number; activeWork: number; eligibleCapacity: number }): Promise<boolean> {
-  const open = await getDb().get<{ investigated: string | null; verified: string | null }>(
-    `SELECT MAX(CASE WHEN kind = 'INVESTIGATION' THEN last_at END) AS investigated,
-            MAX(CASE WHEN kind = 'VERIFIED' THEN last_at END) AS verified
-       FROM failure_events WHERE operation = ?`,
-    [IDLE_OPERATION],
+  const { verifyExecutionFinding } = await import('../failureMemory/guard.ts');
+  return verifyExecutionFinding(
+    IDLE_OPERATION,
+    `The watchdog no longer reads executable work beside idle capacity (${counts.executableWork} executable, ${counts.activeWork} active, ${counts.eligibleCapacity} eligible).`,
+    { ...counts },
   );
-  if (!open?.investigated || (open.verified && open.verified >= open.investigated)) return false;
-  await recordFailureEvent({
-    kind: 'VERIFIED',
-    cycle: 'ENGINEERING',
-    entryPoint: 'MONITORING',
-    operation: IDLE_OPERATION,
-    detail: `The watchdog no longer reads executable work beside idle capacity (${counts.executableWork} executable, ${counts.activeWork} active, ${counts.eligibleCapacity} eligible).`,
-    signature: { ...counts },
-  });
-  return true;
 }
 /** How long the dispatcher's own deferral of an intent is taken as the reason a bin waits; past it, the bin counts as idle work again. */
 export const DEFERRAL_TRUSTED_MS = 2 * 60 * 60_000;
@@ -223,13 +215,8 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
       fired = tick.fired;
       // The affected work resumed through the existing continuation: recorded against the finding it answers.
       if (fired > 0) {
-        await recordCoalesced(`RESUMED||${IDLE_OPERATION}`, {
-          kind: 'RESUMED',
-          cycle: 'ENGINEERING',
-          entryPoint: 'RECOVERY',
-          operation: IDLE_OPERATION,
-          detail: `${fired} activation(s) sent for executable work that sat beside idle capacity`,
-        }).catch(() => undefined);
+        const { noteExecutionResumed } = await import('../failureMemory/guard.ts');
+        await noteExecutionResumed(IDLE_OPERATION, `${fired} activation(s) sent for executable work that sat beside idle capacity`);
       }
     }
   } else {
@@ -443,6 +430,12 @@ export async function brainUtilization(now = new Date()): Promise<PoolReading[]>
   if (lastExecution?.supervision.stale) {
     const { reportFailure } = await import('../failureMemory/guard.ts');
     await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'supervision_stale', message: lastExecution.supervision.reason, classification: null });
+  } else if (lastExecution) {
+    // Supervision runs within its bounds again: the stopped pass resumed by itself (its timer, or a restart's boot), and
+    // the finding, if one is open, is verified by this reading.
+    const { noteExecutionResumed, verifyExecutionFinding } = await import('../failureMemory/guard.ts');
+    await noteExecutionResumed('supervision_stale', `supervision passes resumed: ${lastExecution.supervision.reason}`);
+    await verifyExecutionFinding('supervision_stale', `supervision read within its bounds: ${lastExecution.supervision.reason}`);
   }
   lastUtilization = { pools, readAt: now.toISOString() };
   return pools;
@@ -516,12 +509,21 @@ export interface ExecutionLifecycle {
    * (`autoRecoveryExhausted`), and work held only for an operator's write (BLOCKED deferrals). Empty means nothing does.
    */
   ownerInterventions: Array<{ kind: 'SURFACE_RECOVERY_EXHAUSTED' | 'OPERATOR_WRITE' | 'PLAN_APPROVAL'; subject: string; detail: string }>;
+  /**
+   * Downstream consumption over 24 h, MEASURED by the check the consuming stage runs (ACCEPTED_EVIDENCE_CONSUMED,
+   * M-PRODUCER-CONSUMER): accepted results the next stage took (consumed), owed results it neither took nor reported
+   * unanswered (stranded — each one a DETECTED row and an investigation), and the rest, owed to no consumer or settled
+   * as unanswered (notOwed). Items finished after their lease was retaken are the duplicate-attempt reading.
+   */
+  consumption: { basis: 'MEASURED'; windowHours: 24; checked: number; consumed: number; stranded: number; notOwed: number; succeededAfterRetake: number };
+  /** Execution recovery over 24 h from failure memory (goal-less ENGINEERING findings), and the findings still open. */
+  recovery: { windowHours: 24; investigated: number; resumed: number; verified: number; repaired: number; reopened: number; open: string[] };
   supervision: {
     /** Newest liveness any instance's dispatch tick wrote. */
     dispatchAliveAt: string | null;
     /** The Russell loop's last completed tick. */
     russellLastRanAt: string | null;
-    /** True when either is older than its bound: supervision itself has stopped and a person should know. */
+    /** True when any of dispatch, Russell or (with a contracted live goal) the planning continuation is older than its bound: supervision itself has stopped. */
     stale: boolean;
     reason: string;
     /** The planning glass ball's recovery pass (`continuePlanning`) in this process: when it last ran, and on how many goals in the last hour. */
@@ -543,6 +545,13 @@ const DISPATCH_ALIVE_BOUND_MS = 5 * 60_000;
  * runs every boot-time pass — production 2026-12-02 01:43Z→02:01Z took 18 min, which a 15-min bound read as a stall.
  */
 const RUSSELL_ALIVE_BOUND_MS = 30 * 60_000;
+/**
+ * The planning continuation's bound: the goal-plan pass's boot grace (10 min) plus one full pass (its 30-min limit)
+ * plus one continuation interval (5 min). A contracted live goal with no `continue_planning` check for longer has lost
+ * its recovery pass — 2026-12-02, no continuation for the hour after a deploy restart, unseen by the dispatch and
+ * Russell liveness this check read until then.
+ */
+export const PLANNING_CONTINUATION_LAPSE_MS = 45 * 60_000;
 /** Work types that exist to prove the machinery, counted apart from useful throughput. */
 const SYNTHETIC_WORK_TYPES: ReadonlySet<string> = new Set(['SYNTHETIC_ECHO']);
 
@@ -637,10 +646,12 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const idlePackets = async (before: string, approval: boolean) =>
     db.all<{ id: string }>(
       `SELECT o.id AS id FROM research_orchestrations o
-        WHERE o.status IN (${liveStatuses.map(() => '?').join(', ')}) AND o.updated_at < ?
+        WHERE (o.status IN (${liveStatuses.map(() => '?').join(', ')}) OR (o.status = 'QUEUED' AND o.provider = 'WORKER')) AND o.updated_at < ?
           AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.orchestration_id = o.id AND w.state IN ('QUEUED','LEASED'))
           AND ${approval ? '' : 'NOT '}${awaitingApprovalSql}
         LIMIT 200`,
+      // The sweep also advances a worker packet still QUEUED with nothing queued (its first advance missed):
+      // the same set, so a missed first advance is counted where the sweep would have reached it.
       [...liveStatuses, before],
     );
   const packetsAwaitingAdvance = (await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString(), false)).length;
@@ -689,6 +700,37 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       WHERE operation = 'continue_planning'`,
     [hourAgo],
   ).catch(() => null);
+  // Consumption, as the consuming stage's own check counted it; and recovery, as failure memory recorded it.
+  const consumed = await db.all<{ kind: string; n: number | string | null }>(
+    `SELECT kind, SUM(occurrences) AS n FROM failure_events WHERE last_at > ? AND check_id = 'ACCEPTED_EVIDENCE_CONSUMED' AND kind IN ('CHECKED', 'ALLOWED', 'DETECTED') GROUP BY kind`,
+    [since],
+  ).catch(() => []);
+  const ck = (kind: string) => Number(consumed.find((r) => r.kind === kind)?.n ?? 0) || 0;
+  const retaken = await db.get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM work_items WHERE state = 'SUCCEEDED' AND completed_at > ? AND lease_generation > 1`,
+    [since],
+  ).catch(() => null);
+  const recoveryRows = await db.all<{ kind: string; operation: string; n: number | string; last_at: string }>(
+    `SELECT kind, operation, SUM(occurrences) AS n, MAX(last_at) AS last_at FROM failure_events
+      WHERE last_at > ? AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IS NOT NULL
+        AND kind IN ('INVESTIGATION', 'RESUMED', 'VERIFIED', 'REPAIRED', 'REOPENED')
+      GROUP BY kind, operation`,
+    [since],
+  ).catch(() => []);
+  const rk = (kind: string) => recoveryRows.filter((r) => r.kind === kind).reduce((t, r) => t + (Number(r.n) || 0), 0);
+  const openFindings = [...new Set(recoveryRows.filter((r) => r.kind === 'INVESTIGATION').map((r) => r.operation))].filter((op) => {
+    const last = recoveryRows.find((r) => r.kind === 'INVESTIGATION' && r.operation === op)!.last_at;
+    return !recoveryRows.some((r) => r.operation === op && (r.kind === 'VERIFIED' || r.kind === 'REPAIRED') && r.last_at >= last);
+  });
+
+  // Supervision of the planning glass ball's recovery pass, only where a live goal is contracted to it.
+  const contracted = await db.get<{ n: number | string }>(
+    `SELECT COUNT(DISTINCT e.workstream_id) AS n FROM workstream_events e JOIN workstreams w ON w.id = e.workstream_id
+      WHERE e.kind = 'PLANNING_CONTRACT' AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL`,
+  ).catch(() => null);
+  if (Number(contracted?.n ?? 0) > 0 && lag(continuation?.at ?? null) > PLANNING_CONTINUATION_LAPSE_MS) {
+    problems.push(`no planning continuation since ${continuation?.at ?? 'ever'} with ${Number(contracted?.n)} contracted live goal(s)`);
+  }
   return {
     readAt: iso,
     basis: 'MEASURED',
@@ -716,9 +758,19 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     unmeasured: [
       'dispatch-to-arrival delay',
       'verification delay',
-      'downstream consumption delay and accepted-and-consumed throughput (succeeded24h is accepted, not yet shown consumed)',
+      'downstream consumption delay (consumption is counted, not timed)',
     ],
     ownerInterventions,
+    consumption: {
+      basis: 'MEASURED',
+      windowHours: 24,
+      checked: ck('CHECKED'),
+      consumed: ck('ALLOWED'),
+      stranded: ck('DETECTED'),
+      notOwed: Math.max(0, ck('CHECKED') - ck('ALLOWED') - ck('DETECTED')),
+      succeededAfterRetake: Number(retaken?.n ?? 0) || 0,
+    },
+    recovery: { windowHours: 24, investigated: rk('INVESTIGATION'), resumed: rk('RESUMED'), verified: rk('VERIFIED'), repaired: rk('REPAIRED'), reopened: rk('REOPENED'), open: openFindings },
     handoffs: {
       packetsAwaitingAdvance,
       packetsPastSweepWindow,
@@ -729,7 +781,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       dispatchAliveAt,
       russellLastRanAt,
       stale: problems.length > 0,
-      reason: problems.length ? problems.join('; ') : 'dispatch and Russell supervision both ran within their bounds',
+      reason: problems.length ? problems.join('; ') : 'dispatch, Russell and planning-continuation supervision all ran within their bounds',
       planningContinuationLastAt: continuation?.at ?? null,
       planningContinuationsLastHour: Number(continuation?.goals ?? 0),
     },
@@ -946,8 +998,24 @@ export async function watchIdleOnTick(nowMs = Date.now()): Promise<IdleReading |
   if (nowMs - lastIdleRead < IDLE_READ_INTERVAL_MS) return null;
   lastIdleRead = nowMs;
   const reading = await watchIdle({ continueWork: false, now: new Date(nowMs) });
-  await watchUtilization({ now: new Date(nowMs) }).catch((error) => {
+  const utilization = await watchUtilization({ now: new Date(nowMs) }).catch((error) => {
     console.warn('[watchdog] utilization read failed:', (error as Error).message);
+    return null;
   });
+  // The idle finding's work is resumed through the pools' own continuation (the guarded dispatch pass or the free lane
+  // controller), and that resumption is recorded against the finding — the step between INVESTIGATION and VERIFIED.
+  // When no pool read idle, the guarded dispatch pass is the continuation, run once here.
+  if (reading.idle) {
+    const { noteExecutionResumed } = await import('../failureMemory/guard.ts');
+    const continued = utilization?.continued ?? [];
+    if (continued.length > 0) {
+      await noteExecutionResumed(IDLE_OPERATION, `continued through ${continued.join(', ')}'s own path: executable work sat beside idle capacity`);
+    } else {
+      const { dispatchTickIfIdle } = await import('../dispatch/loop.ts');
+      if (await dispatchTickIfIdle({}).catch(() => false)) {
+        await noteExecutionResumed(IDLE_OPERATION, 'one guarded dispatch pass ran for executable work that sat beside idle capacity');
+      }
+    }
+  }
   return reading;
 }
