@@ -42,6 +42,7 @@ import {
   listBinEvents,
   listDispatchableBinHeads,
   listDispatchesForBin,
+  markDispatchSent,
   recordBinEvent,
 } from '../server/repos/bins.ts';
 import { createProject } from '../server/repos/projects.ts';
@@ -307,6 +308,64 @@ describe('improvement research the free lane left unclaimed', () => {
     const later = new Date(t0.getTime() + 61 * 60_000);
     expect((await evaluateActivation(later, 'TICK')).recovered).toBeNull();
     expect(await idleRecords()).toBe(1);
+  });
+
+  it('routes the session its fire started to the stranded bin, even when the bins ahead win every tie (repair-F1)', async () => {
+    // The page ahead is older, at the head priority already: the lift only ties with it, and it wins on age.
+    const ahead = await packet(brainId, brainLayer, 'Routine work ahead, older', IMPROVEMENT_HANDOFF_PRIORITY);
+    await getDb().run('UPDATE bins SET created_at = ? WHERE id = ?', [new Date(Date.now() - 6 * 3_600_000).toISOString(), ahead.binId]);
+    const ours = await packet(brainId, brainLayer, 'Improve: source judging', 5);
+    await ownedByImprovement(brainId, ours);
+    await stuck(ours);
+    await laneActive();
+    const t0 = new Date();
+    expect((await evaluateActivation(t0, 'TICK')).recovered).not.toBeNull();
+    expect(await idleRecords()).toBe(1);
+
+    expect(await handOffStuckImprovementResearch()).toEqual([ours.binId]);
+    expect((await getBin(ours.binId))?.priority).toBe(IMPROVEMENT_HANDOFF_PRIORITY);
+    const [intent] = await listDispatchesForBin(ours.binId);
+    expect(intent?.state).toBe('PENDING');
+
+    // The recorded failure: the priority lift alone does not route anyone — a session Brain did not fire for it is handed the bin ahead.
+    const bystander = await routine();
+    const other = await assignNextBin({ workerId: bystander.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES), sessionRef: 'cse_bystander' });
+    expect(other?.bin.id).toBe(ahead.binId);
+    // Another page bin is still claimable for the fired session, so the order really is contested.
+    const stillAhead = await packet(brainId, brainLayer, 'More routine work ahead, older', IMPROVEMENT_HANDOFF_PRIORITY);
+    await getDb().run('UPDATE bins SET created_at = ? WHERE id = ?', [new Date(Date.now() - 5 * 3_600_000).toISOString(), stillAhead.binId]);
+
+    // The fire for the hand-off intent is sent, and the provider names the session it started.
+    await markDispatchSent(intent!.id, { routineRef: 'routine-test', sessionRef: 'cse_handoff_fire' });
+    const worker = await routine();
+    const assigned = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES), sessionRef: 'cse_handoff_fire' });
+    expect(assigned?.bin.id).toBe(ours.binId);
+    expect((await getBin(stillAhead.binId))?.state).toBe('READY');
+    const claimed = await nextItemInBin({ principal: principalFor(worker.id, brainId), workerId: worker.id, proof: proofFrom(assigned!, worker.id) });
+    if (!claimed.held) throw new Error('the worker should still hold its bin');
+    expect(claimed.item?.workItemId).toBe(ours.itemId);
+    expect((await getWorkItem(ours.itemId))?.state).toBe('LEASED');
+
+    // And the activation's next reading records no further idle capacity.
+    expect((await evaluateActivation(new Date(t0.getTime() + 61 * 60_000), 'TICK')).recovered).toBeNull();
+    expect(await idleRecords()).toBe(1);
+  });
+
+  it('gives a fired session no bin it was not already eligible for', async () => {
+    // Fired for a bin outside the worker's project scope: the order changes nothing about scope.
+    const layer = (await play.layerByName('Monetization Logic')).id;
+    const elsewhere = await packet(play.project.id, layer, 'Out of scope', 5);
+    const local = await packet(brainId, brainLayer, 'In scope', 5);
+    const intentAt = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO bin_dispatch (id, bin_id, lease_generation, state, attempt_count, next_attempt_at, session_ref, created_at, updated_at)
+       SELECT 'dsp_scope_test', id, lease_generation, 'SENT', 1, ?, 'cse_scoped_fire', ?, ? FROM bins WHERE id = ?`,
+      [intentAt, intentAt, intentAt, elsewhere.binId],
+    );
+    const worker = await routine();
+    const assigned = await assignNextBin({ workerId: worker.id, projectIds: [brainId], families: classesForFamilies(ROUTINE_FAMILIES), sessionRef: 'cse_scoped_fire' });
+    expect(assigned?.bin.id).toBe(local.binId);
+    expect((await getBin(elsewhere.binId))?.state).toBe('READY');
   });
 
   it('leaves the free lane its hand-off window', async () => {
