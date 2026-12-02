@@ -46,6 +46,18 @@ const terms = (over: Record<string, unknown> = {}) => ({
   exclusions: [] as string[], evidenceExclusions: [] as string[], ...over,
 });
 
+/** A NO_PLAN revision on a contract: the smallest revision `submitRevision` records. */
+function noPlan(goalId: string, digest: string) {
+  return {
+    goalId, contractDigest: digest, parentRevisionId: null, stance: 'NO_PLAN' as const,
+    strategy: { title: 'no plan', opportunityIds: [], why: 'no weighed opening reaches the target inside the limits' },
+    alternatives: [{ title: 'do nothing', why: 'collects nothing' }],
+    steps: [], cash: [], proofDay: null, quantities: [], sources: [], validation: null,
+    noPlan: { decisiveGap: 'the buyers’ conversion is unmeasured', resolution: 'measure it', decisiveLinks: ['CONVERSION'], basis: 'MISSING_EVIDENCE' },
+    reach: null, answers: [], chain: [], resolves: ['CONVERSION'],
+  } as never;
+}
+
 async function detected(goalId: string) {
   const { flushChecks } = await import('../server/repos/failureMemory.ts');
   await flushChecks();
@@ -75,6 +87,12 @@ describe('a stored exclusion added after the contract was established', () => {
     expect(before).toContain('FREELANCE_BIDDING');
     const v1 = await svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-12-01' }, terms: terms({ exclusions: before }) as never, actor: AUTHOR });
     expect(v1.contract.version).toBe(1);
+    // A revision built on v1: the carried narrowing must invalidate it, because it may propose what the goal now excludes.
+    await svc.submitRevision({ revision: noPlan(goalId, v1.contract.digest), actor: AUTHOR, today: '2026-12-01' });
+    const recorded = await svc.revisions(goalId);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]!.contractDigest).toBe(v1.contract.digest);
+    const builtId = recorded[0]!.revisionId;
 
     // The stored goal gains WEBSITE_REPAIR and DOMAIN_SPECULATION after the contract (stands in for the record growing).
     const added = 'No broken-website repair plays. No high-priced domain speculation.';
@@ -104,9 +122,14 @@ describe('a stored exclusion added after the contract was established', () => {
     expect(current!.changes?.[0]?.why).toMatch(/stored goal record/);
     expect(contractMismatches(current!.terms, await svc.storedTerms(goalId), current!.explanations)).toEqual([]);
     expect(await detected(goalId)).toEqual([]);
+    // The side effect is stated, not silent: the revision built on v1 is recorded as invalidated by v2.
+    const { listWorkstreamEvents } = await import('../server/repos/register.ts');
+    const invalidations = (await listWorkstreamEvents(goalId)).filter((e) => e.kind === 'PLANNING_INVALIDATED');
+    expect(invalidations).toHaveLength(1);
+    expect((invalidations[0]!.detail as { revisions: string[]; from: string; to: string })).toMatchObject({ revisions: [builtId], from: v1.contract.digest, to: current!.digest });
 
     // Idempotent: a second pass adds nothing and starts no new version.
-    expect(await svc.carryStoredExclusions(goalId)).toEqual({ added: [], version: 2 });
+    expect(await svc.carryStoredExclusions(goalId)).toEqual({ added: [], version: 2, invalidated: [] });
     await svc.continuePlanning(goalId);
     expect((await svc.currentContract(goalId))!.version).toBe(2);
 
