@@ -665,14 +665,20 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   // And this process's own row: a healthy second instance must not hide a stalled one.
   const { INSTANCE_ID } = await import('../infra/incidents.ts');
   const own = await db.get<{ at: string | null }>('SELECT alive_at AS at FROM runtime_liveness WHERE instance_id = ?', [INSTANCE_ID]);
-  const russell = await db.get<{ at: string | null }>('SELECT MAX(last_ran_at) AS at FROM russell_cycle');
+  // A Russell tick runs for many minutes (production: 18:47 → 19:18Z) and stamps `last_ran_at` only when it ends, so a
+  // reading taken inside a tick — this watchdog's own idle-watch pass is one — saw the previous tick's end and reported
+  // Russell stale while Russell was running it. A tick's claim stamps `updated_at`, so the later of the two is the last
+  // moment Russell was seen working: a tick started or finished.
+  const russell = await db.get<{ at: string | null }>(
+    "SELECT MAX(CASE WHEN updated_at > COALESCE(last_ran_at, '') THEN updated_at ELSE last_ran_at END) AS at FROM russell_cycle",
+  );
   const dispatchAliveAt = alive?.at ?? null;
   const russellLastRanAt = russell?.at ?? null;
   const lag = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
   const problems = [
     lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
     own?.at && lag(own.at) > DISPATCH_ALIVE_BOUND_MS ? `this instance's dispatch liveness stopped at ${own.at}` : '',
-    lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick since ${russellLastRanAt ?? 'ever'}` : '',
+    lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick started or finished since ${russellLastRanAt ?? 'ever'}` : '',
   ].filter(Boolean);
 
   const ownerInterventions: ExecutionLifecycle['ownerInterventions'] = [];

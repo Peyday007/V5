@@ -454,3 +454,19 @@ describe('downstream consumption and recovery are measured in the execution repo
     expect(named.ownedElsewhere).toContain('operator:run');
   });
 });
+
+describe('a Russell tick in progress is not read as stopped supervision (seventh evaluation)', () => {
+  it('reads alive from the tick claim when the previous tick ended past the bound', async () => {
+    await freshProject();
+    const { claimCycle, getCycle } = await import('../server/repos/russellCycle.ts');
+    await claimCycle({ owner: 'test-russell' });
+    expect(await getCycle()).not.toBeNull();
+    const ended = new Date(Date.now() - 40 * 60_000).toISOString();
+    // The previous tick ended 40 min ago and the current one was claimed 40 min ago too: stopped.
+    await getDb().run('UPDATE russell_cycle SET last_ran_at = ?, updated_at = ?', [ended, ended]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).toMatch(/no Russell tick started or finished since/);
+    // A tick claimed a minute ago is running: alive, though the last one to finish ended 40 min ago.
+    await getDb().run('UPDATE russell_cycle SET updated_at = ?', [new Date(Date.now() - 60_000).toISOString()]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).not.toMatch(/Russell/);
+  });
+});

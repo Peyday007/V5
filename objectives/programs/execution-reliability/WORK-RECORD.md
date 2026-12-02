@@ -350,3 +350,12 @@ objective slot. Now:
 
 Pinned by `tests/brainUtilization.test.ts` (a `factory_release` investigation is neither read nor raised; a SHARED-cycle
 VERIFIED closes the report's finding; `operator:run` is named elsewhere, not open).
+
+**Re-reading after the next Russell pass (run 46951083920, 19:22Z) — a defect, repaired.** `supervision_stale` was
+still open with supervision reading fresh, and verified rose 9 → 11: it was being closed and raised again. Cause: a
+Russell tick runs for many minutes (ticks ended 18:47Z and 19:18Z) and stamps `last_ran_at` only when it ends, so the
+idle-watch pass *inside* a tick read the previous tick's end, saw more than 30 minutes, and reported Russell stale while
+Russell was running it — every long tick raised a finding against itself. The reading now takes the later of the tick
+claim (`updated_at`) and its end: Russell is stale only when no tick has started or finished within the bound. Pinned by
+`tests/brainUtilization.test.ts` (a tick claimed a minute ago after one that ended 40 minutes ago reads alive; neither
+within the bound reads stale).
