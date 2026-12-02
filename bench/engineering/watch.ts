@@ -89,7 +89,9 @@ function judge(dir: string, target: string, baseline: Map<string, boolean>): Ver
   const now = runBench(dir).pass;
   const targetOk = now.get(target) === true;
   const benchRegressions = [...baseline].filter(([id, ok]) => ok && now.get(id) !== true).map(([id]) => `bench ${id}`);
-  const list = sh(dir, 'node scripts/test-impacted.mjs --list 2>/dev/null').out;
+  // Through the module graph (AC-5): the first merged watch fix broke a planner world test that reaches the changed
+  // file only transitively, and direct importers alone did not run it.
+  const list = sh(dir, 'node scripts/test-impacted.mjs --list --transitive 2>/dev/null').out;
   const tests = [...new Set(list.split('\n').map((l) => l.trim()).filter((l) => /^tests\/\S+\.test\.tsx?$/.test(l)))];
   let vitestOk = true;
   let vitestLine = '';
@@ -238,10 +240,13 @@ async function main(): Promise<void> {
       rejectedFeedback.set(caseId!, `${branch} was rejected by the acceptance`);
       continue;
     }
-    if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`)) {
+    // A verified branch whose case still fails on production was reverted or never merged: it is judged again under
+    // the current acceptance rather than counted as delivered for ever (AC-5).
+    if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`) && baseline.get(caseId!) === true) {
       delivered.add(caseId!);
       continue;
     }
+    if (verdictTags.includes(`engineering-verified/${caseId}/${runId}`) && verdictTags.includes(`engineering-rejected/${caseId}/${runId}`)) continue;
     sh(checkout, `git fetch -q ${remote} "${branch}:refs/remotes/watch/${runId}"`, 300_000, true);
     const wt = prepareWorktree(checkout, `refs/remotes/watch/${runId}`, `rejudge-${caseId}`);
     const v = judge(wt, caseId!, baseline);
