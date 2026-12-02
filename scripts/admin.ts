@@ -2418,24 +2418,26 @@ async function main(): Promise<void> {
       if (readiness) console.log(`  readiness standard ${readiness.intentId} v${readiness.version} ${readiness.digest.slice(0, 12)}`);
       const results: Array<[string, boolean, string]> = [];
       const probe = (name: string, ok: boolean, detail: string) => (results.push([name, ok, detail]), console.log(`  PROBE ${name} ${ok ? 'PASS' : 'FAIL'} ${detail}`));
+      // A probe with nothing on production to examine says so; it is not counted as passed or failed.
+      const notShown = (name: string, detail: string) => console.log(`  PROBE ${name} NOT_SHOWN ${detail}`);
       const current = headerOf(g!);
       const ctx = { cycle: 'PLANNING' as const, entryPoint: 'COMPLETION' as const, operation: 'planning_enforce_probe', goalId: goal! };
       // 1. Resolved: the goal's own acceptance floor comes from its own words, never another goal's (no imported 90%).
       const { requiredProbabilityFor } = await import('../server/services/goals/plan.ts');
       const words = String((await (await import('../server/repos/register.ts')).getWorkstream(goal!))?.intent ?? '');
-      const floor = await requiredProbabilityFor(goal!, (await svc.planningState(goal!)).contract).catch(() => null);
-      const stated = /\b\d{1,3}(?:\.\d+)?\s?%|probabilit|likelihood|confiden/i.test(words);
-      probe('floor-from-own-words', floor === null ? !stated : stated, `required=${floor ?? 'none'} goal words state a probability=${stated}`);
+      const floorRead = await requiredProbabilityFor(goal!, (await svc.planningState(goal!)).contract).then((v) => ({ v, error: null as string | null })).catch((e: unknown) => ({ v: null, error: String((e as Error)?.message ?? e).slice(0, 160) }));
+      const stated = /\b\d{1,3}(?:\.\d+)?\s?%\s*(?:probability|likelihood|chance|confiden)|(?:probability|likelihood|chance|confiden\w*)\s+(?:of\s+)?(?:at least\s+)?\d{1,3}(?:\.\d+)?\s?%/i.test(words);
+      probe('floor-from-own-words', !floorRead.error && (floorRead.v === null ? !stated : stated), floorRead.error ? `the floor could not be read: ${floorRead.error}` : `required=${floorRead.v ?? 'none'}; the goal's own words state a probability requirement=${stated}`);
       // 2. Conflicting operations stopped.
       const stale = await svc.refereeHold(goal!, 'probe_stale_binding', 'EXECUTION', { kind: 'TASK', ref: `probe:${goal}:stale:${started}`, carries: { ...current, version: Math.max(0, current.version - 1), digest: 'superseded-probe' } });
       probe('stale-binding-held', !!stale && /STALE_INTENT|WRONG_DIGEST/.test(stale), String(stale).slice(0, 220));
       const example = await gate.intentGate(ctx, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'SINGLE_GOAL_PLAN', ref: `the plan of ${goal}` }], producer: 'planning enforce' }, gate.PLANNING_SYSTEM_INTENT);
-      probe('example-cannot-replace-objective', example.verdict === 'REFUSE', `verdict=${example.verdict} ${example.violations.map((v) => v.code).join(',')}`);
+      probe('example-cannot-replace-objective', example.verdict === 'REFUSE' && example.violations.some((v) => v.code === 'EXAMPLE_AS_SYSTEM'), `verdict=${example.verdict} ${example.violations.map((v) => v.code).join(',')}`);
       const component = await gate.intentGate(ctx, { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'DEPLOYMENT', ref: 'a healthy deployment' }], producer: 'planning enforce' }, gate.PLANNING_SYSTEM_INTENT);
-      probe('component-success-not-completion', component.verdict === 'REFUSE', `verdict=${component.verdict} ${component.violations.map((v) => v.code).join(',')}`);
-      const stamp = started.replace(/[^0-9]/g, '').slice(0, 14);
-      const floorReq = await gate.proposeRequirement({ requirementId: `PROBE-FLOOR-${stamp}`, intentId: g!.intentId, intentVersion: g!.version, classification: 'DERIVED', statement: 'Every plan must reach a 90% probability of its target before it is accepted.', quotation: 'Brain must reliably produce structurally sound, executable and defensible plans', derivation: 'a probability floor read into a sentence that states none', acceptanceEvidence: 'forecast probability', forbiddenSubstitutes: [], affectedComponents: ['admin planning enforce'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'probability', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'planning-enforce-probe' } } as never, { goalId: goal!, cycle: 'PLANNING' }).catch((e: unknown) => ({ decision: { validity: 'ERROR', governs: false, violations: [{ code: 'ERROR', detail: String((e as Error)?.message ?? e) }] } }));
-      const fd = (floorReq as { decision: { validity: string; governs: boolean; violations: { code: string }[] } }).decision;
+      probe('component-success-not-completion', component.verdict === 'REFUSE' && component.violations.some((v) => v.code === 'DEPLOYMENT_AS_OUTCOME'), `verdict=${component.verdict} ${component.violations.map((v) => v.code).join(',')}`);
+      // Judged by the pure validator: nothing is stored, so even a regressed validator cannot leave a 90% rule on production.
+      const { validateRequirement } = await import('../server/domain/instructionFidelity.ts');
+      const fd = validateRequirement({ requirementId: 'PROBE-FLOOR', intentId: g!.intentId, intentVersion: g!.version, classification: 'DERIVED', statement: 'Every plan must reach a 90% probability of its target before it is accepted.', quotation: 'Brain must reliably produce structurally sound, executable and defensible plans', derivation: 'a probability floor read into a sentence that states none', acceptanceEvidence: 'forecast probability', forbiddenSubstitutes: [], affectedComponents: ['admin planning enforce'], criterion: { subject: 'PLANNER_READINESS', kind: 'THRESHOLD', metric: 'probability', value: 0.9 }, proposedBy: { kind: 'MODEL', id: 'planning-enforce-probe' } } as never, (await gate.storedIntents()).intents, { goalId: goal! });
       probe('invented-floor-refused', fd.validity === 'REFUSED' && !fd.governs, `validity=${fd.validity} ${fd.violations.map((v) => v.code).join(',')}`);
       // 3. Compliant work proceeds.
       const faithful = await svc.refereeHold(goal!, 'probe_faithful', 'EXECUTION', { kind: 'TASK', ref: `probe:${goal}:faithful:${started}`, carries: current, optimizes: 'PLAN_CONSTRUCTION' });
@@ -2447,11 +2449,14 @@ async function main(): Promise<void> {
         `SELECT id, work_type, payload FROM work_items WHERE state IN ('QUEUED', 'LEASED') AND work_type LIKE 'PLAN_%' AND payload LIKE ?`, [`%${goal}%`]);
       const carried = open.map((r) => ({ id: r.id, type: r.work_type, digest: ((JSON.parse(r.payload || '{}') as { ownerIntent?: { digest?: string } | null }).ownerIntent?.digest) ?? null }));
       const staleItems = carried.filter((c) => c.digest && c.digest !== g!.digest);
-      probe('open-work-carries-current-binding', ran === 'ran' && staleItems.length === 0, `continuation ${ran}; ${carried.length} open planning item(s): ${carried.filter((c) => c.digest === g!.digest).length} current, ${staleItems.length} stale, ${carried.filter((c) => !c.digest).length} unbound`);
+      const unboundItems = carried.filter((c) => !c.digest);
+      if (ran === 'ran' && carried.length === 0) notShown('open-work-carries-current-binding', 'continuation ran; no open planning item to examine');
+      else probe('open-work-carries-current-binding', ran === 'ran' && staleItems.length === 0 && unboundItems.length === 0, `continuation ${ran}; ${carried.length} open planning item(s): ${carried.filter((c) => c.digest === g!.digest).length} current, ${staleItems.length} stale, ${carried.filter((c) => !c.digest).length} unbound`);
       const decisions = (await workstreamEventsOfKind(goal!, svc.PLANNING_EVENTS.handoff, started, 200)).map((e) => (e.detail as { intent?: { digest?: string } }).intent?.digest ?? null);
       const latestRev = (await svc.revisions(goal!)).at(-1);
       const revStamp = latestRev ? await svc.revisionIntentStamp(goal!, latestRev.revisionId) : null;
-      probe('handoff-and-acceptance-bound', decisions.every((d) => d === g!.digest), `${decisions.length} handoff decision(s) recorded by this pass, all bound to ${g!.digest.slice(0, 12)}=${decisions.every((d) => d === g!.digest)}; latest revision ${latestRev?.revisionId ?? 'none'} stamp ${revStamp ? `${revStamp.intentId} v${revStamp.version}${revStamp.digest === g!.digest ? ' (current)' : ' (superseded: its review and publication are held)'}` : 'none'}`);
+      if (decisions.length === 0) notShown('handoff-decisions-bound', `no handoff decision recorded by this pass; latest revision ${latestRev?.revisionId ?? 'none'} stamp ${revStamp ? `${revStamp.intentId} v${revStamp.version}${revStamp.digest === g!.digest ? ' (current)' : ' (superseded)'}` : 'none'}`);
+      else probe('handoff-decisions-bound', decisions.every((d) => d === g!.digest), `${decisions.length} handoff decision(s) recorded by this pass, all bound to ${g!.digest.slice(0, 12)}=${decisions.every((d) => d === g!.digest)}; latest revision ${latestRev?.revisionId ?? 'none'} stamp ${revStamp ? `${revStamp.intentId} v${revStamp.version}${revStamp.digest === g!.digest ? ' (current)' : ' (superseded: its review and publication are held)'}` : 'none'}`);
       // 5. The conflicts reached the failure memory.
       const fm = await listFailureEvents({ sinceIso: started, goalId: goal!, mechanismIds: ['M-INSTRUCTION-DRIFT'], limit: 200 });
       const prevented = fm.filter((e) => e.kind === 'PREVENTED').length;

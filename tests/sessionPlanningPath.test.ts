@@ -1115,6 +1115,19 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect((await svc.revisions(g)).some((r) => r.revisionId === refused.revision.revisionId)).toBe(true);
     const fm = await (await import('../server/repos/failureMemory.ts')).listFailureEvents({ sinceIso: started, goalId: g, mechanismIds: ['M-INSTRUCTION-DRIFT'], limit: 200 });
     expect(fm.some((e) => e.kind === 'PREVENTED' && /EXECUTION_AUTH_FOR_PLANNING/.test(JSON.stringify(e)))).toBe(true);
+    // The corrective next step goes through the existing workflow (independent evaluation, release 05): the continuation
+    // repairs the refused revision — it never acts on its NO_PLAN finding or asks the owner for the authority it cited.
+    const c = await svc.planningContinuation(g);
+    expect(c.facts.defects?.codes).toContain('EXECUTION_AUTH_FOR_PLANNING');
+    expect(c.facts.authority).toBeNull();
+    expect(c.status).not.toBe('BLOCKED');
+    expect(c.status).not.toBe('STOP_PROPOSED');
+    expect(c.actions.map((a) => a.kind)).toContain('REPAIR_STRUCTURE');
+    // Research's handoff is not adopted into a revision the gate held.
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    await recordWorkstreamEvent({ workstreamId: g, kind: 'RESEARCH_FUNNEL_PASS', summary: 'funnel pass', detail: { at: new Date().toISOString(), ready: [opp2], handoff: [{ opportunityId: opp2, stage: 'EXPLORATORY' }] }, actorRef: 'brain:research-funnel' });
+    const onRefused = await svc.recordHandoffDecisions(g);
+    expect(onRefused.every((d) => d.decision !== 'ADOPTED')).toBe(true);
   }, 240_000);
 
   it('release 05: planning adopts research\'s handoff only under the current objective; the decision carries its binding, and an owner change defers it once, without a loop', async () => {
