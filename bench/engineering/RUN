@@ -1,4 +1,4 @@
-lanes=free,gpu
+lanes=free
 group=dev
 cases=
 attempts=2
