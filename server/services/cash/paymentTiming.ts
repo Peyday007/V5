@@ -8,7 +8,8 @@
  * arrangement whose buyers — state technical utility services bureaus — were
  * known only from a sourced claim that one of them issued an RFP. A public
  * award is paid after it is won and the work is delivered, in arrears; the
- * same plan already said so of every award opening it held. The arrangement
+ * same plan already said so of every award opening it held.
+ * The arrangement
  * had lost that, because a constructed opening carried no terms at all, and
  * the lever read "no terms" as "may be prepaid": an $881,310 direct cost left
  * the $3,000 capital limit and the plan read 46.7% on it.
@@ -31,7 +32,9 @@
 /** Words that name money won by competing for an award: a bid, a tender, a solicitation, a grant. */
 export const COMPETITIVE_AWARD = /\b(rfp|rfq|rfi|rfx|tender|solicitation|bids?|bidding|grants?|cooperative agreements?|procurement|sam\.gov|notice of funding|funding opportunity|nofo)\b/i;
 /** The whole price is paid before the work is delivered. */
-export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)/i;
+export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)\b/i;
+/** Terms that negate prepayment, e.g., "no deposit", "payment in advance is not accepted". */
+export const NEGATED_PREPAID = /\b(no|not)\s+(?:deposit|prepayment|in advance|up front|prepaid|up-?front|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)\b|\b(in advance is not accepted|payment in advance is not accepted)\b/i;
 /** A share of the price is paid before delivery: a deposit, a retainer, a payment at order or signing. */
 export const PART_BEFORE_DELIVERY = /\b(deposits?|retainers?|(?:at|on) (?:order|booking|checkout|signing))\b/i;
 /** Payment falls due only once the work is delivered or accepted. */
@@ -59,7 +62,7 @@ const SHARE_BEFORE_DELIVERY =
 /**
  * How much of the price a stated text says arrives before delivery: a stated
  * percentage, the whole price when only full prepayment is stated (no
- * deposit, no balance on delivery), or null when a part is stated without its
+ * deposit, no balance after delivery), or null when a part is stated without its
  * share, or a payment at signing or order nobody says is the whole price.
  * Read only for a text already read as PREPAID. Pure.
  */
@@ -90,9 +93,10 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
   const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
-  // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
-  // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
+  const negated = NEGATED_PREPAID.exec(t);
+  // A text naming an award is paid on the award's completion whatever else it says.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
+  if (negated) return { timing: 'ARREARS', basis: `${basis} negates prepayment (${negated[0]})` };
   if (before) return { timing: 'PREPAID', basis: `${basis} states payment before delivery ("${before[0]}")`, share: statedPrepaidShare(t) };
   if (after) return { timing: 'ARREARS', basis: `${basis} states payment after delivery ("${after[0]}")` };
   return UNKNOWN_READING;
