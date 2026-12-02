@@ -250,6 +250,8 @@ export interface GoalReading {
   /** The goal's own terms, read from its row only (never another goal's). */
   terms: { targetAmountCents: number | null; currency: string | null; capitalCeilingCents: number | null; dueAt: string | null; executionWindowDays: number | null };
   hasPlanningContract: boolean;
+  /** When the goal's first planning contract was recorded: a goal that never progressed is measured from here, not "ever". */
+  planningContractAt?: string | null;
   lastPlanningEventAt: string | null;
   /** The last planning event that is outcome-bearing (a revision, check, review or final), never a continuation tick. */
   lastPlanningProgressAt: string | null;
@@ -663,7 +665,10 @@ function planningState(g: GoalReading, nowIso: string): { state: ObjectiveView['
   if (g.paused) return { state: 'WAITING', detail: 'paused by its owner' };
   if (!g.lastPlanningEventAt) return { state: 'IDLE', detail: 'no planning event recorded' };
   const sinceAny = minutesBetween(g.lastPlanningEventAt, nowIso);
-  const sinceProgress = g.lastPlanningProgressAt ? minutesBetween(g.lastPlanningProgressAt, nowIso) : Infinity;
+  // A goal that never progressed is stagnant only once its contract is older than the progress window: a construction
+  // queued for a day-old goal (release 04, CONSTRUCT_PLAN) is activity toward its first revision, not stagnation.
+  const sinceProgress = g.lastPlanningProgressAt ? minutesBetween(g.lastPlanningProgressAt, nowIso)
+    : g.planningContractAt ? minutesBetween(g.planningContractAt, nowIso) : Infinity;
   if (sinceAny > team('PLANNING').silentAfterMinutes!) return { state: 'STALLED', detail: `no planning event for ${Math.round(sinceAny / 60)} h` };
   if (sinceProgress > 2 * day && g.planningEventsLastDay > 0) return { state: 'STALLED', detail: `${g.planningEventsLastDay} planning event(s) in the last day but no revision, check, review or final for ${Number.isFinite(sinceProgress) ? `${Math.round(sinceProgress / 60)} h` : 'ever'} (activity is not progress)` };
   return { state: 'RUNNING', detail: `last planning event ${Math.round(sinceAny)} min ago` };
