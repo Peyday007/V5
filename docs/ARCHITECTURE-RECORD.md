@@ -18034,7 +18034,7 @@ by re-enqueueing an executor's PENDING workflows — docs.dbos.dev/production/wo
 
 5. *The research launch read.* `nextLaunchable(20)` 162 s and the `missionSpec` LIKE over 6,872 queued candidates
    62 s (2026-12-01): `russell_candidates.mission_spec_ready` (both chains) is written beside the judgment by its two
-   writers and derived for older queued rows 200 per tick; the window ranks ids and reads only the kept rows'
+   writers and derived for older queued rows 1,000 per pass in one bounded statement; the window ranks ids and reads only the kept rows'
    judgments (`tests/russellLaunchWindow.test.ts`).
 6. *Supervision that could stop silently.* A dispatch tick that never settles is recorded at 5 min and abandoned at
    20 min — past anything a statement bounded by `statement_timeout` can take — while a merely slow tick still never
@@ -18056,9 +18056,10 @@ running / recovering; 24 h accepted throughput by work type with queue-wait and 
 instances and this one), the Russell tick, the planning continuation's last pass — with `stale` when any stopped.
 
 **Observation.** `dispatch-diagnose` readings `idle-why` (the bins the watchdog counts executable beside their current
-intent) and `execution-check` (the lifecycle, the readiness backfill, launch-window timings and dispatch events).
-**Observation.** `dispatch-diagnose` reading `idle-why` lists the bins the watchdog counts executable beside their
-current intent (state, refusal, next attempt), so "idle capacity" is always one reading away from its cause.
+intent), `execution-check` (the lifecycle, the readiness backfill, launch-window timings, dispatch events, takeovers,
+held bins, continuation by hour) and `stale-ready` (ready queue work nobody claims, by what would have to claim it).
+An operator-held intent's 6 h backstop is spread across an hour by its id (`operatorBackstopMs`), so a restart does not
+re-ask the whole held set at once.
 ## 130. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.
 
 **Owner's root assignment, 2026-12-01** (`objectives/programs/coordinator/release-01.md`, verbatim; owner intent

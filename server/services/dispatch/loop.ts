@@ -138,6 +138,21 @@ export const OPERATOR_RESOLVED_KINDS: readonly string[] = [
 export const SCOPE_DEFER_MS = 6 * 60 * 60_000;
 
 /**
+ * The operator backstop for one intent: `SCOPE_DEFER_MS` plus up to an hour, fixed by the intent's id.
+ *
+ * Production, 2026-12-02 06:43Z: after a restart the ~1,100 operator-held intents were all re-asked inside one hour
+ * (580 NO_SURFACE_SERVES_THIS_PROJECT refusals), because they had been deferred together and their backstops came due
+ * together — the historical "hundreds of repeated dispatch attempts" pattern on a six-hour cadence. Spreading each
+ * intent across the hour by a stable hash keeps the backstop (a write still wakes it at once, through the re-arm) and
+ * turns the wave into a trickle. Stable rather than random, so a re-deferral of the same intent lands in the same slot.
+ */
+export function operatorBackstopMs(intentId: string): number {
+  let hash = 0;
+  for (let i = 0; i < intentId.length; i += 1) hash = (hash * 31 + intentId.charCodeAt(i)) >>> 0;
+  return SCOPE_DEFER_MS + (hash % 60) * 60_000;
+}
+
+/**
  * How long an intent whose bin has nothing claimable waits before it is asked
  * again. Short enough that work becoming claimable is picked up within a few
  * minutes; long enough that a packet waiting on a person writes a handful of
@@ -839,7 +854,7 @@ export async function dispatchTick(
         refusal: decision.refusal,
         message: decision.reason,
         retryAfterMs: waitsForOperator(decision.refusal)
-          ? (retryAfterMs ?? SCOPE_DEFER_MS)
+          ? (retryAfterMs ?? operatorBackstopMs(intent.id))
           : retryAfterMs,
       });
       result.deferred += 1;
