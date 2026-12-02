@@ -674,7 +674,7 @@ const INVENTORY_FIELDS = {
   evidence: { type: 'string', description: 'Row ids, run ids, file:line and verbatim reasons.' },
   root_cause: { type: 'string' },
   severity: { type: 'string', enum: ['BLOCKING', 'MAJOR', 'MINOR'] },
-  owner: { type: 'string', description: 'The owner component or files.' },
+  owner: { type: 'string', description: 'Who has taken the finding on (a session, a team). An owned finding is skipped by the director; an empty string clears it. Name the code in evidence or root_cause instead.' },
   verification_criteria: { type: 'string', description: 'What a verification must show for it to count as fixed.' },
   result: { type: 'string', description: 'What was done and what came of it.' },
   linked_candidate_id: { type: 'string', description: 'A register row (imp_…) commissioned for this finding.' },
@@ -748,7 +748,9 @@ const inventoryTool: McpTool = {
           evidence: optionalString(args, 'evidence'),
           rootCause: optionalString(args, 'root_cause'),
           severity: optionalString(args, 'severity'),
-          owner: optionalString(args, 'owner'),
+          // An empty owner clears it (`pick` reads '' as "none"): an owned finding is skipped by the
+          // director, so a finding filed with an owner by mistake must be releasable back to it.
+          owner: typeof args['owner'] === 'string' && args['owner'].trim() === '' ? '' : optionalString(args, 'owner'),
           verificationCriteria: optionalString(args, 'verification_criteria'),
           result: optionalString(args, 'result'),
           status: optionalString(args, 'status'),
