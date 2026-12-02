@@ -392,3 +392,22 @@ describe('release 02: an experiment conclusion is worth what code can check of i
     expect(citationExists('.', 'server/no/such/file.ts:3')).toBe(false);
   });
 });
+
+describe('release 02: the survey remembers what earlier runs established', () => {
+  it('re-investigates a resolved responsibility only after a week, and an undetermined one at most three times', async () => {
+    const { experimentDue, memoryKey } = await import('../bench/engineering/survey.ts');
+    const k = memoryKey('Coordinator', 'Owner reports are delivered at the cadence!');
+    expect(k).toBe('Coordinator::owner reports are delivered at the cadence');
+    const now = Date.parse('2026-12-10T00:00:00Z');
+    const m = { experiments: {} as Record<string, { status: string; at: string; tries: number; run: string }>, commissioned: {} };
+    expect(experimentDue(m, k, now)).toBe(true);
+    m.experiments[k] = { status: 'HOLDS', at: '2026-12-08T00:00:00Z', tries: 1, run: '1' };
+    expect(experimentDue(m, k, now)).toBe(false);
+    m.experiments[k] = { status: 'HOLDS', at: '2026-12-01T00:00:00Z', tries: 1, run: '1' };
+    expect(experimentDue(m, k, now)).toBe(true);
+    m.experiments[k] = { status: 'NOT_DETERMINABLE', at: '2026-12-09T00:00:00Z', tries: 2, run: '1' };
+    expect(experimentDue(m, k, now)).toBe(true);
+    m.experiments[k] = { status: 'NOT_DETERMINABLE', at: '2026-12-09T00:00:00Z', tries: 3, run: '1' };
+    expect(experimentDue(m, k, now)).toBe(false);
+  });
+});

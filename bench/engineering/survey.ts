@@ -342,6 +342,60 @@ export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibilit
   };
 }
 
+/**
+ * What earlier survey runs established, kept on the branch `engineering/survey-memory` (one JSON file the harness
+ * writes; nothing the model runs holds the token). A responsibility an experiment already resolved is not
+ * investigated again for a week; one that could not be determined is retried with a larger budget; an assignment
+ * already commissioned is not commissioned twice (§11: a failed attempt informs the next, nothing is repeated).
+ */
+export interface SurveyMemory {
+  experiments: Record<string, { status: string; at: string; tries: number; run: string }>;
+  commissioned: Record<string, { at: string; run: string; result: string }>;
+}
+
+const MEMORY_BRANCH = 'engineering/survey-memory';
+
+function remote(): string {
+  return `https://x-access-token:${process.env['GITHUB_TOKEN'] ?? ''}@github.com/${process.env['GITHUB_REPOSITORY'] ?? ''}`;
+}
+
+export function readMemory(): SurveyMemory {
+  const empty: SurveyMemory = { experiments: {}, commissioned: {} };
+  if (!process.env['GITHUB_TOKEN'] || !process.env['GITHUB_REPOSITORY']) return empty;
+  const r = sh(`git fetch -q "${remote()}" ${MEMORY_BRANCH} 2>/dev/null && git show FETCH_HEAD:memory.json`, {}, 120_000);
+  try {
+    const m = JSON.parse(r.out) as SurveyMemory;
+    return { experiments: m.experiments ?? {}, commissioned: m.commissioned ?? {} };
+  } catch {
+    return empty;
+  }
+}
+
+export function writeMemory(m: SurveyMemory): boolean {
+  if (!process.env['GITHUB_TOKEN'] || !process.env['GITHUB_REPOSITORY']) return false;
+  const dir = `/tmp/survey-memory-${process.pid}`;
+  const body = Buffer.from(JSON.stringify(m, null, 1)).toString('base64');
+  const r = sh(
+    `rm -rf ${dir} && mkdir -p ${dir} && cd ${dir} && git init -q && git checkout -q -b ${MEMORY_BRANCH} && echo ${body} | base64 -d > memory.json && git add memory.json && git -c user.email=incubation@brain -c user.name="Brain engineering survey" commit -qm "survey memory" && git push -q -f "${remote()}" ${MEMORY_BRANCH} 2>&1`,
+    {},
+    120_000,
+  );
+  return r.status === 0;
+}
+
+/** The key a responsibility is remembered under: its system and its words. */
+export function memoryKey(system: string, responsibility: string): string {
+  return `${system}::${responsibility.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 160)}`;
+}
+
+/** Whether an experiment is due: never resolved, resolved more than a week ago, or undetermined fewer than 3 times. */
+export function experimentDue(m: SurveyMemory, key: string, now = Date.now()): boolean {
+  const e = m.experiments[key];
+  if (!e) return true;
+  if (e.status === 'NOT_DETERMINABLE') return e.tries < 3;
+  return now - Date.parse(e.at) > 7 * 86_400_000;
+}
+
 async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | null, workflows: WorkflowHealth[], capacity: unknown) {
   const started = Date.now();
   const objective = objectiveText(spec);
@@ -388,6 +442,7 @@ async function main(): Promise<void> {
   const chat = chatFor(endpoint, fetch, 300_000);
   const started = Date.now();
 
+  const memory = readMemory();
   const brain = readBrainEvidence();
   const workflows = await readWorkflows([...new Set(systems.flatMap((s) => s.workflows))], process.env['GITHUB_REPOSITORY'] ?? '', process.env['GITHUB_TOKEN'] ?? '');
   console.log(`ENGINEERING-SURVEY-EVIDENCE ${JSON.stringify({ brain: brain ? { deficiencies: brain.deficiencies.length, inventory: brain.inventory.length, engineering: brain.engineering.length } : null, workflows: workflows.map((w) => `${w.name} ${w.failures}/${w.runs} failed, last ${w.last}`) })}`);
@@ -452,7 +507,7 @@ async function main(): Promise<void> {
   if (maxInvestigate > 0) {
     const { investigate } = await import('./investigate.ts');
     const { settle } = await import('./assignment.ts');
-    const experiments = assignments.filter((a) => a.route === 'EXPERIMENT');
+    const experiments = assignments.filter((a) => a.route === 'EXPERIMENT' && experimentDue(memory, memoryKey(a.system, a.intendedOutcome)));
     const bySystem = new Map<string, AssignmentRecord[]>();
     for (const a of experiments) bySystem.set(a.system, [...(bySystem.get(a.system) ?? []), a]);
     const picked: AssignmentRecord[] = [];
@@ -462,7 +517,9 @@ async function main(): Promise<void> {
     const done = await pool(picked, 3, async (a) => {
       const t0 = Date.now();
       const spec = SYSTEMS.find((x) => x.name === a.system)!;
-      const c = await investigate(a.intendedOutcome, `${a.governingObjective}\nImplementation: ${codeIndex(spec, '.', 60).join(', ')}`, process.cwd(), chat);
+      // An experiment that could not conclude before is retried with a larger budget, not repeated unchanged.
+      const before = memory.experiments[memoryKey(a.system, a.intendedOutcome)];
+      const c = await investigate(a.intendedOutcome, `${a.governingObjective}\nImplementation: ${codeIndex(spec, '.', 60).join(', ')}`, process.cwd(), chat, 16 + 8 * (before?.tries ?? 0));
       return { a, c, minutes: Math.round((Date.now() - t0) / 6000) / 10 };
     });
     for (const { a, c, minutes } of done) {
@@ -475,6 +532,8 @@ async function main(): Promise<void> {
       const label = c.status === 'HOLDS' ? 'IMPLEMENTED AND COMPONENT-TESTED (production behaviour not established)' : c.status;
       assignments[i] = settle(a, { outcome, durationMinutes: minutes, evidence: `${label}${c.downgraded ? ` (${c.downgraded})` : ''}: ${c.evidence} tests ${JSON.stringify(c.tests)} citations ${c.citations.join(', ')}`.slice(0, 1500), at: new Date().toISOString() });
       console.log(`ENGINEERING-EXPERIMENT ${JSON.stringify({ id: a.id, system: a.system, responsibility: a.intendedOutcome, minutes, ...c })}`);
+      const key = memoryKey(a.system, a.intendedOutcome);
+      memory.experiments[key] = { status: c.status, at: new Date().toISOString(), tries: (memory.experiments[key]?.tries ?? 0) + 1, run: process.env['GITHUB_RUN_ID'] ?? 'local' };
       if (c.status === 'DIVERGES' && c.ownerPaths.length && c.mechanism.trim().length >= 20) {
         const spec = SYSTEMS.find((x) => x.name === a.system)!;
         const files = codeIndex(spec);
@@ -508,7 +567,8 @@ async function main(): Promise<void> {
       continue;
     }
     let dispatched: unknown = null;
-    if (a.route === 'FACTORY' && commissioned < maxCommission && process.env['FLY_API_TOKEN']) {
+    const ckey = a.discovery.knownAs ?? memoryKey(a.system, a.intendedOutcome);
+    if (a.route === 'FACTORY' && commissioned < maxCommission && process.env['FLY_API_TOKEN'] && !memory.commissioned[ckey]) {
       dispatched = delegate({
         caseId: a.id,
         title: `${a.system}: ${a.problem}`.slice(0, 160),
@@ -521,9 +581,11 @@ async function main(): Promise<void> {
         runId: process.env['GITHUB_RUN_ID'] ?? 'local',
       });
       commissioned += 1;
+      memory.commissioned[ckey] = { at: new Date().toISOString(), run: process.env['GITHUB_RUN_ID'] ?? 'local', result: JSON.stringify(dispatched).slice(0, 300) };
     }
     console.log(`ENGINEERING-ASSIGNMENT ${JSON.stringify({ ...a, progress: dispatched ? 'DISPATCHED to Factory' : a.progress, results: dispatched ? [{ outcome: 'PENDING', durationMinutes: null, evidence: JSON.stringify(dispatched).slice(0, 400), at: new Date().toISOString() }] : [] })}`);
   }
+  const remembered = writeMemory(memory);
   const understood = results.filter((r) => r.parsed).length;
   console.log(
     `ENGINEERING-SURVEY-SUMMARY ${JSON.stringify({
@@ -535,6 +597,7 @@ async function main(): Promise<void> {
       byRoute: assignments.reduce<Record<string, number>>((m, a) => ((m[a.route] = (m[a.route] ?? 0) + 1), m), {}),
       refusedAtDispatch: refused.length,
       commissioned,
+      memory: { remembered, experiments: Object.keys(memory.experiments).length, commissioned: Object.keys(memory.commissioned).length },
     })}`,
   );
 }

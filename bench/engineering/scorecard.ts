@@ -12,6 +12,7 @@
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EVIDENCE_DIR } from './collect.ts';
+import { predictionError, type Actual, type Prediction } from './assignment.ts';
 
 interface Line {
   kind: string;
@@ -93,6 +94,34 @@ export function table(rows: Row[], previous: Map<string, Row> = new Map()): stri
   return [head, `|${'---|'.repeat(10)}`, ...lines].join('\n');
 }
 
+/** Every prediction recorded before work, beside what happened (§8): kept as written, compared by code. */
+export function predictions(evidence: Evidence[]): { settled: number; correct: number; overestimated: number; underestimated: number; unsettled: number; medianDurationErrorMinutes: number | null } {
+  const out = { settled: 0, correct: 0, overestimated: 0, underestimated: 0, unsettled: 0, medianDurationErrorMinutes: null as number | null };
+  const errors: number[] = [];
+  for (const e of evidence) {
+    for (const l of e.lines) {
+      if (l.kind !== 'ASSIGNMENT') continue;
+      const p = l.data['prediction'] as Prediction | undefined;
+      const results = (l.data['results'] as Actual[] | undefined) ?? [];
+      const last = results.at(-1);
+      if (!p || !last) continue;
+      const cmp = predictionError(p, last);
+      if (cmp.capability === 'UNSETTLED') {
+        out.unsettled += 1;
+        continue;
+      }
+      out.settled += 1;
+      if (cmp.capability === 'CORRECT') out.correct += 1;
+      else if (cmp.capability === 'OVERESTIMATED') out.overestimated += 1;
+      else out.underestimated += 1;
+      if (cmp.durationErrorMinutes !== null) errors.push(cmp.durationErrorMinutes);
+    }
+  }
+  errors.sort((a, b) => a - b);
+  out.medianDurationErrorMinutes = errors.length ? errors[Math.floor(errors.length / 2)]! : null;
+  return out;
+}
+
 function loadEvidence(dir = EVIDENCE_DIR): Evidence[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as Evidence);
@@ -106,7 +135,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const m = /<!-- rows (.*) -->\s*$/.exec(readFileSync(file, 'utf8').trim());
     if (m) for (const r of JSON.parse(m[1]!) as Row[]) previous.set(r.system, r);
   }
-  const out = table(rows, previous);
+  const out = `${table(rows, previous)}\n\nPredictions recorded before work, compared with what happened: ${JSON.stringify(predictions(loadEvidence()))}`;
   console.log(out);
   if (process.argv.includes('--write')) {
     appendFileSync(file, `\n\n## Snapshot ${new Date().toISOString()}\n\nComputed by \`bench/engineering/scorecard.ts\` from the survey runs in \`evidence/\`; parentheses show the change since the previous snapshot.\n\n${out}\n\n<!-- rows ${JSON.stringify(rows)} -->\n`);
