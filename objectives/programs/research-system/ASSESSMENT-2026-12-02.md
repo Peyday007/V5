@@ -23,7 +23,7 @@ Sources:
 | How many unique opportunities do we have? | **2,611** after removing 775 rows Brain itself marked as duplicates (3,386 rows in total). Another 508 share a title with an earlier one, so the number of distinct ideas is nearer **2,100** | [FACT] inventory |
 | How many are genuinely promising? | **1** carries a promising verdict (the Campo Brokers vehicle-auction access opening). A wider reading: **78** have payer, offer and price, fulfilment and payment all backed by evidence (re-read 10:29Z); none of them has been planned | [FACT] |
 | How many are weak or rejected? | **374** rejected or archived. Main reasons: freelance-marketplace listings this operation does not take (93), expired (85), capital too high (50), superseded by a better route. **2,029** more are held with research blocked | [FACT] |
-| How many are researched enough to build a plan around today? | **78** can carry a *conditional* plan whose unknowns are named, and **66** have demand, price, costs and acquisition all backed by evidence. The strict count (both at once) is **at most 66**; its exact figure is in the correction note | [FACT] run 46860584320; see the correction note below |
+| How many are researched enough to build a plan around today? | **78** can carry a *conditional* plan whose unknowns are named, and **66** have demand, price, costs and acquisition all backed by evidence. **31** have both at once — the strict count | [FACT] runs 46860584320 and 46899747685; see the correction note below |
 | How many are ready for testing or execution? | **1** marked READY (Campo). The planner reviewed it and **deferred** it as EXPLORATORY, because its offer, fulfilment, demand, acquisition and costs are estimates or unknown. **0** are executing | [FACT] |
 | What are our strongest opportunities? | Philadelphia lead-safe certification booking (a city mandate; 6,053 certificates in 3 months; named fulfiller; $79–$99); done-for-you email campaigns for small Shopify stores ($1,000); weekly building-permit report for sub-trades ($99/month); IFTA fuel-tax filing from ELD data ($99 per quarter, due 31 Jan 2027); Google Business Profile optimisation ($300). See §2 | [FACT] card fields; prices are published prices, not proof anyone pays *us* |
 | How much commercially useful information per day? | **849** accepted claims in the last 24 h (1,147 not accepted). 2 opportunities reached demand-price-costs-acquisition on evidence and 2 crossed the core-chain bar (re-read 10:29Z). Useful information that changed a decision: **not measured** (see E1) | [FACT] |
@@ -37,9 +37,9 @@ Sources:
 acquisition and costs under field names production cards do not use (they use `buyingEvidence`, `buyerVolume`,
 `access`, `directCosts` and `requiredCapital`), and it let an estimate field hide an evidence field for the same
 link. PR #1510 corrected both and is live. Re-read on production: **66** opportunities have demand, price, costs and
-acquisition all on evidence (was reported as 0), and **78** have the core chain on evidence (was 68). The inventory
-did not yet print how many have both at once, the strict plan-ready count; it is at most 66, and the count is
-added to the inventory and re-read after its deploy. The other figures in §1 are from the 07:20Z run and moved
+acquisition all on evidence (was reported as 0), and **78** have the core chain on evidence (was 68). The strict
+plan-ready count (both at once) was added to the inventory by PR #1517 and read on production in run 46899747685:
+**31** (1 new in the last 24 hours, 7 in 72 hours, 26 in seven days). The other figures in §1 are from the 07:20Z run and moved
 by under 2% in the re-read (2,631 unique, 375 rejected, 1 READY, 0 combinations).
 
 **What this assessment authorised:** nothing commercial. No spending, outside contact or execution.
@@ -60,7 +60,7 @@ items. Windows are by creation time.
 | Awaiting material evidence | 685 | 0 | 95 | 333 | 590 | Live, with open fragments or validation PENDING/RUNNING |
 | Demand, price, costs and acquisition established | 66 | 0 | 2 | 19 | 60 | All four links backed by EVIDENCE (re-read 10:29Z, run 46860584320) |
 | Core chain supported (payer, offer/price, fulfilment, payment) | 78 | 0 | 2 | 17 | 52 | All four core links backed by EVIDENCE (re-read 10:29Z) |
-| Enough to build a plan around now | 78 (conditional) / ≤ 66 (strict) | | | | | Core chain supported, or the handoff says SUPPORTED. Strict: all seven links |
+| Enough to build a plan around now | 78 (conditional) / 31 (strict) | 0 | 1 | 7 | 26 | Core chain supported, or the handoff says SUPPORTED. Strict: all seven links |
 | Ready for commercial testing | 1 | 0 | 0 | 0 | 0 | State READY |
 | Ready for or in execution | 0 | | | | | EXECUTING, DELIVERING or COLLECTED |
 | Combined with another opportunity | 0 | | | | | Appears with another opportunity in one plan revision |
