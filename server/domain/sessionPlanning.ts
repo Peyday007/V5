@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import type { PlanExecutor } from './planReady.ts';
 import type { EvidenceTier } from './quant.ts';
 import type { SourceRef } from './scenario.ts';
+import type { ArrangementComparison } from './planningAlternatives.ts';
 
 export type { PlanExecutor } from './planReady.ts';
 
@@ -136,8 +137,9 @@ export interface ContractTerms {
   /** Sources the owner said are not evidence (e.g. his own campaign history as demand evidence). */
   evidenceExclusions: string[];
   /**
-   * A financial-success requirement the owner configured above Brain's standing one (e.g. "95% sure"); absent or
-   * null = the standing requirement. Qualification reads the higher of the two, never the lower.
+   * A financial-success requirement the owner's words state (e.g. "95% sure"); absent or null = none. There is no
+   * standing requirement (F-04): it counts only when the contract's recorded words state a likelihood
+   * (`contractRequirement`), and the higher of it and the goal's own stated one is read, never the lower.
    */
   requiredProbability?: number | null;
 }
@@ -177,7 +179,7 @@ export interface StoredGoalTerms {
   exclusions?: string[];
   /** Whether the goal's words forbid the owner physical work (`readOwnerPhysicalWork`). */
   ownerPhysicalWork?: ContractTerms['ownerPhysicalWork'];
-  /** The higher of Brain's standing requirement and any the goal configures. */
+  /** The likelihood the goal's own words require (`requiredProbabilityFor`), or null when they state none. */
   requiredProbability?: number | null;
 }
 
@@ -260,13 +262,15 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
   const req = terms.requiredProbability;
   if (req !== undefined && req !== null && (!Number.isFinite(req) || req < 0 || req > 1)) out.push('requiredProbability: must be between 0 and 1, or null');
   else if (req != null && stored.requiredProbability != null && req < stored.requiredProbability - 1e-12) out.push(`requiredProbability: the contract's ${req} is below the goal's configured ${stored.requiredProbability}; a requirement is never lowered`);
+  // A likelihood the owner never stated is never inserted (F-04, INT-FINANCIAL-90): like a target, it needs the words.
+  else if (req != null && stored.requiredProbability === null && !(explanations.requiredProbability ?? '').trim()) out.push(`requiredProbability: the goal's words require no likelihood, the contract says ${req}; a probability requirement the owner did not state is never inserted — use null`);
   return out;
 }
 
-/** The probability a qualifying plan must reach: the highest of every configured requirement. */
-export function requiredProbabilityOf(...configured: (number | null | undefined)[]): number {
+/** The probability a qualifying plan must reach: the highest of every configured requirement, or null when none is configured. */
+export function requiredProbabilityOf(...configured: (number | null | undefined)[]): number | null {
   const valid = configured.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 1);
-  return valid.length ? Math.max(...valid) : Number.NaN;
+  return valid.length ? Math.max(...valid) : null;
 }
 
 // ------------------------------------------------------------------------------- plan revision
@@ -695,7 +699,8 @@ export type CheckCode =
   | 'OWNER_EXCLUSION'
   | 'FUNNEL_STAGE_MISMATCH'
   | 'FAILURE_UNGROUNDED'
-  | 'OWNER_ACTION_UNGROUNDED';
+  | 'OWNER_ACTION_UNGROUNDED'
+  | 'EXPLORATORY_OPENING_AS_SUPPORTED';
 
 export interface CheckProblem {
   code: CheckCode;
@@ -756,6 +761,7 @@ export const CHECK_BASIS: Record<CheckCode, BlockerBasis> = {
   FUNNEL_STAGE_MISMATCH: 'MISSING_EVIDENCE',
   FAILURE_UNGROUNDED: 'MISSING_EVIDENCE',
   OWNER_ACTION_UNGROUNDED: 'MISSING_EVIDENCE',
+  EXPLORATORY_OPENING_AS_SUPPORTED: 'MISSING_EVIDENCE',
 };
 
 /** A check problem with its ground: the code's default unless the case states its own. */
@@ -809,6 +815,11 @@ export interface BrainFacts {
   excludedSteps?: Record<string, string>;
   /** Research needs this goal's sessions have already researched or submitted (`PLANNING_RESEARCH`), by need id. */
   research?: string[];
+  /**
+   * Per opening: its readiness stage (`readinessStage`, F-05) — EXPLORATORY with the core links resting on an estimate
+   * or unknown, and `links`, the revision chain links those stand for. An executable plan carries each as missing.
+   */
+  readiness?: Record<string, { stage: 'EXPLORATORY' | 'SUPPORTED'; estimates: string[]; unknowns: string[]; links: string[] }>;
 }
 
 /** Whether a card's revenue text describes hourly pay for labour (a wage) rather than a price for an offer. */
@@ -917,13 +928,30 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
   // The session's chain judgement against Brain's: a difference in either direction carries its evidence-based reason,
   // so a link Brain establishes is never silently dropped and one Brain finds unestablished is never silently assumed.
   const stated = (id: string, link: string) => (r.disagreements ?? []).some((d) => d.opportunityId === id && d.link === link && d.reason.trim().length > 0);
+  // A link the opening's own readiness says rests on an estimate or is unknown (F-05) is legitimately marked missing.
+  const unestablished = (id: string, link: string) => brain?.readiness?.[id]?.stage === 'EXPLORATORY' && brain.readiness[id]!.links.includes(link);
   for (const c of r.chain ?? []) {
     const theirs = brain?.links?.[c.opportunityId];
     if (!theirs?.length) continue;
     for (const l of theirs) {
       const mineMissing = c.missing.includes(l.link);
-      if (l.ok && mineMissing && !stated(c.opportunityId, l.link)) add('CHAIN_DISAGREEMENT_UNSTATED', `you mark ${l.link} missing on ${c.opportunityId}, but Brain's planner establishes it ("${l.basis}"); state why the evidence does not support it in \`disagreements\`, or remove it from the chain`, c.opportunityId);
+      if (l.ok && mineMissing && !stated(c.opportunityId, l.link) && !unestablished(c.opportunityId, l.link)) add('CHAIN_DISAGREEMENT_UNSTATED', `you mark ${l.link} missing on ${c.opportunityId}, but Brain's planner establishes it ("${l.basis}"); state why the evidence does not support it in \`disagreements\`, or remove it from the chain`, c.opportunityId);
       if (!l.ok && !mineMissing && !stated(c.opportunityId, l.link)) add('CHAIN_DISAGREEMENT_UNSTATED', `you treat ${l.link} as established on ${c.opportunityId}, but Brain's planner does not ("${l.basis}"); state the evidence that establishes it in \`disagreements\`, or mark it missing`, c.opportunityId);
+    }
+  }
+
+  /*
+   * F-05 (research-system release 04): an EXPLORATORY opening may be planned on, but its estimated and unknown core links
+   * are unknowns to the plan. An executable plan presenting one as supported — its chain marking none of them missing —
+   * is refused; carrying them as missing makes it at most CONDITIONAL, which is exploratory planning.
+   */
+  if (r.stance === 'EXECUTABLE') {
+    for (const id of r.strategy.opportunityIds) {
+      const rd = brain?.readiness?.[id];
+      if (rd?.stage !== 'EXPLORATORY') continue;
+      const marked = new Set((r.chain ?? []).find((c) => c.opportunityId === id)?.missing ?? []);
+      const carried = rd.links.filter((l) => !marked.has(l));
+      if (carried.length) add('EXPLORATORY_OPENING_AS_SUPPORTED', `${id} is EXPLORATORY: ${[rd.estimates.length ? `${rd.estimates.join(', ')} rest(s) on an estimate` : '', rd.unknowns.length ? `${rd.unknowns.join(', ')} unknown` : ''].filter(Boolean).join('; ')}; an executable plan may not treat ${carried.join(', ')} as established — mark ${carried.length === 1 ? 'it' : 'them'} missing in its chain (the plan is then CONDITIONAL) or establish ${carried.length === 1 ? 'it' : 'them'} by evidence`, id);
     }
   }
 
@@ -1393,7 +1421,8 @@ export function certifiable(problems: readonly CheckProblem[]): boolean {
  */
 export interface FinancialAcceptance {
   status: string;
-  required: number;
+  /** The likelihood the owner's words require; null = none, and ACCEPTED then means the whole-plan evaluation found no gap. */
+  required: number | null;
   probability: { value: number; lowerBound: number; basis: string; sample: number } | null;
   /** The openings the accepted plan executes; null when nothing is accepted. */
   acceptedIds: string[] | null;
@@ -1430,7 +1459,8 @@ export interface RevisionForecastBinding {
 /** Whether a revision may be delivered as satisfying the owner's financial goal, and every reason it may not. */
 export interface FinancialQualification {
   qualifies: boolean;
-  required: number;
+  /** The likelihood required, or null when the owner's words require none: then the probability is reported, never compared. */
+  required: number | null;
   probability: FinancialAcceptance['probability'];
   /** Every reason, as text (the `detail` of each blocker, in order). */
   reasons: string[];
@@ -1453,8 +1483,9 @@ export function forecastGrounds(f: { gaps?: readonly string[]; grounds?: readonl
 export const QUALIFYING_BASES = ['TARGET_MET', 'EVIDENCED_PORTFOLIO', 'MEASURED_RECORD'] as const;
 
 /**
- * The owner's financial-success requirement (2026-11-28, RECOMMENDATION_POLICY.requiredProbability), applied to the
- * EXACT revision being published. Pure.
+ * The owner's financial-success conditions applied to the EXACT revision being published. Pure. A probability
+ * threshold applies only where the owner's words require a likelihood (INT-FINANCIAL-90; F-04): with none, the
+ * revision qualifies on structural soundness and its probability is reported beside it.
  *
  * A revision qualifies only when, together:
  * - it is the revision its recorded check judged (same digest), with no check problems, its cash collecting the target
@@ -1474,16 +1505,16 @@ export function financialQualification(input: {
   check: { digest: string; problems: readonly unknown[]; trace: Pick<CashTrace, 'collectedInWindowCents'> | null; brain: { completed: boolean; error: string | null; financial?: FinancialAcceptance | null; revisionEvaluation?: { gaps: readonly string[]; grounds?: readonly GroundedGap[] } } | null } | null;
   /** Null for a starter plan (no numerical target): the plan is judged on its evidence and execution, never on reach. */
   targetCents: number | null;
-  /** The highest configured requirement (`requiredProbabilityOf`); the contract's own and the forecast's are read too. */
-  required: number;
+  /** The highest owner-stated requirement (`requiredProbabilityFor`), or null for none; the forecast's own is read too. */
+  required: number | null;
 }): FinancialQualification {
   const { revision: r, check } = input;
   const blockers: GroundedGap[] = [];
   const block = (basis: BlockerBasis, detail: string, evidence: readonly string[] = []) => blockers.push(grounded(basis, detail, evidence));
   const financial = check?.brain?.financial ?? null;
-  const required = Math.max(input.required, financial?.required ?? 0);
+  const required = requiredProbabilityOf(input.required, financial?.required);
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
-  if (!Number.isFinite(required) || required < 0 || required > 1) block('SOFTWARE_LIMITATION', 'the required probability is invalid');
+  for (const one of [input.required, financial?.required]) if (one != null && (!Number.isFinite(one) || one < 0 || one > 1)) block('SOFTWARE_LIMITATION', 'the required probability is invalid');
   if (!check || check.digest !== r.digest) block('MISSING_EVIDENCE', 'no check of this exact revision');
   else {
     if (check.problems.length > 0) {
@@ -1521,7 +1552,7 @@ export function financialQualification(input: {
     const p = financial.probability;
     if (![p.value, p.lowerBound, p.sample].every(Number.isFinite) || p.lowerBound < 0 || p.value > 1 || p.lowerBound > p.value || p.sample < 1) block('SOFTWARE_LIMITATION', 'the probability has invalid bounds or sample size');
     if (!(QUALIFYING_BASES as readonly string[]).includes(p.basis)) block('MISSING_EVIDENCE', `the probability's basis ${p.basis} is not evidence of reaching the target`);
-    if (p.lowerBound < required) block('ADVERSE_EVIDENCE', `the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)} (a finding about this exact plan, not the goal)`, [financial.revisionForecast?.inputsKey ? `forecast:${financial.revisionForecast.inputsKey}` : `forecast:${p.basis}`]);
+    if (required !== null && p.lowerBound < required) block('ADVERSE_EVIDENCE', `the defensible lower bound is ${pct(p.lowerBound)}, under the required ${pct(required)} (a finding about this exact plan, not the goal)`, [financial.revisionForecast?.inputsKey ? `forecast:${financial.revisionForecast.inputsKey}` : `forecast:${p.basis}`]);
     if (p.basis !== 'TARGET_MET') {
       const bound = financial.revisionForecast;
       if (!bound || bound.revisionDigest !== r.digest || bound.contractDigest !== r.contractDigest || bound.scope !== 'WHOLE_PLAN') {
@@ -1553,6 +1584,11 @@ export const CONTINUATION_ACTIONS = [
   'EVALUATE_OPENING',
   /** An alternative a revision named without saying why it was not pursued. */
   'EVALUATE_ALTERNATIVE',
+  /**
+   * Every alternative the revision names is the strategy's own offer through another channel (F-15): compare a
+   * materially different arrangement among the openings held, or record why none is relevant.
+   */
+  'COMPARE_ARRANGEMENT',
   /** An open research question on a weighed opening. */
   'RESEARCH_QUESTION',
   /** Submitted research waiting for its independent verifier. */
@@ -1617,6 +1653,8 @@ export interface ContinuationFacts {
   stale: { revisionId: string; because: string[] } | null;
   attempts: ContinuationAttempt[];
   stopReviews: { stopKey: string; verdict: 'PASS' | 'REVISE'; reviewer: string; reasons: string; independent: boolean }[];
+  /** Whether the current revision compared arrangements or only channel variants (`compareArrangements`); absent, not read. */
+  arrangements?: ArrangementComparison | null;
   /**
    * Known critical structural defects of the current revision: what the instruction gate refused when an independent
    * reviewer passed it (release 03). Absent or empty: none known. Planning never stops while one remains.
@@ -1669,6 +1707,20 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
     if (alt.why.trim()) continue;
     const name = alt.title.trim().toLowerCase().replace(/\s+/g, ' ');
     actions.push(settle({ key: `alternative:${name}`, kind: 'EVALUATE_ALTERNATIVE', subject: alt.title, resolves: `file "${alt.title.slice(0, 120)}" as a route and weigh it, or state why it is not pursued`, why: 'an alternative named without a reason it is not pursued' }));
+  }
+  // F-15: alternatives that are only channel variants of the strategy's offer are one action, asked once per inputs.
+  const arr = f.arrangements;
+  if (f.revisionId && arr && (arr.status === 'CHANNEL_VARIANTS_ONLY' || arr.status === 'NO_ARRANGEMENT_COMPARED')) {
+    const subject = arr.candidates.map((c) => c.opportunityId).sort().join(',') || 'construct';
+    actions.push(settle({
+      key: `arrangement:${digestOf({ variants: [...arr.channelVariants].sort(), candidates: subject }).slice(0, 16)}`,
+      kind: 'COMPARE_ARRANGEMENT',
+      subject,
+      resolves: arr.candidates.length
+        ? `weigh an opening of a materially different arrangement (${arr.candidates.slice(0, 5).map((c) => `${c.opportunityId}${c.mechanism ? ` ${c.mechanism}` : ''}`).join(', ')}) as an alternative, or set it aside in \`excluded\` with an evidence-backed reason`
+        : 'name an alternative of a materially different arrangement (a different payer, offer or mechanism), or record in `alternatives` the reasoned comparison establishing none is relevant',
+      why: arr.reason,
+    }));
   }
   for (const q of f.questions) {
     const key = `research:${q.needId}:${q.occurrence}`;

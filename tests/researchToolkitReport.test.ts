@@ -56,10 +56,70 @@ describe('toolkitReading', () => {
     expect(r.questions.undirected).toBe(1);
     expect(r.stoppedByLink.map((s) => s.link)).toEqual(expect.arrayContaining(['offer and price', 'payment and settlement']));
     expect(r.decisionReady.ready.value).toBe(1);
-    expect(r.decisionReady.forecastDaysForAdvancing.value).toBeCloseTo(1 / (1 / 7));
+    // F-08 (audit 2026-12-01): a HOLD verdict is not an opening advancing toward READY, and the ready rate of one stage
+    // never divides a count from another. With no MODELED stage recorded the forecast is UNKNOWN and says why.
+    expect(r.decisionReady.forecastDaysForAdvancing.value).toBeNull();
+    expect(r.decisionReady.forecastDaysForAdvancing.kind).toBe('UNKNOWN');
+    expect(r.decisionReady.forecastDaysForAdvancing.source).toMatch(/MODELED/);
     expect(QUALIFYING_LINKS).toHaveLength(11);
   });
 });
+
+describe('stage-specific rates (research-system release 04, F-08)', () => {
+  const day = 86_400_000;
+  const ago = (d: number) => new Date(Date.parse(now) - d * day).toISOString();
+  const base = { now, reads: [], changes: [], claims: [], decisionValue: new Map(), answered: new Map(), taskMinutes: [] };
+
+  it('reproduces the 3,542-day shape: many HOLD verdicts over a slow ready rate give no forecast at all', () => {
+    // 506 held openings, one opening found ready in seven days: the old formula said 506 / (1/7) = 3,542 days.
+    const decisions = Array.from({ length: 506 }, (_, i) => ({ id: `d${i}`, opportunityId: `o${i}`, verdict: 'HOLD', reason: 'MISSING_FACTS', detail: null, reopenCondition: null, decidedAt: ago(3) }));
+    const r = toolkitReading({ ...base, needs: [], decisions, ready: [{ opportunityId: 'oR', at: ago(2) }] });
+    expect(r.decisionReady.forecastDaysForAdvancing.value).toBeNull();
+    expect(r.decisionReady.perDayLast7.value).toBeCloseTo(1 / 7);
+    // Three things, kept apart and labelled.
+    expect(r.rates.queueProcessing.label).toMatch(/queue processing/i);
+    expect(r.rates.decisionReady.label).toMatch(/decision-ready/i);
+    expect(r.rates.systemReadiness.value).toBeNull();
+    expect(r.rates.systemReadiness.source).toMatch(/not forecastable/);
+    // Every stage reports its own measured transitions with a sample size, or UNKNOWN naming the missing measurement.
+    const byStage = new Map(r.rates.stages.map((s) => [s.stage, s]));
+    expect(byStage.get('SCREENED')!.transitions).toBe(506);
+    expect(byStage.get('SCREENED')!.perDay.kind).toBe('MEASURED');
+    expect(byStage.get('READY_FOR_PLANNING')!.transitions).toBe(1);
+    expect(byStage.get('MODELED')!.perDay.kind).toBe('UNKNOWN');
+    expect(byStage.get('MODELED')!.perDay.source).toMatch(/no row records/);
+    expect(JSON.stringify(r)).not.toMatch(/3542|3,542/);
+  });
+
+  it('forecasts only from a measured stage rate with enough samples, and never from an interval between passes', () => {
+    const entries = [
+      ...['a', 'b', 'c', 'd'].map((id, i) => ({ opportunityId: id, stage: 'MODELED' as const, at: ago(6 - i) })),
+      ...['a', 'b', 'c'].map((id, i) => ({ opportunityId: id, stage: 'READY_FOR_PLANNING' as const, at: ago(4 - i) })),
+    ];
+    const r = toolkitReading({ ...base, needs: [], decisions: [], ready: [], stageEntries: entries, atStage: { MODELED: 6 } });
+    // 3 transitions into READY in 7 days = 3/7 per day; 6 openings at MODELED drain in 14 days at that rate.
+    expect(r.decisionReady.forecastDaysForAdvancing.kind).toBe('FORECAST');
+    expect(r.decisionReady.forecastDaysForAdvancing.value).toBeCloseTo(14);
+    expect(r.decisionReady.forecastDaysForAdvancing.source).toMatch(/3 measured/);
+    // Two transitions are too few to forecast from (the ≥3-sample rule the planning meter uses).
+    const thin = toolkitReading({ ...base, needs: [], decisions: [], ready: [], stageEntries: entries.slice(0, 6), atStage: { MODELED: 6 } });
+    expect(thin.decisionReady.forecastDaysForAdvancing.value).toBeNull();
+    expect(thin.decisionReady.forecastDaysForAdvancing.source).toMatch(/2 measured/);
+  });
+
+  it('measures queue processing from closed questions, separately from decision-ready openings', () => {
+    const needs = [0, 1, 2, 3].map((i) => ({ id: `n${i}`, opportunityId: `o${i}`, requestKey: `question:o${i}:price`, state: 'RESOLVED', blockedAction: 'x', createdAt: ago(5), resolvedAt: ago(i + 1) }));
+    const r = toolkitReading({ ...base, needs, decisions: [], ready: [] });
+    expect(r.rates.queueProcessing.perDay.value).toBeCloseTo(4 / 7);
+    expect(r.rates.queueProcessing.sample).toBe(4);
+    expect(r.rates.decisionReady.perDay.value).toBeNull();
+    expect(byStageOf(r, 'INVESTIGATING').transitions).toBe(4);
+  });
+});
+
+function byStageOf(r: ReturnType<typeof toolkitReading>, stage: string) {
+  return r.rates.stages.find((s) => s.stage === stage)!;
+}
 
 describe('figures across sources (release 02, item 9)', () => {
   it('keeps units and both values when sources disagree, flags it, and never averages', () => {

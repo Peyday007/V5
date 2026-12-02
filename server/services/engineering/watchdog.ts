@@ -46,8 +46,10 @@ export async function traceExecutableBins(now = new Date(), limit = 200) {
             d.state AS d_state, d.attempt_count AS d_attempts, d.last_error_kind AS d_error_kind, d.last_error AS d_error, d.next_attempt_at AS d_next, d.sent_at AS d_sent,
             (SELECT e.event_type FROM bin_events e WHERE e.bin_id = bins.id ORDER BY e.at DESC LIMIT 1) AS last_event,
             (SELECT e.at FROM bin_events e WHERE e.bin_id = bins.id ORDER BY e.at DESC LIMIT 1) AS last_event_at
-       FROM bins LEFT JOIN bin_dispatch d ON d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-      WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+       FROM (SELECT * FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}) bins
+       -- The dispatcher's predicates name bins' columns unqualified (state, …), so they are applied over bins alone:
+       -- beside bin_dispatch, "state" is ambiguous and Postgres refuses the whole trace.
+       LEFT JOIN bin_dispatch d ON d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
       ORDER BY bins.created_at ASC LIMIT ?`,
     [iso, iso, iso, iso, limit],
   );

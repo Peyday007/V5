@@ -2279,7 +2279,7 @@ async function main(): Promise<void> {
       console.log('');
       for (const c of r.categories) {
         const f = c.finished7d;
-        console.log(`  ${c.category.padEnd(22)} ${String(c.count).padStart(5)} queued  ${String(c.obsolete).padStart(4)} obsolete  tier ${c.tier}  7d: ${f.done} done (${f.useful} useful) ${f.failed} failed ${f.cancelled} cancelled`);
+        console.log(`  ${c.category.padEnd(22)} ${String(c.count).padStart(5)} queued  ${String(c.obsolete).padStart(4)} obsolete  tier ${c.tier}  7d: ${f.done} done (${f.useful} with a decision impact, ${f.unmeasured} unmeasured) ${f.failed} failed ${f.cancelled} cancelled`);
         console.log(`    ${c.purpose}. ${c.contribution}`);
         console.log(`    priority: ${Object.entries(c.byPriority).map(([k, v]) => `${k} ${v}`).join(', ')}`);
       }

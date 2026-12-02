@@ -45,7 +45,7 @@ export interface PlanReadyFacts {
   verdict: string;
   acceptance: {
     status: string;
-    required: number;
+    required: number | null;
     probability: { value: number; lowerBound: number; basis: string; sample: number; note: string } | null;
     accepted: { label: string; opportunityIds: string[] } | null;
     sentence: string;
@@ -213,7 +213,7 @@ export function planReady(f: PlanReadyFacts): { ready: boolean; conditions: Reco
           : null,
     DEFENSIBLE_UNCERTAINTY: !p
       ? 'no probability'
-      : p.lowerBound < f.acceptance.required
+      : f.acceptance.required !== null && p.lowerBound < f.acceptance.required
         ? `lower bound ${p.lowerBound} under the required ${f.acceptance.required}`
         : p.sample <= 0
           ? 'no sample behind the probability'

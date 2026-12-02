@@ -16,7 +16,7 @@
  * → plan (goal id) → commercial outcome (outcome / deal id).
  */
 import { epistemicStatusOf, type ClaimEvidence, type EpistemicStatus } from './researchIntegrity.ts';
-import { screeningPerformance, type ScreeningOutcome } from './researchFunnel.ts';
+import { FUNNEL_STAGES, screeningPerformance, type FunnelStage, type ScreeningOutcome } from './researchFunnel.ts';
 import { derived as derivedFigure, measured as measuredFigure, unknown as unknownFigure, type Figure } from './planningCycle.ts';
 
 export interface FragmentRow {
@@ -412,6 +412,14 @@ export function toolkitReading(input: {
   ready: ReadonlyArray<{ opportunityId: string; at: string }>;
   /** Fragments' active minutes (completed work), for time per task. */
   taskMinutes: readonly number[];
+  /**
+   * When an opening entered each funnel stage, where a caller has the rows that record it. Absent, the stages the
+   * other inputs date are read from them (SCREENED: the screening decision; INVESTIGATING: the first question raised
+   * on the opening; READY_FOR_PLANNING: the first pass that found it ready) and the rest are UNKNOWN.
+   */
+  stageEntries?: ReadonlyArray<{ opportunityId: string; stage: FunnelStage; at: string }>;
+  /** How many openings sit at each stage now, where a caller has counted them. */
+  atStage?: Partial<Record<FunnelStage, number>>;
 }) {
   const single = input.reads.filter((r) => !r.batch);
   const batches = input.reads.filter((r) => r.batch).map((r) => r.batch!);
@@ -456,11 +464,12 @@ export function toolkitReading(input: {
   const contested = input.claims.filter((c) => c.contradiction_state === 'CONTESTED').length;
   const rejected = input.claims.filter((c) => !c.accepted).length;
   const staleFromChange = input.changes.reduce((n, c) => n + c.invalidated.length, 0);
-  // Decision-ready openings: the measured rate over the last 7 days, and what it predicts for the openings advancing now.
-  const weekAgo = Date.parse(input.now) - 7 * 86_400_000;
+  // Decision-ready openings: the measured rate over the last 7 days. What it predicts is decided by `stageRates`,
+  // which divides only a stage's own count by that stage's own measured rate (F-08).
+  const weekAgo = Date.parse(input.now) - RATE_WINDOW_DAYS * 86_400_000;
   const recentReady = input.ready.filter((r) => Date.parse(r.at) >= weekAgo).length;
-  const advancing = [...latestVerdict.values()].filter((d) => /PRIORITIZE|ADVANCE|HOLD/i.test(d.verdict)).length;
-  const perDay = recentReady / 7;
+  const perDay = recentReady / RATE_WINDOW_DAYS;
+  const rates = stageRates({ now: input.now, needs: input.needs, decisions: input.decisions, ready: input.ready, stageEntries: input.stageEntries, atStage: input.atStage });
   return {
     reads: {
       network: measured(network, 'SOURCE_READ rows read from the network'),
@@ -492,7 +501,107 @@ export function toolkitReading(input: {
     decisionReady: {
       ready: measured(input.ready.length, 'openings a research funnel pass found ready for planning'),
       perDayLast7: derived(input.ready.length ? perDay : null, 'openings first found ready in the last 7 days ÷ 7', 'per day'),
-      forecastDaysForAdvancing: derived(perDay > 0 ? advancing / perDay : null, 'openings prioritized, advancing or held ÷ the 7-day ready rate (a queue rate, not a readiness date)', 'days'),
+      forecastDaysForAdvancing: rates.forecastToReady,
     },
+    rates,
+  };
+}
+
+/** The window every stage rate is measured over. */
+export const RATE_WINDOW_DAYS = 7;
+/** The planning meter's rule (`forecastCompletion`): no forecast from fewer than three measured samples. */
+export const MIN_RATE_SAMPLES = 3;
+
+type StageFigure = Figure;
+const unknownStage = (why: string): StageFigure => unknownFigure('per day', why);
+
+/**
+ * Stage-specific measured rates (research-system release 04, F-08). The old forecast divided every opening with a
+ * PRIORITIZE, ADVANCE or HOLD verdict by the 7-day rate at which openings became ready — a count from one population
+ * over a rate from another, which read 3,542 days on production. Here three things are kept apart and labelled:
+ *
+ *  - **queue processing** — research questions closed per day (work done, never openings qualified);
+ *  - **decision-ready openings** — openings first found READY_FOR_PLANNING per day;
+ *  - **system readiness** — not forecastable from either: it is judged against the owner's objective, not throughput.
+ *
+ * Each funnel stage reports the transitions into it measured over the window, with the sample size, or UNKNOWN naming
+ * the measurement that is missing. A forecast exists only for the stage before READY_FOR_PLANNING, as that stage's own
+ * count over its own measured exit rate, and only with ≥3 samples. No completion date is ever derived from an average
+ * interval between passes. Pure.
+ */
+export function stageRates(input: {
+  now: string;
+  needs: readonly NeedRow[];
+  decisions: readonly DecisionRow[];
+  ready: ReadonlyArray<{ opportunityId: string; at: string }>;
+  stageEntries?: ReadonlyArray<{ opportunityId: string; stage: FunnelStage; at: string }> | undefined;
+  atStage?: Partial<Record<FunnelStage, number>> | undefined;
+}) {
+  const since = Date.parse(input.now) - RATE_WINDOW_DAYS * 86_400_000;
+  // First entry per opening per stage, from the caller's rows or the ones the other inputs date.
+  const firstEntry = new Map<FunnelStage, Map<string, string>>();
+  const sourceOf = new Map<FunnelStage, string>();
+  const enter = (stage: FunnelStage, id: string, at: string) => {
+    const m = firstEntry.get(stage) ?? new Map<string, string>();
+    if (!m.has(id) || at < m.get(id)!) m.set(id, at);
+    firstEntry.set(stage, m);
+  };
+  if (input.stageEntries) {
+    for (const e of input.stageEntries) enter(e.stage, e.opportunityId, e.at);
+    for (const s of FUNNEL_STAGES) if (firstEntry.has(s)) sourceOf.set(s, 'recorded stage entries');
+  } else {
+    for (const d of input.decisions) enter('SCREENED', d.opportunityId, d.decidedAt);
+    if (input.decisions.length) sourceOf.set('SCREENED', 'cash_decisions.decided_at (current decisions: a re-screened opening counts at its latest screening)');
+    for (const n of input.needs) if (n.opportunityId) enter('INVESTIGATING', n.opportunityId, n.createdAt);
+    if (input.needs.some((n) => n.opportunityId)) sourceOf.set('INVESTIGATING', 'cash_needs.created_at: the first question raised on the opening');
+    for (const r of input.ready) enter('READY_FOR_PLANNING', r.opportunityId, r.at);
+    if (input.ready.length) sourceOf.set('READY_FOR_PLANNING', 'RESEARCH_FUNNEL_PASS ready lists: the first pass that found the opening ready');
+  }
+  const missing: Record<FunnelStage, string> = {
+    SIGNAL: 'no row read here records when an opening was discovered (cash_opportunities.created_at is not in this reading)',
+    SCREENED: 'no screening decision is in this reading',
+    INVESTIGATING: 'no question raised on an opening is in this reading',
+    MODELED: 'no row records when an opening entered MODELED (its evidence card became complete); smallest calibration: record the stage entry time on the funnel pass',
+    READY_FOR_PLANNING: 'no funnel pass has found an opening ready',
+  };
+  const stages = FUNNEL_STAGES.map((stage, i) => {
+    const from = i > 0 ? FUNNEL_STAGES[i - 1]! : null;
+    const entries = firstEntry.get(stage);
+    const source = sourceOf.get(stage);
+    if (!entries || !source) return { stage, from, transitions: null as number | null, sample: 0, perDay: unknownStage(`${stage}: ${missing[stage]}`) };
+    const n = [...entries.values()].filter((at) => Date.parse(at) >= since).length;
+    return { stage, from, transitions: n, sample: n, perDay: measuredFigure(n / RATE_WINDOW_DAYS, 'per day', `transitions ${from ?? 'discovery'} → ${stage} in the last ${RATE_WINDOW_DAYS} days ÷ ${RATE_WINDOW_DAYS} (n = ${n}; ${source})`) };
+  });
+  const ready = stages.find((s) => s.stage === 'READY_FOR_PLANNING')!;
+  const before = 'MODELED' as const;
+  const waiting = input.atStage?.[before];
+  let forecastToReady: Figure;
+  if (ready.transitions === null) forecastToReady = unknownFigure('days', `no forecast: the ${before} → READY_FOR_PLANNING rate is unmeasured (${missing.READY_FOR_PLANNING})`);
+  else if (waiting === undefined || !firstEntry.has(before)) forecastToReady = unknownFigure('days', `no forecast: ${missing[before]}, so neither how many openings wait at ${before} nor their exit rate is measured; held or prioritized verdicts are not openings advancing`);
+  else if (ready.sample < MIN_RATE_SAMPLES) forecastToReady = unknownFigure('days', `no forecast: ${ready.sample} measured ${before} → READY_FOR_PLANNING transition(s) in ${RATE_WINDOW_DAYS} days; ${MIN_RATE_SAMPLES} are needed`);
+  else forecastToReady = { value: Math.round((waiting / ready.perDay.value!) * 10) / 10, unit: 'days', kind: 'FORECAST', source: `${waiting} openings at ${before} ÷ ${ready.perDay.value!.toFixed(2)} per day into READY_FOR_PLANNING (${ready.sample} measured transitions, ${RATE_WINDOW_DAYS} days): when the openings already modeled are handed over at the measured rate — a stage drain, not a system readiness date` };
+
+  const closed = input.needs.filter((n) => n.resolvedAt && Date.parse(n.resolvedAt) >= since).length;
+  const everClosed = input.needs.some((n) => n.resolvedAt);
+  return {
+    windowDays: RATE_WINDOW_DAYS,
+    stages,
+    queueProcessing: {
+      label: 'queue processing: research questions closed per day (work done, not openings qualified)',
+      sample: closed,
+      perDay: everClosed || input.needs.length ? measuredFigure(closed / RATE_WINDOW_DAYS, 'per day', `cash_needs resolved in the last ${RATE_WINDOW_DAYS} days ÷ ${RATE_WINDOW_DAYS} (n = ${closed})`) : unknownStage('no research question is in this reading'),
+    },
+    decisionReady: {
+      label: 'decision-ready openings: openings first found READY_FOR_PLANNING per day',
+      sample: ready.sample,
+      perDay: ready.transitions === null ? unknownStage(missing.READY_FOR_PLANNING) : ready.perDay,
+    },
+    systemReadiness: {
+      label: 'system readiness',
+      value: null,
+      kind: 'UNKNOWN' as const,
+      source: 'not forecastable from queue or stage rates: readiness is judged against the owner objective\'s requirements (INT-PLANNER-READINESS), and an average interval between funnel passes establishes no expected or conservative completion date',
+    },
+    forecastToReady,
   };
 }
