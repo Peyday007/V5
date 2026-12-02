@@ -353,3 +353,12 @@ describe('a coordinator silence is the supervisor\'s to recover, and the owner\'
     expect(shouldEscalate(f('2026-12-02T04:00:00Z'), '2026-12-02T06:44:00Z', EXISTING_OWNER_CADENCE)).toBe(true);
   });
 });
+
+describe('a readiness forecast is internally consistent', () => {
+  it('its p90 bound is never below its estimate (2026-12-02: "about 5.6 days … p90 bound 0.1 days")', async () => {
+    const { readinessTimeline } = await import('../server/domain/coordinator.ts');
+    const t = readinessTimeline({ id: 'PLANNING_READINESS', title: 'Planning', governed: true, openDefects: 4, repairCycles: [179, 179, 179], verifiedLast7d: 5, nowIso: '2026-12-02T11:20:00Z' });
+    const m = /about ([\d.]+) days .*p90 bound ([\d.]+) days/.exec(t.statement)!;
+    expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]));
+  });
+});

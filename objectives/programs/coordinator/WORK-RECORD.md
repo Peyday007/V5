@@ -25,7 +25,7 @@ and append-only rows do not already give (restart-safe schedule derived from row
 ## 2. Governing objectives (read from `owner_intents`, never imported across)
 
 - PLANNING_SYSTEM — `INT-PLANNING-SYSTEM` v2, `INT-PLANNER-READINESS` v2.
-- RESEARCH_SYSTEM — `INT-RESEARCH-SYSTEM` v1, registered by the research session (PR #1477, merged 2026-12-01
+- RESEARCH_SYSTEM — (at the first pass: RESEARCH_SYSTEM — **no registered intent**, reported as a gap with an owner; resolved:) `INT-RESEARCH-SYSTEM` v1, registered by the research session (PR #1477, merged 2026-12-01
   during this work); the coordinator matched it by id with no change. Before that merge it showed NO_GOVERNING_INTENT
   (owner REFEREE), as the research audit of 2026-12-01 had found.
 - COMMERCIAL_GOAL — each live REVENUE_DIRECT goal's own row; `INT-FINANCIAL-90` only binds a goal that asks for it.
@@ -221,3 +221,25 @@ the Agents/operator deploy restarting the Brain on every run by rotating its key
   margin was one second — a pass is not started within ten minutes of the last and takes minutes under database
   contention, so a report can still land after :15 on a slow hour; the next delivery then carries it, and the coordinator
   reports the late one as UNKNOWN rather than delivered.
+
+## 9. Final state (2026-12-02 ~11:50 UTC)
+
+- **Constraints kept.** No spending, no capacity purchased, no paid infrastructure, no account created, no outside
+  party contacted, no commercial execution: every change was code, tests, records and reads through the existing
+  owner channel (`session_01QF5Tk69LyLQTvY71zyqeDz`, delivery task `trig_0132Uefnherqr3nBMjNioER9`, hourly).
+- **Released, serving.** #1480, #1496, #1502, #1505, #1508, #1513 (coordinator); 08fbbbb verified on Fly 10:19, the
+  11:15 delivery on time; production's coordinator tests repaired after #1518 by #1524 (another session) — the
+  stagnation-from-start repair this session had prepared was dropped as a duplicate; #1523 (forecast bound) follows.
+- **Demonstrated on production:** serving revision and process; research "busy, not starved" with the controller's
+  hold named; planning's real blocker (1,154 routine intents, NO_SURFACE_SERVES_THIS_PROJECT, an operator write) in
+  both the coordinator and the direct capacity reading; one escalation per episode; a recoverable coordinator silence
+  not escalated; restart between generation and delivery read as UNKNOWN then DELIVERED; on-time hourly delivery;
+  Hermes runs reaching their tools, failures named by cause (model output limit, run lost to a restart).
+- **Not demonstrated / unverified:** a planning goal of the glass ball advancing to a new revision end to end (the
+  routine surface is blocked); a 30-minute cadence in use (offset task exists, disabled — the scheduler refuses
+  sub-hour crons); the forecast-bound fix on production until #1523 is released; the one-second margin of the 11:00
+  report.
+- **Blockers and owners.** NO_SURFACE_SERVES_THIS_PROJECT — the execution owner (scheduling session), an operator
+  write; four Caleb routine surfaces (3-A…3-D) and Factory surface 1 need their account holder to reconnect Brain;
+  two research packets await a person's plan approval; the referee owes verdicts on two published plans
+  (PUBLISHED_UNREFEREED) and rejected a third — the instruction referee.
