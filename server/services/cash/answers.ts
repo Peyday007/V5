@@ -204,6 +204,11 @@ export interface ResearchApplication {
   unanswered: UnansweredResearch[];
   /** Pathway construction rounds' answers put on the opening that asked (`applyPathwayAnswers`). */
   pathways?: PathwayAnswer[];
+  /**
+   * Accepted claims a need's research produced that no field took because another claim already answered it: owed to no
+   * open question or field, retained for reuse (F-12) — reported, never a broken handoff.
+   */
+  retained?: Array<{ needId: string; opportunityId: string; claimIds: string[] }>;
 }
 
 function clamp(text: string, max: number): string {
@@ -346,9 +351,21 @@ export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' 
   // Each accepted claim set owed to an opening's field, judged after the pass (F-12): applied, refused with its reason,
   // or a broken handoff.
   const handoffs: ResearchHandoff[] = [];
-  const judged = (assessed: ResearchAssessment, applied: boolean) => {
+  const judged = (assessed: ResearchAssessment, applied: boolean, appliedClaimId: string | null = null) => {
     const reason = out.unanswered.find((u) => u.needId === assessed.need.id) ?? null;
-    handoffs.push({ ref: assessed.need.id, opportunityId: assessed.opportunity.id, field: assessed.field, claimIds: assessed.supporting.map((c) => c.id), applied, unanswered: reason ? { state: reason.state, detail: reason.detail } : null });
+    if (!applied || !appliedClaimId) {
+      // Nothing reached the card: every accepted claim stays owed to the field (applied, refused with a reason, or broken).
+      handoffs.push({ ref: assessed.need.id, opportunityId: assessed.opportunity.id, field: assessed.field, claimIds: assessed.supporting.map((c) => c.id), applied, unanswered: reason ? { state: reason.state, detail: reason.detail } : null });
+      return;
+    }
+    // The field took one claim: that is the handoff. The others answered a question already answered — owed to no open
+    // question or field now, they are retained for reuse (F-12), which is a reported outcome, not a broken handoff.
+    handoffs.push({ ref: assessed.need.id, opportunityId: assessed.opportunity.id, field: assessed.field, claimIds: [appliedClaimId], applied: true, unanswered: null });
+    const rest = assessed.supporting.map((c) => c.id).filter((id) => id !== appliedClaimId);
+    if (rest.length) {
+      handoffs.push({ ref: assessed.need.id, opportunityId: assessed.opportunity.id, field: null, claimIds: rest, applied: false, unanswered: null });
+      (out.retained ??= []).push({ needId: assessed.need.id, opportunityId: assessed.opportunity.id, claimIds: rest });
+    }
   };
   for (const assessed of await assessResearch(projectId)) {
     if (assessed.state !== 'ANSWERED') {
@@ -440,7 +457,7 @@ export async function applyResearchAnswers(projectId: string, cycle: 'PLANNING' 
       field: assessed.field,
       claimId: claim.id,
     });
-    judged(assessed, true);
+    judged(assessed, true, claim.id);
   }
   // A pathway construction's round asked with no need: its answers return to the opening that asked (§93).
   const pathways = await applyPathwayAnswers(projectId, handoffs);
