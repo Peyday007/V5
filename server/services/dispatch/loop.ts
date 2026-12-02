@@ -1252,9 +1252,11 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
       .finally(() => {
         running = false;
         settle(tick);
+        // Supervision reads the database, so it runs when a tick settles, never beside a hung one (§129; 2026-12-02:
+        // the coordinator's report-due check stacked statements behind a stuck tick and dispatchTickStuck saw them).
+        superviseCoordinatorFromDispatch();
       });
     current = tick;
-    superviseCoordinatorFromDispatch();
   }, Math.max(1_000, intervalMs));
   timer.unref?.();
 }
