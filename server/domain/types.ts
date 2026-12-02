@@ -542,6 +542,15 @@ export const EVENT_TYPES = [
   'OWNER_PLAN_READY_NOTIFIED',
   // The hourly operations report waiting for the owner's conversation (operator/operationsReport.ts).
   'OWNER_OPERATIONS_REPORT',
+  // The shared coordinator (§130): its owner report and escalations (owner notices), and its own append-only acts.
+  'OWNER_COORDINATION_REPORT',
+  'OWNER_COORDINATION_ESCALATION',
+  'COORDINATION_FINDING',
+  'COORDINATION_RESUME',
+  'COORDINATION_STATUS',
+  'COORDINATION_CADENCE',
+  'COORDINATION_PASS',
+  'COORDINATION_CLOSED',
   /*
    * Queued research ideas taken out of scheduling because the rows show them
    * obsolete — their question withdrawn or answered, their opening closed or a

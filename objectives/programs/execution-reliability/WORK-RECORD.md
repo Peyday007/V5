@@ -90,3 +90,23 @@ abandoned past a hung bound; §129 lists every shipped change. Also fixed from i
 move the re-arm watermark; supervision reads this instance's own liveness; long-deferred intents count again.
 Open from its findings: section 5 (execution defects routed through failure memory and resumed after repair) and
 section 8 journeys proven on production.
+
+## 7. Production after the release (e4c6e36, deployed 2026-12-02 01:42Z; hosted verification passed before and after restart)
+
+MEASURED, dispatch-diagnose `execution-check` runs 46789879176 (01:46Z) and 46790802164 (01:53Z), and
+`brain_operator_capacity` 01:48Z:
+
+| reading | before (2026-12-01) | after |
+|---|---|---|
+| bins counted executable with no dispatch intent (`idle-why`) | 61 (21:33Z), 112 (00:59Z) | 21 (01:47Z, all now with due intents) → 1 (01:54Z) |
+| dispatch intents created per hour | — | 122–126 |
+| fires sent / sessions arrived per hour | 2–7 (sent-by-hour, 12-01) | 7/7 (01:46Z) → 11/11 (01:53Z) |
+| ROUTINES running | 0 of 12 | 7 of 12 |
+| `nextLaunchable(20)` | 161.9 s | 27.9 s → 26.6 s (readiness backfill under way: 228 derived by 01:53Z) |
+| `brain_operator_capacity` | no reading (timeouts; "Brain holds no earlier reading") | LIVE in < 20 s, with `execution` |
+| boot redrive after the deploy restart | — | DISPATCH_BOOT_RECOVERY:REDRIVEN=4 |
+| accepted work, 24 h (both glass balls) | unmeasured | research: FRAGMENT 401, VERIFY 209, AUDIT 234, SYNTHESIZE 81, PLAN 38; planning: PLAN_VERIFY 3, PLAN_CONTINUE 3, PLAN_REVIEW 1 |
+
+Found by the new reading and repaired in the next release: two research packets (orc_897e2266… PLANNING since
+11-17, orc_cf3ac10f… since 11-24) wait for a person to approve their plan and read as missed wakeups; they are now
+counted as blocked on plan approval and listed as owner interventions.

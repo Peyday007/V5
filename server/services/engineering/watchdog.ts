@@ -454,12 +454,14 @@ export interface ExecutionLifecycle {
     /** Of those, idle past the sweep's own window: a missed wakeup the reconciliation has not caught — a defect. */
     packetsPastSweepWindow: number;
     sweepWindowMinutes: number;
+    /** Live packets idle on a plan only a person may approve: BLOCKED on that authority, listed in ownerInterventions. */
+    packetsAwaitingPlanApproval: number;
   };
   /**
    * What needs a person, derived from the rows Brain already keeps: quarantines Brain has stopped probing by itself
    * (`autoRecoveryExhausted`), and work held only for an operator's write (BLOCKED deferrals). Empty means nothing does.
    */
-  ownerInterventions: Array<{ kind: 'SURFACE_RECOVERY_EXHAUSTED' | 'OPERATOR_WRITE'; subject: string; detail: string }>;
+  ownerInterventions: Array<{ kind: 'SURFACE_RECOVERY_EXHAUSTED' | 'OPERATOR_WRITE' | 'PLAN_APPROVAL'; subject: string; detail: string }>;
   supervision: {
     /** Newest liveness any instance's dispatch tick wrote. */
     dispatchAliveAt: string | null;
@@ -552,17 +554,22 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
 
   const { PACKET_STALL_WINDOW_MS } = await import('../research/packetRunner.ts');
   const liveStatuses = ['PLANNING', 'RESEARCHING', 'VERIFYING', 'SYNTHESIZING', 'AUDITING', 'AWAITING_REPAIR'];
-  const idlePackets = async (before: string) =>
-    n(
-      await db.get<{ n: number | string }>(
-        `SELECT COUNT(*) AS n FROM research_orchestrations o
-          WHERE o.status IN (${liveStatuses.map(() => '?').join(', ')}) AND o.updated_at < ?
-            AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.orchestration_id = o.id AND w.state IN ('QUEUED','LEASED'))`,
-        [...liveStatuses, before],
-      ),
+  // A packet whose plan waits for a person's approval is blocked on that authority, not owed a wakeup: the packet
+  // runner returns "a person to approve N proposed fragment(s)" for it and leaves it PLANNING (production 2026-12-02:
+  // orc_897e2266… since 11-17 and orc_cf3ac10f… since 11-24 read as missed wakeups until this split).
+  const awaitingApprovalSql = `EXISTS (SELECT 1 FROM research_fragments f WHERE f.orchestration_id = o.id AND f.status = 'PLANNED')`;
+  const idlePackets = async (before: string, approval: boolean) =>
+    db.all<{ id: string }>(
+      `SELECT o.id AS id FROM research_orchestrations o
+        WHERE o.status IN (${liveStatuses.map(() => '?').join(', ')}) AND o.updated_at < ?
+          AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.orchestration_id = o.id AND w.state IN ('QUEUED','LEASED'))
+          AND ${approval ? '' : 'NOT '}${awaitingApprovalSql}
+        LIMIT 200`,
+      [...liveStatuses, before],
     );
-  const packetsAwaitingAdvance = await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString());
-  const packetsPastSweepWindow = await idlePackets(new Date(now.getTime() - PACKET_STALL_WINDOW_MS).toISOString());
+  const packetsAwaitingAdvance = (await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString(), false)).length;
+  const packetsPastSweepWindow = (await idlePackets(new Date(now.getTime() - PACKET_STALL_WINDOW_MS).toISOString(), false)).length;
+  const awaitingApproval = await idlePackets(new Date(now.getTime() - 30 * 60_000).toISOString(), true);
 
   const alive = await db.get<{ at: string | null }>('SELECT MAX(alive_at) AS at FROM runtime_liveness');
   // And this process's own row: a healthy second instance must not hide a stalled one.
@@ -590,6 +597,9 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     }
   } catch {
     /* the fleet reading is evidence, not a precondition */
+  }
+  for (const one of awaitingApproval.slice(0, 20)) {
+    ownerInterventions.push({ kind: 'PLAN_APPROVAL', subject: one.id, detail: 'A research packet whose proposed fragments wait for a person to approve the plan (no envelope or research goal authorizes it).' });
   }
   for (const one of deferred.filter((d) => d.disposition === 'BLOCKED')) {
     ownerInterventions.push({ kind: 'OPERATOR_WRITE', subject: one.refusal, detail: `${one.intents} intent(s) wait for ${one.nextTransitionOwner}` });
@@ -624,6 +634,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       packetsAwaitingAdvance,
       packetsPastSweepWindow,
       sweepWindowMinutes: Math.round(PACKET_STALL_WINDOW_MS / 60_000),
+      packetsAwaitingPlanApproval: awaitingApproval.length,
     },
     supervision: {
       dispatchAliveAt,

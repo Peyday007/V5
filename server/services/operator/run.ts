@@ -260,6 +260,22 @@ export interface OperatorResult {
   error: string | null;
   /** What the operator app saw when it first reached Brain's MCP door. */
   preflight?: string | null;
+  /** What Hermes itself logged about its MCP connection (the operator app's stderr lines that mention it). */
+  mcpLog?: string[];
+}
+
+/**
+ * A run that reached none of its Brain operator tools directed nothing, whatever its report says (production
+ * 2026-12-01: opr_cdb0ca4e and opr_564b26ef held only `memory`, said the tools were "not exposed in this environment",
+ * and were recorded DONE; the hourly report then printed that summary as Hermes' state). It is a failed run with the
+ * reason, never a finished one.
+ */
+export function toolAccessFailure(result: Pick<OperatorResult, 'toolCalls' | 'error' | 'preflight' | 'mcpLog'>): string | null {
+  if (result.error) return null;
+  const brainCalls = result.toolCalls.filter((c) => c.tool.includes('brain_operator_'));
+  if (brainCalls.length > 0) return null;
+  const log = (result.mcpLog ?? []).slice(-3).join(' | ');
+  return `the operator reached none of its Brain operator tools (${result.toolCalls.length ? `called only ${[...new Set(result.toolCalls.map((c) => c.tool))].join(', ')}` : 'no tool calls'}); preflight: ${result.preflight ?? 'not reported'}${log ? `; Hermes MCP log: ${log}` : ''}`.slice(0, 500);
 }
 
 /** The last `{"type":"result"}` line of the operator's NDJSON stream, with every tool event before it. */
@@ -296,6 +312,7 @@ export function parseOperatorStream(text: string): OperatorResult {
         model: typeof event['model'] === 'string' ? event['model'] : null,
         error: typeof event['error'] === 'string' ? event['error'] : null,
         preflight: typeof event['preflight'] === 'string' ? event['preflight'] : null,
+        mcpLog: Array.isArray(event['mcpLog']) ? (event['mcpLog'] as unknown[]).filter((x): x is string => typeof x === 'string').slice(-8) : [],
       };
     }
   }
@@ -329,9 +346,17 @@ async function recordResult(runId: string, result: OperatorResult, modelLabel: s
   if (result.error === null && brainCalls.length > 0 && brainCalls.every((c) => !c.ok)) {
     result.error = `every Brain tool call failed (${brainCalls.length})${result.preflight ? `; preflight: ${result.preflight}` : ''}`;
   }
+  const noTools = toolAccessFailure(result);
+  if (noTools) result.error = noTools;
   const ok = result.error === null && result.final !== null;
   const finished = await finishOperatorRun({ id: runId, state: ok ? 'DONE' : 'FAILED', summary: result.final, toolCalls: result.toolCalls, error: result.error });
   if (!finished) return false;
+  if (noTools || (result.error && /operator tools unavailable before the run/.test(result.error))) {
+    // Routed to failure memory (§130): the operator's execution path lost its tools; the investigator owns why.
+    await import('../failureMemory/guard.ts')
+      .then(({ reportFailure }) => reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'operator:run', message: result.error ?? 'operator tools unavailable', failureCode: 'OPERATOR_TOOLS_UNAVAILABLE', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', workRef: runId }, { mechanismId: 'M-LOST-HANDOFF' }))
+      .catch(() => undefined);
+  }
   const stored = await storeOperatorMemory(runId, ok ? await carriedMemory(runId, result) : result.memory);
   await recordIntegrationEvent({
     integrationId: OPERATOR_INTEGRATION,

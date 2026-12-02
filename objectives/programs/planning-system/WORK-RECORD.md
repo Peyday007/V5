@@ -459,3 +459,22 @@ Still stated, not repaired here:
 - The `pathResearch` → `startNeedWork` tick path is held by the research intent only.
 - No production caller passes `subject.requirements`, `example` or `semanticRequired`.
 - `readinessOf` reads only the latest review.
+
+### Production probes on the release-03 integration (LIVE evidence; deploy 46784419804 of e4c6e36d, Fly 01:43Z 2026-12-02)
+
+Production evidence, not test evidence:
+
+| Probe | Production path | Observed |
+|---|---|---|
+| Governing goal and version | `brain_planning_report` wst_2e937999 | `intent.governing` = INT-PLANNING-SYSTEM v2 (digest 5ee846a6…), source release-02.md; policy source INT-INSTRUCTION-FIDELITY v1 |
+| Faithful claim proceeds | `brain_intent_judge_claim` (project prj_22fb…), PLANNER_READINESS on STRUCTURAL_CHECK | PASS |
+| Example cannot satisfy a system claim | same, on SINGLE_GOAL_PLAN (the $10K goal's plan) | REFUSE, P13 EXAMPLE_AS_SYSTEM; evidence set aside |
+| Proxies blocked | same, on DEPLOYMENT + REVIEWER_APPROVAL | REFUSE, P01 DEPLOYMENT_AS_OUTCOME; P04 sets the approval aside |
+| A refusal is not ignored downstream | the report's own progress claim | PASS only after 8 exhausted research items were set aside (P03); `plannerReady` is not claimed |
+| Missing or stale instructions hold the transition | `brain_planning_state` wst_2e937999 | the published NO_PLAN final is history: `staleBecause` includes "the published plan carries no governing-intent stamp" (audit finding 2, live) |
+| The failure system routes enforcement | the report's `failureMemory.byCheck` | INTENT_GATE@COMPLETION/PLANNING 7 checks, 2 prevented; INTENT_GATE@ACCEPTANCE/PLANNING judged; M-INSTRUCTION-DRIFT consulted |
+| Restart preserves the objective | the Fly release restarted every machine | the governing intent read after restart is the same version and digest (read from `owner_intents`) |
+
+Not yet demonstrated on production: corrected research accepted after a refusal at acceptance. It needs an
+independent verifier, which by rule cannot be this session. The synthetic version is
+`tests/sessionPlanningPath.test.ts` "after an owner correction …".
