@@ -1855,8 +1855,9 @@ export const STANDING_AFTER_RUNS = 2;
  * operator in its last `STANDING_AFTER_RUNS` runs and acted on in none of them — because
  * the model failed, was rate-limited, or chose nothing — is commissioned by Brain itself,
  * recorded as such. The owner's standing order is that Brain decides; a run that cannot
- * reach a model is not a reason for a goal to stay blocked. Never anything but ENGINEERING
- * that blocks a goal, and never a second campaign (the register's key decides).
+ * reach a model is not a reason for a goal to stay blocked. Only ENGINEERING; one that blocks
+ * no goal only while the Factory line stands idle, one per pass; never a second campaign (the
+ * register's key decides).
  */
 export async function standingCommission(now = new Date()): Promise<string[]> {
   const { recentOperatorRuns } = await import('../../repos/operator.ts');
@@ -1865,14 +1866,15 @@ export async function standingCommission(now = new Date()): Promise<string[]> {
   const acted = runs.some((r) => r.toolCalls.some((c) => c.ok && /brain_operator_(commission|submit_fix)/.test(c.tool)));
   if (acted) return [];
   const done: string[] = [];
-  for (const one of await readDeficiencies()) {
-    if (one.intervention !== 'ENGINEERING' || !one.diagnosis.blocksGoal) continue;
+  const candidates = await listCandidates();
+  // A campaign already exists for this weakness (the register's key decides), so a second is never commissioned.
+  const commissioned = (one: DeficiencyReading): boolean => {
     const key = deficiencyKey(
       { deficiency: one.diagnosis.deficiency as DeficiencyClass, ownerPaths: one.diagnosis.ownerPaths, title: one.diagnosis.title, goalId: one.diagnosis.goalId },
       sha,
     );
     const owners = [...one.diagnosis.ownerPaths].sort().join(',');
-    const existing = (await listCandidates()).find(
+    return candidates.some(
       (c) =>
         c.weaknessKey === key ||
         c.weaknessKey.startsWith(`${key}#`) ||
@@ -1880,16 +1882,34 @@ export async function standingCommission(now = new Date()): Promise<string[]> {
           Array.isArray(c.evidence['ownerPaths']) &&
           [...(c.evidence['ownerPaths'] as string[])].sort().join(',') === owners),
     );
-    if (existing) continue;
+  };
+  const act = async (one: DeficiencyReading, why: string): Promise<void> => {
     const result = await commissionReading(one, runs[0]?.id ?? null, { standing: true, now });
     done.push(`${readingId(one)}: ${result.reason}`);
     if (runs[0]) {
       await recordOperatorLearning({
         goalId: one.diagnosis.goalId,
         runId: runs[0].id,
-        lesson: `Brain's standing director commissioned ${readingId(one)} after ${STANDING_AFTER_RUNS} operator runs did not: ${result.reason}`.slice(0, 1000),
+        lesson: `Brain's standing director commissioned ${readingId(one)} ${why}: ${result.reason}`.slice(0, 1000),
         evidence: runs.map((r) => `${r.id} ${r.state}${r.error ? `: ${r.error.slice(0, 120)}` : ''}`).join('; '),
       });
+    }
+  };
+  const found = (await readDeficiencies()).filter((one) => one.intervention === 'ENGINEERING' && !commissioned(one));
+  for (const one of found.filter((x) => x.diagnosis.blocksGoal)) await act(one, `after ${STANDING_AFTER_RUNS} operator runs did not`);
+  // A non-blocking ENGINEERING deficiency was never commissioned by anyone: the operator did not act on it and
+  // this director took only goal-blocking ones, while the Factory line stood empty (ENG-ROLLBACK-2, ENG-NOTMET-MERGE
+  // and ENG-RELEASE-LANE sat uncommissioned for a day, 2026-12-02). Idle capacity beside eligible work is a fault
+  // (§98), so when the line has nothing queued or running, the most consequential one is commissioned — one per pass.
+  if (done.length === 0) {
+    const rest = found.filter((x) => !x.diagnosis.blocksGoal);
+    if (rest.length) {
+      const { readLine } = await import('../factory/line.ts');
+      const line = await readLine(now).catch(() => null);
+      if (line && line.auto && line.queue.length === 0 && line.active.leasedBins === 0 && line.active.arriving === 0 && line.active.workingCampaigns === 0) {
+        const next = [...rest].sort((a, b) => (b.diagnosis.share ?? 0) - (a.diagnosis.share ?? 0) || b.diagnosis.recurrence - a.diagnosis.recurrence)[0]!;
+        await act(next, `because the Factory line was idle and ${STANDING_AFTER_RUNS} operator runs did not act on it`);
+      }
     }
   }
   return done;

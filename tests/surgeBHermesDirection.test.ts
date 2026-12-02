@@ -43,6 +43,7 @@ import { upsertInventory, getInventoryItem } from '../server/services/operator/i
 import {
   commission,
   inventoryDeficiencies,
+  standingCommission,
   readDeficiencies,
   readingId,
   missingKindsOf,
@@ -51,6 +52,7 @@ import {
   unreportedRoundDeficiencies,
 } from '../server/services/operator/director.ts';
 import { OPERATOR_SCOPES, type Principal } from '../server/domain/types.ts';
+import { finishOperatorRun, startOperatorRun } from '../server/repos/operator.ts';
 
 const uid = () => Math.random().toString(36).slice(2, 8);
 const ctx = { runId: 'opr_t', actor: 'test' };
@@ -403,5 +405,42 @@ describe('H2-6: standalone research through brain_operator_commission, a paused 
     expect(out.candidateId).toMatch(/^imp_/);
     expect(out.reason).toContain('the diagnosis names no goal');
     expect(discovery.calls).toHaveLength(0);
+  });
+});
+
+describe('the standing director takes a non-blocking ENGINEERING finding while the Factory line is idle (ENG-ROLLBACK-2, 2026-12-02)', () => {
+  async function runs(toolCalls: { tool: string; ok: boolean }[]): Promise<void> {
+    for (let i = 0; i < 2; i += 1) {
+      const run = await startOperatorRun('test');
+      await finishOperatorRun({ id: run.id, state: 'DONE', summary: null, toolCalls: toolCalls as never, error: null });
+    }
+  }
+  const major = (id: string) =>
+    upsertInventory(
+      {
+        id,
+        capability: 'Factory release automatic rollback',
+        symptom: 'Every automatic rollback failed with a 403 and the regression stayed live.',
+        evidence: 'Code that owns the rollback: scripts/factory-release.ts, server/services/factory/release/plan.ts',
+        severity: 'MAJOR',
+        status: 'DISCOVERED',
+      },
+      ctx,
+    );
+
+  it('commissions one when the operator did not act and nothing is queued or running on the line', async () => {
+    await improvementOff();
+    expect((await major(`T-IDLE-${uid()}`)).ok).toBe(true);
+    await runs([{ tool: 'brain_operator_deficiencies', ok: true }]);
+    const done = await standingCommission();
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatch(/^dfx_/);
+  });
+
+  it('leaves it to the operator when the operator acted in its recent runs', async () => {
+    await improvementOff();
+    expect((await major(`T-ACTED-${uid()}`)).ok).toBe(true);
+    await runs([{ tool: 'brain_operator_commission', ok: true }]);
+    expect(await standingCommission()).toEqual([]);
   });
 });
