@@ -1,0 +1,5 @@
+lanes=gpu,free
+group=dev
+cases=
+attempts=3
+parallel=3
