@@ -732,7 +732,7 @@ async function raiseQuestions(reading: Parameters<typeof import('../goals/pathRe
   try {
     const { researchGoalPaths } = await import('../goals/pathResearch.ts');
     const projectId = (reading as unknown as { target: { projectId: string } }).target.projectId;
-    return await researchGoalPaths({ reading, projectId, planOpenings: goalId ? await revisionPlanOpenings(goalId) : [] });
+    return await researchGoalPaths({ reading, projectId, goalId, planOpenings: goalId ? await revisionPlanOpenings(goalId) : [] });
   } catch {
     return [];
   }

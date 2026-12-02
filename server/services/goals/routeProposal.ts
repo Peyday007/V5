@@ -1677,7 +1677,16 @@ export function ownerWords(goal: { title: string; intent?: string | null }): str
 export async function routeContext(goal: Workstream, target: TargetReading, heldTitles: readonly string[], deps: RouteDeps = {}): Promise<{ ctx: RouteContext; routes: CashOpportunity[]; liveScouts: CashOpportunity[]; scoutIds: Set<string> } | null> {
   if (target.daysLeft === null || target.daysLeft <= 0 || target.remainingCents <= 0) return null;
   const delivers = await (deps.delivers ?? (async (projectId: string, currency: string) => (await executionFrame(projectId, currency))?.delivers ?? []))(target.projectId, target.currency).catch(() => [] as string[]);
-  const exclusions = await goalExclusions(goal).catch(() => []);
+  // Unreadable exclusions are not "none" (instruction fidelity release 03; research audit F-03): routes proposed without
+  // the goal's own exclusions could propose what the owner excluded, so the proposal is held for this pass (null, the
+  // existing "nothing to propose now" answer) and the goal's next pass asks again.
+  let exclusions: Awaited<ReturnType<typeof goalExclusions>>;
+  try {
+    exclusions = await goalExclusions(goal);
+  } catch (error) {
+    console.warn(`[routes] goal ${goal.id}: exclusions unreadable, route proposal held: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+    return null;
+  }
   const findings = findingsOf(await (deps.claims ?? ((projectId: string) => projectEvidenceClaims(projectId, FINDINGS_SHOWN * 3)))(target.projectId).catch(() => [] as ResearchClaim[]));
   const { all, refuted: refutedRoutes, scouted, liveScouts, scoutIds } = await goalRoutes(target.projectId, goal.id, findings);
   // What broad discovery rejected, with the rule and the rows behind it, is what the next ask must not offer again (§124).

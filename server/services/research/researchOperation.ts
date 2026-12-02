@@ -244,6 +244,50 @@ export async function goalFitOf(
   return null;
 }
 
+/**
+ * Whether research on this opening serves any goal it is meant for (instruction fidelity release 03, both glass balls).
+ *
+ * A research question is launched for an opening the goals that link it rely on; it is never launched when every one
+ * of those goals rules the opening out by its own terms (an exclusion, owner physical work it forbids, capital above
+ * its cap). An opening no goal links is shared discovery research — governed by the research objective, not by any
+ * one goal — and is left to proceed. Terms that cannot be read hold the launch (compliance cannot be established);
+ * the question stays open and is tried again when they can be read.
+ */
+export async function goalTermsRefusal(
+  opportunity: { id: string } & Parameters<typeof goalFitOf>[0],
+  now: Date = new Date(),
+  only?: readonly string[],
+): Promise<{ kind: 'EXCLUDED' | 'HELD'; reason: string; goals: string[] } | null> {
+  const { workstreamsForRef, getWorkstream } = await import('../../repos/register.ts');
+  const linked = only?.length ? [...only] : await workstreamsForRef('OPPORTUNITY', opportunity.id);
+  const live: string[] = [];
+  for (const id of linked) {
+    const g = await getWorkstream(id).catch(() => null);
+    if (g && !g.archivedAt && !g.cancelledAt) live.push(id);
+  }
+  if (!live.length) return null;
+  const reasons: string[] = [];
+  for (const goalId of live) {
+    const terms = await goalSelectionTerms(goalId, now);
+    if (terms.unreadable.length) return { kind: 'HELD', reason: `goal ${goalId}'s terms could not be read (${terms.unreadable.join('; ').slice(0, 240)}); the launch is held until they can be`, goals: [goalId] };
+    const fit = await goalFitOf(opportunity, terms);
+    if (!fit || fit.fit !== 'UNFIT') return null;
+    reasons.push(`goal ${goalId}: ${fit.because}`);
+  }
+  return { kind: 'EXCLUDED', reason: `every goal it serves rules it out by its own terms — ${reasons.join('; ').slice(0, 600)}`, goals: live };
+}
+
+/** Records a goal-terms refusal as a prevented drift in the shared failure memory (M-INSTRUCTION-DRIFT), once per call. */
+export async function recordGoalTermsRefusal(refusal: { kind: 'EXCLUDED' | 'HELD'; reason: string; goals: string[] }, ctx: { projectId: string; operation: string; workRef: string }): Promise<void> {
+  const gate = await import('../intent/gate.ts');
+  await gate.recordRefusal(
+    { cycle: 'RESEARCH', entryPoint: 'ASSIGNMENT', operation: ctx.operation, projectId: ctx.projectId, goalId: refusal.goals[0] ?? null, workRef: ctx.workRef },
+    [{ code: refusal.kind === 'HELD' ? 'GOAL_TERMS_UNREADABLE' : 'GOAL_TERMS_EXCLUDE', policyId: null, ownerText: null, detail: refusal.reason, routeTo: 'research selection (goal terms)' } as never],
+    `${ctx.operation} ${ctx.workRef}`,
+    gate.RESEARCH_INTENT,
+  ).catch(() => null);
+}
+
 /** An opening's value to this goal: no opening contributes more to a goal than the goal's own target (pure). */
 export function boundByTarget(value: { low: number | null; high: number | null }, targetCents: number | null): { low: number | null; high: number | null } {
   if (targetCents === null) return value;

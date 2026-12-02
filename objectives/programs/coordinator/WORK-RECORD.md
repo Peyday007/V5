@@ -91,3 +91,52 @@ intermittent operational failure in its own execution path.
 
 Canonical gate dependency: every Deploy since #1479 (3a3118b) is refused because `tests/tickOverlap.test.ts` still
 expects the dispatcher's old overlap guard; its owner (the scheduling session) has the repair open as PR #1481.
+
+## 7. Visibility incident, 2026-12-02 01:16–03:10 UTC (owner channel session)
+
+Owner's instruction (2026-12-02, in the owner-report conversation): restore trustworthy visibility into both glass
+balls; own the investigation, route repairs to the existing teams, verify on production.
+
+**Failed reads at ~01:45 — cause, from Fly machine events and Actions logs (not inferred from the failures):**
+
+| time (UTC) | event | source |
+|---|---|---|
+| 01:36:24 | Deploy e4c6e36 replaces machine 8d99e47ae63de8 | Deploy run 46784419804, step `Deploy` |
+| 01:39:43 | the same Deploy restarts it (`Restart it, so persistence means something`) | same run |
+| 01:44:49 | Agents `operator-deploy` (run 46789249473, dispatched 01:41:40) runs `flyctl secrets import --app northline-brain` unstaged (agents.yml l.187, fresh key every deploy) → Fly `launch` by user 01:44:49, `start` 01:44:57 | Fly machine event log (Logs run 46794324357) |
+| ~01:45 | `brain_operator_goal` → HTTP 503 (machine relaunching), then 60 s timeout on the cold process | owner channel |
+| 01:45:38 | `brain_operator_capacity` → `source NONE`: the live read exceeded 20 s and `utilizationWithin`'s fallback (`lastUtilization`) is process memory, emptied by the restart | owner channel; `server/services/engineering/watchdog.ts` |
+
+Underneath: the live pool read is slow even on a warm process — 02:33 it was again served CACHED (275 s old) after a
+>20 s live read — and the free lane holds at 10 of 16 GPU slots on "database connections contended". The database
+pool is the shared constraint (§61).
+
+**The "missing" 01:00 report** was recorded at 01:31:05 (`ops-report.20261202T01` readyAt), after the 01:16 delivery
+check found nothing, and delivered by the 02:16 check (DELIVERED 02:16:16). Not unscheduled, not lost, not
+undelivered: late. No machine restart fell between 00:55 and 01:31 (deploy runs and Fly events), so the delay was
+inside generation (Russell-tick scheduling, 5-minute retry after a failure, 60 s read budget). Which of those is
+**UNKNOWN**: generation failures are written only to the process log, and Fly's buffer no longer held 01:00–01:31.
+
+**Release starvation found while verifying:** production served e4c6e36 from 01:36 to the release below. Deploys of
+6a2953e, 8962967, 408fe90 and ccc08c3 were each superseded by a newer merge before reaching Fly; 6031af5 was refused by
+the Postgres suite on `tests/researchFunnelRepairs.test.ts` F-03 (`price_cents = 10_000_000_000` overflows INTEGER,
+22003). #1480 (this coordinator), #1486 (research release 04) and #1487–#1492 were merged but not released.
+
+**Repairs:**
+
+- #1490 (6031af5): `brain_owner_latest_report` (project:read, read-only) — the latest saved hourly report(s) of a
+  project from stored rows only, with readyAt, age, deliveredAt, unavailable sections, and the current hour's
+  generation state in this process (recorded, generating since, last failure and message, next retry, boot time).
+  Builds nothing, marks nothing offered or delivered.
+- #1493 (173c097): F-03's value made to fit a Postgres INTEGER. Deploy run 46799720692 released 173c097 at
+  03:35:58 (deployed/production); hosted verification passed before and after the 03:39 restart.
+- Routed to the scheduling session (owner of `watchdog.ts`, §129) at 02:27 with the evidence; asked to hold #1489 until
+  173c097 released (it did: #1489 merged after, as 3ce4a48). No reply, #1489 did not cover it, and the defect reproduced
+  on 173c097 at 03:43:59 (capacity NONE four minutes after the 03:39:21 restart), so this session made the smallest
+  repair in that owner's module: `savedUtilization()` serves the pools the latest hourly report saved
+  (`project_events`, `window.pools`) with their own reading time when the process holds none. No new table, no
+  new writer, and a failed refresh writes nothing. The hourly report's pool reader now keeps a cached reading's age
+  and source (it labelled every reading "live, age 0", which would have re-saved a stale one as fresh).
+
+**Still open:** durable record of report-generation failures (process log only); the free lane's database contention;
+the Agents/operator deploy restarting the Brain on every run by rotating its key.
