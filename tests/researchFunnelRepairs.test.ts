@@ -218,6 +218,11 @@ describe('F-05: a handoff states its readiness stage and never presents an estim
     const supported = handoffLinks(model([]));
     expect(supported.stage).toBe('SUPPORTED');
     expect(supported.estimate).toEqual([]);
+    // One definition with planning's (openingReadiness CORE_LINKS): the core links decide the stage; the others stay listed.
+    const coreOnly = handoffLinks(model(['monetize', 'capacity', 'costs']));
+    expect(coreOnly.stage).toBe('SUPPORTED');
+    expect(coreOnly.estimate).toEqual(['capture mechanism', 'market volume', 'costs and capacity']);
+    expect(handoffLinks(model(['timeToPayment'])).stage).toBe('EXPLORATORY');
   });
 
   it('hands a ready opening to planning with its stage and its unestablished links in the pass', async () => {

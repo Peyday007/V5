@@ -774,8 +774,8 @@ export async function handoffTransition(goalId: string, projectId: string, ready
   );
   if (!t.allowed) return { handed: [], withheld: [...withheld, ...eligible.map((id) => ({ id, why: `handoff held by the instruction referee: ${t.code}: ${t.reason}` }))], held: `${t.code}: ${t.reason}`, stages: [] };
   /*
-   * What is handed over says which readiness stage it is at (audit F-05): SUPPORTED only when every one of the eleven
-   * links is ESTABLISHED from a sourced fact; otherwise EXPLORATORY, with each ESTIMATE and UNKNOWN link listed, so
+   * What is handed over says which readiness stage it is at (audit F-05): SUPPORTED only when the core links (payer,
+   * offer and price, fulfilment, payment) are ESTABLISHED from sourced facts; otherwise EXPLORATORY, with each ESTIMATE and UNKNOWN link listed, so
    * planning may explore it but never reads an estimate as established. A model that cannot be read is EXPLORATORY
    * with every link unknown — never presented as supported.
    */
@@ -1054,8 +1054,15 @@ const LINK_DIMENSIONS: ReadonlyArray<[string, string[]]> = [
  * with every ESTIMATE and UNKNOWN link listed explicitly — useful work for planning before every commercial uncertainty
  * is gone. SUPPORTED: every core link ESTABLISHED from a sourced fact. An estimate never counts as established.
  */
-export type ReadinessStage = 'EXPLORATORY' | 'SUPPORTED';
+import type { ReadinessStage } from '../../domain/openingReadiness.ts';
+export type { ReadinessStage };
 export type LinkStatus = 'ESTABLISHED' | 'ESTIMATE' | 'UNKNOWN';
+/**
+ * One definition of the stages for both glass balls (`server/domain/openingReadiness.ts` CORE_LINKS): SUPPORTED when the
+ * core links — payer, offer and price, fulfilment, payment — are ESTABLISHED. The other seven are reported with their
+ * status (an estimate stays an estimate), but they do not decide the stage, so research and planning never disagree.
+ */
+const CORE_HANDOFF_LINKS = ['payer', 'offer and price', 'fulfilment', 'payment and settlement'] as const;
 
 export function handoffLinks(model: { opportunityId: string; title: string; dimensions: Array<{ key: string; status: string; resolveBy: string | null }> }) {
   const byKey = new Map(model.dimensions.map((d) => [d.key, d]));
@@ -1066,7 +1073,7 @@ export function handoffLinks(model: { opportunityId: string; title: string; dime
   });
   const of = (s: LinkStatus) => links.filter((l) => l.status === s).map((l) => l.link);
   const establishedLinks = of('ESTABLISHED');
-  const stage: ReadinessStage = establishedLinks.length === links.length ? 'SUPPORTED' : 'EXPLORATORY';
+  const stage: ReadinessStage = CORE_HANDOFF_LINKS.every((c) => establishedLinks.includes(c)) ? 'SUPPORTED' : 'EXPLORATORY';
   return {
     opportunityId: model.opportunityId,
     title: model.title,
@@ -1078,7 +1085,7 @@ export function handoffLinks(model: { opportunityId: string; title: string; dime
     established: establishedLinks.length,
     stageMeans:
       stage === 'SUPPORTED'
-        ? 'every core link is established from a sourced fact'
+        ? `payer, offer and price, fulfilment and payment are established from sourced facts${of('ESTIMATE').length + of('UNKNOWN').length ? `; ${of('ESTIMATE').length} other link(s) remain estimates and ${of('UNKNOWN').length} unknown, listed` : ''}`
         : `ready for exploratory planning only: ${of('ESTIMATE').length} link(s) rest on estimates and ${of('UNKNOWN').length} are unknown; none of them is established`,
   };
 }
