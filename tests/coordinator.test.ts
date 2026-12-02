@@ -202,23 +202,33 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     const again = (await svc.coordinatorPass(Date.now()))!;
     expect(again.routed).toEqual([]);
     expect(again.report!.created).toBe(false);
-    const silent = again.view.findings.find((f) => f.code === 'TEAM_SILENT' && f.goalId === goalId && f.objectiveClass === 'PLANNING_SYSTEM')!;
-    expect(silent.stage).toBe('ACKNOWLEDGED');
-    // The coordinator asked the planning owner to resume the work, and recorded it.
-    const audit = await svc.coordinatorAudit();
-    expect(audit.findings.find((f) => f.key === silent.key)!.resumedAt).not.toBeNull();
+    const first = r.view.findings.find((f) => f.code === 'TEAM_SILENT' && f.goalId === goalId && f.objectiveClass === 'PLANNING_SYSTEM')!;
+    const silent = again.view.findings.find((f) => f.key === first.key);
+    if (silent) {
+      expect(silent.stage).toBe('ACKNOWLEDGED');
+      // The coordinator asked the planning owner to resume the work, and recorded it.
+      const audit = await svc.coordinatorAudit();
+      expect(audit.findings.find((f) => f.key === silent.key)!.resumedAt).not.toBeNull();
+    } else {
+      // The resumption itself moved the goal (release 04 queues constructing its first revision, a planning event), so
+      // the silence cleared and failure memory verified it: the finding was routed and is closed, not left open.
+      const { getDb } = await import('../server/db/database.ts');
+      const verified = await getDb().get<{ n: number | string }>(
+        "SELECT COUNT(*) AS n FROM failure_events WHERE goal_id = ? AND failure_code = 'TEAM_SILENT' AND kind = 'VERIFIED'", [goalId]);
+      expect(Number(verified?.n ?? 0)).toBeGreaterThan(0);
+    }
   });
 
   it('a repair delivered without resumption is resumed through the planning owner; verification closes it', async () => {
     const svc = await import('../server/services/coordinator/coordinator.ts');
     const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
-    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC repair delivered' });
+    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'SYNTHETIC_LOST_RESULT', detail: 'SYNTHETIC repair delivered' });
     const later = Date.now() + 2 * H;
     const r = (await svc.coordinatorPass(later))!;
     const f = r.view.findings.find((x) => x.code === 'REPAIR_NOT_RESUMED' && x.goalId === goalId);
     expect(f).toBeDefined();
     expect(r.resumed).toContain(f!.key);
-    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'MISSED_HANDOFF', detail: 'SYNTHETIC verified' });
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'SYNTHETIC_LOST_RESULT', detail: 'SYNTHETIC verified' });
     await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId, mechanismId: 'M-PRODUCER-CONSUMER', failureCode: 'REPAIR_NOT_RESUMED', detail: 'SYNTHETIC verified' });
     const view = (await svc.coordinatorPass(later + 15 * 60_000))!.view;
     expect(view.findings.find((x) => x.code === 'REPAIR_NOT_RESUMED' && x.goalId === goalId)).toBeUndefined();
