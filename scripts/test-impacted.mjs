@@ -42,6 +42,13 @@ export const ALWAYS_RUN = [
   'tests/deploymentOwnership.test.ts',
   'tests/testingWorkflow.test.ts',
 ];
+/**
+ * Run when a workflow changed: the integration registry reads every workflow for the
+ * secrets it names, so a workflow that reads a new secret fails it, and no import
+ * reaches it (2026-12-02: a Deploy's gate failed on CLAUDE_CODE_OAUTH_TOKEN after
+ * test:impacted had passed).
+ */
+export const WHEN_WORKFLOWS_CHANGE = ['tests/integrationRegistry.test.ts'];
 /** Run when either migration chain moved. */
 export const WHEN_SCHEMA_CHANGES = [
   'tests/migration.test.ts',
@@ -129,6 +136,7 @@ const guards = [
   ...ALWAYS_RUN,
   ...([...changed].some(isSchema) ? WHEN_SCHEMA_CHANGES : []),
   ...([...changed].some(isWrapper) ? WHEN_WRAPPERS_CHANGE : []),
+  ...([...changed].some((f) => f.startsWith('.github/workflows/')) ? WHEN_WORKFLOWS_CHANGE : []),
 ]
   .filter((file) => fs.existsSync(file) && !directlyCovering.includes(file));
 
