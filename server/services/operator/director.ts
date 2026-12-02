@@ -1705,7 +1705,8 @@ export async function capabilityDeficiencies(): Promise<DeficiencyReading[]> {
         metric: defaultMetric('CAPABILITY_BELOW_TARGET'),
         blocksGoal: false,
         share: 0.1,
-        proposed: latest.cause ? 'ENGINEERING' : 'EVIDENCE',
+        // No proposal without a cause: the rule decides between investigating the code and research.
+        proposed: latest.cause ? 'ENGINEERING' : null,
         suite: suite.name,
       }),
     });
