@@ -327,4 +327,86 @@ measure is also flat, so even a corrected metric would show near zero qualified 
 Detection is mechanism-based where a check exists (price nature, lane fit, readiness). Where there is no check, it
 depends on the model.
 
-<!-- DEFECTS-AND-PATH -->
+## 13. Complete defect inventory, grouped by cause
+
+Each entry gives: evidence; type (DESIGN, IMPLEMENTATION, MEASUREMENT, OPERATIONS, ACCESS); owner (the code that
+must change); correction; and the test that shows it is resolved.
+
+### Cause A — research value cannot tell questions apart
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| A1 | `decisionValue` ties: cost is a constant median; unbounded openings get the same maximum regret | §4: 3,480,133.724 on every Detroit question; 4 of top 5 tied on $10K | DESIGN | `domain/researchFunnel.ts:191-233` | Cost from the question's lane history; regret bounded by the opening's own price × measured close rate, not `spread` | Bench case: two questions of differing consequence on one goal never tie; production top-10 has ≥8 distinct values |
+| A2 | EXPIRED and REJECTED openings stay live and receive the highest research value | §4: top 5 on the $10K goal are expired; `researchOperation.ts:37` | IMPLEMENTATION | `researchOperation.ts:37`, `researchFunnel.ts:298`, report verdict scope (:459 vs :1061) | Exclude openings with a current REJECT decision or a past close date from the live set; one decision scope for report and funnel | `research report` shows no open question on an opening with a current REJECT; bench case |
+| A3 | Tier 0 (price and plan questions) is funded first but has the lowest measured decision impact (15% vs 75%) | §7 table | DESIGN | `research/backlog.ts:55`, `researchAllocation.ts:332` | Order tiers by measured impact rate per category, recomputed daily from F-11's rows | 7-day impact rate of funded work rises; the tier order is read from rows, not a constant |
+| A4 | No value-of-information stop per opening; no redirection to stronger openings | §4 | DESIGN | funnel | Stop an opening's research when the expected change in its plan value falls below the cost of a question | Bench: an opening whose remaining questions cannot change its verdict gets no new work |
+
+### Cause B — the checks that exist report but do not enforce
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| B1 | Figure contradictions detected, never acted on | 49 found, 0 rejected (run 46810355214) | IMPLEMENTATION | `excerpts.ts:133` → claim gate | A divergent figure on a load-bearing link reopens the link and raises a reconciliation question | Contradictions with no open question = 0 |
+| B2 | Posted price as willingness to pay is checked downstream only | `quant/challenge.ts:571` | DESIGN | `gate.ts` lane fit | A PRICE claim must state its nature (posted, quoted, paid); posted alone stays ESTIMATE | Gate case |
+| B3 | Wage as price is checked only in planning sessions | `sessionPlanning.ts:831` | IMPLEMENTATION | `gate.ts` | Move the regex check to the research gate | Gate case |
+| B4 | Evidence transfer across populations only widens the range | `goalScenario.ts:1400` | DESIGN | scenario | Require a stated bridge (same buyer type, same channel) or keep it UNKNOWN | Bench case |
+| B5 | The verifier is the single judgment of support and scope, with no adversarial test | §5, §12 | MEASUREMENT | `bench/researchReliability` | Adversarial cases run against the real verifier | Measured precision and recall reported |
+
+### Cause C — the knowledge model has no field for what the objective asks
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| C1 | No geography on opportunities; discovery passes `geography: null`; the funnel sets `markets: []` | §3 | DESIGN | `cash_opportunities` (migration), `discovery.ts:895`, `researchOperation.ts:553` | Add market or jurisdiction as a card fact read from the source, UNKNOWN when unstated (invariant 34) | Inventory reports openings by country |
+| C2 | Combinations cannot express synergy, dependency or shared buyers | §6: `allocationReading.ts` never fills `synergies`, `dependsOn`, `buyerPools` | DESIGN | `allocationReading.ts`, card facts | Card facts for shared buyer and supplier-to-buyer links; research questions ask for them | A revision combining two openings carries a non-empty synergy or dependency |
+| C3 | Discovery yield never steers where Brain looks | `yieldBalance` has no callers | IMPLEMENTATION | `discovery.ts` `fairOrder` | Order buckets and lenses by yield of qualified openings, with an exploration reserve | Bucket order changes with yield; recall bench |
+
+### Cause D — execution capacity is bound by things other than slots
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| D1 | **EXECUTION_STARVATION** (coordinator readiness defect 1): 5,285 ready; oldest 93.9 days; launch pass ≈20 per 2 h; 427 slots idle | §9 | OPERATIONS | launch pass (`researchOperation` launcher), free-lane controller | Launch to fill idle slots each pass; age enters selection so the tail is either served or retired as stale | Idle slots beside launchable work = 0 for 24 h; oldest ready < 7 days or retired with a reason |
+| D2 | **STALE_LEASE** (coordinator readiness defect 2): items with no heartbeat for 15+ min | §9: 1 research, 2 support | OPERATIONS | lease reclaim | Reclaim at the heartbeat deadline, not only lease expiry | Coordinator shows 0 stale leases on 3 consecutive passes |
+| D3 | Free lane held at 4 of 16 by database contention | §9 | OPERATIONS | DB pool, §61/§63 | Measure the contending queries; cut the heaviest | Free-lane target rises above 4 with no contention reading |
+| D4 | 1,132 intents blocked on `NO_SURFACE_SERVES_THIS_PROJECT`; 200/200 bins unserved | `routines trace` 46810734454 | OPERATIONS | Routine surface membership (scheduling session) | Route the work to a project a surface serves, or add the project to a surface | Blocked count falls to 0 |
+| D5 | 4 Routine surfaces exhausted on `NO_MCP`; Factory surface 1 needs reauth | `brain_operator_capacity` | ACCESS | account holder | Reconnect | Surfaces report healthy |
+| D6 | Duplicate open fragments (same question, same or other packets) | inventory | IMPLEMENTATION | fragment proposal | Refuse a fragment whose question an open one already asks | Duplicate open fragments = 0 |
+
+### Cause E — measurement says the wrong thing
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| E1 | Research "verified progress" counts only failure-memory repairs | `coordinator.ts:902`, `:934` | MEASUREMENT | coordinator | Count verified claims on core links, openings reaching READY, planner adoptions | The coordinator's figure equals the inventory's counts |
+| E2 | Probe subjects count as planning verified progress | coordinator | MEASUREMENT | coordinator | Exclude subjects tagged as probes | Probe runs leave the figure unchanged |
+| E3 | Learning is report-only for discovery yield, method rules and diagnosis; `recordMethodSelection` has no callers | §10 | IMPLEMENTATION | `reasoning/learning.ts`, discovery | Wire each to the decision it is meant to change | Each has a caller that changes an order |
+| E4 | Queued research has no staleness record | §7 | MEASUREMENT | work items | Record the decision a queued question serves; retire it when that decision is made | Inventory shows the stale share |
+
+### Cause F — integration gaps
+
+| ID | Defect | Evidence | Type | Owner | Correction | Resolved when |
+|---|---|---|---|---|---|---|
+| F1 | The research toolkit is not used on persona goals (Detroit: 0 reads) | §4 | IMPLEMENTATION | persona-goal fragment path | Route persona-goal fragments through the toolkit like the $10K project | Detroit reads > 0 |
+| F2 | The prioritization defects never became failure-memory entries | §11 | DESIGN | failure memory detectors | Detectors for A1 (ties) and A2 (research on rejected openings) | Failure memory records them on production |
+| F3 | The single ready opening has not been adopted by a plan | §10 | DESIGN | handoff (release 05) | Planner decides ADOPT/DEFER with a reason (recorded since release 05) | A handoff decision exists for cop_6ec9dafa |
+| F4 | Release pipeline: the Postgres suite failed on production 53fb658 (coordinator test raced a background pass), so no deploy reached Fly after 173c097 | runs 46817467241, 46817593032 | IMPLEMENTATION | `tests/coordinator.test.ts` | PR #1506 awaits the in-flight pass | Deploy of the canonical tip reaches Fly |
+
+## 14. Integrated path to readiness
+
+The order follows dependency: nothing upstream of a qualified opening matters until research reaches qualifying
+work, and qualifying work cannot run until capacity is launched.
+
+1. **Unblock the release (F4).** In progress: PR #1506. Estimate: hours.
+2. **Stop funding dead openings (A2)** and **break the value tie (A1).** Both are local code changes in the funnel with
+   bench cases. They redirect the existing research budget at once, with no new capacity. Estimate: 1–2 days.
+3. **Launch into idle capacity (D1, D2, D6).** Fill idle slots each pass; reclaim on heartbeat; refuse duplicate
+   fragments. Estimate: 1–2 days.
+4. **Order tiers by measured impact (A3) and fix the progress metric (E1, E2).** The metric must exist before the
+   effect of steps 2–3 can be measured. Estimate: 1 day.
+5. **Enforce the checks that report (B1–B3) and use the toolkit on persona goals (F1).** Estimate: 2–3 days.
+6. **Add geography and combination facts (C1, C2) and steer discovery by yield (C3).** Needs a migration on both
+   chains. Estimate: 3–5 days.
+7. **Measurement of the remaining susceptibilities (B4, B5, E3, E4, F2) and recall benches.** Estimate: 3–5 days.
+8. **Operations outside code (D3–D5).** D4 belongs to the scheduling session; D5 needs an account holder.
+
+**Estimate** [EST]: about 2–3 weeks of engineering for steps 1–7, based on the release cadence of releases 01–05
+(one release per 1–2 days). Readiness is the structural standard of `INT-PLANNER-READINESS`, not a numerical
+threshold, so the test is the resolution column above, read on production. Whether qualified openings then rise is
+[UNKNOWN]: the defects above explain why they have not, but fixing them is necessary, not sufficient.
