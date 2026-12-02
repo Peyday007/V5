@@ -22,7 +22,6 @@ import { createWorkstream, getWorkstream, listWorkstreamEvents } from '../server
 import { setTerms } from '../server/services/goals/decide.ts';
 import { setTarget } from '../server/services/goals/target.ts';
 import { continuationOf, continueSearch, judgeAcceptance, listReadings, openingLedgerFrom, readGoalPlan, settledQuantile, RECOMMENDATION_POLICY, type StrategyReading } from '../server/services/goals/plan.ts';
-import { DEFAULT_REQUIRED_CONFIDENCE } from '../server/services/goals/objective.ts';
 import { STANDARD_HORIZONS } from '../server/services/goals/timelines.ts';
 import { MODEL_FIELDS } from '../server/services/goals/planSet.ts';
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
@@ -80,12 +79,19 @@ describe('judgeAcceptance reads the goal’s configured confidence (pure)', () =
   const measuredChance = { estimate: 0.9, lowerBound: 0.85, upperBound: 0.95, sampleSize: 30, cohort: 'earlier plans' };
   const base = { achieved: false, chosen, portfolio: null, measuredChance, considered: [] };
 
-  it('a goal stating 80% is judged against 80%; one stating nothing against the recorded default', () => {
-    expect(DEFAULT_REQUIRED_CONFIDENCE).toBe(RECOMMENDATION_POLICY.requiredProbability);
-    const unstated = judgeAcceptance(base);
-    expect(unstated.required).toBe(0.9);
-    expect(unstated.status).toBe('CANDIDATE_ONLY');
-    expect(unstated.probability).toBeNull();
+  it('a goal stating 80% is judged against 80%; one stating nothing against no number (F-04)', () => {
+    // A caller with no objective is judged against INT-FINANCIAL-90's standard, as a goal that explicitly requires 90%.
+    const explicit90 = judgeAcceptance(base);
+    expect(explicit90.required).toBe(RECOMMENDATION_POLICY.requiredProbability);
+    expect(explicit90.status).toBe('CANDIDATE_ONLY');
+    expect(explicit90.probability).toBeNull();
+    // A goal whose words state no likelihood has no requirement: the established chain is accepted, the probability reported.
+    const unstated = judgeAcceptance({ ...base, objective: { requiredConfidence: { value: null, source: 'UNSTATED', statement: 'no confidence stated' } } });
+    expect(unstated.required).toBeNull();
+    expect(unstated.status).toBe('ACCEPTED');
+    expect(unstated.probability).toMatchObject({ basis: 'MEASURED_RECORD', lowerBound: 0.85 });
+    expect(unstated.sentence).toMatch(/requires no likelihood/);
+    expect(unstated.sentence).not.toMatch(/90%/);
     const eighty = judgeAcceptance({ ...base, objective: { requiredConfidence: { value: 0.8, source: 'STATED', statement: '80% chance' } } });
     expect(eighty.required).toBe(0.8);
     expect(eighty.status).toBe('ACCEPTED');
@@ -141,12 +147,12 @@ describe('the goal plan pass carries the three readings, from rows', () => {
       expect(h.reach.basis).not.toBe('PROBABILITY');
     }
 
-    // GOAL-18-4: the goal's configured objective, read as a minimum; a 90% goal is not a floor.
+    // GOAL-18-4: the goal's configured objective, read as a minimum; a goal stating no likelihood requires none (F-04).
     const o = reading.objective!;
-    expect(o.goal.requiredConfidence).toMatchObject({ value: 0.9, source: 'DEFAULT' });
+    expect(o.goal.requiredConfidence).toMatchObject({ value: null, source: 'UNSTATED' });
     expect(o.goal.continueBeyondThreshold).toBe(true);
-    expect(o.goal.meaning).toMatch(/not a guarantee that the worst outcome/);
-    expect(reading.acceptance.required).toBe(0.9);
+    expect(o.goal.meaning).toMatch(/no likelihood is required/);
+    expect(reading.acceptance.required).toBeNull();
     if (o.outcome) {
       expect(o.outcome.upper).toBeGreaterThanOrEqual(o.outcome.expected - 1e-6);
       expect(o.outcome.adverse).toBeLessThanOrEqual(o.outcome.upper);
@@ -180,7 +186,7 @@ describe('the goal plan pass carries the three readings, from rows', () => {
     const [row] = await listReadings(id);
     const forecast = JSON.parse(row!.forecast ?? '{}') as Record<string, any>;
     expect(forecast.timelines.horizons.length).toBe(t.horizons.length);
-    expect(forecast.objective.requiredConfidence.value).toBe(0.9);
+    expect(forecast.objective.requiredConfidence.value).toBeNull();
     expect(forecast.planSet.distinct).toBe(s.distinct);
     expect(forecast.continuation.continues).toBe(true);
   });

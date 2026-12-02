@@ -16,7 +16,6 @@ import type { CashOpportunity } from '../server/domain/types.ts';
 import { objectiveForGoal } from '../server/services/goals/policy.ts';
 import {
   cashFloor,
-  DEFAULT_REQUIRED_CONFIDENCE,
   goalObjective,
   readOutcome,
   readConfidence,
@@ -32,8 +31,10 @@ const goal = (intent: string, cents = 1_000_000) => ({ title: 'Cash goal', inten
 const worlds = (low: number, high: number) => Array.from({ length: 1000 }, (_, i) => low + ((high - low) * i) / 999);
 
 describe('the objective is configurable per goal', () => {
-  it('keeps the recorded default in step with the plan policy', () => {
-    expect(DEFAULT_REQUIRED_CONFIDENCE).toBe(RECOMMENDATION_POLICY.requiredProbability);
+  it('imports no default likelihood: the plan policy standard is never a goal\'s requirement unless stated (F-04)', () => {
+    const o = goalObjective(goal('Collect $10K in 30 days'), NOW);
+    expect(o.requiredConfidence.value).toBeNull();
+    expect(o.requiredConfidence.value).not.toBe(RECOMMENDATION_POLICY.requiredProbability);
   });
 
   it('gives two goals with different stated confidence different thresholds', () => {
@@ -45,11 +46,12 @@ describe('the objective is configurable per goal', () => {
     expect(b.horizonDays).toBe(60);
   });
 
-  it('records the default when no confidence is stated', () => {
+  it('records that no requirement applies when no confidence is stated', () => {
     const o = goalObjective(goal('Make $10K before the deadline'), NOW);
-    expect(o.requiredConfidence.source).toBe('DEFAULT');
-    expect(o.requiredConfidence.value).toBe(RECOMMENDATION_POLICY.requiredProbability);
-    expect(o.requiredConfidence.statement).toContain('RECOMMENDATION_POLICY.requiredProbability');
+    expect(o.requiredConfidence.source).toBe('UNSTATED');
+    expect(o.requiredConfidence.value).toBeNull();
+    expect(o.requiredConfidence.statement).toContain('no probability requirement applies');
+    expect(o.meaning).toMatch(/no likelihood is required/);
     expect(o.threshold).toBe(10_000);
     expect(o.continueBeyondThreshold).toBe(true);
   });
@@ -130,7 +132,7 @@ describe('a cash floor comes only from enforceable rows', () => {
 
 describe('trade-offs are explicit', () => {
   it('reports cash velocity, uncertainty, shared dependencies, opportunity cost and upside', () => {
-    const objective = goalObjective(goal('Collect $10K'), NOW);
+    const objective = goalObjective(goal('Collect $10K with a 90% chance'), NOW);
     const fast = readOutcome(objective, worlds(11_000, 14_000), { calibrated: true });
     const wide = readOutcome(objective, worlds(6_000, 40_000), { calibrated: true });
     const [a, b] = tradeOffs(objective, [
@@ -165,7 +167,7 @@ describe('a stated confidence is read in the direction the words state it (S-020
     expect(readConfidence('with a 90% chance of reaching $10K and a 10% risk of missing')).toMatchObject({ kind: 'REACH', value: 0.9 });
   });
 
-  it('never lets an unrelated or ambiguous percentage set the bar: the recorded default applies and says why', () => {
+  it('never lets an unrelated or ambiguous percentage set the bar: no requirement applies and it says why', () => {
     for (const words of [
       'Earn $5k; 50% likely we need a partner',
       'Collect $10K; at least 10% chance of missing',
@@ -174,8 +176,8 @@ describe('a stated confidence is read in the direction the words state it (S-020
     ]) {
       expect(statedConfidence(words)).toBeNull();
       const o = goalObjective(goal(words), NOW);
-      expect({ words, value: o.requiredConfidence.value, source: o.requiredConfidence.source }).toEqual({ words, value: DEFAULT_REQUIRED_CONFIDENCE, source: 'DEFAULT' });
-      expect(o.requiredConfidence.statement).toMatch(/is not clearly the chance of reaching the target, so it does not set the bar/);
+      expect({ words, value: o.requiredConfidence.value, source: o.requiredConfidence.source }).toEqual({ words, value: null, source: 'UNSTATED' });
+      expect(o.requiredConfidence.statement).toMatch(/is not clearly the chance of reaching the target, so it sets no requirement/);
     }
     expect(readConfidence('reach at least 40% margin')).toEqual({ kind: 'NONE' });
   });

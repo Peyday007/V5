@@ -284,8 +284,8 @@ export interface BacklogReading {
     launchable: number;
     obsolete: number;
     byPriority: Record<string, number>;
-    /** Missions of this kind that finished in the last seven days, from `russell_missions`. */
-    finished7d: { done: number; useful: number; failed: number; cancelled: number };
+    /** Missions of this kind that finished in the last seven days, from `russell_missions`, with their decision impact. */
+    finished7d: FinishedYield;
   }[];
   goals: { goalId: string | null; title: string; state: string; count: number; obsolete: number; held: number }[];
   obsoleteReasons: { reason: ObsoleteReason | HeldReason; text: string; count: number; retirable: boolean }[];
@@ -294,24 +294,145 @@ export interface BacklogReading {
   limits: string[];
 }
 
+/** What a finished mission's output did to a decision, each dimension read from the rows that record it (F-11). */
+export interface DecisionImpact {
+  /** A question it was launched for was RESOLVED, or one of its accepted claims is the evidence on a card field. */
+  resolvedUncertainty: number;
+  /** One of its accepted claims founded an opening, or is cited by a decision whose verdict differs from the one before. */
+  changedOpportunity: number;
+  /** One of its accepted claims is cited by a REJECT. */
+  preventedBadDecision: number;
+  /** One of its accepted claims is cited by a re-decision that kept the verdict it replaced. */
+  justifiedUnchanged: number;
+  /** No row records which claims a plan revision rests on (goal_plan_readings, research_plan_revisions): never counted. */
+  planRevision: 'UNMEASURED';
+}
+
+export interface FinishedYield {
+  done: number;
+  /** DONE missions with at least one measured decision impact. A filed document alone is not one. */
+  useful: number;
+  /** DONE missions whose output no row links to a decision (no orchestration, no resolved question): neither useful nor useless. */
+  unmeasured: number;
+  failed: number;
+  cancelled: number;
+  impact: DecisionImpact;
+}
+
+const emptyYield = (): FinishedYield => ({ done: 0, useful: 0, unmeasured: 0, failed: 0, cancelled: 0, impact: { resolvedUncertainty: 0, changedOpportunity: 0, preventedBadDecision: 0, justifiedUnchanged: 0, planRevision: 'UNMEASURED' } });
+
+type MeasuredImpact = Omit<DecisionImpact, 'planRevision'>;
+
+function idsOf(json: string): string[] {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Decision impact per DONE mission, followed through the columns that already link research to decisions:
+ * mission.orchestration_id → accepted research_claims → cash_card_facts.claim_id (EVIDENCE), cash_opportunities
+ * .source_claim_id / .orchestration_id, cash_decisions.evidence_ids; and mission.candidate_id → cash_needs.candidate_id
+ * (RESOLVED). Null where no such link is recorded: that mission's impact is unmeasured.
+ */
+/** At most this many decisions are read per yield measurement (newest first, within the claims' window). */
+export const DECISION_SCAN_LIMIT = 20_000;
+
+async function decisionImpactOf(missions: { id: string; candidate_id: string; orchestration_id: string | null }[]): Promise<Map<string, MeasuredImpact | null>> {
+  const out = new Map<string, MeasuredImpact | null>();
+  const orchIds = [...new Set(missions.map((m) => m.orchestration_id).filter((x): x is string => !!x))];
+  const claims = await inChunks<{ id: string; orchestration_id: string; created_at: string }>(orchIds, (m) => `SELECT id, orchestration_id, created_at FROM research_claims WHERE accepted = 1 AND orchestration_id IN (${m})`);
+  const claimsByOrch = new Map<string, string[]>();
+  for (const c of claims) claimsByOrch.set(c.orchestration_id, [...(claimsByOrch.get(c.orchestration_id) ?? []), c.id]);
+  const claimIds = claims.map((c) => c.id);
+  const claimSet = new Set(claimIds);
+  const factClaims = new Set((await inChunks<{ claim_id: string }>(claimIds, (m) => `SELECT claim_id FROM cash_card_facts WHERE kind = 'EVIDENCE' AND claim_id IN (${m})`)).map((r) => r.claim_id));
+  const foundingClaims = new Set((await inChunks<{ source_claim_id: string }>(claimIds, (m) => `SELECT source_claim_id FROM cash_opportunities WHERE source_claim_id IN (${m})`)).map((r) => r.source_claim_id));
+  const foundedByOrch = new Set((await inChunks<{ orchestration_id: string }>(orchIds, (m) => `SELECT orchestration_id FROM cash_opportunities WHERE orchestration_id IN (${m})`)).map((r) => r.orchestration_id));
+  const resolvedCandidates = new Set(
+    (await inChunks<{ candidate_id: string }>([...new Set(missions.map((m) => m.candidate_id))], (m) => `SELECT candidate_id FROM cash_needs WHERE state = 'RESOLVED' AND candidate_id IN (${m})`)).map((r) => r.candidate_id),
+  );
+  /*
+   * Decisions citing one of these claims, each with the verdict it replaced (null: the opening's first decision).
+   *
+   * Bounded (evaluator item 6): a decision cannot cite a claim that did not exist yet, so only decisions made at or after
+   * the earliest of these claims are read — newest first, at most DECISION_SCAN_LIMIT rows. This was the oldest 50,000
+   * decisions of every project with no window, which on a large history read the wrong end and dropped recent citations.
+   */
+  const earliestClaim = claims.reduce<string | null>((min, c) => (min === null || c.created_at < min ? c.created_at : min), null);
+  const decisions = claimIds.length && earliestClaim
+    ? await getDb().all<{ id: string; opportunity_id: string; goal_id: string; verdict: string; evidence_ids: string; decided_at: string }>(
+        `SELECT id, opportunity_id, goal_id, verdict, evidence_ids, decided_at FROM cash_decisions WHERE evidence_ids <> '[]' AND decided_at >= ? ORDER BY decided_at DESC LIMIT ?`,
+        [earliestClaim, DECISION_SCAN_LIMIT],
+      )
+    : [];
+  // A decision counts for a mission only where it cites one of the mission's own accepted claims as its evidence.
+  const cited = decisions.map((d) => ({ ...d, claims: idsOf(d.evidence_ids).filter((id) => claimSet.has(id)) })).filter((d) => d.claims.length > 0);
+  const replaced = new Map<string, string | null>();
+  if (cited.length) {
+    const history = await inChunks<{ id: string; opportunity_id: string; goal_id: string; verdict: string; decided_at: string }>(
+      [...new Set(cited.map((d) => d.opportunity_id))],
+      (m) => `SELECT id, opportunity_id, goal_id, verdict, decided_at FROM cash_decisions WHERE opportunity_id IN (${m}) ORDER BY decided_at ASC`,
+    );
+    for (const d of cited) {
+      const before = history.filter((h) => h.opportunity_id === d.opportunity_id && h.goal_id === d.goal_id && h.id !== d.id && h.decided_at < d.decided_at);
+      replaced.set(d.id, before.length ? before[before.length - 1]!.verdict : null);
+    }
+  }
+  for (const m of missions) {
+    const mine = new Set(m.orchestration_id ? (claimsByOrch.get(m.orchestration_id) ?? []) : []);
+    const resolved = resolvedCandidates.has(m.candidate_id);
+    if (!m.orchestration_id && !resolved) {
+      out.set(m.id, null);
+      continue;
+    }
+    /*
+     * F-11: only decisions that cite this mission's own claims as their evidence. An opening's first decision changes
+     * the opportunity only because it cites the claim (it replaced no verdict); a later one only when its verdict
+     * differs from the one it replaced; a REJECT prevents a bad decision only when it cites the claim. A decision that
+     * merely exists beside the mission — about the same opening, without citing it — counts for nothing.
+     */
+    const decided = cited.filter((d) => d.claims.some((c) => mine.has(c)));
+    out.set(m.id, {
+      resolvedUncertainty: Number(resolved || [...mine].some((c) => factClaims.has(c))),
+      changedOpportunity: Number((m.orchestration_id !== null && foundedByOrch.has(m.orchestration_id)) || [...mine].some((c) => foundingClaims.has(c)) || decided.some((d) => replaced.get(d.id) !== d.verdict)),
+      preventedBadDecision: Number(decided.some((d) => d.verdict === 'REJECT')),
+      justifiedUnchanged: Number(decided.some((d) => replaced.get(d.id) === d.verdict)),
+    });
+  }
+  return out;
+}
+
 /** Missions finished in the last seven days, classified by the same rules, for an honest yield per category. */
-async function finishedByCategory(now: string): Promise<Map<BacklogCategory, { done: number; useful: number; failed: number; cancelled: number }>> {
+async function finishedByCategory(now: string): Promise<Map<BacklogCategory, FinishedYield>> {
   const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
-  const missions = await getDb().all<{ candidate_id: string; state: string; document_id: string | null }>(
-    `SELECT candidate_id, state, document_id FROM russell_missions
+  const missions = await getDb().all<{ id: string; candidate_id: string; state: string; orchestration_id: string | null }>(
+    `SELECT id, candidate_id, state, orchestration_id FROM russell_missions
       WHERE candidate_id IS NOT NULL AND completed_at IS NOT NULL AND completed_at > ? AND state IN ('DONE', 'FAILED', 'CANCELLED')`,
     [since],
   );
   const ideaIds = [...new Set(missions.map((m) => m.candidate_id))];
   const ideas = await inChunks<IdeaRow>(ideaIds, (m) => `SELECT id, project_id, title, priority, created_at, 0 AS compiled FROM russell_candidates WHERE id IN (${m})`);
   const classified = new Map((await classifyIdeas(ideas, now)).map((c) => [c.id, c.category]));
-  const out = new Map<BacklogCategory, { done: number; useful: number; failed: number; cancelled: number }>();
+  const impact = await decisionImpactOf(missions.filter((m) => m.state === 'DONE'));
+  const out = new Map<BacklogCategory, FinishedYield>();
   for (const mission of missions) {
     const category = classified.get(mission.candidate_id) ?? 'OTHER';
-    const row = out.get(category) ?? { done: 0, useful: 0, failed: 0, cancelled: 0 };
+    const row = out.get(category) ?? emptyYield();
     if (mission.state === 'DONE') {
       row.done += 1;
-      if (mission.document_id) row.useful += 1;
+      const found = impact.get(mission.id) ?? null;
+      if (found === null) row.unmeasured += 1;
+      else {
+        row.impact.resolvedUncertainty += found.resolvedUncertainty;
+        row.impact.changedOpportunity += found.changedOpportunity;
+        row.impact.preventedBadDecision += found.preventedBadDecision;
+        row.impact.justifiedUnchanged += found.justifiedUnchanged;
+        if (found.resolvedUncertainty + found.changedOpportunity + found.preventedBadDecision + found.justifiedUnchanged > 0) row.useful += 1;
+      }
     } else if (mission.state === 'FAILED') row.failed += 1;
     else row.cancelled += 1;
     out.set(category, row);
@@ -338,7 +459,7 @@ export async function readResearchBacklog(now = new Date().toISOString()): Promi
         launchable: mine.filter((one) => one.launchable).length,
         obsolete: mine.filter((one) => one.obsolete).length,
         byPriority,
-        finished7d: finished.get(category) ?? { done: 0, useful: 0, failed: 0, cancelled: 0 },
+        finished7d: finished.get(category) ?? emptyYield(),
       };
     })
     .filter((row) => row.count > 0 || row.finished7d.done + row.finished7d.failed + row.finished7d.cancelled > 0)
@@ -396,7 +517,9 @@ export async function readResearchBacklog(now = new Date().toISOString()): Promi
     samples,
     limits: [
       'An idea generated under a goal\'s earlier capital terms or a strategy the plan later rejected is not marked: no row records which terms or strategy an idea was generated under.',
-      'Useful = a mission that finished DONE and filed a document; a DONE mission that filed nothing is counted as done, not useful.',
+      'Useful = a DONE mission with a supported decision impact: a question it served resolved or its accepted claim on a card field, an opening it founded or a decision whose verdict its claim changed, a REJECT its claim supports, or a re-decision its claim kept. A filed document alone is not useful.',
+      'Unmeasured = a DONE mission with no orchestration recorded and no resolved question: no row links its output to a decision, so it is counted neither useful nor useless.',
+      'A plan revision citing a mission is not measured: no row records which claims a goal plan reading or research plan revision rests on.',
     ],
   };
 }

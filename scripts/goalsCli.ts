@@ -550,7 +550,7 @@ async function printPlan(reading: PlanReading): Promise<void> {
   console.log(`  spending    ${spendingRuleSentence(t) ?? 'no pace set'}`);
   console.log(`  verdict     ${reading.summary}`);
   const acc = reading.acceptance;
-  console.log(`  acceptance  ${acc.status} (requires a defensible ${Math.round(acc.required * 100)}% chance of collecting the target before the deadline) · ${acc.sentence}`);
+  console.log(`  acceptance  ${acc.status} (${acc.required === null ? "the goal requires no likelihood: judged on structural soundness, probability reported" : `requires a defensible ${Math.round(acc.required * 100)}% chance of collecting the target before the deadline`}) · ${acc.sentence}`);
   if (acc.probability) console.log(`    basis     ${acc.probability.basis} ${Math.round(acc.probability.value * 1000) / 10}% (lower bound ${Math.round(acc.probability.lowerBound * 1000) / 10}%, n=${acc.probability.sample}) · ${acc.probability.note}`);
   // Which printed figures are the held plan's and which another combination's (§77): one reconciliation, read by every line below.
   const figures = reconcileFigures(reading);

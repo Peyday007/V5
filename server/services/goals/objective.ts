@@ -6,9 +6,12 @@
  * configurable per goal and read from the goal's own words through
  * `interpretObjective` — the confidence it requires, and any targets it states
  * for expected collections, upside, downside protection, capability growth and
- * reusable capital. What the words do not state is recorded as the default it
- * fell back to (`RECOMMENDATION_POLICY.requiredProbability` for confidence),
- * never as something the owner said.
+ * reusable capital. What the words do not state is recorded as unstated, never
+ * as something the owner said: a goal whose words state no likelihood carries
+ * no probability requirement at all (INT-FINANCIAL-90 — the 90% standard
+ * applies only "if a goal explicitly requires a defensible 90% likelihood").
+ * Its plans are judged on structural soundness, and their probability is
+ * reported beside them, never compared with an imported number.
  *
  * A confidence goal is represented as what it is: "X% chance of at least T"
  * means a modelled probability of finishing below T of at most 1 − X, if the
@@ -24,14 +27,11 @@ import { interpretObjective } from './objectivePlan.ts';
 import type { Workstream } from '../../domain/register.ts';
 
 /**
- * Brain's recorded default confidence when a goal states none — the value of
- * `RECOMMENDATION_POLICY.requiredProbability` in `plan.ts`. It is repeated here
- * rather than imported so this pure module does not load the plan's whole
- * service graph; `tests/program-ea512f54-goals-d1-p1-objective.test.ts`
- * refuses the two drifting apart.
+ * What an unstated confidence means. There is no default value: a goal whose
+ * words state no likelihood has no probability requirement (F-04, research-system
+ * release 04 — a universal floor was an imported standard).
  */
-export const DEFAULT_REQUIRED_CONFIDENCE = 0.9;
-export const DEFAULT_CONFIDENCE_SOURCE = 'RECOMMENDATION_POLICY.requiredProbability';
+export const DEFAULT_CONFIDENCE_SOURCE = 'no probability requirement applies (INT-FINANCIAL-90 applies a likelihood only where the goal explicitly requires one)';
 
 export type ObjectiveSource = 'STATED' | 'DEFAULT' | 'UNSTATED';
 
@@ -48,7 +48,11 @@ export interface GoalObjective {
   threshold: number | null;
   /** Reaching the threshold never ends the search (S-0199). Always true; recorded so a reader sees the rule. */
   continueBeyondThreshold: true;
-  requiredConfidence: { value: number; source: Exclude<ObjectiveSource, 'UNSTATED'>; statement: string };
+  /**
+   * The likelihood the goal's own words require, or null (source UNSTATED) when they state none or state it
+   * ambiguously: then no probability requirement applies and qualification is structural.
+   */
+  requiredConfidence: { value: number | null; source: Exclude<ObjectiveSource, 'DEFAULT'>; statement: string };
   /** What a confidence goal means, in words a person reads. */
   meaning: string;
   targets: {
@@ -99,14 +103,14 @@ export type ConfidenceReading =
 const PCT = String.raw`(\d{1,3}(?:\.\d+)?)\s?%`;
 const CONFIDENCE_PHRASES = [
   // "90% chance", "10% probability", "80% likely", "90% confident", "10% risk"
-  new RegExp(PCT + String.raw`\s*(?:chance|confiden(?:ce|t)|probability|likelihood|likely|odds|certain(?:ty)?|sure|risk)\b`, 'gi'),
+  new RegExp(PCT + String.raw`\s*(?:(?:defensible|modell?ed|calculated|evidenced|measured)\s+)?(?:chance|confiden(?:ce|t)|probability|likelihood|likely|odds|certain(?:ty)?|sure|risk)\b`, 'gi'),
   // "probability of 90%", "confidence of at least 80%"
   new RegExp(String.raw`\b(?:confidence|probability|likelihood|chance|odds)\s+(?:of\s+|at\s+)?(?:at\s+least\s+)?` + PCT, 'gi'),
 ];
 /** Words that make a percentage the chance of missing the target. */
 const SHORTFALL_CUE = /\b(?:miss(?:es|ed|ing)?|fall(?:s|ing)?\s+short|shortfall|short\s+of|(?:finish(?:es|ing)?|end(?:s|ing)?|land(?:s|ing)?|com(?:e|es|ing)\s+in)\s+(?:below|under)|below\s+(?:the\s+)?(?:target|goal|\$)|under\s+(?:the\s+)?(?:target|goal|\$)|fail(?:s|ed|ing|ure)?|not\s+(?:reach|hit|mak|get|meet|achiev)\w*)/i;
 /** What may follow a percentage for it to be the chance of reaching the target. */
-const REACH_AFTER = /^(?:$|,|\(|(?:in|by|within|before|over|during|this|next)\b|(?:of|to|for)\s+(?:(?:at\s+least|reaching|hitting|making|earning|collecting|getting|achieving|meeting|clearing|exceeding|success|succeeding|it|that|this|the\s+(?:target|goal))\b|\$)|(?:to\s+)?(?:reach|hit|make|earn|collect|get|achieve|meet|clear|exceed|succeed)\b|(?:that\s+)?(?:we|i|brain|it|the\s+goal)\s+(?:will\s+|can\s+|would\s+)?(?:reach|hit|make|earn|collect|get|achieve|meet|clear|exceed|succeed)\w*\b)/i;
+const REACH_AFTER = /^(?:[.!]*$|,|\(|(?:is|are|being)\s+(?:required|needed)\b|required\b|(?:in|by|within|before|over|during|this|next)\b|(?:of|to|for)\s+(?:(?:at\s+least|reaching|hitting|making|earning|collecting|getting|achieving|meeting|clearing|exceeding|success|succeeding|it|that|this|the\s+(?:target|goal))\b|\$)|(?:to\s+)?(?:reach|hit|make|earn|collect|get|achieve|meet|clear|exceed|succeed)\b|(?:that\s+)?(?:we|i|brain|it|the\s+goal)\s+(?:will\s+|can\s+|would\s+)?(?:reach|hit|make|earn|collect|get|achieve|meet|clear|exceed|succeed)\w*\b)/i;
 /** A bound phrased in the direction that makes it no requirement at all. */
 const WRONG_WAY_BEFORE = (kind: 'REACH' | 'SHORTFALL') =>
   kind === 'SHORTFALL' ? /\b(?:at\s+least|(?<!\bno\s)(?<!\bnot\s)more\s+than|over|above|minimum(?:\s+of)?)\s+(?:an?\s+)?$/i : /\b(?:at\s+most|no\s+more\s+than|less\s+than|under|below|maximum(?:\s+of)?)\s+(?:an?\s+)?$/i;
@@ -172,14 +176,14 @@ function target(text: string, money: RegExp | null, aim: RegExp | null, unstated
 
 /**
  * The goal's objective, read from its own words. Two goals stating different
- * confidences get different required thresholds; a goal stating none gets the
- * recorded default and says so.
+ * confidences get different required thresholds; a goal stating none has no
+ * probability requirement and says so.
  */
-export function goalObjective(goal: GoalWords, now: Date = new Date(), defaultConfidence: number = DEFAULT_REQUIRED_CONFIDENCE): GoalObjective {
+export function goalObjective(goal: GoalWords, now: Date = new Date()): GoalObjective {
   const interp = interpretObjective(goal, now);
   const text = textOf(goal);
   const reading = readConfidence(text);
-  const requiredConfidence =
+  const requiredConfidence: GoalObjective['requiredConfidence'] =
     reading.kind === 'REACH' || reading.kind === 'SHORTFALL'
       ? {
           value: reading.value,
@@ -187,23 +191,25 @@ export function goalObjective(goal: GoalWords, now: Date = new Date(), defaultCo
           statement: reading.kind === 'SHORTFALL' ? `"${reading.statement}" is the chance of falling short; read as a ${Math.round(reading.value * 1000) / 10}% required chance of reaching the target` : reading.statement,
         }
       : {
-          value: defaultConfidence,
-          source: 'DEFAULT' as const,
+          value: null,
+          source: 'UNSTATED' as const,
           statement:
             reading.kind === 'AMBIGUOUS'
-              ? `"${reading.statement}" is not clearly the chance of reaching the target, so it does not set the bar; Brain's recorded default ${DEFAULT_CONFIDENCE_SOURCE} = ${defaultConfidence}`
-              : `no confidence stated; Brain's recorded default ${DEFAULT_CONFIDENCE_SOURCE} = ${defaultConfidence}`,
+              ? `"${reading.statement}" is not clearly the chance of reaching the target, so it sets no requirement; ${DEFAULT_CONFIDENCE_SOURCE}`
+              : `no confidence stated; ${DEFAULT_CONFIDENCE_SOURCE}`,
         };
   const threshold = goal.target ? goal.target.amountCents / 100 : null;
   const deadline = interp.constraints.find((c) => c.kind === 'DEADLINE');
-  const pct = Math.round(requiredConfidence.value * 1000) / 10;
-  const below = Math.round((1 - requiredConfidence.value) * 1000) / 10;
+  const required = requiredConfidence.value;
   const t = threshold === null ? 'the target' : `$${threshold.toLocaleString('en-US')}`;
   return {
     threshold,
     continueBeyondThreshold: true,
     requiredConfidence,
-    meaning: `a ${pct}% chance of at least ${t}: at most a ${below}% modelled probability of finishing below ${t}, if the model is reliable — not a guarantee that the worst outcome reaches ${t}`,
+    meaning:
+      required === null
+        ? `the strongest executable plan for at least ${t}: no likelihood is required, so a plan qualifies on structural soundness and its modelled probability is reported, never compared with a number the goal did not state`
+        : `a ${Math.round(required * 1000) / 10}% chance of at least ${t}: at most a ${Math.round((1 - required) * 1000) / 10}% modelled probability of finishing below ${t}, if the model is reliable — not a guarantee that the worst outcome reaches ${t}`,
     targets: {
       expectedCollections: target(text, /\b(?:expect(?:ed)?|collect(?:ions)?|aim(?:ing)? for)\b/, null, 'no expected-collections target stated; the threshold is the minimum'),
       upside: target(text, /\b(?:stretch|upside|up to|ideally|exceed)\b/, /\b(?:exceed|overperform\w*|as much as possible|more if possible)\b/i, 'no upside target stated; upper-range outcomes are still searched'),
@@ -242,15 +248,18 @@ export interface OutcomeReading {
   upper: number;
   /** Adverse case: the quantile at 1 − required confidence. */
   adverse: number;
-  /** The adverse quantile read. */
+  /** The adverse quantile read: 1 − the required confidence, or the 10th percentile (mirroring `upper`) when none is required. */
   adverseQuantile: number;
   /** Share of worlds below the threshold. */
   modelledBelowTarget: number | null;
-  /** At most this share may fall below the threshold for the confidence goal to hold. */
-  allowedBelowTarget: number;
-  /** Whether the modelled reading satisfies the confidence goal; null when the model is not calibrated or there is no threshold. */
+  /** At most this share may fall below the threshold for the confidence goal to hold; null when the goal requires no likelihood. */
+  allowedBelowTarget: number | null;
+  /** Whether the modelled reading satisfies the confidence goal; null when the model is not calibrated, there is no threshold, or no likelihood is required. */
   meetsConfidence: boolean | null;
-  /** CANDIDATE until a calibrated model meets the configured objective; ACCEPTED only then (S-0107). */
+  /**
+   * CANDIDATE until a calibrated model meets the configured objective; ACCEPTED only then (S-0107). With no likelihood
+   * required, a calibrated model is the structural condition, and its probability is only reported.
+   */
   status: 'CANDIDATE' | 'ACCEPTED';
   /** Why a published confidence is withheld, when it is. */
   confidenceWithheld: string | null;
@@ -310,12 +319,13 @@ export function readOutcome(
 ): OutcomeReading {
   const sorted = [...settled].filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
   const expected = sorted.length ? sorted.reduce((a, v) => a + v, 0) / sorted.length : 0;
-  const allowedBelowTarget = Math.round((1 - objective.requiredConfidence.value) * 1e9) / 1e9;
-  const adverseQuantile = allowedBelowTarget;
+  const required = objective.requiredConfidence.value;
+  const allowedBelowTarget = required === null ? null : Math.round((1 - required) * 1e9) / 1e9;
+  const adverseQuantile = allowedBelowTarget ?? 0.1;
   const threshold = objective.threshold;
   const modelledBelowTarget = threshold === null || sorted.length === 0 ? null : sorted.filter((v) => v < threshold).length / sorted.length;
   const calibrated = options.calibrated && sorted.length > 0;
-  const meetsConfidence = !calibrated || modelledBelowTarget === null ? null : modelledBelowTarget <= allowedBelowTarget;
+  const meetsConfidence = !calibrated || modelledBelowTarget === null || allowedBelowTarget === null ? null : modelledBelowTarget <= allowedBelowTarget;
   const adverse = quantile(sorted, adverseQuantile);
   return {
     expected,
@@ -325,7 +335,7 @@ export function readOutcome(
     modelledBelowTarget,
     allowedBelowTarget,
     meetsConfidence,
-    status: meetsConfidence === true ? 'ACCEPTED' : 'CANDIDATE',
+    status: meetsConfidence === true || (allowedBelowTarget === null && calibrated) ? 'ACCEPTED' : 'CANDIDATE',
     confidenceWithheld: calibrated
       ? null
       : options.uncalibratedReason ?? 'the model is not calibrated: its inputs do not all rest on evidence, so no probability is published and the plan stays a candidate',

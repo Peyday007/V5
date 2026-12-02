@@ -258,3 +258,22 @@ describe('revisionPortfolioInput: each structured input is applied or named as a
     expect(out.input).toMatchObject({ remaining: 4000, daysLeft: 18, capitalCeiling: 300 });
   });
 });
+
+describe('research-system release 04 on a real goal (synthetic world)', () => {
+  it('F-04: a goal whose words state no likelihood has no probability requirement', async () => {
+    const { requiredProbabilityFor } = await import('../server/services/goals/plan.ts');
+    expect(await requiredProbabilityFor(goalId, null)).toBeNull();
+  });
+
+  it('planning records one decision on each opening research handed over, once, and the report reads it', async () => {
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: 'RESEARCH_FUNNEL_PASS', summary: 'funnel pass', detail: { at: new Date().toISOString(), ready: [opp, 'cop_not_weighed'] }, actorRef: 'brain:research-funnel' });
+    const first = await svc.recordHandoffDecisions(goalId);
+    expect(first.map((d) => d.opportunityId).sort()).toEqual([opp, 'cop_not_weighed'].sort());
+    for (const d of first) expect(['ADOPTED', 'REJECTED', 'DEFERRED', 'UNCHANGED_JUSTIFIED']).toContain(d.decision);
+    expect(first.find((d) => d.opportunityId === 'cop_not_weighed')!.decision).toBe('DEFERRED');
+    expect(await svc.recordHandoffDecisions(goalId)).toEqual([]);
+    expect((await svc.handoffConsumption(goalId)).map((d) => d.opportunityId).sort()).toEqual([opp, 'cop_not_weighed'].sort());
+  });
+});

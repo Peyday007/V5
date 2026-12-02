@@ -267,6 +267,13 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
 
   it('control 1: a feasible, fully evidenced objective returns a complete plan that is reviewed and published', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
+    // Fully evidenced (F-05, research-system release 04): research established the route's core links. The session's
+    // own route proposal left payer, price, fulfilment and payment as estimates — an EXPLORATORY opening an executable
+    // plan may not present as supported.
+    const { recordCardFact } = await import('../server/repos/cashCardFacts.ts');
+    for (const [field, value] of [['payer', 'Independent dental practices'], ['price', '$750'], ['fulfillment', 'A quoted bookkeeping contractor'], ['timeToFirstCash', '10 days']] as const) {
+      await recordCardFact({ projectId: world.projectId, opportunityId: opp, field, kind: 'EVIDENCE', value, claimId: `clm_${field}_${opp}`, decidedBy: 'BRAIN' });
+    }
     // Claiming every link established where Brain's planner holds the route as a hypothesis is refused until each
     // disagreement states its evidence (the session's sources s1–s3); stated, the plan passes.
     const silent = await svc.submitRevision({ revision: { ...revision(goalId, digest, opp), chain: [{ opportunityId: opp, missing: [] }], resolves: [] }, actor: AUTHOR, today: '2026-11-26' });
@@ -843,8 +850,12 @@ describe('the app-session goal-to-plan path on real Brain services', () => {
       expect(final.published && final.qualifies).toBe(true);
       expect((await svc.planningState(goalId)).satisfiesGoal).toBe(true);
       const changed = await svc.submitRevision({ revision: { ...execution, disagreements, execution: { legs: [{ ...execution.execution.legs[0]!, contactsPerDay: 1 }] } }, actor: AUTHOR, today: '2026-11-26' });
-      expect(changed.brain.financial?.status).toBe('CANDIDATE_ONLY');
+      // The goal's words require no likelihood (F-04): the changed schedule is re-evaluated and its lower bound is
+      // reported, lower than before — never refused against an imported 90%.
+      expect(changed.brain.financial?.required).toBeNull();
+      expect(changed.brain.financial?.status).toBe('ACCEPTED');
       expect(changed.brain.revisionEvaluation?.legs[0]?.salesLowerBound).toBeLessThan(0.9);
+      expect(changed.brain.financial!.probability!.lowerBound).toBeLessThan(ready.brain.financial!.probability!.lowerBound);
       expect((await svc.planningState(goalId)).satisfiesGoal).toBe(false);
       const forecasting = await import('../server/services/planning/revisionForecast.ts');
       const original = forecasting.forecastExecutionRevision;

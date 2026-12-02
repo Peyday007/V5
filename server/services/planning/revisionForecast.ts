@@ -70,7 +70,12 @@ const integer = (n: number, low = 0) => Number.isSafeInteger(n) && n >= low;
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const quantile = (xs: readonly number[], p: number) => [...xs].sort((a, b) => a - b)[Math.max(0, Math.floor((xs.length - 1) * p))] ?? 0;
 
-export function evaluateRevision(input: { revision: PlanRevisionInput; digest: string; contract: GoalContract; model: RevisionModel; required: number; worlds?: number }): RevisionEvaluation {
+/**
+ * `required` is the likelihood the owner's words require (`requiredProbabilityFor`), or null for none (F-04): then a
+ * whole-plan forecast with no gap and no committee block is ACCEPTED on its structure, and its lower bound is reported
+ * beside it, never compared with an imported number.
+ */
+export function evaluateRevision(input: { revision: PlanRevisionInput; digest: string; contract: GoalContract; model: RevisionModel; required: number | null; worlds?: number }): RevisionEvaluation {
   const { revision: r, contract, model } = input;
   const grounds: GroundedGap[] = (model.grounds && model.grounds.length === model.gaps.length ? model.grounds : model.gaps.map((g) => grounded('MISSING_EVIDENCE', g))).map((g) => ({ ...g }));
   // One list, two views: `gaps` is the text every existing reader takes, `grounds` the same entries with their basis.
@@ -210,9 +215,9 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   if (gaps.length || results.length !== legs.length) return refuse();
   if (sum(legs.map((l) => costs(l, true))) + fixedCents > (t.totalSpendCapCents ?? Infinity)) { gap('OWNER_CONSTRAINT', 'the combined cost reserves exceed the total cap'); return refuse(); }
   const lowerBound = Math.max(0, 1 - sum(results.map((x) => 1 - x.lowerBound)));
-  const accepted = lowerBound >= input.required;
+  const accepted = meetsRequirement(lowerBound, input.required);
   // The engine's own calculation on the cited evidence: a finding about this exact schedule, never about the goal.
-  if (!accepted) gap('ADVERSE_EVIDENCE', `the conservative whole-plan lower bound of this exact schedule is ${(lowerBound * 100).toFixed(1)}%, below ${(input.required * 100).toFixed(1)}% (a finding about this plan's inputs, not that the goal cannot be reached)`, results.flatMap((x) => x.sources));
+  if (!accepted) gap('ADVERSE_EVIDENCE', `the conservative whole-plan lower bound of this exact schedule is ${(lowerBound * 100).toFixed(1)}%, below ${((input.required ?? 0) * 100).toFixed(1)}% (a finding about this plan's inputs, not that the goal cannot be reached)`, results.flatMap((x) => x.sources));
   const financial: FinancialAcceptance = { status: accepted ? 'ACCEPTED' : 'CANDIDATE_ONLY', required: input.required, probability: { value: lowerBound, lowerBound, basis: 'EVIDENCED_PORTFOLIO', sample: Math.min(...results.map((x) => x.sample)) }, acceptedIds: accepted ? [...selected] : null, revisionForecast: { revisionDigest: input.digest, contractDigest: contract.digest, scope: 'WHOLE_PLAN', engine: { worlds, basis: 'PROBABILITY', reach: lowerBound, members: [...selected] } } };
   const committeeInput: CommitteeInput = {
     evidence: { revisionDigest: input.digest, forecastEvidenceIdentity: model.identity, execution: { plan: r.execution, steps: r.steps, cash: r.cash, operatingInputs: model.legs.map((b) => ({ opportunityId: b.model.opportunity.id, capacity: b.capacity, fees: b.fees, fixedCosts: b.fixedCosts, reliability: b.executionSuccess ? { label: b.executionSuccess.label, tier: b.executionSuccess.tier, p05: b.executionSuccess.p05, p50: b.executionSuccess.p50, p95: b.executionSuccess.p95, events: b.executionSuccess.events, sources: b.executionSuccess.sources, trace: b.executionSuccess.trace } : null })) }, metric: ['PROFIT', 'NET_CASH'].includes(t.metric) ? 'NET_CASH' : 'GROSS_RECEIPTS', goalId: r.goalId, objective: contract.words, remaining: t.targetCents === null ? 0 : t.targetCents / 100, daysLeft: t.windowDays, capitalCeiling: t.exposureCapCents === null ? null : t.exposureCapCents / 100, currency: t.currency,
@@ -234,7 +239,12 @@ export function evaluateRevision(input: { revision: PlanRevisionInput; digest: s
   };
 }
 
-export async function forecastExecutionRevision(input: { revision: PlanRevisionInput; digest: string; contract: GoalContract; required: number }): Promise<RevisionEvaluation> {
+/** Whether a lower bound meets the owner's requirement: always, when the owner's words require no likelihood (F-04). */
+export function meetsRequirement(lowerBound: number | null | undefined, required: number | null): boolean {
+  return required === null || (lowerBound ?? 0) >= required;
+}
+
+export async function forecastExecutionRevision(input: { revision: PlanRevisionInput; digest: string; contract: GoalContract; required: number | null }): Promise<RevisionEvaluation> {
   if (!input.revision.execution?.legs.length || input.revision.stance !== 'EXECUTABLE') return evaluateRevision({ ...input, model: { legs: [], contactsPerDay: null, gaps: [], identity: 'no-execution-model' } });
   const { loadRevisionModel } = await import('./revisionModel.ts');
   const job = { ...input, model: await loadRevisionModel(input.revision, input.contract) };
@@ -259,9 +269,9 @@ export async function forecastExecutionRevision(input: { revision: PlanRevisionI
       if (result.committee.blocks) kept.push(grounded(result.committee.blockerBasis ?? 'MISSING_EVIDENCE', `exact-plan committee: ${result.committee.blocker ?? result.committee.verdict}`, result.committee.blockerEvidence ?? []));
       result.grounds = kept;
       result.gaps = kept.map((g) => g.detail);
-      const ready = !result.gaps.length && (result.financial.probability?.lowerBound ?? 0) >= input.required;
+      const ready = !result.gaps.length && !!result.financial.probability && meetsRequirement(result.financial.probability.lowerBound, input.required);
       result.financial = { ...result.financial, status: ready ? 'ACCEPTED' : 'CANDIDATE_ONLY', acceptedIds: ready ? [...input.revision.strategy.opportunityIds] : null };
-      if (result.committee.specialists.state === 'PENDING' && (result.financial.probability?.lowerBound ?? 0) >= input.required) void startSpecialistReview(input.revision.goalId, result.committeeInput);
+      if (result.committee.specialists.state === 'PENDING' && !!result.financial.probability && meetsRequirement(result.financial.probability.lowerBound, input.required)) void startSpecialistReview(input.revision.goalId, result.committeeInput);
     }
     /*
      * A model input the forecast finds unestablished (capital, hours, timing, cost, price, volume, demand) is a research

@@ -553,7 +553,11 @@ export function relatedFailures(paths: readonly string[]): { mechanismId: string
 
 // ------------------------------------------------------------------------------------- checks
 
-export type CheckOutcome = 'PASS' | 'PREVENTED' | 'DETECTED' | 'NOT_APPLICABLE';
+/**
+ * RETAINED: accepted evidence owed to no open question or field, kept for reuse — reported as such, never a defect
+ * (ACCEPTED_EVIDENCE_CONSUMED, release 04 F-12).
+ */
+export type CheckOutcome = 'PASS' | 'PREVENTED' | 'DETECTED' | 'NOT_APPLICABLE' | 'RETAINED';
 
 export interface CheckResult {
   checkId: string;
@@ -570,13 +574,28 @@ export interface CheckResult {
  * its reason. Accepted and neither is a broken producer/consumer connection, whatever label the plan then shows.
  * Nothing accepted is not a defect: rejected evidence stays rejected, and research that found nothing stays unresolved.
  */
-export function checkAcceptedConsumed(input: { needId: string; acceptedClaims: number; applied: boolean; unanswered: { state: string; detail: string } | null; submittedUnanswered?: boolean }): CheckResult {
+export function checkAcceptedConsumed(input: {
+  needId: string;
+  acceptedClaims: number;
+  applied: boolean;
+  unanswered: { state: string; detail: string } | null;
+  submittedUnanswered?: boolean;
+  /**
+   * The research path's distinction (release 04, F-12): the opening's card field the accepted evidence was owed to, or
+   * null when it was owed to none (a question tied to no opening, a general finding) — evidence retained for reuse,
+   * which no card is expected to take. Omitted by callers that only ever check an expected handoff.
+   */
+  expectedField?: string | null;
+  opportunityId?: string | null;
+}): CheckResult {
   const base = { checkId: 'ACCEPTED_EVIDENCE_CONSUMED', mechanismId: 'M-PRODUCER-CONSUMER' };
   if (input.submittedUnanswered) return { ...base, outcome: 'NOT_APPLICABLE', classification: 'NEGATIVE_RESEARCH_FINDING', detail: `research on ${input.needId} searched and found nothing that settles it: the question stays unresolved; not a software defect` };
   if (input.acceptedClaims === 0) return { ...base, outcome: 'NOT_APPLICABLE', classification: 'INVALID_EVIDENCE_OR_REASONING', detail: `no claim for ${input.needId} passed the evidence gate: the evidence did not establish it; the question stays open` };
+  if (input.expectedField === null) return { ...base, outcome: 'RETAINED', detail: `${input.acceptedClaims} accepted claim(s) from ${input.needId} are owed to no open question or opening field: retained for reuse, not a handoff`, evidence: { needId: input.needId, acceptedClaims: input.acceptedClaims, opportunityId: input.opportunityId ?? null } };
   if (input.applied) return { ...base, outcome: 'PASS', detail: `accepted evidence for ${input.needId} reached the card` };
   if (input.unanswered) return { ...base, outcome: 'NOT_APPLICABLE', classification: 'INVALID_EVIDENCE_OR_REASONING', detail: `accepted evidence for ${input.needId} does not establish the field (${input.unanswered.state}): ${input.unanswered.detail.slice(0, 200)}` };
-  return { ...base, outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${input.acceptedClaims} accepted claim(s) for ${input.needId} were neither applied to the card nor reported unanswered: the application pass did not read this need`, evidence: { needId: input.needId, acceptedClaims: input.acceptedClaims } };
+  const where = input.expectedField ? ` for the ${input.expectedField} of ${input.opportunityId ?? 'its opening'}` : '';
+  return { ...base, outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `${input.acceptedClaims} accepted claim(s) for ${input.needId}${where} were neither applied to the card nor reported unanswered: the application pass did not take them and recorded no reason`, evidence: { needId: input.needId, acceptedClaims: input.acceptedClaims, ...(input.expectedField ? { field: input.expectedField, opportunityId: input.opportunityId ?? null } : {}) } };
 }
 
 /**

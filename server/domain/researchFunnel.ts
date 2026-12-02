@@ -42,6 +42,11 @@ export interface FunnelQuestion {
   resolves: 'VALUE' | 'FIT' | 'BOTH';
   /** Other discoveries whose decision the same answer also informs (knowledge reuse). */
   reusedBy: number;
+  /**
+   * Why this question is exhausted on unchanged evidence (planning recorded it EXHAUSTED: asked every way it may be
+   * asked without an answer), or absent. An exhausted question keeps its need but consumes no priority.
+   */
+  exhausted?: string | null;
 }
 
 export interface FunnelCandidate {
@@ -66,13 +71,18 @@ export interface FunnelCandidate {
   /** Which discovery method produced it — for measured screening performance. */
   method: string;
   stage: FunnelStage;
+  /**
+   * Why evaluating this discovery is exhausted on unchanged evidence (planning's evaluation of it ran to its end and is
+   * still unresolved), or absent. It is deferred, never discarded: new evidence or a recorded new approach reopens it.
+   */
+  exhausted?: string | null;
 }
 
 export type FunnelDecision =
   | { kind: 'READY'; why: string; verify: boolean }
   | { kind: 'ADVANCE'; question: FunnelQuestion; decisionValue: number; why: string; exploration: boolean }
   | { kind: 'WAIT'; question: FunnelQuestion; decisionValue: number; why: string }
-  | { kind: 'DEFER'; why: string; potential: 'LOW_POTENTIAL' | 'NO_DECISIVE_QUESTION'; reopenWhen: string }
+  | { kind: 'DEFER'; why: string; potential: 'LOW_POTENTIAL' | 'NO_DECISIVE_QUESTION' | 'EXHAUSTED'; reopenWhen: string }
   | { kind: 'REJECT'; reason: 'UNFIT' | 'IRRELEVANT'; why: string }
   | { kind: 'DUPLICATE'; of: string; why: string };
 
@@ -200,6 +210,9 @@ export function decisionValue(c: FunnelCandidate, q: FunnelQuestion, cut: number
   return (regret * (1 + Math.max(0, q.reusedBy))) / Math.max(questionCost(q, capacity), 1e-9);
 }
 
+/** What reopens an exhausted discovery: never a clock, only a change in what it rests on or in how it is asked. */
+export const EXHAUSTED_REOPEN = 'new evidence about it (a card fact, an accepted or invalidated claim, a screening decision, a changed saved source) or a recorded new approach (a new question raised about it)';
+
 /** One pass of the funnel. Deterministic for the same inputs. */
 export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCapacity): FunnelPass {
   const { survivors, duplicates } = dedupe(input);
@@ -225,15 +238,31 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
       entries.push({ candidate: c, information, decision: { kind: 'REJECT', reason: 'IRRELEVANT', why: 'no monetization mechanism and no positive value at any bound' } });
       continue;
     }
-    const best = c.questions
-      .map((q) => ({ q, v: decisionValue(c, q, cut, spread, capacity) }))
-      .filter((x) => x.v > 0)
-      .sort((a, b) => b.v - a.v || (a.q.id < b.q.id ? -1 : 1))[0];
+    const ranked = (qs: readonly FunnelQuestion[]) =>
+      qs
+        .map((q) => ({ q, v: decisionValue(c, q, cut, spread, capacity) }))
+        .filter((x) => x.v > 0)
+        .sort((a, b) => b.v - a.v || (a.q.id < b.q.id ? -1 : 1))[0];
+    // An exhausted question keeps its need but consumes no priority: only live questions compete for capacity.
+    const best = ranked(c.questions.filter((q) => !q.exhausted));
+    const exhaustedBest = best ? undefined : ranked(c.questions.filter((q) => q.exhausted));
+    if (c.exhausted) {
+      entries.push({ candidate: c, information, decision: { kind: 'DEFER', potential: 'EXHAUSTED', why: `exhausted on unchanged evidence: ${c.exhausted}`, reopenWhen: EXHAUSTED_REOPEN } });
+      continue;
+    }
     if (information === 'LOW_POTENTIAL') {
       entries.push({
         candidate: c,
         information,
         decision: { kind: 'DEFER', potential: 'LOW_POTENTIAL', why: `even its optimistic value (${c.value.high}) is below the cut (${cut})`, reopenWhen: `the cut falls below ${c.value.high}, or new evidence raises its upper bound` },
+      });
+      continue;
+    }
+    if (!best && exhaustedBest) {
+      entries.push({
+        candidate: c,
+        information,
+        decision: { kind: 'DEFER', potential: 'EXHAUSTED', why: `exhausted on unchanged evidence: its decisive question ("${exhaustedBest.q.text.slice(0, 80)}") ${exhaustedBest.q.exhausted}`, reopenWhen: EXHAUSTED_REOPEN },
       });
       continue;
     }
@@ -308,15 +337,17 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
 
 /**
  * Discoveries to re-examine: deferred ones whose reopen condition is now met (the cut fell below their optimistic
- * value, or evidence about them changed).
+ * value, or evidence about them changed). `changedIds` must come from actual change records since the pass that
+ * deferred them (card facts, claims, decisions, source changes) — never from list membership, which made the
+ * evidence condition impossible (audit F-07). `changedWhy` says what changed, when known.
  */
 export function reconsiderDeferred(
   deferred: ReadonlyArray<{ id: string; valueHigh: number | null }>,
-  now: { cut: number | null; changedIds: ReadonlySet<string> },
+  now: { cut: number | null; changedIds: ReadonlySet<string>; changedWhy?: ReadonlyMap<string, string> },
 ): Array<{ id: string; why: string }> {
   const out: Array<{ id: string; why: string }> = [];
   for (const d of deferred) {
-    if (now.changedIds.has(d.id)) out.push({ id: d.id, why: 'evidence about it changed' });
+    if (now.changedIds.has(d.id)) out.push({ id: d.id, why: `evidence about it changed${now.changedWhy?.get(d.id) ? `: ${now.changedWhy.get(d.id)}` : ''}` });
     else if (d.valueHigh !== null && (now.cut === null || d.valueHigh >= now.cut)) out.push({ id: d.id, why: now.cut === null ? 'capacity no longer binds' : `the cut (${now.cut}) fell to its optimistic value (${d.valueHigh})` });
   }
   return out;
