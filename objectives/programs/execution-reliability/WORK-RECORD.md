@@ -359,3 +359,13 @@ Russell was running it — every long tick raised a finding against itself. The 
 claim (`updated_at`) and its end: Russell is stale only when no tick has started or finished within the bound. Pinned by
 `tests/brainUtilization.test.ts` (a tick claimed a minute ago after one that ended 40 minutes ago reads alive; neither
 within the bound reads stale).
+
+**After release (Deploy 46971259925, production `49ed80a` containing #1542; reading run 46982033361, 22:09Z).**
+`supervision_stale` is closed and stays closed across the Russell ticks since (Russell last ran 22:05:56Z, dispatch
+alive 22:09:06Z, `stale: false`); verified rose 11 → 23 and resumed 4 → 17 with `reopened: 0`. `factory_release` no
+longer appears; `coordinator:OPERATOR_TOOLS_UNAVAILABLE` and `operator:run` are reported under
+`recovery.ownedElsewhere`, and `recovery.repairRouteEnabled: true`. The one open execution finding is
+`dispatch_idle_with_executable_work`: 1,185 intents are BLOCKED on `NO_SURFACE_SERVES_THIS_PROJECT` (an operator
+write — a membership, Routine binding or fleet change — which Brain may not make), with the re-arm pass named as the
+transition owner; it is an owner intervention, not a defect in the execution path. Consumption: 65 checked, 0
+stranded, 239 succeeded after a retake.
