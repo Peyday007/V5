@@ -18,6 +18,8 @@ import { ALL_CASES, materialize } from './workspace.ts';
 import { summarize } from './summary.ts';
 import { ITEMS, reviewItem, summarizeReviews, type ReviewRun } from './review.ts';
 import { claudeCliDelegate, runDelegation, type DelegationRun } from './delegate.ts';
+import { BRAIN_DEFECTS, runBrainDefect } from './brainRepo.ts';
+import { spawnSync } from 'node:child_process';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -99,6 +101,37 @@ async function main(): Promise<void> {
     console.log(`ENGINEERING-NOTE served-by ${res.status} ${body.model ?? '(unnamed)'}`);
   } catch (e) {
     console.log(`ENGINEERING-NOTE served-by probe failed: ${(e as Error).message}`);
+  }
+  if (arg('mode') === 'brain') {
+    const sel = arg('cases')?.split(',').filter(Boolean);
+    const defects = BRAIN_DEFECTS.filter((d) => !sel || sel.includes(d.id));
+    const ref = arg('ref') ?? 'origin/production';
+    const chat = chatFor(endpoint, fetch, 300_000);
+    console.log(`ENGINEERING-RUN mode=brain lane=${lane} model=${endpoint.model} ref=${ref} defects=${defects.length}`);
+    for (const d of defects) {
+      const { run, dir, baselineBench } = await runBrainDefect(d, process.cwd(), ref, chat, (l) => console.log(`[${d.id}]${l}`));
+      // The server's own branch and pull request, made by the harness after the engineer stopped (the engineer holds no credential).
+      let delivery: Record<string, unknown> = { pushed: false };
+      if (run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
+        const branch = `engineering/incubation-${d.id}-${process.env['GITHUB_RUN_ID'] ?? Date.now()}`;
+        const sh = (c: string) => spawnSync('bash', ['-lc', c], { cwd: dir, encoding: 'utf8', env: { ...process.env } });
+        sh(`rm -f node_modules && git add -A && git -c user.email=incubation@brain -c user.name="Brain engineering incubation" commit -qm "${d.id}: server-side engineering fix (incubation, unreviewed)"`);
+        const push = sh(`git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/${branch}`);
+        delivery = { pushed: push.status === 0, branch, pushError: push.status === 0 ? null : (push.stderr ?? '').replace(/x-access-token:[^@]+@/g, '***@').slice(0, 300) };
+        if (push.status === 0) {
+          const body = `Server-side engineering (no Claude) — incubation run ${process.env['GITHUB_RUN_ID']}.\n\nObserved problem given to the engineer:\n> ${d.outcome}\n\nIts diagnosis: ${run.attempts.at(-1)?.report?.root_cause ?? '(none)'}\n\nAcceptance (computed, not claimed): feasibility targets ${d.targets.join(', ')} pass; no baseline-passing bench case fails; ${d.regressionTests.join(', ')} pass.\n\nDraft: an incubation artifact for review, not a release.`;
+          const res = await fetch(`https://api.github.com/repos/${process.env['GITHUB_REPOSITORY']}/pulls`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${process.env['GITHUB_TOKEN']}`, accept: 'application/vnd.github+json', 'content-type': 'application/json' },
+            body: JSON.stringify({ title: `Incubation: ${d.id} (server-side engineering, draft)`, head: branch, base: 'production', body, draft: true }),
+          });
+          const pr = (await res.json()) as { html_url?: string; number?: number; message?: string };
+          delivery = { ...delivery, prStatus: res.status, pr: pr.number ?? null, prUrl: pr.html_url ?? null, prError: res.ok ? null : pr.message ?? null };
+        }
+      }
+      console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, group: 'brain-repo', category: 'REAL_BRAIN_DEFECT', ...run, baselineBench, delivery })}`);
+    }
+    return;
   }
   if (arg('mode') === 'delegate') {
     if (!process.env['CLAUDE_CODE_OAUTH_TOKEN']?.trim()) {

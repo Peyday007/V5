@@ -13,6 +13,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import type { ChatFn, Message } from '../../server/services/cheap/modelBench.ts';
 import { listFiles, verify, type EngineeringCase, type Verification } from './workspace.ts';
@@ -143,6 +144,19 @@ const TOOLS = [
   },
 ];
 
+/** The same tools over a real repository: ranged reads, directory listings, and tests run per file through run. */
+const LARGE_TOOLS = TOOLS.filter((t) => t.function.name !== 'run_tests').map((t) => {
+  if (t.function.name === 'read_file')
+    return { type: 'function', function: { name: 'read_file', description: 'Read lines of a file (400 at a time).', parameters: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'number' }, end_line: { type: 'number' } }, required: ['path'], additionalProperties: false } } };
+  if (t.function.name === 'list_files')
+    return { type: 'function', function: { name: 'list_files', description: 'List one directory (default the root).', parameters: { type: 'object', properties: { path: { type: 'string' } }, additionalProperties: false } } };
+  if (t.function.name === 'search')
+    return { type: 'function', function: { name: 'search', description: 'git grep -E across the repository; returns path:line: text (first 120 hits).', parameters: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'], additionalProperties: false } } };
+  if (t.function.name === 'run')
+    return { type: 'function', function: { name: 'run', description: 'Run a shell command in the repository root (4 min limit), e.g. npx vitest run tests/x.test.ts, npx tsx scripts/bench.ts --suite feasibility, git diff.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'], additionalProperties: false } } };
+  return t;
+});
+
 const OUTPUT_LIMIT = 3500;
 const clip = (s: string, n = OUTPUT_LIMIT): string => (s.length > n ? `${s.slice(0, n)}\n…[${s.length - n} more characters]` : s);
 
@@ -159,15 +173,32 @@ function sh(dir: string, command: string, timeoutMs = 30_000): string {
     cwd: dir,
     encoding: 'utf8',
     timeout: timeoutMs,
-    env: { PATH: process.env['PATH'] ?? '', HOME: dir, NODE_NO_WARNINGS: '1' },
+    env: { PATH: process.env['PATH'] ?? '', HOME: process.env['ENG_AGENT_HOME'] ?? tmpdir(), NODE_NO_WARNINGS: '1' },
   });
   const timedOut = res.error !== undefined && /ETIMEDOUT/.test(String(res.error));
   return `${timedOut ? '[timed out]\n' : ''}exit ${res.status}\n${res.stdout ?? ''}${res.stderr ?? ''}`;
 }
 
 /** Executes one tool call; returns the text the model sees. */
-export function executeTool(dir: string, name: string, args: Record<string, unknown> | null, written: Set<string>): string {
+export function executeTool(dir: string, name: string, args: Record<string, unknown> | null, written: Set<string>, large = false): string {
   const a = args ?? {};
+  if (large && name === 'list_files') {
+    const full = inside(dir, typeof a['path'] === 'string' && a['path'].trim() ? a['path'] : '.') ?? (a['path'] ? null : dir);
+    if (!full || !existsSync(full)) return `error: no such directory ${String(a['path'] ?? '.')}`;
+    return clip(sh(full, 'ls -p | head -400'));
+  }
+  if (large && name === 'search') {
+    const pattern = String(a['pattern'] ?? '').replace(/'/g, "'\\''");
+    return clip(sh(dir, `git grep -n -I -E -e '${pattern}' -- . ':!data' ':!package-lock.json' | cut -c1-240 | head -120`), 9000);
+  }
+  if (large && name === 'read_file') {
+    const full = inside(dir, a['path']);
+    if (!full || !existsSync(full)) return `error: no such file ${String(a['path'])}`;
+    const lines = readFileSync(full, 'utf8').split('\n');
+    const from = Math.max(1, Number(a['start_line'] ?? 1) || 1);
+    const to = Math.min(lines.length, Number(a['end_line'] ?? from + 399) || from + 399);
+    return clip(lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)}  ${l}`).join('\n') + (to < lines.length ? `\n…(${lines.length} lines; ask for start_line ${to + 1})` : ''), 30000);
+  }
   switch (name) {
     case 'list_files':
       return listFiles(dir).join('\n') || '(empty)';
@@ -224,7 +255,8 @@ export function executeTool(dir: string, name: string, args: Record<string, unkn
       const command = String(a['command'] ?? '');
       if (!command.trim()) return 'error: empty command';
       if (/\.acceptance|\.original/.test(command)) return 'error: that path is not part of the repository';
-      return clip(sh(dir, command));
+      if (large && /(^|\s)(npm (run )?test|npx vitest run\s*$|vitest\s*$)/.test(command.trim())) return 'error: the full suite is not run here; run the test files that cover your change (npx vitest run tests/<file>.test.ts)';
+      return large ? clip(sh(dir, command, 240_000), 6000) : clip(sh(dir, command));
     }
     default:
       return `error: unknown tool ${name}`;
@@ -244,6 +276,12 @@ export interface AgentOptions {
   maxAttempts?: number;
   maxTurnsPerAttempt?: number;
   maxTokensPerTurn?: number;
+  /** Judge the workspace instead of the case's hidden acceptance (a real repository). */
+  judge?: (dir: string) => Verification;
+  /** A real repository: directory listing, git grep, ranged reads, a longer command limit. */
+  largeRepo?: boolean;
+  /** Replaces the default first message's repository description. */
+  repositoryNote?: string;
   log?: (line: string) => void;
 }
 
@@ -254,7 +292,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
   const started = Date.now();
   const messages: Message[] = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `Intended outcome:\n${c.outcome}\n\nThe repository is a Node.js project (ES modules, node --test). Investigate, correct and verify, then call finish.` },
+    { role: 'user', content: `Intended outcome:\n${c.outcome}\n\n${options.repositoryNote ?? 'The repository is a Node.js project (ES modules, node --test).'} Investigate, correct and verify, then call finish.` },
   ];
   const attempts: AttemptRecord[] = [];
   let consecutiveModelErrors = 0;
@@ -283,7 +321,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
     for (let turn = 0; turn < maxTurns && !record.finished; turn += 1) {
       record.turns += 1;
       elide(messages);
-      const res = await chat(messages, TOOLS, options.maxTokensPerTurn ?? 8192);
+      const res = await chat(messages, options.largeRepo ? LARGE_TOOLS : TOOLS, options.maxTokensPerTurn ?? 8192);
       record.completionTokens += res.completionTokens;
       if (res.error) {
         record.modelErrors.push(res.error);
@@ -329,13 +367,13 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
           continue;
         }
         if (call.name === 'run_tests' || (call.name === 'run' && /node/.test(String(call.args['command'] ?? '')))) record.ranTestsBeforeFinish = true;
-        const out = executeTool(dir, call.name, call.args, written);
+        const out = executeTool(dir, call.name, call.args, written, options.largeRepo === true);
         log(`  [${attempt}.${turn}] ${call.name} ${clip(JSON.stringify(call.args), 140)}`);
         messages.push({ role: 'tool', tool_call_id: call.id, content: out });
       }
     }
     record.filesWritten = [...written];
-    const v = verify(c, dir);
+    const v = options.judge ? options.judge(dir) : verify(c, dir);
     record.verification = {
       outcomeAchieved: v.outcomeAchieved,
       regressions: v.regressions,

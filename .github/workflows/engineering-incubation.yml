@@ -73,12 +73,19 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions:
+      contents: write
+      pull-requests: write
     strategy:
       fail-fast: false
       matrix:
         lane: ${{ fromJSON(needs.plan.outputs.lanes) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The engineer never holds a credential: only the harness pushes, after it stopped.
+          persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -93,6 +100,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.mode == 'delegate' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           ENG_SCRUB: '1'
+          GITHUB_TOKEN: ${{ needs.plan.outputs.mode == 'brain' && github.token || '' }}
           RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
           RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
           RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
@@ -109,6 +117,7 @@ jobs:
           sel=(--group "$GROUP"); [ -n "$CASES" ] && sel=(--cases "$CASES")
           [ "$MODE" = review ] && sel=(--mode review)
           [ "$MODE" = delegate ] && sel=(--mode delegate "${sel[@]}")
+          [ "$MODE" = brain ] && sel=(--mode brain ${CASES:+--cases "$CASES"})
           npx tsx bench/engineering/run.ts --lane "$LANE" "${sel[@]}" --attempts "$ATTEMPTS" --parallel "$PARALLEL" --out "results-$LANE.json" | tee run.txt
           grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000
       - uses: actions/upload-artifact@v4
