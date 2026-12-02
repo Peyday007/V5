@@ -18055,3 +18055,134 @@ instances and this one), the Russell tick, the planning continuation's last pass
 
 **Observation.** `dispatch-diagnose` readings `idle-why` (the bins the watchdog counts executable beside their current
 intent) and `execution-check` (the lifecycle, the readiness backfill, launch-window timings and dispatch events).
+**Observation.** `dispatch-diagnose` reading `idle-why` lists the bins the watchdog counts executable beside their
+current intent (state, refusal, next attempt), so "idle capacity" is always one reading away from its cause.
+## 130. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.
+
+**Owner's root assignment, 2026-12-01** (`objectives/programs/coordinator/release-01.md`, verbatim; owner intent
+`INT-COORDINATOR` v1). The owner gives an objective once; one shared coordinator keeps the planning and research glass
+balls and their supporting systems working together, makes each output reach its next owner, and gives the owner one
+accurate account of progress, problems, audits, dependencies and timelines — so the owner never shuttles prompts,
+reconciles conflicting session reports, fetches audits or asks whether work is still running.
+
+**What existed, and what was missing.** Every team already had an owner and rows: planning (`sessionPlanning`,
+workstream events `PLANNING_*`, `continuePlanning`), research (the funnel, `RESEARCH_FUNNEL_PASS`), the instruction
+team and referee (`owner_intents`, `intent_verdicts`, `gate.ts`), failure prevention (`failure_events`,
+`reportFailure` → investigation → improvement loop → `afterRepairDelivered` → `verifyRepairs`), execution (work queue,
+bins, the dispatcher, the watchdog), the operator (director, Hermes), and the owner channel (`ownerNotices.ts`, read by
+the scheduled task bound to the owner's own Claude Code conversation, the owner's order of 2026-11-13). What no owner
+held was the space *between* them: whether a produced output was consumed, whether a repair resumed the work it
+interrupted, whether a team had gone quiet, and one account for the owner that kept the four kinds of objective apart.
+The hourly operations report was the nearest thing, and it was about one commercial goal (`REPORT_GOAL_ID`).
+
+**The shape — a derived view, not a second task database.** `domain/coordinator.ts` is pure: it takes readings of
+the owners' rows and derives, per objective class (PLANNING_SYSTEM, RESEARCH_SYSTEM, COMMERCIAL_GOAL,
+SUPPORT_INFRASTRUCTURE — `objectiveClassOf`, by governing intent id), the required work and its acceptance (the
+governing intents' observable outcomes, verbatim), the workflows and their state (running / waiting / stalled / blocked
+/ idle, from outcome-bearing events only — a continuation tick is activity, never progress), the teams (`TEAMS`: each
+with its owning module, inputs, outputs and consumers) and the handoffs (`HANDOFFS`: producer, consumer, the row that
+proves each side, the maximum lag). A missing transition is a **finding** with a code, severity, evidence, responsible
+owner, next action and resolution condition. Nothing is stored about a team's state; the only rows the coordinator
+writes are append-only `project_events` about its own acts on the owner's anchor project: `COORDINATION_FINDING`,
+`COORDINATION_RESUME`, `COORDINATION_STATUS`, `COORDINATION_CADENCE`, `COORDINATION_PASS`.
+
+**Diagnosis stays with its owner.** A finding is routed once to failure memory (`reportFailure`, with the mechanism
+and class `FINDING_ROUTES` names), which investigates and routes it; the improvement loop repairs; failure memory
+verifies. The coordinator follows the finding's lifecycle in failure memory's own rows (`findingStage`: RECORDED →
+ROUTED → ACKNOWLEDGED → REPAIRED → RESUMED → VERIFIED, or REOPENED, or CONDITION_CLEARED), read from its glass ball's
+investigation row (lifecycle rows are written SHARED). A finding is an **episode**: when its condition no longer holds
+on a complete read (never on a partial one) the coordinator records the detecting check passing in failure memory
+(VERIFIED, the definition `verifyRepairs` uses) and closes the episode (`COORDINATION_CLOSED`); a recurrence is a new
+episode, routed and escalated afresh. A resumption counts only when the planning owner accepted it. It acts only where its own
+handoff is the missing one: a repair delivered with no resumption, a research hand-off planning never consumed, or a
+silent planning team, is resumed through the planning owner (`continuePlanning`) and the resumption recorded. A code
+no owner exists for is NO_ELIGIBLE_OWNER — a capability gap stated, escalated, never dropped and never a new team.
+A recorded finding is not a repair, a completed task is not a consumed result, and a support deployment is not the
+objective: each is a separate stage, and the report shows which one a problem is at.
+
+**The referee governs; the coordinator cannot overrule it.** A team's DONE against a REJECTED referee verdict is not
+counted (`REFEREE_REJECTED`); one goal offered as a glass ball's completion is not counted
+(`EXAMPLE_AS_SYSTEM_COMPLETION`); a task marked complete over an unverified investigation on it is not counted
+(`COMPLETE_WITH_OPEN_FINDING`). A goal's terms are read from its own row and shown only under that goal; no glass ball
+takes a goal's target, budget, probability bar, deadline, geography or exclusions, and no goal takes another's.
+
+**The versioned interface.** `coordination.status/v1` (`TeamStatusEventV1`): objective (intent id, version, digest),
+objective class, subject, producer, observed time and the producer's own sequence, status, evidence, finding with
+severity, responsible owner, next action, dependencies, resolution condition. Teams post it through
+`brain_coordinator {action: "post_status"}`; a re-posted event id is stored once; an event not newer than its
+producer's latest for the subject is out of order and never regresses it; two producers whose latest reports
+contradict are a conflict, and neither is believed.
+
+**The owner's mouthpiece.** The owner report is an owner notice (`COORDINATION`, `OWNER_COORDINATION_REPORT`), one
+per cadence period (`reportPeriod`, idempotent by period id), and a consequential finding is an `ESCALATION` notice,
+one per finding. They go out through the channel the owner already uses: the scheduled task bound to the owner's
+Claude Code conversation reads `brain_owner_notices` (which records the read, SUBMITTED), announces the text, and
+records `brain_owner_notice_delivered` (DELIVERED, or FAILED with its reason). Delivery states are only what that
+channel can establish: GENERATED, SUBMITTED, DELIVERED, FAILED, UNKNOWN (read, no receipt in 20 minutes — never
+assumed delivered and never re-sent automatically, invariant 26), SUPERSEDED, MISSED. Only the newest routine report
+is ever offered, so a missed period never becomes a catch-up flood; a failed or missed delivery is itself a finding,
+escalated. The report separates [FACT], [DERIVED], [FORECAST] and [UNKNOWN], opens with what needs the owner and what
+changed since the last report, keeps commercial goals apart as "not glass-ball progress", and ends with the door to
+the full audit. On demand, `brain_coordinator` answers `status` (either glass ball or all), `report`, `audit` and
+`finding` from the same rows, derived afresh.
+
+**The delivery channel, as found and as repaired (2026-12-01).** The owner's delivery task of 2026-11-13
+(`trig_01PKTZnLBoLSjZruTHEErMbt`) was bound to a conversation with no Brain connector, and had answered "Brain report
+not available" every hour while Brain recorded reports nobody received — generation was never delivery. The scheduler
+does not allow a connector to be attached to it, and a task's instructions can be changed only from the conversation
+it posts into. Delivery now runs in a conversation that reaches Brain ("📣 Brain owner reports", 
+`session_01QF5Tk69LyLQTvY71zyqeDz`) by `trig_0132Uefnherqr3nBMjNioER9` at :15 each hour; the old task was disabled
+(not deleted) after the owner was told in its conversation. The $10K operations report keeps going out beside the
+coordinator report because the owner ordered it for that goal; the coordinator's report labels commercial goals as
+"not glass-ball progress".
+
+**Cadence.** The cadence is a row (`COORDINATION_CADENCE`, newest governs). Until one is set it is the owner's
+existing hourly order of 2026-11-13, labelled as such; `set_cadence` takes 30 minutes, hourly or any whole number of
+minutes from 15 to 1,440, records it as the owner's, and returns the delivery schedules (`deliveryCron`). The scheduler
+refuses any one task firing under an hour apart (measured: "15,45 * * * *" refused), so 30 minutes is two hourly tasks
+offset by 30 minutes — the :15 task enables the :45 one (`trig_01FBRkxAnRxNQMB8kjbNrew2`) when the report states that
+cadence; an interval the scheduler cannot express is rounded and says so.
+
+**Timelines.** Coordinator integration, scheduling repair, planning readiness, research readiness and each commercial
+goal are separate lines. A readiness forecast is built only from measured repair cycles (failure memory's
+investigation → verified durations) with at least three samples (`MIN_FORECAST_SAMPLE`), and states its sample
+size; below that it is UNSUPPORTED and names the missing measurement and the smallest calibration. A glass ball with
+no governing intent has no readiness date at all. A commercial goal's timeline is its own row's date or window.
+
+**Execution and supervision.** The coordinator is one pass of the Russell tick (`coordinator`), the execution
+foundation in production; it adds no scheduler. Its schedule is read from its rows (the last `COORDINATION_PASS`, the
+period's notice), so a restart neither skips nor doubles a pass, and a dependency that completed while it was down is
+simply read on the next pass. It is supervised from the dispatcher's own interval, not from the tick it runs in:
+`superviseCoordinator` reports a silent coordinator to failure memory (`COORDINATOR_INACTIVE`, route EXECUTION) and
+starts a pass — no recovery depends on the Russell tick or a reasoning session staying alive. Outside Brain, the owner's delivery task is
+the last supervisor: a period without a report is announced as "not available" with the reason. The scheduling
+assignment running in parallel (2026-12-01) had not selected Temporal or DBOS when this was built; none is installed
+here, and if it adopts one the coordinator's tick moves with the execution owner.
+
+**Release 02 — the report describes the execution that actually runs (owner, 2026-12-01,
+`objectives/programs/coordinator/release-02.md`).** Investigated before acting, from production readings and code:
+
+- *The actual execution system.* One Brain process (`northline-brain`, one Fly machine) runs every Brain-side loop;
+  its revision is `BRAIN_REVISION` and its identity the `runtime_liveness` row (`proc_*`). Research runs in the free
+  lane's in-process server workers (`free-lane-a`, `-b`) through `claimWork` on `work_items`/`work_leases`, calling the
+  RunPod GPU pod and the free switchboard; Claude routines also claim research and planning review items through bins.
+  Planning runs in-process (`readGoalPlan`), in the owner's sessions over `/mcp`, and in routines for `PLAN_REVIEW` /
+  `PLAN_VERIFY`. Hermes runs on `northline-operator` and reaches Brain only through `/mcp`. There are no other workers.
+- *What the pools mean.* ROUTINES is leased bins against the configured fleet target (Claude routines, not servers);
+  FREE_LANE is leased items against the controller's target (above it while held); RESEARCH_SLOTS is grant slots (a
+  permission, not workers); FACTORY is stages on routine surfaces. None counts servers. The report now says so per
+  pool, with its reason and the reading's age.
+- *Confirmed reporting defects, repaired:* "Idle or constrained: none" read only the Factory registration table while
+  pools were idle; "one more worker of the scarce class" was concluded from an empty registration table; the plan
+  section printed a days-old assessment with no age and called a repeat a change; the last Hermes summary was printed
+  bare (a historical "tools unavailable" read as the current state); pool reasons and ages were dropped.
+- *Confirmed operational defect, repaired at its owner:* Hermes runs `opr_cdb0ca4e` and `opr_564b26ef` reached Brain's
+  door (initialize HTTP 200 in 179 ms) yet registered none of its Brain tools, and were recorded DONE. The operator app
+  now asks `tools/list` for the operator tools before a run and does not start the model without them; Brain records
+  a run that reached none of its tools FAILED with Hermes' own MCP log and routes it to failure memory
+  (`OPERATOR_TOOLS_UNAVAILABLE`).
+- *The execution chain, observable per glass ball* (`readExecution`, `deriveExecution`): each worker's leases,
+  heartbeat age, completions and failures in the window, queue wait and execution medians, ready vs backoff vs
+  out-of-attempts work, stale leases (unknown, never "running"), and why waiting work is not starting. Starvation
+  (`EXECUTION_STARVATION`) is concluded only when ready work is older than the dispatch expectation (60 min) beside an
+  idle server worker that did that work in the window; a backlog, busy workers or no active path is said as such.

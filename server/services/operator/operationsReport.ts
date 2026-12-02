@@ -279,7 +279,8 @@ async function readWindowInto(db: ReturnType<typeof getDb>, start: string, end: 
   const pools = await safe(null, async () => {
     const { cachedUtilization } = await import('../engineering/watchdog.ts');
     const held = cachedUtilization();
-    return held ? held.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle })) : null;
+    // Kept with its reason and its age (§130): a cached pool is labelled cached, never presented as a fresh reading.
+    return held ? held.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle, because: one.because, ageSeconds: held.ageSeconds, source: `cached reading taken ${held.readAt}` })) : null;
   }, missing, 'capacity pools');
   // Models ------------------------------------------------------------------
   const jobs = await safe([], () => db.all<{ model: string | null; provider: string; status: string; duration_ms: number | null }>(
@@ -524,7 +525,7 @@ export interface BuiltReport {
 let readPoolsLive = async (budgetMs: number): Promise<OpsWindow['pools']> => {
   const { utilizationWithin } = await import('../engineering/watchdog.ts');
   const read = await utilizationWithin(Math.max(1_000, Math.min(15_000, budgetMs)));
-  return read.pools ? read.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle })) : null;
+  return read.pools ? read.pools.map((one) => ({ pool: one.pool, waiting: one.waiting, running: one.running, capacity: one.capacity, idle: one.idle, because: one.because, ageSeconds: 0, source: 'live reading' })) : null;
 };
 /** Tests: replace the live pool reading. */
 export function setPoolReaderForTests(reader: (budgetMs: number) => Promise<OpsWindow['pools']>): void {
@@ -556,7 +557,19 @@ export async function buildOperationsReport(
       .map((x) => ({ at: x.plan!.at ?? x.hourEnding, reach: x.plan!.reach, basis: x.plan!.basis, lowerBound: x.plan!.lowerBound }))
       .reverse();
     if (planNow) history.push({ at: planNow.facts.readAt ?? end, reach: planNow.reach, basis: planNow.basis, lowerBound: planNow.lowerBound });
-    const lastRun = await safe(null, () => getDb().get<{ summary: string | null }>('SELECT summary FROM operator_runs WHERE summary IS NOT NULL ORDER BY started_at DESC LIMIT 1', []), missing, 'last operator run');
+    const lastRun = await safe(null, () => getDb().get<{ id: string; state: string; started_at: string; summary: string | null; error: string | null }>('SELECT id, state, started_at, summary, error FROM operator_runs WHERE started_at <= ? ORDER BY started_at DESC LIMIT 1', [end]), missing, 'last operator run');
+    // Current operator tool access, read from the runs themselves: a run reached its tools when it called any Brain operator tool.
+    const accessSince = new Date(Date.parse(end) - 6 * 3_600_000).toISOString();
+    const recentRuns = await safe([], () => getDb().all<{ tool_calls: string | null; state: string }>(`SELECT tool_calls, state FROM operator_runs WHERE started_at >= ? AND started_at <= ? AND state IN ('DONE', 'FAILED')`, [accessSince, end]), missing, 'operator tool access');
+    const hermesToolAccess = unread(missing, 'operator tool access') ? null : { runs: recentRuns.length, reached: recentRuns.filter((x) => /brain_operator_/.test(x.tool_calls ?? '')).length, since: accessSince };
+    const serving = await safe(null, async () => {
+      const { processInstanceId } = await import('../infra/incidents.ts');
+      const id = processInstanceId();
+      const row = await getDb().get<{ started_at: string; alive_at: string; readings: string | null }>('SELECT started_at, alive_at, readings FROM runtime_liveness WHERE instance_id = ?', [id]);
+      let revision: string | null = process.env['BRAIN_REVISION'] ?? null;
+      try { revision = revision ?? ((JSON.parse(row?.readings ?? '{}') as { revision?: string }).revision ?? null); } catch { /* the env revision stands */ }
+      return { revision, instanceId: id, aliveAt: row?.alive_at ?? null, startedAt: row?.started_at ?? null };
+    }, missing, 'serving process');
     const openEngineering = await safe([], async () => {
       const { engineeringOutcomes } = await import('./director.ts');
       return (await engineeringOutcomes({ limit: 5, includeClosed: false })).map((o) => ({ title: o.title.slice(0, 80), status: o.status }));
@@ -581,7 +594,10 @@ export async function buildOperationsReport(
       plan: planNow?.facts ?? null,
       planPrev,
       planHistory: history,
-      hermesSummary: lastRun?.summary ?? null,
+      hermesSummary: lastRun?.summary ?? (lastRun ? null : null),
+      hermesLast: lastRun ? { id: lastRun.id, state: lastRun.state, startedAt: lastRun.started_at, error: lastRun.error } : null,
+      hermesToolAccess,
+      serving,
       openEngineering,
       persistence,
       lastKeys: stored[0]?.bottleneckKeys ?? [],

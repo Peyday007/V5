@@ -1656,6 +1656,45 @@ async function main(): Promise<void> {
      * Historical memory (docs/HISTORICAL-MEMORY.md). Counts only — never a
      * conversation, a title or an idea: this output lands in a workflow log.
      */
+    /*
+     * The shared coordinator (§129) read on production: the derived view over both glass balls, the commercial goals
+     * and the support systems, every open finding with its owner and stage, the timelines with their basis, and the
+     * latest owner report with its delivery state. `coordinator status` reads only; `coordinator pass` runs one pass
+     * now (the same `coordinatorPass` the tick runs: route, resume, report, escalate) and prints what it did.
+     */
+    case 'coordinator status':
+    case 'coordinator pass': {
+      const svc = await import('../server/services/coordinator/coordinator.ts');
+      const anchor = await svc.coordinatorAnchor();
+      if (command === 'pass') {
+        const r = await svc.coordinatorPass();
+        console.log(`  pass at ${r?.at}: routed ${r?.routed.length ?? 0} [${(r?.routed ?? []).join(', ')}] resumed ${r?.resumed.length ?? 0} [${(r?.resumed ?? []).join(', ')}] report ${r?.report?.noticeId ?? 'none'} created=${r?.report?.created ?? false} escalations ${(r?.escalations ?? []).join(', ') || 'none'}${r?.partial.length ? ` PARTIAL ${r.partial.join('; ')}` : ''}`);
+      }
+      const st = await svc.coordinatorStatus();
+      console.log(`  anchor ${anchor} at ${st.at} cadence every ${st.cadence.intervalMinutes} min (${st.cadence.source}) delivery cron ${st.cadence.deliveryCron.cron}`);
+      for (const o of st.objectives) {
+        console.log(`  OBJECTIVE ${o.objectiveClass} governing ${o.intents.map((i) => `${i.intentId} v${i.version} ${i.digest.slice(0, 12)}`).join(', ') || 'NONE'} counts ${JSON.stringify(o.counts)}`);
+        for (const h of o.handoffs) console.log(`    handoff ${h.id} ${h.producer}→${h.consumer} ${h.state} ${h.evidence.slice(0, 160)}`);
+        for (const v of o.verifiedProgress.slice(0, 5)) console.log(`    verified ${v.slice(0, 200)}`);
+        for (const f of o.findings.slice(0, 25)) console.log(`    finding ${f.severity} ${f.code} ${f.goalId ?? '-'} → ${f.owner ?? 'NO OWNER'} ${f.stage} key=${f.key}`);
+        console.log(`    next ${o.nextTransition.slice(0, 200)}`);
+      }
+      console.log(`  SERVING revision ${st.serving?.revision ?? 'unknown'} process ${st.serving?.instanceId ?? 'unknown'} up ${st.serving?.startedAt ?? '—'} alive ${st.serving?.aliveAt ?? '—'}`);
+      for (const e of st.execution ?? []) {
+        console.log(`  EXECUTION ${e.objectiveClass} done ${e.completed} failed ${e.failed} leased ${e.leased} stale ${e.staleLeases} ready ${e.ready} backoff ${e.backoff} exhausted ${e.exhausted} oldestReady ${e.oldestReadyWaitMin ?? '—'} min medianWait ${e.medianQueueWaitMin ?? '—'} medianExec ${e.medianExecMin ?? '—'} paths ${e.activePaths.join(',') || 'none'}`);
+        for (const w of e.workers.slice(0, 8)) console.log(`    worker ${w.name} ${w.kind} leased ${w.leasedNow} hb ${w.heartbeatAgeMin ?? '—'} min done ${w.completed} failed ${w.failed} medianExec ${w.medianExecMin ?? '—'}`);
+        if (e.waitingBecause) console.log(`    waiting because ${e.waitingBecause}`);
+      }
+      for (const r of st.operatorRuns ?? []) console.log(`  OPERATOR RUN ${r.id} ${r.state} ${r.startedAt} tools ${r.reachedTools ? 'reached' : 'NOT REACHED'}${r.error ? ` error ${r.error.slice(0, 160)}` : ''}`);
+      for (const p of st.pools ?? []) console.log(`  POOL ${p.pool} idle ${p.idle} waiting ${p.waiting}`);
+      for (const t of st.timelines) console.log(`  TIMELINE ${t.id} ${t.kind} ${t.statement.slice(0, 200)} (basis ${t.basis}${t.sampleSize != null ? `, n=${t.sampleSize}` : ''})`);
+      for (const u of st.unknowns.slice(0, 10)) console.log(`  UNKNOWN ${u.slice(0, 220)}`);
+      for (const c of st.refusedClaims) console.log(`  NOT COUNTED ${c.eventId}: ${c.reason}`);
+      const rep = st.latestReport;
+      console.log(rep ? `  REPORT ${rep.noticeId} ready ${rep.readyAt} delivery ${rep.delivery.state} ${rep.delivery.at ?? ''} ${rep.delivery.reason ?? ''}` : '  REPORT none recorded yet');
+      if (rep) console.log(rep.text.split('\n').map((l) => `    | ${l}`).join('\n'));
+      break;
+    }
     case 'intent show': {
       // §128: the governing owner intents as production stores them, with every requirement and binding.
       const { fidelityStatus, seedOwnerIntents } = await import('../server/services/intent/gate.ts');
