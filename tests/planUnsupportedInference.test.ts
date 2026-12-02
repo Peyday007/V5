@@ -111,3 +111,18 @@ describe('ECONOMICS rests only on established figures', () => {
     expect(economicsState(sourced, { capitalBeforeProofCents: null })).toEqual({ ok: true, basis: 'cost 600, tied up 100' });
   });
 });
+
+describe('ECONOMICS judges a stated money-tied-up figure against the before-proof limit (repair-F2)', () => {
+  it('fails a stated, evidenced capital over the limit, as it fails an inferred one', () => {
+    const over = opening({ capital: fixed(900), directCost: fixed(500) });
+    const state = economicsState(over, { capitalBeforeProofCents: 30_000 });
+    expect(state.ok).toBe(false);
+    expect(state.basis).toMatch(/over the 300 the owner allows/);
+  });
+
+  it('passes a stated capital at or inside the limit, and lets the limit go once money has come in', () => {
+    expect(economicsState(opening({ capital: fixed(300) }), { capitalBeforeProofCents: 30_000 }).ok).toBe(true);
+    expect(economicsState(opening({ capital: fixed(900) }), { capitalBeforeProofCents: 30_000, proven: true }).ok).toBe(true);
+    expect(economicsState(opening({ capital: fixed(900) }), { capitalBeforeProofCents: null }).ok).toBe(true);
+  });
+});
