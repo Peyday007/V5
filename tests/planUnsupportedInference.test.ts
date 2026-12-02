@@ -3,13 +3,13 @@
  * (OPERATOR:CAPABILITY_BELOW_TARGET:2ed92bc1a87b1c5b — "detect and reject
  * plans with unsupported inference").
  *
- * `economicsState` promises "a stated figure on evidence, or an evidenced
- * reconstruction" for both the cost and the money tied up. The cost was held
- * to that; the money tied up was not. A capital figure from a bare card column
- * or from Brain's own proposal (provenance ASSUMPTION) established the link
- * whenever it was stated, and the conservative reading then measured the plan
- * against the ceiling with that unestablished figure — so a plan could read
- * RECOMMENDABLE on "nothing is tied up" that nobody had shown.
+ * `economicsState` held a stated cost to evidence but accepted any stated
+ * money-tied-up figure. A capital figure from a bare card column, or an
+ * assumption below the established direct cost ("nothing goes out before the
+ * buyer pays"), established the link, and the conservative reading then
+ * measured the plan against the ceiling with that unestablished figure. A
+ * figure read from the established cost itself — what answers.ts proposes, the
+ * highest published direct cost — still rests on evidence and still counts.
  */
 import { describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -61,6 +61,11 @@ describe('ECONOMICS rests only on established figures', () => {
     }
   });
 
+  it('an assumed money-tied-up read from the established cost (at least that cost) still establishes the link', () => {
+    expect(economicsState(opening({ capital: fixed(500, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).ok).toBe(true);
+    expect(economicsState(opening({ capital: fixed(800, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).ok).toBe(true);
+  });
+
   it('an assumed cost still does not establish the link (unchanged)', () => {
     expect(economicsState(opening({ directCost: fixed(500, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).ok).toBe(false);
   });
@@ -69,7 +74,7 @@ describe('ECONOMICS rests only on established figures', () => {
     expect(economicsState(opening({ directCost: fixed(2300), capital: fixed(0, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).basis).toMatch(/loses money/);
   });
 
-  it('a card whose money tied up is a bare column or Brain’s proposal does not establish ECONOMICS; a sourced one does', async () => {
+  it('a card whose money tied up is a bare column or Brain’s proposal below the established cost does not establish ECONOMICS; a sourced one does', async () => {
     const projectId = (await freshProject()).project.id;
     const userId = (await createUser({ email: `unsupported-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
     expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);

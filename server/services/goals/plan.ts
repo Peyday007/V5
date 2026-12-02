@@ -1073,13 +1073,16 @@ export function economicsState(one: ModelledOpportunity, target: Pick<TargetRead
     return { ok: false, basis: `each deal loses money: a cost of ${cost.value} against a price of ${price}` };
   }
   /*
-   * Both stated figures stand on evidence, not only the cost (OPERATOR:CAPABILITY_BELOW_TARGET:2ed92bc1a87b1c5b):
-   * a money-tied-up figure from a bare card column or Brain's own proposal established this link, and the
-   * conservative reading then held the plan to the ceiling with a number nobody had shown.
+   * A stated money-tied-up figure must rest on something (OPERATOR:CAPABILITY_BELOW_TARGET:2ed92bc1a87b1c5b): a source,
+   * or at least the established direct cost it is read from (answers.ts proposes exactly that). A bare column or an
+   * assumption below the established cost — "nothing goes out before the buyer pays" — established this link on a
+   * number nobody had shown, and the conservative reading then held the plan to the ceiling with it.
    */
+  const capitalGrounded = (establishedCost: number | null) => capital.value !== null && (evidenced(capital) || (establishedCost !== null && capital.value >= establishedCost - 1e-9));
+  const ungrounded = (establishedCost: number | null) => `money tied up ${capital.value} is ${capital.provenance.toLowerCase()} and ${establishedCost !== null ? `below the established cost of ${Math.round(establishedCost * 100) / 100}` : 'no established cost stands behind it'}: it is not established`;
   if (cost.value !== null && capital.value !== null) {
-    if (evidenced(cost) && evidenced(capital)) return { ok: true, basis: `cost ${cost.value}, tied up ${capital.value}` };
-    return { ok: false, basis: `${evidenced(cost) ? `money tied up ${capital.value}` : `cost ${cost.value}`} is stated but not established (${(evidenced(cost) ? capital : cost).provenance.toLowerCase()})` };
+    if (evidenced(cost) && !capitalGrounded(cost.value)) return { ok: false, basis: ungrounded(cost.value) };
+    return { ok: evidenced(cost), basis: `cost ${cost.value}, tied up ${capital.value}` };
   }
   const costEv = inputEvidence(cost, 'directCost');
   const capitalEv = inputEvidence(capital, 'capital');
@@ -1087,9 +1090,9 @@ export function economicsState(one: ModelledOpportunity, target: Pick<TargetRead
   const capitalHigh = capital.value ?? (capitalEv.establishes ? capital.inferred?.p90 ?? null : null);
   const limit = target.capitalBeforeProofCents !== null ? target.capitalBeforeProofCents / 100 : null;
   const costOk = costHigh !== null && (cost.value !== null ? evidenced(cost) : price !== null && costHigh < price);
-  const capitalOk = capitalHigh !== null && (capital.value !== null ? evidenced(capital) : limit === null || capitalHigh <= limit);
+  const capitalOk = capitalHigh !== null && (capital.value !== null ? capitalGrounded(costOk ? costHigh : null) : limit === null || capitalHigh <= limit);
   if (costOk && capitalOk) return { ok: true, basis: `cost ${cost.value ?? `≤ ${Math.round(costHigh!)} at p90 (transferred)`}, tied up ${capital.value ?? `≤ ${Math.round(capitalHigh!)} at p90 (transferred)`}` };
-  if (capital.value !== null && !evidenced(capital)) return { ok: false, basis: `money tied up ${capital.value} is stated but not established (${capital.provenance.toLowerCase()})` };
+  if (costOk && capital.value !== null && !capitalOk) return { ok: false, basis: ungrounded(costHigh) };
   return { ok: false, basis: costHigh === null || capitalHigh === null ? 'costs or money tied up are not established' : `the cautious cost (${Math.round(costHigh)}) or money tied up (${Math.round(capitalHigh)}) breaks the price or the limit` };
 }
 
