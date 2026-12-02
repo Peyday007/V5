@@ -503,6 +503,18 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     dailyCeiling: null,
     ownerAction: 'Nothing while deploys succeed.',
   },
+  {
+    id: 'claude-code-actions',
+    name: 'Claude Code (GitHub Actions)',
+    purpose: 'The engineering-incubation workflow delegates a coding case to Claude Code in Actions when its plan says so.',
+    heldBy: 'BRAIN',
+    credentials: [actions('CLAUDE_CODE_OAUTH_TOKEN', { required: false })],
+    consumers: [{ component: 'Engineering incubation (delegate mode)', path: '.github/workflows/engineering-incubation.yml' }],
+    capabilities: ['DELEGATE_CODING_CASE'],
+    probe: null,
+    dailyCeiling: null,
+    ownerAction: 'Nothing unless the incubation workflow runs in delegate mode: then save the Claude Code OAuth token as a GitHub repository secret.',
+  },
 ];
 
 export function integration(id: string): IntegrationDefinition {
