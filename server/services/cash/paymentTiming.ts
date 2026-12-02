@@ -90,6 +90,12 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
   const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  // Detect negated prepayment terms: if a prepayment phrase is present and the text contains a negation such as "not accepted", treat as ARREARS.
+  const NEGATION = /\bnot\s+accepted\b/i;
+  if (before && NEGATION.test(t)) return { timing: 'ARREARS', basis: `${basis} contains negated prepayment terms` };
+  // Detect negated deposit terms: if a deposit phrase is present but negated, treat as ARREARS.
+  const NEGATED_DEPOSIT = /\bno\s+deposit\b|\bdeposit\s+is\s+not\s+required\b/i;
+  if (before && PART_BEFORE_DELIVERY.test(t) && NEGATED_DEPOSIT.test(t)) return { timing: 'ARREARS', basis: `${basis} contains negated deposit terms` };
   // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
   // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
