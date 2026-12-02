@@ -401,6 +401,12 @@ export async function brainUtilization(now = new Date()): Promise<PoolReading[]>
   const factory = await factoryPool(now);
   if (factory) pools.push(factory);
   lastExecution = await executionLifecycle(now, counts.executableWork).catch(() => lastExecution);
+  if (lastExecution && free) lastExecution.queueWork.waitingBecause = free.because;
+  // Supervision that stopped is an execution defect, investigated like any other (§129), not only a report line.
+  if (lastExecution?.supervision.stale) {
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'supervision_stale', message: lastExecution.supervision.reason, classification: null });
+  }
   lastUtilization = { pools, readAt: now.toISOString() };
   return pools;
 }
@@ -421,8 +427,8 @@ export interface ExecutionLifecycle {
   readAt: string;
   basis: 'MEASURED';
   routineWork: {
-    /** Dispatchable bins the dispatcher holds no deferral for: its next tick creates or fires their intent. */
-    ready: number;
+    /** Dispatchable bins the dispatcher holds no deferral for (the watchdog's count); null when the caller did not read it — UNKNOWN, never 0. */
+    ready: number | null;
     /** Intents due now (PENDING, next attempt passed): the next dispatch tick routes them. */
     dueIntents: number;
     /** Fires sent in the last 30 min whose session has not arrived. */
@@ -446,7 +452,13 @@ export interface ExecutionLifecycle {
     /** Median minutes from creation to lease, and from lease to completion, over the last 24 h's successes. */
     queueWaitMedianMin: number | null;
     executionMedianMin: number | null;
+    /** Synthetic probe items completed in the last 24 h — proof the queue works, not throughput. */
+    probes24h: number;
+    /** Why ready queue work waits, from the free lane's own controller (set by the pool reading); null when not read. */
+    waitingBecause: string | null;
   };
+  /** Figures this report does not measure yet, named so their absence is never read as zero (UNKNOWN). */
+  unmeasured: string[];
   /** Research hand-offs: a live packet with nothing queued or leased waits on a wakeup the idle sweep reconciles. */
   handoffs: {
     /** Live packets idle more than 30 min with no open item: an advance is owed (the sweep's job within its window). */
@@ -484,7 +496,13 @@ export function cachedExecution(): ExecutionLifecycle | null {
 }
 
 const DISPATCH_ALIVE_BOUND_MS = 5 * 60_000;
-const RUSSELL_ALIVE_BOUND_MS = 15 * 60_000;
+/**
+ * Thirty minutes: `last_ran_at` is written when a whole Russell tick completes, and the first tick after a restart
+ * runs every boot-time pass — production 2026-12-02 01:43Z→02:01Z took 18 min, which a 15-min bound read as a stall.
+ */
+const RUSSELL_ALIVE_BOUND_MS = 30 * 60_000;
+/** Work types that exist to prove the machinery, counted apart from useful throughput. */
+const SYNTHETIC_WORK_TYPES: ReadonlySet<string> = new Set(['SYNTHETIC_ECHO']);
 
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
@@ -540,9 +558,15 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     [since],
   );
   const succeeded24h: Record<string, number> = {};
+  let probes24h = 0;
   const waits: number[] = [];
   const runs: number[] = [];
   for (const row of done) {
+    // A synthetic probe proves the queue works; it is not useful throughput, so it is counted apart.
+    if (SYNTHETIC_WORK_TYPES.has(row.work_type)) {
+      probes24h += 1;
+      continue;
+    }
     succeeded24h[row.work_type] = (succeeded24h[row.work_type] ?? 0) + 1;
     if (row.leased_at) waits.push((Date.parse(row.leased_at) - Date.parse(row.created_at)) / 60_000);
     if (row.leased_at && row.completed_at) runs.push((Date.parse(row.completed_at) - Date.parse(row.leased_at)) / 60_000);
@@ -605,14 +629,19 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     ownerInterventions.push({ kind: 'OPERATOR_WRITE', subject: one.refusal, detail: `${one.intents} intent(s) wait for ${one.nextTransitionOwner}` });
   }
 
-  const { planningContinuationsRan } = await import('../goals/plan.ts');
-  const continued = planningContinuationsRan();
+  // The planning continuation, read from rows so any process (and any restart) reads the same answer: every
+  // `continuePlanning` runs the failure-memory ASSIGNMENT check under operation `continue_planning`.
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
+  const continuation = await db.get<{ at: string | null; goals: number | string }>(
+    `SELECT MAX(last_at) AS at, COUNT(DISTINCT CASE WHEN last_at > ? THEN goal_id END) AS goals FROM failure_events
+      WHERE operation = 'continue_planning'`,
+    [hourAgo],
+  ).catch(() => null);
   return {
     readAt: iso,
     basis: 'MEASURED',
     routineWork: {
-      ready: ready ?? 0,
+      ready: ready ?? null,
       dueIntents: n(due),
       awaitingArrival: n(sent),
       running: n(binRunning),
@@ -628,7 +657,14 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       failed24h: n(failed),
       queueWaitMedianMin: median(waits),
       executionMedianMin: median(runs),
+      probes24h,
+      waitingBecause: null,
     },
+    unmeasured: [
+      'dispatch-to-arrival delay',
+      'verification delay',
+      'downstream consumption delay and accepted-and-consumed throughput (succeeded24h is accepted, not yet shown consumed)',
+    ],
     ownerInterventions,
     handoffs: {
       packetsAwaitingAdvance,
@@ -641,8 +677,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       russellLastRanAt,
       stale: problems.length > 0,
       reason: problems.length ? problems.join('; ') : 'dispatch and Russell supervision both ran within their bounds',
-      planningContinuationLastAt: continued[0]?.at ?? null,
-      planningContinuationsLastHour: continued.filter((one) => one.at > hourAgo).length,
+      planningContinuationLastAt: continuation?.at ?? null,
+      planningContinuationsLastHour: Number(continuation?.goals ?? 0),
     },
   };
 }
