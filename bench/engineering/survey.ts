@@ -451,8 +451,13 @@ async function main(): Promise<void> {
     });
     for (const { a, c, minutes } of done) {
       const i = assignments.indexOf(a);
-      const outcome = c.status === 'NOT_DETERMINABLE' ? 'BLOCKED' : 'VERIFIED';
-      assignments[i] = settle(a, { outcome, durationMinutes: minutes, evidence: `${c.status}${c.downgraded ? ` (${c.downgraded})` : ''}: ${c.evidence} tests ${JSON.stringify(c.tests)} citations ${c.citations.join(', ')}`.slice(0, 1500), at: new Date().toISOString() });
+      // An experiment answers a question; it never counts as a correction or as verified behaviour. HOLDS is
+      // component evidence (the code implements it and a test exercises it) — whether production fulfils the
+      // responsibility is a separate question (release 02, §12: implementation and passing component tests are not
+      // system behaviour).
+      const outcome = c.status === 'NOT_DETERMINABLE' ? 'BLOCKED' : 'RESOLVED';
+      const label = c.status === 'HOLDS' ? 'IMPLEMENTED AND COMPONENT-TESTED (production behaviour not established)' : c.status;
+      assignments[i] = settle(a, { outcome, durationMinutes: minutes, evidence: `${label}${c.downgraded ? ` (${c.downgraded})` : ''}: ${c.evidence} tests ${JSON.stringify(c.tests)} citations ${c.citations.join(', ')}`.slice(0, 1500), at: new Date().toISOString() });
       console.log(`ENGINEERING-EXPERIMENT ${JSON.stringify({ id: a.id, system: a.system, responsibility: a.intendedOutcome, minutes, ...c })}`);
       if (c.status === 'DIVERGES' && c.ownerPaths.length && c.mechanism.trim().length >= 20) {
         const spec = SYSTEMS.find((x) => x.name === a.system)!;

@@ -30,7 +30,8 @@ export interface Prediction {
 }
 
 export interface Actual {
-  outcome: 'VERIFIED' | 'DELIVERED_UNVERIFIED' | 'FAILED' | 'BLOCKED' | 'PENDING';
+  /** RESOLVED: an experiment answered its question (never a correction, never verified behaviour). */
+  outcome: 'VERIFIED' | 'DELIVERED_UNVERIFIED' | 'FAILED' | 'BLOCKED' | 'PENDING' | 'RESOLVED';
   durationMinutes: number | null;
   evidence: string;
   at: string;
@@ -133,7 +134,7 @@ export function settle(r: AssignmentRecord, actual: Actual): AssignmentRecord {
 
 /** How a prediction compared with what happened (§8): right, over- or under-estimated, and the duration error. */
 export function predictionError(p: Prediction, a: Actual): { capability: 'CORRECT' | 'OVERESTIMATED' | 'UNDERESTIMATED' | 'UNSETTLED'; durationErrorMinutes: number | null } {
-  if (a.outcome === 'PENDING') return { capability: 'UNSETTLED', durationErrorMinutes: null };
+  if (a.outcome === 'PENDING' || a.outcome === 'RESOLVED') return { capability: 'UNSETTLED', durationErrorMinutes: null };
   const solved = a.outcome === 'VERIFIED';
   const capability =
     p.expectsToSolve === 'UNCERTAIN' ? 'UNSETTLED' : p.expectsToSolve === 'YES' ? (solved ? 'CORRECT' : 'OVERESTIMATED') : solved ? 'UNDERESTIMATED' : 'CORRECT';

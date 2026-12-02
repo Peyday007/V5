@@ -39,7 +39,8 @@ concurrency:
 jobs:
   tick:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # Under the 3-hour schedule: a tick that overruns its job is cancelled and reports nothing (46946329226).
+    timeout-minutes: 170
     permissions:
       contents: write
       pull-requests: write
