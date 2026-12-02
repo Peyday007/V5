@@ -270,20 +270,24 @@ const CARRY_ACTOR: PlanExecutor = { kind: 'OPERATOR', id: 'brain:carry-stored-ex
  * CONTRACT_TERMS_SOURCED as a Brain defect (production, 2026-12-01, goal wst_5e3a85b8ae854e2a9cc4: WEBSITE_REPAIR and
  * DOMAIN_SPECULATION). This establishes the next version through `establishContract` with the missing stored exclusions
  * added: a narrowing only. No term is dropped or loosened, an exclusion the contract states and the record no longer
- * does is left as it is, and a contract that drops a stored exclusion is still refused. Returns what it added; when
- * `establishContract` refuses for another reason, nothing is added and the refusal is returned for the check to record.
+ * does is left as it is, and a contract that drops a stored exclusion is still refused. Returns what it added and the
+ * revisions the new version invalidated: a revision built on the narrower contract may propose what the goal now
+ * excludes, so it is invalidated exactly as an owner's change would invalidate it (M-ANSWER-DRIFT, a plan is published
+ * only on the current contract) and recorded as `PLANNING_INVALIDATED`, and the caller is told rather than the effect
+ * being silent. When `establishContract` refuses for another reason, nothing is added and the refusal is returned for
+ * the check to record.
  */
-export async function carryStoredExclusions(goalId: string): Promise<{ added: string[]; version: number | null; refused?: string }> {
+export async function carryStoredExclusions(goalId: string): Promise<{ added: string[]; version: number | null; invalidated: string[]; refused?: string }> {
   const prior = await currentContract(goalId);
-  if (!prior) return { added: [], version: null };
+  if (!prior) return { added: [], version: null, invalidated: [] };
   const missing = storedExclusionsMissing(prior.terms, await storedTerms(goalId), prior.explanations);
-  if (!missing.length) return { added: [], version: prior.version };
+  if (!missing.length) return { added: [], version: prior.version, invalidated: [] };
   const why = `carried from the stored goal record ${goalId}, which now excludes ${missing.join(', ')}; an exclusion the goal states is always kept`;
   try {
     const r = await establishContract({ goalId, words: prior.words, source: prior.source, terms: { ...prior.terms, exclusions: [...prior.terms.exclusions, ...missing] }, explanations: prior.explanations, actor: CARRY_ACTOR, carried: { exclusions: missing, why } });
-    return { added: missing, version: r.contract.version };
+    return { added: missing, version: r.contract.version, invalidated: r.invalidated };
   } catch (e) {
-    if (e instanceof PlanningRefusal) return { added: [], version: prior.version, refused: e.message };
+    if (e instanceof PlanningRefusal) return { added: [], version: prior.version, invalidated: [], refused: e.message };
     throw e;
   }
 }
