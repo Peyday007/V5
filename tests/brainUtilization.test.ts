@@ -280,6 +280,8 @@ describe('the execution lifecycle is read from rows, with every deferral named (
     const held = reading.routineWork.deferred.find((one) => one.refusal === 'NO_SURFACE_SERVES_THIS_PROJECT')!;
     expect(held).toMatchObject({ disposition: 'BLOCKED', waits: 'OPERATOR', intents: 1 });
     expect(held.nextTransitionOwner).toMatch(/operator write/);
+    // A wait only a person's write ends is listed as an owner intervention.
+    expect(reading.ownerInterventions).toContainEqual(expect.objectContaining({ kind: 'OPERATOR_WRITE', subject: 'NO_SURFACE_SERVES_THIS_PROJECT' }));
     // Nothing in this database has ticked, so supervision reads as stopped rather than as fine.
     expect(reading.supervision.stale).toBe(true);
     // Accepted throughput is read by completion time: a completed item has no lease left to range on.

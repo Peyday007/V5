@@ -432,9 +432,8 @@ describe('9. continuous reevaluation', () => {
     await getDb().run(`UPDATE memory_discoveries SET state = 'RETIRED' WHERE owner_user_id = ?`, [ownerId]);
     await createProject({ name: 'Japan bakery in Kyoto', description: 'Moving to Japan to run a bakery.' });
     await deriveBrainCircumstances(ownerId);
-    // Deferred in R73 today: the 30-day cooldown has to pass first. Measured from the real clock (a fixed
-    // 2027-01-01 stopped being 30 days after "today" on 2026-12-02 and failed every branch).
-    await reevaluate(ownerId, new Date(Date.now() + 31 * 86_400_000).toISOString());
+    // Deferred in R73 today: the 30-day cooldown has to pass first.
+    await reevaluate(ownerId, new Date(Date.now() + 40 * 86_400_000).toISOString());
     expect((await raised(find(/japan/i).id))?.why_now).toMatch(/Japan bakery in Kyoto/);
   });
   it('R84 a new opportunity connected to an old idea', async () => {

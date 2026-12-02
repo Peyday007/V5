@@ -453,6 +453,11 @@ export interface ExecutionLifecycle {
     packetsPastSweepWindow: number;
     sweepWindowMinutes: number;
   };
+  /**
+   * What needs a person, derived from the rows Brain already keeps: quarantines Brain has stopped probing by itself
+   * (`autoRecoveryExhausted`), and work held only for an operator's write (BLOCKED deferrals). Empty means nothing does.
+   */
+  ownerInterventions: Array<{ kind: 'SURFACE_RECOVERY_EXHAUSTED' | 'OPERATOR_WRITE'; subject: string; detail: string }>;
   supervision: {
     /** Newest liveness any instance's dispatch tick wrote. */
     dispatchAliveAt: string | null;
@@ -571,6 +576,23 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     lag(russellLastRanAt) > RUSSELL_ALIVE_BOUND_MS ? `no Russell tick since ${russellLastRanAt ?? 'ever'}` : '',
   ].filter(Boolean);
 
+  const ownerInterventions: ExecutionLifecycle['ownerInterventions'] = [];
+  try {
+    const { autoRecoveryExhausted } = await import('../fleet/autoRecovery.ts');
+    for (const one of await autoRecoveryExhausted()) {
+      ownerInterventions.push({
+        kind: 'SURFACE_RECOVERY_EXHAUSTED',
+        subject: one.routineName,
+        detail: `${one.attempts} automatic probe(s) failed; last ${one.lastProbeState ?? 'unknown'} at ${one.lastProbeAt ?? 'unknown'}. ${one.nextAction ?? ''}`.trim().slice(0, 400),
+      });
+    }
+  } catch {
+    /* the fleet reading is evidence, not a precondition */
+  }
+  for (const one of deferred.filter((d) => d.disposition === 'BLOCKED')) {
+    ownerInterventions.push({ kind: 'OPERATOR_WRITE', subject: one.refusal, detail: `${one.intents} intent(s) wait for ${one.nextTransitionOwner}` });
+  }
+
   const { planningContinuationsRan } = await import('../goals/plan.ts');
   const continued = planningContinuationsRan();
   const hourAgo = new Date(now.getTime() - 60 * 60_000).toISOString();
@@ -595,6 +617,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       queueWaitMedianMin: median(waits),
       executionMedianMin: median(runs),
     },
+    ownerInterventions,
     handoffs: {
       packetsAwaitingAdvance,
       packetsPastSweepWindow,

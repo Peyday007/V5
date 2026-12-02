@@ -274,13 +274,10 @@ describe('organization, excavation and rediscovery', () => {
     await sweepToCompletion({ ownerId, now: NOW });
     const app = (await listIdeas(ownerId, {})).find((i) => /roommates|chores/i.test(i.title))!;
     await decide({ ownerId, ideaId: app.id, decision: 'LATER', feedback: 'When I can build software.' });
-    // Past the 30-day cooldown measured from the real clock: a fixed 2027-01-01 stopped being 30 days after "today"
-    // on 2026-12-02 and failed every branch.
-    const later = new Date(Date.now() + 31 * 86_400_000).toISOString();
-    await reevaluate(ownerId, later);
+    await reevaluate(ownerId, new Date(Date.now() + 40 * 86_400_000).toISOString());
     expect((await listDiscoveries(ownerId)).some((d) => d.ideaId === app.id)).toBe(false);
     await recordCircumstance({ ownerId, kind: 'CAPABILITY', statement: 'I can now get an app for roommates chores built.' });
-    await reevaluate(ownerId, later);
+    await reevaluate(ownerId, new Date(Date.now() + 40 * 86_400_000).toISOString());
     const back = (await listDiscoveries(ownerId)).find((d) => d.ideaId === app.id);
     expect(back?.trigger).toBe('CIRCUMSTANCE');
   });
