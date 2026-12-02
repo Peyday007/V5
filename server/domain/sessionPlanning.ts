@@ -700,7 +700,9 @@ export type CheckCode =
   | 'FUNNEL_STAGE_MISMATCH'
   | 'FAILURE_UNGROUNDED'
   | 'OWNER_ACTION_UNGROUNDED'
-  | 'EXPLORATORY_OPENING_AS_SUPPORTED';
+  | 'EXPLORATORY_OPENING_AS_SUPPORTED'
+  | 'INSTRUCTION_REFUSED'
+  | 'INSTRUCTION_UNREADABLE';
 
 export interface CheckProblem {
   code: CheckCode;
@@ -762,6 +764,9 @@ export const CHECK_BASIS: Record<CheckCode, BlockerBasis> = {
   FAILURE_UNGROUNDED: 'MISSING_EVIDENCE',
   OWNER_ACTION_UNGROUNDED: 'MISSING_EVIDENCE',
   EXPLORATORY_OPENING_AS_SUPPORTED: 'MISSING_EVIDENCE',
+  // The shared instruction gate refused the revision, or could not judge it (release 05): it is kept, never reviewed.
+  INSTRUCTION_REFUSED: 'OWNER_CONSTRAINT',
+  INSTRUCTION_UNREADABLE: 'SOFTWARE_LIMITATION',
 };
 
 /** A check problem with its ground: the code's default unless the case states its own. */
