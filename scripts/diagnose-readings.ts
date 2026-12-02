@@ -1113,6 +1113,14 @@ async function executionCheck(): Promise<void> {
     );
     console.log(`  past-sweep ${o.id} ${o.status} ${o.provider} updated=${o.updated_at} project=${o.project_id} items=${items.map((i) => `${i.k}=${i.n}`).join(',')} fragments=${frags.map((f) => `${f.k}=${f.n}`).join(',')}`);
   }
+  // The planning glass ball's recovery pass, read from rows (the in-process reading belongs to the server process):
+  // every `continuePlanning` runs the failure-memory ASSIGNMENT check under operation `continue_planning`.
+  const continued = await getDb().all<{ h: string; goals: number | string; n: number | string }>(
+    `SELECT SUBSTR(last_at, 1, 13) AS h, COUNT(DISTINCT goal_id) AS goals, SUM(occurrences) AS n FROM failure_events
+      WHERE operation = 'continue_planning' AND last_at > ? GROUP BY SUBSTR(last_at, 1, 13) ORDER BY h`,
+    [new Date(now.getTime() - 6 * 60 * 60_000).toISOString()],
+  );
+  console.log(`  planning continuation by hour (goals/checks): ${continued.map((r) => `${r.h.slice(5).replace('T', ' ')}h:${r.goals}/${r.n}`).join(' ') || 'none in 6 h'}`);
   await idleWhy();
 }
 
