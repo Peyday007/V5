@@ -24,7 +24,7 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import { createWorkstream, getWorkstream, recordWorkstreamEvent } from '../server/repos/register.ts';
 import { setTerms } from '../server/services/goals/decide.ts';
 import { setTarget } from '../server/services/goals/target.ts';
-import { advanceGoalPlans, forgetGoalReadings, THROTTLED_CONTINUATIONS } from '../server/services/goals/plan.ts';
+import { advanceGoalPlans, forgetGoalReadings, planningContinuationsRan, THROTTLED_CONTINUATIONS } from '../server/services/goals/plan.ts';
 
 let userId = '';
 const now = new Date();
@@ -68,5 +68,8 @@ describe('planning continuation under database pressure', () => {
     const second = continued.filter((id) => goals.includes(id));
     expect(second).toHaveLength(1);
     expect(new Set([...first, ...second])).toEqual(new Set(goals));
+    // The recovery pass is a reading, not only a side effect: the execution report shows when it last ran.
+    const ran = planningContinuationsRan().map((one) => one.goalId);
+    for (const id of goals) expect(ran).toContain(id);
   });
 });

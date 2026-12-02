@@ -315,6 +315,9 @@ export interface CoordinatorReadings {
   resumptions: Record<string, string>;
   /** The execution chain behind the glass balls (release 02); absent when not read. */
   execution?: ExecutionReadings | null;
+  /** The execution owner's own lifecycle reading (watchdog `executionLifecycle`, §129): routine dispatch, deferrals and
+   * who owns their next transition, research hand-offs, and supervision liveness. Read, never recomputed. */
+  lifecycle?: { readAt: string; routineWork: { ready: number; dueIntents: number; awaitingArrival: number; running: number; recovering: number; deferred: { refusal: string; disposition: string; intents: number; nextTransitionOwner: string }[] }; handoffs: { packetsAwaitingAdvance: number; packetsPastSweepWindow: number; sweepWindowMinutes: number }; supervision: Record<string, unknown> & { stale?: boolean } } | null;
   /** Hermes' recent runs: whether each reached its Brain operator tools (its own rows). */
   operatorRuns?: { id: string; state: string; startedAt: string; reachedTools: boolean; error: string | null }[] | null;
   /** Live work items whose identical payloads appear more than once (from the work queue). */
@@ -1047,7 +1050,7 @@ const intentLabel = (i: IntentReading): string => `${i.intentId} v${i.version} (
  * Render the owner report. Facts, derived conclusions, forecasts and unknowns are labelled; routine detail is kept
  * short and the full audit is one call away. Bad news first: what blocks an objective, then what needs the owner.
  */
-export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: ReportSnapshot | null; cadence: Cadence; periodEnd: string; deliveryLine: string | null; serving?: ExecutionReadings['serving']; pools?: PoolReadingLite[] | null; poolsAge?: string | null; executionWindowMin?: number }): { subject: string; text: string } {
+export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: ReportSnapshot | null; cadence: Cadence; periodEnd: string; deliveryLine: string | null; serving?: ExecutionReadings['serving']; pools?: PoolReadingLite[] | null; poolsAge?: string | null; executionWindowMin?: number; lifecycle?: CoordinatorReadings['lifecycle'] }): { subject: string; text: string } {
   const L: string[] = [];
   const crit = view.findings.filter((f) => f.severity === 'CRITICAL' || f.severity === 'HIGH').length;
   const subject = `BRAIN COORDINATOR — ${opts.periodEnd.slice(0, 16).replace('T', ' ')} UTC — ${view.findings.length} open problem(s)${crit ? `, ${crit} high` : ''}`;
@@ -1084,6 +1087,15 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
       if (o.findings.length > 5) L.push(`- … ${o.findings.length - 5} more in the full audit`);
     } else L.push('[DERIVED] Problems: none open');
     L.push(`Next: ${o.nextTransition.slice(0, 240)}`);
+  }
+  if (opts.lifecycle) {
+    const lc = opts.lifecycle;
+    L.push('');
+    L.push(`SHARED EXECUTION [FACT, execution owner's lifecycle reading ${lc.readAt}]`);
+    L.push(`- Claude-routine work: ${lc.routineWork.ready} ready, ${lc.routineWork.dueIntents} due to fire, ${lc.routineWork.awaitingArrival} fired and awaiting arrival, ${lc.routineWork.running} running, ${lc.routineWork.recovering} recovering (lease expired).`);
+    for (const d of lc.routineWork.deferred.slice(0, 4)) L.push(`- Deferred: ${d.intents} intent(s) ${d.disposition} on ${d.refusal}; next transition: ${d.nextTransitionOwner}.`);
+    L.push(`- Research hand-offs: ${lc.handoffs.packetsAwaitingAdvance} packet(s) owed an advance, ${lc.handoffs.packetsPastSweepWindow} past the ${lc.handoffs.sweepWindowMinutes}-min sweep window${lc.handoffs.packetsPastSweepWindow ? ' (a missed wake-up: a defect)' : ''}.`);
+    if (lc.supervision.stale) L.push('- Supervision: STALE — a supervising loop stopped (see the lifecycle reading).');
   }
   if (opts.pools && opts.pools.length) {
     L.push('');

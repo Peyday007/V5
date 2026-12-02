@@ -347,6 +347,10 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     const failures = await safe([], () => readFailures(nowMs), missing, 'failure memory');
     const duplicateWork = await safe([], () => readDuplicateWork(), missing, 'duplicate work items');
     const execution = await safe(null, () => readExecution(nowMs), missing, 'execution chain (work queue, leases, workers)');
+    const lifecycle = await safe(null, async () => {
+      const { executionLifecycle } = await import('../engineering/watchdog.ts');
+      return (await executionLifecycle(new Date(nowMs))) as unknown as CoordinatorReadings['lifecycle'];
+    }, missing, "execution owner's lifecycle reading");
     const operatorRuns = await safe(null, async () => (await getDb().all<{ id: string; state: string; started_at: string; tool_calls: string | null; error: string | null }>(
       `SELECT id, state, started_at, tool_calls, error FROM operator_runs WHERE started_at >= ? AND state IN ('DONE', 'FAILED') ORDER BY started_at DESC LIMIT 12`,
       [new Date(nowMs - 6 * 3_600_000).toISOString()],
@@ -376,7 +380,7 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
         return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
       }, missing, 'previous report');
     } else missing.push('anchor project (no project exists)');
-    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns } };
+    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns, lifecycle } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
   }
@@ -468,7 +472,7 @@ async function reportIfDue(anchor: string, view: CoordinatorView, readings: Coor
   const lastState = last ? deliveryState(last, readings.now, null, readings.cadence.intervalMinutes + 45) : null;
   const deliveryLine = last && lastState ? `[FACT] Previous report ${last.noticeId}: ${lastState.state}${lastState.at ? ` ${lastState.at}` : ''}${lastState.reason ? ` (${lastState.reason})` : ''}.` : null;
   const poolsAge = readings.pools.length ? 'pools read with this pass' : null;
-  const { subject, text } = renderCoordinatorReport(view, { prev: previous, cadence: readings.cadence, periodEnd: period.end, deliveryLine, serving: readings.execution?.serving ?? null, pools: readings.pools, poolsAge, executionWindowMin: EXECUTION_WINDOW_MIN });
+  const { subject, text } = renderCoordinatorReport(view, { prev: previous, cadence: readings.cadence, periodEnd: period.end, deliveryLine, serving: readings.execution?.serving ?? null, pools: readings.pools, poolsAge, executionWindowMin: EXECUTION_WINDOW_MIN, lifecycle: readings.lifecycle ?? null });
   const recorded = await recordOwnerNotice({ kind: 'COORDINATION', projectId: anchor, noticeId, subject, text, detail: { periodEnd: period.end, intervalMinutes: readings.cadence.intervalMinutes, cadenceSource: readings.cadence.source, snapshot: snapshotOf(view), findings: view.findings.length, partial: readings.missing } });
   return { noticeId, created: recorded.created };
 }

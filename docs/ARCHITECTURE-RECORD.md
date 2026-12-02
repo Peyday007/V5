@@ -18032,6 +18032,29 @@ by re-enqueueing an executor's PENDING workflows — docs.dbos.dev/production/wo
    goal's planning continuation. It now continues up to three contracted goals per throttled pass, least recently
    continued first (`tests/planningContinuationUnderPressure.test.ts`).
 
+5. *The research launch read.* `nextLaunchable(20)` 162 s and the `missionSpec` LIKE over 6,872 queued candidates
+   62 s (2026-12-01): `russell_candidates.mission_spec_ready` (both chains) is written beside the judgment by its two
+   writers and derived for older queued rows 200 per tick; the window ranks ids and reads only the kept rows'
+   judgments (`tests/russellLaunchWindow.test.ts`).
+6. *Supervision that could stop silently.* A dispatch tick that never settles is recorded at 5 min and abandoned at
+   20 min — past anything a statement bounded by `statement_timeout` can take — while a merely slow tick still never
+   overlaps (`tests/dispatchTickStuck.test.ts`, `tests/tickOverlap.test.ts`).
+7. *A watchdog blind to a dispatcher that keeps deferring.* A recorded deferral is the dispatcher's decision for 2 h
+   of the intent's life (`DEFERRAL_TRUSTED_MS`); an intent never sent after that counts as executable again.
+
+**Execution defects enter the shared failure memory.** The watchdog's idle-with-work finding and an abandoned dispatch
+tick each open an ENGINEERING investigation through `reportFailure` (coalesced per operation and hour), so they are
+classified and routed like any other defect rather than only recorded as an intervention.
+
+**The execution report.** `brain_operator_capacity` carries `execution` (`executionLifecycle`, MEASURED): routine work
+ready / due / awaiting arrival / running / recovering, each deferral with its refusal, disposition (BLOCKED for an
+operator's write, WAITING otherwise), next attempt and the owner of the next transition; queue work ready / backoff /
+running / recovering; 24 h accepted throughput by work type with queue-wait and execution medians (ranged on
+`completed_at`); research hand-offs owed and missed past the sweep window; and supervision — dispatch liveness (all
+instances and this one), the Russell tick, the planning continuation's last pass — with `stale` when any stopped.
+
+**Observation.** `dispatch-diagnose` readings `idle-why` (the bins the watchdog counts executable beside their current
+intent) and `execution-check` (the lifecycle, the readiness backfill, launch-window timings and dispatch events).
 **Observation.** `dispatch-diagnose` reading `idle-why` lists the bins the watchdog counts executable beside their
 current intent (state, refusal, next attempt), so "idle capacity" is always one reading away from its cause.
 ## 130. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.

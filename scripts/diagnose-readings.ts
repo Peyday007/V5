@@ -1060,6 +1060,44 @@ async function idleWhy(): Promise<void> {
   console.log(`  dispatch events last hour: ${fired.map((f) => `${f.outcome}=${f.n}`).join(' ')}`);
 }
 
+/**
+ * The execution-reliability check (§129), read after a release: the lifecycle the capacity report carries, the
+ * readiness column's derivation, the bins the watchdog counts executable beside their intents, and stuck ticks.
+ */
+async function executionCheck(): Promise<void> {
+  const now = new Date();
+  console.log(`DIAGNOSE: execution-check at ${now.toISOString()}`);
+  const watchdog = (await import('../server/services/engineering/watchdog.ts')) as Record<string, unknown>;
+  const lifecycle = watchdog['executionLifecycle'] as ((now: Date, ready?: number) => Promise<unknown>) | undefined;
+  if (typeof lifecycle === 'function') {
+    const started = Date.now();
+    console.log(`  lifecycle (${Date.now() - started} ms) ${JSON.stringify(await lifecycle(now))}`);
+  } else console.log('  lifecycle: executionLifecycle not in the running image');
+  const ready = await getDb()
+    .all<{ r: string | null; n: number | string }>(
+      "SELECT CAST(mission_spec_ready AS TEXT) AS r, COUNT(*) AS n FROM russell_candidates WHERE state = 'QUEUED' GROUP BY CAST(mission_spec_ready AS TEXT)",
+      [],
+    )
+    .catch((e: unknown) => [{ r: `unreadable: ${String((e as Error).message).slice(0, 80)}`, n: 0 }]);
+  console.log(`  queued candidates by mission_spec_ready: ${ready.map((r) => `${r.r ?? 'NULL'}=${r.n}`).join(' ')}`);
+  const russell = await import('../server/services/russell/loop.ts');
+  for (const [label, run] of [
+    ['launchableByProject', async () => (await russell.launchableByProject()).length],
+    ['nextLaunchable(20)', async () => (await russell.nextLaunchable(20)).length],
+  ] as const) {
+    const started = Date.now();
+    const value = await run().catch((e: unknown) => `FAILED ${String((e as Error).message).slice(0, 120)}`);
+    console.log(`  ${String(Date.now() - started).padStart(7)} ms  ${label}  ${value}`);
+  }
+  const events = await getDb().all<{ k: string; n: number | string }>(
+    `SELECT event_type || ':' || COALESCE(outcome, '-') AS k, COUNT(*) AS n FROM bin_events
+      WHERE at > ? AND (event_type LIKE 'DISPATCH%' OR event_type = 'DISPATCH_TICK_STUCK') GROUP BY event_type || ':' || COALESCE(outcome, '-') ORDER BY n DESC`,
+    [new Date(now.getTime() - 60 * 60_000).toISOString()],
+  );
+  console.log(`  dispatch events last hour: ${events.map((e) => `${e.k}=${e.n}`).join(' ')}`);
+  await idleWhy();
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -1079,6 +1117,7 @@ async function main(): Promise<void> {
     else if (command === 'routing-why') await routingWhy(process.argv[3] ?? '');
     else if (command === 'bin-gates') await binGates(process.argv[3] ?? '');
     else if (command === 'idle-why') await idleWhy();
+    else if (command === 'execution-check') await executionCheck();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
