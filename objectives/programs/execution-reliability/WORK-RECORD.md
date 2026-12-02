@@ -169,3 +169,17 @@ corrected. Remaining, named:
   code itself, not from that path.
 - **#1489 on Fly.** Every Deploy since 03:34Z containing it was superseded before its Fly step by other sessions'
   merges; the readings of its fields wait for the first Deploy that reaches Fly.
+
+## 11. Production with every change live (131712c on Fly 06:3xZ; `execution-check` run 46826390964, 06:43Z)
+
+- The served report is truthful: `unmeasured` names the delays not yet measured; 132 synthetic probes counted apart;
+  planning continuation read from rows (last 06:23Z, 3 goals in the hour); supervision not stale after the restart.
+- **New finding, open:** the oldest ready queue item has waited **~94 days** (`oldestReadyAgeMin` 135,329) beside 5,329
+  ready items, while the completed-item median reads 0.3 min. Work that no claimant ever takes sits ready and silent —
+  the "task may not silently disappear" defect for queue items. Owner of the next step: identify those items' required
+  scopes and work types against the workers that hold them (`claimWork` predicate), then route or retire them by cause.
+- **Bounded but repeated:** after a restart the operator-held set is re-asked together on its 6 h backstop
+  (580 NO_SURFACE_SERVES_THIS_PROJECT refusals in the hour to 06:43Z). It is the historical pattern at a 6 h cadence
+  rather than every few minutes; staggering the backstop or leaving it to the re-arm alone is the next step.
+- Hosted verification of that release: first pass interrupted by a machine restart at 06:29:17Z (SIGINT, reboot) not
+  caused by this work; second pass 275/276, its one failure the beacon the interrupted pass never wrote.

@@ -1,0 +1,25 @@
+/**
+ * Planning release 04 production evaluation (2026-12-02): a fresh starter objective with no revenue target
+ * ("Produce a starter plan to get a first paying client ... using no more than $300 before the first client pays")
+ * reached Brain's money planner, which has no target to read, and the run was recorded as a planner FAILURE. Every
+ * revision on such a goal then carried BRAIN_CHECK_FAILED and could never be published, so a starter plan was
+ * supportable only with the $1 placeholder target the owner forbade. Permanent regression case.
+ */
+import { describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { createWorkstream } from '../server/repos/register.ts';
+import { runBrain } from '../server/services/planning/sessionPlanning.ts';
+
+describe('a starter goal (no numerical target) is planned directly', () => {
+  it('the planner run says the money planner does not apply, records no failure, and claims no reach', async () => {
+    const projectId = (await freshProject()).project.id;
+    const userId = (await createUser({ email: `sg-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+    const g = await createWorkstream({ projectId, title: 'Grant-writing starter plan', intent: 'Produce a starter plan to get a first paying client for remote grant-writing support for small nonprofits, using no more than $300 before the first client pays.', purpose: 'REVENUE_DIRECT', createdByUserId: userId });
+    const run = await runBrain({ goalId: g.id, actor: { kind: 'APP_SESSION', id: 'test-session', model: 'test' } as never });
+    expect(run).toMatchObject({ completed: true, error: null, verdict: 'STARTER_PLAN', financial: null, integrity: [] });
+    const fm = await (await import('../server/repos/failureMemory.ts')).listFailureEvents({ goalId: g.id, limit: 20 });
+    expect(fm.some((e) => /brain_planner_read/.test(JSON.stringify(e)))).toBe(false);
+  }, 120_000);
+
+});

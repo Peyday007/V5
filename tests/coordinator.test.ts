@@ -304,6 +304,18 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     expect((await listFailureEvents({ kinds: ['INVESTIGATION'] })).some((e) => e.failureCode === 'COORDINATOR_INACTIVE')).toBe(true);
   });
 
+  it('the supervisor starts a pass when the period\'s report is not recorded (2026-12-02: the 07:00 report was generated at 07:21, after its delivery)', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    const { reportNoticeId, reportPeriod } = await import('../server/domain/coordinator.ts');
+    const { recordOwnerNotice } = await import('../server/services/ownerNotices.ts');
+    const anchor = (await svc.coordinatorAnchor())!;
+    const cadence = await svc.readCadence(anchor);
+    const at = Date.now() + 50 * H;
+    expect(await svc.currentReportMissing(at)).toBe(true);
+    await recordOwnerNotice({ kind: 'COORDINATION', projectId: anchor, noticeId: reportNoticeId(reportPeriod(at, cadence.intervalMinutes).end), subject: 'SYNTHETIC', text: 'SYNTHETIC report', detail: {} });
+    expect(await svc.currentReportMissing(at)).toBe(false);
+  });
+
 });
 
 describe('episodes of a routed finding (pure fold over its routing and close rows)', () => {
@@ -320,5 +332,14 @@ describe('episodes of a routed finding (pure fold over its routing and close row
     const closed = [{ entity_id: 'coord-finding.K', created_at: '2026-12-02T04:30:00Z' }];
     expect(foldEpisodes(opened, closed).get('K')?.at).toBe('2026-12-02T05:05:00Z');
     expect(foldEpisodes([row('K', '2026-12-02T03:45:00Z')], closed).has('K')).toBe(false);
+  });
+});
+
+describe('a coordinator silence is the supervisor\'s to recover, and the owner\'s only when it persists', () => {
+  it('escalates COORDINATOR_INACTIVE only after two report periods (2026-12-02: a 30-min deploy-window gap reached the owner)', async () => {
+    const { shouldEscalate, FINDING_ROUTES } = await import('../server/domain/coordinator.ts');
+    const f = (since: string) => ({ key: 'COORDINATOR_INACTIVE:-:COORDINATOR', code: 'COORDINATOR_INACTIVE', severity: 'HIGH', objectiveClass: 'SUPPORT_INFRASTRUCTURE', goalId: null, subject: 'COORDINATOR', detail: '', evidence: [], nextAction: '', resolutionCondition: '', blocksObjective: false, since, handoff: null, stage: 'ACKNOWLEDGED', route: FINDING_ROUTES.COORDINATOR_INACTIVE }) as unknown as Parameters<typeof shouldEscalate>[0];
+    expect(shouldEscalate(f('2026-12-02T06:05:00Z'), '2026-12-02T06:44:00Z', EXISTING_OWNER_CADENCE)).toBe(false);
+    expect(shouldEscalate(f('2026-12-02T04:00:00Z'), '2026-12-02T06:44:00Z', EXISTING_OWNER_CADENCE)).toBe(true);
   });
 });
