@@ -90,9 +90,22 @@ of the readings, labelled:
   proxy refuses that settings API, and the objective forbids granting the
   permission silently.
 
-## 5. In flight
+## 5. State at 2026-12-02 ~12:40 UTC
 
-See the runs list at the end of `MEASUREMENTS.md`, and the tasks:
-- GPU lane dev re-run (46853922425); GPU review (46854663085, gpu job).
-- Real Brain repository, r01 and r02, free lane (46857044553).
-- Held-out-2, method A (46857813328) and method B (46857832656), both lanes.
+- PR #1520 (this branch → production) is open and mergeable. `npm run release-wait` is holding it while another session's Deploy of 85043d2 is in its gate. On merge: the Postgres suite runs on the canonical push; Deploy is dispatched by the release controls; then verify on production that `scripts/engineering-delegate.sh` is in the image, and that the 3-hourly `engineering-watch.yml` schedule runs from the default branch and posts to the coordinator.
+- The watch has run 4 ticks from this branch:
+  - tick 1 (46860009014): unfunded-03, GPU A, failed — tool-argument fault, since fixed;
+  - tick 2 (46865226497): unfunded-03, free A, delivered a branch;
+  - tick 3 (46873745430): re-judged that branch, rejected it (tsc, AC-3), re-engineered with GPU A, not corrected;
+  - tick 4 (46875381312): the new round goes to free A.
+- Real-repo r01 is fixed by both lanes (branch `engineering/incubation-r01-negated-payment-terms-46865226454`, GPU). That fix typechecks but is overfit: 6/7 on the hidden general check. Two hidden feasibility cases were added to Brain's evaluator (evh_cffaffbc39ba4b96ae1f, evh_3b6e21fa8f1640ea8f3b).
+- The parallel session (session_01QF5Tk4jsothf6yMyf3C2JE) owns the Factory delegation audit and PR #1515. It was told about the watch, its commission path and the blockers, so the two do not build a second mechanism.
+- Coordinator status posted: `autonomous-engineering-2026-12-02T12`. From the merge onward, every watch tick posts its own.
+
+## 6. Next, in order
+
+1. Merge #1520 when the gate releases, then verify on production (above).
+2. Let the watch work the 7 failing feasibility cases. After two failed approaches on a case, it delegates through `commission`, and later ticks judge Factory's branch.
+3. On B1 (token): run `RUN mode=delegate` for the measured Claude delegation cycle.
+4. On B2 (Actions PR setting): watch deliveries become draft PRs.
+5. Extend discovery to the mootRequests and planSpeed suites, and to the coordinator's open findings.
