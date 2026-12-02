@@ -299,6 +299,7 @@ export interface PoolReadingLite {
   pool: string;
   idle: number;
   waiting: number;
+  because?: string;
   executableWaiting?: boolean;
 }
 
@@ -879,7 +880,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   }
 
   // ---- the execution chain (release 02): starvation only on evidence, stale leases as unknown, operator tool loss
-  const execution = r.execution ? deriveExecution(r.execution) : null;
+  const execution = r.execution ? deriveExecution(r.execution, r.pools, r.lifecycle ?? null) : null;
   for (const e of execution ?? []) {
     if (e.waitingBecause && /eligible-work starvation/.test(e.waitingBecause)) {
       add({ code: 'EXECUTION_STARVATION', severity: 'HIGH', objectiveClass: e.objectiveClass, goalId: null, subject: `starvation:${e.objectiveClass}`, detail: `${e.ready} ready item(s) wait (oldest ${e.oldestReadyWaitMin} min) while ${e.waitingBecause.split('beside ')[1] ?? 'a capable worker'} — executable work beside capable idle capacity.`, evidence: [`work_items ${e.objectiveClass} ready ${e.ready}, oldest ${e.oldestReadyWaitMin} min`, ...e.workers.filter((w) => w.kind === 'SERVER_WORKER').map((w) => `${w.name}: ${w.leasedNow} leased, ${w.completed} done in window`)], nextAction: 'the execution owner (dispatcher / free lane controller) finds why the idle worker does not claim the ready work', resolutionCondition: `no ready ${e.objectiveClass} work older than ${DISPATCH_EXPECTATION_MIN} min beside an idle capable worker`, blocksObjective: true, since: null, handoff: null });
@@ -900,9 +901,9 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   const groupOf = (x: FailureReading) => byKey.get(`${x.goalId ?? '-'}|${x.failureCode}`) ?? [x];
   const cycleCls = (cycle: string): ObjectiveClass => (cycle === 'RESEARCH' ? 'RESEARCH_SYSTEM' : cycle === 'PLANNING' ? 'PLANNING_SYSTEM' : 'SUPPORT_INFRASTRUCTURE');
   const verifiedFor = (cycle: string) => failuresOf(null, ['VERIFIED']).filter((x) => x.failureCode && classOfGroup(groupOf(x)) === cycleCls(cycle) && minutesBetween(x.lastAt, now) <= day).map((x) => `repair of ${x.failureCode} verified ${x.lastAt}${x.goalId ? ` on ${x.goalId}` : ''}`);
-  const handoffState = (id: string, missedCodes: FindingCode[]): ObjectiveView['handoffs'][number] => {
+  const handoffState = (id: string, missedCodes: FindingCode[], cls?: ObjectiveClass): ObjectiveView['handoffs'][number] => {
     const h = HANDOFFS.find((x) => x.id === id)!;
-    const missed = ordered.filter((f) => f.handoff === id && missedCodes.includes(f.code));
+    const missed = ordered.filter((f) => f.handoff === id && missedCodes.includes(f.code) && (!cls || f.objectiveClass === cls));
     return { id, producer: h.producer, consumer: h.consumer, artifact: h.artifact, state: missed.length ? 'MISSED' : 'OK', evidence: missed.length ? `${missed.length} missed: ${missed.slice(0, 2).map((m) => m.goalId ?? m.subject).join(', ')}` : `${h.producedEvidence} → ${h.consumedEvidence}` };
   };
   const objectives: ObjectiveView[] = [];
@@ -915,7 +916,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     acceptance: planIntents.map((i) => i.observableOutcome),
     goals: planningRows,
     teams: ['PLANNING', 'RESEARCH', 'REFEREE', 'FAILURE_MEMORY', 'IMPROVEMENT', 'EXECUTION'],
-    handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF']), handoffState('H-PLANNING-REFEREE', ['PUBLISHED_UNREFEREED']), handoffState('H-REPAIR-RESUME', ['REPAIR_NOT_RESUMED']), handoffState('H-RESUME-VERIFY', ['VERIFICATION_PENDING'])],
+    handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'], 'PLANNING_SYSTEM'), handoffState('H-PLANNING-REFEREE', ['PUBLISHED_UNREFEREED', 'REFEREE_REJECTED'], 'PLANNING_SYSTEM'), handoffState('H-REPAIR-RESUME', ['REPAIR_NOT_RESUMED'], 'PLANNING_SYSTEM'), handoffState('H-RESUME-VERIFY', ['VERIFICATION_PENDING'], 'PLANNING_SYSTEM')],
     verifiedProgress: [...verifiedFor('PLANNING'), ...r.verdicts.filter((v) => v.verdict === 'ACCEPTED' && minutesBetween(v.at, now) <= day && objectiveClassOf(v.intentId ?? '') === 'PLANNING_SYSTEM').map((v) => `referee ACCEPTED ${v.subjectRef} ${v.at}`)],
     findings: planFindings,
     nextTransition: planFindings[0] ? `${planFindings[0].owner ?? 'NO OWNER'}: ${planFindings[0].nextAction}` : planningRows.length ? 'planning continues on its live goals; the next outcome-bearing event is a revision, check, review or final' : 'no live goal carries a planning contract',
@@ -930,7 +931,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     acceptance: resIntents.map((i) => i.observableOutcome),
     goals: researchRows,
     teams: ['RESEARCH', 'PLANNING', 'REFEREE', 'FAILURE_MEMORY', 'EXECUTION'],
-    handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'])],
+    handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'], 'RESEARCH_SYSTEM')],
     verifiedProgress: verifiedFor('RESEARCH'),
     findings: resFindings,
     nextTransition: resFindings[0] ? `${resFindings[0].owner ?? 'NO OWNER'}: ${resFindings[0].nextAction}` : 'the research funnel continues its passes',
@@ -946,7 +947,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     teams: ['PLANNING', 'RESEARCH', 'OPERATOR'],
     handoffs: [],
     verifiedProgress: commercial.filter((g) => g.publishedPlanAt && minutesBetween(g.publishedPlanAt, now) <= day).map((g) => `plan published on ${g.goalId} ${g.publishedPlanAt} (that goal only; not glass-ball progress)`),
-    findings: [],
+    findings: ordered.filter((f) => f.objectiveClass === 'COMMERCIAL_GOAL'),
     nextTransition: 'each goal under its own terms; no commercial execution is authorized by this coordinator',
     counts: count(commercial.map((g) => ({ goalId: g.goalId, title: g.title, ...(g.hasPlanningContract ? planningState(g, now) : { state: 'IDLE' as const, detail: '' }) }))),
   });
@@ -1070,6 +1071,8 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
     if (o.objectiveClass === 'COMMERCIAL_GOAL') {
       L.push(`[FACT] ${o.goals.length} live commercial goal(s), each under its own terms (not glass-ball progress):`);
       for (const g of o.goals.slice(0, 6)) L.push(`- ${g.title.slice(0, 70)} (${g.goalId}): ${g.state.toLowerCase()} — ${g.detail}`);
+      if (o.goals.length > 6) L.push(`- … ${o.goals.length - 6} more (running ${o.counts.RUNNING}, idle ${o.counts.IDLE}) in the full status`);
+      for (const f of o.findings.slice(0, 4)) L.push(`- [DERIVED] ${f.severity} ${f.code} [${f.goalId ?? '-'}]: ${f.detail.slice(0, 200)} → ${f.owner ?? 'NO ELIGIBLE OWNER'}, ${f.stage}`);
       continue;
     }
     L.push(o.intents.length ? `Governing: ${o.intents.map(intentLabel).join('; ')}` : '[FACT] Governing: NONE REGISTERED');
@@ -1207,7 +1210,8 @@ export const DISPATCH_EXPECTATION_MIN = 60;
 /** A lease whose heartbeat is older than this is not "running": its state is unknown. */
 export const HEARTBEAT_STALE_MIN = 15;
 
-export function deriveExecution(x: ExecutionReadings): ExecutionView[] {
+export function deriveExecution(x: ExecutionReadings, pools: readonly PoolReadingLite[] = [], lifecycle: CoordinatorReadings['lifecycle'] = null): ExecutionView[] {
+  const freeLane = pools.find((p) => p.pool === 'FREE_LANE');
   const now = x.readAt;
   const out: ExecutionView[] = [];
   for (const cls of ['PLANNING_SYSTEM', 'RESEARCH_SYSTEM', 'SUPPORT_INFRASTRUCTURE'] as const) {
@@ -1252,10 +1256,17 @@ export function deriveExecution(x: ExecutionReadings): ExecutionView[] {
     let waitingBecause: string | null = null;
     if (ready > 0) {
       const healthyIdleServer = workers.filter((w) => w.kind === 'SERVER_WORKER' && w.leasedNow === 0 && (w.completed + w.failed) > 0);
+      // A server worker between two items is not idle capacity: the free lane's own controller decides how many run,
+      // and its pool says whether it is holding (2026-12-02, production: "holding" under database contention read as
+      // starvation). Starvation needs the owning pool idle too.
+      const laneIdle = !!freeLane && freeLane.idle > 0;
+      const routineHeld = (lifecycle?.routineWork.deferred ?? []).filter((d) => d.intents > 0).sort((a, b) => b.intents - a.intents)[0];
       if ((oldestReadyWaitMin ?? 0) <= DISPATCH_EXPECTATION_MIN) waitingBecause = `within the dispatch expectation (oldest ready ${oldestReadyWaitMin ?? 0} min ≤ ${DISPATCH_EXPECTATION_MIN} min): a backlog, not a starvation`;
+      else if (healthyIdleServer.length && !laneIdle && freeLane) waitingBecause = `the free lane's controller is holding its server workers (${(freeLane.because ?? 'its own reading').slice(0, 160)}): a throttle owned by the execution owner, not a starvation`;
+      else if (healthyIdleServer.length && !freeLane) waitingBecause = `server worker(s) ${healthyIdleServer.map((w) => w.name).join(', ')} hold no lease at this instant, but the free lane's pool was not read: not concluded a starvation`;
       else if (healthyIdleServer.length) waitingBecause = `ready work waits ${oldestReadyWaitMin} min beside idle server worker(s) ${healthyIdleServer.map((w) => w.name).join(', ')} that completed this glass ball's work in the window: eligible-work starvation`;
       else if (workers.some((w) => w.leasedNow > 0)) waitingBecause = `every worker that took this work holds a lease (${workers.filter((w) => w.leasedNow > 0).map((w) => `${w.name} ×${w.leasedNow}`).join(', ')}): busy, not starved`;
-      else waitingBecause = `no worker took this glass ball's work in the window: no active executor (the queue waits for a path to be enabled or to claim it)`;
+      else waitingBecause = `no worker took this glass ball's work in the window: no active executor${routineHeld ? `; the execution owner holds ${routineHeld.intents} routine dispatch intent(s) ${routineHeld.disposition} on ${routineHeld.refusal} — next transition: ${routineHeld.nextTransitionOwner}` : ' (the queue waits for a path to be enabled or to claim it)'}`;
     }
     out.push({
       objectiveClass: cls,
