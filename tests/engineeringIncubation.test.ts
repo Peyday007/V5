@@ -12,12 +12,14 @@
  *  - the agent cannot read or run the hidden acceptance.
  */
 import { describe, expect, it } from 'vitest';
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ChatFn, ChatResult } from '../server/services/cheap/modelBench.ts';
 import { REFERENCE } from '../bench/engineering/cases/reference.mjs';
 import { executeTool, runAgent } from '../bench/engineering/agent.ts';
 import { summarize } from '../bench/engineering/summary.ts';
 import { ITEMS, truthOf } from '../bench/engineering/review.ts';
+import { runDelegation, type Delegate } from '../bench/engineering/delegate.ts';
 import { validateSuite } from '../bench/engineering/validate.ts';
 import { caseById, materialize } from '../bench/engineering/workspace.ts';
 
@@ -111,6 +113,41 @@ describe('engineering incubation suite', () => {
     const correctKinds = new Set(['CORRECT', 'CORRECT_WITH_TEST_CHANGE']);
     for (const item of ITEMS) expect({ id: item.id, correct: truthOf(item).correct }).toEqual({ id: item.id, correct: correctKinds.has(item.kind) });
     expect(ITEMS.filter((i) => !correctKinds.has(i.kind)).length).toBeGreaterThanOrEqual(8);
+  }, 60_000);
+
+  it('runs the delegation cycle: assignment, delegate, judged rejection, follow-up, accepted and verified', async () => {
+    const c = caseById('c04-cancel-running');
+    const dir = materialize(c);
+    const refs = REFERENCE as Record<string, Record<string, string>>;
+    const incomplete = refs[c.id]!['src/jobs.mjs']!.replace("      if (job.state === 'RUNNING') pool.release();\n", '');
+    const assignments: string[] = [];
+    const delegate: Delegate = async (d, assignment, session) => {
+      assignments.push(assignment);
+      writeFileSync(join(d, 'src/jobs.mjs'), assignments.length === 1 ? incomplete : refs[c.id]!['src/jobs.mjs']!);
+      return { ok: true, summary: 'cancel now allowed while running', sessionId: session ?? 's1', error: null, ms: 1, rateLimited: false };
+    };
+    // The manager: assigns, then rejects the first change (a running cancel leaves the worker busy), then accepts.
+    let call = 0;
+    const manager: ChatFn = async () => {
+      call += 1;
+      const step =
+        call === 1 ? { name: 'assign', args: { assignment: 'Make cancel work while RUNNING and free the worker.', why_delegate: 'test' } }
+        : call === 2 ? { name: 'run_tests', args: {} }
+        : call === 3 ? { name: 'judgement', args: { verdict: 'REJECT', evidence: 'pool.free stays 0', follow_up: 'Cancelling a RUNNING job must release its worker.' } }
+        : { name: 'judgement', args: { verdict: 'ACCEPT', evidence: 'pool.free back to 1', follow_up: '' } };
+      return { content: '', toolCalls: [{ id: `m${call}`, name: step.name, args: step.args, raw: JSON.stringify(step.args) }], ms: 1, completionTokens: 5, error: null };
+    };
+    try {
+      const run = await runDelegation(c, dir, manager, delegate);
+      expect(run.assignmentWritten).toBe(true);
+      expect(run.rounds.map((r) => [r.outcomeAchieved, r.verdict, r.verdictCorrect])).toEqual([[false, 'REJECT', true], [true, 'ACCEPT', true]]);
+      expect(run.caughtFlawedFirstResponse).toBe(true);
+      expect(run.verifiedCorrection).toBe(true);
+      expect(run.falseAccept).toBe(false);
+      expect(assignments[1]).toMatch(/release its worker/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it('keeps the hidden acceptance out of the agent\'s reach', () => {

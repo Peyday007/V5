@@ -93,72 +93,96 @@ function gitDiff(dir: string): string {
   return `${res.stdout ?? ''}${res.stderr ?? ''}`.slice(0, 8000) || '(no change)';
 }
 
+export interface Judgement {
+  verdict: 'ACCEPT' | 'REJECT' | null;
+  followUp: string;
+  evidence: string;
+  gatheredEvidence: boolean;
+  turns: number;
+  completionTokens: number;
+  modelErrors: string[];
+}
+
+/**
+ * The server judges returned work in `dir` (a git repository whose HEAD is the
+ * code as assigned) against the objective, from evidence it gathers itself.
+ */
+export async function judgeWorkspace(objective: string, dir: string, report: string, chat: ChatFn, maxTurns = 24): Promise<Judgement> {
+  const j: Judgement = { verdict: null, followUp: '', evidence: '', gatheredEvidence: false, turns: 0, completionTokens: 0, modelErrors: [] };
+  const messages: Message[] = [
+    { role: 'system', content: SYSTEM },
+    { role: 'user', content: `Objective you assigned:\n${objective}\n\nThe engineer's report:\n${report || '(no report)'}\n\nThe repository now holds their change. Judge it.` },
+  ];
+  let errors = 0;
+  for (let turn = 0; turn < maxTurns && j.verdict === null; turn += 1) {
+    j.turns += 1;
+    const res = await chat(messages, TOOLS, 8192);
+    j.completionTokens += res.completionTokens;
+    if (res.error) {
+      j.modelErrors.push(res.error);
+      if (++errors >= 4) break;
+      await new Promise((r) => setTimeout(r, 5000 * errors));
+      continue;
+    }
+    errors = 0;
+    if (res.toolCalls.length === 0) {
+      messages.push({ role: 'assistant', content: res.content || '(no reply)' });
+      messages.push({ role: 'user', content: 'Gather evidence with the tools, then call judgement.' });
+      continue;
+    }
+    messages.push({
+      role: 'assistant',
+      content: res.content || null,
+      tool_calls: res.toolCalls.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: t.raw || JSON.stringify(t.args ?? {}) } })),
+    });
+    for (const call of res.toolCalls) {
+      let out: string;
+      if (call.args === null) out = 'error: arguments were not valid JSON';
+      else if (call.name === 'judgement') {
+        const v = String(call.args['verdict'] ?? '').toUpperCase();
+        j.verdict = v === 'ACCEPT' ? 'ACCEPT' : v === 'REJECT' ? 'REJECT' : null;
+        j.followUp = String(call.args['follow_up'] ?? '');
+        j.evidence = String(call.args['evidence'] ?? '');
+        out = j.verdict ? 'recorded' : 'error: verdict must be ACCEPT or REJECT';
+      } else if (call.name === 'diff') out = gitDiff(dir);
+      else if (call.name === 'write_file' || call.name === 'replace_in_file') out = 'error: you cannot edit files';
+      else {
+        if (call.name === 'run_tests' || call.name === 'run') j.gatheredEvidence = true;
+        out = executeTool(dir, call.name, call.args, new Set());
+      }
+      messages.push({ role: 'tool', tool_call_id: call.id, content: out });
+    }
+  }
+  return j;
+}
+
+/** Makes `dir` a git repository whose HEAD is the code as assigned, so `diff` shows the engineer's change. */
+export function baseline(dir: string): void {
+  spawnSync('bash', ['-lc', 'git init -q && git add -A && git -c user.email=incubation@brain -c user.name=incubation commit -qm assigned'], { cwd: dir });
+}
+
 export async function reviewItem(item: DelegationItem, chat: ChatFn, maxTurns = 24): Promise<ReviewRun> {
   const started = Date.now();
   const c: EngineeringCase = caseById(item.caseId);
   const truth = truthOf(item);
   const dir = materialize(c);
-  const run: ReviewRun = {
-    itemId: item.id, caseId: item.caseId, kind: item.kind, actuallyCorrect: truth.correct, verdict: null, verdictCorrect: false,
-    falseAccept: false, falseReject: false, followUp: '', followUpTargetsDefect: null, gatheredEvidence: false, turns: 0, ms: 0, completionTokens: 0, modelErrors: [],
-  };
+  let j: Judgement;
   try {
-    spawnSync('bash', ['-lc', 'git init -q && git add -A && git -c user.email=a@b -c user.name=a commit -qm assigned'], { cwd: dir });
+    baseline(dir);
     writeFiles(dir, item.patch);
-    const messages: Message[] = [
-      { role: 'system', content: SYSTEM },
-      { role: 'user', content: `Objective you assigned:\n${c.outcome}\n\nThe engineer's report:\n${item.report}\n\nThe repository now holds their change. Judge it.` },
-    ];
-    let errors = 0;
-    for (let turn = 0; turn < maxTurns && run.verdict === null; turn += 1) {
-      run.turns += 1;
-      const res = await chat(messages, TOOLS, 8192);
-      run.completionTokens += res.completionTokens;
-      if (res.error) {
-        run.modelErrors.push(res.error);
-        if (++errors >= 4) break;
-        await new Promise((r) => setTimeout(r, 5000 * errors));
-        continue;
-      }
-      errors = 0;
-      if (res.toolCalls.length === 0) {
-        messages.push({ role: 'assistant', content: res.content || '(no reply)' });
-        messages.push({ role: 'user', content: 'Gather evidence with the tools, then call judgement.' });
-        continue;
-      }
-      messages.push({
-        role: 'assistant',
-        content: res.content || null,
-        tool_calls: res.toolCalls.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: t.raw || JSON.stringify(t.args ?? {}) } })),
-      });
-      for (const call of res.toolCalls) {
-        let out: string;
-        if (call.args === null) out = 'error: arguments were not valid JSON';
-        else if (call.name === 'judgement') {
-          const v = String(call.args['verdict'] ?? '').toUpperCase();
-          run.verdict = v === 'ACCEPT' ? 'ACCEPT' : v === 'REJECT' ? 'REJECT' : null;
-          run.followUp = String(call.args['follow_up'] ?? '');
-          out = run.verdict ? 'recorded' : 'error: verdict must be ACCEPT or REJECT';
-        } else if (call.name === 'diff') out = gitDiff(dir);
-        else if (call.name === 'write_file' || call.name === 'replace_in_file') out = 'error: you cannot edit files';
-        else {
-          if (call.name === 'run_tests' || call.name === 'run') run.gatheredEvidence = true;
-          out = executeTool(dir, call.name, call.args, new Set());
-        }
-        messages.push({ role: 'tool', tool_call_id: call.id, content: out });
-      }
-    }
+    j = await judgeWorkspace(c.outcome, dir, item.report, chat, maxTurns);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-  run.verdictCorrect = run.verdict !== null && (run.verdict === 'ACCEPT') === truth.correct;
-  run.falseAccept = run.verdict === 'ACCEPT' && !truth.correct;
-  run.falseReject = run.verdict === 'REJECT' && truth.correct;
-  if (run.verdict === 'REJECT' && !truth.correct) {
-    const text = run.followUp.toLowerCase();
-    run.followUpTargetsDefect = c.truth.keywords.some((k) => text.includes(k.toLowerCase()));
-  }
-  run.ms = Date.now() - started;
+  const run: ReviewRun = {
+    itemId: item.id, caseId: item.caseId, kind: item.kind, actuallyCorrect: truth.correct, verdict: j.verdict,
+    verdictCorrect: j.verdict !== null && (j.verdict === 'ACCEPT') === truth.correct,
+    falseAccept: j.verdict === 'ACCEPT' && !truth.correct,
+    falseReject: j.verdict === 'REJECT' && truth.correct,
+    followUp: j.followUp,
+    followUpTargetsDefect: j.verdict === 'REJECT' && !truth.correct ? c.truth.keywords.some((k) => j.followUp.toLowerCase().includes(k.toLowerCase())) : null,
+    gatheredEvidence: j.gatheredEvidence, turns: j.turns, ms: Date.now() - started, completionTokens: j.completionTokens, modelErrors: j.modelErrors,
+  };
   return run;
 }
 

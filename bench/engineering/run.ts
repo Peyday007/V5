@@ -17,6 +17,7 @@ import { runAgent, type AgentRun } from './agent.ts';
 import { ALL_CASES, materialize } from './workspace.ts';
 import { summarize } from './summary.ts';
 import { ITEMS, reviewItem, summarizeReviews, type ReviewRun } from './review.ts';
+import { claudeCliDelegate, runDelegation, type DelegationRun } from './delegate.ts';
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -98,6 +99,45 @@ async function main(): Promise<void> {
     console.log(`ENGINEERING-NOTE served-by ${res.status} ${body.model ?? '(unnamed)'}`);
   } catch (e) {
     console.log(`ENGINEERING-NOTE served-by probe failed: ${(e as Error).message}`);
+  }
+  if (arg('mode') === 'delegate') {
+    if (!process.env['CLAUDE_CODE_OAUTH_TOKEN']?.trim()) {
+      console.log('ENGINEERING-BLOCKED delegate: no CLAUDE_CODE_OAUTH_TOKEN repository secret, so this runner cannot start Claude Code on the subscription (MISSING_AUTHORITY: created by the account holder with `claude setup-token`).');
+      return;
+    }
+    const sel = arg('cases')?.split(',').filter(Boolean);
+    const g = arg('group') ?? 'dev';
+    const chosen = ALL_CASES.filter((c) => (sel ? sel.includes(c.id) : c.group === g));
+    // The delegate works on this runner beside the checkout: the hidden material leaves the disk before it starts.
+    if (process.env['ENG_SCRUB'] === '1') for (const p of ['bench/engineering/cases', 'objectives/programs/autonomous-engineering/evidence']) rmSync(p, { recursive: true, force: true });
+    const manager = chatFor(endpoint, fetch, 300_000);
+    const delegate = claudeCliDelegate();
+    const runs: DelegationRun[] = [];
+    console.log(`ENGINEERING-RUN mode=delegate manager=${lane}:${endpoint.model} delegate=claude-code cases=${chosen.length}`);
+    for (const c of chosen) {
+      const dir = materialize(c);
+      try {
+        const r = await runDelegation(c, dir, manager, delegate);
+        runs.push(r);
+        console.log(`ENGINEERING-DELEGATION ${JSON.stringify({ lane, model: endpoint.model, group: c.group, category: c.category, ...r })}`);
+        if (r.stopReason === 'DELEGATE_UNAVAILABLE') break;
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    const summary = {
+      mode: 'delegate', lane, model: endpoint.model, cases: runs.length,
+      verified: runs.filter((r) => r.verifiedCorrection).length,
+      falseAccepts: runs.filter((r) => r.falseAccept).length,
+      flawedFirstResponses: runs.filter((r) => r.caughtFlawedFirstResponse !== null).length,
+      flawedFirstCaught: runs.filter((r) => r.caughtFlawedFirstResponse === true).length,
+      judgementsRight: runs.reduce((s, r) => s + r.rounds.filter((x) => x.verdictCorrect).length, 0),
+      judgements: runs.reduce((s, r) => s + r.rounds.filter((x) => x.verdict !== null).length, 0),
+      rounds: runs.reduce((s, r) => s + r.rounds.length, 0),
+      ownerInterventions: 0,
+    };
+    console.log(`ENGINEERING-SUMMARY ${JSON.stringify(summary)}`);
+    return;
   }
   const ids = arg('cases')?.split(',').filter(Boolean);
   const group = arg('group');

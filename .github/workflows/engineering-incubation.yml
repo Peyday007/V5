@@ -86,8 +86,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: The suite detects what it claims to
         run: npx tsx bench/engineering/validate.ts
+      - name: Claude Code for the delegate (subscription, never an API key)
+        if: needs.plan.outputs.mode == 'delegate'
+        run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund
       - name: Engineer
         env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ needs.plan.outputs.mode == 'delegate' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ENG_SCRUB: '1'
           RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
           RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
           RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
@@ -103,6 +108,7 @@ jobs:
           set -o pipefail
           sel=(--group "$GROUP"); [ -n "$CASES" ] && sel=(--cases "$CASES")
           [ "$MODE" = review ] && sel=(--mode review)
+          [ "$MODE" = delegate ] && sel=(--mode delegate "${sel[@]}")
           npx tsx bench/engineering/run.ts --lane "$LANE" "${sel[@]}" --attempts "$ATTEMPTS" --parallel "$PARALLEL" --out "results-$LANE.json" | tee run.txt
           grep '^ENGINEERING-SUMMARY' run.txt | sed 's/^/::notice title=engineering ('"$LANE"')::/' | cut -c1-4000
       - uses: actions/upload-artifact@v4

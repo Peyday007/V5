@@ -1,6 +1,6 @@
-lanes=gpu,free
+lanes=free
 group=dev
-cases=
+cases=c04-cancel-running,c07-stale-lease,c09-success-rate,c11-billing-rounding,c12-three-defects
 attempts=3
-parallel=3
-mode=review
+parallel=1
+mode=delegate
