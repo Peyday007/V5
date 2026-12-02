@@ -67,6 +67,7 @@ import type { GoalPortfolio } from './portfolio.ts';
 import type { TargetReading } from './target.ts';
 import type { ChainLink, ConsideredOpening } from './plan.ts';
 import type { GoalRoundOutcome, ResearchDiagnosis } from './researchYield.ts';
+import { modelledTiming, type PaymentTimingReading } from '../cash/paymentTiming.ts';
 
 /**
  * How far a property is established. `DENIED` is a known answer: something is
@@ -420,6 +421,8 @@ export interface TransactionPathway {
   frequency: PathFact;
   daysToCash: PathFact;
   capital: PathFact;
+  /** When the buyer pays relative to delivery: PREPAID (before), ARREARS (after), or UNKNOWN (not stated). */
+  paymentTiming: PaymentTimingReading;
   /** Rights and authorization: what this transaction may do under the permissions held; never a guess (§93). */
   rights: PathFact;
   /** Whether the fulfiller can deliver the volume this pathway needs; stated as an estimate only once a range can be justified, otherwise unknown. */
@@ -818,6 +821,7 @@ export function pathwayOf(
   const counts = { proven: 0, estimated: 0, unknown: 0 };
   // `facts` are the fourteen commercial facts and none can be DENIED; `rights` (the only denial) and `capacity` are read beside the tally.
   for (const fact of facts) counts[fact.status === 'PROVEN' ? 'proven' : fact.status === 'ESTIMATED' ? 'estimated' : 'unknown'] += 1;
+  const paymentTiming = modelledTiming({ opportunity: o, competitiveAward: !!judged?.competitiveAward });
   const pathway: TransactionPathway = {
     opportunityId: o.id,
     title: o.title,
@@ -836,6 +840,7 @@ export function pathwayOf(
     frequency,
     daysToCash,
     capital,
+    paymentTiming,
     rights,
     capacity,
     acquisition,
@@ -1396,7 +1401,11 @@ const MAX_MEMBERS = 6;
  * can fulfil led at 100% of the gap).
  */
 export function unfundedDeal(p: TransactionPathway, capitalCeiling: number | null): boolean {
-  if (capitalCeiling === null || p.revenuePerDeal.status === 'PROVEN') return false;
+  if (capitalCeiling === null) return false;
+  // If the buyer pays before delivery (PREPAID), the owner doesn't need to front the cost
+  if (p.paymentTiming.timing === 'PREPAID') return false;
+  // If the price is PROVEN and the buyer pays before delivery, it's funded
+  // Otherwise, check if the cost exceeds the capital ceiling
   const cost = costCentre(p.fulfilmentCost) ?? 0;
   return cost > Math.max(1, capitalCeiling);
 }
