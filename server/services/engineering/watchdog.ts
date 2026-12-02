@@ -44,6 +44,8 @@ export interface IdleReading {
   eligibleCapacity: number;
   activeWork: number;
   safeTarget: number;
+  /** Bins the predicate otherwise counts, held out because their activation is in flight (SENT within the arrival window). */
+  inFlight: number;
   idle: boolean;
   reason: string;
   intervened: boolean;
@@ -95,6 +97,77 @@ export async function traceExecutableBins(now = new Date(), limit = 200) {
   };
 }
 
+/** A bin whose current-generation intent was SENT inside the dispatcher's arrival window: its session is booting. */
+const IN_FLIGHT_SQL = `EXISTS (SELECT 1 FROM bin_dispatch d
+   WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+     AND d.state = 'SENT' AND d.sent_at > ?)`;
+
+function inFlightSince(now: Date): string {
+  return new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString();
+}
+
+/**
+ * The dispatcher's executable predicate over `bins`, every exclusion `idleCounts` explains below except the in-flight
+ * one (`IN_FLIGHT_SQL`), which each reader applies itself so the held-out fires can be counted rather than vanish.
+ */
+function executableBinsWhere(now: Date): { sql: string; params: string[] } {
+  const iso = now.toISOString();
+  const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
+  return {
+    sql: `${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
+        AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
+        AND ${notAdmissionRefusedSql('bins.')}
+        AND (bins.pinned_routine_id IS NULL OR EXISTS (
+          SELECT 1 FROM fleet_routines r JOIN fleet_accounts a ON a.id = r.account_id
+           WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
+        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
+             AND d.created_at > ?)`,
+    params: [
+      iso,
+      iso,
+      iso,
+      iso,
+      new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString(),
+      new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
+      ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
+      iso,
+      new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
+    ],
+  };
+}
+
+/**
+ * What the counted bins were doing at the reading, from their rows: each bin's latest intent at its current generation
+ * (`SENT`, `PENDING:<refusal>`, `NO_INTENT`, …) with counts, and how many fires were held out as in flight. Recorded on
+ * the idle intervention, so an episode's cause is read from production rows afterwards rather than reconstructed from
+ * a commit message — an alarm over "0 active" that was really fires in flight, or bins the dispatcher never fired, or
+ * bins it fired and nobody claimed, each says which.
+ */
+export async function idleEvidence(now = new Date()): Promise<string> {
+  const counted = executableBinsWhere(now);
+  const rows = await getDb().all<{ s: string; k: string; n: number | string }>(
+    `SELECT COALESCE(d.state, 'NO_INTENT') AS s, COALESCE(d.last_error_kind, '') AS k, COUNT(*) AS n
+       FROM (SELECT * FROM bins WHERE ${counted.sql} AND NOT ${IN_FLIGHT_SQL}) bins
+       LEFT JOIN bin_dispatch d ON d.id = (
+         SELECT d2.id FROM bin_dispatch d2 WHERE d2.bin_id = bins.id AND d2.lease_generation = bins.lease_generation
+          ORDER BY d2.created_at DESC, d2.id DESC LIMIT 1)
+      GROUP BY COALESCE(d.state, 'NO_INTENT'), COALESCE(d.last_error_kind, '')
+      ORDER BY n DESC, s ASC, k ASC`,
+    [...counted.params, inFlightSince(now)],
+  );
+  const held = await getDb().get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bins WHERE ${counted.sql} AND ${IN_FLIGHT_SQL}`,
+    [...counted.params, inFlightSince(now)],
+  );
+  const states = rows.map((r) => `${r.s}${r.k ? `:${r.k}` : ''} ×${Number(r.n)}`).join(', ') || 'none';
+  return `Counted bins by current intent: ${states}; held out as in flight (SENT within ${Math.round(NO_SHOW_WINDOW_MS / 60_000)} min): ${Number(held?.n ?? 0)}.`;
+}
+
 export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'idle' | 'reason' | 'intervened' | 'fired'>> {
   const iso = now.toISOString();
   // The dispatcher's own predicate, all three parts: a research packet bin with
@@ -143,37 +216,16 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // answered each with another dispatch tick over the very capacity it had just used. The same window
   // `reopenNoShowDispatches` uses, so a fire stops being in flight at the instant it becomes a reopenable no-show and
   // the alarm counts that bin again: a session that never arrives is still idle capacity beside work.
-  const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
-  const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
+  const counted = executableBinsWhere(now);
   const executable = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${FIREABLE_SQL} AND ${workReadySql('bins.')}
-        AND NOT EXISTS (SELECT 1 FROM bin_events e WHERE e.bin_id = bins.id AND e.event_type = 'DISPATCH_UNROUTED' AND e.at > ?)
-        AND ${notAdmissionRefusedSql('bins.')}
-        AND (bins.pinned_routine_id IS NULL OR EXISTS (
-          SELECT 1 FROM fleet_routines r JOIN fleet_accounts a ON a.id = r.account_id
-           WHERE r.id = bins.pinned_routine_id AND r.state = 'ENABLED' AND a.state = 'ENABLED'))
-        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
-           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'PENDING' AND d.last_error_kind IN (${operatorHeld}))
-        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
-           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
-             AND d.created_at > ?)
-        AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
-           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
-             AND d.state = 'SENT' AND d.sent_at > ?)`,
-    [
-      iso,
-      iso,
-      iso,
-      iso,
-      unroutedSince,
-      new Date(now.getTime() - ADMISSION_REFUSED_WINDOW_MS).toISOString(),
-      ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
-      iso,
-      new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
-      new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString(),
-    ],
+    `SELECT COUNT(*) AS n FROM bins WHERE ${counted.sql} AND NOT ${IN_FLIGHT_SQL}`,
+    [...counted.params, inFlightSince(now)],
+  );
+  // Held out as in flight, counted so the reading says so: a "0 active" beside fires still inside their arrival window
+  // is read from the row, not inferred (F1: the diagnosis of an idle episode is shown from rows, never assumed).
+  const inFlight = await getDb().get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bins WHERE ${counted.sql} AND ${IN_FLIGHT_SQL}`,
+    [...counted.params, inFlightSince(now)],
   );
   const active = await getDb().get<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?",
@@ -183,6 +235,7 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   const eligible = capacity.eligibleNow;
   return {
     executableWork: Number(executable?.n ?? 0),
+    inFlight: Number(inFlight?.n ?? 0),
     eligibleCapacity: eligible,
     activeWork: Number(active?.n ?? 0),
     safeTarget: capacity.target ?? eligible,
@@ -202,10 +255,12 @@ export async function watchIdle(options: { continueWork?: boolean; now?: Date } 
       [since],
     );
     if (Number(recent?.n ?? 0) === 0) {
+      // The episode's evidence, from rows, beside the reading (F1): which dispatch state the counted bins were in.
+      const evidence = await idleEvidence(now).catch(() => null);
       await recordIntervention({
         kind: 'IDLE_WITH_EXECUTABLE_WORK',
         rule: 'RULE_9_KEEP_CAPACITY_FED',
-        attemptedAction: check.reason,
+        attemptedAction: evidence ? `${check.reason} ${evidence}` : check.reason,
         replacementAction: 'one dispatch tick through the existing continuation path',
         actorType: 'BRAIN',
         actorId: 'engineering:watchdog',
