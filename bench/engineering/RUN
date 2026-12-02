@@ -1,7 +1,7 @@
 lanes=free,gpu
 group=dev
 cases=
-attempts=0
+attempts=2
 parallel=4
 mode=survey
-# rev 4
+# rev 5

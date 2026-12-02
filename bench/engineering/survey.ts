@@ -65,7 +65,7 @@ export function readBrainEvidence(): BrainEvidence | null {
   if (!app || !token) return null;
   const b64 = Buffer.from(readFileSync('scripts/engineering-survey.ts', 'utf8')).toString('base64');
   // No shell variables: the command passes through two shells, and the outer one would expand them empty.
-  const run = 'env BRAIN_DATABASE_POOL_SIZE=3 timeout 900 node --import tsx';
+  const run = 'env BRAIN_DATABASE_POOL_SIZE=2 timeout 900 node --import tsx';
   const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts; rm -f scripts/.engineering-survey.ts; fi`;
   const r = sh(`timeout 960 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 1_000_000);
   const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
@@ -397,7 +397,7 @@ async function main(): Promise<void> {
   );
 
   const assignments: AssignmentRecord[] = [];
-  const totals = { independent: 0, known: 0, ungrounded: 0, untested: 0, fulfilled: 0 };
+  const totals = { independent: 0, known: 0, ungrounded: 0, untested: 0, fulfilled: 0, merged: 0 };
   for (const r of results) {
     const counts = { FULFILLED: 0, PARTIAL: 0, NOT_FULFILLED: 0, UNTESTED: 0 };
     let independent = 0;
@@ -428,6 +428,22 @@ async function main(): Promise<void> {
     console.log(
       `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
     );
+  }
+
+  // One problem, one assignment: a Brain record cited by several systems' responsibilities (run 5 tied
+  // ENG-RELEASE-LANE to the coordinator, integrations and engineering) becomes a single assignment, owned by the
+  // record, with every responsibility it bears on kept on it.
+  for (let i = assignments.length - 1; i >= 0; i -= 1) {
+    const a = assignments[i]!;
+    const key = a.discovery.knownAs;
+    if (!key) continue;
+    const first = assignments.findIndex((b) => b.discovery.knownAs === key);
+    if (first < i) {
+      const keep = assignments[first]!;
+      assignments[first] = { ...keep, intendedOutcome: `${keep.intendedOutcome}; also: ${a.system}: ${a.intendedOutcome}`.slice(0, 1200) };
+      assignments.splice(i, 1);
+      totals.merged += 1;
+    }
   }
 
   // Experiments: resolve the unknowns the survey can resolve from the repository itself, a few per tick, spread
