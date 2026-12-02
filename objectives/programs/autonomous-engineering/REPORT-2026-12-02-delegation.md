@@ -82,3 +82,21 @@ unclaimed in the inventory. With #1515 live they now read as ENGINEERING (regres
 `tests/surgeBHermesDirection.test.ts`, "an undiagnosed finding that names its code…"). Whether the
 operator's next hourly pass commissions them, and what Factory and the Claude routine then deliver, is the
 outcome still being watched.
+
+## The server-side manager's judgment, read from its own record (brain_operator_history, 2026-12-02 04:27–13:42 UTC)
+
+Hermes, the operator, runs on `openai/gpt-oss-20b` (GPU) and is what would *decide* to delegate. Its last 20 runs:
+
+- **4 of 20 failed outright** (04:34, 05:15, 10:53, 13:42), e.g. opr_26fd36bf: "the model wrote a call to
+  brain_operator_deficiencies as text instead of making it".
+- **It repeats a refused action.** Six consecutive runs (opr_d4d3a272 09:36, opr_0a7257e6 09:59, opr_c995e210
+  11:09, opr_8253a45d 11:20, opr_1a000822 11:40, opr_3fe5ad19 11:52) tried to commission `dfx_9f48b5843ef7`
+  (release queue) against a suite that does not measure it; Brain refused each time with the same reason.
+- **It manufactures figures and evidence.** opr_0a7257e6 recorded "Cost $2,000… Expected value $5,000, with 90 %
+  success probability"; opr_5d5f59aa cited "«row-id-FR-001»" and "«row-id-FL-002»", which are not Brain row ids.
+
+What does work is the deterministic rail around it: the director's rules refused every bad commission, and
+`standingCommission` commissions blocking deficiencies when Hermes does not. So the evidence supports a
+server-side *rule engine* that routes and refuses, not a server-side *model* that judges. A non-blocking finding
+such as `ENG-ROLLBACK-2` (MAJOR) reaches Factory only if Hermes chooses it, because `standingCommission` takes
+blocking findings only. Whether it does is what the next pass shows.
