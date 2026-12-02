@@ -1128,8 +1128,8 @@ async function executionCheck(): Promise<void> {
     `SELECT COUNT(DISTINCT d.bin_id) AS bins FROM bin_dispatch d WHERE d.state = 'PENDING' AND d.last_error_kind = 'NO_SURFACE_SERVES_THIS_PROJECT'`,
     [],
   ).catch(() => null);
-  const ready = await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'READY'", []).catch(() => null);
-  console.log(`  operator-held bins=${held?.bins ?? '?'} READY bins=${ready?.n ?? '?'}`);
+  const readyBins = await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'READY'", []).catch(() => null);
+  console.log(`  operator-held bins=${held?.bins ?? '?'} READY bins=${readyBins?.n ?? '?'}`);
   // The planning glass ball's recovery pass, read from rows (the in-process reading belongs to the server process):
   // every `continuePlanning` runs the failure-memory ASSIGNMENT check under operation `continue_planning`.
   const continued = await getDb().all<{ h: string; goals: number | string; n: number | string }>(
