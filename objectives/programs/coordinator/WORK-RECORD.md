@@ -202,3 +202,22 @@ the Agents/operator deploy restarting the Brain on every run by rotating its key
 - **Defect: the 07:00 report was generated at 07:21**, after its 07:15 delivery read (a deploy restarted the process at
   07:13 and the supervisor waits 30 min after start). Repaired in #1508: the supervisor starts a pass whenever the current
   period's report is not recorded, even in a fresh process.
+- **#1508 + #1513 released: 08fbbbb serving** (Deploy 46853985545, Fly step success ~10:19; process proc_da2c5b9f up
+  10:19:27). On the way: deploys of 84a3254 and 66a26ef failed `dispatchTickStuck` (callsAfterHang 18 ≠ 0) — #1508's
+  report-due check, run from the dispatcher right after a tick started, stacked reads behind a hung tick; #1513 runs the
+  supervision when a tick settles. The first 08fbbbb Postgres run timed out in `airynDurability` (30 s, no dispatch or
+  coordinator import; 66a26ef passed the same suite); one re-run passed.
+- **Production pass on 08fbbbb** (admin run 46860548062, 10:24): serving 08fbbbb / proc_da2c5b9f; routed 0, escalations
+  none. Research: "the free lane's controller is holding its server workers (auto: target 4, Brain database saturated …)
+  — a throttle owned by the execution owner, not a starvation"; direct reading brain_operator_capacity 10:24: FREE_LANE
+  4/4 running, 5,366 waiting, held at starting size; the coordinator FREE_LANE idle 0 / waiting 5,364. Planning: 1,154
+  intents BLOCKED NO_SURFACE_SERVES_THIS_PROJECT in both. RESEARCH_SLOTS idle 450 / waiting 2,246 ↔ 539 capacity, 89
+  running, 2,246 waiting. The 10:00 report was generated 10:17 by the previous image (before the restart at 10:19); the
+  11:00 report is the first period the repaired supervisor owns.
+- **On-time delivery demonstrated (11:15, 08fbbbb).** Admin run 46870178786 (11:20): coord-report.2026-12-02T110000Z
+  ready 11:14:59, DELIVERED 11:20:52 in session_01QF5Tk69LyLQTvY71zyqeDz (the 11:15 delivery task's receipt); routed 0,
+  escalations none. Research "busy, not starved" (free-lane-a ×5, free-lane-b ×1, airynworker2 ×1 holding leases;
+  FREE_LANE idle 0 / waiting 5,377); planning 1,154 intents BLOCKED NO_SURFACE_SERVES_THIS_PROJECT. **Residual risk:** the
+  margin was one second — a pass is not started within ten minutes of the last and takes minutes under database
+  contention, so a report can still land after :15 on a slow hour; the next delivery then carries it, and the coordinator
+  reports the late one as UNKNOWN rather than delivered.
