@@ -56,6 +56,23 @@ export const REASK_AFTER_MS = 24 * 60 * 60 * 1000;
 /** …and at most this many times in all, so a question nobody can answer stops. */
 export const MAX_ASKINGS = 3;
 
+/**
+ * Who may submit is a published fact, and it is the answer; whether this seller meets it is not research.
+ *
+ * ORIGINATED:UNMET_NEED:field-access attempt 2 was REVERTED on "Failures that required owner intervention, per day"
+ * (Needs-You requests opened plus packets settled NEEDS_HUMAN). Asking research to say "when a seller like this one is
+ * not eligible" asked it for a fact about this company — its citizenship, incorporation, accreditation — that no
+ * published source holds and only a person establishes (§42). A required answer no source can give is how a packet's
+ * evidence falls short, parks on a person and opens a Needs-You request. So every asking of the access question — the
+ * first, the re-asking and the third — asks for the conditions as published and says they complete the answer: a
+ * published exclusion ("U.S. citizens only") is recorded as the answer, like any other condition, and the seller's own
+ * standing is never researched, never a gap in the answer, and never a reason to stop or to ask anyone.
+ */
+export const ELIGIBILITY_IS_THE_ANSWER =
+  ' — the conditions as published, including any that exclude some sellers, are themselves the answer and complete it: ' +
+  'whether this seller meets them is not part of this question, is not to be researched or guessed, and is never a reason to stop, ' +
+  'leave the answer incomplete or ask a person';
+
 const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> = {
   /*
    * The answers land on the columns the link is judged on (answers.ts COLUMN:
@@ -82,8 +99,9 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
         'If this opening is itself a posted request — a prize or challenge, tender, RFQ, bounty, posted job or call for submissions — ' +
         'its channel is that request’s own submission or application route: name the portal, form, address or repository it is submitted ' +
         'through with its URL, the deadline and the submission format its rules require, and the eligibility conditions that decide who ' +
-        'may submit (citizenship or residency, incorporation or place of business, accreditation, age), saying plainly when a seller ' +
-        'like this one is not eligible; when the listing it was found on is retired or only an aggregator, follow it to the sponsor’s ' +
+        'may submit (citizenship or residency, incorporation or place of business, accreditation, age), each quoted as published' +
+        ELIGIBILITY_IS_THE_ANSWER +
+        '; when the listing it was found on is retired or only an aggregator, follow it to the sponsor’s ' +
         'own rules page. Otherwise, find the published channel through which these buyers can be reached for this offer — a directory, register, marketplace ' +
         'category, association list or the buyers’ own published contact pages — with its source, how many buyers it reaches, and ' +
         'what acquiring each buyer through it costs where that is published (ad spend, listing or platform fees, referral commission).',
@@ -485,6 +503,7 @@ export async function researchGoalPaths(input: {
  * and submission page and its sponsor's site. Turning instead to "other kinds of source" for a directory repeated the
  * search that had already failed (ORIGINATED:UNMET_NEED:field-access). Its third asking, like every other field's,
  * turns to comparable published cases — how sellers reached comparable requests — rather than repeating the second.
+ * Every asking carries ELIGIBILITY_IS_THE_ANSWER: none asks research to judge this seller's own standing.
  */
 export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
@@ -493,12 +512,12 @@ export function differentMethod(ask: string, asking: number, previous: string, f
       ? 'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
         'submission or application page and its sponsor’s or publisher’s own site (an agency, company or programme page; an archived copy ' +
         'when the listing that carried it is gone), and quote the route, the deadline and the eligibility conditions it states, with source ' +
-        'and date. Say plainly if the buyer publishes no route at all, or if a seller like this one is not eligible.'
+        `and date${ELIGIBILITY_IS_THE_ANSWER}. Say plainly if the buyer publishes no route at all.`
       : field === 'access'
       ? 'Two attempts found no published route. Answer from the closest comparable published cases instead: name comparable requests or ' +
-        'buyers of this kind and how sellers like this one actually reached or entered them (a named portal, a submission address, a ' +
+        'buyers of this kind and how sellers actually reached or entered them (a named portal, a submission address, a ' +
         'registration, a listed contact or an intermediary), with source and date, and how each compares to this buyer. Say plainly if ' +
-        'nothing comparable is published, or if every comparable route excludes a seller like this one.'
+        `nothing comparable is published. For the eligibility each comparable route states${ELIGIBILITY_IS_THE_ANSWER}.`
       : asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
