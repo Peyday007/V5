@@ -13,6 +13,7 @@ import { getDb } from '../../db/database.ts';
 import { ADMISSION_REFUSED_WINDOW_MS, DISPATCHABLE_SQL, FIREABLE_SQL, notAdmissionRefusedSql, workReadySql } from '../../repos/bins.ts';
 import { recordIntervention } from '../../repos/engineering.ts';
 import { idleCheck } from '../../domain/engineering.ts';
+import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
@@ -421,8 +422,10 @@ export async function brainUtilization(now = new Date()): Promise<PoolReading[]>
   ];
   const free = await freeLanePool(now).catch(() => null);
   if (free) pools.push(free);
-  pools.push(await researchSlotPool(now));
-  const factory = await factoryPool(now);
+  // A pool whose read throws is left out of this reading; it must not skip the supervision verify below.
+  const research = await researchSlotPool(now).catch(() => null);
+  if (research) pools.push(research);
+  const factory = await factoryPool(now).catch(() => null);
   if (factory) pools.push(factory);
   lastExecution = await executionLifecycle(now, counts.executableWork).catch(() => lastExecution);
   if (lastExecution && free) lastExecution.queueWork.waitingBecause = free.because;
@@ -517,7 +520,7 @@ export interface ExecutionLifecycle {
    */
   consumption: { basis: 'MEASURED'; windowHours: 24; checked: number; consumed: number; stranded: number; notOwed: number; succeededAfterRetake: number };
   /** Execution recovery over 24 h from failure memory (goal-less ENGINEERING findings), and the findings still open. */
-  recovery: { windowHours: 24; investigated: number; resumed: number; verified: number; repaired: number; reopened: number; open: string[] };
+  recovery: { windowHours: 24; investigated: number; resumed: number; verified: number; repaired: number; reopened: number; open: string[]; ownedElsewhere: string[]; repairRouteEnabled: boolean | null };
   supervision: {
     /** Newest liveness any instance's dispatch tick wrote. */
     dispatchAliveAt: string | null;
@@ -710,12 +713,26 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
     `SELECT COUNT(*) AS n FROM work_items WHERE state = 'SUCCEEDED' AND completed_at > ? AND lease_generation > 1`,
     [since],
   ).catch(() => null);
+  // The execution route's own operations, read as `executionFindingState` reads them: a close counts whichever cycle
+  // recorded it. Other goal-less findings have their own owners and are named apart, not counted as execution recovery.
+  const execOps = EXECUTION_OPERATIONS;
   const recoveryRows = await db.all<{ kind: string; operation: string; n: number | string; last_at: string }>(
     `SELECT kind, operation, SUM(occurrences) AS n, MAX(last_at) AS last_at FROM failure_events
-      WHERE last_at > ? AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IS NOT NULL
+      WHERE last_at > ? AND goal_id IS NULL AND operation IN (${execOps.map(() => '?').join(', ')})
         AND kind IN ('INVESTIGATION', 'RESUMED', 'VERIFIED', 'REPAIRED', 'REOPENED')
       GROUP BY kind, operation`,
-    [since],
+    [since, ...execOps],
+  ).catch(() => []);
+  // Whether an open execution finding past its bound can become repair work: the improvement loop's switch (§87).
+  const repairRouteEnabled = await import('../improvement/authority.ts')
+    .then((m) => m.improvementSwitch())
+    .then((sw) => sw.enabled)
+    .catch(() => null);
+  const elsewhere = await db.all<{ operation: string }>(
+    `SELECT DISTINCT operation FROM failure_events
+      WHERE last_at > ? AND kind = 'INVESTIGATION' AND cycle = 'ENGINEERING' AND goal_id IS NULL AND operation IS NOT NULL
+        AND operation NOT IN (${execOps.map(() => '?').join(', ')})`,
+    [since, ...execOps],
   ).catch(() => []);
   const rk = (kind: string) => recoveryRows.filter((r) => r.kind === kind).reduce((t, r) => t + (Number(r.n) || 0), 0);
   const openFindings = [...new Set(recoveryRows.filter((r) => r.kind === 'INVESTIGATION').map((r) => r.operation))].filter((op) => {
@@ -770,7 +787,7 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       notOwed: Math.max(0, ck('CHECKED') - ck('ALLOWED') - ck('DETECTED')),
       succeededAfterRetake: Number(retaken?.n ?? 0) || 0,
     },
-    recovery: { windowHours: 24, investigated: rk('INVESTIGATION'), resumed: rk('RESUMED'), verified: rk('VERIFIED'), repaired: rk('REPAIRED'), reopened: rk('REOPENED'), open: openFindings },
+    recovery: { windowHours: 24, investigated: rk('INVESTIGATION'), resumed: rk('RESUMED'), verified: rk('VERIFIED'), repaired: rk('REPAIRED'), reopened: rk('REOPENED'), open: openFindings, ownedElsewhere: elsewhere.map((r) => r.operation).sort(), repairRouteEnabled },
     handoffs: {
       packetsAwaitingAdvance,
       packetsPastSweepWindow,
