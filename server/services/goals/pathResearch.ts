@@ -483,16 +483,22 @@ export async function researchGoalPaths(input: {
  *
  * A re-asked `access` question turns to where the buyer itself said how to reach it: the posted request's own rules
  * and submission page and its sponsor's site. Turning instead to "other kinds of source" for a directory repeated the
- * search that had already failed (ORIGINATED:UNMET_NEED:field-access).
+ * search that had already failed (ORIGINATED:UNMET_NEED:field-access). Its third asking, like every other field's,
+ * turns to comparable published cases — how sellers reached comparable requests — rather than repeating the second.
  */
 export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
-    field === 'access'
+    field === 'access' && asking <= 2
       ? 'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
         'submission or application page and its sponsor’s or publisher’s own site (an agency, company or programme page; an archived copy ' +
         'when the listing that carried it is gone), and quote the route, the deadline and the eligibility conditions it states, with source ' +
         'and date. Say plainly if the buyer publishes no route at all, or if a seller like this one is not eligible.'
+      : field === 'access'
+      ? 'Two attempts found no published route. Answer from the closest comparable published cases instead: name comparable requests or ' +
+        'buyers of this kind and how sellers like this one actually reached or entered them (a named portal, a submission address, a ' +
+        'registration, a listed contact or an intermediary), with source and date, and how each compares to this buyer. Say plainly if ' +
+        'nothing comparable is published, or if every comparable route excludes a seller like this one.'
       : asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';

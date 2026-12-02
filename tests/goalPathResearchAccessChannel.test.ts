@@ -96,4 +96,17 @@ describe('field-access: a posted request is asked for its own submission route a
     expect(differentMethod(ask, 2, why, 'payer')).toBe(differentMethod(ask, 2, why));
     expect(differentMethod(ask, 3, why)).toMatch(/closest comparable published cases/);
   });
+
+  it('the third asking of an access question is not a repeat of the second', () => {
+    const ask = 'Find the published channel …';
+    const why = 'No route was published on the sponsor site.';
+    const second = differentMethod(ask, 2, why, 'access');
+    const third = differentMethod(ask, 3, why, 'access');
+    expect(third).not.toBe(second);
+    expect(third).toMatch(/closest comparable published cases/);
+    expect(third).toMatch(/reached or entered them/);
+    expect(third).not.toMatch(/Do not search for a directory of buyers again/);
+    expect(third).toContain(why);
+    expect(third).not.toMatch(/\bask the owner\b|\byou\b/i);
+  });
 });
