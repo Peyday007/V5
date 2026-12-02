@@ -485,20 +485,32 @@ export async function researchGoalPaths(input: {
  * and submission page and its sponsor's site. Turning instead to "other kinds of source" for a directory repeated the
  * search that had already failed (ORIGINATED:UNMET_NEED:field-access). Its third asking, like every other field's,
  * turns to comparable published cases — how sellers reached comparable requests — rather than repeating the second.
+ *
+ * Not every opening is a posted request — a pooled residential purchase (Solarize), an outsourcing share in an
+ * industry — and the re-ask cannot tell which it is from the row, so, like the first ask, every re-asking carries both
+ * branches: a posted request goes to its own rules page (then to how sellers entered comparable requests); any other
+ * opening goes to the intermediaries these buyers already buy through and their vendor or partner routes (then to the
+ * published routes comparable sellers use). Neither branch repeats the failed directory search.
  */
 export function differentMethod(ask: string, asking: number, previous: string, field?: string): string {
   const why = previous.replace(/\s+/g, ' ').trim().slice(0, 240);
   const method =
     field === 'access' && asking <= 2
-      ? 'Do not search for a directory of buyers again. Go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
+      ? 'Do not search for a directory of buyers again. If this opening is itself a posted request — a prize or challenge, tender, RFQ, ' +
+        'bounty, posted job or call for submissions — go to where the buyer itself says how to reach it: the posted request’s own rules, ' +
         'submission or application page and its sponsor’s or publisher’s own site (an agency, company or programme page; an archived copy ' +
         'when the listing that carried it is gone), and quote the route, the deadline and the eligibility conditions it states, with source ' +
-        'and date. Say plainly if the buyer publishes no route at all, or if a seller like this one is not eligible.'
+        'and date. Say plainly if the buyer publishes no route at all, or if a seller like this one is not eligible. Otherwise — a market, ' +
+        'programme or industry rather than a request — find how these buyers already buy this: the programme administrator, procurement ' +
+        'office, distributor, platform or other intermediary they buy through, and its published vendor, supplier, partner or installer ' +
+        'application route or the buyers’ own vendor-registration pages, with source, date and what joining it requires or costs.'
       : field === 'access'
-      ? 'Two attempts found no published route. Answer from the closest comparable published cases instead: name comparable requests or ' +
-        'buyers of this kind and how sellers like this one actually reached or entered them (a named portal, a submission address, a ' +
-        'registration, a listed contact or an intermediary), with source and date, and how each compares to this buyer. Say plainly if ' +
-        'nothing comparable is published, or if every comparable route excludes a seller like this one.'
+      ? 'Two attempts found no published route. Answer from the closest comparable published cases instead. If this opening is a posted ' +
+        'request, name comparable requests of this kind and how sellers like this one actually reached or entered them (a named portal, a ' +
+        'submission address, a registration, a listed contact or an intermediary). Otherwise — a market, programme or industry rather than a ' +
+        'request — name comparable sellers that already reach these buyers and the published route each uses (an approved-vendor list, a ' +
+        'programme partnership, a platform, a distributor) and what it took to join. Give source and date for each, and how it compares to ' +
+        'this buyer. Say plainly if nothing comparable is published, or if every comparable route excludes a seller like this one.'
       : asking <= 2
       ? 'Do not repeat that approach. Use other kinds of source — the buyer’s or platform’s own published terms and payout pages, official filings, trade or industry publications, archived copies of pages that are now unavailable — and say which you used.'
       : 'Two attempts found no direct answer. Answer from the closest comparable published cases instead: name each comparable business or transaction, its published figure or terms with source and date, and how it compares to this opening. Say plainly if nothing comparable is published.';
