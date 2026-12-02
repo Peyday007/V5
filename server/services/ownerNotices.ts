@@ -19,7 +19,15 @@ export const OWNER_NOTICE_EVENTS = {
   IMPROVEMENT: 'OWNER_IMPROVEMENT_NOTIFIED',
   /** The hourly operations report (owner, 2026-11-13): only the newest undelivered one is ever offered. */
   REPORT: 'OWNER_OPERATIONS_REPORT',
+  /**
+   * The shared coordinator's report over both glass balls (owner, 2026-12-01, §130): like REPORT, only the newest
+   * undelivered one is ever offered, so a missed period never floods the owner with catch-up reports.
+   */
+  COORDINATION: 'OWNER_COORDINATION_REPORT',
+  /** A consequential coordinator finding (§130): each offered once until delivered, never superseded by a routine report. */
+  ESCALATION: 'OWNER_COORDINATION_ESCALATION',
 } as const;
+const ALL_NOTICE_TYPES = Object.values(OWNER_NOTICE_EVENTS);
 export type OwnerNoticeKind = keyof typeof OWNER_NOTICE_EVENTS;
 const KIND_OF: Record<string, OwnerNoticeKind> = Object.fromEntries(
   Object.entries(OWNER_NOTICE_EVENTS).map(([kind, type]) => [type, kind as OwnerNoticeKind]),
@@ -33,6 +41,10 @@ export interface OwnerNotice {
   subject: string;
   text: string;
   deliveredAt: string | null;
+  /** When the owner's delivery task last read it (SUBMITTED), and a failure it reported. Coordinator notices only. */
+  offeredAt?: string | null;
+  failedAt?: string | null;
+  failureReason?: string | null;
 }
 
 interface Row {
@@ -46,8 +58,8 @@ interface Row {
 async function rowsFor(noticeId: string): Promise<{ status: string; payload: Record<string, unknown>; at: string; projectId: string; type: string }[]> {
   const rows = await getDb().all<Row>(
     `SELECT entity_id, project_id, event_type, payload, created_at FROM project_events
-      WHERE entity_id = ? AND event_type IN (?, ?, ?) ORDER BY created_at ASC, id ASC`,
-    [noticeId, OWNER_NOTICE_EVENTS.PLAN_READY, OWNER_NOTICE_EVENTS.IMPROVEMENT, OWNER_NOTICE_EVENTS.REPORT],
+      WHERE entity_type = 'PROJECT' AND entity_id = ? AND event_type IN (${ALL_NOTICE_TYPES.map(() => '?').join(', ')}) ORDER BY created_at ASC, id ASC`,
+    [noticeId, ...ALL_NOTICE_TYPES],
   );
   return rows.map((r) => {
     const payload = JSON.parse(r.payload) as Record<string, unknown>;
@@ -104,6 +116,8 @@ export async function readOwnerNotice(noticeId: string): Promise<OwnerNotice | n
   const ready = rows.find((r) => r.status === 'READY');
   if (!ready) return null;
   const delivered = rows.find((r) => r.status === 'DELIVERED');
+  const offered = rows.filter((r) => r.status === 'OFFERED').at(-1);
+  const failed = rows.filter((r) => r.status === 'FAILED').at(-1);
   return {
     noticeId,
     kind: KIND_OF[ready.type]!,
@@ -112,6 +126,9 @@ export async function readOwnerNotice(noticeId: string): Promise<OwnerNotice | n
     subject: String(ready.payload['subject'] ?? ''),
     text: String(ready.payload['text'] ?? ''),
     deliveredAt: delivered?.at ?? null,
+    offeredAt: offered?.at ?? null,
+    failedAt: failed?.at ?? null,
+    failureReason: failed ? String(failed.payload['reason'] ?? '') : null,
   };
 }
 
@@ -141,7 +158,62 @@ export async function undeliveredOwnerNotices(projectIds: string[]): Promise<Own
     const notice = await readOwnerNotice(report.entity_id);
     if (notice && !notice.deliveredAt) out.push(notice);
   }
+  // The coordinator's escalations, oldest first, each until delivered; then only its newest routine report (by its
+  // period, the id), so an older one is superseded and never queued behind it.
+  const escalations = await getDb().all<{ entity_id: string; first_at: string }>(
+    `SELECT entity_id, MIN(created_at) AS first_at FROM project_events WHERE project_id IN (${marks}) AND event_type = ? AND created_at >= ? AND payload LIKE ?
+      GROUP BY entity_id ORDER BY first_at ASC LIMIT 200`,
+    [...projectIds, OWNER_NOTICE_EVENTS.ESCALATION, new Date(Date.now() - 7 * 86_400_000).toISOString(), '%"status":"READY"%'],
+  );
+  for (const { entity_id } of escalations) {
+    const notice = await readOwnerNotice(entity_id);
+    // A failed escalation is offered again on the next read (a known failure, not an unknown outcome); the newest
+    // first-recorded twenty undelivered are offered, oldest first, so none is starved by delivered ones.
+    if (notice && !notice.deliveredAt && out.filter((n) => n.kind === 'ESCALATION').length < 20) out.push(notice);
+  }
+  const coord = await getDb().get<{ entity_id: string }>(
+    `SELECT entity_id FROM project_events WHERE project_id IN (${marks}) AND event_type = ? AND payload LIKE ?
+      ORDER BY entity_id DESC LIMIT 1`,
+    [...projectIds, OWNER_NOTICE_EVENTS.COORDINATION, '%"status":"READY"%'],
+  );
+  if (coord) {
+    const notice = await readOwnerNotice(coord.entity_id);
+    if (notice && !notice.deliveredAt) out.push(notice);
+  }
   return out;
+}
+
+/**
+ * Record that the owner's delivery task read these coordinator notices (SUBMITTED): a receipt of the read, never of
+ * the delivery. Once per notice and hour, so repeated reads within one firing write nothing more.
+ */
+export async function markOwnerNoticesOffered(notices: readonly OwnerNotice[], by: string): Promise<void> {
+  for (const n of notices) {
+    if (n.kind !== 'COORDINATION' && n.kind !== 'ESCALATION') continue;
+    if (n.offeredAt && Date.now() - Date.parse(n.offeredAt) < 3_600_000) continue;
+    await recordEvent({
+      projectId: n.projectId,
+      entityType: 'PROJECT',
+      entityId: n.noticeId,
+      eventType: OWNER_NOTICE_EVENTS[n.kind],
+      payload: { status: 'OFFERED', noticeId: n.noticeId, offeredTo: by.slice(0, 120) },
+    });
+  }
+}
+
+/** Record that the delivery task could not announce a notice, and why. Idempotent once delivered. */
+export async function markOwnerNoticeFailed(input: { noticeId: string; reportedBy: string; reason: string }): Promise<OwnerNotice | null> {
+  const notice = await readOwnerNotice(input.noticeId);
+  if (!notice) return null;
+  if (notice.deliveredAt) return notice;
+  await recordEvent({
+    projectId: notice.projectId,
+    entityType: 'PROJECT',
+    entityId: input.noticeId,
+    eventType: OWNER_NOTICE_EVENTS[notice.kind],
+    payload: { status: 'FAILED', noticeId: input.noticeId, reportedBy: input.reportedBy.slice(0, 120), reason: input.reason.slice(0, 500) },
+  });
+  return readOwnerNotice(input.noticeId);
 }
 
 /** Record that the owner's conversation announced a notice. Idempotent: a second call changes nothing. */

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import os
 import shutil
 import socket
@@ -177,26 +178,88 @@ def translate(event: dict) -> dict | None:
     return None
 
 
+def _rpc(mcp: dict, payload: dict, session: str | None, timeout: int = 60):
+    import urllib.request
+    headers = {"authorization": f"Bearer {mcp['token']}", "content-type": "application/json",
+               "accept": "application/json, text/event-stream"}
+    if session:
+        headers["mcp-session-id"] = session
+    request = urllib.request.Request(mcp["url"], data=json.dumps(payload).encode(), method="POST", headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = response.read().decode("utf-8", "replace")
+        sid = response.headers.get("mcp-session-id") or session
+        status = response.status
+    body = None
+    for chunk in [raw] + [line[5:].strip() for line in raw.splitlines() if line.startswith("data:")]:
+        try:
+            body = json.loads(chunk)
+            break
+        except ValueError:
+            continue
+    return status, sid, body
+
+
 def preflight(mcp: dict) -> str:
     """Can this app reach Brain's MCP door with the run's credential? Said in the result, so a failed run names why."""
-    import urllib.request
-    payload = json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
-        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "brain-operator", "version": "1"}}}).encode()
-    request = urllib.request.Request(mcp["url"], data=payload, method="POST", headers={
-        "authorization": f"Bearer {mcp['token']}", "content-type": "application/json",
-        "accept": "application/json, text/event-stream"})
     started = time.time()
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return f"HTTP {response.status} in {int((time.time() - started) * 1000)} ms"
+        status, _sid, _body = _rpc(mcp, {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "brain-operator", "version": "1"}}}, None)
+        return f"HTTP {status} in {int((time.time() - started) * 1000)} ms"
     except Exception as error:  # noqa: BLE001 — the reason is the answer
         return f"unreachable after {int((time.time() - started) * 1000)} ms: {str(error)[:200]}"
+
+
+def tools_listed(mcp: dict) -> tuple[list[str], str]:
+    """The operator tools Brain's door actually lists for this run's credential (initialize, then tools/list).
+
+    Production, 2026-12-01 (opr_564b26ef, opr_cdb0ca4e): the initialize preflight answered HTTP 200 in 179 ms and
+    Hermes still registered none of its Brain tools, so the run spent its budget saying the tools were not exposed.
+    Reaching the door is not having the tools; this asks for the list itself."""
+    started = time.time()
+    try:
+        _status, sid, _ = _rpc(mcp, {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "brain-operator", "version": "1"}}}, None)
+        try:
+            _rpc(mcp, {"jsonrpc": "2.0", "method": "notifications/initialized"}, sid, timeout=30)
+        except Exception:  # noqa: BLE001 — a stateless door may answer a notification with no body
+            pass
+        _status, _sid, body = _rpc(mcp, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, sid, timeout=90)
+        names = [t.get("name", "") for t in ((body or {}).get("result") or {}).get("tools", [])]
+        return names, f"tools/list {len(names)} tool(s) in {int((time.time() - started) * 1000)} ms"
+    except Exception as error:  # noqa: BLE001
+        return [], f"tools/list failed after {int((time.time() - started) * 1000)} ms: {str(error)[:200]}"
+
+
+TOOLS_ATTEMPTS = 3
+TOOLS_RETRY_SECONDS = 20
+
+
+def operator_tools_ready(mcp: dict) -> tuple[bool, str]:
+    """Whether every requested operator tool is listed; retried briefly, because the door can be slow under load."""
+    wanted = set(mcp.get("tools") or [])
+    reason = ""
+    for attempt in range(TOOLS_ATTEMPTS):
+        names, reason = tools_listed(mcp)
+        missing = sorted(wanted - set(names)) if wanted else ([] if names else ["(none listed)"])
+        if not missing:
+            return True, f"{reason}; all {len(wanted) or len(names)} operator tool(s) listed"
+        reason = f"{reason}; missing {', '.join(missing[:6])}{' …' if len(missing) > 6 else ''}"
+        if attempt + 1 < TOOLS_ATTEMPTS:
+            time.sleep(TOOLS_RETRY_SECONDS)
+    return False, reason
 
 
 def run_operator(body: dict, emit) -> dict:
     home = Path(tempfile.mkdtemp(prefix="operator-"))
     reached = preflight(body["mcp"])
+    ready, listed = operator_tools_ready(body["mcp"])
+    reached = f"{reached}; {listed}"
     emit({"type": "preflight", "mcp": reached})
+    if not ready:
+        # Never run the model without its tools: it would spend the budget reporting that it cannot act.
+        return {"type": "result", "final": None, "error": f"operator tools unavailable before the run: {listed}"[:500],
+                "model": body["models"][0]["model"], "memory": {}, "tools": 0, "toolEvents": [], "preflight": reached}
     try:
         (home / "config.yaml").write_text(build_config(body), encoding="utf-8")
         write_memory(home, body.get("memory") or {})
@@ -289,7 +352,9 @@ def run_operator(body: dict, emit) -> dict:
         stderr = "".join(stderr_tail)
         if final is None and error is None:
             error = f"hermes exited {proc.returncode} without a result: {stderr[-400:]}"
-        return {"type": "result", "final": final, "error": error, "model": model, "memory": read_memory(home), "tools": len(tools), "toolEvents": tools, "preflight": reached}
+        # What Hermes itself said about its MCP connection, so a run that lost its tools names why.
+        mcp_log = [line.strip()[:240] for line in stderr_tail if re.search(r"mcp|brain", line, re.I)][-8:]
+        return {"type": "result", "final": final, "error": error, "model": model, "memory": read_memory(home), "tools": len(tools), "toolEvents": tools, "preflight": reached, "mcpLog": mcp_log}
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

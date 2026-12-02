@@ -1751,6 +1751,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
       operationsReportTick();
     });
 
+    /*
+     * The shared coordinator (§130): derives the handoffs between the planning, research and support teams, routes
+     * what went missing to failure memory, resumes affected work through its owner, and records the owner's report
+     * at the owner's cadence. Started in the background and never awaited; its schedule is read from its own rows.
+     */
+    await runPass(report, 'coordinator', async () => {
+      const { coordinatorTick } = await import('../coordinator/coordinator.ts');
+      coordinatorTick();
+    });
+
     // The owner's directed goal is never left paused by the operator (2026-11-14).
     await runPass(report, 'owner-directed-goals', async () => {
       const { restoreOwnerDirectedGoals } = await import('../operator/decisions.ts');

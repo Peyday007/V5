@@ -31,6 +31,10 @@ const noticesTool: McpTool = {
     await authorize(principal, projectId, 'READ', 'project:read');
     const { undeliveredOwnerNotices } = await import('../services/ownerNotices.ts');
     const notices = await withProjectExistence(projectId, () => undeliveredOwnerNotices([projectId]));
+    // The coordinator's notices record that the owner's delivery task read them (SUBMITTED): a receipt of the read,
+    // so a read with no delivery receipt afterwards is UNKNOWN rather than assumed delivered (§129, invariant 26).
+    const { markOwnerNoticesOffered } = await import('../services/ownerNotices.ts');
+    await markOwnerNoticesOffered(notices, `${principal.type}:${principal.id}`).catch(() => undefined);
     return {
       projectId,
       value: { notices: notices.map((n) => ({ noticeId: n.noticeId, kind: n.kind, readyAt: n.readyAt, subject: n.subject, text: n.text })) },
@@ -49,6 +53,8 @@ const deliveredTool: McpTool = {
       project_id: { type: 'string' },
       notice_id: { type: 'string', description: 'The noticeId from brain_owner_notices.' },
       where: { type: 'string', description: 'Where it was announced, e.g. the Claude Code session id.' },
+      status: { type: 'string', enum: ['DELIVERED', 'FAILED'], description: 'DELIVERED (default) once announced; FAILED when it could not be announced.' },
+      reason: { type: 'string', description: 'FAILED: why it could not be announced.' },
     },
     required: ['project_id', 'notice_id', 'where'],
     additionalProperties: false,
@@ -58,11 +64,15 @@ const deliveredTool: McpTool = {
     const projectId = requiredString(args, 'project_id');
     await authorize(principal, projectId, 'WRITE', 'checkpoints:write');
     const noticeId = requiredString(args, 'notice_id');
-    if (!/^(plan-ready|owner-improvement|ops-report)\.[A-Za-z0-9_.-]{1,120}$/.test(noticeId)) throw invalidInput('notice_id is not an owner notice id.');
-    const { readOwnerNotice, markOwnerNoticeDelivered } = await import('../services/ownerNotices.ts');
+    if (!/^(plan-ready|owner-improvement|ops-report|coord-report|coord-escalation)\.[A-Za-z0-9_.:-]{1,140}$/.test(noticeId)) throw invalidInput('notice_id is not an owner notice id.');
+    const { readOwnerNotice, markOwnerNoticeDelivered, markOwnerNoticeFailed } = await import('../services/ownerNotices.ts');
     const notice = await readOwnerNotice(noticeId);
     // A notice in another project is answered exactly as one that does not exist (invariant 30).
     if (!notice || notice.projectId !== projectId) throw notFoundError();
+    if (args['status'] === 'FAILED') {
+      const failed = await markOwnerNoticeFailed({ noticeId, reportedBy: `${principal.type}:${principal.id}`, reason: String(args['reason'] ?? 'no reason given') });
+      return { projectId, value: { noticeId, deliveredAt: failed?.deliveredAt ?? null, failedAt: failed?.failedAt ?? null } };
+    }
     const done = await markOwnerNoticeDelivered({ noticeId, deliveredBy: `${principal.type}:${principal.id}`, where: requiredString(args, 'where') });
     return { projectId, value: { noticeId, deliveredAt: done?.deliveredAt ?? null } };
   },

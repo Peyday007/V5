@@ -98,12 +98,15 @@ class Deadline(unittest.TestCase):
         server.command = lambda body, prompt: [sys.executable, "-c", script]
         server.BUDGET_GRACE_SECONDS = 0
         server.preflight = lambda mcp: "HTTP 200 in 1 ms"
+        original_ready = server.operator_tools_ready
+        server.operator_tools_ready = lambda mcp: (True, "tools/list 8 tool(s) in 1 ms; all 8 operator tool(s) listed")
         try:
             started = time.time()
             result = server.run_operator(dict(BODY, budgetSeconds=budget), lambda obj: None)
             return result, time.time() - started
         finally:
             server.command, server.BUDGET_GRACE_SECONDS, server.preflight = original_command, original_grace, original_preflight
+            server.operator_tools_ready = original_ready
 
     def test_a_silent_run_is_stopped_at_its_deadline(self):
         result, took = self._run("import time; time.sleep(60)", 1)
@@ -134,3 +137,31 @@ class Deadline(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolsBeforeTheRun(unittest.TestCase):
+    """opr_564b26ef (2026-12-01): the door answered initialize in 179 ms and Hermes still had none of its Brain tools."""
+
+    def test_a_run_whose_tools_are_not_listed_never_starts_the_model(self):
+        original = (server.preflight, server.tools_listed, server.TOOLS_RETRY_SECONDS, server.command)
+        started = []
+        server.preflight = lambda mcp: "HTTP 200 in 1 ms"
+        server.tools_listed = lambda mcp: ([], "tools/list 0 tool(s) in 1 ms")
+        server.TOOLS_RETRY_SECONDS = 0
+        server.command = lambda body, prompt: started.append(1) or [sys.executable, "-c", "print(1)"]
+        try:
+            result = server.run_operator(dict(BODY), lambda obj: None)
+        finally:
+            server.preflight, server.tools_listed, server.TOOLS_RETRY_SECONDS, server.command = original
+        self.assertEqual(started, [])
+        self.assertIn("operator tools unavailable before the run", result["error"])
+        self.assertIsNone(result["final"])
+
+    def test_listed_tools_let_the_run_start(self):
+        original = server.tools_listed
+        server.tools_listed = lambda mcp: (list(BODY["mcp"].get("tools") or ["brain_operator_goals"]), "tools/list ok")
+        try:
+            ready, reason = server.operator_tools_ready(BODY["mcp"])
+        finally:
+            server.tools_listed = original
+        self.assertTrue(ready, reason)
