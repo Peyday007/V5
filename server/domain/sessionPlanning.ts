@@ -1790,6 +1790,8 @@ export interface ContinuationFacts {
   authority: { kind: string; gap: string; action: string | null; granted: boolean } | null;
   stale: { revisionId: string; because: string[] } | null;
   attempts: ContinuationAttempt[];
+  /** Whether a planning session has stated a contract for the goal: one that has is constructing its revision itself. */
+  contracted?: boolean;
   stopReviews: { stopKey: string; verdict: 'PASS' | 'REVISE'; reviewer: string; reasons: string; independent: boolean }[];
   /** Whether the current revision compared arrangements or only channel variants (`compareArrangements`); absent, not read. */
   arrangements?: ArrangementComparison | null;
@@ -1893,6 +1895,7 @@ export function planningContinuationOf(f: ContinuationFacts): PlanningContinuati
   const live = actions.filter((a) => a.state === 'READY' || a.state === 'IN_PROGRESS');
   const held = actions.filter((a) => a.state === 'WAITING' || a.state === 'BLOCKED');
   const base = { stopKey: null, stopRound: 0 };
+  if (!f.revisionId && f.contracted) return { ...base, status: 'ACTIVE', continues: true, reason: 'no plan revision is recorded yet: the planning session that stated the contract is constructing one', actions, resumeWhen: [] };
   if (!f.revisionId) {
     const construct = settle({ key: 'construct:first-revision', kind: 'CONSTRUCT_PLAN', subject: 'first revision', resolves: "state the goal contract from the owner's words, run Brain's planner, research the decisive unknowns and submit the first revision", why: 'no plan revision is recorded yet' });
     // Constructed once and still no revision: a named blocker with its evidence, never a silent "still constructing".

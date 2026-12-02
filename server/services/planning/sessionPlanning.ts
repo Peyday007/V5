@@ -2622,6 +2622,7 @@ export async function planningContinuation(goalId: string): Promise<PlanningCont
     authority,
     stale: stalePublished ? { revisionId: stalePublished.revisionId, because: state.staleBecause } : null,
     attempts: attemptsOf(records, items),
+    contracted: !!state.contract || (await events(goalId, PLANNING_EVENTS.contract)).length > 0,
     stopReviews,
     reviewHeldOutage: !!reviewHold?.outage,
     defects: instructionHeld ?? refusedOnCurrent ?? (reviewHold && !reviewHold.outage ? { revisionId: current!.revisionId, codes: reviewHold.codes, detail: reviewHold.reason.slice(0, 600) } : null),
@@ -2661,7 +2662,7 @@ export async function continuePlanning(goalId: string): Promise<{ continuation: 
   // A review dispatch held because the referee could not judge is retried once it can (independent audit, finding 4).
   if (c.facts.reviewHeldOutage && c.facts.revisionId) await retryHeldReview(goalId, c.facts.revisionId).catch((e) => console.warn('[planning] retry of a held review failed:', (e as Error).message));
   // A goal with no revision yet has no stop point, and still has work: constructing its first revision (CONSTRUCT_PLAN).
-  if ((!c.facts.stopPoint && c.facts.revisionId) || !c.projectId) return { continuation: strip(c), queued };
+  if ((!c.facts.stopPoint && (c.facts.revisionId || c.facts.contracted)) || !c.projectId) return { continuation: strip(c), queued };
   const projectId = c.projectId;
   const items = await planningItems(goalId, projectId);
   const { enqueueWork, cancelWork } = await import('../../repos/workQueue.ts');
