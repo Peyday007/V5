@@ -372,4 +372,104 @@ describe('improvement research the free lane left unclaimed', () => {
       expect(handOff).toBeLessThan(fallback);
     });
   });
+
+  /*
+   * repair-F3: the review found the first remedy asserted a cause nothing had
+   * measured, and left the two the evidence showed. Both are in the free-lane
+   * coverage reader the dispatch tick asks every minute (`watchDisplacedWork`).
+   */
+  describe('the coverage reader measures what has a worker (repair-F3)', () => {
+    async function playPacket(title: string, type: string): Promise<Packet> {
+      const layer = (await createLayer({ projectId: play.project.id, name: `Play ${(seq += 1)}`, orderIndex: seq })).id;
+      const p = await packet(play.project.id, layer, title, 5);
+      await getDb().run("UPDATE bins SET purpose = 'PLAY_RESEARCH' WHERE id = ?", [p.binId]);
+      await getDb().run('UPDATE work_items SET work_type = ? WHERE id = ?', [type, p.itemId]);
+      return p;
+    }
+
+    async function coverageRecords(): Promise<{ attempted_action: string; replacement_action: string }[]> {
+      return getDb().all<{ attempted_action: string; replacement_action: string }>(
+        "SELECT attempted_action, replacement_action FROM engineering_interventions WHERE actor_id = 'free-lane:coverage'",
+      );
+    }
+
+    it('does not count an owner-directed goal\'s PLAN_VERIFY as displaced: routines may claim it (§118)', async () => {
+      const { laneCoverage } = await import('../server/services/freeLane/coverage.ts');
+      const { binPurposeAdmits } = await import('../server/repos/bins.ts');
+      const verify = await playPacket('Verify: who pays', 'PLAN_VERIFY');
+      // Before the goal directs it, nothing can take it: the routing gap, named with its count.
+      let coverage = await laneCoverage();
+      expect(coverage.displaced['PLAN_VERIFY']).toBe(1);
+      expect(coverage.unsupported['PLAN_VERIFY']).toBe(1);
+      expect(await binPurposeAdmits(verify.binId)).toBe(false);
+      const owner = await createUser({ email: `f3-${(seq += 1)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' });
+      const goalId = `wst_f3${String(seq).padStart(20, '0')}`;
+      const now = new Date().toISOString();
+      await getDb().run(
+        `INSERT INTO workstreams (id, project_id, title, intent, purpose, owner_user_id, target_metric, target_amount_cents,
+           target_currency, target_project_id, target_set_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'SETTLED_CASH', 300000, 'USD', ?, ?, ?, ?)`,
+        [goalId, play.project.id, '$3K', 'Earn 3000 dollars', 'REVENUE_DIRECT', owner.id, play.project.id, now, now, now],
+      );
+      await getDb().run(
+        `INSERT INTO workstream_links (id, workstream_id, kind, ref, relation, recorded_by, created_at)
+         VALUES (?, ?, 'PACKET', ?, 'PURSUES', 'BRAIN', ?)`,
+        [`wsl_f3_${seq}`, goalId, verify.orchestrationId, now],
+      );
+      // Routines are admitted to it under brain-only mode, so it is not displaced and not a gap.
+      expect(await binPurposeAdmits(verify.binId)).toBe(true);
+      coverage = await laneCoverage();
+      expect(coverage.displaced['PLAN_VERIFY']).toBeUndefined();
+      expect(coverage.unsupported).toEqual({});
+    });
+
+    it('does not report supported research as stalled because another type has no worker, and keeps the gate', async () => {
+      const { laneCoverage, watchDisplacedWork } = await import('../server/services/freeLane/coverage.ts');
+      const fragment = await playPacket('Fragment: market size', 'RESEARCH_FRAGMENT');
+      const verify = await playPacket('Verify: who pays', 'PLAN_VERIFY');
+      await stuck(fragment, 90);
+      await stuck(verify, 90);
+      process.env['BRAIN_CHEAP_LLM_URL'] = 'http://lane.test/v1';
+      process.env['BRAIN_CHEAP_LLM_MODELS'] = 'brain-a,brain-b';
+      // The lane is submitting the supported work.
+      await recordBinEvent({ eventType: 'FREE_LANE_ITEM', workloadClass: 'RESEARCH_FRAGMENT', outcome: 'SUBMITTED', reason: 'model brain-a', evidenceClass: 'MEASURED' });
+      const coverage = await laneCoverage();
+      // The gate is not lowered: work no worker answers still keeps the lane not ready.
+      expect(coverage.ready).toBe(false);
+      expect(coverage.reason).toMatch(/does not answer PLAN_VERIFY \(1 PLAN_VERIFY waiting\)/);
+      expect(coverage.reason).toMatch(/1 displaced item\(s\); the free lane submitted 1 in the last hour/);
+      expect((await watchDisplacedWork()).stranded).toBe(true);
+      const [record, ...rest] = await coverageRecords();
+      expect(rest).toHaveLength(0);
+      // Before: "Displaced research is not progressing: 2 item(s) waiting." — the total, as if the lane had stalled.
+      expect(record!.attempted_action).not.toMatch(/not progressing/);
+      expect(record!.attempted_action).toMatch(/1 displaced item\(s\) of free-lane types are progressing/);
+      expect(record!.attempted_action).toMatch(/1 displaced item\(s\) have no worker/);
+      // The remedy named is a route, not a free-lane tick that cannot take the type.
+      expect(record!.replacement_action).toMatch(/^route PLAN_VERIFY/);
+    });
+
+    it('still records supported research that the lane is failing as not progressing', async () => {
+      const { watchDisplacedWork } = await import('../server/services/freeLane/coverage.ts');
+      const fragment = await playPacket('Fragment: market size', 'RESEARCH_FRAGMENT');
+      await stuck(fragment, 90);
+      process.env['BRAIN_CHEAP_LLM_URL'] = 'http://lane.test/v1';
+      process.env['BRAIN_CHEAP_LLM_MODELS'] = 'brain-a,brain-b';
+      await recordBinEvent({ eventType: 'FREE_LANE_ITEM', workloadClass: 'RESEARCH_FRAGMENT', outcome: 'FAILED_RETRYABLE', reason: 'model brain-a', evidenceClass: 'MEASURED' });
+      expect((await watchDisplacedWork()).stranded).toBe(true);
+      const [record] = await coverageRecords();
+      expect(record!.attempted_action).toMatch(/Displaced research is not progressing: 1 item\(s\) of free-lane types waiting/);
+      expect(record!.replacement_action).toMatch(/^free-lane tick/);
+    });
+
+    it('records where stuck improvement research sits, measured, rather than a cause nobody read', async () => {
+      const ours = await packet(brainId, brainLayer, 'Improve: source judging', 5);
+      await ownedByImprovement(brainId, ours);
+      await stuck(ours);
+      await laneActive();
+      const recovered = (await evaluateActivation(new Date(), 'TICK')).recovered;
+      expect(recovered).toMatch(/1 improvement research item\(s\) claimable for 60 min with no free-lane claim/);
+      expect(recovered).toMatch(/measured: 1 under BRAIN_IMPROVEMENT; free lane leasing 0 other item\(s\); 0 dispatch hand-off\(s\) in the window/);
+    });
+  });
 });

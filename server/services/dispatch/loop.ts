@@ -296,9 +296,19 @@ export const IMPROVEMENT_HANDOFF_MINUTES = 30;
  * pressure reading, its slot cap, or simply other work first — nothing else was
  * asked, and the same record came back an hour later. The bins holding that
  * research are BRAIN_IMPROVEMENT, which the Claude routines are reserved for and
- * already admitted to, yet `listDispatchableBinHeads` reads one page of 200 by
- * priority, so a priority-8 research packet behind a full page of priority-9
- * bins never earned a dispatch intent.
+ * already admitted to, so the routines are a second worker for it.
+ *
+ * repair-F3: why no routine took it in those windows is not measured here. The
+ * first version of this comment asserted dispatch-page starvation; the
+ * production note it rested on counts 150 priority-9 bins, fewer than the
+ * 200-bin page, so that cause is not supported and is not claimed. What the
+ * evidence did show was two measurement and routing defects in the free-lane
+ * coverage reader (`freeLane/coverage.ts`: owner-directed PLAN_VERIFY counted as
+ * displaced, and one unrouted type masking the supported types' progress),
+ * fixed there; and the activation's record now carries its own measured
+ * reading of where the waiting work sits (`recoverIfStuck`). This hand-off is
+ * the remedy that holds whatever kept the routines off the bin: the intent is
+ * asked outside the page, and the bin is lifted to the head of the claim order.
  *
  * So, after `IMPROVEMENT_HANDOFF_MINUTES` — half the activation's stuck
  * window, so the hand-off acts before the defect would be recorded — and with
