@@ -685,7 +685,7 @@ function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): Openi
 }
 
 /** The readiness stage of each opening, in the form the revision check reads (`BrainFacts.readiness`). */
-async function readinessFacts(ids: readonly string[]): Promise<NonNullable<BrainFacts['readiness']>> {
+export async function readinessFacts(ids: readonly string[]): Promise<NonNullable<BrainFacts['readiness']>> {
   const out: NonNullable<BrainFacts['readiness']> = {};
   for (const [id, r] of await openingRecords(ids)) {
     if (r.readiness) out[id] = { stage: r.readiness.stage, estimates: [...r.readiness.estimates], unknowns: [...r.readiness.unknowns], links: unestablishedChainLinks(r.readiness) };
@@ -2252,8 +2252,13 @@ export async function reissueStrandedJudges(goalId: string, projectId: string): 
 const FUNNEL_PASS_EVENT = 'RESEARCH_FUNNEL_PASS';
 
 /** Each opening research's funnel handed to planning for this goal (a pass's `ready`), once, at its first handoff. */
-export async function handedOpenings(goalId: string): Promise<{ opportunityId: string; at: string }[]> {
-  const passes = (await workstreamEventsOfKind(goalId, FUNNEL_PASS_EVENT, SINCE_EVER, 200)).map((e) => ({ at: String((e.detail as { at?: unknown }).at ?? e.createdAt), ready: Array.isArray(e.detail['ready']) ? (e.detail['ready'] as unknown[]).filter((x): x is string => typeof x === 'string') : [] }));
+export async function handedOpenings(goalId: string): Promise<ReturnType<typeof handedOver>> {
+  const passes = (await workstreamEventsOfKind(goalId, FUNNEL_PASS_EVENT, SINCE_EVER, 200)).map((e) => ({
+    at: String((e.detail as { at?: unknown }).at ?? e.createdAt),
+    ready: Array.isArray(e.detail['ready']) ? (e.detail['ready'] as unknown[]).filter((x): x is string => typeof x === 'string') : [],
+    // The stage research handed each over at (`readinessStage` over its engine card, the definition planning applies).
+    handoff: Array.isArray(e.detail['handoff']) ? (e.detail['handoff'] as Array<{ opportunityId: string; stage?: string | null }>) : [],
+  }));
   return handedOver(passes);
 }
 
@@ -2271,7 +2276,7 @@ export async function recordHandoffDecisions(goalId: string): Promise<HandoffDec
   const recorded = (await events(goalId, PLANNING_EVENTS.handoff)).map((e) => e.detail as unknown as HandoffDecision);
   const decided = handoffDecisions({ handed, current, ruledOut, recorded });
   for (const d of decided) {
-    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.handoff, summary: `Research handoff ${d.opportunityId}: ${d.decision} — ${d.reason}`.slice(0, 400), detail: { ...d }, actorRef: 'brain:session-planning' });
+    await recordWorkstreamEvent({ workstreamId: goalId, kind: PLANNING_EVENTS.handoff, summary: `Research handoff ${d.opportunityId}${d.stage ? ` (${d.stage})` : ''}: ${d.decision} — ${d.reason}`.slice(0, 400), detail: { ...d }, actorRef: 'brain:session-planning' });
   }
   return decided;
 }

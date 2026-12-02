@@ -126,7 +126,7 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
  * the same field (`blocker_key` FIELD:<field>) — and the evidence that link rests on: accepted, live claims from those
  * attempts' research and from the opening's own discovery and deep dive, and the card's evidence for the field.
  */
-async function attemptHistory(opportunityId: string, field: string, key: string) {
+export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
   const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(

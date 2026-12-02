@@ -121,4 +121,41 @@ describe('research usefulness is a supported decision impact (F-11)', () => {
     expect(reading.limits.join(' ')).not.toMatch(/Useful = a mission that finished DONE and filed a document/);
     expect(reading.limits.join(' ')).toMatch(/plan revision/i);
   });
+
+  it('a first decision or a REJECT counts only when it cites the mission\'s own claim as its evidence', async () => {
+    // G: an opening's first decision, a REJECT, cites another claim — not the mission's. Nothing counts for G.
+    const og = await orchestration();
+    await mission({ orchestrationId: og, documentId: 'doc_g' });
+    await claim(og);
+    const other = await claim(await orchestration());
+    await decision('cop_g', 'REJECT', [other], at(), 1);
+    // H: an opening's first decision (PRIORITIZE) cites the mission's claim: it changed the opportunity, prevented nothing.
+    const oh = await orchestration();
+    await mission({ orchestrationId: oh, documentId: null });
+    const ch = await claim(oh);
+    await decision('cop_h', 'PRIORITIZE', [ch], at(), 1);
+    // I: a first REJECT citing the mission's claim: changed the opportunity and prevented a bad decision.
+    const oi = await orchestration();
+    await mission({ orchestrationId: oi, documentId: null });
+    const ci = await claim(oi);
+    await decision('cop_i', 'REJECT', [ci], at(), 1);
+
+    const sum = totals(await readResearchBacklog());
+    expect(sum.done).toBe(3);
+    expect(sum.useful).toBe(2);
+    expect(sum.changedOpportunity).toBe(2);
+    expect(sum.preventedBadDecision).toBe(1);
+    expect(sum.justifiedUnchanged).toBe(0);
+  });
+
+  it('reads the decisions that can cite the claims (made after them), however many older decisions exist', async () => {
+    const oj = await orchestration();
+    await mission({ orchestrationId: oj, documentId: null });
+    // Older decisions citing something are outside the window a claim made now can be cited in.
+    for (let i = 0; i < 30; i += 1) await decision(`cop_old_${i}`, 'HOLD', ['clm_unrelated'], '2026-01-01T00:00:00.000Z', 1);
+    const cj = await claim(oj);
+    await decision('cop_j', 'REJECT', [cj], new Date(Date.now() + 1000).toISOString(), 1);
+    const sum = totals(await readResearchBacklog());
+    expect(sum.preventedBadDecision).toBe(1);
+  });
 });

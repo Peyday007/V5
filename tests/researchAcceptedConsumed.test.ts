@@ -129,4 +129,27 @@ describe('accepted-but-unconsumed evidence on the research path (F-12)', () => {
     // The check ran on the research path (it is invoked, not merely silent).
     expect(await invocations()).toBeGreaterThan(0);
   });
+
+  it('classifies accepted claims owed to no question or field as RETAINED (reported), and keeps DETECTED for an owed field', async () => {
+    const id = await opening('A clinic wants appointment reminders');
+    const need = await question(id, questionKey(id, 'payer'), 'payer');
+    // Two accepted claims answer the payer: the card takes one; the other is owed to no open question or field.
+    await researched(need, [
+      { claim: 'Independent dental clinics pay for appointment reminder services.', observedOn: '2026-11-01' },
+      { claim: 'Physiotherapy practices also buy appointment reminder services.', observedOn: '2026-11-02' },
+    ]);
+    const out = await applyResearchAnswers(projectId);
+    expect(out.applied).toHaveLength(1);
+    expect(out.retained).toEqual([{ needId: need, opportunityId: id, claimIds: [expect.any(String)] }]);
+    expect(out.retained![0]!.claimIds[0]).not.toBe(out.applied[0]!.claimId);
+    expect(await detections()).toHaveLength(0);
+    // The check itself: owed to no field is RETAINED (reported, not a defect); owed to a field and untaken is DETECTED.
+    const { checkAcceptedConsumed } = await import('../server/domain/failureMemory.ts');
+    expect(checkAcceptedConsumed({ needId: need, acceptedClaims: 1, applied: false, unanswered: null, expectedField: null, opportunityId: id })).toMatchObject({ outcome: 'RETAINED' });
+    expect(checkAcceptedConsumed({ needId: need, acceptedClaims: 1, applied: false, unanswered: null, expectedField: 'payer', opportunityId: id })).toMatchObject({ outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF' });
+    const { consumedOnResearchPath } = await import('../server/services/failureMemory/cycles.ts');
+    const reported = await consumedOnResearchPath(projectId, [{ ref: need, opportunityId: id, field: null, claimIds: out.retained![0]!.claimIds, applied: false, unanswered: null }]);
+    expect(reported.map((r) => r.outcome)).toEqual(['RETAINED']);
+    expect(await detections()).toHaveLength(0);
+  });
 });

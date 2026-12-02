@@ -17,6 +17,7 @@ import { raiseNeed } from '../server/services/cash/needs.ts';
 import { getDb } from '../server/db/database.ts';
 import { FUNNEL_EVENT, funnelInputs, handoffLinks, runResearchFunnel } from '../server/services/research/researchOperation.ts';
 import * as gate from '../server/services/intent/gate.ts';
+import { readinessStage } from '../server/domain/openingReadiness.ts';
 
 let projectId = '';
 let userId = '';
@@ -206,11 +207,14 @@ describe('an ADVANCE produces or connects to existing work', () => {
 
 describe('F-05: a handoff states its readiness stage and never presents an estimate as established', () => {
   const LINK_KEYS = ['payer', 'access', 'why', 'monetize', 'payment', 'capacity', 'acquisition', 'fulfilment', 'costs', 'capital', 'timeToPayment', 'obligations', 'exposure'];
-  const model = (estimate: string[]) => ({ opportunityId: 'cop_x', title: 'x', dimensions: LINK_KEYS.map((key) => ({ key, status: estimate.includes(key) ? 'ESTIMATE' : 'FACT', resolveBy: estimate.includes(key) ? `research ${key}` : null })) });
+  const CORE_FIELDS = ['payer', 'offer', 'price', 'fulfillment', 'delivery', 'cashDates'];
+  const readiness = (estimated: string[]) => readinessStage(CORE_FIELDS.map((key) => ({ key, kind: estimated.includes(key) ? 'ESTIMATE' : 'FACT', value: 'v' })));
+  const model = (estimate: string[], estimatedCore: string[] = []) => ({ opportunityId: 'cop_x', title: 'x', dimensions: LINK_KEYS.map((key) => ({ key, status: estimate.includes(key) ? 'ESTIMATE' : 'FACT', resolveBy: estimate.includes(key) ? `research ${key}` : null })), readiness: readiness(estimatedCore) });
 
-  it('keeps ESTABLISHED, ESTIMATE and UNKNOWN distinct: five estimates are EXPLORATORY and listed; all facts are SUPPORTED', () => {
-    const exploratory = handoffLinks(model(['monetize', 'payment', 'fulfilment', 'costs', 'obligations']));
+  it('keeps ESTABLISHED, ESTIMATE and UNKNOWN distinct in the listing; the stage is readinessStage over the card, never the listing', () => {
+    const exploratory = handoffLinks(model(['monetize', 'payment', 'fulfilment', 'costs', 'obligations'], ['price', 'fulfillment', 'delivery']));
     expect(exploratory.stage).toBe('EXPLORATORY');
+    expect(exploratory.core.estimates).toEqual(['OFFER_AND_PRICE', 'FULFILMENT']);
     expect(exploratory.estimate).toEqual(['capture mechanism', 'offer and price', 'fulfilment', 'costs and capacity', 'obligations and exposure']);
     expect(exploratory.unknown).toEqual([]);
     expect(exploratory.established).toBe(6);
@@ -218,11 +222,13 @@ describe('F-05: a handoff states its readiness stage and never presents an estim
     const supported = handoffLinks(model([]));
     expect(supported.stage).toBe('SUPPORTED');
     expect(supported.estimate).toEqual([]);
-    // One definition with planning's (openingReadiness CORE_LINKS): the core links decide the stage; the others stay listed.
-    const coreOnly = handoffLinks(model(['monetize', 'capacity', 'costs']));
+    // One definition with planning's: the listing's estimates do not decide the stage; readinessStage does.
+    const coreOnly = handoffLinks(model(['monetize', 'capacity', 'costs', 'payment']));
     expect(coreOnly.stage).toBe('SUPPORTED');
-    expect(coreOnly.estimate).toEqual(['capture mechanism', 'market volume', 'costs and capacity']);
-    expect(handoffLinks(model(['timeToPayment'])).stage).toBe('EXPLORATORY');
+    expect(coreOnly.estimate).toEqual(['capture mechanism', 'offer and price', 'market volume', 'costs and capacity']);
+    expect(handoffLinks(model([], ['cashDates'])).stage).toBe('EXPLORATORY');
+    // A card that could not be read is EXPLORATORY with every core link unknown, never supported.
+    expect(handoffLinks({ ...model([]), readiness: null })).toMatchObject({ stage: 'EXPLORATORY', core: { unknowns: ['PAYER', 'OFFER_AND_PRICE', 'FULFILMENT', 'PAYMENT'] } });
   });
 
   it('hands a ready opening to planning with its stage and its unestablished links in the pass', async () => {

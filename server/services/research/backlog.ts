@@ -338,10 +338,13 @@ function idsOf(json: string): string[] {
  * .source_claim_id / .orchestration_id, cash_decisions.evidence_ids; and mission.candidate_id → cash_needs.candidate_id
  * (RESOLVED). Null where no such link is recorded: that mission's impact is unmeasured.
  */
+/** At most this many decisions are read per yield measurement (newest first, within the claims' window). */
+export const DECISION_SCAN_LIMIT = 20_000;
+
 async function decisionImpactOf(missions: { id: string; candidate_id: string; orchestration_id: string | null }[]): Promise<Map<string, MeasuredImpact | null>> {
   const out = new Map<string, MeasuredImpact | null>();
   const orchIds = [...new Set(missions.map((m) => m.orchestration_id).filter((x): x is string => !!x))];
-  const claims = await inChunks<{ id: string; orchestration_id: string }>(orchIds, (m) => `SELECT id, orchestration_id FROM research_claims WHERE accepted = 1 AND orchestration_id IN (${m})`);
+  const claims = await inChunks<{ id: string; orchestration_id: string; created_at: string }>(orchIds, (m) => `SELECT id, orchestration_id, created_at FROM research_claims WHERE accepted = 1 AND orchestration_id IN (${m})`);
   const claimsByOrch = new Map<string, string[]>();
   for (const c of claims) claimsByOrch.set(c.orchestration_id, [...(claimsByOrch.get(c.orchestration_id) ?? []), c.id]);
   const claimIds = claims.map((c) => c.id);
@@ -352,13 +355,21 @@ async function decisionImpactOf(missions: { id: string; candidate_id: string; or
   const resolvedCandidates = new Set(
     (await inChunks<{ candidate_id: string }>([...new Set(missions.map((m) => m.candidate_id))], (m) => `SELECT candidate_id FROM cash_needs WHERE state = 'RESOLVED' AND candidate_id IN (${m})`)).map((r) => r.candidate_id),
   );
-  // Decisions citing one of these claims, each with the verdict it replaced (null: the opening's first decision).
-  const decisions = claimIds.length
+  /*
+   * Decisions citing one of these claims, each with the verdict it replaced (null: the opening's first decision).
+   *
+   * Bounded (evaluator item 6): a decision cannot cite a claim that did not exist yet, so only decisions made at or after
+   * the earliest of these claims are read — newest first, at most DECISION_SCAN_LIMIT rows. This was the oldest 50,000
+   * decisions of every project with no window, which on a large history read the wrong end and dropped recent citations.
+   */
+  const earliestClaim = claims.reduce<string | null>((min, c) => (min === null || c.created_at < min ? c.created_at : min), null);
+  const decisions = claimIds.length && earliestClaim
     ? await getDb().all<{ id: string; opportunity_id: string; goal_id: string; verdict: string; evidence_ids: string; decided_at: string }>(
-        `SELECT id, opportunity_id, goal_id, verdict, evidence_ids, decided_at FROM cash_decisions WHERE evidence_ids <> '[]' ORDER BY decided_at ASC LIMIT 50000`,
-        [],
+        `SELECT id, opportunity_id, goal_id, verdict, evidence_ids, decided_at FROM cash_decisions WHERE evidence_ids <> '[]' AND decided_at >= ? ORDER BY decided_at DESC LIMIT ?`,
+        [earliestClaim, DECISION_SCAN_LIMIT],
       )
     : [];
+  // A decision counts for a mission only where it cites one of the mission's own accepted claims as its evidence.
   const cited = decisions.map((d) => ({ ...d, claims: idsOf(d.evidence_ids).filter((id) => claimSet.has(id)) })).filter((d) => d.claims.length > 0);
   const replaced = new Map<string, string | null>();
   if (cited.length) {
@@ -378,6 +389,12 @@ async function decisionImpactOf(missions: { id: string; candidate_id: string; or
       out.set(m.id, null);
       continue;
     }
+    /*
+     * F-11: only decisions that cite this mission's own claims as their evidence. An opening's first decision changes
+     * the opportunity only because it cites the claim (it replaced no verdict); a later one only when its verdict
+     * differs from the one it replaced; a REJECT prevents a bad decision only when it cites the claim. A decision that
+     * merely exists beside the mission — about the same opening, without citing it — counts for nothing.
+     */
     const decided = cited.filter((d) => d.claims.some((c) => mine.has(c)));
     out.set(m.id, {
       resolvedUncertainty: Number(resolved || [...mine].some((c) => factClaims.has(c))),
