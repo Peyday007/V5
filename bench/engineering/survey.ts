@@ -71,11 +71,24 @@ export function readBrainEvidence(candidates: string[] = []): BrainEvidence | nu
   const run = 'env BRAIN_DATABASE_POOL_SIZE=2 timeout 900 node --import tsx';
   const ids = candidates.filter((c) => /^imp_[A-Za-z0-9]+$/.test(c)).slice(0, 40).join(',');
   const args = ids ? ` --candidates ${ids}` : '';
-  const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts${args}; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts${args}; rm -f scripts/.engineering-survey.ts; fi`;
-  const r = sh(`timeout 960 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 1_000_000);
-  const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
+  // Detached on the machine, collected by short calls: one ssh session held silent for minutes was dropped
+  // ("remote command exited without exit status", watch tick 46987223974), losing the whole read.
+  const out = `/tmp/engineering-survey-${(process.env['GITHUB_RUN_ID'] ?? String(Date.now())).replace(/\D/g, '')}.out`;
+  const body = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts${args}; else echo ${b64} | base64 -d > scripts/.engineering-survey-run.ts && ${run} scripts/.engineering-survey-run.ts${args}; rm -f scripts/.engineering-survey-run.ts; fi`;
+  const start = `echo ${Buffer.from(body).toString('base64')} | base64 -d > ${out}.sh && (setsid nohup sh ${out}.sh > ${out} 2>&1 < /dev/null &) && echo STARTED`;
+  const ssh = (cmd: string, ms: number) => sh(`timeout ${Math.round(ms / 1000)} flyctl ssh console --app "${app}" -C "sh -c '${cmd}'" 2>&1`, { FLY_API_TOKEN: token }, ms + 10_000);
+  let started = false;
+  for (let i = 0; i < 3 && !started; i += 1) started = /STARTED/.test(ssh(start, 120_000).out);
+  let m: RegExpExecArray | null = null;
+  let tail = started ? '' : 'could not start the read';
+  for (let waited = 0; started && !m && waited < 960_000; waited += 30_000) {
+    spawnSync('sleep', ['30']);
+    const r = ssh(`grep -h SURVEY-EVIDENCE ${out} || tail -c 300 ${out}`, 90_000);
+    m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
+    tail = r.out.slice(-300);
+  }
   if (!m) {
-    console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail: r.out.slice(-300) })}`);
+    console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail })}`);
     return null;
   }
   const raw = JSON.parse(m[1]!) as Record<string, unknown>;
