@@ -30,7 +30,7 @@ import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
-import { readinessStage, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
+import { CORE_CHAIN_LINK, readinessStage, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { handedOver, handoffDecisions, type HandoffDecision } from '../../domain/planningHandoff.ts';
 import { compareArrangements } from '../../domain/planningAlternatives.ts';
 import { cashEngineCard } from '../cash/engineCard.ts';
@@ -250,7 +250,8 @@ export async function storedTerms(goalId: string, now: Date = new Date()): Promi
     capitalCeilingCents: t?.capitalCeilingCents ?? null,
     capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? null,
     hoursCeiling: t?.hoursCeiling ?? null,
-    exclusions: await goalExclusions(goal).catch(() => []),
+    // Not caught: a failed read is not "this goal excludes nothing" (release 04, F-03); research holds the pass on it.
+    exclusions: await goalExclusions(goal),
     ownerPhysicalWork: readOwnerPhysicalWork(words),
     requiredProbability: await requiredProbabilityFor(goalId, null, now),
     proven: t?.proven ?? false,
@@ -670,12 +671,14 @@ async function openingRecords(opportunityIds: readonly string[]): Promise<Map<st
   const [openings, agreements, facts] = await Promise.all([
     getOpportunitiesByIds(ids),
     agreementsForMany(ids).catch(() => new Map<string, CashAgreement[]>()),
-    cardFactsForMany(ids).catch(() => new Map<string, CashCardFact[]>()),
+    cardFactsForMany(ids).catch(() => null),
   ]);
   const out = new Map<string, OpeningRecord & { opening: CashOpportunity | null; readiness: OpeningReadiness | null }>();
   for (const id of ids) {
     const opening = openings.get(id) ?? null;
-    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts.get(id) ?? []), opening, readiness: opening ? readinessOfCard(opening, facts.get(id) ?? []) : null });
+    // A card-fact read that failed is not "no facts": an engine card read without them would show every column as a
+    // fact, so the opening's readiness is unknown (null) rather than computed from nothing (release 04, F-05).
+    out.set(id, { ...recordOf(opening, agreements.get(id) ?? [], facts?.get(id) ?? []), opening, readiness: opening && facts ? readinessOfCard(opening, facts.get(id) ?? []) : null });
   }
   return out;
 }
@@ -686,10 +689,19 @@ function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): Openi
 }
 
 /** The readiness stage of each opening, in the form the revision check reads (`BrainFacts.readiness`). */
+/** Readiness that could not be read: EXPLORATORY with every core link unknown, so nothing is taken as established. */
+const UNREADABLE_READINESS = (): NonNullable<BrainFacts['readiness']>[string] => ({
+  stage: 'EXPLORATORY',
+  estimates: [],
+  unknowns: ['payer (unreadable)', 'offer and price (unreadable)', 'fulfilment (unreadable)', 'payment (unreadable)'],
+  links: Object.values(CORE_CHAIN_LINK),
+});
+
 export async function readinessFacts(ids: readonly string[]): Promise<NonNullable<BrainFacts['readiness']>> {
   const out: NonNullable<BrainFacts['readiness']> = {};
   for (const [id, r] of await openingRecords(ids)) {
     if (r.readiness) out[id] = { stage: r.readiness.stage, estimates: [...r.readiness.estimates], unknowns: [...r.readiness.unknowns], links: unestablishedChainLinks(r.readiness) };
+    else out[id] = UNREADABLE_READINESS();
   }
   return out;
 }
@@ -1533,7 +1545,8 @@ export async function submitRevision(input: { revision: Partial<PlanRevisionInpu
   const facts = await cardFactsOf(weighed);
   const reviewConditions = r.parentRevisionId ? await conditionsOn(goalId, r.parentRevisionId) : [];
   const owner = await ownerExclusionsOf(contract.terms.exclusions, r);
-  const readiness = await readinessFacts(r.strategy.opportunityIds).catch(() => ({}));
+  // A readiness read that fails holds every selected opening at EXPLORATORY (fail-closed), never "no readiness to check".
+  const readiness = await readinessFacts(r.strategy.opportunityIds).catch(() => Object.fromEntries(r.strategy.opportunityIds.map((id) => [id, UNREADABLE_READINESS()])));
   const brain: BrainFacts = { ...owner, readiness, research: await researchedNeeds(goalId), inferred: brainRun.inferred ?? [], admittedOpportunityIds: admitted, integrity: integrityFor(brainRun, r.strategy.opportunityIds), completed: brainRun.completed, error: brainRun.error, fulfilment, hoursCeiling: (await storedTerms(goalId)).hoursCeiling, links, facts, reviewConditions, excluded: Object.fromEntries((brainRun.excluded ?? []).map((x) => [x.opportunityId, x.reason])), discovered: await discoveredIds(goalId, weighed), rejectedSources: await rejectedSourcesOf(goalId), wagePriced: await wagePricedOf(weighed), accountFor: await accountForIds(goalId) };
   const today = input.today ?? new Date().toISOString().slice(0, 10);
   const problems: CheckProblem[] = [

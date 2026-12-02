@@ -446,7 +446,13 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   const { MAX_ASKINGS, attemptHistory, nextApproach } = await import('../goals/pathResearch.ts');
   const { questionKey } = await import('../cash/conditions.ts');
   // A key answered, or asked every way it may be, is not proposed again: re-asking it is not a new approach.
-  const spentKeys = new Set(needs.filter((x) => x.requestKey && (x.state === 'RESOLVED' || x.occurrence >= MAX_ASKINGS)).map((x) => x.requestKey!));
+  // Only a resolved question is spent; whether a repeat may run again is `nextApproach`'s decision (evidence state and
+  // untried method), never a count of how often a key was raised (release 04, F-13).
+  void MAX_ASKINGS;
+  const spentKeys = new Set(needs.filter((x) => x.requestKey && x.state === 'RESOLVED').map((x) => x.requestKey!));
+  // Attempt histories read per pass are bounded: each is several queries, and the database is the contended resource
+  // (audit F-14). Beyond the budget a link with earlier attempts is not proposed this pass; the next pass asks again.
+  let historyBudget = 25;
   const proposed = new Map<string, ProposedQuestion>();
   const exhaustion: FunnelInputs['exhaustion'] = { exhausted: [], lifted: [] };
   const nowMs = now.getTime();
@@ -485,6 +491,8 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
          * Every method exhausted on unchanged evidence is not proposed, so it stops consuming priority (F-06).
          */
         if (needs.some((x) => x.opportunityId === o.id && x.state !== 'RESOLVED' && (x.requestKey === questionKey(o.id, field) || x.blockerKey === `FIELD:${field}`))) {
+          if (historyBudget <= 0) continue;
+          historyBudget -= 1;
           const history = await attemptHistory(o.id, field, questionKey(o.id, field)).catch(() => null);
           if (!history || !nextApproach(history.attempts, history.evidence).method) continue;
         }
@@ -795,7 +803,9 @@ export async function runResearchFunnel(
   const auditBudget = Math.max(1, Math.floor(Math.max(0, inputs.capacity.minutes - pass.spentMinutes) / perQuestion));
   // Seeded by the day, so the day's sample is stable and each audited opening is reconsidered at most once a day.
   const audit = auditSample(pass.entries, Math.min(auditBudget, MAX_AUDITS_PER_PASS), `${goalId}:${at.slice(0, 10)}`).map((e) => e.candidate.id);
-  const deferredBefore = (previous?.deferred ?? []).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
+  // Work planning declared exhausted is not reopened by a moving cut, only by a substantive change (release 04, F-06).
+  const exhaustedBefore = new Set((((previous as { exhausted?: { id: string }[] } | null)?.exhausted) ?? []).map((x) => x.id));
+  const deferredBefore = (previous?.deferred ?? []).filter((d) => !exhaustedBefore.has(d.id)).map((d) => ({ id: d.id, valueHigh: inputs.candidates.find((c) => c.id === d.id)?.value.high ?? null }));
   /*
    * Evidence changed (audit F-07): an opening the previous pass deferred is reopened when a change record about it
    * (a card fact, a claim, this goal's decision, a source change, a new question) is newer than that pass — read from
