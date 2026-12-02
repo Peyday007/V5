@@ -1095,6 +1095,68 @@ describe('the instruction referee governs planning transitions (release 03)', ()
     expect(((item?.payload as { actions: { kind: string }[] }).actions).map((a) => a.kind)).toContain('REPAIR_STRUCTURE');
   }, 240_000);
 
+  it('release 05: a revision the instruction gate refuses is kept but never reviewed; the conflict is a named check problem, recorded and routed', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const started = new Date(Date.now() - 1000).toISOString();
+    const contractDigest = (await svc.planningState(g)).contract!.digest;
+    // A plan made to wait on an execution authority (a payment processor account) the owner never made a planning
+    // prerequisite: the shared policy refuses it (EXECUTION_AUTH_FOR_PLANNING).
+    const refused = await svc.submitRevision({ revision: revision(g, contractDigest, opp2, { stance: 'NO_PLAN', steps: [], cash: [], noPlan: { decisiveGap: 'a Stripe account is needed before any plan can be built', resolution: 'open a payment processor account first', basis: 'MISSING_AUTHORITY' } as never }), actor: AUTHOR, today: '2026-12-02' });
+    const problem = refused.problems.find((p) => p.code === 'INSTRUCTION_REFUSED');
+    expect(problem?.detail).toMatch(/EXECUTION_AUTH_FOR_PLANNING/);
+    expect(refused.reviewItem).toBeNull();
+    expect((refused as { intent?: { verdict?: string } }).intent?.verdict).toBe('REFUSE');
+    const { getDb } = await import('../server/db/database.ts');
+    expect(await getDb().get(`SELECT id FROM work_items WHERE work_type = 'PLAN_REVIEW' AND correlation_id LIKE ?`, [`%${refused.revision.revisionId}%`])).toBeUndefined();
+    const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const held = await workstreamEventsOfKind(g, svc.PLANNING_EVENTS.held, '1970-01-01T00:00:00.000Z', 50);
+    expect(held.some((e: { detail: Record<string, unknown> }) => e.detail['operation'] === 'submit_revision' && e.detail['code'] === 'INSTRUCTION_REFUSED')).toBe(true);
+    // The revision is preserved (the author's work is not lost) and the continuation sees it.
+    expect((await svc.revisions(g)).some((r) => r.revisionId === refused.revision.revisionId)).toBe(true);
+    const fm = await (await import('../server/repos/failureMemory.ts')).listFailureEvents({ sinceIso: started, goalId: g, mechanismIds: ['M-INSTRUCTION-DRIFT'], limit: 200 });
+    expect(fm.some((e) => e.kind === 'PREVENTED' && /EXECUTION_AUTH_FOR_PLANNING/.test(JSON.stringify(e)))).toBe(true);
+    // The corrective next step goes through the existing workflow (independent evaluation, release 05): the continuation
+    // repairs the refused revision — it never acts on its NO_PLAN finding or asks the owner for the authority it cited.
+    const c = await svc.planningContinuation(g);
+    expect(c.facts.defects?.codes).toContain('EXECUTION_AUTH_FOR_PLANNING');
+    expect(c.facts.authority).toBeNull();
+    expect(c.status).not.toBe('BLOCKED');
+    expect(c.status).not.toBe('STOP_PROPOSED');
+    expect(c.actions.map((a) => a.kind)).toContain('REPAIR_STRUCTURE');
+    // Research's handoff is not adopted into a revision the gate held.
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    await recordWorkstreamEvent({ workstreamId: g, kind: 'RESEARCH_FUNNEL_PASS', summary: 'funnel pass', detail: { at: new Date().toISOString(), ready: [opp2], handoff: [{ opportunityId: opp2, stage: 'EXPLORATORY' }] }, actorRef: 'brain:research-funnel' });
+    const onRefused = await svc.recordHandoffDecisions(g);
+    expect(onRefused.every((d) => d.decision !== 'ADOPTED')).toBe(true);
+  }, 240_000);
+
+  it('release 05: planning adopts research\'s handoff only under the current objective; the decision carries its binding, and an owner change defers it once, without a loop', async () => {
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const gate = await import('../server/services/intent/gate.ts');
+    const { recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const contractDigest = (await svc.planningState(g)).contract!.digest;
+    const faithful = await svc.submitRevision({ revision: revision(g, contractDigest, opp2, { chain: [{ opportunityId: opp2, missing: [] }] }), actor: AUTHOR, today: '2026-12-02' });
+    expect(faithful.problems.some((p) => p.code === 'INSTRUCTION_REFUSED' || p.code === 'INSTRUCTION_UNREADABLE')).toBe(false);
+    await recordWorkstreamEvent({ workstreamId: g, kind: 'RESEARCH_FUNNEL_PASS', summary: 'funnel pass', detail: { at: new Date().toISOString(), ready: [opp2], handoff: [{ opportunityId: opp2, stage: 'EXPLORATORY' }] }, actorRef: 'brain:research-funnel' });
+    const governing = (await gate.governing(gate.PLANNING_SYSTEM_INTENT))!;
+    const adopted = await svc.recordHandoffDecisions(g);
+    expect(adopted.find((d) => d.opportunityId === opp2)?.decision).toBe('ADOPTED');
+    const { workstreamEventsOfKind } = await import('../server/repos/register.ts');
+    const bound = (await workstreamEventsOfKind(g, svc.PLANNING_EVENTS.handoff, '1970-01-01T00:00:00.000Z', 50))[0]!;
+    expect((bound.detail['intent'] as { digest: string }).digest).toBe(governing.digest);
+    // The owner changes the instruction: the revision that adopted it now carries a superseded stamp.
+    const { nextIntentVersion } = await import('../server/domain/instructionFidelity.ts');
+    const { insertIntent } = await import('../server/repos/intents.ts');
+    await insertIntent(nextIntentVersion({ intentId: governing.intentId, verbatim: `${governing.verbatim} (release 05 change)`, sourceLocator: 'tests/sessionPlanningPath.test.ts (release 05)', actor: 'owner', actorKind: 'OWNER', createdAt: new Date().toISOString(), scope: governing.scope, observableOutcome: governing.observableOutcome }, governing));
+    gate.forgetIntentCache();
+    const deferred = await svc.recordHandoffDecisions(g);
+    const d = deferred.find((x) => x.opportunityId === opp2);
+    expect(d?.decision).toBe('DEFERRED');
+    expect(d?.reason).toMatch(/held by the instruction referee.*STALE_INTENT/);
+    // Idempotent: the same state records nothing more (no retry loop, no event per tick).
+    expect(await svc.recordHandoffDecisions(g)).toEqual([]);
+  }, 240_000);
+
   it('an unreadable governing objective holds the transition with its reason and routes the failure; other work continues once it is readable', async () => {
     const svc = await import('../server/services/planning/sessionPlanning.ts');
     const gate = await import('../server/services/intent/gate.ts');

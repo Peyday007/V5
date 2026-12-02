@@ -40,7 +40,7 @@ export function readingOfRevision(rev: PlanRevision, contract: GoalContract | nu
   chain.payment = { status: collects || rev.stance === 'NO_PLAN' ? 'ESTABLISHED' : 'MISSING', basis: collects ? 'COLLECT step' : null };
   const priceQ = rev.quantities.find((q) => /price/i.test(q.name));
   const needsDependency = (kind: string) => ['ORDER', 'DELIVER', 'COLLECT'].includes(kind);
-  const constructionNeeds = rev.stance === 'NO_PLAN' && rev.noPlan && /stripe|buyer[- ]contact|contact authority|payment processor/i.test(`${rev.noPlan.decisiveGap} ${rev.noPlan.resolution}`) ? [`${rev.noPlan.decisiveGap}`.slice(0, 160)] : [];
+  const constructionNeeds = rev.stance === 'NO_PLAN' && rev.noPlan && rev.noPlan.basis !== 'MISSING_EVIDENCE' && /stripe|buyer[- ]contact|contact authority|payment processor/i.test(`${rev.noPlan.decisiveGap} ${rev.noPlan.resolution}`) ? [`${rev.noPlan.decisiveGap}`.slice(0, 160)] : [];
   return {
     producer: producerOf(rev),
     stance: rev.stance,
