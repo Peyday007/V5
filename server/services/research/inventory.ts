@@ -253,6 +253,7 @@ export async function researchInventory(now: Date = new Date()) {
     categories: {
       discovered: cat(unique), screened: cat(screened), rejected: cat(rejected), promising: cat(promising), preliminaryResearch: cat(prelim), deepResearch: cat(deep),
       awaitingEvidence: cat(awaiting), demandPriceCostAcquisitionEstablished: cat(established4), coreChainSupported: cat(supported), planNow: cat(planNow),
+      strictPlanReady: cat(supported.filter((o) => established4.includes(o))),
       readyForTesting: cat(testing), executingOrBeyond: cat(executing), combinedInARevision: { n: [...combined].filter((id) => unique.some((o) => o.id === id)).length },
       deliveredToPlanner: { n: delivered.size, ...windows([...readyEver.values()]) }, consumedByPlanner: { n: consumed.size },
     },

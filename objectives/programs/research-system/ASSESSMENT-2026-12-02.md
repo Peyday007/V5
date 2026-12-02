@@ -21,23 +21,26 @@ Sources:
 | Question | Answer | Basis |
 |---|---|---|
 | How many unique opportunities do we have? | **2,611** after removing 775 rows Brain itself marked as duplicates (3,386 rows in total). Another 508 share a title with an earlier one, so the number of distinct ideas is nearer **2,100** | [FACT] inventory |
-| How many are genuinely promising? | **1** carries a promising verdict (the Campo Brokers vehicle-auction access opening). A wider reading: **68** have payer, offer and price, fulfilment and payment all backed by evidence; none of them has been planned | [FACT] |
+| How many are genuinely promising? | **1** carries a promising verdict (the Campo Brokers vehicle-auction access opening). A wider reading: **78** have payer, offer and price, fulfilment and payment all backed by evidence (re-read 10:29Z); none of them has been planned | [FACT] |
 | How many are weak or rejected? | **374** rejected or archived. Main reasons: freelance-marketplace listings this operation does not take (93), expired (85), capital too high (50), superseded by a better route. **2,029** more are held with research blocked | [FACT] |
-| How many are researched enough to build a plan around today? | **0** by the strict reading: no opportunity yet has demand, acquisition and costs established as well as the core chain. The 68 above can carry a *conditional* plan whose unknowns are named | [FACT]; see the correction note below |
+| How many are researched enough to build a plan around today? | **78** can carry a *conditional* plan whose unknowns are named, and **66** have demand, price, costs and acquisition all backed by evidence. The strict count (both at once) is **at most 66**; its exact figure is in the correction note | [FACT] run 46860584320; see the correction note below |
 | How many are ready for testing or execution? | **1** marked READY (Campo). The planner reviewed it and **deferred** it as EXPLORATORY, because its offer, fulfilment, demand, acquisition and costs are estimates or unknown. **0** are executing | [FACT] |
 | What are our strongest opportunities? | Philadelphia lead-safe certification booking (a city mandate; 6,053 certificates in 3 months; named fulfiller; $79–$99); done-for-you email campaigns for small Shopify stores ($1,000); weekly building-permit report for sub-trades ($99/month); IFTA fuel-tax filing from ELD data ($99 per quarter, due 31 Jan 2027); Google Business Profile optimisation ($300). See §2 | [FACT] card fields; prices are published prices, not proof anyone pays *us* |
-| How much commercially useful information per day? | **849** accepted claims in the last 24 h (1,147 not accepted). **0** new opportunities reached the strict plan-ready bar, and 1 crossed the core-chain bar. Useful information that changed a decision: **not measured** (see E1) | [FACT] |
-| Are we discovering better opportunities than days ago? | **No measurable improvement.** 1,645 new unique openings in 7 days (594 in 72 h, 166 in 24 h, 0 in the last hour), but the ready count is the same single opening as at the 2026-12-01 baseline. 46 of the 68 core-chain openings arrived this week, the only upward sign | [FACT] |
+| How much commercially useful information per day? | **849** accepted claims in the last 24 h (1,147 not accepted). 2 opportunities reached demand-price-costs-acquisition on evidence and 2 crossed the core-chain bar (re-read 10:29Z). Useful information that changed a decision: **not measured** (see E1) | [FACT] |
+| Are we discovering better opportunities than days ago? | **No measurable improvement.** 1,645 new unique openings in 7 days (594 in 72 h, 166 in 24 h, 0 in the last hour), but the ready count is the same single opening as at the 2026-12-01 baseline. 52 of the 78 core-chain openings arrived this week (re-read), the only upward sign | [FACT] |
 | What is the main limitation? | **Prioritisation and research intelligence**, then execution. Research goes to openings that cannot win (expired or rejected), every question ties in value, and the acquisition, demand and cost links are not being closed. More capacity would add activity, not qualified openings | [DERIVED] §4, §7, §9 |
 | Most consequential defects? | A1 value ties; A2 research on dead openings; A3 the tier order is inverted against measured impact; D1 launches cannot fill idle capacity; E1 progress is measured as repairs, not research | §13 |
 | Fastest defensible path? | 1) Unblock the release (done today: PR #1506 merged). 2) Stop funding dead openings and break the tie. 3) Fill idle capacity. 4) Measure decision-changing output. 5) Enforce the checks that only report. 6) Add geography and combination facts | §14 |
 | How long? | **≈ 2–3 weeks** of engineering for the known scope [EST]: one release per 1–2 days, at the measured cadence of releases 01–05. The first meaningful milestone, research no longer flowing to dead openings and no tied values, is **≈ 2–4 days** out. Whether qualified openings then rise is [UNKNOWN] | §14 |
 
-**Correction note.** The first inventory run mis-read three links. It looked for demand, acquisition and costs under
-field names production cards do not use (they use `buyingEvidence`, `buyerVolume`, `access`, `directCosts` and
-`requiredCapital`). The "0 with demand, price, cost and acquisition established" figure is therefore a lower bound,
-and the strict plan-ready count may rise. PR #1510 corrects the mapping. The re-run follows its deploy, and its
-figures replace this row. Every other figure here is unaffected.
+**Correction note (10:29Z, run 46860584320).** The first inventory run mis-read three links. It looked for demand,
+acquisition and costs under field names production cards do not use (they use `buyingEvidence`, `buyerVolume`,
+`access`, `directCosts` and `requiredCapital`), and it let an estimate field hide an evidence field for the same
+link. PR #1510 corrected both and is live. Re-read on production: **66** opportunities have demand, price, costs and
+acquisition all on evidence (was reported as 0), and **78** have the core chain on evidence (was 68). The inventory
+did not yet print how many have both at once, the strict plan-ready count; it is at most 66, and the count is
+added to the inventory and re-read after its deploy. The other figures in §1 are from the 07:20Z run and moved
+by under 2% in the re-read (2,631 unique, 375 rejected, 1 READY, 0 combinations).
 
 **What this assessment authorised:** nothing commercial. No spending, outside contact or execution.
 
@@ -55,9 +58,9 @@ items. Windows are by creation time.
 | Preliminary research | 1,399 | 0 | 68 | 357 | 841 | Live, with 1–6 research fragments |
 | Deep research | 222 | 0 | 0 | 0 | 20 | Live, with more than 6 fragments |
 | Awaiting material evidence | 685 | 0 | 95 | 333 | 590 | Live, with open fragments or validation PENDING/RUNNING |
-| Demand, price, costs and acquisition established | 0* | — | — | — | — | All four links backed by EVIDENCE (*a lower bound, see the correction note) |
-| Core chain supported (payer, offer/price, fulfilment, payment) | 68 | 0 | 1 | 15 | 46 | All four core links backed by EVIDENCE |
-| Enough to build a plan around now | 68 (conditional) / 0 (strict) | | | | | Core chain supported, or the handoff says SUPPORTED. Strict: all seven links |
+| Demand, price, costs and acquisition established | 66 | 0 | 2 | 19 | 60 | All four links backed by EVIDENCE (re-read 10:29Z, run 46860584320) |
+| Core chain supported (payer, offer/price, fulfilment, payment) | 78 | 0 | 2 | 17 | 52 | All four core links backed by EVIDENCE (re-read 10:29Z) |
+| Enough to build a plan around now | 78 (conditional) / ≤ 66 (strict) | | | | | Core chain supported, or the handoff says SUPPORTED. Strict: all seven links |
 | Ready for commercial testing | 1 | 0 | 0 | 0 | 0 | State READY |
 | Ready for or in execution | 0 | | | | | EXECUTING, DELIVERING or COLLECTED |
 | Combined with another opportunity | 0 | | | | | Appears with another opportunity in one plan revision |
@@ -346,9 +349,9 @@ discovery, so discovery is not starved by the planner. It is starved by the laun
 | Screening | 2,560 | 1,621 with research | 374 | 565 with no research yet | 63% | — | Most are HOLD (MISSING_FACTS) with research BLOCKED |
 | Preliminary investigation (1–6 fragments) | 1,399 | — | — | 685 awaiting evidence | — | queued fragments: **median 104 h, p90 159 h**; oldest from 2026-08-29 | Launch rate (D1); 9,890 BLOCKED fragments |
 | Deep investigation (>6 fragments) | 222 | — | — | — | — | — | The packet is copied across near-identical lots |
-| Quantification (core chain on evidence) | 68 | 68 | — | — | **4.2% of the researched** | — | Demand, acquisition and costs never asked (pending the #1510 re-read) |
+| Quantification (core chain on evidence) | 78 | 78 | — | — | **4.8% of the researched** | — | 66 also have demand, price, costs and acquisition on evidence (re-read 10:29Z) |
 | Independent verification | validation COMPLETE 101 | — | — | 64 running, 157 pending | — | verify items queued: median 17 h, p90 42 h | 335 verify items queued |
-| Planning readiness (READY) | 1 | 1 delivered | — | — | **1 of 68** | — | The funnel's READY needs a funnel pass; 9 ADVANCE per goal is a cap |
+| Planning readiness (READY) | 1 | 1 delivered | — | — | **1 of 78** | — | The funnel's READY needs a funnel pass; 9 ADVANCE per goal is a cap |
 | Planner consumption | 1 handed off; 8 in revisions | 0 ADOPTED | 1 DEFERRED | — | 0% adopted | — | The one ready opening is weak |
 | Combination | 0 | — | — | — | — | — | Synergy is not represented (§6) |
 | Execution | 0 | — | — | — | — | — | No authorisation in this assessment |
@@ -358,12 +361,12 @@ goal's latest pass advances exactly **9** openings (a cap) and leaves most WAITI
 Detroit persona goal on 496.
 
 **Where the greatest loss happens** [DERIVED]:
-1. **Screening to quantification: 2,560 → 68.**
+1. **Screening to quantification: 2,569 → 78** (re-read).
    - Most loss here is not rejection. It is openings parked HOLD (MISSING_FACTS) whose research is BLOCKED (9,890
      blocked fragments) or queued for 4–7 days.
    - This is *preventable* failure to develop, not healthy rejection.
-2. **Quantification to planning: 68 → 1.**
-   - 67 openings have an evidence-backed core chain and were never handed to a planner, because no funnel pass
+2. **Quantification to planning: 78 → 1.**
+   - 77 openings have an evidence-backed core chain and were never handed to a planner, because no funnel pass
      marked them READY.
    - The handoff is gated on the funnel's verdict, not on the card's state.
    - This is the cheapest gain available: work already done is not consumed.
@@ -579,7 +582,7 @@ must change); correction; and the test that shows it is resolved.
 | F1 | The research toolkit is not used on persona goals (Detroit: 0 reads) | §4 | IMPLEMENTATION | persona-goal fragment path | Route persona-goal fragments through the toolkit like the $10K project | Detroit reads > 0 |
 | F2 | The prioritization defects never became failure-memory entries | §11 | DESIGN | failure memory detectors | Detectors for A1 (ties) and A2 (research on rejected openings) | Failure memory records them on production |
 | F3 | The single ready opening has not been adopted by a plan | §10 | DESIGN | handoff (release 05) | Planner decides ADOPT/DEFER with a reason (recorded since release 05) | A handoff decision exists for cop_6ec9dafa |
-| F5 | 67 openings with an evidence-backed core chain were never handed to the planner; the handoff waits on a funnel READY verdict | §8: 68 core-chain, 1 delivered | INTEGRATION | `researchHandoff.ts`, the funnel | Hand over any live opening whose core chain is evidence-backed, as CONDITIONAL with its unknowns | Delivered ≥ core-chain count |
+| F5 | 77 openings with an evidence-backed core chain were never handed to the planner; the handoff waits on a funnel READY verdict | §8: 78 core-chain, 1 delivered | INTEGRATION | `researchHandoff.ts`, the funnel | Hand over any live opening whose core chain is evidence-backed, as CONDITIONAL with its unknowns | Delivered ≥ core-chain count |
 | F6 | The funnel re-issues READY for Campo on every pass after the planner deferred it, so nothing redirects | §4 histories | INTEGRATION | funnel | A DEFERRED handoff with a reason changes the funnel verdict until the evidence changes | Campo leaves READY or gains new evidence |
 | F4 | Release pipeline: the Postgres suite failed on production 53fb658 (coordinator test raced a background pass), so no deploy reached Fly after 173c097 | runs 46817467241, 46817593032 | IMPLEMENTATION | `tests/coordinator.test.ts` | PR #1506 awaits the in-flight pass | Deploy of the canonical tip reaches Fly |
 
