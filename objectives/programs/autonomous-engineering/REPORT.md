@@ -236,3 +236,9 @@ Resources:
   - the watch beside incubation.
 - [DERIVED] The limit is the shared GPU (slot target 8 with Brain's research), not the runners.
 - [FACT] Real Brain defects were safe to assign from the start, on worktrees whose output is a branch. They were assigned once isolated competence was shown (dev run, 11/12), the same day.
+
+## Corrections (2026-12-02, afternoon), from production, not from workflow conclusions
+
+- [FACT] A Deploy run's "success" is not a deployment. The runs of 41257ab and 1e1cc75 concluded success with their "Deploy to Fly" job **skipped**, because a newer canonical tip superseded each one. The next two Deploys (4f4efca, 94ac61f) failed. Production stayed on **218d473**. That revision carries the watch and `scripts/engineering-delegate.*`, but not the database-boot fix, so every status post and delegation from the watch was refused on production ("Database not initialised", runs 46899610872 and 46908729138). Release checks in this program now require the "Deploy to Fly" job to have succeeded on a commit that contains the change.
+- [FACT] The first server-side fix merged to the canonical branch (capability-07, #1530) broke `tests/investmentCommitteeWorld.test.ts`, a planner world test outside the acceptance's direct-importer selection. It blocked the canonical Deploy gate for about 70 minutes and was reverted by another session (2069e67). AC-5 records the mechanism change (transitive acceptance, and re-judging verified branches whose case still fails).
+- [DERIVED] So the count of server-side fixes **live on production** is **0**. Real-repository fixes that passed the watch's acceptance: unfunded-03 (rejected later by tsc), prepay-05 and r01 (benchmark-fitted, AC-4), prepay-06, capability-07 (reverted, AC-5). Each independent check so far has found a defect the acceptance missed, and each was turned into a stronger acceptance.
