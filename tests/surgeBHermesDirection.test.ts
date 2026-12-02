@@ -149,6 +149,19 @@ describe('H2-3 (a): open inventory findings nobody owns or repairs are deficienc
     expect((await inventoryDeficiencies()).map((one) => one.source?.ref).sort()).toEqual(['T-BUSY', 'T-OPEN']);
   });
 
+  it('an undiagnosed finding that names its code is an investigation for Factory, not web research (ENG-ROLLBACK-2, PR #1515)', async () => {
+    expect((await finding('T-NOCAUSE', {
+      status: 'DISCOVERED',
+      rootCause: null,
+      symptom: 'Every automatic rollback failed: 9 of 9 revert attempts ended in a 403.',
+      evidence: 'Code that owns the rollback: scripts/factory-release.ts, server/services/factory/release/plan.ts',
+    })).ok).toBe(true);
+    const found = (await inventoryDeficiencies()).find((one) => one.source?.ref === 'T-NOCAUSE')!;
+    expect(found.diagnosis.cause).toBeNull();
+    expect(found.diagnosis.ownerPaths).toEqual(expect.arrayContaining(['server/services/factory/release/plan.ts']));
+    expect(found.intervention).toBe('ENGINEERING');
+  });
+
   it('is listed by brain_operator_deficiencies and commissioned by its id; the repair is linked, so it is not offered again', async () => {
     await improvementOff();
     expect((await finding('T-COMM')).ok).toBe(true);
