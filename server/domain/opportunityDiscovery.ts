@@ -127,7 +127,16 @@ export function paymentOf(text: string | null | undefined): { class: PaymentClas
     return w ? Number(w[1]) * 7 : null;
   })();
   if (!t.trim()) return { class: 'UNSTATED', days: null };
-  if (/\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\b/.test(t)) return { class: 'PREPAID', days };
+  // Detect PREPAID terms, but ignore negated deposits like "no deposit".
+const isPrepaid = /\b(prepaid|prepay|upfront|up-front|in advance|deposit|before (?:work|delivery)|pay first)\b/.test(t);
+if (isPrepaid) {
+  // If the text explicitly negates a deposit, treat as not PREPAID.
+  if (/\b(no|not|without)\s+deposit\b/.test(t)) {
+    // fall through to other checks
+  } else {
+    return { class: 'PREPAID', days };
+  }
+}
   if (/\b(payout|held|hold|clearing|pending period|net ?\d+)\b/.test(t)) return { class: 'PAYOUT_HELD', days };
   if (/\b(on delivery|on completion|upon completion|invoice|after delivery|when delivered|on acceptance)\b/.test(t) || days !== null) return { class: 'ON_DELIVERY', days };
   return { class: 'UNSTATED', days };

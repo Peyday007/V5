@@ -22,7 +22,6 @@
  *   UNKNOWN — nothing stated decides it. A question, not a prepayment.
  * Where evidence says both, ARREARS holds: a conflicting term is never read
  * in the plan's favour.
- *
  * Pure, and imported by both construction and the goal model, so it sits
  * beneath both rather than inside either (construct.ts → goalScenario.ts
  * would be an import cycle).
@@ -59,8 +58,7 @@ const SHARE_BEFORE_DELIVERY =
 /**
  * How much of the price a stated text says arrives before delivery: a stated
  * percentage, the whole price when only full prepayment is stated (no
- * deposit, no balance on delivery), or null when a part is stated without its
- * share, or a payment at signing or order nobody says is the whole price.
+ * deposit, retainer or balance after delivery beside it).
  * Read only for a text already read as PREPAID. Pure.
  */
 export function statedPrepaidShare(text: string): number | null {
@@ -81,7 +79,7 @@ const UNKNOWN_READING: PaymentTimingReading = { timing: 'UNKNOWN', basis: 'no pa
 
 /**
  * What one stated text says about when the buyer pays. `award` lets a text
- * that names an RFP, tender or grant read as ARREARS — true for a source's or
+ * names an RFP, tender or grant read as ARREARS — true for a source's or
  * an opening's description, false for a terms field read on its own.
  */
 export function timingOfText(text: string | null | undefined, basis: string, award = true): PaymentTimingReading {
@@ -89,7 +87,15 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   if (!t) return UNKNOWN_READING;
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
-  const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  let before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  // Ignore negated deposit terms
+  if (before && /\b(no|not|without)\s+deposit\b/i.test(t)) {
+    before = null;
+  }
+  // Ignore negated advance terms
+  if (before && /in\s+advance/i.test(t) && /not\s+accepted/i.test(t)) {
+    before = null;
+  }
   // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
   // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
