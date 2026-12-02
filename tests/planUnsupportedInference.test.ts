@@ -1,0 +1,108 @@
+/**
+ * A plan's ECONOMICS link may not rest on a figure nobody established
+ * (OPERATOR:CAPABILITY_BELOW_TARGET:2ed92bc1a87b1c5b — "detect and reject
+ * plans with unsupported inference").
+ *
+ * `economicsState` promises "a stated figure on evidence, or an evidenced
+ * reconstruction" for both the cost and the money tied up. The cost was held
+ * to that; the money tied up was not. A capital figure from a bare card column
+ * or from Brain's own proposal (provenance ASSUMPTION) established the link
+ * whenever it was stated, and the conservative reading then measured the plan
+ * against the ceiling with that unestablished figure — so a plan could read
+ * RECOMMENDABLE on "nothing is tied up" that nobody had shown.
+ */
+import { describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { getCashMode } from '../server/repos/cashMode.ts';
+import { createOpportunity, getOpportunity, updateOpportunity } from '../server/repos/cashPortfolio.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { modelOpportunity, type ModelInput, type ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
+import { economicsState } from '../server/services/goals/plan.ts';
+import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
+
+const fixed = (value: number, provenance: ModelInput['provenance'] = 'EVIDENCE'): ModelInput => ({ value, low: value, high: value, provenance, source: null, note: '' });
+
+function opening(over: Partial<ModelledOpportunity> = {}): ModelledOpportunity {
+  return {
+    opportunity: { id: 'cop_x', title: 'Opening x' } as ModelledOpportunity['opportunity'],
+    index: 1,
+    tier: 'QUALIFIED',
+    repeatable: false,
+    price: fixed(2000),
+    capital: fixed(500),
+    hours: fixed(0),
+    daysToCash: fixed(7),
+    close: fixed(0.1, 'HISTORICAL'),
+    respond: fixed(1),
+    directCost: fixed(500),
+    volume: fixed(1),
+    agreed: false,
+    agreedValue: 0,
+    agreedDeals: 0,
+    fulfilledBy: null,
+    competitiveAward: false,
+    ...over,
+  };
+}
+
+describe('ECONOMICS rests only on established figures', () => {
+  it('an evidenced cost and an evidenced money-tied-up establish the link', () => {
+    expect(economicsState(opening(), { capitalBeforeProofCents: null }).ok).toBe(true);
+    expect(economicsState(opening({ capital: fixed(500, 'HISTORICAL') }), { capitalBeforeProofCents: null }).ok).toBe(true);
+  });
+
+  it('an assumed money-tied-up does not establish the link, though the cost is evidenced', () => {
+    for (const provenance of ['ASSUMPTION', 'HYPOTHETICAL'] as const) {
+      const state = economicsState(opening({ capital: fixed(0, provenance) }), { capitalBeforeProofCents: null });
+      expect(state.ok).toBe(false);
+      expect(state.basis).toMatch(/not established/);
+    }
+  });
+
+  it('an assumed cost still does not establish the link (unchanged)', () => {
+    expect(economicsState(opening({ directCost: fixed(500, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).ok).toBe(false);
+  });
+
+  it('a negative unit margin still fails whatever the provenance (unchanged)', () => {
+    expect(economicsState(opening({ directCost: fixed(2300), capital: fixed(0, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).basis).toMatch(/loses money/);
+  });
+
+  it('a card whose money tied up is a bare column or Brain’s proposal does not establish ECONOMICS; a sourced one does', async () => {
+    const projectId = (await freshProject()).project.id;
+    const userId = (await createUser({ email: `unsupported-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+    expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+    const cashModeId = (await getCashMode(projectId))!.id;
+
+    const card = async (title: string, exposure: 'NONE' | 'RECOMMENDATION' | 'EVIDENCE') => {
+      const o = await createOpportunity({
+        projectId, cashModeId, ownerUserId: userId, title, mechanism: 'RESALE_OR_ASSET', currency: 'USD',
+        sourceClaimId: `clm_src_${title.length}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher', requiredCapabilities: [],
+      });
+      await recordCardFact({ projectId, opportunityId: o.id, field: CAPTURE_KEY, kind: 'EVIDENCE', value: 'Sell one lot to each shop.', claimId: `clm_c_${o.id}`, decidedBy: 'BRAIN' });
+      await updateOpportunity(o.id, { price_cents: 114_000, offer_scope: 'One lot', payer: 'Gift shops', peak_funding_cents: 10_000 });
+      await recordCardFact({ projectId, opportunityId: o.id, field: 'price', kind: 'EVIDENCE', value: '$1140', claimId: `clm_p_${o.id}`, decidedBy: 'BRAIN' });
+      await recordCardFact({ projectId, opportunityId: o.id, field: 'directCosts', kind: 'EVIDENCE', value: '$600', claimId: `clm_d_${o.id}`, decidedBy: 'BRAIN' });
+      if (exposure === 'EVIDENCE') await recordCardFact({ projectId, opportunityId: o.id, field: 'exposure', kind: 'EVIDENCE', value: '$100', claimId: `clm_e_${o.id}`, decidedBy: 'BRAIN' });
+      if (exposure === 'RECOMMENDATION') await recordCardFact({ projectId, opportunityId: o.id, field: 'exposure', kind: 'RECOMMENDATION', value: '$100', decidedBy: 'BRAIN' });
+      const modelled = await modelOpportunity((await getOpportunity(o.id))!, 0, 'QUALIFIED', 'USD', [], null, new Date(), 60);
+      if ('reason' in modelled) throw new Error(modelled.reason);
+      return modelled;
+    };
+
+    const bare = await card('Lanterns, money tied up only on the card', 'NONE');
+    expect(bare.directCost.provenance).toBe('EVIDENCE');
+    expect(bare.capital.value).toBe(100);
+    expect(bare.capital.provenance).toBe('ASSUMPTION');
+    expect(economicsState(bare, { capitalBeforeProofCents: null }).ok).toBe(false);
+
+    const proposed = await card('Lanterns, money tied up proposed by Brain', 'RECOMMENDATION');
+    expect(proposed.capital.provenance).toBe('ASSUMPTION');
+    expect(economicsState(proposed, { capitalBeforeProofCents: null }).ok).toBe(false);
+
+    const sourced = await card('Lanterns, money tied up from a source', 'EVIDENCE');
+    expect(sourced.capital.provenance).toBe('EVIDENCE');
+    expect(economicsState(sourced, { capitalBeforeProofCents: null })).toEqual({ ok: true, basis: 'cost 600, tied up 100' });
+  });
+});
