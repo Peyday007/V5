@@ -835,6 +835,17 @@ async function summarize(reading: NonNullable<Awaited<ReturnType<typeof import('
   };
 }
 
+/** The reading for a starter goal: the money planner does not apply, nothing failed, and no target or reach is claimed. */
+export function starterReading(at: string): BrainRunSummary {
+  return {
+    completed: true, error: null, verdict: 'STARTER_PLAN',
+    summary: 'The goal states no numerical target, so Brain\'s money planner has no target to read and claims no reach; the revision is judged on its evidence, cash schedule, execution chain and the contract\'s limits.',
+    acceptance: null, financial: null, considered: [], integrity: [], steps: [], nextTest: null, openings: [], excluded: [], questions: [],
+    scope: null,
+    at,
+  };
+}
+
 /**
  * Brain's real planner on this goal, bounded in time: a failure is recorded as a failure, never as a reading, and a run
  * that outlasts the call's budget keeps going and records its reading when it finishes. Its answer then is
@@ -867,6 +878,20 @@ export async function runBrain(input: { goalId: string; actor: PlanExecutor; eva
         // The read begins here, on the evidence as it now stands: the time a caller compares against is this one.
         at = new Date().toISOString();
         if (self) { readStarted.set(self, at); readGeneration.set(self, evidenceGeneration.get(input.goalId) ?? 0); }
+        /*
+         * A starter plan (no numerical target) is supported directly (owner constraint: "For a starter-plan request with
+         * no new revenue target, support that request directly. Do not insert a $1 placeholder target"). Brain's money
+         * planner reads a target and has none to read here, so it does not apply: that is said as a reading, never as a
+         * planner failure that leaves every revision BRAIN_CHECK_FAILED and unpublishable (release 04 production
+         * evaluation, 2026-12-02, goal wst_ac38f085f926438fb9f5: "the planner returned no reading"). The revision is
+         * still checked on its own evidence, cash schedule, execution chain and contract limits by checkRevision.
+         */
+        const goalRow = await getWorkstream(input.goalId);
+        if (goalRow && !goalRow.target) {
+          summary = starterReading(at);
+          await recordWorkstreamEvent({ workstreamId: input.goalId, kind: PLANNING_EVENTS.brain, summary: `Brain planner read: ${summary.verdict}`, detail: { summary }, actorRef: actorOf(input.actor) });
+          return summary;
+        }
         const call = readGoalPlan({ goalId: input.goalId, persist: true, evaluations: input.evaluations ?? 400 });
         const settled = call.then(() => undefined, () => undefined);
         plannerCalls.set(input.goalId, settled);
