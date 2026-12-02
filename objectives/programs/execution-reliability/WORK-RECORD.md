@@ -110,3 +110,34 @@ MEASURED, dispatch-diagnose `execution-check` runs 46789879176 (01:46Z) and 4679
 Found by the new reading and repaired in the next release: two research packets (orc_897e2266… PLANNING since
 11-17, orc_cf3ac10f… since 11-24) wait for a person to approve their plan and read as missed wakeups; they are now
 counted as blocked on plan approval and listed as owner interventions.
+
+## 8. Later production readings and the second independent evaluation
+
+MEASURED, `execution-check` runs 46793420689 (02:14Z) and 46797848275 (02:48Z):
+- bins counted executable without a running intent: **0** (02:49Z); sessions arrived 27 in the hour; dispatch backlog of due
+  intents drained to 0 by 02:06Z.
+- `nextLaunchable(20)` **5.3 s** (162 s before); readiness backfill 613 of ~6,980 queued rows by 02:48Z at 200 per tick —
+  raised to 1,000 per pass in one bounded statement (#1489).
+- planning continuation, read from failure-memory rows: 1–3 contracted goals continued every hour from 20:00Z through the
+  night's database pressure and after both restarts (`planning continuation by hour`).
+- leases: 284–286 items finished in 24 h after more than one lease generation (released or expired and claimed again).
+- operator-held bins stable at 1,089–1,100 of 5,594–5,602 READY: the round-2 "growth" was the previously intent-less bins
+  receiving their first intent, not new bins.
+
+Second evaluation (separate agent, read release-01.md, the diff and the production logs): ACCEPT WITH CONDITIONS as a
+partial release, not DONE. Round-1 defects confirmed fixed. Its conditions and what was done: continuation read from rows
+(done); stale supervision investigated through failure memory and the Russell bound set from the measured post-boot tick
+(done; no automatic restart — a process exit without a confirmed Fly restart policy is an irreversible-production risk);
+report truth — `ready` null when unread, probes apart, unmeasured delays named, queue backlog's reason (done); deploy and
+re-read (408fe90 reached production with a6316a5's release; #1489 follows); a controlled production journey for
+lease takeover and a missed wakeup (lease re-claims are read from production rows above; no synthetic fault was injected
+into production, which the assignment forbids where it would disturb live jobs).
+
+## 9. Timeline (updated 2026-12-02 02:55Z)
+
+- Implementation and release: 21:08Z → first release live 01:42Z (4.6 h, MEASURED), three follow-ups merged since; each
+  release ≈ 35–75 min of gate and lane wait (MEASURED today: concurrent sessions' deploys supersede one another).
+- Observation for dependable operation (DERIVED from the mechanisms): one full readiness backfill (≈ 7 passes at 1,000);
+  24 h of hourly `execution-check` readings with 0 intent-less executable bins and continuation every hour; one SHEDDING
+  episode observed with continuation still running (seen 23:00Z, before the release that bounded it — to be re-observed);
+  one further deploy restart with boot redrive. Next checkpoint: the first `execution-check` after #1489 is live.

@@ -293,8 +293,30 @@ describe('the execution lifecycle is read from rows, with every deferral named (
       "UPDATE work_items SET state = 'SUCCEEDED', leased_at = ?, completed_at = ?, lease_expires_at = NULL WHERE id = ?",
       [leasedAt, new Date().toISOString(), queued.id],
     );
+    // A second, real item; the probe above is counted apart from throughput.
+    const real = await enqueueWork({ projectId, workType: 'SYNTHETIC_ECHO', payload: { value: 'y' }, createdByType: 'SYSTEM', requiredScopes: [] });
+    await getDb().run(
+      "UPDATE work_items SET work_type = 'RESEARCH_VERIFY', state = 'SUCCEEDED', leased_at = ?, completed_at = ?, lease_expires_at = NULL WHERE id = ?",
+      [leasedAt, new Date().toISOString(), real.id],
+    );
     const after = await executionLifecycle(new Date(), 0);
-    expect(after.queueWork.succeeded24h['SYNTHETIC_ECHO']).toBe(1);
+    expect(after.queueWork.succeeded24h['RESEARCH_VERIFY']).toBe(1);
+    expect(after.queueWork.succeeded24h['SYNTHETIC_ECHO']).toBeUndefined();
+    expect(after.queueWork.probes24h).toBe(1);
+    // What the report does not measure is named, never shown as zero; an unread count is null, not 0.
+    expect(after.unmeasured.length).toBeGreaterThan(0);
+    expect((await executionLifecycle(new Date())).routineWork.ready).toBeNull();
     expect(after.queueWork.executionMedianMin).not.toBeNull();
+  });
+});
+
+describe('the planning continuation is read from rows, so every process sees it (§129)', () => {
+  it('reports the last continue_planning check and the goals it reached this hour', async () => {
+    const { noteCheck, flushChecks } = await import('../server/repos/failureMemory.ts');
+    noteCheck({ kind: 'CHECKED', mechanismId: null, cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', checkId: 'TERMS_SOURCED', goalId: 'wst_row_reading', projectId: null, operation: 'continue_planning', workRef: null } as never);
+    await flushChecks();
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.supervision.planningContinuationLastAt).not.toBeNull();
+    expect(reading.supervision.planningContinuationsLastHour).toBeGreaterThanOrEqual(1);
   });
 });

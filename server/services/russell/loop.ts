@@ -2003,7 +2003,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
     // Queued candidates written before `mission_spec_ready` existed are derived a batch per tick (§129), so the launch
     // window stops reading their judgments; nothing about any candidate's state changes.
     await runPass(report, 'mission-spec-ready', async () => {
-      await deriveMissionSpecReady(200);
+      await deriveMissionSpecReady(1000);
     });
 
     await runPass(report, 'overridden', async () => {

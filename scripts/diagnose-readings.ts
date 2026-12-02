@@ -1071,7 +1071,8 @@ async function executionCheck(): Promise<void> {
   const lifecycle = watchdog['executionLifecycle'] as ((now: Date, ready?: number) => Promise<unknown>) | undefined;
   if (typeof lifecycle === 'function') {
     const started = Date.now();
-    console.log(`  lifecycle (${Date.now() - started} ms) ${JSON.stringify(await lifecycle(now))}`);
+    const value = await lifecycle(now);
+    console.log(`  lifecycle (${Date.now() - started} ms) ${JSON.stringify(value)}`);
   } else console.log('  lifecycle: executionLifecycle not in the running image');
   const ready = await getDb()
     .all<{ r: string | null; n: number | string }>(
@@ -1113,6 +1114,30 @@ async function executionCheck(): Promise<void> {
     );
     console.log(`  past-sweep ${o.id} ${o.status} ${o.provider} updated=${o.updated_at} project=${o.project_id} items=${items.map((i) => `${i.k}=${i.n}`).join(',')} fragments=${frags.map((f) => `${f.k}=${f.n}`).join(',')}`);
   }
+  // Expired-lease takeover and worker death, as production shows them: items finished in 24 h whose lease was held by
+  // more than one generation, and of those, how many a different worker finished than first held it.
+  const takeovers = await getDb().get<{ multi: number | string; other: number | string }>(
+    `SELECT COUNT(*) AS multi,
+            SUM(CASE WHEN (SELECT l.worker_id FROM work_leases l WHERE l.work_item_id = w.id ORDER BY l.lease_generation LIMIT 1) <> w.worker_id THEN 1 ELSE 0 END) AS other
+       FROM work_items w
+      WHERE w.state = 'SUCCEEDED' AND w.completed_at > ? AND w.lease_generation > 1`,
+    [new Date(now.getTime() - 24 * 60 * 60_000).toISOString()],
+  ).catch(() => null);
+  console.log(`  takeover 24h: succeeded after more than one lease=${takeovers?.multi ?? '?'} finished by a different worker=${takeovers?.other ?? '?'}`);
+  const held = await getDb().get<{ bins: number | string }>(
+    `SELECT COUNT(DISTINCT d.bin_id) AS bins FROM bin_dispatch d WHERE d.state = 'PENDING' AND d.last_error_kind = 'NO_SURFACE_SERVES_THIS_PROJECT'`,
+    [],
+  ).catch(() => null);
+  const readyBins = await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'READY'", []).catch(() => null);
+  console.log(`  operator-held bins=${held?.bins ?? '?'} READY bins=${readyBins?.n ?? '?'}`);
+  // The planning glass ball's recovery pass, read from rows (the in-process reading belongs to the server process):
+  // every `continuePlanning` runs the failure-memory ASSIGNMENT check under operation `continue_planning`.
+  const continued = await getDb().all<{ h: string; goals: number | string; n: number | string }>(
+    `SELECT SUBSTR(last_at, 1, 13) AS h, COUNT(DISTINCT goal_id) AS goals, SUM(occurrences) AS n FROM failure_events
+      WHERE operation = 'continue_planning' AND last_at > ? GROUP BY SUBSTR(last_at, 1, 13) ORDER BY h`,
+    [new Date(now.getTime() - 6 * 60 * 60_000).toISOString()],
+  );
+  console.log(`  planning continuation by hour (goals/checks): ${continued.map((r) => `${r.h.slice(5).replace('T', ' ')}h:${r.goals}/${r.n}`).join(' ') || 'none in 6 h'}`);
   await idleWhy();
 }
 
