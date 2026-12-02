@@ -254,3 +254,11 @@ describe('the watch reads CI from the forge', () => {
     expect(r.gates.map((g) => g.conclusion)).toEqual(['success', 'failure']);
   });
 });
+
+describe('the watch prioritizes several problems', () => {
+  it('works a class with several failing cases first, then the suite order', async () => {
+    const { prioritize } = await import('../bench/engineering/watch.ts');
+    const f = (id: string, cls: string) => ({ id, cls, description: 'd', observed: 'o' });
+    expect(prioritize([f('a', 'X'), f('b', 'Y'), f('c', 'Y'), f('d', 'Z')]).map((x) => x.id)).toEqual(['b', 'c', 'a', 'd']);
+  });
+});

@@ -195,6 +195,13 @@ export function handoffOf(f: BenchFailure, problem: string, report: { root_cause
   };
 }
 
+/** Failing cases in the order to work them: classes with more failing cases first, then the suite's order. */
+export function prioritize(failures: BenchFailure[]): BenchFailure[] {
+  const count = new Map<string, number>();
+  for (const f of failures) count.set(f.cls, (count.get(f.cls) ?? 0) + 1);
+  return failures.map((f, i) => ({ f, i })).sort((a, b) => (count.get(b.f.cls)! - count.get(a.f.cls)!) || a.i - b.i).map((x) => x.f);
+}
+
 /** The first failing, undelivered case with an untried (lane, method) — lanes and methods in preference order. */
 export function choose(failures: BenchFailure[], delivered: Set<string>, tried: Set<string>, lanes: string[], methods: ('A' | 'B')[]): { failure: BenchFailure; lane: string; method: 'A' | 'B' } | null {
   for (const failure of failures) {
@@ -207,6 +214,7 @@ export function choose(failures: BenchFailure[], delivered: Set<string>, tried: 
 async function main(): Promise<void> {
   const { endpointFor } = await import('./run.ts');
   const lanes = (arg('lanes') ?? 'gpu,free').split(',').filter((l) => l === 'gpu' || l === 'free');
+  const concurrent = Math.max(1, Math.min(3, Number(arg('concurrent') ?? 2)));
   const methods = (arg('methods') ?? 'A,B').split(',').filter((m): m is 'A' | 'B' => m === 'A' || m === 'B');
   const ref = arg('ref') ?? 'origin/production';
   const checkout = process.cwd();
@@ -283,7 +291,9 @@ async function main(): Promise<void> {
   // After a rejection the case starts a new round of approaches, remembered under `<case>~<rejected run>` so the round
   // advances through lanes and methods instead of repeating its first one every tick.
   const roundKey = (id: string) => (rejectedRun.has(id) ? `${id}~${rejectedRun.get(id)}` : id);
-  const pick = choose(failures.map((f) => ({ ...f, id: roundKey(f.id) })), new Set([...delivered].map(roundKey)), tried, lanes, methods);
+  // Prioritize: a class with several failing cases first (one cause may clear them all), then the suite's order.
+  const ranked = prioritize(failures);
+  const pick = choose(ranked.map((f) => ({ ...f, id: roundKey(f.id) })), new Set([...delivered].map(roundKey)), tried, lanes, methods);
   if (pick) pick.failure = failures.find((f) => roundKey(f.id) === pick.failure.id)!;
   if (!pick) {
     const reason = failures.length ? 'every failing case is delivered or was tried with every lane and method: each needs a stronger resource (delegation) or a person' : 'the benchmark has no failing case';
@@ -291,78 +301,104 @@ async function main(): Promise<void> {
     report('WAITING', reason, baseline);
     return;
   }
-  const { failure: next, lane, method } = pick;
-  const endpoint = endpointFor(lane);
-  if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
-    const { findPod } = await import('../../server/services/cheap/runpodRestore.ts');
-    const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
-    if (pod) endpoint.url = pod.url;
+  // Independent cases are engineered concurrently (one worktree each); the rest wait for the next tick.
+  const picks = [pick];
+  for (let i = 1; i < concurrent; i += 1) {
+    const taken = new Set(picks.map((p) => p.failure.id));
+    const more = choose(ranked.filter((f) => !taken.has(f.id)).map((f) => ({ ...f, id: roundKey(f.id) })), new Set([...delivered].map(roundKey)), tried, lanes, methods);
+    if (!more) break;
+    more.failure = failures.find((f) => roundKey(f.id) === more.failure.id)!;
+    // A second case goes to the other lane where it can, so the two do not queue on one model.
+    if (lanes.length > 1 && more.lane === picks[0]!.lane) {
+      const other = lanes.find((l) => l !== picks[0]!.lane && !tried.has(`${roundKey(more.failure.id)}:${l}:${more.method}`));
+      if (other) more.lane = other;
+    }
+    picks.push(more);
   }
-  const earlier = rejectedFeedback.get(next.id);
-  const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
-  console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
-
-  // 3-4. ENGINEER and VERIFY on a fresh worktree.
-  const dir = prepareWorktree(checkout, ref, next.id);
-  const pseudo: EngineeringCase = { id: next.id, group: 'brain', category: `WATCH:${next.cls}`, outcome: problem, truth: { files: [], keywords: [] }, workspace: {}, hidden: '' };
-  const run = await runAgent(pseudo, dir, chatFor(endpoint, fetch, 300_000), {
-    maxAttempts: 3,
-    maxTurnsPerAttempt: 45,
-    largeRepo: true,
-    method,
-    judge: (w) => judge(w, next.id, baseline),
-    repositoryNote:
-      'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. The benchmark case lives in bench/feasibility/cases.ts and its judge in bench/feasibility/judge.ts; the behaviour lives in server/. Run one case with npx tsx scripts/bench.ts --suite feasibility --only <id>; run only the test files that cover your change, and the repository must typecheck (npx tsc --noEmit).',
-    log: (l) => console.log(`[${next.id}]${l}`),
+  const outcomes = await Promise.all(picks.map((p) => engineerOne(p.failure, p.lane, p.method)));
+  // An accurate account of overall progress: every failing case and where it stands.
+  const state = failures.map((f) => {
+    const done = outcomes.find((o) => o.caseId === f.id);
+    const triedHere = [...tried].filter((t) => t.startsWith(`${roundKey(f.id)}:`)).map((t) => t.split(':').slice(1).join('/'));
+    return { case: f.id, cls: f.cls, state: done ? (done.corrected ? 'DELIVERED_THIS_TICK' : 'FAILED_THIS_TICK') : delivered.has(f.id) ? (delegated.has(f.id) ? 'DELEGATED' : 'DELIVERED') : rejectedRun.has(f.id) ? 'REJECTED_REWORK' : triedHere.length ? 'TRIED' : 'NOT_STARTED', tried: triedHere };
   });
+  console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'PROGRESS', benchPassed: [...baseline.values()].filter(Boolean).length, benchTotal: baseline.size, cases: state })}`);
+  report('RUNNING', outcomes.map((o) => `${o.caseId} (${o.lane}/${o.method}): ${o.corrected ? `corrected, branch ${o.branch}` : 'not corrected'}`).join('; ') + `. Open: ${state.filter((x) => !x.state.startsWith('DELIVERED')).length} of ${state.length} failing cases.`, baseline);
 
-  // 5. DELIVER: the harness pushes the server's branch; the engineer holds no credential.
-  let delivery: Record<string, unknown> = { pushed: false };
-  if (run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
-    const branch = `engineering/watch-${next.id}-${process.env['GITHUB_RUN_ID'] ?? Date.now()}`;
-    sh(dir, `rm -f node_modules && git add -A && git -c user.email=incubation@brain -c user.name="Brain engineering watch" commit -qm "${next.id}: server-side engineering fix (watch, unreviewed)"`);
-    const push = sh(dir, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/${branch} 2>&1`, 120_000, true);
-    delivery = { pushed: push.status === 0, branch, pushError: push.status === 0 ? null : push.out.replace(/x-access-token:[^@]+@/g, '***@').slice(0, 300) };
-    if (push.status === 0) {
-      const res = await fetch(`https://api.github.com/repos/${process.env['GITHUB_REPOSITORY']}/pulls`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${process.env['GITHUB_TOKEN']}`, accept: 'application/vnd.github+json', 'content-type': 'application/json' },
-        body: JSON.stringify({
-          title: `Engineering watch: ${next.id} (server-side engineering, draft)`,
-          head: branch,
-          base: 'production',
-          draft: true,
-          body: `Found and fixed by the server-side engineering watch (run ${process.env['GITHUB_RUN_ID']}, lane ${lane}, model ${endpoint.model}, method ${method}); no person named the problem.\n\nProblem (written from the benchmark's own words):\n> ${problem}\n\nThe engineer's diagnosis: ${run.attempts.at(-1)?.report?.root_cause ?? '(it reported none)'}\n\nVerified by the harness, not claimed: ${next.id} passes; no baseline-passing feasibility case fails; the covering tests (test:impacted) pass.\n\nDraft, incubation output: review before merging.`,
-        }),
-      });
-      const pr = (await res.json()) as { number?: number; html_url?: string; message?: string };
-      delivery = { ...delivery, prStatus: res.status, pr: pr.number ?? null, prUrl: pr.html_url ?? null, prError: res.ok ? null : pr.message ?? null };
+  async function engineerOne(next: BenchFailure, lane: string, method: 'A' | 'B'): Promise<{ caseId: string; lane: string; method: string; corrected: boolean; branch: string | null }> {
+    const endpoint = endpointFor(lane);
+    if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
+      const { findPod } = await import('../../server/services/cheap/runpodRestore.ts');
+      const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
+      if (pod) endpoint.url = pod.url;
     }
-  }
-  if (!run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
-    // The attempt is remembered, so the next tick changes lane or method instead of repeating it.
-    const tag = `engineering-tried/${roundKey(next.id)}/${lane}-${method}`;
-    const t = sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/${tag} 2>&1`, 120_000, true);
-    delivery = { ...delivery, triedTag: tag, tagPushed: t.status === 0 };
-  }
-  // The server's own engineer failed it with two different approaches: hand it to a stronger resource with what was learned.
-  const triesNow = [...tried].filter((t) => t.startsWith(`${roundKey(next.id)}:`)).length + 1;
-  if (!run.corrected && triesNow >= 2 && process.env['FLY_API_TOKEN']) {
-    const reported = [...run.attempts].reverse().find((a) => a.report)?.report ?? null;
-    // Where the engineer reported no cause, the files it actually changed still say where it looked.
-    const touched = [...new Set(run.attempts.flatMap((a) => a.verification.sourceChanged))];
-    const report = { root_cause: reported?.root_cause ?? '', root_cause_files: reported?.root_cause_files?.length ? reported.root_cause_files : touched };
-    const result = delegate(handoffOf(next, problem, report, triesNow * 3, process.env['GITHUB_RUN_ID'] ?? 'local', null));
-    delivery = { ...delivery, delegated: result };
-    const campaign = typeof result?.['campaignId'] === 'string' ? (result['campaignId'] as string) : null;
-    if (campaign && process.env['GITHUB_TOKEN']) {
-      sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/engineering-delegated/${next.id}/${campaign} 2>&1`, 120_000, true);
+    const earlier = rejectedFeedback.get(next.id);
+    const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
+
+    // 3-4. ENGINEER and VERIFY on a fresh worktree.
+    const dir = prepareWorktree(checkout, ref, next.id);
+    const pseudo: EngineeringCase = { id: next.id, group: 'brain', category: `WATCH:${next.cls}`, outcome: problem, truth: { files: [], keywords: [] }, workspace: {}, hidden: '' };
+    const run = await runAgent(pseudo, dir, chatFor(endpoint, fetch, 300_000), {
+      maxAttempts: 3,
+      maxTurnsPerAttempt: 45,
+      largeRepo: true,
+      method,
+      judge: (w) => judge(w, next.id, baseline),
+      repositoryNote:
+        'The repository is Brain itself: a large TypeScript (ESM, tsx) codebase — server/ (services, domain), tests/ (vitest), scripts/, bench/. The benchmark case lives in bench/feasibility/cases.ts and its judge in bench/feasibility/judge.ts; the behaviour lives in server/. Run one case with npx tsx scripts/bench.ts --suite feasibility --only <id>; run only the test files that cover your change, and the repository must typecheck (npx tsc --noEmit).',
+      log: (l) => console.log(`[${next.id}]${l}`),
+    });
+
+    // 5. DELIVER: the harness pushes the server's branch; the engineer holds no credential.
+    let delivery: Record<string, unknown> = { pushed: false };
+    if (run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
+      const branch = `engineering/watch-${next.id}-${process.env['GITHUB_RUN_ID'] ?? Date.now()}`;
+      sh(dir, `rm -f node_modules && git add -A && git -c user.email=incubation@brain -c user.name="Brain engineering watch" commit -qm "${next.id}: server-side engineering fix (watch, unreviewed)"`);
+      const push = sh(dir, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:refs/heads/${branch} 2>&1`, 120_000, true);
+      delivery = { pushed: push.status === 0, branch, pushError: push.status === 0 ? null : push.out.replace(/x-access-token:[^@]+@/g, '***@').slice(0, 300) };
+      if (push.status === 0) {
+        const res = await fetch(`https://api.github.com/repos/${process.env['GITHUB_REPOSITORY']}/pulls`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${process.env['GITHUB_TOKEN']}`, accept: 'application/vnd.github+json', 'content-type': 'application/json' },
+          body: JSON.stringify({
+            title: `Engineering watch: ${next.id} (server-side engineering, draft)`,
+            head: branch,
+            base: 'production',
+            draft: true,
+            body: `Found and fixed by the server-side engineering watch (run ${process.env['GITHUB_RUN_ID']}, lane ${lane}, model ${endpoint.model}, method ${method}); no person named the problem.\n\nProblem (written from the benchmark's own words):\n> ${problem}\n\nThe engineer's diagnosis: ${run.attempts.at(-1)?.report?.root_cause ?? '(it reported none)'}\n\nVerified by the harness, not claimed: ${next.id} passes; no baseline-passing feasibility case fails; the covering tests (test:impacted) pass.\n\nDraft, incubation output: review before merging.`,
+          }),
+        });
+        const pr = (await res.json()) as { number?: number; html_url?: string; message?: string };
+        delivery = { ...delivery, prStatus: res.status, pr: pr.number ?? null, prUrl: pr.html_url ?? null, prError: res.ok ? null : pr.message ?? null };
+      }
     }
+    if (!run.corrected && process.env['GITHUB_TOKEN'] && process.env['GITHUB_REPOSITORY']) {
+      // The attempt is remembered, so the next tick changes lane or method instead of repeating it.
+      const tag = `engineering-tried/${roundKey(next.id)}/${lane}-${method}`;
+      const t = sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/${tag} 2>&1`, 120_000, true);
+      delivery = { ...delivery, triedTag: tag, tagPushed: t.status === 0 };
+    }
+    // The server's own engineer failed it with two different approaches: hand it to a stronger resource with what was learned.
+    const triesNow = [...tried].filter((t) => t.startsWith(`${roundKey(next.id)}:`)).length + 1;
+    if (!run.corrected && triesNow >= 2 && process.env['FLY_API_TOKEN']) {
+      const reported = [...run.attempts].reverse().find((a) => a.report)?.report ?? null;
+      // Where the engineer reported no cause, the files it actually changed still say where it looked.
+      const touched = [...new Set(run.attempts.flatMap((a) => a.verification.sourceChanged))];
+      const report = { root_cause: reported?.root_cause ?? '', root_cause_files: reported?.root_cause_files?.length ? reported.root_cause_files : touched };
+      const result = delegate(handoffOf(next, problem, report, triesNow * 3, process.env['GITHUB_RUN_ID'] ?? 'local', null));
+      delivery = { ...delivery, delegated: result };
+      const campaign = typeof result?.['campaignId'] === 'string' ? (result['campaignId'] as string) : null;
+      if (campaign && process.env['GITHUB_TOKEN']) {
+        sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" ${ref.replace(/^origin\//, 'refs/remotes/origin/')}:refs/tags/engineering-delegated/${next.id}/${campaign} 2>&1`, 120_000, true);
+      }
+    }
+    console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);
+    sh(checkout, `git worktree remove --force ${dir}`);
+
+    return { caseId: next.id, lane, method, corrected: run.corrected, branch: typeof delivery['branch'] === 'string' ? (delivery['branch'] as string) : null };
   }
-  console.log(`ENGINEERING-RESULT ${JSON.stringify({ lane, model: endpoint.model, method, group: 'watch', category: pseudo.category, ...run, delivery })}`);
-  console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: run.corrected ? 'DELIVERED' : 'FAILED', case: next.id, lane, method, delivery, next: run.corrected ? 'next failing case' : 'next tick tries another lane or method on it' })}`);
-  sh(checkout, `git worktree remove --force ${dir}`);
-  report(run.corrected ? 'RUNNING' : 'RUNNING', `${next.id} (${lane}/${method}): ${run.corrected ? `corrected, branch ${String(delivery['branch'] ?? '')}` : 'not corrected; the next tick changes approach or delegates'}`, baseline);
 }
 
 /** One status per tick into the coordinator's owner report (§130): what the watch found, did, and what is next. */
