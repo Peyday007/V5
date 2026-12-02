@@ -202,6 +202,41 @@ export async function researchInventory(now: Date = new Date()) {
     facts: [...(factsBy.get(o.id)?.entries() ?? [])].map(([f, v]) => `${f}=${v.kind}:${String(v.value ?? '').slice(0, 80)}`),
   }));
 
+  // Research histories: the opportunities with the most research, live and rejected, from discovery to their latest state.
+  const passVerdicts = new Map<string, string[]>();
+  for (const p of passes) {
+    const d = parse(p.detail); const at = p.created_at.slice(0, 16);
+    for (const a of (d['advanced'] as { id: string }[] | undefined) ?? []) passVerdicts.set(a.id, [...(passVerdicts.get(a.id) ?? []), `${at} ADVANCE`]);
+    for (const a of (d['deferred'] as { id: string; why?: string }[] | undefined) ?? []) passVerdicts.set(a.id, [...(passVerdicts.get(a.id) ?? []), `${at} DEFER ${String(a.why ?? '').slice(0, 60)}`]);
+    for (const a of (d['rejected'] as { id: string; why?: string }[] | undefined) ?? []) passVerdicts.set(a.id, [...(passVerdicts.get(a.id) ?? []), `${at} REJECT ${String(a.why ?? '').slice(0, 60)}`]);
+    for (const a of (d['ready'] as string[] | undefined) ?? []) passVerdicts.set(a, [...(passVerdicts.get(a) ?? []), `${at} READY`]);
+  }
+  const historyOf = async (o: OppRow) => {
+    const orcs = [o.orchestration_id, o.validation_orchestration_id].filter((x): x is string => !!x);
+    const frags = orcs.length ? await db.all<{ question: string; status: string; created: string | null; completed_at: string | null }>(
+      `SELECT question, status, queued_at AS created, completed_at FROM research_fragments WHERE orchestration_id IN (${orcs.map(() => '?').join(', ')}) ORDER BY queued_at`, orcs) : [];
+    const claimsOf = orcs.length ? await db.all<{ accepted: number; n: number }>(`SELECT accepted, COUNT(*) AS n FROM research_claims WHERE orchestration_id IN (${orcs.map(() => '?').join(', ')}) GROUP BY accepted`, orcs) : [];
+    const decs = await db.all<{ goal_id: string; verdict: string; reason: string | null; decided_at: string; is_current: number }>(
+      `SELECT goal_id, verdict, reason, decided_at, is_current FROM cash_decisions WHERE opportunity_id = ? ORDER BY decided_at`, [o.id]).catch(() => [] as never[]);
+    const v = passVerdicts.get(o.id) ?? [];
+    return {
+      id: o.id, title: o.title, created: o.created_at, state: o.state, validation: o.validation_state, links: linkState(o),
+      fragments: { total: frags.length, byStatus: count(frags, (f) => f.status), first: frags.slice(0, 4).map((f) => `${(f.created ?? '').slice(0, 16)} ${f.status} ${f.question.slice(0, 140)}`), last: frags.slice(-4).map((f) => `${(f.created ?? '').slice(0, 16)} ${f.status} ${f.question.slice(0, 140)}`) },
+      claims: Object.fromEntries(claimsOf.map((c) => [Number(c.accepted) ? 'accepted' : 'notAccepted', Number(c.n)])),
+      decisions: decs.map((d) => `${d.decided_at.slice(0, 16)} ${d.goal_id} ${d.verdict}${Number(d.is_current) ? '*' : ''} ${String(d.reason ?? '').slice(0, 100)}`).slice(-8),
+      funnel: { verdicts: v.length, first: v.slice(0, 3), last: v.slice(-4) },
+      handoff: handoffStage.get(o.id) ?? null, plannerDecision: handoffLatest.get(o.id)?.decision ?? null, inPlan: inRevision.has(o.id),
+      facts: [...(factsBy.get(o.id)?.entries() ?? [])].map(([f, x]) => `${f}=${x.kind}`),
+    };
+  };
+  const histTargets = [
+    ...[...live].sort((a, b) => effortOf(b).total - effortOf(a).total).slice(0, 4),
+    ...[...rejected].sort((a, b) => effortOf(b).total - effortOf(a).total).slice(0, 2),
+    ...[...live].filter((o) => readyEver.has(o.id)).slice(0, 2),
+  ];
+  const histories = [];
+  for (const o of [...new Map(histTargets.map((x) => [x.id, x])).values()]) histories.push(await historyOf(o));
+
   const effortOnRejected = rejected.reduce((s, o) => s + effortOf(o).open, 0);
   const effortOnLive = live.reduce((s, o) => s + effortOf(o).open, 0);
   const industries = count(unique, (o) => fold(o.industry ?? '') || '(none)');
@@ -237,5 +272,6 @@ export async function researchInventory(now: Date = new Date()) {
       queuedAgeHours: [...ageBy.entries()].map(([t, xs]) => ({ type: t, n: xs.length, median: median(xs), p90: pct(xs, 0.9) })),
     },
     strongest,
+    histories,
   };
 }
