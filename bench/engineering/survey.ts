@@ -71,11 +71,24 @@ export function readBrainEvidence(candidates: string[] = []): BrainEvidence | nu
   const run = 'env BRAIN_DATABASE_POOL_SIZE=2 timeout 900 node --import tsx';
   const ids = candidates.filter((c) => /^imp_[A-Za-z0-9]+$/.test(c)).slice(0, 40).join(',');
   const args = ids ? ` --candidates ${ids}` : '';
-  const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts${args}; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts${args}; rm -f scripts/.engineering-survey.ts; fi`;
-  const r = sh(`timeout 960 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 1_000_000);
-  const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
+  // Detached on the machine, collected by short calls: one ssh session held silent for minutes was dropped
+  // ("remote command exited without exit status", watch tick 46987223974), losing the whole read.
+  const out = `/tmp/engineering-survey-${(process.env['GITHUB_RUN_ID'] ?? String(Date.now())).replace(/\D/g, '')}.out`;
+  const body = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts${args}; else echo ${b64} | base64 -d > scripts/.engineering-survey-run.ts && ${run} scripts/.engineering-survey-run.ts${args}; rm -f scripts/.engineering-survey-run.ts; fi`;
+  const start = `echo ${Buffer.from(body).toString('base64')} | base64 -d > ${out}.sh && (setsid nohup sh ${out}.sh > ${out} 2>&1 < /dev/null &) && echo STARTED`;
+  const ssh = (cmd: string, ms: number) => sh(`timeout ${Math.round(ms / 1000)} flyctl ssh console --app "${app}" -C "sh -c '${cmd}'" 2>&1`, { FLY_API_TOKEN: token }, ms + 10_000);
+  let started = false;
+  for (let i = 0; i < 3 && !started; i += 1) started = /STARTED/.test(ssh(start, 120_000).out);
+  let m: RegExpExecArray | null = null;
+  let tail = started ? '' : 'could not start the read';
+  for (let waited = 0; started && !m && waited < 960_000; waited += 30_000) {
+    spawnSync('sleep', ['30']);
+    const r = ssh(`grep -h SURVEY-EVIDENCE ${out} || tail -c 300 ${out}`, 90_000);
+    m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
+    tail = r.out.slice(-300);
+  }
   if (!m) {
-    console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail: r.out.slice(-300) })}`);
+    console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail })}`);
     return null;
   }
   const raw = JSON.parse(m[1]!) as Record<string, unknown>;
@@ -409,14 +422,16 @@ async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | 
   const prompt = promptFor(spec, objective, files, records, workflows, capacity);
   let parsed: ReturnType<typeof parseReport> = null;
   let error: string | null = null;
+  let served: string | null = null;
   for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
     const r = await chat([{ role: 'user', content: prompt }], [REPORT_TOOL], 6000, 'report_system');
     error = r.error;
+    served = r.served ?? served;
     parsed = parseReport(r.toolCalls.find((c) => c.name === 'report_system')?.args ?? null);
   }
   // Absences are not evidence: empty lists and nulls are left out of what a claim may quote.
   const corpus = JSON.stringify({ records, workflows: workflows.map((w) => ({ ...w, summary: `${w.name} ${w.failures}/${w.runs}` })), capacity }, (_k, v) => (v === null || (Array.isArray(v) && v.length === 0) ? undefined : v));
-  return { spec, objectiveChars: objective.length, files, records, corpus, parsed, error, ms: Date.now() - started };
+  return { spec, objectiveChars: objective.length, objective, files, records, corpus, parsed, error, served, ms: Date.now() - started };
 }
 
 /** At most `n` at a time, in order. */
@@ -467,7 +482,12 @@ async function main(): Promise<void> {
     for (const raw of r.parsed?.responsibilities ?? []) {
       // A status the inputs do not support is not a finding: an unsupported FULFILLED, PARTIAL or NOT_FULFILLED is
       // UNTESTED — an experiment to measure it, never a defect and never a pass.
-      const resp = raw.status !== 'UNTESTED' && !grounded(raw.evidence, r.corpus) ? { ...raw, status: 'UNTESTED' as const, divergence: '', mechanism: 'unknown' } : raw;
+      // Refused claims are told apart: one that quotes its governing document says what was intended or assessed there
+      // (possibly stale), not what was observed; one that matches nothing it was given is unsupported (claim audit
+      // 2026-12-02: 18 of 34 refusals were document quotes, several still true). Both stay UNTESTED until an
+      // experiment settles them.
+      const refused = raw.status !== 'UNTESTED' && !grounded(raw.evidence, r.corpus);
+      const resp = refused ? { ...raw, status: 'UNTESTED' as const, divergence: '', mechanism: 'unknown', refusal: grounded(raw.evidence, r.objective) ? 'DOCUMENTED_ONLY' : 'UNSUPPORTED' } : raw;
       if (resp !== raw) ungrounded += 1;
       judged.push({ ...resp, claimed: raw.status });
       counts[resp.status] += 1;
@@ -486,7 +506,7 @@ async function main(): Promise<void> {
     totals.untested += counts.UNTESTED;
     totals.fulfilled += counts.FULFILLED;
     console.log(
-      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
+      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, served: r.served, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
     );
   }
 

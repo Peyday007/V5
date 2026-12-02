@@ -391,6 +391,12 @@ describe('release 02: an experiment conclusion is worth what code can check of i
     expect(citationExists('.', 'bench/engineering/investigate.ts:999999')).toBe(false);
     expect(citationExists('.', 'server/no/such/file.ts:3')).toBe(false);
   });
+
+  it('a cited test cut off by the time bound is inconclusive, never a failure (tick 46987223974: goalPlan.test.ts takes >5 min)', async () => {
+    const { runTests } = await import('../bench/engineering/investigate.ts');
+    const [r] = runTests('.', ['tests/engineeringIncubation.test.ts'], 50);
+    expect(r).toEqual({ file: 'tests/engineeringIncubation.test.ts', passed: false, timedOut: true });
+  });
 });
 
 describe('release 02: the survey remembers what earlier runs established', () => {

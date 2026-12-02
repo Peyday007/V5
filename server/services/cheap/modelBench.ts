@@ -56,6 +56,12 @@ export interface ChatResult {
   ms: number;
   completionTokens: number;
   error: string | null;
+  /**
+   * What actually answered, when the endpoint says: the response's `model` field, plus any provider or model header a
+   * router adds. A route alias (`auto/best-coding`) names a choice, not a model, so without this a result cannot be
+   * attributed to the model that produced it (owner question, 2026-12-02).
+   */
+  served?: string | null;
 }
 
 export type Message = Record<string, unknown>;
@@ -103,11 +109,13 @@ export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch
        * the reasoning keeps bytes flowing. An endpoint that answers with plain
        * JSON anyway is read as before.
        */
-      if (res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return readStream(res, started);
+      const routed = [...res.headers.entries()].filter(([k]) => /provider|model|upstream/i.test(k)).map(([k, v]) => `${k}=${v}`).join(' ');
+      if (res.ok && /text\/event-stream/i.test(res.headers.get('content-type') ?? '')) return { ...(await readStream(res, started)), ...(routed ? { served: routed } : {}) };
       const text = await res.text();
       const ms = Date.now() - started;
       if (!res.ok) return { content: '', toolCalls: [], ms, completionTokens: 0, error: `HTTP ${res.status} ${text.slice(0, 200)}` };
       const body = JSON.parse(text) as {
+        model?: string;
         choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[];
         usage?: { completion_tokens?: number };
       };
@@ -123,7 +131,8 @@ export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch
         }
         return { id: call.id ?? `call_${i}`, name: call.function?.name ?? '', args, raw };
       });
-      return { content: stripThink(message.content ?? ''), toolCalls, ms, completionTokens: body.usage?.completion_tokens ?? 0, error: null };
+      const served = [body.model, routed].filter(Boolean).join(' ') || null;
+      return { content: stripThink(message.content ?? ''), toolCalls, ms, completionTokens: body.usage?.completion_tokens ?? 0, error: null, served };
     } catch (error) {
       return { content: '', toolCalls: [], ms: Date.now() - started, completionTokens: 0, error: (error as Error).message.slice(0, 200) };
     }
