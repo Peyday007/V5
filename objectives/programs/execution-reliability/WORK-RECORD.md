@@ -199,6 +199,9 @@ corrected. Remaining, named:
   now INVESTIGATION → RESUMED (when its continuation tick sends activations) → VERIFIED (when the watchdog next reads the
   condition cleared), in failure memory under one operation (`dispatch_idle_with_executable_work`);
   `tests/brainUtilization.test.ts` pins it. The abandoned-tick and stale-supervision findings remain investigated only.
+  **Correction (sixth evaluation, §16):** as written this was false on production — the RESUMED write ran only when
+  `watchIdle` was called with `continueWork` on, and the production caller (`watchIdleOnTick`) turned it off; the work
+  was resumed by `watchUtilization`, which recorded nothing; and VERIFIED did not require RESUMED. Repaired in §16.
   **Not yet live (fifth evaluation):** the Deploy of #1512 (run 46839676967) failed on `tests/dispatchTickStuck.test.ts`,
   which counted every `db.all` caller, unrelated background readers included. The test now counts only the hung
   statement's re-issue (passes 3/3); until a Deploy carrying it succeeds and production rows show a RESUMED/VERIFIED pair,
@@ -232,7 +235,7 @@ corrected. Remaining, named:
 | results accepted but not consumed | not observed | failureMemory (checkAcceptedConsumed) | `handoffs` and failure-memory CONSUMPTION findings per day |
 | deployment with work unfinished | 4 releases observed; boot redrive each time | bootRetry | every deploy, as restart |
 
-Unresolved (named): resume-and-verify for the abandoned-tick and stale-supervision findings (only the idle finding has it);
+Unresolved (named, as of this section; see §16 for what changed): resume-and-verify for the abandoned-tick and stale-supervision findings (the idle finding's path was not live either — §16);
 fairness between the owner's goal project (270 ready fragments, 27.5 d) and ~60 evaluation projects on four free-lane
 slots — the research glass ball's allocation owner.
 
@@ -246,8 +249,59 @@ slots — the research glass ball's allocation owner.
   sessions were routed, sent and arrived in the same hour. The hung statement itself is not identified (named unresolved:
   the tick does not record which statement it was waiting on).
 - Operator-held refusals 44/h (213/h at 08:29Z, 580/h after the earlier restart), before the backstop spread is live.
-- Due intents 0; 0 bins counted executable without an intent; continuation 1–3 goals every hour 04h–09h; 257 items
+- Due intents 0; 0 bins counted executable without an intent; continuation 1–3 goals every hour 04h–09h (**omitted
+  here, corrected in §16:** none in 10h — the hour after the 08fbbbb restart — a lapse this reading already showed); 257 items
   finished after a re-lease, 0 by a different worker; queue throughput 24 h: 403 fragments, 171 verifications, 37 plans,
   75 syntheses, 239 audits, 5 plan continuations, 1 plan review.
 - `nextLaunchable(20)` 8.4 s and `launchableByProject` 9.8 s in the first hour after a boot (6.0 s / 3.3 s at 08:29Z,
   two hours after one).
+
+## 16. Release 218d473 on production, and the sixth independent evaluation (REJECT) answered
+
+**Production after the release** (`execution-check` run 46899746754, 14:12Z, two minutes after Deploy 46891683620 put
+218d473 — carrying #1514, #1519, #1524 — on Fly): `sweepWindowMinutes` 360, `packetsPastSweepWindow` 0, two packets
+waiting on PLAN_APPROVAL (owner interventions), supervision fresh. Operator-held routing refusals read 508 in the hour —
+counted almost entirely before the restart, on the previous release; the steady-state hour is read by the next reading.
+
+**The sixth evaluation rejected, on four findings. Each, and what was done:**
+
+1. *The idle finding was never RESUMED on production, and §12 said it was.* True (§12 corrected). Now one door,
+   `failureMemory/guard.ts`: `noteExecutionResumed` (once per episode, only for an open finding) and
+   `verifyExecutionFinding` (only after a RESUMED newer than the investigation). `watchIdleOnTick` records RESUMED when
+   the pools' own continuation ran (`watchUtilization`'s guarded dispatch pass or the free-lane step), and runs one
+   guarded pass itself when no pool read idle. A finding nothing resumed stays open. Pinned by
+   `tests/brainUtilization.test.ts` (cleared without resume → not verified; resume → verified once).
+2. *Execution findings stopped at an INVESTIGATION row; nothing routed them to repair.* True: `openInvestigations`
+   requires a goal and a classification. Now a second route, `executionDefectWeaknesses` (domain) over
+   `executionInvestigations` (repo), read by the improvement loop's `detectAll` beside the goal route: a goal-less
+   ENGINEERING finding still open an hour after its last occurrence, or verified-cleared three or more times in the week
+   (recurring), becomes the candidate `EXECUTION:<operation>`, scoped to the files that own it, on metric
+   AUTO_RECOVERY_RATE. A delivered candidate is REPAIRED, its work resumed through the guarded dispatch pass
+   (`afterExecutionRepairDelivered`), then VERIFIED after six hours without recurrence or REOPENED if it recurs
+   (`verifyExecutionRepairs`). Every tick defect now closes the same way: the dispatch loop records RESUMED and VERIFIED
+   when a tick it holds settles cleanly after a stall, an abandonment or a throw (`resolveTickDefects`), and a thrown tick
+   is now a failure-memory investigation (`dispatch_tick_failed`), not only a bin event; stale supervision is resumed and
+   verified by the reading that sees it fresh again. Pinned by `tests/dispatchTickStuck.test.ts` (stall → abandon →
+   RESUMED + VERIFIED) and `tests/brainUtilization.test.ts` (weakness rules; repair → resume → verify / reopen).
+3. *Recovery and consumption were not demonstrated; the report called consumption unmeasured.* The report now carries
+   `consumption` (24 h, MEASURED by the consuming stage's own ACCEPTED_EVIDENCE_CONSUMED check: consumed, stranded,
+   not owed; and items succeeded after a retaken lease — the duplicate-attempt reading) and `recovery` (24 h
+   investigated / resumed / verified / repaired / reopened, and the findings still open). Consumption *delay* stays
+   named unmeasured. The cross-worker takeover the rows had not shown (0 in 24 h) is demonstrated on production by
+   `npm run admin -- execution demonstrate` (admin.yml): the Capability Lab's existing recovery drill in a TECHNICAL
+   scope on SYNTHETIC_ECHO — a worker claims and dies, a second worker takes the expired lease over, the dead owner's
+   late completion is refused (STALE_GENERATION), cancellation wins. Zero spend, no Routine, no live work touched.
+4. *Planning continuation lapsed for the hour after a restart, undetected.* Cause: the session continuation ran inside
+   the goal-plan pass's per-goal loop, after each goal's plan read, and the first pass after a restart reads every goal
+   afresh (pass limit 30 min, after a 10-min boot grace) — a contracted goal waited behind the whole pass. Now every
+   live goal's continuation runs before the reads (`advanceGoalPlans`). And supervision covers it:
+   `supervision.stale` with "no planning continuation since …" when a contracted live goal has had no
+   `continue_planning` for 45 min (`PLANNING_CONTINUATION_LAPSE_MS`), which is itself an execution finding routed as in
+   (2). Pinned by `tests/brainUtilization.test.ts`.
+
+Non-blocking items taken: the report's missed-wake-up count now includes a WORKER packet still QUEUED with nothing
+queued, the same set the sweep advances. Left, with their owners: the 94-day orphan item (retire by cause); fairness of
+the owner's goal project on four free-lane slots (research allocation owner); Factory surface 3's re-probe (the
+connector recovery probe's own schedule); `waitingBecause` on the diagnose path; `watchIdle({ continueWork: true })`
+bypassing the no-overlap guard (manual command only).
+

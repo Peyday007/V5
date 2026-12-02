@@ -238,6 +238,17 @@ describe('the live contract drift (production, starter goal contract v3, 2026-12
     // The owner stating the figures for this goal, with no stand-in explanation, is accepted.
     expect(contractTermViolations({ targetCents: 300_000, totalSpendCapCents: 50_000, preProofSpendCapCents: 20_000, windowDays: 30 }, 'Collect $3,000 in customer payments within 30 days, $500 total, $200 before paid proof.', {})).toEqual([]);
   });
+  it('a bound the owner states ("no more than $300") is the owner\'s limit, never a figure ruled out (production 2026-12-02)', async () => {
+    // The starter goal stored a $300 pre-proof cap from these words; the contract gate demanded it and the fidelity
+    // check refused it as "not stated", so no contract could be stated at all. Permanent regression case.
+    const { contractTermViolations, negatesNumber } = await import('../server/domain/instructionFidelity.ts');
+    const words = 'Produce a starter plan to get a first paying client for remote grant-writing support for small nonprofits, using no more than $300 before the first client pays and no physical work by the owner.';
+    expect(contractTermViolations({ targetCents: null, totalSpendCapCents: null, preProofSpendCapCents: 30_000, windowDays: null }, words)).toEqual([]);
+    for (const s of ['Spend not more than $300.', 'Do not exceed $300 before proof.', 'Never spend more than $300.', 'Costs not to exceed $300.']) expect(negatesNumber(s, 300)).toBe(false);
+    // A real negation still rules the figure out.
+    expect(negatesNumber('Do not use the $300 limit from the other goal.', 300)).toBe(true);
+    expect(negatesNumber('This supersedes any record claiming accuracy ≥ 0.90.', 0.9)).toBe(true);
+  });
   it('Brain corrects a drifted contract on the goal\'s continuation, before the work resumes', () => {
     const src = fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8');
     expect(src).toContain('await correctContractDrift(goalId)');

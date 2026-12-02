@@ -325,20 +325,117 @@ describe('the planning continuation is read from rows, so every process sees it 
   });
 });
 
-describe('an execution defect is verified closed by the watchdog that found it (§129, assignment §5)', () => {
-  it('records VERIFIED for an open idle finding once the condition clears, and only once', async () => {
+describe('an execution defect is investigated, resumed and verified closed (§129, assignment §5)', () => {
+  it('verifies an open idle finding only after its work was resumed, and only once', async () => {
     await freshProject();
     const { watchIdle, IDLE_OPERATION } = await import('../server/services/engineering/watchdog.ts');
-    const { reportFailure } = await import('../server/services/failureMemory/guard.ts');
+    const { reportFailure, noteExecutionResumed, executionFindingState } = await import('../server/services/failureMemory/guard.ts');
     await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: IDLE_OPERATION, message: 'test finding', classification: null });
     const count = async (kind: string) =>
       Number((await getDb().get<{ n: number | string }>('SELECT COUNT(*) AS n FROM failure_events WHERE operation = ? AND kind = ?', [IDLE_OPERATION, kind]))?.n ?? 0);
     expect(await count('INVESTIGATION')).toBe(1);
-    // Nothing executable now: the watchdog reads the condition cleared and closes the finding.
-    const reading = await watchIdle({ continueWork: false });
-    expect(reading.idle).toBe(false);
+    // The condition reads cleared, but nothing resumed the work: the finding is not verified, it stays open.
+    expect((await watchIdle({ continueWork: false })).idle).toBe(false);
+    expect(await count('VERIFIED')).toBe(0);
+    expect((await executionFindingState(IDLE_OPERATION)).open).toBe(true);
+    // The continuation sends the work on: RESUMED, once per episode.
+    expect(await noteExecutionResumed(IDLE_OPERATION, 'a guarded dispatch pass ran')).toBe(true);
+    expect(await noteExecutionResumed(IDLE_OPERATION, 'a guarded dispatch pass ran')).toBe(false);
+    expect(await count('RESUMED')).toBe(1);
+    // Now the cleared reading verifies it — once.
+    await watchIdle({ continueWork: false });
     expect(await count('VERIFIED')).toBe(1);
     await watchIdle({ continueWork: false });
     expect(await count('VERIFIED')).toBe(1);
+    expect((await executionFindingState(IDLE_OPERATION)).open).toBe(false);
+  });
+});
+
+describe('an execution defect its continuation does not clear is routed to repair (assignment §5)', () => {
+  it('becomes an EXECUTION weakness when open past its bound or recurring, and not when it recovered', async () => {
+    const { executionDefectWeaknesses, EXECUTION_OPEN_BOUND_MS } = await import('../server/domain/failureMemory.ts');
+    const now = '2026-12-02T12:00:00.000Z';
+    const ago = (ms: number) => new Date(Date.parse(now) - ms).toISOString();
+    const base = { detail: 'd', occurrences: 1, firstAt: ago(3 * 3_600_000), resumedAt: null, closedAt: null, episodesClosed: 0 };
+    const out = executionDefectWeaknesses(
+      [
+        { ...base, operation: 'dispatch_tick_stuck', lastAt: ago(EXECUTION_OPEN_BOUND_MS + 60_000) },
+        { ...base, operation: 'supervision_stale', lastAt: ago(5 * 60_000) },
+        { ...base, operation: 'dispatch_idle_with_executable_work', lastAt: ago(2 * 3_600_000), closedAt: ago(3_600_000), episodesClosed: 1 },
+        { ...base, operation: 'dispatch_tick_abandoned', occurrences: 4, lastAt: ago(2 * 3_600_000), closedAt: ago(3_600_000), episodesClosed: 3 },
+      ],
+      now,
+    );
+    expect(out.map((w) => w.key).sort()).toEqual(['EXECUTION:dispatch_tick_abandoned', 'EXECUTION:dispatch_tick_stuck']);
+    expect(out.every((w) => w.metric === 'AUTO_RECOVERY_RATE' && w.mutationScope.length > 0)).toBe(true);
+  });
+
+  it('reads the rows, and a delivered repair resumes the work, is verified after its watch, or reopens on recurrence', async () => {
+    await freshProject();
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { reportFailure, afterExecutionRepairDelivered, verifyExecutionRepairs, executionFindingState, EXECUTION_REPAIR_WATCH_MS } = await import('../server/services/failureMemory/guard.ts');
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation: 'dispatch_tick_failed', message: 'a tick threw', classification: null });
+    const rows = await executionInvestigations(new Date(Date.now() - 3_600_000).toISOString());
+    expect(rows.find((r) => r.operation === 'dispatch_tick_failed')?.occurrences).toBe(1);
+    const candidate = { id: 'imp_exec_test', weaknessKey: 'EXECUTION:dispatch_tick_failed', deliveredRef: 'pr:1', deliveredAt: new Date().toISOString() };
+    expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(true);
+    expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(false);
+    expect((await executionFindingState('dispatch_tick_failed')).open).toBe(false);
+    // Inside the watch window nothing is decided; past it, with no recurrence, the repair is verified.
+    expect((await verifyExecutionRepairs()).verified).toEqual([]);
+    expect((await verifyExecutionRepairs(Date.now() + EXECUTION_REPAIR_WATCH_MS + 1)).verified).toEqual(['imp_exec_test']);
+    // A second repair whose finding recurs is reopened.
+    const again = { ...candidate, id: 'imp_exec_test2', weaknessKey: 'EXECUTION:dispatch_tick_stuck' };
+    await afterExecutionRepairDelivered(again);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation: 'dispatch_tick_stuck', message: 'stalled again', classification: null });
+    expect((await verifyExecutionRepairs()).reopened).toEqual(['imp_exec_test2']);
+  });
+});
+
+describe('supervision covers the planning continuation, not only dispatch and Russell (assignment §4)', () => {
+  it('reads stale when a contracted live goal has had no continuation past its bound, and clear once one runs', async () => {
+    const { project } = await freshProject();
+    const { createWorkstream, recordWorkstreamEvent } = await import('../server/repos/register.ts');
+    const g = await createWorkstream({ projectId: project.id, title: 'SYNTHETIC continuation supervision', intent: 'synthetic', purpose: 'CAPABILITY', createdByUserId: null });
+    await recordWorkstreamEvent({ workstreamId: g.id, kind: 'PLANNING_CONTRACT', summary: 'synthetic contract', actorRef: 'test' });
+    const { PLANNING_CONTINUATION_LAPSE_MS } = await import('../server/services/engineering/watchdog.ts');
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    await getDb().run("DELETE FROM failure_events WHERE operation = 'continue_planning'");
+    const stale = await executionLifecycle(new Date(), 0);
+    expect(stale.supervision.stale).toBe(true);
+    expect(stale.supervision.reason).toMatch(/no planning continuation since ever with \d+ contracted live goal/);
+    const id = await recordFailureEvent({ kind: 'CHECKED', cycle: 'PLANNING', entryPoint: 'ASSIGNMENT', goalId: g.id, operation: 'continue_planning' });
+    await getDb().run('UPDATE failure_events SET last_at = ? WHERE id = ?', [new Date(Date.now() - PLANNING_CONTINUATION_LAPSE_MS - 60_000).toISOString(), id]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).toMatch(/no planning continuation since/);
+    await getDb().run('UPDATE failure_events SET last_at = ? WHERE id = ?', [new Date().toISOString(), id]);
+    expect((await executionLifecycle(new Date(), 0)).supervision.reason).not.toMatch(/planning continuation/);
+  });
+});
+
+describe('downstream consumption and recovery are measured in the execution report (assignment §7)', () => {
+  it('counts consumed and stranded results from the consuming stage check, and recovery from failure memory', async () => {
+    await freshProject();
+    const { applyChecks, reportFailure, noteExecutionResumed } = await import('../server/services/failureMemory/guard.ts');
+    const { checkAcceptedConsumed } = await import('../server/domain/failureMemory.ts');
+    const { flushChecks } = await import('../server/repos/failureMemory.ts');
+    const before = (await executionLifecycle(new Date(), 0)).consumption;
+    await applyChecks({ cycle: 'RESEARCH', entryPoint: 'ACCEPTANCE', goalId: null, operation: 'verify_research' }, [
+      checkAcceptedConsumed({ needId: 'need_a', acceptedClaims: 2, applied: true, unanswered: null }),
+      checkAcceptedConsumed({ needId: 'need_b', acceptedClaims: 1, applied: false, unanswered: null, expectedField: 'price', opportunityId: 'opp_1' }),
+      checkAcceptedConsumed({ needId: 'need_c', acceptedClaims: 0, applied: false, unanswered: null }),
+    ]);
+    await flushChecks();
+    const after = await executionLifecycle(new Date(), 0);
+    expect(after.consumption.checked - before.checked).toBe(3);
+    expect(after.consumption.consumed - before.consumed).toBe(1);
+    expect(after.consumption.stranded - before.stranded).toBe(1);
+    expect(after.unmeasured.join(' ')).not.toMatch(/accepted-and-consumed throughput/);
+    await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation: 'dispatch_tick_failed', message: 'synthetic', classification: null });
+    await noteExecutionResumed('dispatch_tick_failed', 'synthetic resume');
+    const recovery = (await executionLifecycle(new Date(), 0)).recovery;
+    expect(recovery.investigated).toBeGreaterThanOrEqual(1);
+    expect(recovery.resumed).toBeGreaterThanOrEqual(1);
+    expect(recovery.open).toContain('dispatch_tick_failed');
   });
 });

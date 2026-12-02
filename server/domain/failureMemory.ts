@@ -881,6 +881,68 @@ export function failureMemoryWeaknesses(open: readonly OpenInvestigation[]): Wea
   return out;
 }
 
+/** A goal-less execution investigation, per operation (`executionInvestigations`). */
+export interface ExecutionInvestigation {
+  operation: string;
+  detail: string;
+  occurrences: number;
+  firstAt: string;
+  lastAt: string;
+  resumedAt: string | null;
+  /** The last VERIFIED or REPAIRED for the operation, if any. */
+  closedAt: string | null;
+  episodesClosed: number;
+}
+
+/** An open execution finding becomes repair work after this long unverified, or at this many closed episodes (recurring). */
+export const EXECUTION_OPEN_BOUND_MS = 60 * 60_000;
+export const EXECUTION_RECURRING_EPISODES = 3;
+
+/** The files a repair of each execution operation may touch; anything else falls to the dispatcher and the watchdog. */
+const EXECUTION_SCOPE: Record<string, string[]> = {
+  dispatch_tick_stuck: ['server/services/dispatch/**', 'server/repos/bins.ts', 'tests/dispatchTick*.test.ts'],
+  dispatch_tick_abandoned: ['server/services/dispatch/**', 'server/repos/bins.ts', 'tests/dispatchTick*.test.ts'],
+  dispatch_tick_failed: ['server/services/dispatch/**', 'server/repos/bins.ts', 'tests/dispatch*.test.ts'],
+  dispatch_idle_with_executable_work: ['server/services/dispatch/**', 'server/services/engineering/watchdog.ts', 'server/repos/bins.ts', 'tests/brainUtilization.test.ts'],
+  supervision_stale: ['server/services/engineering/watchdog.ts', 'server/services/russell/loop.ts', 'server/services/planning/**', 'tests/executionLifecycle*.test.ts'],
+};
+
+/**
+ * The second route out of failure memory (assignment §5: detect, classify, investigate, route, verify): a goal-less
+ * execution finding that its own continuation did not clear within its bound, or that keeps recurring, is engineering
+ * work for the improvement loop — keyed `EXECUTION:<operation>`, so every recurrence is one candidate. A finding that
+ * was resumed and verified inside its bound is a transient the system already recovered from, and raises nothing.
+ * Pure.
+ */
+export function executionDefectWeaknesses(rows: readonly ExecutionInvestigation[], nowIso: string): Weakness[] {
+  const now = Date.parse(nowIso);
+  const out: Weakness[] = [];
+  for (const r of rows) {
+    const open = !(r.closedAt && r.closedAt >= r.lastAt);
+    const stuckOpen = open && now - Date.parse(r.lastAt) >= EXECUTION_OPEN_BOUND_MS;
+    const recurring = r.episodesClosed >= EXECUTION_RECURRING_EPISODES && r.occurrences >= EXECUTION_RECURRING_EPISODES;
+    if (!stuckOpen && !recurring) continue;
+    out.push({
+      key: `EXECUTION:${r.operation}`.slice(0, 200),
+      kind: 'EXECUTION_DEFECT',
+      title: `An execution defect ${stuckOpen ? 'its continuation did not clear' : 'keeps recurring'}: ${r.operation}`,
+      problem: `${r.detail.slice(0, 400)} (${r.occurrences} occurrence(s) ${r.firstAt} → ${r.lastAt}; ${r.episodesClosed} episode(s) verified cleared; ${open ? `open, ${r.resumedAt && r.resumedAt >= r.lastAt ? 'resumed' : 'not resumed'} since its last occurrence` : 'currently clear'})`,
+      metric: 'AUTO_RECOVERY_RATE',
+      downstreamMetric: 'OWNER_INTERVENTIONS_PER_DAY',
+      ownerComponent: (EXECUTION_SCOPE[r.operation] ?? ['server/services/dispatch/loop.ts'])[0]!.replace('/**', '/'),
+      mutationScope: EXECUTION_SCOPE[r.operation] ?? ['server/services/dispatch/**', 'server/services/engineering/watchdog.ts', 'tests/dispatch*.test.ts'],
+      frequency: r.occurrences,
+      denominator: r.occurrences,
+      scope: 'GENERAL',
+      severity: stuckOpen ? 'HIGH' : 'MEDIUM',
+      researchQuestion: `What causes "${r.operation}" in Brain's execution path and how is it repaired?`,
+      samples: [r.detail.slice(0, 300)],
+      knownCause: null,
+    });
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------------------------- report
 
 export interface FailureEventView {
