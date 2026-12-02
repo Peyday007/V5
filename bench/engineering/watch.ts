@@ -26,7 +26,7 @@
  * Prints ENGINEERING-WATCH and ENGINEERING-RESULT lines; collect.ts gathers them.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chatFor } from '../../server/services/cheap/modelBench.ts';
@@ -68,6 +68,62 @@ export function runBench(dir: string): { pass: Map<string, boolean>; observed: M
     if (m) observed.set(m[1]!, m[2]!);
   }
   return { pass, observed };
+}
+
+/**
+ * The evolution evaluator's hidden feasibility cases (AC-4), fetched from the deployed Brain. No implementing agent can
+ * read them: they exist on the runner only for the length of one judged bench run, outside every worktree, and are
+ * deleted straight after. Null when they cannot be read — then nothing is verified (a missing check is not a pass).
+ */
+function fetchHiddenCases(): unknown[] | null {
+  const app = /^app = "([^"]+)"/m.exec(readFileSync('fly.toml', 'utf8'))?.[1];
+  if (!app || !process.env['FLY_API_TOKEN']) return null;
+  const r = sh(process.cwd(), `timeout 300 flyctl ssh console --app "${app}" -C "sh -c 'cd /app && env BRAIN_DATABASE_POOL_SIZE=1 node --import tsx scripts/evolution.ts hidden --suite feasibility --json'" 2>/dev/null`, 330_000, 'fly');
+  const start = r.out.indexOf('[');
+  const end = r.out.lastIndexOf(']');
+  if (start < 0 || end < start) return null;
+  try {
+    const parsed = JSON.parse(r.out.slice(start, end + 1)) as unknown;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Runs the hidden cases in dir: each hidden case's pass, keyed by its own id (without the bench's `hidden:` prefix). */
+function runHidden(dir: string, cases: unknown[]): Map<string, boolean> {
+  const stamp = `${process.pid}-${Date.now()}`;
+  const casesFile = join(tmpdir(), `watch-hidden-${stamp}.json`);
+  const out = join(tmpdir(), `watch-hidden-out-${stamp}.json`);
+  const pass = new Map<string, boolean>();
+  try {
+    writeFileSync(casesFile, JSON.stringify(cases), { mode: 0o600 });
+    sh(dir, `npx tsx scripts/bench.ts --suite feasibility --cases ${casesFile} --out ${out} >/dev/null 2>&1`);
+    if (existsSync(out)) {
+      for (const c of (JSON.parse(readFileSync(out, 'utf8')) as { cases: { id: string; pass: boolean }[] }).cases) {
+        if (c.id.startsWith('hidden:')) pass.set(c.id.slice('hidden:'.length), c.pass);
+      }
+    }
+  } finally {
+    rmSync(casesFile, { force: true });
+    rmSync(out, { force: true });
+  }
+  return pass;
+}
+
+/**
+ * The hidden check's verdict on a delivered branch (AC-4): a fix fitted to the public examples fails it. Every hidden
+ * case of the target's class must pass, and no hidden case production passes may fail. Only ids and counts leave this
+ * function, never a case's content. No hidden case of the class at all is reported, not treated as a failure.
+ */
+export function hiddenVerdict(cases: { id: string; class: string }[], production: Map<string, boolean>, branch: Map<string, boolean>, targetClass: string): { ok: boolean; failing: string[]; checked: number } {
+  const failing: string[] = [];
+  for (const c of cases) {
+    const now = branch.get(c.id) === true;
+    if (c.class === targetClass && !now) failing.push(`hidden ${c.id} (class ${c.class}) fails`);
+    else if (c.class !== targetClass && production.get(c.id) === true && !now) failing.push(`hidden ${c.id} regressed`);
+  }
+  return { ok: failing.length === 0, failing, checked: cases.length };
 }
 
 /** The problem statement, written from the benchmark's own words: what is expected and what was observed, never why. */
@@ -227,6 +283,25 @@ async function main(): Promise<void> {
   const { pass: baseline, observed } = runBench(probe);
   const failures = await loadFailures(probe, observed);
   sh(checkout, `git worktree remove --force ${probe}`);
+  // The hidden cases and production's reading of them, fetched once per tick and only when a branch reaches them.
+  let rawHidden: unknown[] | null = null;
+  let hidden: { cases: { id: string; class: string }[]; production: Map<string, boolean> } | null | undefined;
+  const hiddenJudge = (dir: string, targetClass: string): { ok: boolean; failing: string[] } => {
+    if (hidden === undefined) {
+      const raw = fetchHiddenCases();
+      if (!raw) hidden = null;
+      else {
+        const prod = prepareWorktree(checkout, ref, 'hidden-baseline');
+        hidden = { cases: raw.map((c) => ({ id: String((c as { id?: unknown }).id), class: String((c as { class?: unknown }).class) })), production: runHidden(prod, raw) };
+        sh(checkout, `git worktree remove --force ${prod}`);
+        rawHidden = raw;
+      }
+    }
+    if (!hidden || !rawHidden) return { ok: false, failing: ['hidden cases could not be read: not verified'] };
+    const r = hiddenVerdict(hidden.cases, hidden.production, runHidden(dir, rawHidden), targetClass);
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'HIDDEN_CHECK', checked: r.checked, ok: r.ok, failing: r.failing })}`);
+    return r;
+  };
   const remote = '"https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY"';
   const branches = sh(checkout, `git ls-remote --heads ${remote} "engineering/watch-*"`, 120_000, true).out.split('\n').map((l) => /refs\/heads\/(engineering\/watch-(.+)-(\d+))$/.exec(l.trim())).filter(Boolean) as RegExpExecArray[];
   const verdictTags = sh(checkout, `git ls-remote --tags ${remote} "engineering-verified/*" "engineering-rejected/*"`, 120_000, true).out;
@@ -250,6 +325,14 @@ async function main(): Promise<void> {
     sh(checkout, `git fetch -q ${remote} "${branch}:refs/remotes/watch/${runId}"`, 300_000, true);
     const wt = prepareWorktree(checkout, `refs/remotes/watch/${runId}`, `rejudge-${caseId}`);
     const v = judge(wt, caseId!, baseline);
+    // The public acceptance is necessary, not sufficient: the evaluator's hidden cases decide verified (AC-4).
+    if (v.outcomeAchieved) {
+      const h = hiddenJudge(wt, failures.find((f) => f.id === caseId)?.cls ?? '');
+      if (!h.ok) {
+        v.outcomeAchieved = false;
+        v.regressions.push(...h.failing);
+      }
+    }
     sh(checkout, `git worktree remove --force ${wt}`);
     const verdict = v.outcomeAchieved ? 'verified' : 'rejected';
     sh(checkout, `git push -q ${remote} refs/remotes/watch/${runId}:refs/tags/engineering-${verdict}/${caseId}/${runId} 2>&1`, 120_000, true);
@@ -279,8 +362,15 @@ async function main(): Promise<void> {
     sh(checkout, `git fetch -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" "${branch}:refs/remotes/factory/${campaign}"`, 300_000, true);
     const wt = prepareWorktree(checkout, `refs/remotes/factory/${campaign}`, `judge-${caseId}`);
     const v = judge(wt, caseId, baseline);
-    sh(checkout, `git worktree remove --force ${wt}`);
     const failure = failures.find((f) => f.id === caseId);
+    if (v.outcomeAchieved) {
+      const h = hiddenJudge(wt, failure?.cls ?? '');
+      if (!h.ok) {
+        v.outcomeAchieved = false;
+        v.regressions.push(...h.failing);
+      }
+    }
+    sh(checkout, `git worktree remove --force ${wt}`);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: v.outcomeAchieved ? 'DELEGATED_VERIFIED' : 'DELEGATED_REJECTED', case: caseId, campaign, branch, failing: [...v.acceptance.failing, ...v.regressions] })}`);
     const tag = v.outcomeAchieved ? `engineering-verified/${caseId}/${campaign}` : null;
     if (tag) sh(checkout, `git push -q "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY" refs/remotes/factory/${campaign}:refs/tags/${tag} 2>&1`, 120_000, true);

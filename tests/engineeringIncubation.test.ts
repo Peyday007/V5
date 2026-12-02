@@ -261,4 +261,22 @@ describe('the watch prioritizes several problems', () => {
     const f = (id: string, cls: string) => ({ id, cls, description: 'd', observed: 'o' });
     expect(prioritize([f('a', 'X'), f('b', 'Y'), f('c', 'Y'), f('d', 'Z')]).map((x) => x.id)).toEqual(['b', 'c', 'a', 'd']);
   });
+  it('a delivered fix is verified only if every hidden case of its class passes and no hidden case regresses (AC-4)', async () => {
+    const { hiddenVerdict } = await import('../bench/engineering/watch.ts');
+    const cases = [
+      { id: 'neg-prepay', class: 'UNFUNDED_DEAL' },
+      { id: 'control', class: 'UNFUNDED_DEAL' },
+      { id: 'other', class: 'SUPPLY' },
+    ];
+    const prod = new Map([['neg-prepay', false], ['control', true], ['other', true]]);
+    // Fitted to the public examples: the class's hidden case still fails, so the branch is not verified.
+    const fitted = hiddenVerdict(cases, prod, new Map([['neg-prepay', false], ['control', true], ['other', true]]), 'UNFUNDED_DEAL');
+    expect(fitted.ok).toBe(false);
+    expect(fitted.failing).toEqual(['hidden neg-prepay (class UNFUNDED_DEAL) fails']);
+    // A general fix passes; breaking an unrelated hidden case production passes is a regression.
+    expect(hiddenVerdict(cases, prod, new Map([['neg-prepay', true], ['control', true], ['other', true]]), 'UNFUNDED_DEAL').ok).toBe(true);
+    expect(hiddenVerdict(cases, prod, new Map([['neg-prepay', true], ['control', true], ['other', false]]), 'UNFUNDED_DEAL').failing).toEqual(['hidden other regressed']);
+    // A hidden case missing from the branch's run counts as failing, never as passing.
+    expect(hiddenVerdict(cases, prod, new Map(), 'SUPPLY').ok).toBe(false);
+  });
 });
