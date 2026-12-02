@@ -87,6 +87,21 @@ const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
  * `opportunityId` null means "any cold-outreach opening" (the workspace-wide use).
  */
 export function assessOutreachRecord(record: OutreachRecord, opportunityId: string | null = null): EvidenceAssessment {
+  /*
+   * A workspace record mixes Brain's own campaigns with the owner's older
+   * ones. Judged only as the aggregate, the owner's campaigns made Brain's own
+   * measurement DIFFERENT_OFFER and their bounces made it LIST_QUALITY, so it
+   * was CONTEXT_ONLY on every reading (OPERATOR:CAPABILITY_BELOW_TARGET:
+   * c8d28bf24aa7992c). The defect is in other campaigns: judge Brain's subset
+   * on its own counts, under the same thresholds, and use it only when it
+   * clears them; otherwise the aggregate's judgement stands unchanged.
+   */
+  const own = (record.campaigns ?? []).filter((c) => c.brainOwned);
+  if (own.length > 0 && own.length < (record.campaigns ?? []).length) {
+    const sum = (k: 'sent' | 'replies' | 'opportunities' | 'bounced') => own.reduce((n, c) => n + c[k], 0);
+    const subset = assessOutreachRecord({ sent: sum('sent'), replies: sum('replies'), opportunities: sum('opportunities'), bounced: sum('bounced'), campaigns: own }, opportunityId);
+    if (subset.authority === 'TRANSFERABLE' || subset.authority === 'COMPARABLE') return subset;
+  }
   const bounceRate = record.sent > 0 ? record.bounced / record.sent : 0;
   const replyRate = record.sent > 0 ? record.replies / record.sent : 0;
   const defects: EvidenceDefect[] = [];
