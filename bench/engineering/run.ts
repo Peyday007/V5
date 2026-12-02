@@ -86,6 +86,19 @@ async function main(): Promise<void> {
     if (out) writeFileSync(out, JSON.stringify({ summary, runs }, null, 2));
     return;
   }
+  // Which model actually answers: a switchboard route names a combo, not a model.
+  try {
+    const res = await fetch(`${endpoint.url}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(endpoint.key ? { authorization: `Bearer ${endpoint.key}` } : {}) },
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: 'user', content: 'Reply with the word ready.' }], max_tokens: 400 }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const body = (await res.json()) as { model?: string };
+    console.log(`ENGINEERING-NOTE served-by ${res.status} ${body.model ?? '(unnamed)'}`);
+  } catch (e) {
+    console.log(`ENGINEERING-NOTE served-by probe failed: ${(e as Error).message}`);
+  }
   const ids = arg('cases')?.split(',').filter(Boolean);
   const group = arg('group');
   const parallel = Math.max(1, Number(arg('parallel') ?? 2));

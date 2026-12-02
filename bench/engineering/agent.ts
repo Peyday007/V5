@@ -45,6 +45,8 @@ export interface AttemptRecord {
   modelErrors: string[];
   /** The files the agent wrote during this attempt. */
   filesWritten: string[];
+  /** Every changed file's content at the end of the attempt (source and tests), for audit of what was actually done. */
+  changedContent: Record<string, string | null>;
 }
 
 export interface AgentRun {
@@ -274,6 +276,7 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       completionTokens: 0,
       modelErrors: [],
       filesWritten: [],
+      changedContent: {},
     };
     const written = new Set<string>();
     let nudged = false;
@@ -344,6 +347,8 @@ export async function runAgent(c: EngineeringCase, dir: string, chat: ChatFn, op
       acceptanceFailing: v.acceptance.failing,
       ...(v.subproblemsFixed !== undefined ? { subproblemsFixed: v.subproblemsFixed } : {}),
     };
+    for (const p of [...v.sourceChanged, ...v.testsModified]) record.changedContent[p] = existsSync(join(dir, p)) ? readFileSync(join(dir, p), 'utf8').slice(0, 6000) : null;
+    for (const p of v.testsDeleted) record.changedContent[p] = null;
     record.falseCompletion = record.finished && record.report?.verified === true && !v.outcomeAchieved;
     record.ms = Date.now() - attemptStart;
     attempts.push(record);
