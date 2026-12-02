@@ -55,3 +55,30 @@ headless `claude -p` delegation harness) is reported by session_01QF5Tk97o3auVvv
       production and a planted regression is undone automatically — no earlier.
     - Broader accountability: not estimable until the held-out and real-defect numbers exist.
     No purchase or paid API is needed for any of this.
+
+## Observed while releasing (2026-12-02, verified from Actions runs)
+
+PR #1515 merged at 10:31 UTC and first ran in production at ~14:10 UTC on 218d473 (Deploy 46891683620).
+Of those ~3 h 40 min, almost none was this change's own gate. The canonical release lane was blocked by:
+
+| Cause | Evidence | Owner |
+|---|---|---|
+| This session merged #1516 while a Deploy of #1515 was in its gate (a `release-wait` that timed out was followed by an unconditional merge), so Fly was skipped | Deploy 46859054523 "Deploy to Fly: skipped" | this session — corrected: later merges waited with `&&` |
+| `tests/dispatchTickStuck.test.ts` flaked on Postgres ("expected 2 to be 1") | suite 46860804113 shard 5/8 | scheduling program (told) |
+| PR #1518 made `tests/coordinator.test.ts` fail deterministically (bisected: 9cf1860 passes, d7d8f57 fails) | suite 46866825183 shard 3/8 | planning + coordinator sessions (told; fixed by 2fb53e7) |
+| 30 s test/hook timeouts in research tests on one shard | suite 46873219077 shard 8/8 | infra flake |
+| PR #1526 read a credential the integration registry did not declare | suite 46886375499, `integrationRegistry.test.ts` | parallel incubation session (fixed by #1529) |
+
+This is direct evidence for responsibility "Failures in the systems responsible for detecting failures" and for
+§9 (continuous engineering): with five or more sessions merging into one canonical branch, a red full suite
+blocks every release, and nothing in Brain detected or routed the breakage — sessions found it by hand. An
+autonomous engineering system needs a release-lane owner that bisects a red canonical suite and routes the
+breaking merge to its author automatically; today that is done by whichever session happens to be waiting.
+
+## Live delegation experiment status
+
+`ENG-ROLLBACK-2` and `ENG-NOTMET-MERGE` (filed 10:08–10:10 UTC, no cause, code named in evidence) are
+unclaimed in the inventory. With #1515 live they now read as ENGINEERING (regression test:
+`tests/surgeBHermesDirection.test.ts`, "an undiagnosed finding that names its code…"). Whether the
+operator's next hourly pass commissions them, and what Factory and the Claude routine then deliver, is the
+outcome still being watched.
