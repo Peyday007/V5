@@ -358,3 +358,21 @@ describe('release 02: the watch cannot engineer without its record', () => {
     expect(admit(r, 'COMPLETE').ok).toBe(false);
   });
 });
+
+describe('release 02: a divergence counts only when its evidence is in what the survey supplied', () => {
+  it('refuses "no evidence" and the objective quoted back; accepts a cited record id, a failure count or a quoted passage', async () => {
+    const { grounded } = await import('../bench/engineering/survey.ts');
+    const corpus = JSON.stringify({
+      records: { deficiencies: [{ id: 'dfx_9f48b5843ef7', title: 'Engineering throughput is limited by the RELEASE_QUEUE stage', observed: 'RELEASE_QUEUE held 68% of critical-path time (median 148 min, p90 1690 min)' }] },
+      workflows: [{ name: 'Deploy', runs: 11, failures: 4, summary: 'Deploy 4/11' }],
+    });
+    // Measured on the first survey (2026-12-02): absence of evidence read as a defect.
+    expect(grounded('No production evidence provided; no system-level verification of structural validity checks.', corpus)).toBe(false);
+    expect(grounded("GOVERNING OBJECTIVE section 2 states 'Trace reported counts to their sources.'", corpus)).toBe(false);
+    expect(grounded('', corpus)).toBe(false);
+    expect(grounded('see dfx_9f48b5843ef7', corpus)).toBe(true);
+    expect(grounded('Deploy 4/11 failed on the canonical branch', corpus)).toBe(true);
+    expect(grounded('the reading says RELEASE_QUEUE held 68% of critical-path time (median 148 min', corpus)).toBe(true);
+    expect(grounded('see dfx_000000000000', corpus)).toBe(false);
+  });
+});

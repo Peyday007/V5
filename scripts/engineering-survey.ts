@@ -12,7 +12,7 @@
 
 export {};
 
-async function bounded<T>(label: string, run: () => Promise<T>, ms = 60_000): Promise<T | { unreadable: string }> {
+async function bounded<T>(label: string, run: () => Promise<T>, ms = 150_000): Promise<T | { unreadable: string }> {
   try {
     return await Promise.race([run(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${label}: no answer within ${ms} ms`)), ms))]);
   } catch (error) {

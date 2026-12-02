@@ -65,9 +65,9 @@ export function readBrainEvidence(): BrainEvidence | null {
   if (!app || !token) return null;
   const b64 = Buffer.from(readFileSync('scripts/engineering-survey.ts', 'utf8')).toString('base64');
   // No shell variables: the command passes through two shells, and the outer one would expand them empty.
-  const run = 'env BRAIN_DATABASE_POOL_SIZE=1 timeout 300 node --import tsx';
+  const run = 'env BRAIN_DATABASE_POOL_SIZE=1 timeout 660 node --import tsx';
   const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts; rm -f scripts/.engineering-survey.ts; fi`;
-  const r = sh(`timeout 420 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 450_000);
+  const r = sh(`timeout 720 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 750_000);
   const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
   if (!m) {
     console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'unreadable', tail: r.out.slice(-300) })}`);
@@ -75,6 +75,8 @@ export function readBrainEvidence(): BrainEvidence | null {
   }
   const raw = JSON.parse(m[1]!) as Record<string, unknown>;
   const list = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+  const unreadable = Object.fromEntries(Object.entries(raw).filter(([, v]) => v && typeof v === 'object' && 'unreadable' in (v as object)).map(([k, v]) => [k, (v as { unreadable: string }).unreadable]));
+  if (Object.keys(unreadable).length) console.log(`ENGINEERING-SURVEY-WARNING ${JSON.stringify({ brainEvidence: 'partly unreadable', unreadable })}`);
   return { deficiencies: list(raw['deficiencies']), capacity: raw['capacity'], inventory: list(raw['inventory']), engineering: list(raw['engineering']) };
 }
 
@@ -177,6 +179,32 @@ export function knownAs(r: Pick<Responsibility, 'divergence' | 'evidence' | 'kno
   for (const d of records.deficiencies) if (overlap(r.divergence, `${d.title} ${d.observed}`) >= 0.45) return d.id;
   for (const i of records.inventory) if (overlap(r.divergence, `${i.capability} ${i.symptom}`) >= 0.45) return i.id;
   return null;
+}
+
+/**
+ * Whether a stated piece of evidence is grounded in what the survey actually supplied — decided by code. The
+ * model's first survey (2026-12-02, free lane, no Brain rows reachable) marked 152 responsibilities NOT_FULFILLED
+ * or PARTIAL on "no evidence provided" or on the objective's own text: absence of evidence read as a defect. A
+ * divergence counts only when its evidence cites something the inputs contain — a record id, a workflow's
+ * failure count, or a passage of the supplied production evidence. The governing objective is not production
+ * evidence and is not in the corpus.
+ */
+export function grounded(evidence: string, corpus: string): boolean {
+  if (!evidence.trim()) return false;
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, ' ');
+  const c = norm(corpus);
+  const ids = evidence.match(/\b(?:dfx|imp|evr|eev|gpr|opr|orc|bin|cop|wst|trig)_[A-Za-z0-9_-]{4,}|\b[A-Z]{2,}(?:-[A-Z0-9]+){1,4}\b|\b\d{8,}\b/g) ?? [];
+  if (ids.some((id) => c.includes(id.toLowerCase()))) return true;
+  // A workflow's failure count as the survey supplied it ("Deploy 4/11", "4 failures in 11 runs", "4 of 11").
+  const ev = evidence.toLowerCase();
+  for (const m of corpus.matchAll(/"summary":"([^"]+) (\d+)\/(\d+)"/g)) {
+    const [name, f, n] = [m[1]!.toLowerCase(), m[2]!, m[3]!];
+    if (ev.includes(name) && [`${f}/${n}`, `${f} failures in ${n}`, `${f} failure in ${n}`, `${f} of ${n}`, `${f} out of ${n}`].some((x) => ev.includes(x))) return true;
+  }
+  // A passage of the supplied evidence, quoted.
+  const e = norm(evidence);
+  for (let i = 0; i + 40 <= e.length; i += 20) if (c.includes(e.slice(i, i + 40))) return true;
+  return false;
 }
 
 const REPORT_TOOL = {
@@ -323,7 +351,8 @@ async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | 
     error = r.error;
     parsed = parseReport(r.toolCalls.find((c) => c.name === 'report_system')?.args ?? null);
   }
-  return { spec, objectiveChars: objective.length, files, records, parsed, error, ms: Date.now() - started };
+  const corpus = JSON.stringify({ records, workflows: workflows.map((w) => ({ ...w, summary: `${w.name} ${w.failures}/${w.runs}` })), capacity });
+  return { spec, objectiveChars: objective.length, files, records, corpus, parsed, error, ms: Date.now() - started };
 }
 
 /** At most `n` at a time, in order. */
@@ -363,22 +392,34 @@ async function main(): Promise<void> {
   );
 
   const assignments: AssignmentRecord[] = [];
+  const totals = { independent: 0, known: 0, ungrounded: 0, untested: 0, fulfilled: 0 };
   for (const r of results) {
     const counts = { FULFILLED: 0, PARTIAL: 0, NOT_FULFILLED: 0, UNTESTED: 0 };
     let independent = 0;
     let known = 0;
-    for (const resp of r.parsed?.responsibilities ?? []) {
+    let ungrounded = 0;
+    for (const raw of r.parsed?.responsibilities ?? []) {
+      // A status the inputs do not support is not a finding: an unsupported FULFILLED, PARTIAL or NOT_FULFILLED is
+      // UNTESTED — an experiment to measure it, never a defect and never a pass.
+      const resp = raw.status !== 'UNTESTED' && !grounded(raw.evidence, r.corpus) ? { ...raw, status: 'UNTESTED' as const, divergence: '', mechanism: 'unknown' } : raw;
+      if (resp !== raw) ungrounded += 1;
       counts[resp.status] += 1;
       if (resp.status === 'FULFILLED') continue;
-      // A divergence the model asserts without evidence is not a discovery.
-      if (resp.status !== 'UNTESTED' && resp.evidence.length < 20) continue;
       const k = knownAs(resp, r.records, brain);
-      if (k) known += 1;
-      else independent += 1;
+      // Only a grounded divergence is a discovery; an UNTESTED responsibility is an experiment.
+      if (resp.status !== 'UNTESTED') {
+        if (k) known += 1;
+        else independent += 1;
+      }
       assignments.push(assignmentOf(r.spec, r.parsed!.purpose, resp, r.files, k));
     }
+    totals.independent += independent;
+    totals.known += known;
+    totals.ungrounded += ungrounded;
+    totals.untested += counts.UNTESTED;
+    totals.fulfilled += counts.FULFILLED;
     console.log(
-      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: r.parsed?.responsibilities ?? [], counts, discoveries: { independent, known } })}`,
+      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: r.parsed?.responsibilities ?? [], counts, ungrounded, discoveries: { independent, known } })}`,
     );
   }
 
@@ -418,8 +459,7 @@ async function main(): Promise<void> {
       understood,
       minutes: Math.round((Date.now() - started) / 600) / 100,
       assignments: assignments.length,
-      independent: assignments.filter((a) => a.discovery.independent).length,
-      known: assignments.filter((a) => !a.discovery.independent).length,
+      discoveries: totals,
       byRoute: assignments.reduce<Record<string, number>>((m, a) => ((m[a.route] = (m[a.route] ?? 0) + 1), m), {}),
       refusedAtDispatch: refused.length,
       commissioned,
