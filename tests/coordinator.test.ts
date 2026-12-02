@@ -300,4 +300,18 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
     expect((await listFailureEvents({ kinds: ['INVESTIGATION'] })).some((e) => e.failureCode === 'COORDINATOR_INACTIVE')).toBe(true);
   });
+
+  it('a finding routed twice in one episode is escalated once (2026-12-02: duplicate escalations at 04:15)', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    const anchor = (await svc.coordinatorAnchor())!;
+    const { recordEvent } = await import('../server/repos/events.ts');
+    const key = 'OWNER_UPDATE_FAILED:-:dup-test';
+    await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.${key}`, eventType: 'COORDINATION_FINDING', payload: { key, code: 'OWNER_UPDATE_FAILED' } });
+    const first = (await svc.coordinatorStatus()).at;
+    await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.${key}`, eventType: 'COORDINATION_FINDING', payload: { key, code: 'OWNER_UPDATE_FAILED' } });
+    const { readings } = await svc.readCoordinatorInputs(Date.now());
+    const rows = await (await import('../server/db/database.ts')).getDb().all<{ created_at: string }>(`SELECT created_at FROM project_events WHERE entity_id = ? AND event_type = 'COORDINATION_FINDING' ORDER BY created_at ASC`, [`coord-finding.${key}`]);
+    expect(readings.routed[key]).toBe(rows[0]!.created_at);
+    void first;
+  });
 });

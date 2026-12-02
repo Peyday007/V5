@@ -50,6 +50,7 @@ import {
   planningContinuationOf,
   revisionDigest,
   REVISION_SCHEMA,
+  STRUCTURAL_REVIEW_CASES,
   wageWording,
   type BrainFacts,
   type QuantitativeInference,
@@ -243,13 +244,22 @@ export async function storedTerms(goalId: string, now: Date = new Date()): Promi
   const { readOwnerPhysicalWork } = await import('../industry/construction/intent.ts');
   const { requiredProbabilityFor } = await import('../goals/plan.ts');
   const words = [goal.title, goal.intent, goal.outcome ?? ''].join('\n');
+  /*
+   * A goal with no money target still states limits (release 04 production evaluation, 2026-12-02: "a starter plan
+   * ... using no more than $300 before the first client pays" stored no limit at all, so planning was held to none).
+   * Where no target carries them, the limits are read from the goal's own words by Brain's reader — only what the
+   * words state, never a default.
+   */
+  const { readObjective } = await import('../industry/construction/intent.ts');
+  const fromWords = t ? null : readObjective(goal.intent || goal.title, now);
+  const cents = (dollars: number | null | undefined) => (dollars === null || dollars === undefined ? null : Math.round(dollars * 100));
   return {
     targetCents: t?.targetCents ?? null,
-    currency: t?.currency ?? null,
+    currency: t?.currency ?? fromWords?.currency ?? null,
     windowDays: goal.executionWindowDays ?? null,
-    capitalCeilingCents: t?.capitalCeilingCents ?? null,
-    capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? null,
-    hoursCeiling: t?.hoursCeiling ?? null,
+    capitalCeilingCents: t ? t.capitalCeilingCents : cents(fromWords?.capitalCeiling),
+    capitalBeforeProofCents: goal.target?.capitalBeforeProofCents ?? cents(fromWords?.beforeProof),
+    hoursCeiling: t ? t.hoursCeiling : (fromWords?.hoursCeiling ?? null),
     // Not caught: a failed read is not "this goal excludes nothing" (release 04, F-03); research holds the pass on it.
     exclusions: await goalExclusions(goal),
     ownerPhysicalWork: readOwnerPhysicalWork(words),
@@ -1704,7 +1714,7 @@ const REVIEW_INSTRUCTIONS =
         'this item names (revisionId — not whichever is current) skeptically from the evidence, recomputing the arithmetic for every opening it weighs (deals at the evidenced price ' +
         'against the target, capital per cycle against the limits, when the cash settles against the window) and checking that any ' +
         'test does not take buyers’ orders before the opening’s fulfilment is shown possible, and that passing it at its threshold carries ' +
-  'the target; record brain_planning_review with verdict PASS or REVISE, ' +
+  'the target. Check what Brain\'s checks cannot read: ' + STRUCTURAL_REVIEW_CASES.map((c) => c.check).join('; ') + '. Record brain_planning_review with verdict PASS or REVISE, ' +
         'reasons and findings — any condition (a link you judge unestablished) goes in `conditions` with the card fact or missing ' +
   'prerequisite it rests on; against a price Brain’s planner establishes, name its `defect` (PERSON_WORD, CONTRADICTED or NOT_A_PURCHASE with `nonPurchase`: the reward, bounty, grant, prize, rebate, settlement, wage or other buyer\'s claim it is) or let it stand; a directly comparable offer\'s current price is an evidenced price, never a non-purchase — ' +
         'then brain_complete_work. The author of the revision may not review it: release the item if that is you.';

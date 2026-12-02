@@ -52,4 +52,14 @@ describe('objective phrasings a fresh batch exposed', () => {
     expect(read("I want $700 a month starting in March, 5 hours a week, and I don't want to put any money in.").capitalAssumed?.amount).toBe(0);
     expect(read('I have nothing, no savings at all. I need $800 within 30 days.').capitalAssumed?.amount).toBe(0);
   });
+  // Release 04 production evaluation (2026-12-02): a fresh objective read its $1,500 target as a $1,500 capital ceiling —
+  // a spending limit the owner never stated — and left the $200 pre-proof cap unread. Permanent regression cases.
+  it('"have $X in settled payouts" is the amount, never the owner\'s capital; "$Y spent before the first customer pays" is the pre-proof cap', () => {
+    const r = read('Have $1,500 in settled payouts land in the bank within 14 days by brokering or reselling, with at most $200 spent before the first customer pays.');
+    expect([r.kind, r.amount, r.capitalCeiling, r.beforeProof, r.unread]).toEqual(['CASH', 1500, null, 200, []]);
+    expect(read('Have $1,500 in settled payouts within 14 days.').capitalCeiling).toBeNull();
+    expect(read('Bring in $2,400 of proceeds within 3 weeks, with no more than $150 used before the first client pays.')).toMatchObject({ amount: 2400, capitalCeiling: null, beforeProof: 150 });
+    // Money the owner has is still the capital limit.
+    expect(read('I want $3,000 within 30 days; I have $500.').capitalCeiling).toBe(500);
+  });
 });
