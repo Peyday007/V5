@@ -107,6 +107,7 @@ jobs:
           RUNPOD_VLLM_URL: ${{ secrets.RUNPOD_VLLM_URL }}
           RUNPOD_VLLM_KEY: ${{ secrets.RUNPOD_VLLM_KEY }}
           RUNPOD_VLLM_MODEL: ${{ secrets.RUNPOD_VLLM_MODEL }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY }}
           LANE: ${{ matrix.lane }}
           CASES: ${{ needs.plan.outputs.cases }}

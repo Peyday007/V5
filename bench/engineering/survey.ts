@@ -64,7 +64,9 @@ export function readBrainEvidence(): BrainEvidence | null {
   const token = process.env['FLY_API_TOKEN'];
   if (!app || !token) return null;
   const b64 = Buffer.from(readFileSync('scripts/engineering-survey.ts', 'utf8')).toString('base64');
-  const inner = `cd /app && if [ ! -f scripts/engineering-survey.ts ]; then echo ${b64} | base64 -d > scripts/.engineering-survey.ts; f=scripts/.engineering-survey.ts; else f=scripts/engineering-survey.ts; fi; env BRAIN_DATABASE_POOL_SIZE=1 timeout 300 node --import tsx $f; rm -f scripts/.engineering-survey.ts`;
+  // No shell variables: the command passes through two shells, and the outer one would expand them empty.
+  const run = 'env BRAIN_DATABASE_POOL_SIZE=1 timeout 300 node --import tsx';
+  const inner = `cd /app && if [ -f scripts/engineering-survey.ts ]; then ${run} scripts/engineering-survey.ts; else echo ${b64} | base64 -d > scripts/.engineering-survey.ts && ${run} scripts/.engineering-survey.ts; rm -f scripts/.engineering-survey.ts; fi`;
   const r = sh(`timeout 420 flyctl ssh console --app "${app}" -C "sh -c '${inner}'" 2>&1`, { FLY_API_TOKEN: token }, 450_000);
   const m = /SURVEY-EVIDENCE (\{.*\})/.exec(r.out);
   if (!m) {
@@ -343,6 +345,12 @@ async function main(): Promise<void> {
   const systems = SYSTEMS.filter((s) => !only || only.includes(s.id));
   const lane = arg('lane') ?? 'free';
   const endpoint = endpointFor(lane);
+  if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
+    // The secret's address goes stale when Brain's supervisor recreates the pod; the live pod is found, never created.
+    const { findPod } = await import('../../server/services/cheap/runpodRestore.ts');
+    const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
+    if (pod) endpoint.url = pod.url;
+  }
   const chat = chatFor(endpoint, fetch, 300_000);
   const started = Date.now();
 
