@@ -339,6 +339,37 @@ describe('built from production rows, recorded once an hour, and read by the own
     }, { timeout: 20_000 });
   });
 
+  it('serves the latest saved report on demand: age, delivery and unreadable sections, from rows only, and refuses a stranger alike', async () => {
+    const { recordOwnerNotice, markOwnerNoticeDelivered } = await import('../server/services/ownerNotices.ts');
+    const { findTool } = await import('../server/mcp/tools.ts');
+    const add = (hour: string, partial: string[]) => recordOwnerNotice({
+      kind: 'REPORT', projectId, noticeId: `ops-report.${hour}`, subject: `S ${hour}`, text: `BRAIN — $10K PLAN OPERATIONS REPORT ${hour}`,
+      detail: { hourEnding: `${hour}`, partial, recovered: false },
+    });
+    await add('20261202T00', []);
+    await markOwnerNoticeDelivered({ noticeId: 'ops-report.20261202T00', deliveredBy: 'test', where: 'session_x' });
+    await add('20261202T01', ['capacity pools']);
+    const latest = await tool('brain_owner_latest_report', { project_id: projectId });
+    const reports = latest['reports'] as { noticeId: string; deliveredAt: string | null; unavailableSections: string[]; ageSeconds: number }[];
+    expect(reports.map((r) => r.noticeId)).toEqual(['ops-report.20261202T01']); // newest only by default
+    expect(reports[0]!.deliveredAt).toBeNull(); // recorded but not yet delivered reads as such, not as missing
+    expect(reports[0]!.unavailableSections).toEqual(['capacity pools']);
+    expect(reports[0]!.ageSeconds).toBeGreaterThanOrEqual(0);
+    const two = (await tool('brain_owner_latest_report', { project_id: projectId, limit: 2 }))['reports'] as { noticeId: string; deliveredAt: string | null }[];
+    expect(two[1]!.noticeId).toBe('ops-report.20261202T00');
+    expect(two[1]!.deliveredAt).not.toBeNull();
+    const generation = latest['generation'] as { hourEnding: string; bootedAt: string; recorded: boolean };
+    expect(typeof generation.hourEnding).toBe('string');
+    expect(typeof generation.bootedAt).toBe('string');
+    // Reading it marks nothing offered or delivered: the delivery channel still sees the undelivered one.
+    await expect((await import('../server/services/ownerNotices.ts')).undeliveredOwnerNotices([projectId]).then((n) => n.map((x) => x.noticeId))).resolves.toContain('ops-report.20261202T01');
+    const stranger = { ...reader(), memberships: [] } as unknown as import('../server/domain/types.ts').Principal;
+    const refusedA = await findTool('brain_owner_latest_report')!.run({ project_id: projectId }, { principal: stranger } as never).then(() => null, (e: Error) => e.message);
+    const refusedB = await findTool('brain_owner_latest_report')!.run({ project_id: 'prj_does_not_exist' }, { principal: stranger } as never).then(() => null, (e: Error) => e.message);
+    expect(refusedA).not.toBeNull();
+    expect(refusedA).toBe(refusedB);
+  });
+
   it("puts the latest report's bottlenecks first in Hermes' next brief, so it acts on them", async () => {
     const { recordHourlyReport } = await import('../server/services/operator/operationsReport.ts');
     await recordHourlyReport(Date.now());
