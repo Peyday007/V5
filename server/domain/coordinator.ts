@@ -613,7 +613,9 @@ export function readinessTimeline(input: { id: 'PLANNING_READINESS' | 'RESEARCH_
   const serialDays = (input.openDefects * q.median) / (60 * 24);
   const throughputDays = perWeek > 0 ? (input.openDefects / perWeek) * 7 : null;
   const days = throughputDays == null ? serialDays : Math.max(serialDays / Math.max(1, Math.min(input.openDefects, perWeek)), throughputDays);
-  const p90Days = (input.openDefects * q.p90) / (60 * 24) / Math.max(1, Math.min(input.openDefects, perWeek || 1));
+  // The bound is never below the estimate (production 2026-12-02: "about 5.6 days … p90 bound 0.1 days" — the estimate
+  // was throughput-limited while the bound used only the per-defect duration).
+  const p90Days = Math.max(days, (input.openDefects * q.p90) / (60 * 24) / Math.max(1, Math.min(input.openDefects, perWeek || 1)));
   const eta = new Date(Date.parse(input.nowIso) + days * 86_400_000).toISOString().slice(0, 10);
   return {
     id: input.id,
