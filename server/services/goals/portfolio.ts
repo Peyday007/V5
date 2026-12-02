@@ -647,6 +647,45 @@ export function sampler(input: ModelInput, rng: () => number, unfavourable?: Unf
       };
 }
 
+/** The sampled inputs whose unfavourable end the sampler knows, as `drawDemandWorlds` reads them. */
+export const FLOORED_INPUTS: ReadonlyArray<readonly ['price' | 'daysToCash' | 'respond' | 'close' | 'directCost' | 'volume', Unfavourable]> = [
+  ['price', 'LOW'],
+  ['daysToCash', 'HIGH'],
+  ['respond', 'LOW'],
+  ['close', 'LOW'],
+  ['directCost', 'HIGH'],
+  ['volume', 'LOW'],
+];
+
+/**
+ * An unestablished input pinned at the unfavourable end of its swept range (the
+ * floor the pathway's low corner reads it at); null when it is established — it is
+ * then drawn from its own distribution — or has no range to read an end from. Pure.
+ */
+export function atFloor(input: ModelInput, unfavourable: Unfavourable): ModelInput | null {
+  if (isEstablished(input)) return null;
+  const d = input.distribution;
+  const spread = d && (d.kind === 'RANGE' || d.kind === 'TRIANGULAR' || d.kind === 'NORMAL') ? { low: d.min, high: d.max } : d && d.kind === 'EMPIRICAL' && d.values.length > 0 ? { low: Math.min(...d.values), high: Math.max(...d.values) } : null;
+  const end = unfavourable === 'LOW' ? (spread?.low ?? input.low ?? input.high) : (spread?.high ?? input.high ?? input.low);
+  if (end === null || end === undefined || !Number.isFinite(end)) return null;
+  const { distribution: _swept, ...rest } = input;
+  return { ...rest, value: end, low: end, high: end };
+}
+
+/**
+ * An opening with every unestablished sampled input at its floor (`atFloor`), or
+ * null when none is unestablished. The outreach a day is not one of them: it is the
+ * owner's own sending, swept (see `Unfavourable`). Pure.
+ */
+export function openingAtFloor(one: PlannedOpening): PlannedOpening | null {
+  let out: PlannedOpening | null = null;
+  for (const [field, unfavourable] of FLOORED_INPUTS) {
+    const floor = atFloor(one[field], unfavourable);
+    if (floor) out = { ...(out ?? one), [field]: floor };
+  }
+  return out;
+}
+
 function drawOf(input: ModelInput, rng: () => number): () => number {
   if (input.value !== null) {
     const v = input.value;
@@ -1747,10 +1786,40 @@ export function evaluateGoalPortfolio(input: {
         };
   const priced = (key: string) => !unpriced.has(recipes.get(key)?.one.opportunity.id ?? '');
   const result = optimizePortfolio({ ...problem, ...(parameterReach ? { parameterReach } : {}), eligible: priced });
+  /*
+   * The adverse case never rests on an unknown (invariant 39; planning-system repair cycle 6,
+   * 2026-12-02). The sweep holds an unestablished input no better than its range's centre but
+   * still draws it across the lower half, so its 10th percentile reads the unknown about a
+   * tenth of the way up its convention range: an unsized volume swept 1–200 deals sold ~20 in
+   * the adverse world and "collected" $4,021 against a $3,000 gap, while the pathway's low
+   * corner read the same unknown at its floor (1 deal, $199) — two downside figures for one
+   * plan, the favourable one invented by the convention range. The reported p10 is therefore
+   * the lower of the sweep's and the same combination's over the same worlds with every
+   * unestablished sampled input at its floor (`openingAtFloor`); established inputs are drawn
+   * as before. Reach, p50 and p90 are untouched: they are coverage of the sweep, and say so.
+   */
+  const floorP10Of = new Map<string, number | null>();
+  const floorP10 = (keys: readonly string[]): number | null => {
+    const id = [...keys].sort().join('|');
+    if (floorP10Of.has(id)) return floorP10Of.get(id)!;
+    const members = keys.map((key) => recipes.get(key)).filter((r): r is Recipe => !!r);
+    const floored = members.map((r) => ({ r, one: openingAtFloor(r.one) }));
+    let value: number | null = null;
+    if (members.length === keys.length && floored.some((f) => f.one !== null)) {
+      const activities = floored.map(({ r, one }) => {
+        const o = one ?? r.one;
+        return activityOf(r, demandWorlds(o, r.share, input.daysLeft, r.reach, worlds, seed), (rr) => demandWorlds(o, r.share, input.daysLeft, rr, worlds, seed));
+      });
+      const read = evaluateCombination({ ...problem, activities, safeguards: undefined, parameterReach: undefined });
+      value = 'missing' in read ? null : read.settledP10;
+    }
+    floorP10Of.set(id, value);
+    return value;
+  };
   const combination = (reading: PortfolioReading): PortfolioCombination => ({
     members: reading.keys.map((key) => memberOf.get(key)!).filter(Boolean),
     reach: reading.reach,
-    settledP10: reading.settledP10,
+    settledP10: Math.min(reading.settledP10, floorP10(reading.keys) ?? reading.settledP10),
     settledP50: reading.settledP50,
     settledP90: reading.settledP90,
     capitalShort: reading.capitalShort,
