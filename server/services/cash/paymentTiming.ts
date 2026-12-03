@@ -31,9 +31,9 @@
 /** Words that name money won by competing for an award: a bid, a tender, a solicitation, a grant. */
 export const COMPETITIVE_AWARD = /\b(rfp|rfq|rfi|rfx|tender|solicitation|bids?|bidding|grants?|cooperative agreements?|procurement|sam\.gov|notice of funding|funding opportunity|nofo)\b/i;
 /** The whole price is paid before the work is delivered. */
-export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)/i;
+export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance(?!\s+is\s+not\s+accepted)|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)/i;
 /** A share of the price is paid before delivery: a deposit, a retainer, a payment at order or signing. */
-export const PART_BEFORE_DELIVERY = /\b(deposits?|retainers?|(?:at|on) (?:order|booking|checkout|signing))\b/i;
+export const PART_BEFORE_DELIVERY = /(?<!no\s)(?<!not\s)\b(deposits?|retainers?|(?:at|on) (?:order|booking|checkout|signing))\b/i;
 /** Payment falls due only once the work is delivered or accepted. */
 export const AFTER_DELIVERY_TERMS = /\b(net\s*\d{1,3}|(?:on|upon|after) (?:delivery|completion|acceptance|receipt of (?:the )?(?:goods|work|deliverable))|in arrears|due on receipt)\b/i;
 
