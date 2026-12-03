@@ -1,0 +1,70 @@
+# 03 — Corrective attempts: index
+
+What each meta-engineering / corrective initiative was meant to fix, what it did, and what happened. Compiled
+2026-12-03 from the repository at `production` HEAD `b2cec43` (2026-12-03 07:02Z). No production system was queried;
+"production" statements are REPORTED from earlier records unless a run id was re-read here (none was). Labels per
+`../CONVENTIONS.md`: FACT (git/code at HEAD), REPORTED (earlier document), INFERENCE, UNKNOWN. Cross-cutting analysis:
+[`meta-pattern.md`](meta-pattern.md).
+
+Verdict vocabulary: **corrected** (genuinely corrected, with production evidence) · **suppressed** (symptom reduced,
+mechanism remains) · **declared-resolved** (incorrectly declared resolved; later evidence contradicts) ·
+**changed manifestation** (same failure category recurs in another form) · **unknown**.
+
+| # | initiative (detail file) | dates | problem it was meant to solve | why this approach | implemented (key files / PRs) | paths affected / NOT affected | tests performed | claimed demonstrated | what happened in production | responsibilities left unmet | same category recurred? | complexity / failure mechanisms introduced | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Engineering connector + engineering-guard ([engineering-connector.md](engineering-connector.md)) | 2026-09-26 → 10-30 | sessions inventing their own rigor; full suites on intermediate commits; short check-ins | one shared deterministic policy, MCP + terminal + hook | `server/domain/engineering.ts`, `.claude/hooks/engineering-guard.mjs`; `f9faefb33`, `dd03c3366`, #346 | affects: sessions that call it; hook on Bash/send_later. NOT: Factory, Brain-side code; preflight never enforced | unit tests (not re-run here) | two hard edges hold | send_later edge unreachable 09-26→10-13 (FACT `dd03c3366`); duplicate table frozen since 09-26 (FACT blame) | duplicate-mechanism prevention; Postgres/source-text gate gaps | YES (gate gaps → canonical reds 12-03) | rule 3 moved failures post-merge into the shared release lane | suppressed / changed manifestation |
+| 2 | CLAUDE.md cut + restore-objective ([finish-the-job-ralph.md](finish-the-job-ralph.md)) | 2026-11-02 | 1 MB CLAUDE.md, "Prompt is too long", lost owner words, DONE-first template | measured session records (17 sessions) | `af36edd20` (#408), `restore-objective.mjs`, budget test | affects every session start / compaction | budget test; real resume | 410,942 → 79,472 first-request tokens; replay finished in 50 min | REPORTED measured improvement | file regrowing (35,484/40,000 chars, 55 commits since) | partially | rules accrete under a budget | corrected (for context overflow) |
+| 3 | Finish-the-job ledger + Ralph Loop ([finish-the-job-ralph.md](finish-the-job-ralph.md)) | 2026-11-03 → 12-01 | sessions choosing to stop | stop refused until a program check passes | `finish-job.mjs` 635→1,205 lines, Ralph plugin, #455, §112/§113 | affects sessions in this repo; NOT Brain, Factory workers, GitHub jobs | `tests/finishJob.test.ts` | false DONE impossible | 389 "requirements" parsed from one owner packet incl. separator lines (FACT, this session); a session idle with Ralph "waiting for continue" (REPORTED); ledger carried the 0.90 proxy | meaning of requirements; obligations die with container/session | YES (STALLED/idle/late) | hook on every tool call; tamper guard blocks reads; per-session obligations | changed manifestation |
+| 4 | Improvement loop → director → evolution → throughput ([evolution-loop.md](evolution-loop.md)) | 2026-11-03 → 11-22 | nothing converted weaknesses into measured engineering | rows-derived register, Factory, statistics, hidden cases | §87, §109, §111, §115; `server/services/improvement` 5,210 lines | affects Factory commissions; NOT session work | statistical comparisons; hidden-case suites | measured self-improvement | 11-16: experiments 0/0/0/0, verified cycles 0 (REPORTED); 5 regressions detected, 1 revert merged | closed adopt-and-verify cycle; actuation | YES (abandoned rounds 116→162/7 days) | four composed layers; amplified the 0.90 proxy | suppressed / unknown |
+| 5 | Factory repair path / operator submit_fix / director commissions ([factory-repair-path.md](factory-repair-path.md)) | 2026-10-08 → 12-02 | owner commissioning every repair | Brain commissions Factory itself | Factory (30,041 lines), §58, §106, §109, #1543, #1515 | affects Factory campaigns; NOT sessions' work | Factory review rounds, release gate | unattended release to "verified LIVE" | 227 PRs, 130 merged, 52 liveness-verified, 101/130 merged with NOT_MET, rollback 0/9 (REPORTED audit) | outcome verification; reversal; plan stage (14 exhausted bins) | YES ("3 repairs did not hold") | grants/"person's decision" holds; unreviewed watch merge broke all Deploys (#1530) | declared-resolved (LIVE ≠ outcome) |
+| 6 | Brain architecture program ([brain-architecture-program.md](brain-architecture-program.md)) | 2026-11-09 | requirements falling out between campaigns | program layer above campaigns, verbatim source | `server/services/factory/program/`, §96/§97, 175-requirement map | affects Factory programs; NOT the later session programs | `validateRequirementMap` | DONE only when every requirement verified on production | 17 program repairs, 1 verified; requirements recur (REPORTED) | per-requirement status UNKNOWN | YES | superseded in practice by per-program folders | unknown |
+| 7 | Failure memory / failure prevention ([failure-memory.md](failure-memory.md)) | 2026-11-30 → 12-03 | owner noticing each fault, writing repair prompts | one shared memory across both cycles | `failureMemory.ts` 1,059 + 652 lines, #1435, #1439, #1443 | affects planning/research checks; NOT DB contention root cause | 23 tests + ledger test | journey repair → resume → verify (tests) | 0/0/0 first readings; 3 checks had no caller yet passed the integration test by keyword; 5 scope mismatches prevented per window (REPORTED) | real repair cycle never observed on production | YES (starvation, abandoned rounds) | extra DB re-reads; "verified" redefined twice in 30 h | suppressed / changed manifestation |
+| 8 | Instruction fidelity + referee (§128) ([instruction-fidelity.md](instruction-fidelity.md)) | 2026-12-01 → 12-03 | owner intent turned into proxy objectives | versioned owner-intent registry + referee at transitions | `owner_intents`, `intent/gate.ts`, #1450, #1456, #1469–#1477, #1491 | affects 6 registered intents; NOT AE, execution, failure-prevention, architecture programs | corpus 28/28 on production; 3 independent audits all DIVERGES then repaired | release/DONE blocked while rejected | drifted live contract corrected by Brain (REPORTED); 2 plans PUBLISHED_UNREFEREED; LIVE/COMPLETE/merge bypasses found 12-03 (FACT `af95a56a1`) | unregistered programs; research/preflight record but do not refuse | YES | new verdict vocabulary; 5+ call sites | partly corrected; partly declared-resolved |
+| 9 | Execution reliability (§129) ([execution-reliability.md](execution-reliability.md)) | 2026-12-01 → 12-03 | idle workers, stranded tasks, broken continuation | retain and repair existing rows; no workflow engine | dispatch/bins/watchdog fixes #1479 … #1548 | affects dispatch, leases, ticks; NOT routing allocation, DB capacity | 8 independent evaluations; production drill | dependable operation | stranded-bin fix and recovery drill on production (REPORTED); 6th eval: "never RESUMED on production, and §12 said it was" | 1,000+ persona-project intents (owner-less); no DONE | YES (starvation root causes 12-03) | 6-h silence verification (reversed 12 h later) | partly corrected; changed manifestation |
+| 10 | Coordinator (§130) ([coordinator.md](coordinator.md)) | 2026-12-01 → 12-02 | owner reconciling session reports, chasing progress | derived view over owners' rows | `domain/coordinator.ts` 1,324 lines, #1480, #1496–#1523 | affects owner reports; NOT sessions' reports, work advancement | synthetic tests; independent evaluation (9 defects) | accurate single account | receipts and one escalation per episode on production (REPORTED); "busy, not starved" while DB-held; planning blocker persisted >24 h | sessions' conflicting reports (12-03); work advancement | YES | VERIFIED-on-vanish (reversed 12-03) | changed manifestation |
+| 11 | Durable continuation ([durable-continuation.md](durable-continuation.md)) | 2026-09-26 → 12-03 | work stopping when its carrier stops | add a carrier after each failure | send_later rule, Ralph, §112 triggers, watch clocks, `release-on-push.yml` | affects specific carriers; NOT session-held ledgers/triggers | — | unattended releases and ticks | cron 0/4; exit 137 lost release job; trigger bound to archived session; surge report late (REPORTED) | Brain-owned continuity (no forge credential) | YES (3 forms on 12-03) | five carriers on five platforms; self-perpetuating CI loop | changed manifestation |
+| 12 | Autonomous engineering incubation r01–r02 ([autonomous-engineering.md](autonomous-engineering.md)) | 2026-12-02 | owner diagnosing, commissioning, supervising repairs | server-side engineer + delegation measured blind | `bench/engineering/` 6,931 lines, watch, survey, `admit`, #1520–#1551 | affects CI and Factory commissions; NOT Brain server | blind suites, held-out, real-repo | discovery and initiation | 0 delegated corrections verified; #1550 unmeasured; 66–82% survey claims ungrounded; #1530 broke Deploys | one closed delegated loop (its own §15 criterion) | YES | second assignment system; 3-clock loop; DB reads | not demonstrated |
+| 13 | Black box, coverage-by-construction, permanent prevention, adversarial testing (AE r03) ([black-box-and-coverage.md](black-box-and-coverage.md)) | 2026-12-03 00:55 → 06:42 | the "tests pass → deployed → responsibilities unfulfilled" pattern | deterministic gates + ablation + responsibility map | #1555, #1557, #1560, #1562, #1564; `ablation.ts`, `safeguards.ts` | affects referee/failure-memory/coordinator/Factory gates; NOT scheduling/research bypasses (uninventoried) | fail-on-old tests; ablation 30/32 KILLED | bypasses closed | "Not on production" at 04:30Z; 3 Deploys failed; later outcome not recorded | production verification; DB saturation; Factory plan stage | YES (during its own release) | ablation registry; memory branch; container OOM | unknown |
+| 14 | Surge, consolidation, suspension ([surge-consolidation-suspension.md](surge-consolidation-suspension.md)) | 2026-12-03 04:20 → 07:08 | throughput + resilience; two sessions with divergent instructions | flood capacity; one authoritative session | #1562, `release-on-push.yml`, `CONSOLIDATION.md` | — | — | — | surge "NOT DEMONSTRATED"; report 35 min late; surge investigations stopped by audit interruption; then suspended | all surge items; 12-h report UNKNOWN | — | watch workflow still self-perpetuating in repo at HEAD | suspended before demonstration |
+
+Detail files: [instruction-fidelity.md](instruction-fidelity.md) · [finish-the-job-ralph.md](finish-the-job-ralph.md) ·
+[engineering-connector.md](engineering-connector.md) · [referee-and-judging.md](referee-and-judging.md) ·
+[black-box-and-coverage.md](black-box-and-coverage.md) · [failure-memory.md](failure-memory.md) ·
+[factory-repair-path.md](factory-repair-path.md) · [coordinator.md](coordinator.md) ·
+[execution-reliability.md](execution-reliability.md) · [brain-architecture-program.md](brain-architecture-program.md) ·
+[durable-continuation.md](durable-continuation.md) · [autonomous-engineering.md](autonomous-engineering.md) ·
+[surge-consolidation-suspension.md](surge-consolidation-suspension.md) · [evolution-loop.md](evolution-loop.md) ·
+[meta-pattern.md](meta-pattern.md)
+
+Independent refereeing and judging (§111 hidden cases, §117 committee, §127 blind review, independent-subagent
+audits) is analysed across rows 4, 5, 8, 9 in [referee-and-judging.md](referee-and-judging.md).
+
+## Open items for this folder (UNKNOWN until read from primary sources)
+
+- Outcome of Deploys 47033276333 (b25de19) and 47042802741 (fe20995) and later: whether any release-03 correction is
+  serving.
+- Whether `engineering-watch.yml` was disabled at suspension and whether ticks/commissions continued.
+- Counts of `engineering_interventions`, improvement candidates KEPT / ADOPT, failure-memory VERIFIED / REOPENED on
+  production.
+- Per-requirement status of the 175 brain-architecture requirements.
+
+## Owner's §5 list → where each corrective attempt is analysed
+
+| Owner's item | File(s) |
+|---|---|
+| Instruction enforcement | `instruction-fidelity.md`, `finish-the-job-ralph.md`, `engineering-connector.md` |
+| Independent refereeing | `referee-and-judging.md`, `instruction-fidelity.md` |
+| Failure memory | `failure-memory.md` |
+| Automatic corrective assignments | `factory-repair-path.md`, `evolution-loop.md`, `coordinator.md` |
+| Research tooling | `../01-history/opportunity-glass-ball.md` §3 "Research toolkit history" (the toolkit was built by the research-system program, not as a corrective program) |
+| Scheduling improvements | `execution-reliability.md`, `../01-history/infrastructure-history.md` §D, §J |
+| Coordinator improvements | `coordinator.md` |
+| Durable continuation attempts | `durable-continuation.md` |
+| Autonomous engineering | `autonomous-engineering.md` |
+| Mechanical enforcement | `finish-the-job-ralph.md` (Ralph Loop, ledger), `engineering-connector.md` (engineering-guard hook), `black-box-and-coverage.md` |
+| Coverage-by-construction | `black-box-and-coverage.md` |
+| Adversarial verification | `black-box-and-coverage.md`, `referee-and-judging.md` |
+| Infrastructure resilience | `surge-consolidation-suspension.md`, `../01-history/infrastructure-history.md` |
+| Engineering surge | `surge-consolidation-suspension.md` |
+
+Each row in the table above records the problem it was intended to solve, why it was selected, what was implemented, paths affected and not affected, tests, claims, production outcome, unmet responsibilities, recurrence, and added complexity.

@@ -1,0 +1,45 @@
+# Work record: Brain final investigation
+
+The append-only log of what was done, when, and by whom. Newest entries go at the bottom.
+
+## How to resume (read this first after any interruption)
+
+1. Read `release-01.md`, the owner's initialization text, verbatim. Also read `release-02.md` (the master packet) if it exists.
+2. Read `README.md`, the index and the current phase, and `CONVENTIONS.md`, the evidence labels.
+3. Read this file's newest entry. It says what is done, what is in flight and what comes next.
+4. Re-establish the toolkit from `10-experiments/TOOLKIT.md`:
+   - `git fetch --unshallow`
+   - `npm ci`
+   - `claude plugin install superpowers@claude-plugins-official`
+   - the clones listed in `07-external-references/ACCESS.md`
+5. The branch is `claude/brain-final-investigation-i8u245`. Everything is pushed after each phase.
+
+## 2026-12-03: initialization (session_01QF5Tk9KWVMzf3QW4uAxnth)
+
+- **06:5x UTC.** Received the owner's initialization assignment and saved it verbatim as `release-01.md`.
+  - The canonical tip was `b2cec43`.
+  - The checkout was shallow (261 commits) and was unshallowed to 5,883 commits.
+- **Workspace created** at `objectives/programs/brain-final-investigation/`:
+  - 14 numbered sections
+  - `CONVENTIONS.md`, which labels evidence as FACT, REPORTED, INFERENCE, HYPOTHESIS or UNKNOWN
+- **Seven read-only compilation agents launched in parallel**, one per evidence area:
+  - planning glass ball (history and chain)
+  - opportunity glass ball (history and chain)
+  - corrective-attempt programs
+  - infrastructure and execution substrate
+  - cross-system failure chronology
+  - git, PR and deploy statistics
+  - external references
+- None of the agents modifies code or queries production.
+- **07:02–07:15 UTC: light production reading.** Results are in `06-production-state/reading-2026-12-03T0712Z.md`.
+  - The coordinator status read timed out at 60 s under database saturation and was not repeated.
+- **Toolkit established.** Recorded in `10-experiments/TOOLKIT.md`.
+  - `npm ci` was run.
+  - The Superpowers 7.0.2 plugin was installed. The settings enabled it, but it had been missing from the container.
+- **Not done, by instruction:**
+  - no solution selected
+  - no production change
+  - no session interrupted. The surge session, PR #1565, is still active; see `00-governing/README.md`.
+- 07:00–08:2x UTC: all seven agents completed; outputs reviewed and committed. Lead session wrote the index (`README.md`), preliminary observations, technical-vs-intelligence classification and hypotheses H1–H15. PR #1567 (docs only) opened against `production`.
+- Gaps carried into the master-packet phase (not blockers): Deploy failures not classified per job; git fix/capability split not hand-validated; DB-side measures (pool size, tier, `pg_stat_statements`) not read; coordinator status unread (timed out); serving revision unknown; whether `engineering-watch.yml` is disabled in GitHub unknown.
+- Next on master packet: save it verbatim as `release-02.md`; map its demands onto H1–H15; run the read-only experiments first (H2 trace, H7 transaction table, H15 invariant table, H6 cause/catch tally, H9 deploy classification) before any change.
