@@ -96,6 +96,23 @@ describe('assessing the canonical Postgres suite (pure)', () => {
     expect(assessReleaseLane({ runs: [run(1, 'a1', 'cancelled', 0, 'm')], failures: {} }).state).toBe('UNKNOWN');
   });
 
+  it('a red run whose failure list the forge truncated is never read as excluding a test it did not list', () => {
+    const v = assessReleaseLane({
+      runs: [
+        run(1, 'a1', 'success', 0, 'Merge pull request #40 from x/a'),
+        run(2, 'b2', 'failure', 10, 'Merge pull request #41 from x/b'),
+        run(3, 'c3', 'failure', 20, 'Merge pull request #42 from x/c'),
+      ],
+      // Run 2 broke more tests than the forge keeps annotations for, so tests/z.test.ts is not among those it listed.
+      failures: { 2: ['tests/other.test.ts'], 3: ['tests/z.test.ts'] },
+      incomplete: [2],
+    });
+    const b = v.breakages[0]!;
+    expect(b.tests).toEqual(['tests/z.test.ts']);
+    expect(b.lastPassedSha).toBe('a1');
+    expect(b.breaking).toMatchObject({ pr: 41 });
+  });
+
   it('a red run whose failures could not be read is never read as excluding a test, so the range only widens', () => {
     const v = assessReleaseLane({
       runs: [
@@ -126,7 +143,11 @@ const ghRun = (id: number, sha: string, conclusion: string | null, minutesAgo: n
   created_at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
   head_commit: { message: `Merge pull request #${pr} from Peyday007/branch-${pr}`, author: { name: author } },
 });
-const shardJob = (shard: number, conclusion: string) => ({ name: `The whole suite, against Postgres (shard ${shard}/8)`, status: 'completed', conclusion });
+const shardJob = (id: number, shard: number, conclusion: string) => ({ id, name: `The whole suite, against Postgres (shard ${shard}/8)`, status: 'completed', conclusion });
+// What the suite's `--reporter=github-actions` leaves on a red shard's check run, as the forge returns it: one failure
+// annotation per failed test (its file, relative to the repository), plus the runner's own exit-code annotation.
+const testAnnotation = (path: string, title: string) => ({ path, start_line: 12, end_line: 12, annotation_level: 'failure', title, message: 'AssertionError: expected false to be true' });
+const exitAnnotation = { path: '.github', start_line: 1, end_line: 1, annotation_level: 'failure', title: '', message: 'Process completed with exit code 1.' };
 
 describe('the coordinator reads the canonical suite and routes a red one (SYNTHETIC journey)', () => {
   const saved = { token: process.env['BRAIN_FORGE_TOKEN'], base: process.env['BRAIN_FORGE_API_BASE'] };
@@ -151,12 +172,21 @@ describe('the coordinator reads the canonical suite and routes a red one (SYNTHE
       ghRun(103, 'e3e3e3e3cccccccccccccccccccccccccccccccc', 'failure', 30, 1520, 'session-c'),
       { ...ghRun(900, 'ffff', 'success', 20, 1, 'x'), name: 'Deploy' },
     ];
-    const jobs: Record<string, unknown[]> = { '102': [shardJob(3, 'failure'), shardJob(4, 'success')], '103': [shardJob(3, 'failure'), shardJob(4, 'success')] };
+    // tests/coordinator.test.ts is in shard 3 on d7d8f57 and in shard 4 on e3e3e3e: vitest assigns files to shards by
+    // hashed position, so a merge that adds or removes any test file moves others between shards. The failing TEST is
+    // the identity that survives; a shard name is not.
+    const jobs: Record<string, unknown[]> = { '102': [shardJob(5102, 3, 'failure'), shardJob(6102, 4, 'success')], '103': [shardJob(5103, 3, 'success'), shardJob(6103, 4, 'failure')] };
+    const annotations: Record<string, unknown[]> = {
+      '5102': [testAnnotation('tests/coordinator.test.ts', 'tests/coordinator.test.ts > the coordinator > routes once'), exitAnnotation],
+      '6103': [testAnnotation('tests/coordinator.test.ts', 'tests/coordinator.test.ts > the coordinator > routes once'), exitAnnotation],
+    };
     const pulls = [{ number: 1518, user: { login: 'planning-session' }, title: 'coordinator: x', merge_commit_sha: 'd7d8f57bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', merged_at: new Date().toISOString(), base: { ref: 'production' } }];
     const routes = (runs: unknown[]) => (p: string): Reply | null => {
       if (p.startsWith('/repos/Peyday007/V5/actions/runs?')) return { status: 200, body: { total_count: runs.length, workflow_runs: p.includes('page=1') ? runs : [] } };
       const m = /^\/repos\/Peyday007\/V5\/actions\/runs\/(\d+)\/jobs/.exec(p);
       if (m) return { status: 200, body: { jobs: jobs[m[1]!] ?? [] } };
+      const a = /^\/repos\/Peyday007\/V5\/check-runs\/(\d+)\/annotations/.exec(p);
+      if (a) return { status: 200, body: annotations[a[1]!] ?? [] };
       if (p.startsWith('/repos/Peyday007/V5/pulls?')) return { status: 200, body: pulls };
       return null;
     };
@@ -167,7 +197,10 @@ describe('the coordinator reads the canonical suite and routes a red one (SYNTHE
     expect(f!.detail).toContain('#1518');
     expect(f!.detail).toContain('planning-session');
     expect(f!.detail).toContain('DETERMINISTIC');
-    expect(f!.detail).toContain('The whole suite, against Postgres (shard 3/8)');
+    // The failing test is recorded, not the shard that happened to hold it, and one breakage spans both commits.
+    expect(f!.detail).toContain('Failing: tests/coordinator.test.ts');
+    expect(f!.detail).not.toContain('shard');
+    expect(first.view.findings.filter((x) => x.subject.includes('CANONICAL_SUITE_RED'))).toHaveLength(1);
     expect(f!.nextAction).toContain('planning-session');
     expect(first.routed).toContain(f!.key);
     // Routed once: the next pass on the same red suite routes nothing new for it.

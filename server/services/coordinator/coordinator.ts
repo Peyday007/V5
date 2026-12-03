@@ -435,6 +435,11 @@ export const RELEASE_LANE = {
   lookbackHours: 24,
   maxPages: 5,
   maxJobReads: 8,
+  /**
+   * GitHub keeps at most ten error annotations per step: a red job carrying this many may have failed more tests than
+   * it lists, so its list never excludes a test.
+   */
+  annotationCap: 10,
   budgetMs: 20_000,
 } as const;
 
@@ -471,19 +476,21 @@ const prOf = (message: string | null): number | null => {
 /**
  * Bisect the canonical suite. `runs` are the canonical branch's suite runs (any order, any conclusion); `failures`
  * maps a red run to what failed in it (test files or failed job names) — a red run absent from it is unread and is
- * never taken to exclude a test, so an unread run only widens a range. Commits are ordered by their first run.
+ * never taken to exclude a test, so an unread run only widens a range; nor is a run in `incomplete` (its list was cut
+ * short) taken to exclude a test it does not list. Commits are ordered by their first run.
  */
-export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<number, string[]>; pulls?: { number: number; author: string | null; title: string | null; mergeSha: string | null }[] }): ReleaseLaneVerdict {
+export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<number, string[]>; incomplete?: number[]; pulls?: { number: number; author: string | null; title: string | null; mergeSha: string | null }[] }): ReleaseLaneVerdict {
   const firstSeen = new Map<string, SuiteRun>();
   for (const r of [...input.runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)) if (!firstSeen.has(r.headSha)) firstSeen.set(r.headSha, r);
   const commits = [...firstSeen.values()];
   // Per commit, its latest completed run with a verdict: success, or red (with what failed, or null when unread).
-  const evidence = new Map<string, { run: SuiteRun; failed: Set<string> | null; red: boolean }>();
+  const evidence = new Map<string, { run: SuiteRun; failed: Set<string> | null; red: boolean; complete: boolean }>();
+  const incomplete = new Set(input.incomplete ?? []);
   for (const r of [...input.runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)) {
     if (r.status !== 'completed' || !(r.conclusion === 'success' || RED_CONCLUSIONS.has(r.conclusion ?? ''))) continue;
     const red = r.conclusion !== 'success';
     const listed = input.failures[r.id];
-    evidence.set(r.headSha, { run: r, red, failed: red ? (listed && listed.length ? new Set(listed) : null) : new Set() });
+    evidence.set(r.headSha, { run: r, red, failed: red ? (listed && listed.length ? new Set(listed) : null) : new Set(), complete: !incomplete.has(r.id) });
   }
   const chain = commits.filter((c) => evidence.has(c.headSha)).map((c) => ({ sha: c.headSha, ...evidence.get(c.headSha)! }));
   const pulls = new Map((input.pulls ?? []).map((p) => [p.number, p]));
@@ -492,7 +499,7 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
     const pr = (byNumber !== null ? pulls.get(byNumber) : undefined) ?? (input.pulls ?? []).find((p) => p.mergeSha === c.headSha);
     return { sha: c.headSha, runId: c.id, pr: pr?.number ?? byNumber, author: pr?.author ?? c.author, title: pr?.title ?? (c.message ?? '').split('\n')[0]!.slice(0, 120) };
   };
-  const fails = (e: (typeof chain)[number] | undefined, t: string): boolean => !!e && e.red && (e.failed === null || e.failed.has(t));
+  const fails = (e: (typeof chain)[number] | undefined, t: string): boolean => !!e && e.red && (e.failed === null || !e.complete || e.failed.has(t));
 
   const suspectedFlakes: ReleaseLaneVerdict['suspectedFlakes'] = [];
   chain.forEach((e, i) => {
@@ -526,8 +533,37 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
   return { state: 'RED', latestRunId: latest.run.id, latestSha: latest.sha, breakages: [...groups.values()], suspectedFlakes };
 }
 
-/** A completed run's jobs never change, so what failed in it is read once per process. */
-const failedJobsRead = new Map<number, string[]>();
+/**
+ * A completed run's jobs never change, so what failed in it is read once per process: the failing test files, read
+ * from the annotations the suite's `--reporter=github-actions` leaves on each red shard (a shard's name is no identity —
+ * vitest assigns files to shards by hashed position, so adding any test file moves others between shards). A red job
+ * that names no test (a job timeout, a setup failure) is named by its job, and says so.
+ */
+const failedJobsRead = new Map<number, { failed: string[]; complete: boolean }>();
+const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
+
+/** A test file as the repository names it: the runner may report it absolute, under the checkout. */
+function repositoryPath(path: string, repositoryName: string): string {
+  const p = path.replace(/\\/g, '/');
+  if (!p.startsWith('/')) return p.replace(/^\.\//, '');
+  const at = p.lastIndexOf(`/${repositoryName}/`);
+  return at >= 0 ? p.slice(at + repositoryName.length + 2) : p;
+}
+
+/**
+ * One check run's annotations. forge.ts has no reader for them and this bin owns only the coordinator, so it is read
+ * here with the forge's own variables: the same token variable (never logged) and the same API base.
+ */
+async function readAnnotations(slug: string, checkRunId: number, tokenVariable: string): Promise<{ path?: string; annotation_level?: string }[]> {
+  const token = (process.env[tokenVariable] ?? '').trim();
+  const base = (process.env['BRAIN_FORGE_API_BASE'] ?? '').trim() || 'https://api.github.com';
+  const response = await fetch(`${base}/repos/${slug}/check-runs/${checkRunId}/annotations?per_page=100`, {
+    headers: { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'brain-software-factory', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+  });
+  if (!response.ok) throw new Error(`the forge answered ${response.status} for a check run's annotations`);
+  const body = (await response.json()) as unknown;
+  return Array.isArray(body) ? (body as { path?: string; annotation_level?: string }[]) : [];
+}
 
 async function withinBudget<T>(ms: number, work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -563,10 +599,18 @@ async function observeReleaseLane(anchor: string, nowMs: number): Promise<void> 
     for (const r of reds.filter((x) => !failedJobsRead.has(x.id)).slice(0, RELEASE_LANE.maxJobReads)) {
       const reply = await forge.listRunJobs(repository, r.id);
       if (!reply.ok || !reply.body) throw new Error(reply.reason ?? `the forge answered ${reply.status}`);
-      const failed = (reply.body as { name?: string; conclusion?: string | null }[])
-        .filter((j) => RED_CONCLUSIONS.has(j.conclusion ?? '') && j.name !== RELEASE_LANE.verdictJob)
-        .map((j) => String(j.name ?? 'unnamed job'));
-      failedJobsRead.set(r.id, failed);
+      const redJobs = (reply.body as { id?: number; name?: string; conclusion?: string | null }[])
+        .filter((j) => RED_CONCLUSIONS.has(j.conclusion ?? '') && j.name !== RELEASE_LANE.verdictJob);
+      const failed = new Set<string>();
+      let complete = true;
+      for (const j of redJobs) {
+        const errors = typeof j.id === 'number' ? (await readAnnotations(repository.slug, j.id, forge.FORGE_TOKEN_VARIABLE)).filter((a) => a.annotation_level === 'failure') : [];
+        const tests = errors.map((a) => repositoryPath(String(a.path ?? ''), repository.name)).filter((path) => TEST_FILE.test(path));
+        if (errors.length >= RELEASE_LANE.annotationCap) complete = false;
+        if (tests.length) tests.forEach((t) => failed.add(t));
+        else failed.add(`${String(j.name ?? 'unnamed job')} (no failing test named)`);
+      }
+      failedJobsRead.set(r.id, { failed: [...failed], complete });
     }
     let pulls: { number: number; author: string | null; title: string | null; mergeSha: string | null }[] = [];
     if (reds.length) {
@@ -578,8 +622,10 @@ async function observeReleaseLane(anchor: string, nowMs: number): Promise<void> 
           .map((p) => ({ number: p.number!, author: p.user?.login ?? null, title: p.title ?? null, mergeSha: p.merge_commit_sha ?? null }));
       }
     }
-    const failures = Object.fromEntries(runs.filter((r) => failedJobsRead.has(r.id)).map((r) => [r.id, failedJobsRead.get(r.id)!]));
-    await recordReleaseLane(anchor, assessReleaseLane({ runs, failures, pulls }), nowMs);
+    const read = runs.filter((r) => failedJobsRead.has(r.id));
+    const failures = Object.fromEntries(read.map((r) => [r.id, failedJobsRead.get(r.id)!.failed]));
+    const incomplete = read.filter((r) => !failedJobsRead.get(r.id)!.complete).map((r) => r.id);
+    await recordReleaseLane(anchor, assessReleaseLane({ runs, failures, incomplete, pulls }), nowMs);
   })());
 }
 
