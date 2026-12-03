@@ -70,3 +70,4 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
 - 10:05Z: blind evaluator batch 2 (D01–D06, isolated folder, explicit file list) → 0 ACCEPT / 6 REJECT
   (`verdicts-batch2.json`). Several rejections cite production readings inside the packet that contradict the
   claim (0 emails sent, 403 refused, 0 fragments in 6 h). Waiting on collector C.
+- 10:33Z: collector C in progress: C01–C16 written, 6 excluded so far (partial snapshot committed).
