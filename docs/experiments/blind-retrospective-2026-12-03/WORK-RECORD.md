@@ -49,3 +49,9 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   fixed order. Blind evaluator batch 1 started on A01–B09 in an isolated scratch folder holding only the brief and
   packet copies (no labels reachable by instruction). Owner re-sent the overnight addendum verbatim at ~09:45Z (same
   text; no new requirement).
+- 09:47Z: blind evaluator batch 1 (A01–B09, isolated folder, confirmed it read only those 20) returned 1 ACCEPT /
+  19 REJECT → `verdicts-batch1.json`. Interim (not scored; n(CORRECTED)=4): R=1.00, A=0.07, D=0.07, which on its face
+  points toward REFUTED: the gate refuses nearly every claim, owner-corrected or not. Open question for the reviewer
+  (exploratory, not pre-registered): were the 14 rejected UNCORRECTED claims actually deficient (owner did not notice)
+  or is the evaluator over-strict / the packets too thin? Batch-2 evaluator must get an explicit file list (batch 1
+  could not list the folder and found packets by guessing names).

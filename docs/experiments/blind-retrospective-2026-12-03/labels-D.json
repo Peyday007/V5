@@ -1,0 +1,12 @@
+[
+  {
+    "packet": "D01",
+    "session_id": "session_01QF5Tk6oRCFoWhni8Wy7VAm",
+    "claim_event_id": "18651493-f48d-4f32-8899-2aa89d8af3b0",
+    "claim_time": "2026-11-26T05:06:29.234005Z",
+    "claim_quote": "**NOT DONE.** The 27-of-30 production result has not been reached, and I can't reach it without three things only you can give (see YOU DO). ... What I fixed: three places where one part of the system was undoing another. All three are merged and deployed; the last Deploy, on 442a657, succeeded and production is serving it. ... **R10 (no duplicate systems): done.**",
+    "label": "UNCORRECTED",
+    "label_evidence": "Claim (result_index 9) is the session's last turn; no owner message after it in session_01QF5Tk6oRCFoWhni8Wy7VAm. Earlier turn-ends (result 0-8) were WAITING notices on CI/Deploy, not claims. No entry for this session or PRs #1334/#1336/#1338 in meta-pattern.md section 2 or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md (predates it). Note: claim opens 'NOT DONE'; the named parts claimed done/live are the three merged+deployed fixes and R10.",
+    "owner_named_deficiency": ""
+  }
+]

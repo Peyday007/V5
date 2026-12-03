@@ -1,0 +1,10 @@
+[
+  {
+    "session_id": "session_01QF5Tk5mRrMqLFcfq41NRou",
+    "reason": "Not collected: claim turn not located within the collection budget. Transcript is very dense (session cost >$128, multiple worker processes); paging backward with kinds=[result] from the last turn (2026-11-26T14:46Z) reached only process result_index 9 (10:31Z) after 6 pages, with an unknown number of earlier turns and processes before it, so the owner's assignment message and the first claim turn were not reached. Exclusion for cost, decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk5NBNTchKMwPJPQFEc",
+    "reason": "Not collected: claim turn not located within the collection budget. Multi-day transcript (session cost >$246, work started 2026-11-24 per its own turn-ends, several worker processes); the newest result page (2026-11-26T09:36Z) is process result_index 0 of a late process, so reaching the owner's assignment and the first claim would require paging back across days of dense events. Exclusion for cost, decided without reading any post-claim owner message."
+  }
+]
