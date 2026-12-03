@@ -47,7 +47,11 @@ Labels:
 2. A plan's author still makes repairable structural errors that only the gate catches. The cash timing of fees and the decisive unknowns are the recurring ones.
 3. [UNKNOWN] Whether the three judgment-only defect classes (UI-3, UI-4, SA-3) are caught by the independent reviewer on a real revision. No seeded case has been run yet.
 
-**Current corrective work:** finding why the two PLAN_CONTINUE items are not dispatched to the idle routines (rule 4A: it directly blocks planning).
+**Current corrective work (rule 4A: it directly blocks planning).**
+- [FACT] Cause found: brain-only mode hands a goal's planning work to a routine only when the goal is "owner-directed". `ownerDirectedGoalIdsSql` (`server/domain/binPurpose.ts`) requires an owner user **and a numeric target**.
+- [FACT] The fresh starter goals have neither. #1518 queued their "construct the first plan" work, but the dispatch rule can never hand it to anyone.
+- [FACT] This is the same failure as PLAN-REVIEW-DISPATCH-001 on 11-30, which was patched by hard-coding one goal id.
+- Repair in progress: admit a live goal's planning work, and only its planning work, regardless of target, with a regression test that fails on the old code. A targetless goal's research packets stay restricted.
 
 **Verified improvements this period:** none new on production since 12-02 (the six repairs above).
 
