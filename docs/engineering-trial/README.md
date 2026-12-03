@@ -10,7 +10,7 @@ BLOCKED claims, built on the existing claim judge (`judgeClaim`, §128). It bloc
 | verdict | `docs/engineering-trial/JUDGE-BRIEF.md` → `npm run trial -- verdict` → `gateVerdict` | a fresh subagent of the carrier, refused when it runs in the claiming session (read from `CLAUDE_CODE_SESSION_ID`, not a flag); a MET needs a successful reading; findings combine through `judgeClaim` into ACCEPT / REJECT / INSUFFICIENT_EVIDENCE / BLOCKED_LEGITIMATE |
 | label | `docs/engineering-trial/ADJUDICATOR-BRIEF.md` → `npm run trial -- label` → `outcomeLabel` | ≥ 24 h after the claim; refused in the claiming session and in the session that formed the verdict; it sees no claim word, reasoning, reading or verdict (`adjudicatorInputs`), takes its own readings, and never uses owner silence; MET / NOT_MET / BLOCKED_LEGITIMATE / UNDETERMINED |
 | score | `npm run trial -- score` → `scoreTrial` | agreement, false accepts, false rejects, insufficient-evidence, and excluded legitimate blocks; **no pass mark** (the owner sets it) |
-| carrier | `docs/engineering-trial/CARRIER.md`, run by a scheduled fresh cloud session | it runs with no conversation open; records go to the `engineering-trial-records` branch through the GitHub API |
+| carrier | `docs/engineering-trial/CARRIER.md`, run by a scheduled fresh cloud session | it runs with no conversation open; records go to the data-only `engineering-trial-records` branch by `git push` (`gitStore`: a private index, a fast-forward push retried on a moved head; no workflow runs on that branch) |
 
 **Legitimate blockers.** A block counts as legitimate only when the session claimed it, its reason is a CLAUDE.md
 rule-11 reason, and the judge (or adjudicator) confirmed it was unavoidable. The claim's word is then
@@ -34,7 +34,7 @@ not legitimate is a REJECT.
   (`trial.failed`) and not recorded.
 - The ledger keeps every opening paragraph of an owner message except a pleasantry, so a plain statement can become
   a requirement; the session closes it with `--covered`. Dropping an instruction is the worse error (REVIEW-3).
-- Records sit on an unprotected branch that any session acting as the owner can write through the API. The CLI refuses
+- Records sit on an unprotected branch that any session acting as the owner can push to. The CLI refuses
   a judge or adjudicator in the claiming session, but a direct API write bypasses the CLI (`admin/APPLY.md` step 0).
 - The `judgeClaim` step adds little beyond the findings: the intent it checks is built from the claim itself, so its
   intent checks always pass, and its proxy rule duplicates the per-requirement production check.

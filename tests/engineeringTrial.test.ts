@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, main, takeReadings } from '../scripts/engineering-trial.ts';
+import { claimFrom, dirStore, due, gitStore, main, takeReadings } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -254,6 +254,36 @@ describe('the CLI over a store', () => {
   it('a check that is not DONE or BLOCKED is not a claim', () => {
     expect(() => claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'WAITING', rows: [] } }, [], { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, T0)).toThrow(/DONE or BLOCKED/);
   });
+});
+
+describe('the records branch is written through git, never through GitHub\'s write APIs (refused by the session proxy)', () => {
+  it('creates the orphan branch, adds files without touching the working tree, and lists and reads them back', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-git-'));
+    const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    const sh = (c: string, cwd: string) => spawnSync('bash', ['-c', c], { cwd, env, encoding: 'utf8' });
+    fs.mkdirSync(path.join(dir, 'remote.git'));
+    sh('git init -q --bare', path.join(dir, 'remote.git'));
+    const a = path.join(dir, 'a');
+    fs.mkdirSync(a);
+    sh(`git init -q -b work && git remote add origin ${path.join(dir, 'remote.git')} && echo x > code.txt && git add -A && git commit -qm code`, a);
+    Object.assign(process.env, { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' });
+    const s = gitStore(a);
+    expect(s.list('claims')).toEqual([]);
+    s.put('claims/c1/claim.json', '{"a":1}\n', 'claim c1');
+    // A second writer, its own clone, adds beside it: neither write is lost.
+    const b = path.join(dir, 'b');
+    fs.mkdirSync(b);
+    sh(`git init -q && git remote add origin ${path.join(dir, 'remote.git')}`, b);
+    gitStore(b).put('claims/c2/claim.json', '{"b":2}\n', 'claim c2');
+    s.put('claims/c1/verdict.json', '{"v":1}\n', 'verdict c1');
+    const fresh = gitStore(b);
+    expect(fresh.list('claims').sort()).toEqual(['c1', 'c2']);
+    expect(fresh.list('claims/c1').sort()).toEqual(['claim.json', 'verdict.json']);
+    expect(JSON.parse(fresh.get('claims/c2/claim.json')!)).toEqual({ b: 2 });
+    // The working tree and its branch are untouched.
+    expect(sh('git status --porcelain && git rev-parse --abbrev-ref HEAD', a).stdout.trim()).toBe('work');
+    expect(sh('git ls-tree -r --name-only refs/trial/engineering-trial-records', a).stdout).toContain('README.md');
+  }, 60_000);
 });
 
 describe('the finish hook records each distinct DONE claim, without changing the check', () => {

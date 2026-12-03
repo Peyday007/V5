@@ -16,6 +16,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial,
@@ -53,40 +54,65 @@ function ghApiTimed(args: string[], timeout: number, input?: string): { ok: bool
   return { ok: r.status === 0, json, out: `${r.stdout}${r.stderr}` };
 }
 
-export function githubStore(repo: string, branch = DATA_BRANCH): Store {
-  const ensureBranch = () => {
-    if (ghApi([`repos/${repo}/branches/${branch}`]).ok) return;
-    // An orphan branch holding only the records: nothing of the code base, nothing a workflow triggers on.
-    const sha = (r: ReturnType<typeof ghApi>, what: string) => {
-      const v = (r.json as { sha?: string } | null)?.sha;
-      if (!r.ok || !v) throw new Error(`cannot create ${branch} (${what}): ${r.out.slice(0, 300)}`);
-      return v;
-    };
-    const tree = sha(ghApi(['-X', 'POST', `repos/${repo}/git/trees`, '--input', '-'], JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Not code; never merged.\n' }] })), 'tree');
-    const commit = sha(ghApi(['-X', 'POST', `repos/${repo}/git/commits`, '--input', '-'], JSON.stringify({ message: 'engineering trial: records branch', tree, parents: [] })), 'commit');
-    const ref = ghApi(['-X', 'POST', `repos/${repo}/git/refs`, '--input', '-'], JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit }));
-    if (!ref.ok && !ghApi([`repos/${repo}/branches/${branch}`]).ok) throw new Error(`cannot create ${branch}: ${ref.out.slice(0, 300)}`);
+/**
+ * The records branch, through git. GitHub's write APIs (contents, git data) are refused through the session proxy;
+ * a git push is not. Each write fetches the branch, adds one file to its tree in a private index, and pushes a
+ * fast-forward commit; a push another writer beat is retried on the new head. Nothing touches the working tree.
+ */
+export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH): Store {
+  const g = (args: string[], env: Record<string, string> = {}, input?: string) => {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', input, timeout: 60_000, env: { ...process.env, ...env }, maxBuffer: 32 << 20 });
+    return { ok: r.status === 0, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() };
+  };
+  const ref = `refs/trial/${branch}`;
+  const fetch = () => {
+    const r = g(['fetch', '-q', '--no-tags', remote, `+refs/heads/${branch}:${ref}`]);
+    return r.ok ? g(['rev-parse', ref]).out : null;
+  };
+  let head: string | null | undefined;
+  const at = () => (head === undefined ? (head = fetch()) : head);
+  const root0 = () => {
+    // The branch does not exist yet: an orphan commit holding only a README.
+    const blob = g(['hash-object', '-w', '--stdin'], {}, '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Data only; never merged; no workflow runs on it.\n').out;
+    const tree = g(['mktree'], {}, `100644 blob ${blob}\tREADME.md\n`).out;
+    return g(['commit-tree', tree, '-m', 'engineering trial: records branch']).out;
   };
   return {
     get: (p) => {
-      const r = ghApi([`repos/${repo}/contents/${p}?ref=${branch}`]);
-      const j = r.json as { content?: string } | null;
-      return r.ok && j?.content ? Buffer.from(j.content, 'base64').toString('utf8') : null;
+      const h = at();
+      if (!h) return null;
+      const r = g(['show', `${h}:${p}`]);
+      return r.ok ? r.out + '\n' : null;
     },
     put: (p, text, message) => {
-      ensureBranch();
-      // Concurrent writers move the branch head; the contents API refuses a stale write, so retry a few times.
-      for (let i = 0; i < 4; i++) {
-        const cur = ghApi([`repos/${repo}/contents/${p}?ref=${branch}`]);
-        const sha = cur.ok ? (cur.json as { sha?: string }).sha : undefined;
-        const r = ghApi(['-X', 'PUT', `repos/${repo}/contents/${p}`, '--input', '-'], JSON.stringify({ message, branch, content: Buffer.from(text).toString('base64'), ...(sha ? { sha } : {}) }));
-        if (r.ok) return;
-        if (i === 3) throw new Error(`write ${p} failed: ${r.out.slice(0, 300)}`);
+      for (let i = 0; i < 5; i++) {
+        head = fetch();
+        const parent = head ?? root0();
+        const idx = path.join(os.tmpdir(), `trial-index-${process.pid}-${Date.now()}`);
+        const env = { GIT_INDEX_FILE: idx };
+        try {
+          g(['read-tree', parent], env);
+          const blob = g(['hash-object', '-w', '--stdin'], {}, text).out;
+          g(['update-index', '--add', '--cacheinfo', `100644,${blob},${p}`], env);
+          const tree = g(['write-tree'], env).out;
+          const commit = g(['commit-tree', tree, '-p', parent, '-m', message]).out;
+          const pushed = g(['push', '-q', remote, `${commit}:refs/heads/${branch}`]);
+          if (pushed.ok) {
+            head = commit;
+            g(['update-ref', ref, commit]);
+            return;
+          }
+          if (i === 4) throw new Error(`write ${p} failed: ${pushed.err.slice(0, 300)}`);
+        } finally {
+          fs.rmSync(idx, { force: true });
+        }
       }
     },
     list: (dir) => {
-      const r = ghApi([`repos/${repo}/contents/${dir}?ref=${branch}`]);
-      return r.ok && Array.isArray(r.json) ? (r.json as { name: string }[]).map((e) => e.name) : [];
+      const h = at();
+      if (!h) return [];
+      const r = g(['ls-tree', '--name-only', `${h}:${dir}`]);
+      return r.ok ? r.out.split('\n').filter(Boolean) : [];
     },
   };
 }
@@ -102,7 +128,7 @@ export function storeFor(root: string): Store {
   if (process.env['ENGINEERING_TRIAL_STORE']) return dirStore(process.env['ENGINEERING_TRIAL_STORE']);
   const repo = repoOf(root);
   if (!repo) throw new Error('no repository: set FINISH_JOB_REPO or ENGINEERING_TRIAL_STORE');
-  return githubStore(repo);
+  return gitStore(root);
 }
 
 const read = <T>(s: Store, p: string): T | null => {
