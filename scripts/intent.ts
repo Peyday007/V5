@@ -20,6 +20,9 @@
  * the same digests (admin `intent show`, `brain_intent_status`).
  */
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { auditIntent, currentVersion, headerOf, judgeClaim, nextIntentVersion, refereeVerdict, type Claim, type EvidenceKind, type IntentHeader, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
 import { runCorpus } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from '../server/services/intent/registry.ts';
@@ -67,29 +70,36 @@ const PRODUCTION_WORDS = /\bproduction\b|\blive\b|\bserves?\b|\bserving\b/i;
 const OPERATION_WORDS = /\bdemonstrat|\bresum(?:e|es|ed|ing)\b/i;
 export const EXEMPTIONS_FILE = 'objectives/intents/evidence-exemptions.json';
 
-/** The sentence alone: no list marker, no lead-in the ledger carried before it, one space, lower case, no final stop. */
+/**
+ * The digest of the reviewed exemption list. A list that differs is not used (no sentence is exempt) and the gate
+ * refuses, so changing what the gate exempts takes a change to this line too — a reviewed code change, never a quiet
+ * data edit by the session the gate judges (third independent review, 2026-12-03).
+ */
+export const EXEMPTIONS_SHA256 = '44327d69cf69bbc9266fc5fd993fe3b502d0afd4b4cf0de4d3209b927a8ed5c1';
+
+/** The sentence as written: a list marker, spacing, case and final punctuation aside. A lead-in is part of it. */
 export function exemptionKey(text: string): string {
-  const ENUM = /^(?:[-*•]|\d+[.)])\s+/;
-  let t = text.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(ENUM, '');
-  const m = /^([^:]{1,80}):\s+(.+)$/.exec(t);
-  // A lead-in that itself names production or a demonstration is part of the demand and is never stripped.
-  if (m && /^[A-Z0-9-]/.test(m[2]!) && !PRODUCTION_WORDS.test(m[1]!) && !OPERATION_WORDS.test(m[1]!)) t = m[2]!.replace(ENUM, '');
-  return t.toLowerCase().replace(/[.!?]+$/, '');
+  return text.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '').toLowerCase().replace(/[.!?]+$/, '');
 }
 
-let exemptions: Map<string, 'REPORT' | 'CONSTRAINT'> | null = null;
-function exemptionsOf(root = process.cwd()): Map<string, 'REPORT' | 'CONSTRAINT'> {
+/** Resolved from this file, not from the working directory. */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let exemptions: { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } | null = null;
+export function exemptionsOf(): { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } {
   if (exemptions) return exemptions;
-  const file = `${root}/${EXEMPTIONS_FILE}`;
-  const rows = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { exemptions: { text: string; ask: 'REPORT' | 'CONSTRAINT'; why: string }[] }).exemptions : [];
-  exemptions = new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask]));
-  return exemptions;
+  const file = path.join(REPO_ROOT, EXEMPTIONS_FILE);
+  if (!fs.existsSync(file)) return (exemptions = { map: new Map(), problem: `${EXEMPTIONS_FILE} is missing; no requirement is exempt` });
+  const bytes = fs.readFileSync(file);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (digest !== EXEMPTIONS_SHA256) return (exemptions = { map: new Map(), problem: `${EXEMPTIONS_FILE} differs from its reviewed digest (${digest.slice(0, 12)} ≠ ${EXEMPTIONS_SHA256.slice(0, 12)}); no requirement is exempt until the change is reviewed and the digest in scripts/intent.ts updated` });
+  const rows = (JSON.parse(bytes.toString('utf8')) as { exemptions: { text: string; ask: 'REPORT' | 'CONSTRAINT'; why: string }[] }).exemptions;
+  return (exemptions = { map: new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask])), problem: null });
 }
 
 export function requirementAsk(text: string): RequirementAsk {
   const prod = PRODUCTION_WORDS.test(text);
   if (!prod && !OPERATION_WORDS.test(text)) return 'NONE';
-  const exempt = exemptionsOf().get(exemptionKey(text));
+  const exempt = exemptionsOf().map.get(exemptionKey(text));
   if (exempt) return exempt;
   return prod ? 'PRODUCTION' : 'OPERATIONAL';
 }
@@ -147,6 +157,8 @@ export const semanticPath = (root: string, session: string) => `${root}/.claude/
 
 export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
+  const listProblem = exemptionsOf().problem;
+  if (listProblem) refusals.push(`exemptions: ${listProblem}`);
   // The intent the ledger answers: declared, or read from its own words.
   const found = ledgerIntent(ledger, intents);
   const declared = ledger.intent ?? (found ? headerOf(found.bound) : null);

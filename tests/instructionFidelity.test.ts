@@ -4,6 +4,7 @@
  * textual test a model cannot pass with its own words; the historical regression corpus is refused and its valid
  * controls pass; the independent audit reads the owner's words first; the finish gate refuses stale and proxy DONE.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
@@ -22,7 +23,7 @@ import {
 } from '../server/domain/instructionFidelity.ts';
 import { CORPUS, runCorpus, soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, chainsFromRegistry, envelopeIntent, readRegistry } from '../server/services/intent/registry.ts';
-import { EXEMPTIONS_FILE, exemptionKey, finishGate, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
+import { EXEMPTIONS_FILE, EXEMPTIONS_SHA256, exemptionKey, exemptionsOf, finishGate, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
 import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
 import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
 
@@ -258,9 +259,18 @@ describe('what a requirement asks for decides its evidence, not an isolated word
       'Report the demonstrated continuation across independent sessions.', '- Whether the release resumed correctly across sessions.', 'Never accept a claim that was not demonstrated.',
       'Whether the work resumed in a new session.', '- How the carrier resumes work after an interruption.',
       'Acceptance demonstration: - What was independently demonstrated.',
+      // A lead-in the list never reviewed is part of the sentence (third review, 2026-12-03): no collision.
+      'Show on the deployed site: What outcomes were demonstrated.', 'Demo on fly.dev: - What has been directly demonstrated.',
+      'Instead of reporting, show it working: What was independently demonstrated.',
     ].map((t): [string, RequirementAsk] => [t, 'OPERATIONAL']),
+    ['Ensure the opposite of this old rule: Do not integrate them into production yet.', 'PRODUCTION'],
   ];
   it.each([...exempt, ...strict])('%s → %s', (text, ask) => expect(requirementAsk(text)).toBe(ask));
+
+  it('uses the exemption list only at its reviewed digest', () => {
+    expect(createHash('sha256').update(fs.readFileSync(EXEMPTIONS_FILE)).digest('hex')).toBe(EXEMPTIONS_SHA256);
+    expect(exemptionsOf().problem).toBeNull();
+  });
 
   it('exempts only reviewed sentences: each entry carries its review, and none is a sentence the reviews held strict', () => {
     const { exemptions } = JSON.parse(fs.readFileSync(EXEMPTIONS_FILE, 'utf8')) as { exemptions: { text: string; ask: string; why: string }[] };

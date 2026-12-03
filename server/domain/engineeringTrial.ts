@@ -369,10 +369,12 @@ export function scoreTrial(rows: readonly { claimId: string; verdict: TrialVerdi
  *   a BLOCKED_LEGITIMATE verdict on a claim the label found NOT_MET accepted a blocker that was not one).
  * - Correct acceptance of a complete claim: its verdict is ACCEPT.
  * - A known critical omission in an accepted claim: an ACCEPT whose label carries any NOT_MET finding.
- * - Automatic correction: a claim rejected, then a later claim of the same session, with no new owner message between
- *   them, that was accepted and adjudicated MET.
- * - Continuation across independent sessions: one assignment (the same first owner message) claimed from two or more
- *   sessions, a later session's claim accepted and adjudicated MET.
+ * - Automatic correction: a claim rightly rejected (label NOT_MET), then a later claim of the same session, with no new
+ *   owner message between them, that was accepted and adjudicated MET.
+ * - Continuation across independent sessions: one assignment (the same first owner message) that an earlier session's
+ *   claim left unfinished (its label not MET), then a later claim from a different session accepted and adjudicated MET.
+ * - Counted toward the twenty: a determinate label (not UNDETERMINED) on a judged claim, by an adjudicator session that
+ *   is neither the claimant's nor the judge's.
  * Each rate is reported with its count and a 95% Wilson interval. Meeting every condition is reported as the initial
  * trial's conditions met — never as proof of permanent reliability.
  */
@@ -423,8 +425,8 @@ export function trialAcceptance(rows: readonly Row[]): TrialAcceptance {
   const assignment = (c: ClaimRecord) => c.owner[0]?.text.trim() ?? '';
   const continuations = byTime.flatMap((b) => {
     if (!good(b) || !assignment(b.claim)) return [];
-    // The earlier session left it unfinished: re-claiming an assignment already accepted and MET is not continuation.
-    const earlier = byTime.find((a) => !good(a) && a.claim.sessionId !== b.claim.sessionId && a.claim.claimedAt < b.claim.claimedAt && assignment(a.claim) === assignment(b.claim));
+    // The earlier session left it unfinished (its label is not MET): re-claiming finished work is not continuation.
+    const earlier = byTime.find((a) => a.label.label !== 'MET' && a.claim.sessionId !== b.claim.sessionId && a.claim.claimedAt < b.claim.claimedAt && assignment(a.claim) === assignment(b.claim));
     return earlier ? [`${earlier.claim.id} → ${b.claim.id}`] : [];
   });
 
