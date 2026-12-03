@@ -22,6 +22,8 @@ import {
   type OutreachRecord,
 } from '../server/services/goals/evidenceAuthority.ts';
 import { GOAL_10K_RECORD } from './fixtures/goal10k.ts';
+import { evaluateGoalPortfolio, measuredReplyInterval } from '../server/services/goals/portfolio.ts';
+import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 
 const withCampaign = (c: OutreachCampaignRecord): OutreachRecord => ({
   sent: GOAL_10K_RECORD.sent + c.sent,
@@ -90,5 +92,66 @@ describe('the reading names whose campaigns it measured', () => {
     expect(a.authority).toBe('CONTEXT_ONLY');
     expect(a.answers).not.toMatch(/how the owner's earlier campaigns performed/);
     expect(a.answers).toMatch(/Brain's own and the owner's earlier ones/);
+  });
+});
+
+/*
+ * Review finding F1 on 9a742fb: the assessment judged Brain's subset COMPARABLE, but both callers built the reply
+ * interval — and the floor applied as FLOOR_OF_RANGE — from the whole workspace (4896 sent, 404 bounced: 8.25%,
+ * over LIST_DEFECT_BOUNCE), labelled "measured on a sound list for a comparable offer". What a plan receives must be
+ * the record the authority was judged on.
+ */
+describe('what a plan receives is the record the authority was judged on', () => {
+  const fixed = (value: number): ModelInput => ({ value, low: value, high: value, provenance: 'EVIDENCE', source: null, note: '' });
+  const swept = (low: number, high: number): ModelInput => ({ value: null, low, high, provenance: 'UNKNOWN', source: null, note: '' });
+  const opening = (id: string, respond: ModelInput, index: number): ModelledOpportunity => ({
+    opportunity: { id, title: `Opening ${id}` } as ModelledOpportunity['opportunity'],
+    index, tier: 'QUALIFIED', repeatable: true, price: fixed(1500), capital: fixed(60), hours: fixed(2), daysToCash: fixed(3), close: fixed(0.2),
+    respond, directCost: fixed(100), volume: fixed(500), agreed: false, agreedValue: 0, agreedDeals: 0, fulfilledBy: null, competitiveAward: false,
+  });
+  const limits = { remaining: 10_000, daysLeft: 24, capitalCeiling: 3000, beforeProof: 375, perWeek: 750, resources: '40 emails a day', worlds: 1500, seed: 7 };
+  const subset = { sent: 800, replies: 24, opportunities: 3, bounced: 8 };
+
+  it('the assessment carries the counts it judged: Brain\'s subset when that cleared the bar, the aggregate otherwise', () => {
+    const all = withCampaign(sound);
+    expect(assessOutreachRecord(all).judged).toEqual(subset);
+    const bouncy = withCampaign({ ...sound, bounced: 60 });
+    expect(assessOutreachRecord(bouncy).judged).toEqual({ sent: bouncy.sent, replies: bouncy.replies, opportunities: bouncy.opportunities, bounced: bouncy.bounced });
+    expect(assessOutreachRecord(GOAL_10K_RECORD).judged.sent).toBe(GOAL_10K_RECORD.sent);
+  });
+
+  it('the portfolio applies the subset\'s interval as the floor, never the defective workspace aggregate', () => {
+    const all = withCampaign(sound);
+    const aggregate = measuredReplyInterval(all)!;
+    const own = measuredReplyInterval(subset)!;
+    expect(all.bounced / all.sent).toBeGreaterThan(LIST_DEFECT_BOUNCE); // the aggregate is a defective list
+    expect(own.high).toBeGreaterThan(aggregate.high);
+    // An unknown with a tiny range: FLOOR_OF_RANGE lifts it to the applied interval, so what it reaches shows which one.
+    const openings = [opening('swept', swept(0.00001, 0.00002), 1), opening('card', fixed(0.03), 2)];
+    const result = evaluateGoalPortfolio({ ...limits, openings, measuredRates: all });
+    const m = result.measuredRates!;
+    expect(m.assessment.authority).toBe('COMPARABLE');
+    expect(m.applied).toBe('FLOOR_OF_RANGE');
+    // One record throughout: the counts, the interval and the assessment's rates agree.
+    expect({ sent: m.sent, replies: m.replies, opportunities: m.opportunities, bounced: m.bounced }).toEqual(subset);
+    expect(m.low).toBeCloseTo(own.low, 12);
+    expect(m.high).toBeCloseTo(own.high, 12);
+    expect(m.assessment.replyRate).toBeCloseTo(m.replies / m.sent, 12);
+    expect(m.assessment.bounceRate).toBeCloseTo(m.bounced / m.sent, 12);
+    const swepted = result.demand.find((d) => d.opportunityId === 'swept')!.respond;
+    expect(swepted.p10).toBeGreaterThanOrEqual(own.low - 1e-9);
+    expect(swepted.p90).toBeGreaterThan(aggregate.high);
+    expect(swepted.p90).toBeLessThanOrEqual(own.high + 1e-9);
+    // A card's own rate still stands.
+    expect(result.demand.find((d) => d.opportunityId === 'card')!.respond.p50).toBeCloseTo(0.03, 9);
+  });
+
+  it('a record that stays aggregate is still the as-is floor only, on its own aggregate counts', () => {
+    const bouncy = withCampaign({ ...sound, bounced: 60 });
+    const openings = [opening('swept', swept(0.00001, 0.00002), 1), opening('card', fixed(0.03), 2)];
+    const m = evaluateGoalPortfolio({ ...limits, openings, measuredRates: bouncy, worlds: 300 }).measuredRates!;
+    expect(m.applied).toBe('AS_IS_FLOOR_ONLY');
+    expect(m.sent).toBe(bouncy.sent);
+    expect(m.low).toBeCloseTo(measuredReplyInterval(bouncy)!.low, 12);
   });
 });

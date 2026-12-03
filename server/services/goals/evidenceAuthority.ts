@@ -78,6 +78,12 @@ export interface EvidenceAssessment {
   sentence: string;
   bounceRate: number;
   replyRate: number;
+  /**
+   * The counts the authority was judged on: Brain's own subset when that is what cleared the thresholds, otherwise the
+   * whole record. A caller that applies the record (a reply interval, a floor) applies these counts — applying the
+   * aggregate under a subset's authority would label the owner's defective workspace as a sound, comparable list.
+   */
+  judged: { sent: number; replies: number; opportunities: number; bounced: number };
 }
 
 const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
@@ -159,5 +165,5 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
         : authority === 'NOISE'
           ? `It is too small to say anything about a reply rate.`
           : `It does not bind a redesigned implementation: ${defects.filter((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER').map((d) => d.sentence).join('; ')}. It is kept as the as-is floor: what the plan reaches if the new campaign performs no better than the old ones.`;
-  return { authority, defects, answers, sentence, bounceRate, replyRate };
+  return { authority, defects, answers, sentence, bounceRate, replyRate, judged: { sent: record.sent, replies: record.replies, opportunities: record.opportunities, bounced: record.bounced } };
 }
