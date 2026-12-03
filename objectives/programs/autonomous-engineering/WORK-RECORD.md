@@ -193,6 +193,7 @@ The owner's text is `release-03.md`, verbatim. The incubation clock continues fr
 | Factory 16 queued vs pool 0 (dead units of finished campaigns); routines idle beside work (fires in flight counted as waiting) | `operator/operationsReport.ts`, `domain/operationsReport.ts`, `engineering/watchdog.ts` | `tests/operationsReport.test.ts`, `tests/brainUtilization.test.ts` |
 | Free-lane stop race: a control step in flight across a stop rebuilt the pools from the previous run | `freeLane/capacity.ts` | `tests/freeLaneCapacity.test.ts`; ablation `FREE-LANE-STOP-GENERATION` KILLED |
 | `test:impacted` ignored tests that read a changed file as source text | `scripts/test-impacted.mjs` | `tests/testingWorkflow.test.ts` (behavioural, fails on the old selector) |
+| Canonical red again on 7fbce5c: two free-lane tests assumed an unmeasured database pool. On Postgres the share cap (pool 2 → 3 per model) read 3, and at 3 the stop-race test could not tell the fix from the bug. Mechanism: the developer gate (`test:impacted`) runs SQLite only, so a backend-dependent expectation surfaces only after merge, twice this release. | `freeLane/capacity.ts` (`poolMax` test seam), `tests/freeLaneCapacity.test.ts` | reproduced and verified with `scripts/test-postgres.sh` (21/21; with the stop guard removed the stop-race test fails on Postgres). Remaining mechanism: open (proposal: the impacted selection also runs on Postgres for any selected test that drives the adaptive pool or `getDb`). |
 
 ### 8.4 Release events
 
