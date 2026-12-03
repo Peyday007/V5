@@ -78,6 +78,9 @@ describe('the unattended worker’s permissions', () => {
     // initdb under the C locale makes; found by running the suite on it.
     expect(code).toMatch(/-E UTF8/);
     const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
-    expect(pkg.scripts['test:pg']).toContain('scripts/test-postgres.sh run');
+    // test:pg runs the impacted selection's database-reaching tests, and the selector starts the throwaway cluster
+    // through this same script (2026-12-03, the pre-merge Postgres gate).
+    expect(pkg.scripts['test:pg']).toContain('scripts/test-impacted.mjs --postgres');
+    expect(fs.readFileSync('scripts/test-impacted.mjs', 'utf8')).toContain('test-postgres.sh');
   });
 });
