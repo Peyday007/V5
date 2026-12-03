@@ -40,6 +40,7 @@ import { createProject, listProjects } from '../server/repos/projects.ts';
 import { listUsers } from '../server/repos/identity.ts';
 import { createGoal } from '../server/services/goals/decide.ts';
 import { listWorkstreams, recordWorkstreamEvent } from '../server/repos/register.ts';
+import { EVALUATION_GOAL_ACTOR_PREFIX } from '../server/domain/binPurpose.ts';
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? '';
@@ -106,7 +107,8 @@ async function createOne(run: string, kase: string, objective: string): Promise<
   if (admins.length !== 1) fail(`an evaluation goal is set by the Brain's one enabled administrator; found ${admins.length}`);
   const admin = admins[0]!;
   const project = await createProject({ name, description: `A planning evaluation request (run ${run}, case ${kase}). Research only.` });
-  const result = await createGoal({ projectId: project.id, objective, actorRef: `planning-evaluation:${run}`, userId: admin.id });
+  // The actor prefix is the row that keeps a persona goal out of the owner-directed set (`ownerDirectedGoalIdsSql`).
+  const result = await createGoal({ projectId: project.id, objective, actorRef: `${EVALUATION_GOAL_ACTOR_PREFIX}${run}`, userId: admin.id });
   const r = result.reading;
   console.log(`  read ${r.kind}${r.amount !== null ? ` ${r.amount} ${r.currency ?? '?'}` : ''}${r.deadline ? ` by ${r.deadline}` : ''}${r.capitalCeiling !== null ? ` capital<=${r.capitalCeiling}` : ''}${r.hoursCeiling !== null ? ` hours<=${r.hoursCeiling}` : ''}`);
   for (const u of r.unread) console.log(`  unread ${u}`);

@@ -43,6 +43,13 @@ export const OWNER_DIRECTED_GOAL_IDS: readonly string[] = [
 ];
 
 /**
+ * The `actor_ref` prefix every planning-evaluation goal is opened under
+ * (`scripts/planningEval.ts`). Letters, a hyphen and a colon only, so it is safe inside
+ * the SQL literal below and contains no `LIKE` wildcard.
+ */
+export const EVALUATION_GOAL_ACTOR_PREFIX = 'planning-evaluation:';
+
+/**
  * Every owner-directed goal, read from rows (§119: an owner's rule lives in a
  * row), as one uncorrelated sub-select of `workstreams.id`.
  *
@@ -58,6 +65,23 @@ export const OWNER_DIRECTED_GOAL_IDS: readonly string[] = [
  * read "Brain fires the next free Routine at bin …" beside 11 idle routines,
  * and none was ever fired: the list above named only the $10K goal, so their
  * research waited on the free lane alone.
+ *
+ * **A planning-evaluation goal is not owner-directed**, though it carries an
+ * owner and a target: `scripts/planningEval.ts` creates each persona goal in
+ * the one administrator's name, because a goal needs a person, and the owner
+ * directed none of them. Which goal was opened by that script is a row — its
+ * `WORKSTREAM_OPENED` event's `actor_ref` — so it is read, not guessed.
+ * Production, 2026-11-26 → 2026-12-03: the thirty `fm1126b` persona goals were
+ * read as owner-directed, so brain-only mode admitted their PLAY_RESEARCH bins
+ * to the Claude lane; the dispatcher gave each an intent, and every one was
+ * refused NO_SURFACE_SERVES_THIS_PROJECT because no Routine's worker is a
+ * member of those projects — 1,192 intents "waiting on an operator write" and
+ * ROUTINES "0 of 12: unexplainedly idle". Their research is the free lane's
+ * (§85), which serves it without this exception.
+ *
+ * The exclusion is correlated on `ow2` only — a lookup per candidate goal on
+ * `idx_workstream_events_stream` — so the set stays uncorrelated with `bins`
+ * and is still built once per statement.
  */
 export function ownerDirectedGoalIdsSql(): string {
   const ids = OWNER_DIRECTED_GOAL_IDS.filter((id) => /^wst_[0-9a-f]+$/.test(id));
@@ -65,9 +89,12 @@ export function ownerDirectedGoalIdsSql(): string {
   return (
     `${listed}SELECT ow2.id FROM workstreams ow2` +
     ` WHERE ow2.owner_user_id IS NOT NULL AND ow2.target_metric IS NOT NULL AND ow2.target_set_at IS NOT NULL` +
-    ` AND ow2.archived_at IS NULL AND ow2.cancelled_at IS NULL AND ow2.paused_at IS NULL`
+    ` AND ow2.archived_at IS NULL AND ow2.cancelled_at IS NULL AND ow2.paused_at IS NULL` +
+    ` AND NOT EXISTS (SELECT 1 FROM workstream_events oe WHERE oe.workstream_id = ow2.id` +
+    ` AND oe.kind = 'WORKSTREAM_OPENED' AND oe.actor_ref LIKE '${EVALUATION_GOAL_ACTOR_PREFIX}%')`
   );
 }
+
 
 /** The project whose research is how Brain researches (`capability/ingest.ts`). */
 export const BRAIN_PROJECT_SLUG = 'brain-architecture';
