@@ -26,3 +26,5 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   this file from the branch and reports back by message. It stores no connectors (tool warning): a fresh session cannot
   use Brain's MCP tools.
 - 09:18Z: two collectors started (A: sessions 10-08..11-10, B: 11-10..12-02). Evaluator brief fixed before any packet.
+- 09:21Z: scorer (`score.mjs`) and independent reviewer brief (`REVIEWER-BRIEF.md`) fixed before any verdict exists.
+  Collectors still running (A01, B01 written). Carrier trigger had not fired at 09:20Z (scheduler minute lag).
