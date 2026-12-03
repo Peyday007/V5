@@ -526,10 +526,42 @@ export function ownerActionsWithInterventions(ownerActions: readonly string[], l
   return out;
 }
 
-/** The coordinated view with its owner-action section completed from the execution owner's own reading. */
-function deriveCoordinatorView(readings: CoordinatorReadings): CoordinatorView {
+/** The prefix `ownerActionsWithInterventions` gives an intervention whose next transition belongs to a Brain owner. */
+const NOT_AN_OWNER_ACTION = 'not an owner action — ';
+
+/**
+ * A verified repair that a later REOPENED row of the same failure code (and goal) undid is not progress: the
+ * recurrence reopened it. Production, 2026-12-02: the report kept listing EXECUTION_STARVATION / STALE_LEASE
+ * "repair … verified" lines after each had been reopened, so recurrences read as progress. Returns the exact lines
+ * `deriveView` writes for those closures. Pure.
+ */
+export function reopenedRepairLines(failures: readonly FailureReading[]): Set<string> {
+  const reopened = failures.filter((x) => x.kind === 'REOPENED' && x.failureCode);
+  const out = new Set<string>();
+  for (const v of failures) {
+    if (v.kind !== 'VERIFIED' || !v.failureCode) continue;
+    if (!reopened.some((r) => r.failureCode === v.failureCode && (r.goalId ?? null) === (v.goalId ?? null) && r.lastAt >= v.lastAt)) continue;
+    out.add(`repair of ${v.failureCode} verified ${v.lastAt}${v.goalId ? ` on ${v.goalId}` : ''}`);
+  }
+  return out;
+}
+
+/**
+ * The coordinated view with its owner-action section completed from the execution owner's own reading. The section
+ * holds only what needs a person: an intervention whose next transition belongs to a Brain owner is kept out of it
+ * (it is in `brainOwnedInterventions`), so it can neither appear under OWNER ACTION NEEDED nor push a real owner action
+ * out of the five the report prints. Verified progress omits repairs a recurrence has since reopened. Pure.
+ */
+export function deriveCoordinatorView(readings: CoordinatorReadings): CoordinatorView & { brainOwnedInterventions: string[] } {
   const view = deriveView(readings);
-  return { ...view, ownerActions: ownerActionsWithInterventions(view.ownerActions, readings.lifecycle) };
+  const all = ownerActionsWithInterventions(view.ownerActions, readings.lifecycle);
+  const undone = reopenedRepairLines(readings.failures);
+  return {
+    ...view,
+    objectives: undone.size ? view.objectives.map((o) => ({ ...o, verifiedProgress: o.verifiedProgress.filter((line) => !undone.has(line)) })) : view.objectives,
+    ownerActions: all.filter((a) => !a.startsWith(NOT_AN_OWNER_ACTION)),
+    brainOwnedInterventions: all.filter((a) => a.startsWith(NOT_AN_OWNER_ACTION)).map((a) => a.slice(NOT_AN_OWNER_ACTION.length)),
+  };
 }
 
 /**
@@ -715,6 +747,7 @@ export async function coordinatorStatus(input: { objective?: string | null; nowM
     pools: readings.pools,
     objectives: objectives.map((o) => ({ ...o, goals: o.goals.slice(0, 40), findings: o.findings.map(brief) })),
     ownerActions: view.ownerActions,
+    brainOwnedInterventions: view.brainOwnedInterventions,
     timelines: view.timelines,
     stagnant: view.stagnant,
     unknowns: view.unknowns,
