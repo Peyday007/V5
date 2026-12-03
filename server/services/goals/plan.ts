@@ -5945,7 +5945,19 @@ export function storableAcceptance(acceptance: PlanAcceptance): PlanAcceptance {
   return { ...acceptance, probability: null, accepted: null };
 }
 
+/**
+ * When this process last assessed each goal's plan on a persisting read, whether or not the reading wrote a row (a
+ * conclusion equal to the stored one writes none, C-11). Read by the PLAN_READS_EVIDENCE monitor, so an unchanged
+ * conclusion is not mistaken for a plan nobody read. Lost on restart, which only means the stored row stands.
+ */
+const assessedAt = new Map<string, string>();
+
+export function lastAssessedInProcess(goalId: string): string | null {
+  return assessedAt.get(goalId) ?? null;
+}
+
 async function persistReading(goal: Workstream, reading: PlanReading, chosen: StrategyReading | null): Promise<void> {
+  assessedAt.set(goal.id, new Date().toISOString());
   // A candidate is never stored as an accepted plan: the verdict follows the acceptance, and the
   // acceptance is stored whole, candidate and coverage included (`storableAcceptance`).
   if (reading.acceptance.status !== 'ACCEPTED') {
@@ -6268,6 +6280,7 @@ export function forgetGoalReadings(): void {
   lastInputs.clear();
   lastReadAt.clear();
   repairedGoals.clear();
+  assessedAt.clear();
 }
 
 /**

@@ -218,6 +218,28 @@ describe('built from production rows, recorded once an hour, and read by the own
     expect(report.bottleneckKeys[0]).toBe('plan:reply rate');
   });
 
+  it('describes the live goal, not a paused configured one whose plan the goal pass rightly stopped reading (production 2026-12-03)', async () => {
+    // The configured goal: paused by the owner, its last assessment a week old.
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', ['2026-11-26T06:39:52.000Z', goalId]);
+    const reading = (id: string, wst: string, label: string, at: string) => getDb().run(
+      `INSERT INTO goal_plan_readings (id, workstream_id, digest, scenario_model_id, scenario_run_id, verdict, chosen_strategy, strategies, next_test, forecast, created_at) VALUES (?, ?, ?, NULL, NULL, 'NEEDS_EVIDENCE', NULL, '[]', NULL, ?, ?)`,
+      [id, wst, id, JSON.stringify({ acceptance: { status: 'CANDIDATE_ONLY', required: 0.9, probability: null, candidate: { label, reach: 0.204, reachBasis: 'COVERAGE' }, shortfalls: [] }, remainingCents: 1_000_000, daysLeft: 30 }), at],
+    );
+    const end = Date.parse('2026-12-03T01:00:00.000Z');
+    await reading('gpr_old', goalId, 'Paused goal candidate', '2026-11-26T05:40:04.336Z');
+    // The project's ACTIVE goal, read four hours before the report's hour ends.
+    const active = (await createWorkstream({ projectId, title: 'Collect $10,000 (active)', intent: 'Collect cash.', purpose: 'REVENUE_DIRECT', createdByUserId: null })).id;
+    await getDb().run('UPDATE workstreams SET target_metric = ?, target_amount_cents = ?, target_project_id = ? WHERE id = ?', ['COLLECTED_CASH', 1_000_000, projectId, active]);
+    await reading('gpr_new', active, 'Active goal candidate', '2026-12-02T20:49:02.905Z');
+    const { buildOperationsReport } = await import('../server/services/operator/operationsReport.ts');
+    const report = await buildOperationsReport(end + 60_000, goalId, { hourEnding: '2026-12-03T01:00:00.000Z' });
+    expect(report.plan?.facts.goalId).toBe(active);
+    expect(report.text).toContain("plan assessment taken 2026-12-02T20:49:02.905Z, 4 h before this hour's end");
+    expect(report.text).toContain(`goal ${active}]`);
+    expect(report.text).toContain('Best evidence-backed candidate: Active goal candidate');
+    expect(report.text).not.toContain('2026-11-26T05:40:04.336Z');
+  });
+
   it('records one report per hour as an owner notice, offers only the newest, and the conversation marks it delivered', async () => {
     const { recordHourlyReport, reportNoticeId } = await import('../server/services/operator/operationsReport.ts');
     // Five minutes into the current hour, so "a minute later" is always the same hour (this flaked when the run began in an hour's last minute).

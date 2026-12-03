@@ -104,6 +104,7 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'ACCEPTED_EVIDENCE_CONSUMED@COMPLETION': 'planningCompletion',
     'CONTRACT_TERMS_SOURCED@ASSIGNMENT': 'termsSourcedAtAssignment',
     'BINLESS_PLANNING_WORK@MONITORING': 'planningMonitoring',
+    'PLAN_READS_EVIDENCE@MONITORING': 'planReadsEvidence(',
     'DEPENDENCY_STILL_LIVE@MONITORING': 'planningMonitoring',
     'OUTCOME_PROGRESS@MONITORING': 'Monitoring(',
     'STRUCTURAL_ZERO@COMPLETION': 'researchReportHonest',
@@ -287,5 +288,56 @@ describe('the report', () => {
     expect(r.neverInvoked).not.toContain('PRICE_IS_A_PURCHASE@ACCEPTANCE/RESEARCH');
     // A quiet window never erases a lesson: the catalog is counted whatever the rows say.
     expect(failureMemoryReport([]).lessonsInCatalog).toBe(MECHANISMS.length);
+  });
+});
+
+describe('PLAN_READS_EVIDENCE: validated evidence reaches a live goal\'s plan (production 2026-12-03)', () => {
+  const H = 3_600_000;
+  const now = Date.parse('2026-12-03T01:00:00.000Z');
+  it('is pure: detects evidence unread past the bound, passes within it, and never judges a paused goal', async () => {
+    const { checkPlanReadsEvidence, PLAN_EVIDENCE_LAG_MS } = await import('../server/domain/failureMemory.ts');
+    const unread = { count: 3, earliestAt: new Date(now - PLAN_EVIDENCE_LAG_MS - H).toISOString() };
+    expect(checkPlanReadsEvidence({ goalId: 'wst_a', live: true, lastAssessedAt: '2026-11-26T05:40:04.336Z', unread, now }).outcome).toBe('DETECTED');
+    expect(checkPlanReadsEvidence({ goalId: 'wst_a', live: false, lastAssessedAt: '2026-11-26T05:40:04.336Z', unread, now }).outcome).toBe('NOT_APPLICABLE');
+    expect(checkPlanReadsEvidence({ goalId: 'wst_a', live: true, lastAssessedAt: null, unread: { count: 1, earliestAt: new Date(now - H).toISOString() }, now }).outcome).toBe('PASS');
+    expect(checkPlanReadsEvidence({ goalId: 'wst_a', live: true, lastAssessedAt: '2026-12-02T20:49:02.905Z', unread: { count: 0, earliestAt: null }, now }).outcome).toBe('PASS');
+  });
+
+  it('reads the rows: a live goal whose stored assessment predates validated evidence by more than the bound is DETECTED; a fresh one passes', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { createWorkstream } = await import('../server/repos/register.ts');
+    const { listLayers } = await import('../server/repos/layers.ts');
+    const { createRun } = await import('../server/repos/runs.ts');
+    const { createOrchestration } = await import('../server/repos/research.ts');
+    const { planReadsEvidence } = await import('../server/services/failureMemory/cycles.ts');
+    const { project } = await freshProject();
+    const layerId = (await listLayers(project.id))[0]!.id;
+    const run = await createRun({ projectId: project.id, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'q' });
+    const orchestration = await createOrchestration({ projectId: project.id, layerId, runId: run.id, title: 't', assignment: 'a', provider: 'WORKER', autoApprove: false });
+    const goal = (await createWorkstream({ projectId: project.id, title: 'Collect $10,000', intent: 'Collect cash.', purpose: 'REVENUE_DIRECT', createdByUserId: null })).id;
+    await getDb().run('UPDATE workstreams SET target_metric = ?, target_amount_cents = ?, target_project_id = ? WHERE id = ?', ['COLLECTED_CASH', 1_000_000, project.id, goal]);
+    const reading = (id: string, at: string) => getDb().run(
+      `INSERT INTO goal_plan_readings (id, workstream_id, digest, scenario_model_id, scenario_run_id, verdict, chosen_strategy, strategies, next_test, forecast, created_at) VALUES (?, ?, ?, NULL, NULL, 'NEEDS_EVIDENCE', NULL, '[]', NULL, '{}', ?)`,
+      [id, goal, id, at],
+    );
+    await reading('gpr_week_old', '2026-11-26T05:40:04.336Z');
+    const accepted = new Date(now - 10 * H).toISOString();
+    for (const i of [0, 1, 2]) {
+      await getDb().run(
+        `INSERT INTO research_fragments (id, orchestration_id, project_id, layer_id, fragment_index, fragment_key, question, status, accepted_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'q', 'ACCEPTED', ?, ?, ?)`,
+        [`frg_pre_${i}`, orchestration.id, project.id, layerId, i, `f${i}`, accepted, accepted, accepted],
+      );
+    }
+    const stale = await planReadsEvidence(goal, project.id, now);
+    expect(stale.outcome).toBe('DETECTED');
+    expect(stale.detail).toContain('3 validated evidence item(s)');
+    // Paused by its owner: not read by design, never a finding.
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', ['2026-11-26T06:39:52.000Z', goal]);
+    expect((await planReadsEvidence(goal, project.id, now)).outcome).toBe('NOT_APPLICABLE');
+    await getDb().run('UPDATE workstreams SET paused_at = NULL WHERE id = ?', [goal]);
+    // Read after the evidence: passes.
+    await reading('gpr_fresh', new Date(now - 4 * H).toISOString());
+    expect((await planReadsEvidence(goal, project.id, now)).outcome).toBe('PASS');
   });
 });

@@ -21,6 +21,31 @@ import {
 /** The goal the owner's report is about: the $10K / 30-day cash goal. */
 export const REPORT_GOAL_ID = 'wst_7b4fcbb5f2384f31b6c3';
 
+/**
+ * The goal a report describes: the configured one while it is live, otherwise the live targeted goal of the same
+ * project whose plan was read most recently. Production, 2026-12-03: the configured goal was paused by the owner on
+ * 2026-11-26, so the goal pass rightly stopped reading it, and every hourly report showed its 163-hour-old assessment
+ * as "not a fresh evaluation" while the project's ACTIVE $10K goal (wst_5e3a85b8…) was read every few hours.
+ */
+export async function reportGoalId(configured: string = REPORT_GOAL_ID): Promise<string> {
+  const db = getDb();
+  const row = await db.get<{ paused_at: string | null; archived_at: string | null; cancelled_at: string | null; target_project_id: string | null; project_id: string | null }>(
+    'SELECT paused_at, archived_at, cancelled_at, target_project_id, project_id FROM workstreams WHERE id = ?',
+    [configured],
+  );
+  if (!row || (!row.paused_at && !row.archived_at && !row.cancelled_at)) return configured;
+  const projectId = row.target_project_id ?? row.project_id;
+  if (!projectId) return configured;
+  const live = await db.get<{ id: string; last_read_at: string }>(
+    `SELECT w.id, COALESCE((SELECT MAX(g.created_at) FROM goal_plan_readings g WHERE g.workstream_id = w.id), '') AS last_read_at
+       FROM workstreams w
+      WHERE w.target_project_id = ? AND w.target_metric IS NOT NULL AND w.paused_at IS NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
+      ORDER BY last_read_at DESC, w.created_at DESC, w.id DESC LIMIT 1`,
+    [projectId],
+  );
+  return live?.id ?? configured;
+}
+
 const minutesSince = (iso: string, nowMs: number): number => Math.max(0, (nowMs - Date.parse(iso)) / 60_000);
 
 /**
@@ -539,7 +564,7 @@ export function setPoolReaderForTests(reader: (budgetMs: number) => Promise<OpsW
 
 export async function buildOperationsReport(
   nowMs = Date.now(),
-  goalId = REPORT_GOAL_ID,
+  configuredGoalId = REPORT_GOAL_ID,
   opts: { hourEnding?: string; budgetMs?: number; recovered?: boolean } = {},
 ): Promise<BuiltReport> {
   const missing: string[] = [];
@@ -554,11 +579,14 @@ export async function buildOperationsReport(
     const before = stored.find((x) => x.hourEnding === start) ?? null;
     // The hour before comes from its own report; read only when no report recorded it.
     const prev = before?.window ?? (Date.now() < readDeadline ? await readWindow(new Date(Date.parse(start) - 3_600_000).toISOString(), start, nowMs, []) : null);
+    // A paused, archived or cancelled goal is not the plan the report describes (`reportGoalId`).
+    const goalId = await safe(configuredGoalId, () => reportGoalId(configuredGoalId), missing, 'report goal');
     const planNow = await safe(null, () => readPlan(goalId, end), missing, 'plan reading');
-    const planPrev = before?.plan?.facts ?? (await safe(null, () => readPlan(goalId, start), [], 'previous plan reading'))?.facts ?? null;
+    // An earlier report about another goal is not this goal's previous reading.
+    const planPrev = (before?.plan?.facts?.goalId === goalId ? before.plan.facts : null) ?? (await safe(null, () => readPlan(goalId, start), [], 'previous plan reading'))?.facts ?? null;
     const since = Date.parse(end) - 86_400_000;
     const history = stored
-      .filter((x) => x.plan && Date.parse(x.hourEnding) > since)
+      .filter((x) => x.plan && x.plan.facts?.goalId === goalId && Date.parse(x.hourEnding) > since)
       .map((x) => ({ at: x.plan!.at ?? x.hourEnding, reach: x.plan!.reach, basis: x.plan!.basis, lowerBound: x.plan!.lowerBound }))
       .reverse();
     if (planNow) history.push({ at: planNow.facts.readAt ?? end, reach: planNow.reach, basis: planNow.basis, lowerBound: planNow.lowerBound });
