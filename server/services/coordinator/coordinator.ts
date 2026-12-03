@@ -361,6 +361,9 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     let cadence = EXISTING_OWNER_CADENCE;
     let previous: ReportSnapshot | null = null;
     if (anchor) {
+      // The canonical release lane first, because what it observes is recorded as a team status this same pass reads
+      // (ENG-RELEASE-LANE: a red canonical suite was found by hand on 2026-12-02 because nothing here read it).
+      await safe(undefined, () => observeReleaseLane(anchor, nowMs), missing, 'canonical Postgres suite (release lane)');
       statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), missing, 'team status events');
       routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), missing, 'routed findings');
       // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
@@ -404,6 +407,229 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns, lifecycle } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
+  }
+}
+
+// ------------------------------------------------------------------------------- the canonical release lane
+
+/**
+ * ENG-RELEASE-LANE (objectives/programs/autonomous-engineering/REPORT-2026-12-02-delegation.md, "Observed while
+ * releasing"): with several sessions merging into the canonical branch, a red full Postgres suite blocks every Deploy,
+ * and on 2026-12-02 sessions found each breaking merge by hand. The suite's own workflow
+ * (.github/workflows/postgres-suite.yml) already runs on every canonical push; this reads its completed runs through the
+ * forge, bisects each failing test to the merge that broke it, and records it as a team status so the coordinator's
+ * existing machinery routes it (once per episode) to failure memory and closes it when the suite is green again.
+ *
+ * Evidence is the repository's own: a run that was cancelled (superseded) or has not finished is never green or red.
+ * A failure the forge cannot identify more narrowly is named by its failed job, and says so.
+ */
+export const RELEASE_LANE = {
+  repository: 'https://github.com/Peyday007/V5',
+  /** `.github/CANONICAL_BRANCH`; tests/releaseMachinery.test.ts keeps the workflows to the same name. */
+  branch: 'production',
+  workflow: 'Postgres suite',
+  /** The suite's own verdict job: it fails whenever a shard did, so it never identifies anything. */
+  verdictJob: 'The Postgres suite passed on this commit',
+  findingCode: 'CANONICAL_SUITE_RED',
+  eventPrefix: 'release-lane',
+  lookbackHours: 24,
+  maxPages: 5,
+  maxJobReads: 8,
+  budgetMs: 20_000,
+} as const;
+
+export interface SuiteRun { id: number; headSha: string; status: string; conclusion: string | null; createdAt: string; message: string | null; author: string | null }
+export interface SuiteMerge { sha: string; runId: number; pr: number | null; author: string | null; title: string | null }
+export interface SuiteBreakage {
+  tests: string[];
+  firstFailedRunId: number;
+  firstFailedSha: string;
+  lastPassedRunId: number | null;
+  lastPassedSha: string | null;
+  /** The merge that broke it, when the completed runs isolate one; otherwise null and `candidates` names them all. */
+  breaking: SuiteMerge | null;
+  candidates: SuiteMerge[];
+  /** DETERMINISTIC: failed on two or more consecutive completed canonical commits — not a flake, not to be re-run as one. */
+  classification: 'DETERMINISTIC' | 'FIRST_FAILURE';
+  failedRuns: number[];
+}
+export interface ReleaseLaneVerdict {
+  state: 'GREEN' | 'RED' | 'UNKNOWN';
+  latestRunId: number | null;
+  latestSha: string | null;
+  breakages: SuiteBreakage[];
+  /** A test that failed on one completed commit and not on the next: a suspected flake, never a breakage. */
+  suspectedFlakes: { test: string; runId: number; sha: string }[];
+}
+
+const RED_CONCLUSIONS = new Set(['failure', 'timed_out']);
+const prOf = (message: string | null): number | null => {
+  const m = /Merge pull request #(\d+)/.exec(message ?? '') ?? /\(#(\d+)\)\s*$/m.exec((message ?? '').split('\n')[0] ?? '');
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * Bisect the canonical suite. `runs` are the canonical branch's suite runs (any order, any conclusion); `failures`
+ * maps a red run to what failed in it (test files or failed job names) — a red run absent from it is unread and is
+ * never taken to exclude a test, so an unread run only widens a range. Commits are ordered by their first run.
+ */
+export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<number, string[]>; pulls?: { number: number; author: string | null; title: string | null; mergeSha: string | null }[] }): ReleaseLaneVerdict {
+  const firstSeen = new Map<string, SuiteRun>();
+  for (const r of [...input.runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)) if (!firstSeen.has(r.headSha)) firstSeen.set(r.headSha, r);
+  const commits = [...firstSeen.values()];
+  // Per commit, its latest completed run with a verdict: success, or red (with what failed, or null when unread).
+  const evidence = new Map<string, { run: SuiteRun; failed: Set<string> | null; red: boolean }>();
+  for (const r of [...input.runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)) {
+    if (r.status !== 'completed' || !(r.conclusion === 'success' || RED_CONCLUSIONS.has(r.conclusion ?? ''))) continue;
+    const red = r.conclusion !== 'success';
+    const listed = input.failures[r.id];
+    evidence.set(r.headSha, { run: r, red, failed: red ? (listed && listed.length ? new Set(listed) : null) : new Set() });
+  }
+  const chain = commits.filter((c) => evidence.has(c.headSha)).map((c) => ({ sha: c.headSha, ...evidence.get(c.headSha)! }));
+  const pulls = new Map((input.pulls ?? []).map((p) => [p.number, p]));
+  const merge = (c: SuiteRun): SuiteMerge => {
+    const byNumber = prOf(c.message);
+    const pr = (byNumber !== null ? pulls.get(byNumber) : undefined) ?? (input.pulls ?? []).find((p) => p.mergeSha === c.headSha);
+    return { sha: c.headSha, runId: c.id, pr: pr?.number ?? byNumber, author: pr?.author ?? c.author, title: pr?.title ?? (c.message ?? '').split('\n')[0]!.slice(0, 120) };
+  };
+  const fails = (e: (typeof chain)[number] | undefined, t: string): boolean => !!e && e.red && (e.failed === null || e.failed.has(t));
+
+  const suspectedFlakes: ReleaseLaneVerdict['suspectedFlakes'] = [];
+  chain.forEach((e, i) => {
+    if (!e.red || !e.failed || i === chain.length - 1) return;
+    for (const t of e.failed) if (!fails(chain[i - 1], t) && !fails(chain[i + 1], t)) suspectedFlakes.push({ test: t, runId: e.run.id, sha: e.sha });
+  });
+  const latest = chain.at(-1);
+  if (!latest) return { state: 'UNKNOWN', latestRunId: null, latestSha: null, breakages: [], suspectedFlakes };
+  if (!latest.red) return { state: 'GREEN', latestRunId: latest.run.id, latestSha: latest.sha, breakages: [], suspectedFlakes };
+
+  const groups = new Map<string, SuiteBreakage>();
+  for (const t of latest.failed ? [...latest.failed].sort() : ['(the failure could not be identified)']) {
+    let start = chain.length - 1;
+    while (start > 0 && fails(chain[start - 1], t)) start--;
+    const first = chain[start]!;
+    const before = start > 0 ? chain[start - 1]! : null;
+    const key = `${first.sha}|${before?.sha ?? ''}`;
+    const existing = groups.get(key);
+    if (existing) { existing.tests.push(t); continue; }
+    const lo = before ? commits.findIndex((c) => c.headSha === before.sha) + 1 : 0;
+    const hi = commits.findIndex((c) => c.headSha === first.sha);
+    const candidates = commits.slice(lo, hi + 1).map(merge);
+    const failedRuns = chain.slice(start).map((e) => e.run.id);
+    groups.set(key, {
+      tests: [t], firstFailedRunId: first.run.id, firstFailedSha: first.sha, lastPassedRunId: before?.run.id ?? null, lastPassedSha: before?.sha ?? null,
+      // With no completed commit before the first failure in the window the range is open: nothing is isolated.
+      breaking: before && candidates.length === 1 ? candidates[0]! : null,
+      candidates, classification: failedRuns.length >= 2 ? 'DETERMINISTIC' : 'FIRST_FAILURE', failedRuns,
+    });
+  }
+  return { state: 'RED', latestRunId: latest.run.id, latestSha: latest.sha, breakages: [...groups.values()], suspectedFlakes };
+}
+
+/** A completed run's jobs never change, so what failed in it is read once per process. */
+const failedJobsRead = new Map<number, string[]>();
+
+async function withinBudget<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<T>((_, reject) => { timer = setTimeout(() => reject(new Error(`the forge did not answer within ${ms} ms`)), ms); })]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Read the canonical suite through the forge and record what it shows. Not configured (no forge token): not read. */
+async function observeReleaseLane(anchor: string, nowMs: number): Promise<void> {
+  const forge = await import('../factory/forge.ts');
+  if (!(process.env[forge.FORGE_TOKEN_VARIABLE] ?? '').trim()) return;
+  const repository = forge.parseRemote(RELEASE_LANE.repository);
+  if (!repository) throw new Error('the canonical repository is not one the forge can read');
+  await withinBudget(RELEASE_LANE.budgetMs, (async () => {
+    const since = new Date(nowMs - RELEASE_LANE.lookbackHours * 3_600_000).toISOString();
+    const raw: Record<string, unknown>[] = [];
+    for (let page = 1; page <= RELEASE_LANE.maxPages; page++) {
+      const reply = await forge.listWorkflowRunsPage(repository, since, page);
+      if (!reply.ok || !reply.body) throw new Error(reply.reason ?? `the forge answered ${reply.status}`);
+      raw.push(...(reply.body.runs as Record<string, unknown>[]));
+      if (reply.body.runs.length < 100) break;
+    }
+    const runs: SuiteRun[] = raw
+      .filter((r) => r['name'] === RELEASE_LANE.workflow && r['head_branch'] === RELEASE_LANE.branch && typeof r['id'] === 'number' && typeof r['head_sha'] === 'string')
+      .map((r) => {
+        const commit = (r['head_commit'] ?? {}) as { message?: string; author?: { name?: string } };
+        return { id: r['id'] as number, headSha: r['head_sha'] as string, status: String(r['status'] ?? ''), conclusion: typeof r['conclusion'] === 'string' ? r['conclusion'] : null, createdAt: String(r['created_at'] ?? ''), message: commit.message ?? null, author: commit.author?.name ?? null };
+      });
+    const reds = runs.filter((r) => r.status === 'completed' && RED_CONCLUSIONS.has(r.conclusion ?? '')).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    for (const r of reds.filter((x) => !failedJobsRead.has(x.id)).slice(0, RELEASE_LANE.maxJobReads)) {
+      const reply = await forge.listRunJobs(repository, r.id);
+      if (!reply.ok || !reply.body) throw new Error(reply.reason ?? `the forge answered ${reply.status}`);
+      const failed = (reply.body as { name?: string; conclusion?: string | null }[])
+        .filter((j) => RED_CONCLUSIONS.has(j.conclusion ?? '') && j.name !== RELEASE_LANE.verdictJob)
+        .map((j) => String(j.name ?? 'unnamed job'));
+      failedJobsRead.set(r.id, failed);
+    }
+    let pulls: { number: number; author: string | null; title: string | null; mergeSha: string | null }[] = [];
+    if (reds.length) {
+      // Only to name the author; a commit's own author stands in when the list cannot be read.
+      const reply = await forge.listClosedPullRequestsPage(repository, 1);
+      if (reply.ok && reply.body) {
+        pulls = (reply.body as { number?: number; user?: { login?: string }; title?: string; merge_commit_sha?: string | null }[])
+          .filter((p) => typeof p.number === 'number')
+          .map((p) => ({ number: p.number!, author: p.user?.login ?? null, title: p.title ?? null, mergeSha: p.merge_commit_sha ?? null }));
+      }
+    }
+    const failures = Object.fromEntries(runs.filter((r) => failedJobsRead.has(r.id)).map((r) => [r.id, failedJobsRead.get(r.id)!]));
+    await recordReleaseLane(anchor, assessReleaseLane({ runs, failures, pulls }), nowMs);
+  })());
+}
+
+const shortSha = (s: string | null): string => (s ?? '').slice(0, 7);
+const mergeName = (m: SuiteMerge): string => `${m.pr !== null ? `PR #${m.pr}` : 'merge'} ${shortSha(m.sha)}${m.author ? ` by ${m.author}` : ''}`;
+
+/** Record the lane as COORDINATOR team statuses: one FAILED subject per breakage, DONE for one that no longer fails. */
+async function recordReleaseLane(anchor: string, v: ReleaseLaneVerdict, nowMs: number): Promise<void> {
+  if (v.state === 'UNKNOWN' || v.latestRunId === null) return;
+  const prior = await getDb().all<{ payload: string }>(
+    `SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND entity_id LIKE ? AND created_at >= ? ORDER BY created_at`,
+    [anchor, COORDINATION_EVENTS.status, `coord-status.COORDINATOR.${RELEASE_LANE.eventPrefix}.%`, isoDaysAgo(nowMs, 14)],
+  );
+  const latestBySubject = new Map<string, TeamStatusEventV1>();
+  for (const row of prior) {
+    const e = parse(row.payload) as unknown as TeamStatusEventV1;
+    const cur = latestBySubject.get(e.subject?.ref);
+    if (e.subject?.ref && (!cur || cur.sequence <= e.sequence)) latestBySubject.set(e.subject.ref, e);
+  }
+  const base = { schema: STATUS_SCHEMA, objective: null, objectiveClass: 'SUPPORT_INFRASTRUCTURE', producer: 'COORDINATOR', observedAt: new Date(nowMs).toISOString(), sequence: v.latestRunId, responsibleOwner: null, dependencies: [] };
+  const current = new Set<string>();
+  for (const b of v.breakages) {
+    const ref = `canonical-suite:${shortSha(b.firstFailedSha)}`;
+    current.add(ref);
+    const culprit = b.breaking
+      ? `Breaking merge: ${mergeName(b.breaking)}.`
+      : `The completed runs cannot separate the merges${b.lastPassedSha ? ` since green ${shortSha(b.lastPassedSha)}` : ' (no green run in the window)'}: ${b.candidates.map(mergeName).join(', ')}.`;
+    const detail = `The canonical Postgres suite is red on ${shortSha(v.latestSha)} (run ${v.latestRunId}). Failing: ${b.tests.join(', ')} — since ${shortSha(b.firstFailedSha)} (run ${b.firstFailedRunId}), ${b.classification} over ${b.failedRuns.length} consecutive completed canonical run(s)${b.classification === 'DETERMINISTIC' ? '; not a flake, so it is not re-run as one' : ''}. ${culprit}`;
+    await postTeamStatus({
+      ...base, eventId: `${RELEASE_LANE.eventPrefix}.${v.latestRunId}.${shortSha(b.firstFailedSha)}`, subject: { kind: 'ARTIFACT', ref }, status: 'FAILED',
+      evidence: [
+        { kind: 'postgres_suite_run', ref: `${b.failedRuns.join(', ')} (${RELEASE_LANE.branch})` },
+        ...(b.lastPassedRunId !== null ? [{ kind: 'last_green_run', ref: `${b.lastPassedRunId} ${shortSha(b.lastPassedSha)}` }] : []),
+        ...b.tests.map((t) => ({ kind: 'failed', ref: t })),
+        ...(b.breaking ? [b.breaking] : b.candidates).map((m) => ({ kind: 'merge', ref: mergeName(m) })),
+      ],
+      finding: { code: RELEASE_LANE.findingCode, severity: 'HIGH', detail },
+      nextAction: b.breaking
+        ? `the author of ${mergeName(b.breaking)} fixes or reverts it; every Deploy is refused until the canonical suite is green`
+        : `the authors of ${b.candidates.map(mergeName).join(', ')} establish which one broke it (a run on each commit separates them)`,
+      resolutionCondition: 'a completed green Postgres suite on the canonical tip, or the failing tests passing there',
+    }, 'coordinator:release-lane');
+  }
+  for (const [ref, e] of latestBySubject) {
+    if (e.status === 'DONE' || current.has(ref) || e.sequence >= v.latestRunId) continue;
+    await postTeamStatus({
+      ...base, eventId: `${RELEASE_LANE.eventPrefix}.${v.latestRunId}.${ref.split(':').at(-1)}.done`, subject: { kind: 'ARTIFACT', ref }, status: 'DONE',
+      evidence: [{ kind: 'postgres_suite_run', ref: `${v.latestRunId} ${shortSha(v.latestSha)} ${v.state === 'GREEN' ? 'success' : 'red without these tests'}` }],
+      finding: null, nextAction: null, resolutionCondition: null,
+    }, 'coordinator:release-lane');
   }
 }
 
@@ -554,6 +780,7 @@ export function resetCoordinatorForTests(): void {
   state.inFlightSince = 0;
   state.lastStartMs = 0;
   state.lastFailureMs = 0;
+  failedJobsRead.clear();
 }
 
 /**
