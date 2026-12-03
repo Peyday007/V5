@@ -924,6 +924,8 @@ export interface ExecutionInvestigation {
   resumedAt: string | null;
   /** The last VERIFIED or REPAIRED for the operation, if any. */
   closedAt: string | null;
+  /** The last VERIFIED alone: a REPAIRED finding is still open until a transition that held verifies it. */
+  verifiedAt: string | null;
   episodesClosed: number;
 }
 

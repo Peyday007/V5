@@ -376,7 +376,6 @@ export function rankCorrections(
   return out.sort((a, b) => b.estimatedHoursSaved - a.estimatedHoursSaved);
 }
 
-/** The whole reading for one window. */
 /** A release of the canonical branch that failed: a Deploy, or the full gate (the Postgres suite) it waits on. */
 export interface ReleaseFailure {
   runId: number;
@@ -395,7 +394,15 @@ export interface ReleaseFailure {
 export function releaseFailures(sources: CycleSources, since: string | null, to: string): ReleaseFailure[] {
   const after = since ? ms(since)! : -Infinity;
   const until = ms(to)!;
+  // Deploy's postgres-evidence job fails a Deploy whose commit failed the full gate: that is one failure, the gate's,
+  // and its repair scope is the gate's, never deploy.yml.
+  const gateFailed = new Set(
+    sources.runs
+      .filter((r) => r.name === 'Postgres suite' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && (r.conclusion === 'failure' || r.conclusion === 'timed_out'))
+      .map((r) => r.head_sha),
+  );
   return sources.runs
+    .filter((r) => !(r.name === 'Deploy' && gateFailed.has(r.head_sha)))
     .filter((r) => (r.name === 'Deploy' || r.name === 'Postgres suite') && r.head_branch === sources.canonicalBranch && r.status === 'completed')
     .filter((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out')
     .filter((r) => {
@@ -421,6 +428,7 @@ export function releaseRecoveries(sources: CycleSources, since: string | null, t
   return [...newest.values()];
 }
 
+/** The whole reading for one window. */
 export function measureThroughput(
   sources: CycleSources,
   window: { from: string; to: string },

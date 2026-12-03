@@ -461,7 +461,7 @@ describe('an execution defect its continuation does not clear is routed to repai
     const { executionDefectWeaknesses, EXECUTION_OPEN_BOUND_MS } = await import('../server/domain/failureMemory.ts');
     const now = '2026-12-02T12:00:00.000Z';
     const ago = (ms: number) => new Date(Date.parse(now) - ms).toISOString();
-    const base = { detail: 'd', occurrences: 1, firstAt: ago(3 * 3_600_000), resumedAt: null, closedAt: null, episodesClosed: 0 };
+    const base = { detail: 'd', occurrences: 1, firstAt: ago(3 * 3_600_000), resumedAt: null, closedAt: null, verifiedAt: null, episodesClosed: 0 };
     const out = executionDefectWeaknesses(
       [
         { ...base, operation: 'dispatch_tick_stuck', lastAt: ago(EXECUTION_OPEN_BOUND_MS + 60_000) },

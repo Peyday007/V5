@@ -194,6 +194,7 @@ export async function executionInvestigations(sinceIso: string, operations: read
       lastAt: r.last_at,
       resumedAt: of('RESUMED')?.last_at ?? null,
       closedAt,
+      verifiedAt: of('VERIFIED')?.last_at ?? null,
       episodesClosed: Number(of('VERIFIED')?.n ?? 0) || 0,
     };
   });

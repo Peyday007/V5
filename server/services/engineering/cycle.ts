@@ -200,10 +200,26 @@ export async function measureAndRecord(
   let failuresReported = 0;
   let failuresCleared = 0;
   if (options.record) {
+    // The release window starts where the latest-ending stored reading ended, not the most recently stored one: a
+    // reading recorded by hand for a past window must not rewind it and report its failures twice.
+    const since = (await storedCycles({ repository: sources.repository, limit: 20 })).map((c) => c.reading.to).sort().at(-1) ?? null;
+    // The reading is stored first: it is what advances the window. A reading cut short after this point loses the
+    // failures it had not reported yet (the next failure of a release left red reports again), and never reports the
+    // same run twice, which would count one stranger as a recurring failure and escalate it.
+    recorded = await recordEvidence({
+      repository: sources.repository,
+      propertyKey: CYCLE_PROPERTY,
+      status: 'PROVEN',
+      source: 'CI',
+      evidenceRef: `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)`,
+      recordedByType: options.recordedByType ?? 'OPERATOR',
+      recordedById: options.recordedById ?? 'shell',
+      metadata: { reading, change },
+    });
     // Each failed release since the previous reading enters the failure memory through its one reactive door, so a
     // repeated engineering failure is seen as a repeat (`priorSameInput`) and routed like any other (Release 03).
     const { reportFailure } = await import('../failureMemory/guard.ts');
-    for (const f of releaseFailures(sources, previous?.to ?? null, window.to)) {
+    for (const f of releaseFailures(sources, since, window.to)) {
       const inv = await reportFailure({
         cycle: 'ENGINEERING',
         entryPoint: 'MONITORING',
@@ -219,12 +235,13 @@ export async function measureAndRecord(
     // A later success of the same workflow closes its open failure (VERIFIED, as an execution monitor records a
     // transition that held), so the improvement loop raises only a release left red or red again and again.
     const { executionInvestigations, recordFailureEvent } = await import('../../repos/failureMemory.ts');
-    for (const ok of releaseRecoveries(sources, previous?.to ?? null, window.to)) {
+    for (const ok of releaseRecoveries(sources, since, window.to)) {
       const operation = ok.workflow === 'Deploy' ? 'release:deploy' : 'release:full_gate';
       const open = (await executionInvestigations('1970-01-01T00:00:00.000Z', [operation]))[0];
       // Compared run to run: an investigation is dated when this reading recorded it, after the runs it describes.
       const lastFailure = releaseFailures(sources, null, window.to).filter((f) => f.workflow === ok.workflow).map((f) => f.at).sort().at(-1) ?? null;
-      if (!open || (open.closedAt && open.closedAt >= open.lastAt) || (lastFailure && ok.at <= lastFailure)) continue;
+      // Only a VERIFIED closes it: a REPAIRED finding waits for exactly this green run to verify the repair held.
+      if (!open || (open.verifiedAt && open.verifiedAt >= open.lastAt) || (lastFailure && ok.at <= lastFailure)) continue;
       await recordFailureEvent({
         kind: 'VERIFIED',
         cycle: 'ENGINEERING',
@@ -237,16 +254,6 @@ export async function measureAndRecord(
       });
       failuresCleared += 1;
     }
-    recorded = await recordEvidence({
-      repository: sources.repository,
-      propertyKey: CYCLE_PROPERTY,
-      status: 'PROVEN',
-      source: 'CI',
-      evidenceRef: `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)`,
-      recordedByType: options.recordedByType ?? 'OPERATOR',
-      recordedById: options.recordedById ?? 'shell',
-      metadata: { reading, change },
-    });
   }
   return { reading, change, recorded, failuresReported, failuresCleared };
 }
