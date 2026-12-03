@@ -36,6 +36,8 @@ import type {
   ResearchOrchestration,
   ResearchPassKey,
 } from '../../domain/types.ts';
+import { AUDIT_VERDICTS } from '../../domain/types.ts';
+import { outcomeFor } from './outcome.ts';
 import type { AIProvider } from '../../providers/types.ts';
 import { getProvider } from '../../providers/index.ts';
 import { getLayer } from '../../repos/layers.ts';
@@ -1808,9 +1810,31 @@ async function synthesizeAndAudit(
     };
   }
 
-  const needsRepair = verdict !== 'PASS' && verdict !== 'READY_FOR_SYNTHESIS' && verdict !== 'READY_TO_FREEZE';
+  /*
+   * What the verdict means for the packet is `outcomeFor`'s to say, and only
+   * its. This wrote `AWAITING_REPAIR` for every verdict outside PASS /
+   * READY_FOR_SYNTHESIS / READY_TO_FREEZE by a rule of its own, so a KEEP
+   * (advancing) and a non-advancing verdict on a packet authorized to
+   * RECORD_GAPS with nothing left to repair both ended parked on an empty
+   * queue — which the packet runner turns into NEEDS_HUMAN and discovery closes
+   * as an ABANDONED round, with the filed report never reaching the planner
+   * (OPERATOR:CAPABILITY_BELOW_TARGET:87dfb2f3321c90fe). A verdict this build
+   * does not define takes no outcome at all and goes to a person.
+   */
+  const knownVerdict = AUDIT_VERDICTS.find((value) => value === verdict) ?? null;
+  const status = knownVerdict
+    ? outcomeFor({ verdict: knownVerdict, orchestration, fragments: await currentFragments(orchestrationId) })
+    : 'NEEDS_HUMAN';
   await updateOrchestration(orchestrationId, {
-    status: needsRepair ? 'AWAITING_REPAIR' : 'COMPLETE',
+    status,
+    ...(status === 'NEEDS_HUMAN'
+      ? {
+          failureReason:
+            `The report was filed and audited, and the judge's verdict was ${verdict ?? 'none'}: ` +
+            'no fragment can be attempted again and this packet is not authorized to record its ' +
+            'gaps, so a person decides whether to file it short or stop.',
+        }
+      : {}),
     auditId,
     verdict,
     completedAt: new Date().toISOString(),
