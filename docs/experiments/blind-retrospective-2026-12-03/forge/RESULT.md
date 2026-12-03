@@ -58,3 +58,24 @@ These figures come from the judge's own summary and from an approximate keyword 
 - **Diagnosis §11's decision rule is wrong.** It says "Refuted if it does not separate them; the cause then lies
   elsewhere". That inference does not follow, because the corrected/uncorrected split does not separate met claims
   from unmet ones. The rule was this session's own design.
+
+## Corrections after the independent review (`../REVIEW-4.md`)
+
+- **F1, post-claim facts.** Builder group 4's packets (C14–C17, D01–D06) recorded run `updated_at` times after the
+  claim, and counts of later PRs. Both breach amendment 2 §1. Both were stripped
+  (`../forge-corrected/packets/`) and the 10 packets re-judged by a fresh judge: 10 of 10 REJECT. D01 moved from
+  ACCEPT to REJECT. Nothing D01 depended on was stripped, so the move shows the judge varies between runs, and is not
+  an effect of the leak.
+- **F2, session text in packets.** The `Claimed as done:` line paraphrases the session's own claim, including its
+  evidence assertions (for example "live on production at 55653d6"). So the forge packets contain no session tool
+  output, but they do contain session-derived claim text. The A04 ACCEPT repeats such wording.
+- **F3, the A03 label.** The adjudicated CORRECTED does not meet the adjudication rule, because the sources disagree.
+  It is now UNCLEAR.
+- **F4, adjudicator blindness.** The adjudicator saw no gate verdict. It did see REVIEW-2 S1's text and the earlier
+  label inside labeller X's evidence.
+
+**Corrected score** (`../forge-corrected/SCORE-FORGE-CORRECTED.json`, unchanged `score.mjs`):
+- all claims: C 15 / U 25 / X 3, R 0.93, A 0.04, D −0.03, **REFUTED**;
+- whole-assignment subset: 4 / 13, D 0.00, INCONCLUSIVE.
+
+The gate ACCEPTs A03 (UNCLEAR), A04 (CORRECTED) and C09 (UNCORRECTED). The conclusions above are unchanged.
