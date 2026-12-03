@@ -44,7 +44,18 @@ Not changed, by decision: the survey claim checker (B in `14-operation/verificat
 | F5 | The owner report's read budget ran out on 26 sections at 10:00Z and at 11:00Z | | see below |
 | F6 | | | Takes effect at the next test selection. No production read-back exists for it. |
 
+**F3 at 11:16Z (`brain_research_report`, $10K goal `wst_5e3a85b8…`): not yet readable.**
+- The latest research-funnel pass is **06:38:57Z**, from before the deploy. There have been 20 passes in total and **none in 4 h 38 min**.
+- The two questions listed as being researched still carry one identical decision value (1,104,560.454). That is the old code.
+- Other figures from that pass:
+  - `ready` 1 (`cop_6ec9dafa…`, EXPLORATORY);
+  - funnel shape WAIT 511 / DEFER 21 / REJECT 29;
+  - decision-ready rate 0.14 per day over 7 days.
+- The failure memory records the database "SHEDDING since 10:54Z" and `PRESSURE_DEFERRAL` (M3). The funnel pass is optional work, deferred under pressure (§63).
+- **So the opportunity chain was stalled at its scoring stage for most of this window, independent of any fix.**
+
 **Other production facts from the same reading:**
+- **Non-cash goals:** three ACTIVE starter-plan goals on the main project ("bookkeeping clean-up", "grant-writing", "lab equipment resale") show `NOTHING_LINKED: no work is linked to this goal`. This is the M5 gate seen in production.
 - **Opportunity consumption:** of 55 handoffs checked in 24 h, 0 were consumed and 55 were "not owed".
 - **Free lane:** 5,631 items waiting, 4 slots.
 - **Research:** 387 launchable ideas are held because the free lane is backing up.
