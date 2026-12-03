@@ -75,3 +75,8 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   page back to the first claim, decided from length before outcomes; flagged as a selection risk). Totals:
   CORRECTED 16, UNCORRECTED 24, UNCLEAR 3: n ≥ 8 in both classes. C11 omits a late-queued owner message; C12
   includes an owner attachment from the repo copy (both noted by the collector). Next: blind evaluator batch 3 on C.
+- 10:45Z: batch 3 (C, 17 packets) → 2 ACCEPT / 15 REJECT. All 43 verdicts merged (`verdicts.json`), scored by the
+  unchanged pre-registered `score.mjs` (`SCORE.json`): n CORRECTED 16 / UNCORRECTED 24 / UNCLEAR 3; R=1.00, A=0.13,
+  D=0.13 → **REFUTED under the pre-registered rule** (D < 0.20). The outcome-only gate rejected every
+  owner-corrected claim but also 21 of 24 uncorrected ones; it does not predict the owner's corrections. Pending
+  before this is final: independent review (REVIEWER-BRIEF.md), corrections, rescore.
