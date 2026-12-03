@@ -93,3 +93,8 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   A04 →CORRECTED from later records; B09 →UNCLEAR). The C/D rebuilder kept C10 CORRECTED against review R7, citing new
   defects in the coordinator record, and says review's C01 reading is wrong; left for the second review. Mechanical
   leak check: remaining "FINISH-JOB"/"DONE" strings are owner instructions or A03 test fixtures. Next: blind re-judge.
+- 11:12Z: amended blind re-judge (fresh agent, isolated folder, amended brief): 12 ACCEPT / 31 REJECT
+  (`amended/verdicts.json`). Unchanged `score.mjs` (`amended/SCORE-AMENDED.json`): n 10/29/4, R=0.70, A=0.31,
+  **D=0.01 → REFUTED**. Whole-assignment subset: n 5/12, R=0.60, A=0.42, D=0.02 → INCONCLUSIVE (n<8). The three
+  CORRECTED claims accepted (A03 A04 B08) were corrected for defects that appeared after the claim, which claim-time
+  session evidence cannot show (consistent with review R2). Next: second independent review of the amended run.
