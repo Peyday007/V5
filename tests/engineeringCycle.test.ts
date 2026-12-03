@@ -325,11 +325,21 @@ describe('the scheduled reading (engineering-cycle.yml)', () => {
     const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
     const handOff = deploy.slice(deploy.indexOf('  hand-off:'));
     expect(handOff).toMatch(/if: \$\{\{ always\(\) && \(github\.triggering_actor \|\| github\.actor\) == 'github-actions\[bot\]' \}\}/);
-    const step = handOff.slice(handOff.indexOf('- name: Ask the engineering cycle to read this release'));
-    expect(step).toContain('gh workflow run engineering-cycle.yml -R "$GITHUB_REPOSITORY" --ref production');
-    // No success condition on this step: a failed release is what the reading must see.
-    expect(step.slice(0, step.indexOf('gh workflow run'))).not.toMatch(/if:/);
-    expect(readFileSync('.github/workflows/engineering-cycle.yml', 'utf8')).toContain('workflow_dispatch:');
+    const from = handOff.indexOf('- name: Ask the engineering cycle to read this release');
+    expect(from).toBeGreaterThan(0);
+    const rest = handOff.slice(from + 1);
+    const step = rest.slice(0, rest.search(/\n {6}- (?:name|uses):|\n {2}[a-z-]+:\n|$/));
+    expect(step).toContain('gh workflow run engineering-cycle.yml -R "$GITHUB_REPOSITORY" --ref production -f after_run="${{ github.run_id }}"');
+    // Not gated on the Deploy's result, and not skipped by an earlier step's failure: only a cancellation stops it.
+    expect(step).not.toMatch(/needs\.deploy\.result|success\(\)/);
+    expect(step).toMatch(/^\s+if: \$\{\{ !cancelled\(\) \}\}$/m);
+    // The dispatched reading waits for this run to complete (it counts only completed runs), and reads a failed
+    // human-dispatched Deploy too.
+    const cycle = readFileSync('.github/workflows/engineering-cycle.yml', 'utf8');
+    expect(cycle).toMatch(/after_run:\n\s+description:/);
+    expect(cycle).toMatch(/- name: Wait for the Deploy that asked for this reading\n\s+if: \$\{\{ inputs\.after_run != '' \}\}/);
+    expect(cycle.indexOf('Wait for the Deploy that asked')).toBeLessThan(cycle.indexOf('Collect the window from the forge'));
+    expect(cycle).toContain("github.event.workflow_run.conclusion == 'failure'");
   });
 
   it('names the canonical branch itself, because the production image has no .github/', () => {

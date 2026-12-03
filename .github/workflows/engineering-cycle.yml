@@ -12,7 +12,10 @@
 # The record is attributed to Brain's schedule (`--scheduled`), not to a person:
 # no identity is configured here, and none is needed for a reading taken by code.
 #
-# Every six hours, and after every successful release of the canonical branch.
+# Every six hours, and after every release of the canonical branch, failed ones
+# included: a failed Deploy or full gate is what the failure memory must hear of
+# (§115, Release 03). A bot's Deploy raises no workflow_run, so Deploy's hand-off
+# dispatches this with `after_run`, its own run id.
 # Reads the forge and writes one evidence row; it deploys, restarts and spends
 # nothing.
 name: Engineering cycle
@@ -30,6 +33,10 @@ on:
         description: 'The window, in hours, ending now (default 72).'
         required: false
         default: '72'
+      after_run:
+        description: 'A Deploy run id to wait for: the reading counts only completed runs.'
+        required: false
+        default: ''
 
 concurrency:
   group: brain-engineering-cycle
@@ -43,14 +50,32 @@ permissions:
 jobs:
   cycle:
     name: Measure and record the cycle
-    # After a Deploy: only a successful release of the canonical branch is a new cycle end.
-    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == github.event.repository.default_branch) }}
+    # After a Deploy of the canonical branch that released or failed (a cancelled
+    # one is neither): a success is a new cycle end, a failure a release failure.
+    if: ${{ github.event_name != 'workflow_run' || ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') && github.event.workflow_run.head_branch == github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Wait for the Deploy that asked for this reading
+        if: ${{ inputs.after_run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER_RUN: ${{ inputs.after_run }}
+        run: |
+          set -uo pipefail
+          printf '%s' "$AFTER_RUN" | grep -Eq '^[0-9]{1,20}$' || { echo "::error::after_run must be a run id"; exit 1; }
+          # Bounded: a run that never completes must not hold the reading for ever; the
+          # window is 72 h and a run already read is skipped, so the next reading has it.
+          for _ in $(seq 1 60); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AFTER_RUN" --jq .status 2>/dev/null || echo unknown)
+            [ "$status" = completed ] && { echo "run $AFTER_RUN completed"; exit 0; }
+            sleep 20
+          done
+          echo "::warning::run $AFTER_RUN had not completed after 20 minutes; reading anyway"
 
       - name: Collect the window from the forge
         env:
