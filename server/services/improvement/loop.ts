@@ -1814,7 +1814,7 @@ export async function improvementTick(now = new Date()): Promise<ImprovementTick
     for (const id of ev.reopened) report.advanced.push(`${id}: execution repair reopened — the finding recurred`);
     const v = await verifyRepairs();
     for (const id of v.verified) report.advanced.push(`${id}: repair verified by its check`);
-    for (const id of v.reopened) report.advanced.push(`${id}: repair reopened — the check detected the failure again`);
+    for (const id of v.reopened) report.advanced.push(`${id}: repair reopened — the failure recurred after it (by its check or through reportFailure)`);
   } catch (error) {
     report.errors.push(`failure memory: ${String((error as Error).message ?? error).slice(0, 200)}`);
   }
