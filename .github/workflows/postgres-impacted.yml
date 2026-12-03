@@ -46,7 +46,9 @@ jobs:
     name: The impacted tests that reach the database, against Postgres
     # The OS the full suite pins, for its OCR reason.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A wide selection (a change to the selector or package.json) ran past 30
+    # minutes with every test passing on 2026-12-03 (run 47053504512).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
