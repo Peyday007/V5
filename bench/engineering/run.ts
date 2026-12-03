@@ -4,15 +4,16 @@
  *   npx tsx bench/engineering/run.ts --lane gpu|free [--cases id,id] [--group dev|holdout|brain] [--parallel 2] [--attempts 3]
  *
  * Lanes read the repository secrets the cheap-lane workflow already uses:
- *   gpu  — RUNPOD_VLLM_URL, RUNPOD_VLLM_KEY, RUNPOD_VLLM_MODEL (the pod the standing §121 authorization runs)
+ *   gpu  — RUNPOD_API_KEY finds the pod the standing §121 authorization runs (RUNPOD_VLLM_URL only when discovery is
+ *          unavailable), RUNPOD_VLLM_KEY; the model is what the pod serves (`lane.ts`)
  *   free — the switchboard https://northline-cheap.fly.dev/v1 with OMNIROUTE_API_KEY, route ENG_FREE_MODEL or auto/best-coding
  *
  * Prints one `ENGINEERING-RESULT <json>` line per case and an
  * `ENGINEERING-SUMMARY <json>` line, and writes them to --out.
  */
 import { rmSync, writeFileSync } from 'node:fs';
-import { chatFor, type BenchEndpoint } from '../../server/services/cheap/modelBench.ts';
-import { findPod } from '../../server/services/cheap/runpodRestore.ts';
+import { chatFor } from '../../server/services/cheap/modelBench.ts';
+import { laneFields, resolveLane } from './lane.ts';
 import { runAgent, type AgentRun } from './agent.ts';
 import { ALL_CASES, materialize } from './workspace.ts';
 import { summarize } from './summary.ts';
@@ -26,48 +27,17 @@ function arg(name: string): string | undefined {
   return i === -1 ? undefined : process.argv[i + 1];
 }
 
-export function endpointFor(lane: string): BenchEndpoint {
-  if (lane === 'gpu') {
-    const url = process.env['RUNPOD_VLLM_URL']?.trim();
-    if (!url) throw new Error('RUNPOD_VLLM_URL is not set');
-    const base = /\/v1\/?$/.test(url) ? url : `${url.replace(/\/+$/, '')}/v1`;
-    return { label: 'gpu', url: base, key: process.env['RUNPOD_VLLM_KEY']?.trim() || null, model: process.env['RUNPOD_VLLM_MODEL']?.trim() || 'openai/gpt-oss-20b', usdPerHour: 0.22 };
-  }
-  if (lane === 'free') {
-    const key = process.env['OMNIROUTE_API_KEY']?.trim();
-    if (!key) throw new Error('OMNIROUTE_API_KEY is not set');
-    return { label: 'free', url: process.env['ENG_FREE_URL']?.trim() || 'https://northline-cheap.fly.dev/v1', key, model: process.env['ENG_FREE_MODEL']?.trim() || 'auto/best-coding', usdPerHour: null };
-  }
-  throw new Error(`unknown lane ${lane}`);
-}
+/** The lane's configuration; where its endpoint actually is, and whether it answers, is `resolveLane`'s. */
+export { endpointFor } from './lane.ts';
 
 async function main(): Promise<void> {
   const lane = arg('lane') ?? 'gpu';
-  const endpoint = endpointFor(lane);
-  if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
-    // Brain's supervisor recreates its pod under the standing authorization, so the address a secret
-    // recorded goes stale; the live pod is found the way the hourly workflow finds it (never created).
-    try {
-      const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url });
-      if (pod) {
-        endpoint.url = pod.url;
-        if (pod.costPerHr !== null && pod.costPerHr !== undefined) endpoint.usdPerHour = pod.costPerHr;
-        console.log(`ENGINEERING-NOTE ${pod.log.join('; ')}`);
-      } else console.log('ENGINEERING-NOTE no live Brain pod found');
-    } catch (e) {
-      console.log(`ENGINEERING-NOTE pod lookup failed: ${(e as Error).message}`);
-    }
-  }
-  if (lane === 'gpu') {
-    // The pod's served model is what it says it serves, not what a secret last recorded.
-    try {
-      const res = await fetch(`${endpoint.url}/models`, { headers: endpoint.key ? { authorization: `Bearer ${endpoint.key}` } : {}, signal: AbortSignal.timeout(30_000) });
-      const served = ((await res.json()) as { data?: { id?: string }[] }).data?.[0]?.id;
-      if (served) endpoint.model = served;
-    } catch (e) {
-      console.log(`ENGINEERING-NOTE could not list the pod's models: ${(e as Error).message}`);
-    }
-  }
+  // Found the way Brain finds its pod, the secret only when discovery is unavailable, and proven to answer first.
+  const resolved = await resolveLane(lane);
+  for (const note of resolved.notes) console.log(`ENGINEERING-NOTE ${note}`);
+  console.log(`ENGINEERING-LANE ${JSON.stringify({ ...laneFields(resolved), url: resolved.endpoint.url, ok: resolved.ok, reason: resolved.reason })}`);
+  if (!resolved.ok) throw new Error(`lane ${lane} unavailable: ${resolved.reason}`);
+  const endpoint = resolved.endpoint;
   if (arg('mode') === 'review') {
     const chat = chatFor(endpoint, fetch, 300_000);
     const parallel = Math.max(1, Number(arg('parallel') ?? 2));
