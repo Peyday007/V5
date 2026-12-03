@@ -1,17 +1,48 @@
 /**
  * The in-process orchestrator decides a packet's terminal state with
- * `outcomeFor`, the single owner of what a judge's verdict means for a packet.
+ * `outcomeFor`, the single owner of what a judge's verdict means for a packet —
+ * and the state it writes is the one every downstream reader of a packet acts
+ * on correctly.
  *
- * Reproduces OPERATOR:CAPABILITY_BELOW_TARGET:87dfb2f3321c90fe — research
- * rounds closed ABANDONED with no readable report — at its in-process source:
- * `synthesizeAndAudit` filed a report, took the judge's verdict, and then wrote
- * `AWAITING_REPAIR` for every verdict other than PASS / READY_FOR_SYNTHESIS /
- * READY_TO_FREEZE with an inline rule of its own. So a KEEP verdict (which
- * `outcomeFor` counts as advancing) and a non-advancing verdict on a packet
- * authorized to RECORD_GAPS with nothing left to repair (which `outcomeFor`
- * files as COMPLETE_WITH_GAPS) both ended parked, non-terminal, on an empty
- * queue — the state the packet runner's empty-queue guard then turns into
- * NEEDS_HUMAN, which discovery closes as ABANDONED.
+ * What this file proves, and what it does not.
+ *
+ * `synthesizeAndAudit` used to write `AWAITING_REPAIR` for every verdict other
+ * than PASS / READY_FOR_SYNTHESIS / READY_TO_FREEZE with an inline rule of its
+ * own, so a KEEP verdict (advancing, per `outcomeFor`) and a non-advancing
+ * verdict on a RECORD_GAPS packet with nothing left to repair
+ * (COMPLETE_WITH_GAPS, per `outcomeFor`) both ended parked, non-terminal, on an
+ * empty queue. The first describe block reproduces that on the in-process
+ * orchestrator (`runOrchestration`, reached from the browser's
+ * `enqueueResearch` and boot recovery).
+ *
+ * **Production discovery does not take that path.** A Russell mission — which
+ * is what a cash discovery round launches — starts its packet with
+ * `startPacket` (server/services/russell/launch.ts) and is driven by the packet
+ * runner, whose verdict handling already asks `outcomeFor` and is covered by
+ * tests/packetOutcome.test.ts. So nothing here is evidence that production's
+ * ABANDONED rounds (OPERATOR:CAPABILITY_BELOW_TARGET:87dfb2f3321c90fe) fall,
+ * and no assertion here is about a round count or READY_OPPORTUNITIES_PER_DAY.
+ *
+ * What the second describe block does exercise, on real rows rather than in a
+ * comment, is every link between a packet's status and a discovery round that
+ * the earlier header only asserted:
+ *
+ * - the packet runner's own entry point (`advancePacket`), run over a packet
+ *   the in-process path ended, which leaves a terminal packet where it is;
+ * - the mission writeback's reading of that status (`outcomeOf`), which is how
+ *   a mission learns its packet ended; and
+ * - the round rule (`roundOutcome`), which settles a round HARVESTED from a DONE
+ *   mission, settles nothing while the mission is live, and leaves
+ *   `closeEndedRounds` (discovery.ts) to close a NEEDS_HUMAN mission's round
+ *   ABANDONED.
+ *
+ * The packet runner's empty-queue guard is **not** exercised, because it does
+ * not apply here: run over a non-terminal in-process packet, `advancePacket`
+ * found no packet-audit work for it and enqueued a fresh RESEARCH_AUDIT
+ * (status AUDITING) instead of reaching the guard. That is the in-process and
+ * packet paths being separate machines, which is why the earlier header's
+ * "guard → NEEDS_HUMAN → ABANDONED" chain was a claim about the wrong path. It
+ * is recorded here, not pinned by an assertion.
  *
  * The scripted worker below is the harness from tests/research.test.ts, cut to
  * what a small packet whose every fragment is accepted needs.
@@ -30,6 +61,10 @@ import type {
 import { getOrchestration, updateOrchestration } from '../server/repos/research.ts';
 import { startResearch, runOrchestration } from '../server/services/research/orchestrator.ts';
 import { whenExtractionIdle } from '../server/services/documents/queue.ts';
+import { advancePacket } from '../server/services/research/packetRunner.ts';
+import { outcomeOf } from '../server/services/russell/writeback.ts';
+import { roundOutcome } from '../server/services/russell/roundMissions.ts';
+import type { RussellMission } from '../server/domain/types.ts';
 
 let fixture: TestProject;
 
@@ -358,5 +393,69 @@ describe('the in-process orchestrator ends a packet where outcomeFor says it end
   it('leaves a PASS verdict COMPLETE', async () => {
     const { after } = await run('PASS', false);
     expect(after.status).toBe('COMPLETE');
+  });
+});
+
+/**
+ * The links between a packet's status and a discovery round, on real rows.
+ *
+ * Each case takes the orchestration the in-process path really left behind and
+ * asks the production readers of a packet what they make of it: the packet
+ * runner (`advancePacket`, with its empty-queue guard), the mission writeback
+ * (`outcomeOf`), and the round rule (`roundOutcome`). The mission is the one
+ * field `outcomeOf` reads — its packet — because the question is what the
+ * packet's own status makes a mission do, not how a mission row is created.
+ */
+function missionFor(orchestrationId: string, state: RussellMission['state']): RussellMission {
+  return { orchestrationId, state } as RussellMission;
+}
+
+describe('a packet the in-process orchestrator ended reaches the round the way the production readers say', () => {
+  it('a filed RECORD_GAPS packet stays filed under the packet runner and settles its round HARVESTED', async () => {
+    const { after } = await run('MORE_RESEARCH', true);
+    expect(after.status).toBe('COMPLETE_WITH_GAPS');
+
+    // The packet runner leaves a terminal packet exactly where it is.
+    const advanced = await advancePacket(after.id);
+    expect(advanced.status).toBe('COMPLETE_WITH_GAPS');
+    expect((await getOrchestration(after.id))!.status).toBe('COMPLETE_WITH_GAPS');
+
+    // The writeback reads it as an outcome, so the mission ends DONE, and a DONE
+    // mission's round is HARVESTED — with the report readable for the planner.
+    expect(await outcomeOf(missionFor(after.id, 'RUNNING'))).toBe('WITH_GAPS');
+    expect(roundOutcome({ latest: missionFor(after.id, 'DONE'), candidateState: null })).toBe('HARVESTED');
+    expect((await getOrchestration(after.id))!.documentId).toBeTruthy();
+  });
+
+  it('a KEEP packet stays COMPLETE under the packet runner and settles its round HARVESTED', async () => {
+    const { after } = await run('KEEP', false);
+    const advanced = await advancePacket(after.id);
+    expect(advanced.status).toBe('COMPLETE');
+    expect(await outcomeOf(missionFor(after.id, 'RUNNING'))).toBe('ACCEPTED');
+    expect(roundOutcome({ latest: missionFor(after.id, 'DONE'), candidateState: null })).toBe('HARVESTED');
+  });
+
+  it('the state the old inline rule wrote settles no mission and no round, so its filed report never reaches the planner', async () => {
+    // The same filed RECORD_GAPS packet, put back in the state the old inline
+    // rule left it in: AWAITING_REPAIR, its report filed, nothing claimable.
+    const { after } = await run('MORE_RESEARCH', true);
+    expect(after.documentId).toBeTruthy();
+    await updateOrchestration(after.id, { status: 'AWAITING_REPAIR', completedAt: null });
+
+    // The writeback has no outcome to write, so the mission stays live, and a
+    // live mission's round stays OPEN: the report exists and nothing consumes it.
+    expect(await outcomeOf(missionFor(after.id, 'RUNNING'))).toBeNull();
+    expect(roundOutcome({ latest: missionFor(after.id, 'RUNNING'), candidateState: null })).toBeNull();
+  });
+
+  it('an unauthorized packet the judge wanted more from settles no mission, and its round is left to the NEEDS_HUMAN close', async () => {
+    const { after } = await run('MORE_RESEARCH', false);
+    expect(after.status).toBe('NEEDS_HUMAN');
+    expect(await outcomeOf(missionFor(after.id, 'RUNNING'))).toBeNull();
+    // `roundOutcome` settles nothing for a parked mission; `closeEndedRounds`
+    // closes that round ABANDONED by its own NEEDS_HUMAN branch. That close is
+    // the honest end for a packet nobody authorized to file short, and is
+    // deliberately unchanged.
+    expect(roundOutcome({ latest: missionFor(after.id, 'NEEDS_HUMAN'), candidateState: null })).toBeNull();
   });
 });
