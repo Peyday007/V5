@@ -18,6 +18,17 @@
  * warning, not a refusal. Only a run on the canonical branch whose head *is*
  * the tip holds anything: a run for an older commit is already superseded and
  * waiting for it would save nothing.
+ *
+ * The other half of the lane, `--deploy-on-push` (`deployOnPush` below, run by
+ * `.github/workflows/release-on-push.yml` on every push to the canonical
+ * branch): a merge releases itself. On 2026-12-03 a session's background
+ * "release-wait && merge && dispatch Deploy" died with its container (exit 137)
+ * and the release was lost for ~20 minutes; and the release queue was 72% of
+ * the engineering critical path (dfx_9f48b5843ef7). So the Deploy is no longer
+ * a step somebody's process must survive to take: the push asks for it. It
+ * dispatches only when no Deploy of the tip is queued, in flight or already
+ * released, and it never cancels one — a newer push coalesces into the Deploy
+ * group's single pending slot, which is the newest tip.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -25,6 +36,7 @@ import fs from 'node:fs';
 export interface LaneRun {
   id: number;
   status: string;
+  conclusion?: string | null;
   head_branch?: string | null;
   head_sha: string;
 }
@@ -32,6 +44,7 @@ export interface LaneRun {
 export interface LaneJob {
   name: string;
   status: string;
+  conclusion?: string | null;
   steps?: { name: string; status: string }[];
 }
 
@@ -87,6 +100,66 @@ export async function readLane(get: GitHubGet, repo: string, branch: string): Pr
   return releaseLane({ branch, tip, runs });
 }
 
+export type PushDecision = { decision: 'dispatch' | 'skip'; tip: string; runs: number[]; reason: string };
+
+/** A Deploy run whose "Deploy to Fly" job succeeded: released, not merely green (a superseded run is green too). */
+export function released(jobs: LaneJob[]): boolean {
+  return jobs.some((job) => job.name === FLY_JOB && job.conclusion === 'success');
+}
+
+/**
+ * Whether a push to the canonical branch should dispatch Deploy for its tip.
+ *
+ * Skip when a Deploy of the tip is queued or in flight (it releases this tip),
+ * when one already released it (never the full gate twice on one SHA), or when
+ * one failed (a failed gate is a verdict; the fix is a new commit, whose push
+ * asks again). Dispatch otherwise — including after a cancelled one, which is
+ * what GitHub's one-pending-run-per-group eviction looks like. Runs of older
+ * commits never hold it: they are superseded already, and the new Deploy waits
+ * behind whichever of them is past its gate in the group, without cancelling it.
+ */
+export function deployOnPush(input: { branch: string; tip: string; runs: { run: LaneRun; jobs: LaneJob[] }[] }): PushDecision {
+  const tip = input.tip;
+  const short = tip.slice(0, 12);
+  const ofTip = input.runs.filter(({ run }) => (run.head_branch ?? input.branch) === input.branch && run.head_sha === tip);
+  const live = ofTip.filter(({ run }) => run.status !== 'completed').map(({ run }) => run.id);
+  if (live.length) return { decision: 'skip', tip, runs: live, reason: `Deploy run ${live.join(', ')} of ${short} is queued or in flight and releases it` };
+  const done = ofTip.find(({ run, jobs }) => run.conclusion === 'success' && released(jobs));
+  if (done) return { decision: 'skip', tip, runs: [done.run.id], reason: `Deploy run ${done.run.id} already released ${short}` };
+  const failed = ofTip.find(({ run }) => run.conclusion === 'failure' || run.conclusion === 'timed_out');
+  if (failed) {
+    return {
+      decision: 'skip',
+      tip,
+      runs: [failed.run.id],
+      reason: `Deploy run ${failed.run.id} of ${short} ended ${failed.run.conclusion}; a failed gate is a verdict, and the fix's own push asks again`,
+    };
+  }
+  return { decision: 'dispatch', tip, runs: [], reason: `no Deploy of ${short} is queued, in flight or released` };
+}
+
+export async function readDeployOnPush(get: GitHubGet, repo: string, branch: string): Promise<PushDecision | null> {
+  const head = (await get(`/repos/${repo}/branches/${encodeURIComponent(branch)}`)) as { commit?: { sha?: string } } | null;
+  const tip = head?.commit?.sha;
+  const listing = (await get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=${encodeURIComponent(branch)}&per_page=30`)) as {
+    workflow_runs?: LaneRun[];
+  } | null;
+  if (!tip || !listing?.workflow_runs) return null;
+  const runs: { run: LaneRun; jobs: LaneJob[] }[] = [];
+  for (const run of listing.workflow_runs) {
+    if (run.head_sha !== tip) continue;
+    // Only a green run needs its jobs read: green-and-superseded released nothing.
+    if (run.status === 'completed' && run.conclusion === 'success') {
+      const jobs = (await get(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=50`)) as { jobs?: LaneJob[] } | null;
+      if (!jobs?.jobs) return null;
+      runs.push({ run, jobs: jobs.jobs });
+    } else {
+      runs.push({ run, jobs: [] });
+    }
+  }
+  return deployOnPush({ branch, tip, runs });
+}
+
 export const RELEASE_WAIT_MS = 75 * 60 * 1000;
 
 /** Poll until the lane says go, or the bound passes. Fails open: never throws for the API's sake. */
@@ -138,7 +211,7 @@ function repoFromGit(): string {
  * The `gh` CLI when it is installed (it honours the session's proxy and its own
  * sign-in or GH_TOKEN; Node's fetch honours neither proxy), else fetch with a token.
  */
-function cliGet(): GitHubGet {
+export function cliGet(): GitHubGet {
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN ?? '';
   const hasGh = !spawnSync('gh', ['--version'], { encoding: 'utf8' }).error;
   if (!hasGh) {
@@ -165,6 +238,15 @@ async function main(): Promise<void> {
   const repo = flag('repo') ?? process.env.GITHUB_REPOSITORY ?? repoFromGit();
   const branch = fs.existsSync('.github/CANONICAL_BRANCH') ? fs.readFileSync('.github/CANONICAL_BRANCH', 'utf8').trim() : 'production';
   const get = cliGet();
+  if (args.includes('--deploy-on-push')) {
+    // Exit 0: dispatch (also when unreadable — a duplicate coalesces in the Deploy
+    // group's pending slot; a missed release leaves production behind). Exit 3: skip.
+    const push = await readDeployOnPush(get, repo, branch).catch(() => null);
+    process.stdout.write(
+      push ? `DEPLOY-ON-PUSH: ${push.decision.toUpperCase()} — ${push.reason}\n` : 'DEPLOY-ON-PUSH: UNREADABLE — dispatching; a duplicate coalesces.\n',
+    );
+    process.exit(push?.decision === 'skip' ? 3 : 0);
+  }
   if (args.includes('--once')) {
     const lane = await readLane(get, repo, branch).catch(() => null);
     process.stdout.write(`RELEASE-LANE: ${lane ? `${lane.decision.toUpperCase()} — ${lane.reason}` : 'UNREADABLE'}\n`);

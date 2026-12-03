@@ -2,8 +2,18 @@
  * The merge hold in `scripts/release-wait.ts`: a merge waits while a Deploy of
  * the canonical tip is in its gate, and goes otherwise. The forge is a stub.
  */
+import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { reachedFly, readLane, releaseLane, waitForReleaseLane, type GitHubGet, type LaneJob } from '../scripts/release-wait.ts';
+import {
+  deployOnPush,
+  reachedFly,
+  readDeployOnPush,
+  readLane,
+  releaseLane,
+  waitForReleaseLane,
+  type GitHubGet,
+  type LaneJob,
+} from '../scripts/release-wait.ts';
 
 const REPO = 'owner/repo';
 const TIP = 'a'.repeat(40);
@@ -36,7 +46,7 @@ const flying: LaneJob[] = [
   },
 ];
 
-function forge(runs: { id: number; status: string; head_sha: string; jobs: LaneJob[] }[], tip = TIP): GitHubGet {
+function forge(runs: { id: number; status: string; conclusion?: string | null; head_sha: string; jobs: LaneJob[] }[], tip = TIP): GitHubGet {
   return async (path) => {
     if (path === `/repos/${REPO}/branches/production`) return { commit: { sha: tip } };
     if (path.startsWith(`/repos/${REPO}/actions/workflows/deploy.yml/runs`)) {
@@ -120,5 +130,63 @@ describe('waitForReleaseLane', () => {
 
   it('fails open when the Actions API cannot be read', async () => {
     expect(await waitForReleaseLane({ get: async () => null, repo: REPO, branch: 'production', log: () => {} })).toBe('unreadable');
+  });
+});
+
+/**
+ * A merge releases itself (2026-12-03): `release-on-push.yml` asks `deployOnPush`
+ * on every canonical push, so a Deploy no longer depends on the merging session's
+ * process surviving. It never cancels and never puts one SHA through the gate twice.
+ */
+describe('deployOnPush', () => {
+  const shipped: LaneJob[] = [
+    { name: 'Typecheck and tests', status: 'completed', conclusion: 'success' },
+    { name: 'Deploy to Fly', status: 'completed', conclusion: 'success' },
+  ];
+  const supersededJobs: LaneJob[] = [
+    { name: 'Refuse a branch that is not canonical', status: 'completed', conclusion: 'success' },
+    { name: 'Deploy to Fly', status: 'completed', conclusion: 'skipped' },
+  ];
+  const decide = async (runs: Parameters<typeof forge>[0], tip = TIP) => (await readDeployOnPush(forge(runs, tip), REPO, 'production'))?.decision;
+
+  it('dispatches when no Deploy of the tip exists, even while an older commit is in its gate', async () => {
+    expect(await decide([])).toBe('dispatch');
+    expect(await decide([{ id: 1, status: 'in_progress', head_sha: OLD, jobs: gating }])).toBe('dispatch');
+    expect(await decide([{ id: 1, status: 'completed', conclusion: 'success', head_sha: OLD, jobs: shipped }])).toBe('dispatch');
+  });
+
+  it('does not dispatch a second Deploy while one of the tip is queued or in its gate', async () => {
+    expect(await decide([{ id: 7, status: 'queued', head_sha: TIP, jobs: [] }])).toBe('skip');
+    const held = await readDeployOnPush(forge([{ id: 8, status: 'in_progress', head_sha: TIP, jobs: gating }]), REPO, 'production');
+    expect(held).toMatchObject({ decision: 'skip', runs: [8] });
+  });
+
+  it('never puts a released tip through the gate again, but reads a green superseded run as not released', async () => {
+    expect(await decide([{ id: 3, status: 'completed', conclusion: 'success', head_sha: TIP, jobs: shipped }])).toBe('skip');
+    expect(await decide([{ id: 4, status: 'completed', conclusion: 'success', head_sha: TIP, jobs: supersededJobs }])).toBe('dispatch');
+  });
+
+  it('redispatches after an evicted (cancelled) Deploy, and leaves a failed gate to the fix\'s own push', async () => {
+    expect(await decide([{ id: 5, status: 'completed', conclusion: 'cancelled', head_sha: TIP, jobs: [] }])).toBe('dispatch');
+    expect(await decide([{ id: 6, status: 'completed', conclusion: 'failure', head_sha: TIP, jobs: [] }])).toBe('skip');
+  });
+
+  it('decides on the current tip, not the pushed commit, and ignores other branches', () => {
+    const feature = { run: { id: 9, status: 'in_progress', head_branch: 'feature', head_sha: TIP }, jobs: gating };
+    expect(deployOnPush({ branch: 'production', tip: TIP, runs: [feature] }).decision).toBe('dispatch');
+  });
+
+  it('is unreadable rather than guessed when the Actions API does not answer', async () => {
+    expect(await readDeployOnPush(async () => null, REPO, 'production')).toBeNull();
+  });
+
+  it('is run on every canonical push, dispatches only deploy.yml, and never cancels a Deploy', () => {
+    const workflow = fs.readFileSync('.github/workflows/release-on-push.yml', 'utf8');
+    const canonical = fs.readFileSync('.github/CANONICAL_BRANCH', 'utf8').trim();
+    expect(workflow).toMatch(new RegExp(`^  push:\\n    branches: \\[${canonical}\\]$`, 'm'));
+    expect(workflow).toContain('scripts/release-wait.ts --deploy-on-push');
+    expect([...workflow.matchAll(/gh workflow run (\S+)/g)].map((m) => m[1])).toEqual(['deploy.yml']);
+    expect(workflow).not.toMatch(/gh run cancel|\/cancel\b|group: brain-release/);
+    expect(workflow).not.toMatch(/^\s*flyctl\b/m);
   });
 });

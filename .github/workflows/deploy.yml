@@ -19,14 +19,16 @@
 # half-finished feature. The test gate below catches code that is broken; it
 # cannot catch code that is merely unfinished.
 #
-# To deploy on every push instead, add:
-#
-#     push:
-#       branches: [production]
-#
-# under `on:`. One line, and the trade is the paragraph above. Only the
-# canonical branch belongs in that list — see `docs/DEPLOYMENT.md`, and the
-# `canonical` job below, which refuses every other ref anyway.
+# That trade changed on 2026-12-03. Every push to the canonical branch is now a
+# merge somebody meant to release (CLAUDE.md, "Merge and release your own
+# work"), and the hand dispatch had become the fragile step: it ran in the
+# merging session's container and was lost when that container restarted. So
+# `release-on-push.yml` dispatches this workflow on every canonical push, unless
+# a Deploy of the tip is queued, in flight, released or failed. It is a dispatch
+# rather than a `push:` trigger here so that the run is the bot's (its
+# `hand-off` job runs) and so that a tip somebody already dispatched by hand is
+# not put through the gate twice. This workflow is unchanged: still dispatch
+# only, still refusing every ref but the canonical one.
 
 name: Deploy
 
