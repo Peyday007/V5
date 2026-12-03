@@ -408,6 +408,8 @@ export function followUpRecord(
  */
 export interface SurveyMemory {
   experiments: Record<string, { status: string; at: string; tries: number; run: string }>;
+  /** The maintained responsibility map (release 03 §4), keyed by `memoryKey`; nothing leaves it by omission. */
+  responsibilities?: Record<string, MapEntry>;
   commissioned: Record<string, { at: string; run: string; result: string; candidateId?: string | null; attempts?: number; title?: string; status?: string }>;
 }
 
@@ -423,7 +425,7 @@ export function readMemory(): SurveyMemory {
   const r = sh(`git fetch -q "${remote()}" ${MEMORY_BRANCH} 2>/dev/null && git show FETCH_HEAD:memory.json`, {}, 120_000);
   try {
     const m = JSON.parse(r.out) as SurveyMemory;
-    return { experiments: m.experiments ?? {}, commissioned: m.commissioned ?? {} };
+    return { experiments: m.experiments ?? {}, commissioned: m.commissioned ?? {}, responsibilities: m.responsibilities ?? {} };
   } catch {
     return empty;
   }
@@ -439,6 +441,51 @@ export function writeMemory(m: SurveyMemory): boolean {
     120_000,
   );
   return r.status === 0;
+}
+
+/** One row of the responsibility map: what the system must do, what was last shown, and what is being done about it. */
+export interface MapEntry {
+  system: string;
+  responsibility: string;
+  status: Responsibility['status'];
+  evidence: string;
+  ownerPaths: string[];
+  firstSeen: string;
+  lastSeen: string;
+  /** Consecutive survey runs that did not state it. A material one is not dropped: it becomes an experiment. */
+  missedRuns: number;
+}
+
+/**
+ * Coverage by construction (release 03 §4: "A responsibility must not silently disappear because an agent omitted
+ * it"). The map keeps every responsibility any run stated. This run's statements update their rows; a row this run
+ * did not state is kept, its `missedRuns` counted, and — unless it was last shown FULFILLED — returned as `omitted`, so
+ * the caller turns it into an experiment instead of letting the model's omission close it.
+ */
+export function reconcileMap(
+  prev: Record<string, MapEntry>,
+  current: { system: string; responsibility: string; status: Responsibility['status']; evidence: string; ownerPaths: string[] }[],
+  surveyed: Set<string>,
+  now = new Date(),
+): { map: Record<string, MapEntry>; omitted: MapEntry[] } {
+  const at = now.toISOString();
+  const map: Record<string, MapEntry> = {};
+  for (const [k, e] of Object.entries(prev)) map[k] = { ...e };
+  const seen = new Set<string>();
+  for (const c of current) {
+    const k = memoryKey(c.system, c.responsibility);
+    seen.add(k);
+    const before = map[k];
+    map[k] = { system: c.system, responsibility: c.responsibility, status: c.status, evidence: c.evidence.slice(0, 400), ownerPaths: c.ownerPaths.slice(0, 8), firstSeen: before?.firstSeen ?? at, lastSeen: at, missedRuns: 0 };
+  }
+  const omitted: MapEntry[] = [];
+  for (const [k, e] of Object.entries(map)) {
+    // Only systems this run actually understood can omit anything; a system that failed to parse omitted nothing.
+    if (seen.has(k) || !surveyed.has(e.system)) continue;
+    e.missedRuns += 1;
+    if (e.status !== 'FULFILLED') omitted.push(e);
+  }
+  return { map, omitted };
 }
 
 /** The key a responsibility is remembered under: its system and its words. */
@@ -549,6 +596,25 @@ async function main(): Promise<void> {
       `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, served: r.served, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
     );
   }
+
+  // The responsibility map: what this run stated updates it; what it omitted is carried, and a material omission
+  // becomes an experiment, so a responsibility leaves only through a disposition, never through a model's silence.
+  const stated = results.flatMap((r) => (r.parsed?.responsibilities ?? []).map((x) => ({ system: r.spec.id, responsibility: x.responsibility, status: x.status, evidence: x.evidence ?? '', ownerPaths: x.ownerPaths ?? [] })));
+  const { map, omitted } = reconcileMap(memory.responsibilities ?? {}, stated, new Set(results.filter((r) => r.parsed).map((r) => r.spec.id)));
+  memory.responsibilities = map;
+  for (const e of omitted) {
+    const spec = SYSTEMS.find((x) => x.id === e.system);
+    if (!spec) continue;
+    assignments.push(assignmentOf(spec, `${spec.name} (carried by the responsibility map)`, { responsibility: e.responsibility, status: 'UNTESTED', evidence: `Last stated ${e.lastSeen} as ${e.status}: ${e.evidence}`.slice(0, 600), divergence: '', mechanism: 'unknown', correction: '', verification: '', ownerPaths: e.ownerPaths, knownAs: null }, codeIndex(spec), null));
+  }
+  const bySys = Object.values(map).reduce<Record<string, Record<string, number>>>((m, e) => {
+    const c = (m[e.system] ??= { total: 0, FULFILLED: 0, PARTIAL: 0, NOT_FULFILLED: 0, UNTESTED: 0, omittedThisRun: 0 });
+    c.total! += 1;
+    c[e.status] = (c[e.status] ?? 0) + 1;
+    if (e.missedRuns > 0 && e.status !== 'FULFILLED') c.omittedThisRun! += 1;
+    return m;
+  }, {});
+  console.log(`ENGINEERING-COVERAGE ${JSON.stringify({ responsibilities: Object.keys(map).length, omittedCarried: omitted.length, bySystem: bySys })}`);
 
   // One problem, one assignment: a Brain record cited by several systems' responsibilities (run 5 tied
   // ENG-RELEASE-LANE to the coordinator, integrations and engineering) becomes a single assignment, owned by the

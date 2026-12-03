@@ -185,4 +185,12 @@ export const SAFEGUARDS: Safeguard[] = [
     find: '`SELECT MIN(available_at) AS at FROM work_items WHERE ${CLAIMABLE_READY_SQL}`,',
     replace: "\"SELECT MIN(available_at) AS at FROM work_items WHERE state = 'QUEUED' AND available_at <= ?\",",
   },
+  {
+    id: 'SURVEY-MAP-OMISSION',
+    system: 'engineering',
+    responsibility: 'A material responsibility the survey omits is carried as an omission (and becomes an experiment), never dropped.',
+    file: 'bench/engineering/survey.ts',
+    find: "if (e.status !== 'FULFILLED') omitted.push(e);",
+    replace: '/* ablated: omissions vanish */',
+  },
 ];
