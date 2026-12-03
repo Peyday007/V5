@@ -260,6 +260,7 @@ export const MECHANISMS: readonly Mechanism[] = [
       { id: 'ACCEPTED_EVIDENCE_CONSUMED', entryPoint: 'ACCEPTANCE', cycles: BOTH, kind: 'DETECTS', owner: PLAN },
       { id: 'ACCEPTED_EVIDENCE_CONSUMED', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'DETECTS', owner: PLAN },
       { id: 'STRUCTURAL_ZERO', entryPoint: 'COMPLETION', cycles: ['RESEARCH'], kind: 'DETECTS', owner: FUNNEL },
+      { id: 'PLAN_READS_EVIDENCE', entryPoint: 'MONITORING', cycles: ['PLANNING'], kind: 'DETECTS', owner: 'server/services/failureMemory/cycles.ts' },
     ],
     tests: { regression: [JOURNEY], changedContext: [JOURNEY], mustAllow: [JOURNEY, 'tests/sessionPlanningPath.test.ts'] },
     repair: { revision: 'research report reads timing from work_items (2026-11-30); this change adds the run-time checks', verification: JOURNEY }, status: 'DETECTED', ownerIntervention: null,
@@ -670,6 +671,38 @@ export function checkStructuralZero(readings: readonly { name: string; value: nu
   const zero = readings.filter((r) => r.value === 0 && r.activity > 0);
   if (zero.length === 0) return { ...base, outcome: 'PASS', detail: `${readings.length} reading(s) consistent with their activity` };
   return { ...base, outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', detail: `structurally zero: ${zero.map((z) => `${z.name}=0 over ${z.activity} unit(s) of activity`).join('; ')} — its producer does not write what it reads`, evidence: { zero } };
+}
+
+/**
+ * PLAN_READS_EVIDENCE — a live goal's plan is assessed after the validated evidence that could change it (§90, §100:
+ * "evidence reaches the plan when it arrives"). Evidence validated after the goal's last assessment that has waited
+ * longer than `maxLagMs` is a producer whose consumer never ran. A paused, archived or cancelled goal is not read by
+ * design (NOT_APPLICABLE), and evidence still inside the lag is the next pass's work (PASS). `lastAssessedAt` is the
+ * latest of the stored reading and any in-process read whose conclusion matched it (no new row, C-11). Pure.
+ */
+export const PLAN_EVIDENCE_LAG_MS = 6 * 3_600_000;
+export function checkPlanReadsEvidence(input: {
+  goalId: string;
+  live: boolean;
+  lastAssessedAt: string | null;
+  /** Validated evidence after the last assessment: how many, and the earliest one's validation time. */
+  unread: { count: number; earliestAt: string | null };
+  now: number;
+  maxLagMs?: number;
+}): CheckResult {
+  const base = { checkId: 'PLAN_READS_EVIDENCE', mechanismId: 'M-PRODUCER-CONSUMER' };
+  const lag = input.maxLagMs ?? PLAN_EVIDENCE_LAG_MS;
+  if (!input.live) return { ...base, outcome: 'NOT_APPLICABLE', detail: `goal ${input.goalId} is paused, archived or cancelled: its plan is not read by design` };
+  if (input.unread.count === 0 || !input.unread.earliestAt) return { ...base, outcome: 'PASS', detail: `goal ${input.goalId}: no validated evidence newer than its plan assessment (${input.lastAssessedAt ?? 'none'})` };
+  const waited = input.now - Date.parse(input.unread.earliestAt);
+  if (waited <= lag) return { ...base, outcome: 'PASS', detail: `goal ${input.goalId}: ${input.unread.count} validated item(s) newer than its assessment, waiting ${Math.round(waited / 60_000)} min (within ${Math.round(lag / 3_600_000)} h)` };
+  return {
+    ...base,
+    outcome: 'DETECTED',
+    classification: 'BROKEN_SOFTWARE_OR_HANDOFF',
+    detail: `goal ${input.goalId}: ${input.unread.count} validated evidence item(s) since ${input.unread.earliestAt} have not reached its plan — last assessment ${input.lastAssessedAt ?? 'never'}, ${Math.round(waited / 3_600_000)} h of evidence unread (bound ${Math.round(lag / 3_600_000)} h)`,
+    evidence: { goalId: input.goalId, lastAssessedAt: input.lastAssessedAt, unread: input.unread.count, earliestAt: input.unread.earliestAt },
+  };
 }
 
 /**

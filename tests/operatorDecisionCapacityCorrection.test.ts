@@ -175,7 +175,7 @@ describe('an operator decision on a bucket whose misses were CAPACITY', () => {
   it('tells the operator the "capacity:" convention when a CAPACITY miss is verified', async () => {
     const first = await decide(base, ctx());
     expect(first.verdict).toBe('COMMITTED');
-    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no worker was free', signals: { capacityShortfall: true } }, ctx());
+    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no worker was free', signals: { capacityShortfall: true } }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
     expect(verified['ok']).toBe(true);
     expect(String(verified['nextDecisionOfThisKind'] ?? '')).toContain(CAPACITY_ASSUMPTION_INSTRUCTION);
     const preds = [{ id: 'p1', comparableKey: 'operator:RESEARCH', probability: 0.9 }];

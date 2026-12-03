@@ -463,8 +463,12 @@ export interface PassResult {
 
 /**
  * Close every routed episode whose condition no longer holds, when every read succeeded (a finding absent because a
- * read failed is unknown, not cleared): failure memory records the detecting check passing (VERIFIED — the same
- * definition `verifyRepairs` uses), and the episode is closed so a recurrence is routed afresh.
+ * read failed is unknown, not cleared), so a recurrence is routed afresh. Failure memory records VERIFIED only when a
+ * correction was recorded for the episode after it was routed — a REPAIRED for its code on its goal, or the
+ * coordinator's own resumption of it — and the detecting condition then passes on a complete read (the same
+ * definition `verifyRepairs` uses: the check passing after the repair). A finding that merely vanished, with no
+ * correction behind it, is recorded CHECKED: its investigation stays unverified (release 03: a failure does not
+ * disappear because it was acknowledged, and nothing counts as verified without outcome evidence).
  */
 async function closeCleared(anchor: string, view: CoordinatorView, readings: CoordinatorReadings): Promise<string[]> {
   const live = new Set(view.findings.map((f) => f.key));
@@ -475,7 +479,18 @@ async function closeCleared(anchor: string, view: CoordinatorView, readings: Coo
     if (live.has(key)) continue;
     const code = String(ep.payload['code'] ?? '');
     if (!code || SHOWN_NOT_ROUTED.has(code)) continue;
-    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', goalId: (ep.payload['goalId'] as string | null) ?? null, projectId: anchor, mechanismId: (ep.payload['mechanismId'] as string | null) ?? null, checkId: code, failureCode: code, operation: `coordinator:${code}`, detail: `the coordinator's detection of ${code} passes again (condition cleared) — episode routed ${ep.at}`, workRef: key });
+    const goalId = (ep.payload['goalId'] as string | null) ?? null;
+    const repairedAt = readings.failures.filter((x) => x.kind === 'REPAIRED' && x.failureCode === code && (x.goalId ?? null) === goalId && x.lastAt >= ep.at).map((x) => x.lastAt).sort().at(-1) ?? null;
+    const resumedAt = readings.resumptions[key] && readings.resumptions[key]! >= ep.at ? readings.resumptions[key]! : null;
+    const correctedAt = repairedAt ?? resumedAt;
+    await recordFailureEvent({
+      kind: correctedAt ? 'VERIFIED' : 'CHECKED',
+      cycle: 'SHARED', entryPoint: 'MONITORING', goalId, projectId: anchor, mechanismId: (ep.payload['mechanismId'] as string | null) ?? null, checkId: code, failureCode: code, operation: `coordinator:${code}`,
+      detail: correctedAt
+        ? `the coordinator's detection of ${code} passes again (condition cleared) after the correction recorded at ${correctedAt} — episode routed ${ep.at}`
+        : `the coordinator no longer detects ${code}, but no repair or resumption was recorded for the episode routed ${ep.at}: not verified, its investigation stays open`,
+      workRef: key,
+    });
     await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.${key}`, eventType: COORDINATION_EVENTS.closed, payload: { key, code, openedAt: ep.at, closedBecause: 'condition no longer holds on a complete read' } });
     out.push(key);
   }

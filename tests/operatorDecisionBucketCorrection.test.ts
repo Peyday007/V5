@@ -111,7 +111,7 @@ describe('an operator decision reads its comparable bucket before committing', (
     await seedMiscalibratedBucket(projectId, 'RESEARCH', { n: 24, occurred: 4, mechanismMissing: true });
     const first = await decide({ ...base, assumptions: [...base.assumptions, 'mechanism: the supplier answers its listed sales inbox'] }, ctx());
     expect(first.verdict).toBe('COMMITTED');
-    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no supplier replied', signals: { mechanismMissing: true } }, ctx());
+    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no supplier replied', signals: { mechanismMissing: true } }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
     expect(verified['ok']).toBe(true);
     const told = String(verified['nextDecisionOfThisKind'] ?? '');
     expect(told).toContain(MECHANISM_ASSUMPTION_INSTRUCTION);

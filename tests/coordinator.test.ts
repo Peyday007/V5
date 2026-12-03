@@ -262,6 +262,29 @@ describe('the coordinator on a real database (SYNTHETIC journey)', () => {
     expect(verified.some((e) => e.failureCode === 'TEAM_SILENT')).toBe(true);
   });
 
+  it('a routed finding that merely vanished is not VERIFIED; one that cleared after a recorded repair is (release 03)', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    const { recordEvent } = await import('../server/repos/events.ts');
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const anchor = (await svc.coordinatorAnchor())!;
+    const vanished = 'STALE_LEASE:-:syn_vanished';
+    const repaired = `OPERATOR_TOOLS_UNAVAILABLE:${goalId}:syn_repaired`;
+    for (const [key, code, g] of [[vanished, 'STALE_LEASE', null], [repaired, 'OPERATOR_TOOLS_UNAVAILABLE', goalId]] as const) {
+      await recordEvent({ projectId: anchor, entityType: 'PROJECT', entityId: `coord-finding.${key}`, eventType: svc.COORDINATION_EVENTS.finding, payload: { key, code, goalId: g, mechanismId: 'M-LOST-HANDOFF' } });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId, mechanismId: 'M-LOST-HANDOFF', failureCode: 'OPERATOR_TOOLS_UNAVAILABLE', detail: 'SYNTHETIC repair delivered' });
+    svc.resetCoordinatorForTests();
+    const r = (await svc.coordinatorPass(Date.now() + 4 * H))!;
+    expect(r.closed).toEqual(expect.arrayContaining([vanished, repaired]));
+    const of = async (key: string) => (await getDb().all<{ kind: string }>("SELECT kind FROM failure_events WHERE work_ref = ? AND kind IN ('VERIFIED', 'CHECKED')", [key])).map((e) => e.kind);
+    // Gone from the view with no correction behind it: recorded, never verified.
+    expect(await of(vanished)).toEqual(['CHECKED']);
+    // Cleared after a repair delivered for it: the detecting condition passing is the outcome evidence.
+    expect(await of(repaired)).toEqual(['VERIFIED']);
+  });
+
   it('a report survives a restart between generation and delivery, is offered, delivered once, and a failed one is escalated', async () => {
     const svc = await import('../server/services/coordinator/coordinator.ts');
     const notices = await import('../server/services/ownerNotices.ts');

@@ -517,8 +517,8 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
     .filter(([, v]) => v.call === 'YES').map(([k]) => k);
   L.push('$10K PLAN — ACTIVE BOTTLENECK ELIMINATION');
   const planAge = plan?.readAt ? Math.round((Date.parse(r.hourEnding) - Date.parse(plan.readAt)) / 3_600_000) : null;
-  const planSame = !!(plan?.readAt && r.planPrev?.readAt && plan.readAt === r.planPrev.readAt);
-  const planWhen = plan ? ` [plan assessment taken ${plan.readAt ?? 'at an unknown time'}${planAge !== null ? `, ${planAge} h before this hour's end` : ''}${planSame ? '; the same assessment as the previous report, not a fresh evaluation' : ''}]` : '';
+  const planSame = !!(plan?.readAt && r.planPrev?.readAt && plan.readAt === r.planPrev.readAt && plan.goalId === r.planPrev.goalId);
+  const planWhen = plan ? ` [plan assessment taken ${plan.readAt ?? 'at an unknown time'}${planAge !== null ? `, ${planAge} h before this hour's end` : ''}${planSame ? '; the same assessment as the previous report, not a fresh evaluation' : ''}; goal ${plan.goalId}]` : '';
   L.push(`Plan readiness: ${accepted ? 'QUALIFYING PLAN EXISTS' : `not qualified — ${plan?.acceptance ?? 'no plan reading'}${plan?.reach !== null && plan?.reach !== undefined ? `, best reach ${pct(plan.reach)} (${plan.reachBasis === 'PROBABILITY' ? 'probability' : 'coverage'}; needs ${pct(plan.required)} lower bound)` : ''}`}${planWhen}`);
   L.push(`Main remaining constraint: ${top[0] ? `${top[0].problem} — ${top[0].intervention}` : 'none identified from the rows'}`);
   L.push(`Constraints eliminated this hour: ${eliminated.length ? eliminated.join(', ') : 'none'}.`);

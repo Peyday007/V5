@@ -124,20 +124,23 @@ export async function reportFailure(r: FailureReport, extra: { mechanismId?: str
 /**
  * Where one goal-less execution finding (a stalled tick, idle capacity, stale supervision) stands: the last time it
  * was investigated, and whether the affected work was resumed and the transition verified since then. A finding is
- * open while no VERIFIED or REPAIRED follows its last investigation.
+ * open while no VERIFIED follows its last investigation. A REPAIRED is a delivery, not an outcome (release 03: a
+ * correction does not count as verified without outcome evidence): it is reported as `repairedAt` and leaves the
+ * finding open — repaired, awaiting verification — until the transition is seen holding again.
  */
-export async function executionFindingState(operation: string): Promise<{ open: boolean; investigatedAt: string | null; resumedAt: string | null; verifiedAt: string | null }> {
+export async function executionFindingState(operation: string): Promise<{ open: boolean; investigatedAt: string | null; resumedAt: string | null; repairedAt: string | null; verifiedAt: string | null }> {
   const { getDb } = await import('../../db/database.ts');
-  const row = await getDb().get<{ investigated: string | null; resumed: string | null; verified: string | null }>(
+  const row = await getDb().get<{ investigated: string | null; resumed: string | null; repaired: string | null; verified: string | null }>(
     `SELECT MAX(CASE WHEN kind = 'INVESTIGATION' THEN last_at END) AS investigated,
             MAX(CASE WHEN kind = 'RESUMED' THEN last_at END) AS resumed,
-            MAX(CASE WHEN kind IN ('VERIFIED', 'REPAIRED') THEN last_at END) AS verified
+            MAX(CASE WHEN kind = 'REPAIRED' THEN last_at END) AS repaired,
+            MAX(CASE WHEN kind = 'VERIFIED' THEN last_at END) AS verified
        FROM failure_events WHERE operation = ? AND goal_id IS NULL`,
     [operation],
   );
   const investigatedAt = row?.investigated ?? null;
   const verifiedAt = row?.verified ?? null;
-  return { open: !!investigatedAt && !(verifiedAt && verifiedAt >= investigatedAt), investigatedAt, resumedAt: row?.resumed ?? null, verifiedAt };
+  return { open: !!investigatedAt && !(verifiedAt && verifiedAt >= investigatedAt), investigatedAt, resumedAt: row?.resumed ?? null, repairedAt: row?.repaired ?? null, verifiedAt };
 }
 
 /** The affected work of an open finding was sent on again by its own continuation: recorded once per episode. */
@@ -202,7 +205,10 @@ export async function afterExecutionRepairDelivered(candidate: { id: string; wea
   }
 }
 
-/** A delivered execution repair is VERIFIED once it held for its watch window, REOPENED if the finding recurred. */
+/**
+ * A delivered execution repair is VERIFIED once its watch window passed with no recurrence AND the operation's own
+ * monitor saw the transition hold after the repair; REOPENED if the finding recurred. Neither: it stays unverified.
+ */
 export async function verifyExecutionRepairs(nowMs = Date.now()): Promise<{ verified: string[]; reopened: string[] }> {
   const out = { verified: [] as string[], reopened: [] as string[] };
   try {
@@ -219,12 +225,20 @@ export async function verifyExecutionRepairs(nowMs = Date.now()): Promise<{ veri
         [r.operation, r.last_at],
       );
       const recurred = Number(again?.n ?? 0) || 0;
+      // Silence is not verification: the operation's own monitor must have seen the transition hold after the repair
+      // (`verifyExecutionFinding` — a tick that settled, idle capacity cleared after its work resumed, supervision read
+      // within bounds), which it records as a VERIFIED with no work ref. A window in which the operation never ran
+      // proves nothing, and the repair stays unverified.
+      const held = await getDb().get<{ at: string | null }>(
+        `SELECT MAX(last_at) AS at FROM failure_events WHERE kind = 'VERIFIED' AND operation = ? AND goal_id IS NULL AND work_ref IS NULL AND last_at > ?`,
+        [r.operation, r.last_at],
+      );
       const base = { cycle: 'ENGINEERING' as const, entryPoint: 'RECOVERY', operation: r.operation, failureCode: `EXECUTION:${r.operation}`, workRef: r.work_ref };
       if (recurred > 0) {
         await recordFailureEvent({ ...base, kind: 'REOPENED', detail: `${r.operation} was investigated again ${recurred} time(s) after the repair` });
         out.reopened.push(r.work_ref);
-      } else if (nowMs - Date.parse(r.last_at) >= EXECUTION_REPAIR_WATCH_MS) {
-        await recordFailureEvent({ ...base, kind: 'VERIFIED', detail: `${r.operation} did not recur in the ${EXECUTION_REPAIR_WATCH_MS / 3_600_000} h after the repair` });
+      } else if (nowMs - Date.parse(r.last_at) >= EXECUTION_REPAIR_WATCH_MS && held?.at) {
+        await recordFailureEvent({ ...base, kind: 'VERIFIED', detail: `${r.operation} was seen holding at ${held.at} after the repair and did not recur in the ${EXECUTION_REPAIR_WATCH_MS / 3_600_000} h after it` });
         out.verified.push(r.work_ref);
       }
     }

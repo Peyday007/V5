@@ -831,7 +831,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const rk = (kind: string) => recoveryRows.filter((r) => r.kind === kind).reduce((t, r) => t + (Number(r.n) || 0), 0);
   const openFindings = [...new Set(recoveryRows.filter((r) => r.kind === 'INVESTIGATION').map((r) => r.operation))].filter((op) => {
     const last = recoveryRows.find((r) => r.kind === 'INVESTIGATION' && r.operation === op)!.last_at;
-    return !recoveryRows.some((r) => r.operation === op && (r.kind === 'VERIFIED' || r.kind === 'REPAIRED') && r.last_at >= last);
+    // A REPAIRED is a delivery, not an outcome: a repaired finding stays open until VERIFIED, as executionFindingState reads it.
+    return !recoveryRows.some((r) => r.operation === op && r.kind === 'VERIFIED' && r.last_at >= last);
   });
 
   // Supervision of the planning glass ball's recovery pass, only where a live goal is contracted to it.

@@ -892,10 +892,17 @@ export interface VerifyInput {
  * operator's decisions of this kind. One miss names a cause from its signals;
  * calibration is only judged over enough comparable outcomes.
  */
-export async function verify(input: VerifyInput, ctx: { runId: string | null; projectIds: string[] }): Promise<Record<string, unknown>> {
+/** The shortest evidence a judgement is read on — the same bar the engineering assignment holds its free text to. */
+export const MIN_VERIFY_EVIDENCE = 12;
+
+export async function verify(input: VerifyInput, ctx: { runId: string | null; projectIds: string[]; nowMs?: number }): Promise<Record<string, unknown>> {
   const decision = await readDecision(input.decisionId);
   if (!decision || !ctx.projectIds.includes(decision.projectId)) return { ok: false, reason: 'no such decision in a project the operator directs' };
-  if (!input.evidence.trim()) return { ok: false, reason: 'state the evidence: the rows or readings the outcome was observed in' };
+  if (input.evidence.trim().length < MIN_VERIFY_EVIDENCE) return { ok: false, reason: `state the evidence: the rows or readings the outcome was observed in (at least ${MIN_VERIFY_EVIDENCE} characters)` };
+  // A miss is a statement about the whole horizon, so it is judged only once the horizon has passed; a hit observed
+  // early is a hit (release 03: nothing counts as verified without outcome evidence).
+  const dueMs = Date.parse(decision.committedAt) + decision.input.prediction.horizonDays * 86_400_000;
+  if (!input.occurred && !(dueMs <= (ctx.nowMs ?? Date.now()))) return { ok: false, reason: `the prediction's horizon has not passed (due ${Number.isFinite(dueMs) ? new Date(dueMs).toISOString() : 'unknown'}): a miss is judged after it` };
   const judged = await getDb().get<{ id: string }>(`SELECT id FROM project_events WHERE event_type = 'OPERATOR_DECISION_VERIFIED' AND entity_id = ? LIMIT 1`, [decision.id]);
   if (judged) return { ok: false, reason: 'this decision was already judged; an outcome is never overwritten' };
   const { recordOutcome, readLedger } = await import('../quant/ledger.ts');
