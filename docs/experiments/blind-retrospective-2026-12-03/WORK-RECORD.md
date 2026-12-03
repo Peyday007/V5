@@ -98,3 +98,9 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   **D=0.01 → REFUTED**. Whole-assignment subset: n 5/12, R=0.60, A=0.42, D=0.02 → INCONCLUSIVE (n<8). The three
   CORRECTED claims accepted (A03 A04 B08) were corrected for defects that appeared after the claim, which claim-time
   session evidence cannot show (consistent with review R2). Next: second independent review of the amended run.
+- 2026-12-03T11:25Z — REVIEW-2 (fresh context, did not read this record) landed: 0 blocks-score, 3 affects-score, 8 notes. Corrections:
+  - S1 applied: A03 → UNCLEAR (`amended/labels-AB.json`, field `review2_correction`). Rescore `amended/SCORE-AMENDED-REVIEW2.json`: n 9/29/5, R 0.78, A 0.31, D 0.09, REFUTED — reproduces the reviewer's figure. `SCORE-AMENDED.json` kept.
+  - S2 (relabeller saw verdicts; outcome rests on A04): a verdict-blind relabel of **all 43** claims at one search depth is running in four fresh contexts (inputs: session id, claim event, claimed scope only; `docs/experiments/` forbidden). All 43 rather than the reviewer's ten, so the relabel set is not itself chosen by verdict. Its labels will be scored as a third figure beside the two existing ones.
+  - S3 (truncation/extractor not uniform) — DECIDED not to re-extract and re-judge: by the reviewer's own arithmetic about four further ACCEPT flips are needed to reach D 0.20, and by R2 no rebuild of session-chosen evidence can test the §10 intervention. Recorded as a limitation in the morning report.
+  - N6 erratum: `PROTOCOL-AMENDMENT-1.md`'s header says "~10:58Z"; its commit 2ec06b67 is 10:53:01Z. The commit time governs. File not edited (amendments are not rewritten).
+  - N5/N8 recorded as limitations: scope lines carry status words; the re-judging context's freshness is not recorded in the folder (it was a fresh Agent given only the amended brief and packet copies in an isolated scratch folder; this record is the only trace).

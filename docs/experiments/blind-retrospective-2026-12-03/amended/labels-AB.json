@@ -22,9 +22,10 @@
   "session_id": "session_01QF5Tk54Vz3pkzHnB5QJBVF",
   "claimed_scope": "the whole assignment",
   "scope_is_whole": true,
-  "label": "CORRECTED",
+  "label": "UNCLEAR",
   "label_evidence": "No owner message after the claim. Later record objectives/programs/brain-final-investigation/03-corrective-attempts/finish-the-job-ralph.md (§5, §7) names defects in the claimed enforcement (PR #455): the hook copies separator and context lines of a long owner packet into the ledger as requirements (389 'requirements'); the tamper guard refuses a read-only read of the ledger; a session sat idle with its Ralph loop armed ('waiting for continue'), i.e. the loop did not keep it working; verdict 'Changed manifestation … Same failure category recurred? YES'. The claim disclosed only that Ralph loads at session start and that a fresh container may not load it on the first session. Record-based, not an owner message; the record is dated 2026-12-03 and some cited behaviour post-dates later edits to finish-job.mjs.",
-  "changed_from": "UNCORRECTED"
+  "changed_from": "UNCORRECTED",
+  "review2_correction": "REVIEW-2 S1: the cited record (finish-the-job-ralph.md) describes behaviour on 2026-12-03 under a hook rewritten four times since PR #455; against #455's own code the read refusal is designed and names a read path; chronology-2026-11.md F-111 marks the targeted failure 'CORRECTED (enforced)'. Records disagree and none attributes a defect to the claim-time artifact, so the amended rule for CORRECTED is not met. Previous amended label: CORRECTED."
  },
  {
   "packet": "A04",
