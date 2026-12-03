@@ -19,6 +19,7 @@
 import { getDb, type SqlParam } from '../../db/database.ts';
 import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
+import { closed, closesAtMs } from '../cash/screen.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
@@ -35,6 +36,15 @@ let lastTickAt = 0;
 const SINCE_EVER = '1970-01-01T00:00:00.000Z';
 /** States a discovery is still being worked in. */
 const LIVE = ['DISCOVERED', 'EVIDENCE_CARD', 'READY'];
+/**
+ * The openings a funnel pass decides: in a live state, not a duplicate, and with a window that has not closed. A past
+ * close date ends the opening whatever its state or any goal's decision says (assessment A2: expired lots kept the
+ * highest research value for a month after the auction closed). Read-side only: the row, its needs and its history stay.
+ */
+export function liveOpenings<T extends { state: string; duplicateOfId: string | null; expiresAt: string | null }>(opps: readonly T[], now: Date): T[] {
+  const at = now.toISOString();
+  return opps.filter((x) => LIVE.includes(x.state) && !x.duplicateOfId && !closed(x.expiresAt, at));
+}
 /** Reached planning (READY: payer, offer, delivery and exposure credible) or went further into execution. */
 const READY = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
 const ENDED = new Set(['ARCHIVED', 'DECLINED']);
@@ -469,7 +479,8 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   // Change records since the earlier of the previous pass and the exhaustion read: one read serves both.
   const since = [previous?.at, exhaustedByPlanning.at].filter((x): x is string => !!x).sort()[0] ?? null;
   // Bounded to the openings this pass decides (live, not duplicates): nothing else's changes are read.
-  const liveIds = opps.filter((x) => LIVE.includes(x.state) && !x.duplicateOfId).map((x) => x.id);
+  const live = liveOpenings(opps, now);
+  const liveIds = live.map((x) => x.id);
   const changes = since ? await openingChangesSince(projectId, goalId, since, liveIds, now) : new Map<string, OpeningChange[]>();
   const latest = readings[0] ?? null;
   const bounds = boundsFromReading(latest);
@@ -501,7 +512,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   const exhaustion: FunnelInputs['exhaustion'] = { exhausted: [], lifted: [] };
   const nowMs = now.getTime();
   const candidates: FunnelCandidate[] = [];
-  for (const o of opps.filter((x) => LIVE.includes(x.state) && !x.duplicateOfId)) {
+  for (const o of live) {
     const d = decisionOf.get(o.id);
     const b = bounds.get(o.id);
     const value = boundByTarget(b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents }, terms.targetCents);
@@ -546,7 +557,8 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       }
     }
     if (exhausted) exhaustion.exhausted.push({ id: o.id, why: exhausted });
-    const closes = o.expiresAt ? (Date.parse(o.expiresAt) - nowMs) / 86_400_000 : null;
+    const closesAt = closesAtMs(o.expiresAt);
+    const closes = closesAt !== null ? (closesAt - nowMs) / 86_400_000 : null;
     candidates.push({
       id: o.id,
       signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
@@ -1058,7 +1070,9 @@ export async function researchReport(goalId: string, now: Date = new Date()) {
       [projectId],
     ),
     opportunitiesOf(projectId),
-    decisionsOf(projectId),
+    // The funnel's scope (audit F-03): this goal's current decisions. Another goal's verdict neither decides this
+    // goal's selection nor stands in this goal's report (assessment A2: the report read :1061 project-wide).
+    decisionsOf(projectId, goalId),
     needsOf(projectId),
     readingsOf(goalId),
     workstreamEventsOfKind(goalId, FUNNEL_EVENT, SINCE_EVER, 50),

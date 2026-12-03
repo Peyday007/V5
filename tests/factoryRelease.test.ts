@@ -936,7 +936,12 @@ describe('the release workflow’s own readings', () => {
   it('merges through the pull request, never by pushing to the protected branch', () => {
     const script = fs.readFileSync('scripts/factory-release.ts', 'utf8');
     expect(script).toMatch(/'PUT',\s*`\/repos\/\$\{REPO\}\/pulls\/\$\{action\.prNumber\}\/merge`/);
-    expect(script).not.toMatch(/refs\/heads\/production/);
+    // Only a rollback whose revert pull request the forge refused pushes to the branch
+    // (ENG-ROLLBACK-2, `landRevert`), as a fast-forward: never the merge, never forced.
+    const revert = script.slice(script.indexOf('export async function landRevert'), script.indexOf('async function revertMerge'));
+    expect(revert).toMatch(/refs\/heads\/production/);
+    expect(script.replace(revert, '')).not.toMatch(/refs\/heads\/production/);
+    expect(script).not.toMatch(/--force|'-f'|\+refs\/heads|:\+|`\+\$\{/);
     // The merge is asked about immediately before it happens, and the merged tree must be the tested tree.
     expect(script.indexOf("brain(['release-may-merge'")).toBeGreaterThan(-1);
     // The tree it must be is the gated tree, or the reviewed head re-merged onto a moved production.

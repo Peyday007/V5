@@ -162,7 +162,8 @@ export async function waitForPrPostgresCheck(options: {
 }): Promise<'go' | 'red' | 'absent' | 'timeout' | 'unreadable'> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const deadline = now() + (options.timeoutMs ?? 45 * 60 * 1000);
+  // Longer than postgres-impacted.yml's 60-minute job limit, so a running check is never read as GO.
+  const deadline = now() + (options.timeoutMs ?? 65 * 60 * 1000);
   for (;;) {
     let check: PrCheckDecision | null = null;
     try {

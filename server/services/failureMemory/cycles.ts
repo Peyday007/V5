@@ -26,7 +26,9 @@ import {
   checkBinlessWork,
   checkDependenciesLive,
   checkExhaustedNotSatisfied,
+  checkGoalRoundsReport,
   checkOutcomeProgress,
+  GOAL_ROUNDS_WINDOW_MS,
   checkPlanReadsEvidence,
   checkPressureDeferral,
   checkPriceIsPurchase,
@@ -196,6 +198,7 @@ export async function planningMonitoring(goalId: string, projectId: string, afte
       checkDependenciesLive(refs.map((r) => ({ ...r, itemState: states.get(r.ref) ?? null }))),
       checkOutcomeProgress(progressFromStates(history.map((e) => ({ at: e.createdAt, unfinished: (e.detail['unfinished'] as { key: string }[] | undefined) ?? [], exhausted: (e.detail['exhausted'] as { key: string }[] | undefined) ?? [] })))),
       await planReadsEvidence(goalId, projectId, now),
+      await goalRoundsReport(goalId, projectId, now),
       await pressureCheck(),
     ];
   });
@@ -219,6 +222,28 @@ export async function planReadsEvidence(goalId: string, projectId: string, now =
     [projectId, lastAssessedAt ?? ''],
   );
   return checkPlanReadsEvidence({ goalId, live, lastAssessedAt, unread: { count: Number(unread?.n ?? 0), earliestAt: unread?.earliest ?? null }, now });
+}
+
+/**
+ * GOAL_ROUNDS_REPORT over the rows: the goal's lifecycle and its own discovery rounds (`goal-<goalId>` buckets) settled
+ * inside the window, HARVESTED against ABANDONED.
+ */
+export async function goalRoundsReport(goalId: string, projectId: string, now = Date.now()): Promise<CheckResult> {
+  const { getDb } = await import('../../db/database.ts');
+  const db = getDb();
+  const goal = await db.get<{ paused_at: string | null; archived_at: string | null; cancelled_at: string | null }>('SELECT paused_at, archived_at, cancelled_at FROM workstreams WHERE id = ?', [goalId]);
+  const live = !!goal && !goal.paused_at && !goal.archived_at && !goal.cancelled_at;
+  const bucket = `goal-${goalId}`;
+  const since = new Date(now - GOAL_ROUNDS_WINDOW_MS).toISOString();
+  const rows = await db.all<{ id: string; state: string }>(
+    `SELECT id, state FROM cash_discovery_rounds
+      WHERE project_id = ? AND (bucket_id = ? OR substr(bucket_id, 1, ?) = ?)
+        AND state IN ('HARVESTED', 'ABANDONED') AND COALESCE(harvested_at, updated_at) >= ?
+      ORDER BY COALESCE(harvested_at, updated_at) DESC`,
+    [projectId, bucket, bucket.length + 1, `${bucket}-`, since],
+  );
+  const abandoned = rows.filter((r) => r.state === 'ABANDONED');
+  return checkGoalRoundsReport({ goalId, live, harvested: rows.length - abandoned.length, abandoned: abandoned.length, examples: abandoned.slice(0, 6).map((r) => r.id) });
 }
 
 /**

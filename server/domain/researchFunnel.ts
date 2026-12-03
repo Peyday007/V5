@@ -296,9 +296,11 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
         : Math.min(capacity.minutes, questionCost(unfamiliarAsks.sort((a, b) => b.v - a.v)[0]!.q, capacity));
 
   const byValue = (a: { c: FunnelCandidate; v: number }, b: { c: FunnelCandidate; v: number }) => {
-    // A window that closes before the next pass goes first (earliest deadline), then decision value per minute.
-    const da = a.c.closesInDays ?? Infinity;
-    const db = b.c.closesInDays ?? Infinity;
+    // A window that closes before the next pass goes first (earliest deadline), then decision value per minute. A window
+    // already closed has no deadline left to meet: it is never urgent (assessment A2 — a negative day count sorted first).
+    const window = (d: number | null) => (d === null || d < 0 ? Infinity : d);
+    const da = window(a.c.closesInDays);
+    const db = window(b.c.closesInDays);
     if ((da <= 1 || db <= 1) && da !== db) return da - db;
     return b.v - a.v || (a.c.id < b.c.id ? -1 : 1);
   };

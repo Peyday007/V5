@@ -120,6 +120,50 @@ export interface PlanValidation {
 
 export const MAX_PLAN_UNITS = 24;
 
+/** The shortest finding that may stand in for a decomposition: a sentence, not a shrug. */
+export const MIN_NO_CHANGE_FINDING = 60;
+
+/**
+ * A planner's sanctioned "nothing should change", or null when the proposal is not one.
+ *
+ * Production 2026-11 to 12-03: fourteen plan bins used 12/12 attempts. Every one was a
+ * BRAIN IMPROVEMENT campaign, whose objective (`improvement/loop.ts` `composeObjective`)
+ * tells the worker "this is an investigation first … If you cannot reproduce it, say so
+ * and change nothing" — and the plan contract had no way to say so. A plan with no
+ * units was refused RETRY ("The plan has no units."), and submitting nothing was the
+ * only other move, so architects that concluded honestly either sent `{"units":[]}` or
+ * left without submitting; each re-fire spent another attempt on the same answer.
+ *
+ * The answer is admitted, exactly and only in this shape: no units and a stated
+ * finding. Everything else still goes to `validatePlan`, so a plan that names units
+ * cannot also claim there is nothing to do, and a bare empty plan is still refused.
+ */
+export function readNoChangeFinding(proposed: unknown): string | null {
+  if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) return null;
+  const record = proposed as { units?: unknown; noChange?: unknown };
+  if (record.units !== undefined && !(Array.isArray(record.units) && record.units.length === 0)) return null;
+  const noChange = record.noChange;
+  if (typeof noChange !== 'object' || noChange === null || Array.isArray(noChange)) return null;
+  const finding = (noChange as { finding?: unknown }).finding;
+  if (typeof finding !== 'string') return null;
+  const text = finding.trim();
+  return text.length >= MIN_NO_CHANGE_FINDING ? text : null;
+}
+
+export const EMPTY_PLAN = 'The plan has no units.';
+
+/**
+ * What a hosted plan worker is told when it sends a plan with no units, so the honest
+ * answer is reachable. Said at the hosted bin boundary only (`FACTORY_PLAN_V1`): the
+ * local architect has no such outcome.
+ */
+export const NO_UNITS_GUIDANCE =
+  `${EMPTY_PLAN} If your reading of the repository shows nothing should change (the ` +
+  'failure does not reproduce, or the objective is already met at the pinned commit), submit ' +
+  '{"units":[],"noChange":{"finding":"<what you checked, the file and line or test, and what it showed>"}} ' +
+  `instead — a finding of at least ${MIN_NO_CHANGE_FINDING} characters. Brain closes the campaign with ` +
+  'that finding rather than asking again.';
+
 /**
  * Validate a proposed plan against the contract.
  *
@@ -155,7 +199,7 @@ export function validatePlan(
     return { ok: false, units: [], errors: ['The plan has no `units` array.'], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
   }
   if (raw.length === 0) {
-    return { ok: false, units: [], errors: ['The plan has no units.'], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
+    return { ok: false, units: [], errors: [EMPTY_PLAN], warnings, uncoveredConditions: [], issues: [], rewrites: [] };
   }
   if (raw.length > maxUnits) {
     errors.push(`The plan has ${raw.length} units; the ceiling is ${maxUnits}.`);

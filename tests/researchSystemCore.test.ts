@@ -157,6 +157,18 @@ describe('the research funnel: effort follows decision value', () => {
     expect(pass.spentMinutes).toBeLessThanOrEqual(50);
   });
 
+  it('assessment A2: a window that already closed is never urgent — the one still closing tomorrow, then value, is funded first', () => {
+    // Three unknown discoveries with the same question cost; capacity covers two questions.
+    const closedLot = cand('closed-lot', { value: { low: null, high: null }, closesInDays: -34 });
+    const tomorrow = cand('tomorrow', { value: { low: null, high: null }, closesInDays: 0.5 });
+    const valuable = cand('valuable', { value: { low: null, high: null }, questions: [{ id: 'valuable-q', text: 'shared price', costMinutes: 10, resolves: 'VALUE', reusedBy: 4 }] });
+    const pass = runFunnel([closedLot, tomorrow, valuable], cap({ minutes: 20 }));
+    const kind = (id: string) => pass.entries.find((e) => e.candidate.id === id)!.decision.kind;
+    expect(kind('tomorrow')).toBe('ADVANCE');
+    expect(kind('valuable')).toBe('ADVANCE');
+    expect(kind('closed-lot')).toBe('WAIT');
+  });
+
   it('keeps exploration capacity for unfamiliar discoveries, sized by measurement', () => {
     const familiar = Array.from({ length: 10 }, (_, i) => cand(`f${i}`, { value: { low: null, high: null }, questions: [{ id: `f${i}q`, text: 'q', costMinutes: 10, resolves: 'VALUE', reusedBy: 5 }] }));
     const novel = cand('novel', { familiar: false, value: { low: null, high: null }, mechanisms: ['CAPACITY_RESALE'] });

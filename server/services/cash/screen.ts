@@ -70,11 +70,22 @@ export const SOURCE_FRESH_MS = 30 * 86_400_000;
 
 const key = (value: string): string => value.trim().toLowerCase();
 
-function closed(expiresAt: string | null, now: string): boolean {
-  if (!expiresAt) return false;
+/**
+ * When an opening's window closes, in epoch ms: a bare date closes at the end of that day (UTC), a timestamp at that
+ * instant. Null when there is no date or it cannot be read. The one reading of `expires_at` that screening and research
+ * selection share, so an opening screening calls closed is never one research still funds (assessment A2).
+ */
+export function closesAtMs(expiresAt: string | null): number | null {
+  if (!expiresAt) return null;
   const value = expiresAt.trim();
   const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T23:59:59.999Z`) : /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : NaN;
-  return Number.isFinite(at) && at < Date.parse(now);
+  return Number.isFinite(at) ? at : null;
+}
+
+/** Whether an opening's window had closed at `now`. */
+export function closed(expiresAt: string | null, now: string): boolean {
+  const at = closesAtMs(expiresAt);
+  return at !== null && at < Date.parse(now);
 }
 
 const money = (cents: number): string => `${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;

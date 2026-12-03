@@ -3165,6 +3165,24 @@ export async function launchableInProject(projectId: string): Promise<number> {
 }
 
 /**
+ * Whether this idea is waiting in the launch queue: one `nextLaunchable` would
+ * hand to `launch()` when its turn comes — QUEUED with a compiled
+ * specification and no live mission (`LAUNCHABLE_CANDIDATES`), in a project a
+ * research grant governs, and not skipped by its project's cash sprint
+ * (`launchableUnderCashMode`). Its wait is the launch pass's, not the idea's:
+ * nothing about the idea stops it, only the queue in front of it.
+ */
+export async function queuedForLaunch(candidateId: string): Promise<boolean> {
+  const row = await getDb().get<{ project_id: string }>(
+    `SELECT c.project_id FROM ${LAUNCHABLE_CANDIDATES} AND c.id = ?`,
+    [candidateId],
+  );
+  if (!row) return false;
+  if ((await researchMissionSlots(row.project_id).catch(() => null)) === null) return false;
+  return launchableUnderCashMode({ candidateId, mode: await getCashMode(row.project_id) });
+}
+
+/**
  * Every project with a launchable idea, and how many of its grant's slots are
  * free. The one reading both the launch window and the capacity reader
  * (`engineering/watchdog.ts`) are built on.

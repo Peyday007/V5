@@ -272,6 +272,16 @@ export async function reconcileBlockedScopes(now = Date.now(), force = false): P
     const wanted = [...new Set([...widenScope(changeRequest.mutationScope), ...named])].filter(ok);
     const scope = [...new Set([...changeRequest.mutationScope, ...wanted])].sort();
     const label = campaign.id;
+    /*
+     * Whether this pass changed anything the parked bins stopped on. A reopen is
+     * justified by a widened scope or a regranted unit and by nothing else: with
+     * neither, the bin is handed the same work under the same conditions. Production
+     * 2026-11 to 12-03: fourteen FACTORY_PLAN bins, parked for a plan nobody could
+     * submit (no unit, no scope question at all), were regranted +2 and reopened on
+     * every hourly pass until 12/12 — ten attempts and ten fired sessions each, spent
+     * by this loop on a condition it had not touched.
+     */
+    let changed = false;
     if (scope.join() !== [...changeRequest.mutationScope].sort().join()) {
       const result = await amendContract({
         changeRequestId: changeRequest.id,
@@ -288,6 +298,7 @@ export async function reconcileBlockedScopes(now = Date.now(), force = false): P
       });
       steps.push(result.ok ? { campaign: label, action: 'SCOPE', detail: scope.filter((s) => !changeRequest.mutationScope.includes(s)).join(', ') } : { campaign: label, action: 'REFUSED', detail: `scope: ${result.reason}` });
       if (!result.ok) continue;
+      changed = true;
     }
     for (const unit of exhausted) {
       const own = [...new Set([...widenScope(unit.ownedPaths), ...pathsNamedIn(unit.failureDetail)])].filter((p) => ok(p) && scope.some((glob) => glob === p || p.startsWith(glob.replace(/\*\*$/, ''))));
@@ -300,8 +311,13 @@ export async function reconcileBlockedScopes(now = Date.now(), force = false): P
         addOwnedPaths: own.filter((p) => !unit.ownedPaths.includes(p)),
       });
       steps.push(outcome.ok ? { campaign: label, action: 'REGRANT', detail: `${unit.unitKey} ${outcome.from} -> ${outcome.to}` } : { campaign: label, action: 'REFUSED', detail: `${unit.unitKey}: ${outcome.reason}` });
+      if (outcome.ok) changed = true;
     }
     for (const bin of parked.filter((b) => b.factoryCampaignId === campaign.id)) {
+      if (!changed) {
+        steps.push({ campaign: label, action: 'SKIP', detail: `${bin.id}: nothing it stopped on was changed by this pass (no scope widened, no unit regranted); left as it is` });
+        continue;
+      }
       if (bin.maxAttempts >= AUTO_REOPEN_CEILING) {
         steps.push({ campaign: label, action: 'SKIP', detail: `${bin.id} has had ${bin.maxAttempts} attempts; left for a person` });
         continue;

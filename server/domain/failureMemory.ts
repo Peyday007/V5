@@ -261,6 +261,7 @@ export const MECHANISMS: readonly Mechanism[] = [
       { id: 'ACCEPTED_EVIDENCE_CONSUMED', entryPoint: 'COMPLETION', cycles: ['PLANNING'], kind: 'DETECTS', owner: PLAN },
       { id: 'STRUCTURAL_ZERO', entryPoint: 'COMPLETION', cycles: ['RESEARCH'], kind: 'DETECTS', owner: FUNNEL },
       { id: 'PLAN_READS_EVIDENCE', entryPoint: 'MONITORING', cycles: ['PLANNING'], kind: 'DETECTS', owner: 'server/services/failureMemory/cycles.ts' },
+      { id: 'GOAL_ROUNDS_REPORT', entryPoint: 'MONITORING', cycles: ['PLANNING'], kind: 'DETECTS', owner: 'server/services/failureMemory/cycles.ts' },
     ],
     tests: { regression: [JOURNEY], changedContext: [JOURNEY], mustAllow: [JOURNEY, 'tests/sessionPlanningPath.test.ts'] },
     repair: { revision: 'research report reads timing from work_items (2026-11-30); this change adds the run-time checks', verification: JOURNEY }, status: 'DETECTED', ownerIntervention: null,
@@ -702,6 +703,39 @@ export function checkPlanReadsEvidence(input: {
     classification: 'BROKEN_SOFTWARE_OR_HANDOFF',
     detail: `goal ${input.goalId}: ${input.unread.count} validated evidence item(s) since ${input.unread.earliestAt} have not reached its plan — last assessment ${input.lastAssessedAt ?? 'never'}, ${Math.round(waited / 3_600_000)} h of evidence unread (bound ${Math.round(lag / 3_600_000)} h)`,
     evidence: { goalId: input.goalId, lastAssessedAt: input.lastAssessedAt, unread: input.unread.count, earliestAt: input.unread.earliestAt },
+  };
+}
+
+/**
+ * GOAL_ROUNDS_REPORT — a live goal's research rounds mostly end with a report (HARVESTED), not ABANDONED (production
+ * 2026-12-03, dfx_7d5218be66c4: 129 of a goal's rounds ABANDONED in 7 days while its plan read the same evidence
+ * missing three times). A round ABANDONED returned nothing its plan can read; when most settled rounds in the window
+ * end that way the research → plan handoff is broken, whatever the plan then says is missing. Fewer than
+ * `GOAL_ROUNDS_MIN_SETTLED` settled rounds is too little to judge (NOT_APPLICABLE), and a paused, archived or
+ * cancelled goal is not read by design. Pure.
+ */
+export const GOAL_ROUNDS_WINDOW_MS = 7 * 24 * 3_600_000;
+export const GOAL_ROUNDS_MIN_SETTLED = 4;
+export function checkGoalRoundsReport(input: {
+  goalId: string;
+  live: boolean;
+  /** The goal's rounds settled inside the window. */
+  harvested: number;
+  abandoned: number;
+  /** A few ABANDONED round ids, for the evidence. */
+  examples?: readonly string[];
+}): CheckResult {
+  const base = { checkId: 'GOAL_ROUNDS_REPORT', mechanismId: 'M-PRODUCER-CONSUMER' };
+  if (!input.live) return { ...base, outcome: 'NOT_APPLICABLE', detail: `goal ${input.goalId} is paused, archived or cancelled: its rounds are not judged` };
+  const settled = input.harvested + input.abandoned;
+  if (settled < GOAL_ROUNDS_MIN_SETTLED) return { ...base, outcome: 'NOT_APPLICABLE', detail: `goal ${input.goalId}: ${settled} round(s) settled in the window; ${GOAL_ROUNDS_MIN_SETTLED} needed to judge` };
+  if (input.abandoned * 2 <= settled) return { ...base, outcome: 'PASS', detail: `goal ${input.goalId}: ${input.harvested} of ${settled} settled round(s) ended with a report` };
+  return {
+    ...base,
+    outcome: 'DETECTED',
+    classification: 'BROKEN_SOFTWARE_OR_HANDOFF',
+    detail: `goal ${input.goalId}: ${input.abandoned} of ${settled} research round(s) settled in the window ended ABANDONED — their research returned nothing the plan can read`,
+    evidence: { goalId: input.goalId, harvested: input.harvested, abandoned: input.abandoned, examples: (input.examples ?? []).slice(0, 6) },
   };
 }
 

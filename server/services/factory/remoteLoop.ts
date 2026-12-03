@@ -64,7 +64,7 @@ import {
 import { listDispatchesForBin, terminateUnleasedBin } from '../../repos/bins.ts';
 import { forbiddenPathsFor, scopeOnlyForbidden } from './forbidden.ts';
 import { FACTORY_EVENT_KINDS } from './metrics.ts';
-import { installPlan, validatePlan } from './planner.ts';
+import { installPlan, readNoChangeFinding, validatePlan } from './planner.ts';
 import { FactoryError } from './errors.ts';
 import {
   amendmentNeededDetail,
@@ -202,6 +202,30 @@ async function ingestPlanBin(
   if (proposal === null) {
     report.notes.push(`The plan bin ${bin.id} completed with nothing to install.`);
     return false;
+  }
+  /*
+   * The planner's finding that nothing should change (`readNoChangeFinding`), which
+   * the contract accepted. The campaign ends CANCELLED — not COMPLETE, because
+   * nothing was delivered — with the finding as its stage detail, so whoever asked
+   * (the improvement loop reads it as "Factory ended without delivering: …") gets
+   * the answer instead of a plan stage fired until its attempts run out. Nothing is
+   * deleted; the bin, its result and this event keep the record.
+   */
+  const finding = existing.length === 0 ? readNoChangeFinding(proposal) : null;
+  if (finding !== null) {
+    const detail = `no change warranted (plan ${bin.id}): ${finding}`.slice(0, 1000);
+    await patchCampaign(campaign.id, { state: 'CANCELLED', stageDetail: detail, blockerKind: null, blockerDetail: null });
+    await recordFactoryEvent({
+      campaignId: campaign.id,
+      kind: FACTORY_EVENT_KINDS.campaignState,
+      evidenceClass: 'DERIVED',
+      detail: { binId: bin.id, noChange: true, finding: finding.slice(0, 2000), wasState: campaign.state, nowState: 'CANCELLED' },
+    });
+    report.ingested.push(`plan:${bin.id}`);
+    report.notes.push(detail);
+    report.state = 'CANCELLED';
+    report.stage = detail;
+    return true;
   }
   const validation = validatePlan(proposal, changeRequest);
   if (!validation.ok) {
@@ -1981,6 +2005,11 @@ async function runRemoteTick(
   await reconcileRepairs(campaign.id);
 
   const fresh = (await getCampaign(campaign.id)) ?? campaign;
+  // Ended by what this pass ingested (a no-change plan): nothing further is created for it.
+  if (fresh.state === 'CANCELLED') {
+    report.state = fresh.state;
+    return report;
+  }
   if (
     fresh.state === 'BLOCKED' &&
     fresh.stageDetail === INTEGRATION_REPEAT_STAGE &&

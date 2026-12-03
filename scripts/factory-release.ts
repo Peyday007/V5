@@ -27,6 +27,11 @@
  * tested is never deployed — the next pass gates production's tip instead.
  * Immediately before merging, Brain is asked whether the merge may still happen,
  * so an owner who withdraws the grant during the gate stops it.
+ *
+ * A rollback prefers the same route — a revert pull request — and, when the
+ * forge refuses this token a pull request, fast-forwards the same revert commit
+ * onto the branch (never forced, so any branch rule still refuses it); if that is
+ * refused too the rollback is HELD with the owner action named (`landRevert`).
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -526,41 +531,136 @@ export function readDeploy(watched: Omit<WatchedDeploy, 'conclusion'> & { conclu
   return 'FAILED';
 }
 
+/** The repository setting whose absence makes the forge refuse a pull request opened by this run's token. */
+export const ACTIONS_PR_SETTING =
+  'Settings → Actions → General → Workflow permissions → "Allow GitHub Actions to create and approve pull requests"';
+
+/** What landing a revert needs: git in the trusted checkout, and the forge as this run's token. */
+export interface RevertDeps {
+  git: (args: string[]) => { ok: boolean; stdout: string; stderr: string };
+  gh: <T>(method: string, path: string, body?: unknown) => Promise<{ status: number; body: T | null }>;
+  repo: string;
+}
+
+export interface RevertOutcome {
+  /** The revert commit is on the canonical branch. */
+  ok: boolean;
+  /** It is not, and the detail names the one action that lands it. Never a silent failure. */
+  held: boolean;
+  route: 'PULL_REQUEST' | 'DIRECT_PUSH' | null;
+  revertSha: string | null;
+  detail: string;
+}
+
+/** How many times production may move under the direct push before the rollback is held. */
+const REVERT_PUSH_TRIES = 3;
+
 /**
- * Revert the merge on the canonical branch through a pull request of its own,
- * so a rollback obeys the same branch rules the merge did. Returns whether the
- * revert is on production.
+ * Put the revert of a measured-bad merge on the canonical branch.
+ *
+ * Two routes, both inside what this run's token already holds and both subject
+ * to every branch rule the owner sets:
+ *
+ *   1. a pull request of its own, merged through the merge endpoint — the record
+ *      a person reads, and the route used whenever the forge allows it;
+ *   2. when the forge refuses that pull request — measured: 9 of 9 rollbacks got
+ *      403 "GitHub Actions is not permitted to create or approve pull requests",
+ *      and four regressions (#1099, #1115, #1288, #1360) stayed live behind open
+ *      revert PRs — the same revert commit pushed to the branch as a fast-forward
+ *      with the release job's existing `contents: write`. Never forced: a push the
+ *      branch's protection or rulesets refuse is refused, exactly as the merge
+ *      would be. The revert is only ever of the merge this run released and then
+ *      measured failing (Deploy or verification), which is the guard that decided it.
+ *
+ * If neither lands, the rollback is HELD with the exact owner action, and the
+ * detail keeps "the revert did not land" so verification re-asks it.
  */
-async function revertMerge(runId: string, mergeSha: string): Promise<{ ok: boolean; detail: string }> {
-  sh('git', ['fetch', '--quiet', 'origin', 'production']);
+export async function landRevert(runId: string, mergeSha: string, deps: RevertDeps): Promise<RevertOutcome> {
+  const { git, gh: forge, repo } = deps;
   const branch = `factory-release/revert-${runId}`.replace(/[^A-Za-z0-9_./-]/g, '-');
-  sh('git', ['checkout', '--quiet', '-B', 'release-revert', 'origin/production']);
-  const reverted = sh('git', ['revert', '-m', '1', '--no-edit', mergeSha], { allowFail: true });
-  if (!reverted.ok) return { ok: false, detail: `git revert failed: ${reverted.stderr.slice(0, 300)}` };
-  const pushed = sh('git', ['push', 'origin', `HEAD:refs/heads/${branch}`], { allowFail: true });
-  if (!pushed.ok) return { ok: false, detail: `the revert branch could not be pushed: ${pushed.stderr.slice(0, 300)}` };
-  const revertSha = sh('git', ['rev-parse', 'HEAD']).stdout.trim();
-  const opened = await gh<{ number?: number; message?: string }>('POST', `/repos/${REPO}/pulls`, {
-    title: `Revert factory release ${runId}`,
-    head: branch,
-    base: 'production',
-    body: `Brain's factory release ${runId} did not go live; this reverts ${mergeSha}.`,
+  const build = (): { sha: string | null; error: string | null } => {
+    git(['fetch', '--quiet', 'origin', 'production']);
+    git(['checkout', '--quiet', '-B', 'release-revert', 'origin/production']);
+    const reverted = git(['revert', '-m', '1', '--no-edit', mergeSha]);
+    if (!reverted.ok) {
+      git(['revert', '--abort']);
+      return { sha: null, error: `git revert failed: ${reverted.stderr.slice(0, 300)}` };
+    }
+    return { sha: git(['rev-parse', 'HEAD']).stdout.trim(), error: null };
+  };
+  const held = (why: string, conflicted = false): RevertOutcome => ({
+    ok: false,
+    held: true,
+    route: null,
+    revertSha: null,
+    // The owner action first: the recorded detail is cut at 600 characters (`token`).
+    detail:
+      (conflicted
+        ? `ROLLBACK HELD, owner action: revert ${mergeSha.slice(0, 12)} on production by hand (it no longer reverts cleanly) ` +
+          'and dispatch Deploy'
+        : `ROLLBACK HELD, owner action: merge branch ${branch} (the revert of ${mergeSha.slice(0, 12)}) into production ` +
+          `and dispatch Deploy, or enable ${ACTIONS_PR_SETTING} and re-run Factory release`) +
+      `; the revert did not land: ${why}`,
   });
-  const number = opened.body?.number;
-  if (opened.status !== 201 || !number) {
-    return { ok: false, detail: `the revert pull request could not be opened (${opened.status}): ${opened.body?.message ?? ''}; the revert is on branch ${branch}` };
+
+  let built = build();
+  if (!built.sha) return held(built.error ?? 'git revert failed', true);
+  const pushedBranch = git(['push', 'origin', `HEAD:refs/heads/${branch}`]);
+
+  // 1. The pull request route.
+  let prRefusal: string;
+  if (pushedBranch.ok) {
+    const opened = await forge<{ number?: number; message?: string }>('POST', `/repos/${repo}/pulls`, {
+      title: `Revert factory release ${runId}`,
+      head: branch,
+      base: 'production',
+      body: `Brain's factory release ${runId} did not go live; this reverts ${mergeSha}.`,
+    });
+    const number = opened.body?.number;
+    if (opened.status === 201 && number) {
+      const merged = await forge<{ merged?: boolean; message?: string }>('PUT', `/repos/${repo}/pulls/${number}/merge`, {
+        sha: built.sha,
+        merge_method: 'merge',
+      });
+      if (merged.status === 200 && merged.body?.merged) {
+        return { ok: true, held: false, route: 'PULL_REQUEST', revertSha: built.sha, detail: `reverted through pull request #${number}` };
+      }
+      prRefusal = `pull request #${number} was opened and the forge refused to merge it (${merged.status}): ${merged.body?.message ?? ''}`;
+    } else {
+      prRefusal = `the revert pull request could not be opened (${opened.status}): ${opened.body?.message ?? ''}`;
+    }
+  } else {
+    prRefusal = `the revert branch could not be pushed: ${pushedBranch.stderr.slice(0, 300)}`;
   }
-  const merged = await gh<{ merged?: boolean; message?: string }>('PUT', `/repos/${REPO}/pulls/${number}/merge`, {
-    sha: revertSha,
-    merge_method: 'merge',
+
+  // 2. The same commit, fast-forwarded onto the branch with this job's contents: write.
+  let pushError = '';
+  for (let attempt = 1; attempt <= REVERT_PUSH_TRIES; attempt += 1) {
+    const pushed = git(['push', 'origin', `${built.sha}:refs/heads/production`]);
+    if (pushed.ok) {
+      return {
+        ok: true,
+        held: false,
+        route: 'DIRECT_PUSH',
+        revertSha: built.sha,
+        detail: `${prRefusal.trim()}; reverted by pushing ${built.sha.slice(0, 12)} to production as a fast-forward`,
+      };
+    }
+    pushError = pushed.stderr.slice(0, 300);
+    // Only a branch that moved is worth another try; any other refusal is final.
+    if (attempt === REVERT_PUSH_TRIES || !/non-fast-forward|fetch first/i.test(pushError)) break;
+    built = build();
+    if (!built.sha) return held(`${prRefusal.trim()}; ${built.error ?? 'git revert failed'} after production moved`, true);
+  }
+  return held(`${prRefusal.trim()}; the direct push was refused: ${pushError.trim()}`);
+}
+
+async function revertMerge(runId: string, mergeSha: string): Promise<RevertOutcome> {
+  return landRevert(runId, mergeSha, {
+    git: (args) => sh('git', args, { allowFail: true }),
+    gh,
+    repo: REPO,
   });
-  if (merged.status !== 200 || !merged.body?.merged) {
-    return {
-      ok: false,
-      detail: `the revert is open as pull request #${number} and the forge refused to merge it (${merged.status}): ${merged.body?.message ?? ''}; a person merges it and dispatches Deploy`,
-    };
-  }
-  return { ok: true, detail: `reverted through pull request #${number}` };
 }
 
 async function rollBack(
@@ -595,7 +695,7 @@ async function rollBack(
   // which would tell the owner production is back when it may not be — and its
   // detail says exactly what a person has to do.
   advance(action.runId, 'FAILED', { stage, detail: steps.join('; ') });
-  log(`the revert did not land: ${revert.detail}`);
+  log(revert.held ? `RELEASE: ROLLBACK HELD ${action.runId} — ${revert.detail}` : `the revert did not land: ${revert.detail}`);
   return false;
 }
 

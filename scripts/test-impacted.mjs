@@ -152,7 +152,9 @@ function importsOf(file) {
   // A test that reads a file's source by its repository path (`fs.readFileSync('server/…/plan.ts', …)`) asserts on
   // that file as surely as one that imports it. Missing it let a refactor pass this selection and fail the released
   // SHA's full gate (Deploy 47017058471: tests/instructionReferee.test.ts reads release/plan.ts as text).
-  for (const match of text.matchAll(/readFileSync\(\s*['"]((?:server|scripts|client|bench|\.github)\/[^'"]+)['"]/g)) out.push(path.normalize(match[1]));
+  // A root-level file read the same way counts too: fe20995 changed package.json's test:pg and went red on
+  // tests/factoryPermissions.test.ts, which reads package.json as text and was not selected.
+  for (const match of text.matchAll(/readFileSync\(\s*['"]((?:server|scripts|client|bench|\.github)\/[^'"]+|[\w.-]+\.(?:json|md|ya?ml|toml))['"]/g)) out.push(path.normalize(match[1]));
   return out;
 }
 const testFiles = fs.readdirSync('tests').filter((name) => /\.test\.tsx?$/.test(name)).map((name) => `tests/${name}`);
