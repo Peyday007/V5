@@ -20,12 +20,12 @@
 | 01 | [`01-history/planning-glass-ball.md`](01-history/planning-glass-ball.md) | Planning chronology, the 0.90 threshold history, ledger status, 12 recurring mechanisms (PLAN-M1…M12), unknowns | done |
 | | [`01-history/opportunity-glass-ball.md`](01-history/opportunity-glass-ball.md) | Opportunity/research chronology, toolkit history, measured output over time, 8 mechanisms (OPP-M-A…H), unknowns | done |
 | | [`01-history/infrastructure-history.md`](01-history/infrastructure-history.md) | Queue, scheduler, cron, Factory, Hermes, GPU/RunPod, free routes, DB, deploy: dated incidents and corrections | done |
-| 02 | [`02-failures/chronology.md`](02-failures/chronology.md) | Cross-system incident register F-###: index and per-month files | see file |
-| | [`02-failures/mechanism-groups.md`](02-failures/mechanism-groups.md) | Incidents grouped by underlying mechanism, with resolution class and categories A–J | see file |
+###: index and per-month files | done |
+| | [`02-failures/mechanism-groups.md`](02-failures/mechanism-groups.md) | Incidents grouped by underlying mechanism, with resolution class and categories A–J | done |
 | | [`02-failures/git-and-deploy-statistics.md`](02-failures/git-and-deploy-statistics.md) | Commits, PRs, fix share, reverts, hot spots, deploy failure rate, cron delivery, size growth, parallel sessions | done |
-| 03 | [`03-corrective-attempts/README.md`](03-corrective-attempts/README.md) | One row per corrective initiative: intended, implemented, claimed, actual, verdict | see file |
+| 03 | [`03-corrective-attempts/README.md`](03-corrective-attempts/README.md) | One row per corrective initiative: intended, implemented, claimed, actual, verdict | done |
 | | `03-corrective-attempts/*.md` | One file per initiative: instruction fidelity, finish-the-job/Ralph, engineering connector, referee, black box and coverage, failure memory, coordinator, execution reliability, brain-architecture, Factory repair, durable continuation, autonomous engineering, surge/consolidation/suspension, evolution loop | done |
-| | [`03-corrective-attempts/meta-pattern.md`](03-corrective-attempts/meta-pattern.md) | Why the attempts to fix Brain fail | see file |
+| | [`03-corrective-attempts/meta-pattern.md`](03-corrective-attempts/meta-pattern.md) | Why the attempts to fix Brain fail | done |
 | 04 | [`04-architecture/execution-substrate.md`](04-architecture/execution-substrate.md) | Process topology, schedulers, queue/lease model, 49 workflows, routing, DB topology, deploy path, **43 orchestration mechanisms** | done |
 | | [`04-architecture/database-contention.md`](04-architecture/database-contention.md) | 23 contention incidents, connection-budget arithmetic, mitigations and whether they held | done |
 | | `docs/ARCHITECTURE-RECORD.md`, `docs/REPOSITORY-MAP.md` (outside this folder) | The repository's own architecture record, §8–§130 | source |

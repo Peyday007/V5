@@ -40,3 +40,6 @@ The append-only log of what was done, when, and by whom. Newest entries go at th
   - no solution selected
   - no production change
   - no session interrupted. The surge session, PR #1565, is still active; see `00-governing/README.md`.
+- 07:00–08:2x UTC: all seven agents completed; outputs reviewed and committed. Lead session wrote the index (`README.md`), preliminary observations, technical-vs-intelligence classification and hypotheses H1–H15. PR #1567 (docs only) opened against `production`.
+- Gaps carried into the master-packet phase (not blockers): Deploy failures not classified per job; git fix/capability split not hand-validated; DB-side measures (pool size, tier, `pg_stat_statements`) not read; coordinator status unread (timed out); serving revision unknown; whether `engineering-watch.yml` is disabled in GitHub unknown.
+- Next on master packet: save it verbatim as `release-02.md`; map its demands onto H1–H15; run the read-only experiments first (H2 trace, H7 transaction table, H15 invariant table, H6 cause/catch tally, H9 deploy classification) before any change.

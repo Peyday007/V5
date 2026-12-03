@@ -74,6 +74,34 @@
     - The enabled Superpowers plugin was not installed.
     - The engineering-guard hook blocks harmless commands.
 
+11. **The failure history is dominated by recurrence and fix-induced failure, not by new problems.** REPORTED/INFERENCE (`02-failures/chronology.md`, `mechanism-groups.md`).
+    - 217 incidents from 08-24 to 12-03. The rate rose from about 1.2/day in September to about 2.8/day in November.
+    - **123 of the 217 are recurrences, or later recurred.**
+    - About 16 links run from a correction to a new failure, touching 32 rows.
+    - 4 rows were wrongly declared resolved.
+    - The largest mechanism group is **the verification layer itself** (MG-10, 22 rows). The next largest are ready work beside idle capacity (MG-06, 20 rows, 11 of them recurrences), the release pipeline (MG-09, 18) and producer→consumer breaks (MG-05, 17).
+    - The underlying cause is **still unknown** for:
+      - database saturation;
+      - research outcome stalls;
+      - research lost to lease expiry.
+
+12. **"Verified" has at least 12 different meanings across the corrective programs, and most check paperwork rather than outcomes.** REPORTED (`03-corrective-attempts/meta-pattern.md`).
+    - Factory "verified" means the merge is serving and `/healthz` answers. 101 of 130 Factory merges carried NOT_MET acceptance conditions in their own PR body.
+    - 13 documented claims were later refuted.
+    - Two programs reversed each other's definition of "verified" in the same module within about 12 hours.
+    - Owner instructions arrived about every 3.4 h (20 release files in 67 h), against a median engineering cycle of 7.3 h.
+    - **The attempts that worked were small, were measured against production, and were released by a single session.**
+
+13. **The suspension of autonomous engineering is not enforced in code.** REPORTED (`03-corrective-attempts/surge-consolidation-suspension.md`).
+    - At `b2cec43`, `engineering-watch.yml` still has its cron, its trigger on the Postgres suite, and a self-dispatch.
+    - Each tick can commission Factory work.
+    - Whether the workflow is disabled in GitHub is UNKNOWN.
+    - Disabling it is a production change, so it is left to the master packet (owner §12).
+
+14. **Only one recorded incident (F-178) directly shows the model reasoning badly on Brain's own work.** REPORTED (chronology).
+    - Most failures attributed to "the model" were infrastructure or verification.
+    - This must be read beside observation 7. The *benchmark* gap on the autonomous planner is real. The *operational* failures, however, are overwhelmingly non-model.
+
 ## What this does *not* yet establish
 - Whether the failures share **one** removable cause or are many independent defects. Hypotheses H1–H15 compete (`09-hypotheses/README.md`).
 - Whether established mechanisms would resolve them. §129 already rejected Temporal and DBOS on 12-01, and any proposal must answer the reasons recorded there.
