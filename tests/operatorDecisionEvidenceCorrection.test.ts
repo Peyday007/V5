@@ -111,7 +111,7 @@ describe('an operator decision on a bucket whose misses were EVIDENCE_QUALITY', 
   it('tells the operator to cite evidence when an EVIDENCE_QUALITY miss is verified', async () => {
     const first = await decide(bare, ctx());
     expect(first.verdict).toBe('COMMITTED');
-    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no opportunity was found' }, ctx());
+    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'no opportunity was found' }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
     expect(verified['ok']).toBe(true);
     expect(String(verified['nextDecisionOfThisKind'] ?? '')).toContain(EVIDENCE_QUALITY_INSTRUCTION);
     const preds = [{ id: 'p1', comparableKey: 'operator:RESEARCH', probability: 0.9 }];

@@ -106,10 +106,17 @@ describe('decide, verify, move capacity (against the database)', () => {
     const d = await decide({ ...base, goalId }, ctx());
     expect(d.verdict).toBe('COMMITTED');
     expect((await openDecisions()).map((x) => x.id)).toContain(d.decisionId);
-    const v = await verify({ decisionId: d.decisionId!, occurred: false, evidence: 'goal_plan_readings at 2026-11-14: no price', signals: { assumptionBroke: true } }, ctx());
+    // A miss is not judged before its horizon, and never on evidence too thin to read (release 03).
+    const early = await verify({ decisionId: d.decisionId!, occurred: false, evidence: 'goal_plan_readings at 2026-11-14: no price', signals: { assumptionBroke: true } }, ctx());
+    expect(early).toMatchObject({ ok: false });
+    expect(String(early['reason'])).toMatch(/horizon has not passed/);
+    const thin = await verify({ decisionId: d.decisionId!, occurred: false, evidence: 'no', signals: { assumptionBroke: true } }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
+    expect(thin).toMatchObject({ ok: false });
+    expect(String(thin['reason'])).toMatch(/state the evidence/);
+    const v = await verify({ decisionId: d.decisionId!, occurred: false, evidence: 'goal_plan_readings at 2026-11-14: no price', signals: { assumptionBroke: true } }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
     expect(v).toMatchObject({ ok: true, judged: 1, comparableKey: 'operator:RESEARCH', missCauses: { CHANGED_CONDITIONS: 1 } });
     expect(String(v['reading'])).toMatch(/too few/);
-    expect((await verify({ decisionId: d.decisionId!, occurred: true, evidence: 'again' }, ctx()))['ok']).toBe(false);
+    expect((await verify({ decisionId: d.decisionId!, occurred: true, evidence: 'again, observed in the rows' }, ctx()))['ok']).toBe(false);
     expect(await openDecisions()).toHaveLength(0);
   });
 

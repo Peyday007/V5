@@ -130,7 +130,7 @@ describe('an operator decision on a bucket whose misses were CHANGED_CONDITIONS'
     expect(thin).toMatchObject({ verdict: 'COMMITTED', correction: null });
     const verified = await verify(
       { decisionId: thin.decisionId!, occurred: false, evidence: 'the supplier withdrew wholesale pricing', signals: { assumptionBroke: true }, brokenAssumption: 'the supplier sells wholesale to resellers' },
-      ctx(),
+      { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 },
     );
     expect(verified['ok']).toBe(true);
     expect(String(verified['nextDecisionOfThisKind'] ?? '')).toContain(CONDITION_ASSUMPTION_INSTRUCTION);
