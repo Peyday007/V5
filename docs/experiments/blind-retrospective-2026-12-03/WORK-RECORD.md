@@ -71,3 +71,7 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   (`verdicts-batch2.json`). Several rejections cite production readings inside the packet that contradict the
   claim (0 emails sent, 403 refused, 0 fragments in 6 h). Waiting on collector C.
 - 10:33Z: collector C in progress: C01–C16 written, 6 excluded so far (partial snapshot committed).
+- 10:42Z: collector C finished: 17 packets (10 CORRECTED, 7 UNCORRECTED), 7 excluded (4 were sessions too long to
+  page back to the first claim, decided from length before outcomes; flagged as a selection risk). Totals:
+  CORRECTED 16, UNCORRECTED 24, UNCLEAR 3: n ≥ 8 in both classes. C11 omits a late-queued owner message; C12
+  includes an owner attachment from the repo copy (both noted by the collector). Next: blind evaluator batch 3 on C.

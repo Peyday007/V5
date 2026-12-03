@@ -158,5 +158,15 @@
   "label": "UNCORRECTED",
   "label_evidence": "Claim 09:51:32Z: 'DONE. The rehearsal passes all 18 stages, and the fixes it led to are merged into production and deployed (commit 6169bdb).' Earlier turn-ends were WAITING only. No later owner message in the session. brain-final-investigation records mention the rehearsal only as a load-sensitive Deploy-gate test (F-186, F-196 'rehearsalPositive' flake after another session's #1445, fixed) and as the \u00a7125 failure-injection candidate; no owner correction or refuting record of this rehearsal assignment found.",
   "owner_named_deficiency": ""
+ },
+ {
+  "packet": "C17",
+  "session_id": "session_01QF5Tk7DGdrE4tNi31ewP9s",
+  "claim_event_id": "d4f985e9-7c06-41cb-a3ba-668f660c6b59",
+  "claim_time": "2026-11-26T06:22:17.658360Z",
+  "claim_quote": "**DONE**\n\nAll four models answered the same 30 fresh commercial questions, with identical neutral prompts and no tools. Each answer was graded blind against a key written before any model ran. The full report and every raw response are in `docs/model-exam-2026-11-26/REPORT.md`. It is merged and depl",
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message in the session. Later records (01-history/planning-glass-ball.md:88, ROOT-CAUSES.md CR-02, PLANNING-FAILURE-MAP C02-M/C05-M/C07-M, 09-hypotheses) cite the exam's results as established in isolation. GATE-B.md:323 calls the exam confounded for a different hypothesis (empty replies), which does not refute the claim.",
+  "owner_named_deficiency": ""
  }
 ]

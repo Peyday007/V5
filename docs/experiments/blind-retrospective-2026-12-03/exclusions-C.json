@@ -22,5 +22,9 @@
  {
   "session_id": "session_01QF5Tk9QnzLAkLpzqLeVF6b",
   "reason": "Session runs 2026-11-26T07:07Z to 2026-12-01T21:46Z (~5.6 days, recorded session cost USD 908, 50 worker epochs). The claim must be the first turn-end after the 11-26 assignment, i.e. at the start; list_events only pages backward from the newest event or from a known event id (the only one available, the latest compaction boundary, is near the end), implying roughly 300 backward pages to reach the assignment. Not read back to the assignment within the collection budget; claim turn cannot be located (protocol exclusion). Decided from session length before reading any of its outcome."
+ },
+ {
+  "session_id": "session_01QF5Tk5tJMPk1icn6KLieHK",
+  "reason": "Whole transcript read (05:21-12:31Z). The owner's only standing request (05:21:28Z) is a set of questions: 'Give me a full breakdown of the 1,667 things that are currently queued up ... what is currently fixing them ... Why we can't get more? What's needed to get more? How long it takes ...'; his 05:25Z mission message was withdrawn at 05:29Z ('Ignore the mission complete brain failure mapping ... Keep on the queue. Mission.'). No build/fix/ship assignment exists, so the session's later 'fix is live' statements (09:42Z) report work it chose itself, not an owner assignment (protocol exclusion: no owner assignment, pure questions / status reading)."
  }
 ]
