@@ -65,3 +65,30 @@ describe('a Brain-owned campaign on a sound list is judged on its own counts', (
     expect(assessOutreachRecord(withCampaign(small), 'opp_a').authority).toBe('CONTEXT_ONLY');
   });
 });
+
+describe('the reading names whose campaigns it measured', () => {
+  it('judged on Brain\'s own subset, it quotes Brain\'s campaigns as Brain\'s, never as the owner\'s earlier ones', () => {
+    const a = assessOutreachRecord(withCampaign(sound));
+    expect(a.authority).toBe('COMPARABLE');
+    // The counts quoted are the subset's: they must be attributed to Brain's campaign.
+    expect(a.answers).toContain('24 replies and 3 opportunities on 800 sends');
+    expect(a.answers).not.toMatch(/how the owner's earlier campaigns performed/);
+    expect(a.answers).toMatch(/Brain's own campaigns? \(Brain: opening A\)/);
+    // And it says the owner's other campaigns in the workspace were judged apart, not silently dropped.
+    const all = withCampaign(sound);
+    expect(a.answers).toContain(`${all.sent} sends in all`);
+  });
+
+  it('the owner\'s campaigns alone are still read as the owner\'s earlier campaigns', () => {
+    const a = assessOutreachRecord(GOAL_10K_RECORD);
+    expect(a.answers).toMatch(/^how the owner's earlier campaigns performed as they were run: /);
+  });
+
+  it('a mixed record that stays aggregate says it is mixed', () => {
+    const bouncy = { ...sound, bounced: 60 };
+    const a = assessOutreachRecord(withCampaign(bouncy));
+    expect(a.authority).toBe('CONTEXT_ONLY');
+    expect(a.answers).not.toMatch(/how the owner's earlier campaigns performed/);
+    expect(a.answers).toMatch(/Brain's own and the owner's earlier ones/);
+  });
+});

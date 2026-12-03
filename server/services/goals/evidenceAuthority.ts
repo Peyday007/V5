@@ -100,7 +100,14 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
   if (own.length > 0 && own.length < (record.campaigns ?? []).length) {
     const sum = (k: 'sent' | 'replies' | 'opportunities' | 'bounced') => own.reduce((n, c) => n + c[k], 0);
     const subset = assessOutreachRecord({ sent: sum('sent'), replies: sum('replies'), opportunities: sum('opportunities'), bounced: sum('bounced'), campaigns: own }, opportunityId);
-    if (subset.authority === 'TRANSFERABLE' || subset.authority === 'COMPARABLE') return subset;
+    if (subset.authority === 'TRANSFERABLE' || subset.authority === 'COMPARABLE') {
+      // The subset's counts are Brain's campaigns' alone; say the owner's others were judged apart, not dropped.
+      const others = (record.campaigns ?? []).length - own.length;
+      return {
+        ...subset,
+        answers: `${subset.answers}, judged apart from the owner's ${others} other campaign${others === 1 ? '' : 's'} in the same workspace (${record.sent} sends in all)`,
+      };
+    }
   }
   const bounceRate = record.sent > 0 ? record.bounced / record.sent : 0;
   const replyRate = record.sent > 0 ? record.replies / record.sent : 0;
@@ -136,7 +143,14 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
   if (record.sent < MIN_RECORD_SENDS) authority = 'NOISE';
   else if (defects.some((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER')) authority = 'CONTEXT_ONLY';
   else authority = matched > 0 ? 'TRANSFERABLE' : 'COMPARABLE';
-  const answers = `how the owner's earlier campaigns performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} reply, ${pct(bounceRate)} bounced)`;
+  // Name whose campaigns the counts are: the record may be Brain's own subset, the owner's, or both.
+  const brainNames = campaigns.filter((c) => c.brainOwned).map((c) => c.name).filter(Boolean);
+  const whose = allBrains
+    ? `Brain's own campaign${campaigns.length === 1 ? '' : 's'}${brainNames.length ? ` (${brainNames.slice(0, 6).join(', ')})` : ''}`
+    : brainNames.length > 0
+      ? `the workspace's campaigns (Brain's own and the owner's earlier ones)`
+      : `the owner's earlier campaigns`;
+  const answers = `how ${whose} performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} reply, ${pct(bounceRate)} bounced)`;
   const sentence =
     authority === 'TRANSFERABLE'
       ? `It was measured on this opening's own campaign on a sound list, so it binds the estimate.`
