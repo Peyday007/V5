@@ -1,6 +1,7 @@
 # Planning execution chain: objective receipt → verified, usable plan
 
 Code read at HEAD **`b2cec43df7c39ce05400c7c7de411bce03263a6a`** (2026-12-03 02:02 -0500, merge of PR #1566).
+The later `de59caf78` adds only files under `objectives/programs/brain-final-investigation/`, so the code is identical (F, `git diff --name-only`).
 Labels follow `../CONVENTIONS.md`: **F** = verified by reading code/git at that SHA, **R** = reported in a
 record (production readings are all R; production was not queried), **I** = inference (basis stated),
 **U** = unknown. History and dates: `../01-history/planning-glass-ball.md`.

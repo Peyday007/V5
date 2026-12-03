@@ -1,7 +1,8 @@
 # Glass ball one — planning: dated chronology
 
 Scope: "Reliably produce structurally sound, executable, defensible plans across unfamiliar objectives."
-Compiled 2026-12-03 against repository HEAD `b2cec43df` (merge of PR #1566, 2026-12-03 02:02 -0500).
+Compiled 2026-12-03 against repository HEAD `b2cec43df` (merge of PR #1566, 2026-12-03 02:02 -0500). The later
+`de59caf78` changes only this workspace.
 Labels follow `../CONVENTIONS.md`: **F** = FACT (verified here against the repo or git at HEAD), **R** = REPORTED
 (an earlier document's claim, not re-verified), **I** = INFERENCE (states what it rests on), **U** = UNKNOWN.
 This investigation did not query production. Every production figure below is therefore **R**, cited to the record
