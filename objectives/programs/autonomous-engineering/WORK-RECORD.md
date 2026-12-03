@@ -142,3 +142,52 @@ Measured so far (incubation runs 46965664335, 46966435518):
 - GPU lane: the first run never reached the model (stale pod URL, HTTP 404). The survey now finds the live pod.
 - Brain's records: unreadable in both runs. Run 1 was the quoting fault. Run 2 read the records empty, cause not yet established; the survey now names any part it cannot read. Discovery is weaker without them.
 - Dispatch gate: 4 Factory assignments that named no correction were refused at dispatch (run 2).
+
+## 8. Release 03 (received 2026-12-03 ~00:55 UTC): permanent reliability and autonomous maintenance
+
+The owner's text is `release-03.md`, verbatim. The incubation clock continues from release 01; nothing is restarted.
+
+### 8.1 Initial assessment (01:25 UTC), facts from production and the code
+
+- **Capacity (brain_operator_capacity 00:45Z):** ROUTINES 6/12 running; FREE_LANE 4 running, 5,510 waiting, held "starting up" and "database connections contended"; RESEARCH_SLOTS 64/539, reported idle beside 363 launchable ideas; FACTORY 0/2, nothing queued. The hourly ops report (01:00Z) separately counts 16 Factory units queued, the oldest 85,050 min. The two readers contradict each other.
+- **Commissioned engineering:** 9 open candidates. One (#1550) is merged but unmeasured. One is BLOCKED on a Factory scope amendment. The rest are BUILDING.
+- **Black-box bypass inventory:** an investigation of every lifecycle transition found 8 bypass paths. Three let an unsupported completion claim stand:
+  1. A hand-merged Factory campaign was read LIVE with no referee verdict (`release/outcome.ts`).
+  2. A delivery counted as a verified repair in failure memory (`failureMemory/guard.ts executionFindingState`).
+  3. The coordinator wrote VERIFIED when a finding merely vanished (`coordinator.ts closeCleared`).
+
+  The others:
+  - COMPLETE was set with no referee involvement, and the coordinator accepted DONE with no verdict.
+  - A stale or late REJECTED verdict was not re-read at merge.
+  - `brain_operator_verify` accepted any non-empty evidence.
+  - Execution repairs were verified by 6 h of silence.
+  - The bench follow-up paths skipped `admit`.
+- **Verification gap in the engineering system itself:** `bench/` was outside `tsconfig.json`'s include. The whole autonomous-engineering harness was never typechecked; 103 latent errors sat in `proof.ts`. Found when the dispatch gate refused a record whose wrong type typecheck should have caught.
+- **Recurring starvation, root causes** (earlier "verified" repairs treated symptoms):
+  - The free lane's startup hold wrote START_TARGET=2 into the saved target. With ~76 deploys a day, the lane spent its life climbing from 2.
+  - A single database waiter of 0 ms counted as contention, which holds growth. Halving on saturation then made a ratchet that could only shrink.
+  - Research slots read "idle" while the free lane that runs missions was backed up. This was a false positive that kept `dispatch_idle_with_executable_work` open.
+  - The backlog age was read over an unclaimable orphan from 2026-08-30.
+
+### 8.2 What release 03 adds (extending, not duplicating)
+
+- **Safeguard ablation** (`bench/engineering/ablation.ts`, `safeguards.ts`, job `ablation` in `engineering-watch.yml`). This is §6's "disable a safeguard, the tests must fail", run every watch tick.
+  - Each registered black-box guard is switched off in a throwaway git worktree.
+  - The tests a developer's gate selects (those importing the file) must fail.
+  - SURVIVED or UNCOVERED becomes a record-gated assignment commissioned once through the survey's memory and Factory door.
+  - A registry entry whose guard text moved fails `tests/engineeringAblation.test.ts`, so the registry cannot rot silently.
+  - Duplicate check: Brain's verification owner (`deliveryEvidence.ts`) verifies deliveries. Nothing tested whether the tests notice a missing safeguard, so this extends the watch rather than the delivery verifier.
+- **Coverage by construction** (`reconcileMap` in `survey.ts`). The survey keeps a responsibility map on its memory branch. A material responsibility a later run omits is carried forward and becomes an experiment; it never disappears because a model left it out.
+- **Survey follow-up:** verified only on Brain's own RESOLVED (kept *and* measured improved), admitted at VERIFY. A re-commission passes `admit` at DISPATCH.
+- **`bench/**/*.ts` is under typecheck.**
+
+### 8.3 Corrections (parallel, separate worktrees, each with a regression test confirmed to fail on the old code)
+
+| correction | files | proof |
+|---|---|---|
+| LIVE, COMPLETE and merge gated on the referee | `release/outcome.ts`, `release/plan.ts`, `factory/loop.ts`, `factory/remoteLoop.ts`, `domain/coordinator.ts` | `tests/factoryRelease.test.ts`, `tests/factoryWiring.test.ts`, `tests/coordinator.test.ts` (+5 tests) |
+| Free-lane startup hold keeps the learned target; contention needs a measured wait | `freeLane/capacity.ts` | `tests/freeLaneCapacity.test.ts` |
+| Research-slot idle only with free-lane room; backlog age over claimable rows | `engineering/watchdog.ts` | `tests/brainUtilization.test.ts` |
+| Verification by silence, delivery-as-verified, vanish-as-verified, weak operator verify | `failureMemory/guard.ts`, `coordinator/coordinator.ts`, `operator/decisions.ts` | (in progress) |
+| Stale $10K plan assessment (163 h) | (in progress) | |
+| Factory 16 queued vs pool 0; routines idle beside work | (in progress) | |
