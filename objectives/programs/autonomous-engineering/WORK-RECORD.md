@@ -218,3 +218,25 @@ The owner's text is `release-03.md`, verbatim. The incubation clock continues fr
 
   Both are fixed in #1557, with tests that fail on the old code. The second is a real product defect, not only a test fault.
 - **Ablation over the whole registry (24 guards):** 23 KILLED, 1 SURVIVED (`FACTORY-REMOTE-COMPLETE-HOLD`), which became an admitted Factory assignment. A first 4-way run read 3 capacity guards BASELINE_RED under load. Re-run at 3-way they were KILLED. The harness now retries a red baseline once and names any test that flips.
+
+### 8.5 Consolidation and surge, batch 1 (2026-12-03 04:50–05:30 UTC)
+
+- **Deadline:** the 12-hour report (08:15Z) was registered with the independent scheduler (trig_01VeqtjiZofxmFGcNqfFcuYF, warning trig_0146MAoF2SAzDCVYbcz3Rx8F). The first session's trigger trig_01Pi6mD9RXfaWiixEG9MQ84G was disabled afterwards, not deleted. See `CONSOLIDATION.md`.
+- **#1562 merged (fe20995).** It carries four fixes, each with a fail-on-old test:
+  - the pre-merge Postgres gate;
+  - release-on-push;
+  - the watch's own clock (`next-tick`);
+  - CI GPU discovery with a deadline and breaker.
+- **[FACT] Proofs on the first use:**
+  - the new PR check `Postgres (impacted)` ran on #1562 (run 47041490108) and `release-wait` waited for its green;
+  - the merge's push dispatched Deploy 47042802741 through `release-on-push.yml`, with no session dispatching it.
+- **GPU survey root cause (corrects the claim audit):**
+  - The 404s came from the stale `RUNPOD_VLLM_URL` secret.
+  - The 105–137 s were **not** timeouts. Each system made two attempts in a row, both HTTP 200 with no usable forced tool call; one was a 524 at the RunPod proxy's ~100 s cutoff.
+  - [UNKNOWN] Whether the missing `reasoning_effort: 'low'` (which production sends) explains the empty tool calls. Each call line now records `finish_reason`, so the next GPU survey will tell.
+- **Factory PR #1558** (ablation gap FACTORY-REMOTE-COMPLETE-HOLD) was verified independently. Ablated on its head, the gap reads **KILLED** (499 s). Factory had held it as "a person's decision", but it is this session's to merge.
+- **Factory PR #1559 (ENG-RELEASE-LANE) is held, not merged.**
+  - Its reader returns at once when `BRAIN_FORGE_TOKEN` is unset (`if (!(process.env[forge.FORGE_TOKEN_VARIABLE] ?? '').trim()) return;`).
+  - Production holds no forge token (§27: Brain's forge is read-only and holds no credential).
+  - Merged, it would deploy 871 lines that do nothing in production: exactly the release-03 §1 pattern of "deployed, responsibility unfulfilled".
+  - The responsibility, a red canonical suite detected and routed, is met instead in CI, where a token exists. The pre-merge Postgres gate prevents the red, and the watch reads the suite on every completion.
