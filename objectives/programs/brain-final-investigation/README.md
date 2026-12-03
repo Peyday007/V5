@@ -1,6 +1,6 @@
 # Brain final investigation: index
 
-**Phase:** INITIALIZATION COMPLETE. Awaiting the owner's master packet.
+**Phase:** BOUNDED OPERATION under the master packet (`release-02.md`), 2026-12-03 07:39:38Z → 15:39:38Z. **Owner answer: [`15-final/OWNER-ANSWER.md`](15-final/OWNER-ANSWER.md).**
 - Save the master packet verbatim as `release-02.md`, then continue under it.
 - Branch: `claude/brain-final-investigation-i8u245`.
 - Code baseline: canonical `production` @ `b2cec43` (2026-12-03 07:02 UTC).
@@ -38,10 +38,14 @@
 | | [`08-findings/technical-vs-intelligence.md`](08-findings/technical-vs-intelligence.md) | Representative failures classified A–J; conditions that prevent competent execution | draft |
 | 09 | [`09-hypotheses/README.md`](09-hypotheses/README.md) | H1–H15 competing hypotheses, each with evidence for and against, code, existing correction and the smallest distinguishing experiment | draft |
 | 10 | [`10-experiments/README.md`](10-experiments/README.md), [`TOOLKIT.md`](10-experiments/TOOLKIT.md), `scripts/gitstats/` | Experiment protocol; available tools and how to restore them; reproducible statistics scripts | ready; no experiments run |
-| 11 | [`11-solutions/README.md`](11-solutions/README.md) | Empty by instruction: no solution before the master packet | empty |
-| 12 | [`12-implementation/README.md`](12-implementation/README.md) | No production change during initialization | empty |
-| 13 | [`13-acceptance/README.md`](13-acceptance/README.md) | Acceptance is the complete task chains on production | empty |
-| 14 | [`14-operation/verification-defects.md`](14-operation/verification-defects.md) | Owner-report conclusions from unread rows (fixed); survey claim checker (documented); verification levels A–F | written |
+| 11 | [`11-solutions/README.md`](11-solutions/README.md) | Sections B (common-cause map M1–M8), D (competing solutions), E (adversarial review), K (what not to build) | done |
+| 12 | [`12-implementation/README.md`](12-implementation/README.md) | Section F: corrections F1–F7 and their production read-backs | done |
+| 13 | [`13-acceptance/DECISION-STANDARD.md`](13-acceptance/DECISION-STANDARD.md) | Verdict rules, fixed before results | done |
+| 14 | [`14-operation/CLOCK.md`](14-operation/CLOCK.md) | Window, schedules, suspension enforcement | done |
+| | `14-operation/{routing-idle-routines,verification-defects,db-and-release,opportunity-chain-defects,objective-reader-and-noncash}.md` | The five investigations behind the fixes | done |
+| | [`14-operation/planning-eval-fi1203.md`](14-operation/planning-eval-fi1203.md), `heldout-planning-set.json`, `fi1203-*.txt` | Held-out evaluation: set, readings, raw outputs | done |
+| | [`14-operation/OBSERVATIONS.md`](14-operation/OBSERVATIONS.md) | 1 h, 3 h and 6 h observation points | done |
+| 15 | [`15-final/`](15-final/) | Sections A, G, H, I, J, L, M, N; before/after; handover; **owner answer** | done |
 
 ## Owner's §3 subsystems → where each history is
 
