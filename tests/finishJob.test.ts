@@ -323,13 +323,20 @@ describe('the owner\'s words become requirements whole', () => {
     ]);
   });
 
-  it('an opening that does not instruct is not a requirement, and an item title heads only its own prose (re-verification 2026-12-03)', () => {
-    assign('Looks good so far, thanks.\n\nThe experiment was inconclusive.\n\nWhat do you think?\n\nNow:\n\n1. PROTECT PRODUCTION\n\nKeep it up.\n\n2. Fix the hook.\n\nRun the suite once.\n');
+  it('only a pleasantry opening is dropped; an instruction in any wording is kept; an item title heads its prose and bullets until the next numbered item (reviews 2 and 3, 2026-12-03)', () => {
+    assign(
+      'Looks good so far, thanks.\n\nGet production back up today.\n\nNo more partial fixes.\n\nCan you fix the login and redeploy?\n\nNow:\n\n' +
+        '1. SECURITY\n\n- Rotate keys.\n\nKeys rotate weekly.\n\n2. Fix the hook.\n\nRun the suite once.\n',
+    );
     expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
-      '1. PROTECT PRODUCTION',
-      'PROTECT PRODUCTION: Keep it up.',
+      '1. SECURITY',
+      '- Rotate keys.',
+      'SECURITY: Keys rotate weekly.',
       '2. Fix the hook.',
       'Run the suite once.',
+      'Get production back up today.',
+      'No more partial fixes.',
+      'Can you fix the login and redeploy?',
     ]);
   });
 
@@ -396,6 +403,11 @@ describe('arming, cancelling and surviving a restart', () => {
     // A command does not restate which session it is: the trial refuses a self-judge by it.
     expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'CLAUDE_CODE_SESSION_ID=carrier npm run trial -- verdict x' } }).code).toBe(2);
     expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'export CLAUDE_CODE_SESSION_ID=x; npm run trial' } }).code).toBe(2);
+    // Third review: the guards refused ordinary reads, and missed these writes.
+    const T = `/root/.claude/projects/-home-user-V5/${SID}.jsonl`;
+    const g = (command: string) => hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }).code;
+    for (const read of [`grep -c user ${T} 2>/dev/null`, `jq -c .type ${T} 2>&1 | head`, `cp ${T} /tmp/copy.jsonl`, `node -e "[1].map((x) => x)" ${T}`, 'printenv CLAUDE_CODE_SESSION_ID', 'git commit -m "note: CLAUDE_CODE_SESSION_ID= is refused"']) expect(g(read), read).toBe(0);
+    for (const write of [`ln -sf /tmp/x ${T}`, `perl -pi -e s/a/b/ ${T}`, `cat x > ${T}`, `rm ${T}`, 'unset CLAUDE_CODE_SESSION_ID; npm run trial', 'env -u CLAUDE_CODE_SESSION_ID npm run trial']) expect(g(write), write).toBe(2);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {

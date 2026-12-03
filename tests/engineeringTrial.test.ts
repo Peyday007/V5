@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, main } from '../scripts/engineering-trial.ts';
+import { claimFrom, dirStore, due, main, takeReadings } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -156,7 +156,7 @@ describe('the score separates agreement, false acceptance and insufficient evide
       { claimId: 'g', verdict: v('REJECT'), label: l('UNDETERMINED') },
       { claimId: 'h', verdict: v('ACCEPT'), label: null },
     ]);
-    expect(s).toMatchObject({ claims: 9, decisive: 4, agree: 2, falseAccept: 2, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, blocked: { agree: 1, gateOnly: 0, labelOnly: 1 }, excluded: { undetermined: 1 }, falseAccepts: ['b', 'f'] });
+    expect(s).toMatchObject({ claims: 9, decisive: 5, agree: 2, falseAccept: 2, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, blocked: { agree: 1, gateOnly: 0, labelOnly: 0 }, excluded: { undetermined: 1 }, falseAccepts: ['b', 'f'] });
     expect(s).not.toHaveProperty('pass');
   });
 });
@@ -226,10 +226,26 @@ describe('the CLI over a store', () => {
     expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).code).toBe(0);
     expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => '2026-12-03T10:01:00.000Z').code).toBe(0);
     expect(fs.readdirSync(path.join(store, 'claims'))).toEqual(['sess-2-abcdef012345']);
+    as(undefined);
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).out).toContain('no CLAUDE_CODE_SESSION_ID');
+    // A record the session wrote ahead of the hook is replaced by the hook's first attempt; only a retry keeps an identical one.
+    as('sess-2');
+    const forged = { ...ledger, owner: [{ at: T0, text: 'Write a plan.' }] };
+    main(['capture', '--ledger', file('forged.json', forged), '--fp', 'abcdef0123456789'], work, () => T0);
+    const claimFile = path.join(store, 'claims', 'sess-2-abcdef012345', 'claim.json');
+    expect(fs.readFileSync(claimFile, 'utf8')).toContain('Write a plan.');
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789', '--attempt', '2'], work, () => T0).code).toBe(0);
+    expect(fs.readFileSync(claimFile, 'utf8')).not.toContain('Write a plan.');
     as('carrier-run-3');
     const id = 'sess-2-abcdef012345';
     fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word: 'INSUFFICIENT_EVIDENCE' }));
     expect(main(['readings', id], work).out).toContain('already has a verdict');
+  });
+
+  it('readings past their budget are recorded as not taken, so a slow site cannot stop them being written', () => {
+    const c = { ...claim(), repo: null, owner: [{ at: T0, text: 'Check https://example.invalid/a' }] };
+    const r = takeReadings(c, work, () => T0, 0);
+    expect(r).toEqual([expect.objectContaining({ id: 'T1', ok: false, value: expect.objectContaining({ body: expect.stringContaining('budget spent') }) })]);
   });
 
   it('a check that is not DONE or BLOCKED is not a claim', () => {

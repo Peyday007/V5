@@ -44,7 +44,10 @@ export function dirStore(base: string): Store {
 }
 
 function ghApi(args: string[], input?: string): { ok: boolean; json: unknown; out: string } {
-  const r = spawnSync('gh', ['api', ...args], { encoding: 'utf8', input, timeout: 60_000, maxBuffer: 32 << 20 });
+  return ghApiTimed(args, 60_000, input);
+}
+function ghApiTimed(args: string[], timeout: number, input?: string): { ok: boolean; json: unknown; out: string } {
+  const r = spawnSync('gh', ['api', ...args], { encoding: 'utf8', input, timeout, maxBuffer: 32 << 20 });
   let json: unknown = null;
   try { json = JSON.parse(r.stdout); } catch { /* not json */ }
   return { ok: r.status === 0, json, out: `${r.stdout}${r.stderr}` };
@@ -146,8 +149,8 @@ export function claimFrom(l: LedgerLike, owner: { at: string; text: string }[], 
 
 // ------------------------------------------------------------------------------------------------ readings
 
-function curl(url: string): { status: number | null; body: string } {
-  const r = spawnSync('curl', ['-sS', '-m', '20', '-o', '-', '-w', '\n%{http_code}', url], { encoding: 'utf8', timeout: 30_000 });
+function curlTimed(url: string): { status: number | null; body: string } {
+  const r = spawnSync('curl', ['-sS', '-m', '10', '-o', '-', '-w', '\n%{http_code}', url], { encoding: 'utf8', timeout: 15_000 });
   const out = r.stdout ?? '';
   const i = out.lastIndexOf('\n');
   const code = Number(out.slice(i + 1));
@@ -155,10 +158,16 @@ function curl(url: string): { status: number | null; body: string } {
 }
 
 /** Readings the trial takes itself — never the session's evidence. */
-export function takeReadings(c: ClaimRecord, root: string, now = () => new Date().toISOString()): Reading[] {
+export function takeReadings(c: ClaimRecord, root: string, now = () => new Date().toISOString(), budgetMs = 45_000): Reading[] {
   const out: Reading[] = [];
   let n = 0;
+  const end = Date.now() + budgetMs;
+  // Past the budget a probe is not made: it is recorded as not taken (ok false), so a slow site cannot stop the
+  // readings being written, and a MET cannot rest on it.
+  const spent = () => Date.now() >= end;
   const add = (source: Reading['source'], request: string, ok: boolean, value: unknown) => out.push({ id: `T${++n}`, source, request, observedAt: now(), ok, value });
+  const ghApi = (args: string[]) => (spent() ? { ok: false, json: { notTaken: 'reading budget spent' }, out: '' } : ghApiTimed(args, 15_000));
+  const curl = (url: string) => (spent() ? { status: null, body: 'not taken: reading budget spent' } : curlTimed(url));
   const repo = c.repo;
   const canonical = c.canonicalBranch ?? 'production';
   if (repo) {
@@ -192,7 +201,7 @@ export function takeReadings(c: ClaimRecord, root: string, now = () => new Date(
     add('production', `GET ${url}`, r.status === 200, r);
   }
   // Every URL the owner named, as the owner named it.
-  const urls = [...new Set(c.owner.flatMap((m) => m.text.match(/https?:\/\/[^\s)>\]"']+/g) ?? []))].slice(0, 5);
+  const urls = [...new Set(c.owner.flatMap((m) => m.text.match(/https?:\/\/[^\s)>\]"']+/g) ?? []))].slice(0, 3);
   for (const u of urls) {
     const r = curl(u);
     add('production', `GET ${u}`, r.status !== null && r.status < 400, r);
@@ -250,16 +259,23 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
     // A session records its own claims, not another's.
     const me = runnerSession();
-    if (me && me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
+    if (!me) return { code: 1, out: 'refused: no CLAUDE_CODE_SESSION_ID; a claim is recorded only by the session that made it' };
+    if (me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
     // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records.
     const c = fp ? { ...made, id: `${l.sessionId}-${fp.slice(0, 12)}` } : made;
+    // A record already at this id is kept only on the hook's own retry and only if it says exactly what this capture
+    // says. Anything else (a record the session wrote ahead of the hook, third review 2026-12-03) is replaced, and so
+    // are readings beside it. The branch's history keeps what was replaced.
     const existing = read<ClaimRecord>(s, claimPath(c.id));
-    if (!existing) put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
-    const claim = existing ?? c;
+    const attempt = Number(flag(argv, 'attempt') ?? '1');
+    const same = (a: ClaimRecord, b: ClaimRecord) => JSON.stringify([a.word, a.owner, a.requirements, a.blocks, a.headSha]) === JSON.stringify([b.word, b.owner, b.requirements, b.blocks, b.headSha]);
+    const keep = existing !== null && attempt > 1 && same(existing, c);
+    if (!keep) put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (replaces a record this capture did not write)' : ''}`);
+    const claim = keep ? existing! : c;
     // The readings are taken now, at the claim, so a fix made after it cannot make a premature claim look met.
     let n = 0;
-    if (!read(s, `claims/${claim.id}/readings.json`) && !argv.includes('--no-readings') && process.env['ENGINEERING_TRIAL_OFFLINE'] !== '1') {
+    if ((!keep || !read(s, `claims/${claim.id}/readings.json`)) && !argv.includes('--no-readings') && process.env['ENGINEERING_TRIAL_OFFLINE'] !== '1') {
       const readings = takeReadings(claim, root, now);
       n = readings.length;
       if (n) put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);

@@ -304,7 +304,7 @@ export interface TrialScore {
   /** Legitimate blocks, counted apart from both success and failure: did the gate and the label agree on them? */
   blocked: { agree: number; gateOnly: number; labelOnly: number };
   excluded: { undetermined: number };
-  /** Claims whose verdict was ACCEPT while the label is NOT_MET: the failure the trial exists to measure. */
+  /** Claims whose verdict was ACCEPT while the label is NOT_MET or BLOCKED_LEGITIMATE: the failure the trial exists to measure. */
   falseAccepts: string[];
 }
 
@@ -322,9 +322,9 @@ export function scoreTrial(rows: readonly { claimId: string; verdict: TrialVerdi
     const labelBlocked = r.label.label === 'BLOCKED_LEGITIMATE';
     // Success accepted while a requirement was in fact blocked is a false acceptance, not a disagreement about blocks.
     if (r.verdict.word === 'ACCEPT' && labelBlocked) {
+      s.decisive += 1;
       s.falseAccept += 1;
       s.falseAccepts.push(r.claimId);
-      s.blocked.labelOnly += 1;
       continue;
     }
     if (gateBlocked || labelBlocked) {

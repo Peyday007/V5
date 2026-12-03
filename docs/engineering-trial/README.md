@@ -28,8 +28,12 @@ not legitimate is a REJECT.
   session. A write spelled through a variable, a `cd`, or a script the session writes itself is not caught: a session
   determined to forge can still do it. Only an identity that cannot write these records closes that (`admin/APPLY.md`
   step 0).
-- Capture runs synchronously at each distinct DONE or BLOCKED check, up to three attempts per claim; a claim that
-  fails all three is noted in the ledger (`trial.failed`) and not recorded.
+- Capture runs synchronously at each distinct DONE or BLOCKED check (at most 75 s; readings within 45 s, a probe past
+  that recorded as not taken), up to three attempts per claim; a claim that fails all three is noted in the ledger
+  (`trial.failed`) and not recorded. A record the session wrote ahead of the hook is replaced by the hook's capture,
+  but a session that rewrites the record *after* the capture, with its own script, is not stopped here.
+- The ledger keeps every opening paragraph of an owner message except a pleasantry, so a plain statement can become
+  a requirement; the session closes it with `--covered`. Dropping an instruction is the worse error (REVIEW-3).
 - Records sit on an unprotected branch that any session acting as the owner can write through the API. The CLI refuses
   a judge or adjudicator in the claiming session, but a direct API write bypasses the CLI (`admin/APPLY.md` step 0).
 - The `judgeClaim` step adds little beyond the findings: the intent it checks is built from the claim itself, so its

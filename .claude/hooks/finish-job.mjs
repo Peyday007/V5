@@ -78,8 +78,13 @@ const short = (s, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s).rep
 
 const ITEM = /^\s{0,6}(?:\d+[.)]|[-*•])\s+\S/;
 
-/** An opening paragraph that tells someone to do (or not do) something. */
-const OPENING_INSTRUCTION = /(^|[.!:]\s+)(do not|don't|never|always|proceed|continue|implement|build|fix|deploy|merge|ship|remove|add|make|ensure|use|stop|start|verify|prove|run|create|write|update|keep|preserve|finish|complete)\b|\b(must|should|shall)\b|^[A-Z][A-Z ]+:\s*\w/i;
+/**
+ * An opening paragraph that is only a pleasantry ("Thanks.", "Looks good so far, thanks."). Everything else that opens a
+ * message is kept: a statement kept by mistake costs the session one `--covered`, while an instruction dropped by a
+ * keyword list is the very failure this ledger exists to stop (third review, 2026-12-03, listed a dozen real ones a
+ * verb list dropped).
+ */
+const PLEASANTRY = /^(?:(?:hi|hello|hey|thanks|thank you|great|nice|ok|okay|good|cool|perfect|looks good|nice work|good work|well done)\b[\s,]*(?:so far|claude|again|for (?:this|that|the update))?[\s,.!]*)+$/i;
 
 /** A short label line ("PRIORITY 1 — AUTHORITY", "SUCCESS:") that names the paragraphs under it. */
 const HEADING = (s) => s.length <= 80 && (/:$/.test(s) || (/^[^a-z]+$/.test(s) && /[A-Z]{3}/.test(s)));
@@ -122,7 +127,7 @@ export function requirementsFrom(text) {
       if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) {
         heading = bare;
         itemTitle = true;
-      } else if (itemTitle) {
+      } else if (itemTitle && /^\d+[.)]\s/.test(t)) {
         heading = null;
         itemTitle = false;
       }
@@ -145,9 +150,7 @@ export function requirementsFrom(text) {
   // Prose before the first item, set apart from it, is the owner's opening instruction and a requirement too, after the items so
   // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
   // that experiment" opened the owner's message and never reached the ledger.
-  // Only an opening that instructs: "Looks good, thanks." or a statement of fact is not a requirement (re-verification).
-  const instructs = (p) => !/\?\s*$/.test(p) && OPENING_INSTRUCTION.test(p);
-  return items.length ? [...items, ...opening.filter((o) => instructs(o.text))].map((i) => i.text) : [];
+  return items.length ? [...items, ...opening.filter((o) => !PLEASANTRY.test(o.text.trim()))].map((i) => i.text) : [];
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -528,8 +531,12 @@ export function check(l, { fetch = true } = {}) {
   else if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, shift), { renew: progressed });
   else disarm(l);
   l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
-  if (word === 'DONE' || word === 'BLOCKED') captureClaim(l, g);
   saveLedger(l);
+  // After the save: a Bash timeout during the capture can then lose only the capture, never the check's own result.
+  if (word === 'DONE' || word === 'BLOCKED') {
+    captureClaim(l, g);
+    saveLedger(l);
+  }
   return { word, verdict, rows, shift };
 }
 
@@ -566,7 +573,10 @@ function captureClaim(l, g) {
     // with nobody left to see or retry it (re-verification, 2026-12-03). DONE and BLOCKED checks are rare; the cost is
     // one capture's GitHub and production readings, once per distinct claim.
     l.trial.attempts[fp] = (l.trial.attempts[fp] ?? 0) + 1;
-    const r = spawnSync('npx', ['--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp], { cwd: root(), encoding: 'utf8', timeout: 90_000 });
+    saveLedger(l);
+    // `timeout` signals the whole process group, so npx's tsx grandchild cannot write on after the attempt is over;
+    // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
+    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--attempt', String(l.trial.attempts[fp])], { cwd: root(), encoding: 'utf8', timeout: 90_000 });
     fs.rmSync(tmp, { force: true });
     l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
     if (r.status === 0) l.trial.captured.push(fp);
@@ -1100,9 +1110,24 @@ function hookPreTool(e) {
   // The transcript: `init --force` rebuilds the owner's requirements from it, so writing it is writing them. Reading it
   // stays allowed. A write spelled through a variable or a `cd` is not caught; this stops the plain forms.
   const TRANSCRIPT = /\.claude\/projects\/[^\s'"]*\.jsonl/;
-  const writesTranscript = (c) => TRANSCRIPT.test(c) && /(>>?|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\btruncate\b|\bdd\b|\brm\b|writeFile|appendFile|open\([^)]*['"][wa])/.test(c);
-  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate.
-  const setsSession = (c) => /\bCLAUDE_CODE_SESSION_ID\s*=|export\s+CLAUDE_CODE_SESSION_ID\b|env\s+[^|;]*CLAUDE_CODE_SESSION_ID/.test(c);
+  const T = String.raw`\S*\.claude/projects/\S*\.jsonl['"]?`;
+  const writesTranscript = (c) =>
+    TRANSCRIPT.test(c) &&
+    [
+      new RegExp(String.raw`(?:^|[^0-9&<=>])>>?\|?\s*['"]?` + T), // a redirect into it (not 2>/dev/null, not =>)
+      new RegExp(String.raw`\btee\b[^|;&]*\s['"]?` + T), // tee onto it
+      new RegExp(String.raw`\b(?:sed|perl)\s+(?:-\S*\s+)*-\S*i\S*\b[^|;&]*` + T), // in-place edit
+      new RegExp(String.raw`\b(?:cp|mv|ln|install|rsync|dd|truncate|rm|shred)\b[^|;&]*\s['"]?` + T + String.raw`\s*(?:$|[|;&])`), // it as the last operand
+      /\b(?:writeFile|appendFile|createWriteStream)\w*\s*\(|\bopen\([^)]*['"][wa+]/, // a script writing a file, beside a transcript path
+    ].some((re) => re.test(c));
+  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate or clear.
+  const setsSession = (c) => {
+    const u = c.replace(/'[^']*'|"[^"]*"/g, '""');
+    const V = 'CLAUDE_CODE_SESSION_ID';
+    return new RegExp(String.raw`(?:^|[\s;&|(\x60])` + V + String.raw`\s*=`).test(u) || // VAR=… before a command
+      new RegExp(String.raw`(?:^|[\s;&|(\x60])(?:export|declare\s+-x|unset|typeset)\b[^;&|]*\b` + V + String.raw`\b`).test(u) ||
+      new RegExp(String.raw`(?:^|[\s;&|(\x60])env\s[^;&|]*(?:-u\s*` + V + '|' + V + String.raw`\s*=)`).test(u);
+  };
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && TRANSCRIPT.test(target)) {
     return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not edited. Read it with the Read tool.';
   }
