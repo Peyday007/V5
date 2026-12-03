@@ -295,6 +295,40 @@ describe('the most important work fires first', () => {
   });
 });
 
+describe('a fire in flight is arriving work, not executable work beside idle capacity (2026-12-03)', () => {
+  it('counts a bin whose current intent was just SENT as active, and as executable again once the no-show window passes', async () => {
+    const bin = await createBin({
+      projectId,
+      kind: 'DETERMINISTIC_CHECK',
+      title: 'fired, awaiting arrival',
+      objective: 'do the work',
+      manifest: { objective: 'x', units: [] } as unknown as BinManifest,
+      completionContract: 'DETERMINISTIC_UNITS_V1',
+      workloadClass: 'SURFACE_PROBE_RESEARCH_V1',
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+      ready: true,
+      maxAttempts: 2,
+      priority: 9,
+    });
+    await ensureDispatchIntent((await getBin(bin.id))!);
+    const before = await idleCounts();
+    const intent = (await claimDispatchIntent())!;
+    expect(intent.binId).toBe(bin.id);
+    const { markDispatchSent } = await import('../server/repos/bins.ts');
+    await markDispatchSent(intent.id, { routineRef: 'trig_arriving_test' });
+    // Production, 2026-12-03 01:16Z: "5 executable, 14 eligible, 4 active against a target of 12: unexplainedly idle"
+    // beside 11 fires awaiting arrival. The dispatcher cannot fire this bin again; its session is on its way.
+    const arriving = await idleCounts();
+    expect(arriving.executableWork).toBe(before.executableWork - 1);
+    expect(arriving.activeWork).toBe(before.activeWork + 1);
+    // A fire nobody answered within the no-show window stops holding a slot, exactly as the router reads it.
+    const later = await idleCounts(new Date(Date.now() + 9 * 60_000));
+    expect(later.executableWork).toBe(before.executableWork);
+    await getDb().run("UPDATE bins SET state = 'CANCELLED' WHERE id = ?", [bin.id]);
+  });
+});
+
 describe('the execution lifecycle is read from rows, with every deferral named (§129)', () => {
   it('names a deferral blocked on an operator, its owner, and stale supervision', async () => {
     const { projectId } = { projectId: (await freshProject()).project.id };

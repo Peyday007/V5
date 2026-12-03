@@ -17,6 +17,7 @@ import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
+import { NO_SHOW_WINDOW_MS } from '../dispatch/candidates.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
@@ -135,6 +136,17 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
   // bounded by its own time — and an intent re-deferred for longer than `DEFERRAL_TRUSTED_MS` without ever being sent
   // is counted again whatever its next attempt says: a dispatcher that keeps deferring is the fault this alarm is for.
+  //
+  // And a bin whose current intent was SENT inside the no-show window has an activation in flight: the
+  // dispatcher cannot fire it again (one intent per bin and generation) and the router already counts the
+  // fire against its surface's target (`readInFlight`). It is arriving work, counted as active, not as
+  // executable work beside idle capacity — the Factory line has always read it so (`arriving`). Production,
+  // 2026-12-03 01:16Z: ROUTINES read "5 executable, 14 eligible, 4 active against a target of 12:
+  // unexplainedly idle" beside 11 fires awaiting arrival, while the dispatcher had nothing left to send.
+  const arrivingSql = `EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'SENT' AND d.sent_at >= ?)`;
+  const noShowSince = new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString();
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -152,7 +164,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
-             AND d.created_at > ?)`,
+             AND d.created_at > ?)
+        AND NOT ${arrivingSql}`,
     [
       iso,
       iso,
@@ -163,18 +176,23 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
       iso,
       new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
+      noShowSince,
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?",
     [iso],
   );
+  const arriving = await getDb().get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${arrivingSql}`,
+    [iso, noShowSince],
+  );
   const capacity = await capacityReading();
   const eligible = capacity.eligibleNow;
   return {
     executableWork: Number(executable?.n ?? 0),
     eligibleCapacity: eligible,
-    activeWork: Number(active?.n ?? 0),
+    activeWork: Number(active?.n ?? 0) + Number(arriving?.n ?? 0),
     safeTarget: capacity.target ?? eligible,
   };
 }
