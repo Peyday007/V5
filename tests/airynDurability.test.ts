@@ -317,7 +317,10 @@ describe("Airyn's four Routines over simulated time", () => {
     expect(await count('DISPATCH_WRONG_WORKER')).toBe(0);
     expect(completed).toBe(7 * 24 * 4 - isolatedMisses - OUTAGE.size * 4 - 1);
     expect(await accessIsLive(c)).toBe(true);
-  });
+    // Seven simulated days of four Routines is ~24 s against Postgres on a quiet machine and 33.5 s on a loaded CI shard,
+    // which failed the full gate on 763bdf51 at the suite's default 30 s with no behaviour change (production stayed
+    // on 26b9a468). The budget is the simulation's length, not a guard: every assertion above is unchanged.
+  }, 120_000);
 
   it('a refresh by one Routine never breaks its siblings, even when two present the same refresh token', async () => {
     const routines = await airyn();
