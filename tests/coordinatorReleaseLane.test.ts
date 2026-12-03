@@ -13,7 +13,7 @@
  * suite is green again; an unreadable forge is recorded as missing, never as healthy.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { freshProject, teardown } from './helpers.ts';
+import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { assessReleaseLane, type SuiteRun } from '../server/services/coordinator/coordinator.ts';
 
 const run = (id: number, sha: string, conclusion: string | null, minute: number, message: string, author = 'someone', status = 'completed'): SuiteRun => ({
@@ -204,8 +204,9 @@ const exitAnnotation = { path: '.github', start_line: 1, end_line: 1, annotation
 
 describe('the coordinator reads the canonical suite and routes a red one (SYNTHETIC journey)', () => {
   const saved = { token: process.env['BRAIN_FORGE_TOKEN'], base: process.env['BRAIN_FORGE_API_BASE'] };
+  let fixture: TestProject;
   beforeAll(async () => {
-    await freshProject();
+    fixture = await freshProject();
     process.env['BRAIN_FORGE_TOKEN'] = 'synthetic-test-token';
     process.env['BRAIN_FORGE_API_BASE'] = 'https://forge.test';
   }, 120_000);
@@ -274,5 +275,67 @@ describe('the coordinator reads the canonical suite and routes a red one (SYNTHE
     vi.stubGlobal('fetch', forge(() => ({ status: 500, body: {} })));
     const r = (await svc.coordinatorPass(Date.now() + 180_000))!;
     expect(r.partial.some((m) => m.startsWith('canonical Postgres suite'))).toBe(true);
+  }, 120_000);
+
+  it('A03: a breaking merge Brain\'s Factory produced is delivered to that campaign — its own ledger and its project — not only named in prose', async () => {
+    const { createUser } = await import('../server/repos/identity.ts');
+    const { ensureChangeRequest, approveChangeRequest, ensureCampaign, patchCampaign } = await import('../server/repos/factory.ts');
+    const { recordFactoryEvent } = await import('../server/repos/factoryFleet.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const approver = await createUser({ email: `approver-${Math.random().toString(36).slice(2)}@example.test`, displayName: 'An approver', password: 'a-long-enough-password', isBrainAdmin: true, createdByType: 'SYSTEM', createdById: 't' });
+    const { changeRequest } = await ensureChangeRequest({
+      projectId: fixture.project.id, submissionKey: `release-lane-author-${Math.random()}`, objective: 'coordinator: x', expectedOutcome: 'x', nonGoals: [],
+      acceptanceConditions: [{ id: 'A01', statement: 'x', verification: 'npm test', mandatory: true }], repository: 'https://github.com/Peyday007/V5', repositoryRoot: '',
+      baseBranch: 'production', baseSha: 'a'.repeat(40), environment: 'LOCAL', riskClass: 'LOW', mutationScope: ['**'], deploymentPolicy: 'NONE', rollbackRequirement: 'revert', verificationCommands: ['npm test'],
+    });
+    await approveChangeRequest({ changeRequestId: changeRequest.id, via: 'PERSON', userId: approver.id, authorityId: null });
+    const { campaign } = await ensureCampaign({ changeRequestId: changeRequest.id, projectId: fixture.project.id, baseSha: 'a'.repeat(40), laneTarget: 1, laneTargetReason: 'test', executionMode: 'REMOTE' });
+    await patchCampaign(campaign.id, { prRef: '#1618' });
+    await recordFactoryEvent({ campaignId: campaign.id, sessionId: 'cse_author_session', kind: 'UNIT_SUBMITTED' });
+
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    svc.resetCoordinatorForTests();
+    const runs = [
+      ghRun(201, '1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'success', 50, 1617, 'session-a'),
+      ghRun(202, '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'failure', 40, 1618, 'session-b'),
+      ghRun(203, '3333333ccccccccccccccccccccccccccccccccc', 'failure', 30, 1619, 'session-c'),
+    ];
+    const jobs: Record<string, unknown[]> = { '202': [shardJob(5202, 2, 'failure')], '203': [shardJob(5203, 2, 'failure')] };
+    const annotations: Record<string, unknown[]> = {
+      '5202': [testAnnotation('tests/release-lane-author.test.ts', 'tests/release-lane-author.test.ts > breaks'), exitAnnotation],
+      '5203': [testAnnotation('tests/release-lane-author.test.ts', 'tests/release-lane-author.test.ts > breaks'), exitAnnotation],
+    };
+    const pulls = [{ number: 1618, user: { login: 'Peyday007' }, title: 'factory: x', merge_commit_sha: '2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', head: { ref: `factory/campaign/${campaign.id}` }, base: { ref: 'production' } }];
+    vi.stubGlobal('fetch', forge((p) => {
+      if (p.startsWith('/repos/Peyday007/V5/actions/runs?')) return { status: 200, body: { total_count: runs.length, workflow_runs: p.includes('page=1') ? runs : [] } };
+      const m = /^\/repos\/Peyday007\/V5\/actions\/runs\/(\d+)\/jobs/.exec(p);
+      if (m) return { status: 200, body: { jobs: jobs[m[1]!] ?? [] } };
+      const a = /^\/repos\/Peyday007\/V5\/check-runs\/(\d+)\/annotations/.exec(p);
+      if (a) return { status: 200, body: annotations[a[1]!] ?? [] };
+      if (p.startsWith('/repos/Peyday007/V5/pulls?')) return { status: 200, body: pulls };
+      return null;
+    }));
+    const pass = (await svc.coordinatorPass(Date.now() + 240_000))!;
+    const f = pass.view.findings.find((x) => x.subject.includes('CANONICAL_SUITE_RED') && x.subject.includes('2222222'));
+    expect(f, `findings: ${pass.view.findings.map((x) => x.subject).join(', ')}; missing: ${pass.partial.join('; ')}`).toBeDefined();
+    expect(pass.routed).toContain(f!.key);
+
+    // Delivered to the authoring program's own ledger, naming the sessions that worked it.
+    const ledger = await getDb().all<{ detail: string }>(`SELECT detail FROM factory_events WHERE campaign_id = ? AND kind = 'CANONICAL_SUITE_BROKEN'`, [campaign.id]);
+    expect(ledger).toHaveLength(1);
+    const delivered = JSON.parse(ledger[0]!.detail) as { findingKey: string; authorSessions: string[] };
+    expect(delivered.findingKey).toBe(f!.key);
+    expect(delivered.authorSessions).toEqual(['cse_author_session']);
+    // Investigated on that program's project, with the campaign as its work reference.
+    const inv = await getDb().all<{ project_id: string | null }>(`SELECT project_id FROM failure_events WHERE kind = 'INVESTIGATION' AND work_ref = ?`, [campaign.id]);
+    expect(inv.map((r) => r.project_id)).toContain(campaign.projectId);
+    // And the routing row records where it went, not only who was named.
+    const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE event_type = 'COORDINATION_FINDING' AND entity_id = ?`, [`coord-finding.${f!.key}`]);
+    expect((JSON.parse(row!.payload) as { deliveredTo: { campaignId: string }[] }).deliveredTo.map((d) => d.campaignId)).toEqual([campaign.id]);
+
+    // Routed once: a second pass on the same red suite delivers nothing again.
+    svc.resetCoordinatorForTests();
+    await svc.coordinatorPass(Date.now() + 300_000);
+    expect(await getDb().all(`SELECT id FROM factory_events WHERE campaign_id = ? AND kind = 'CANONICAL_SUITE_BROKEN'`, [campaign.id])).toHaveLength(1);
   }, 120_000);
 });
