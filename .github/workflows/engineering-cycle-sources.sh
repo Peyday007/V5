@@ -58,10 +58,15 @@ done
 # The engineering claim trial's records (data-only branch): each claim's word, its verdict and its label, as the failure
 # memory reads them (engineeringCycle.ts `executionFailures`). No branch yet, or no claims: an empty list.
 : > "$work/trial.jsonl"
-if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" --jq '.tree[].path' > "$work/tree.txt" 2>/dev/null; then
-  for id in $(grep -E '^claims/[^/]+/claim\.json$' "$work/tree.txt" | cut -d/ -f2 | head -500); do
+if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" > "$work/tree.json" 2>/dev/null; then
+  jq -r '.tree[].path' "$work/tree.json" > "$work/tree.txt"
+  if [ "$(jq -r '.truncated' "$work/tree.json")" = true ]; then echo "::warning::the trial records tree is truncated; some claims are not read" >&2; fi
+  ids=$(grep -E '^claims/[^/]+/claim\.json$' "$work/tree.txt" | cut -d/ -f2)
+  if [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 500 ]; then echo "::warning::more than 500 trial claims; only 500 are read" >&2; fi
+  for id in $(printf '%s\n' "$ids" | head -500); do
     printf '%s' "$id" | grep -Eq '^[A-Za-z0-9._-]+$' || continue
-    get() { grep -qx "claims/$id/$1" "$work/tree.txt" && gh api "repos/$repo/contents/claims/$id/$1?ref=engineering-trial-records" --jq .content 2>/dev/null | base64 -d 2>/dev/null || echo null; }
+    # The raw media type, so a claim over the contents API's 1 MB inline limit is still read.
+    get() { grep -Fqx "claims/$id/$1" "$work/tree.txt" && gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/claims/$id/$1?ref=engineering-trial-records" 2>/dev/null || echo null; }
     get claim.json > "$work/claim.json"; get verdict.json > "$work/verdict.json"; get label.json > "$work/label.json"
     jq -c -n --slurpfile c "$work/claim.json" --slurpfile v "$work/verdict.json" --slurpfile l "$work/label.json" '
       ($c[0]) as $c | ($v[0]) as $v | ($l[0]) as $l

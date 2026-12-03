@@ -52,6 +52,23 @@ All four were corrected in `f2cf38d7`.
 - The Wilson intervals were verified against the reference formula.
 - A7 was tightened so the earlier claim's label is not MET, and a stale doc comment was updated.
 
+## 6d. The other engineering execution failures reach failure memory (`ff66d012`)
+
+**Verdict: APPROVE WITH CHANGES.** The reviewer ran the collector against the real forge (2 trial claims read, one REJECT with 47 illegitimate blocks).
+
+**Blocking, corrected:** one session's recovery cleared another session's open failure, because failure memory keeps one investigation per operation. Now an operation is cleared only when every failure of it in the reading has recovered. A test with two sessions covers it.
+
+**Non-blocking, corrected:**
+- A verdict or label without its time is dropped when read, instead of aborting the reading after it was stored.
+- A later stop that the judge found legitimate now recovers an illegitimate stop.
+- A revert is cleared only by a Deploy *started* after it merged.
+- The collector reads claims through the raw media type, so claims over 1 MB are still read. It warns on a truncated tree or more than 500 claims, and matches ids literally.
+- The coverage claims were overstated and are now corrected in the code comment and REPORT §3. Prerequisites and recurrence are not separate kinds, and a revert is only a partial proxy.
+
+**Not changed:**
+- An INSUFFICIENT_EVIDENCE verdict still counts as the session's failure, even when the judge could not observe. A later MET label does not withdraw it. It is recorded, and it clears on a later accepted claim.
+- Three API calls are made per claim on each reading.
+
 ## What these reviews do not establish
 
 - **Same identity.** The reviewers share the implementer's model family, and its GitHub identity.

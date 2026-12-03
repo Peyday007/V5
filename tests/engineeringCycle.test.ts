@@ -12,6 +12,7 @@ import {
   bottleneckChange,
   measureThroughput,
   executionFailures,
+  executionRecoveries,
   releaseFailures,
   type CycleSources,
   type CycleStage,
@@ -267,11 +268,50 @@ describe('the other engineering execution failures reach the failure memory (own
     expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(0);
   });
 
+  it('one session recovering never clears another session\'s open failure of the same kind (review 6d)', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const at = (m: number) => iso(T0 + m * MIN);
+    const sources = synthetic(T0, 6, testBound);
+    sources.trial = [
+      claimRow('s5-a', 's5', at(5), 'DONE', { word: 'REJECT', at: at(8) }), // never recovers
+      claimRow('s2-a', 's2', at(10), 'DONE', { word: 'REJECT', at: at(15) }),
+      claimRow('s2-b', 's2', at(30), 'DONE', { word: 'ACCEPT', at: at(40) }),
+    ];
+    const found = executionFailures(sources, window(T0, 6).to);
+    expect(executionRecoveries(sources, found, window(T0, 6).to)).toEqual([]);
+    await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(await getDb().all(`SELECT id FROM failure_events WHERE kind = 'VERIFIED' AND operation = 'claim:incomplete'`)).toEqual([]);
+    // Once s5 recovers too, the operation clears.
+    sources.trial.push(claimRow('s5-b', 's5', at(50), 'DONE', { word: 'ACCEPT', at: at(55) }));
+    const all = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(all.map((r) => r.operation)).toEqual(['claim:incomplete']);
+    expect(all[0]!.detail).toMatch(/all 2 claim:incomplete failures recovered/);
+  });
+
+  it('a later legitimate stop recovers an illegitimate one; a Deploy that started before the revert does not clear it', () => {
+    const at = (m: number) => iso(T0 + m * MIN);
+    const sources = synthetic(T0, 6, testBound);
+    sources.runs = [{ id: 77, name: 'Deploy', event: 'push', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'a'.repeat(40), created_at: at(20), updated_at: at(30) }];
+    sources.pulls.push({ number: 9101, title: 'Revert "y"', created_at: at(1), merged_at: at(25), base: { ref: 'production' } });
+    sources.trial = [
+      claimRow('s6-a', 's6', at(5), 'BLOCKED', { word: 'REJECT', at: at(8), illegitimateBlocks: 3 }),
+      claimRow('s6-b', 's6', at(40), 'BLOCKED', { word: 'BLOCKED_LEGITIMATE', at: at(45) }),
+    ];
+    const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(rec.map((r) => r.operation)).toEqual(['claim:stopped_without_recovery']);
+    sources.runs.push({ id: 78, name: 'Deploy', event: 'push', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'b'.repeat(40), created_at: at(26), updated_at: at(35) });
+    expect(executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to).map((r) => r.operation)).toEqual(['claim:stopped_without_recovery', 'canonical:revert']);
+  });
+
   it('reads the trial records the collector sends, and drops a malformed row', async () => {
     const body = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'a', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 7 }, null] });
     const read = await readCycleSources(Readable.from([body]), 'o/r', 'production');
     expect(read.trial?.map((t) => t.claimId)).toEqual(['a']);
+    // A verdict or label without its time is malformed too: it would otherwise abort the reading after it was stored.
+    const noAt = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'b', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: { word: 'ACCEPT', illegitimateBlocks: 0 }, label: null }] });
+    expect((await readCycleSources(Readable.from([noAt]), 'o/r', 'production')).trial).toEqual([]);
     const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
+    expect(sh).toContain('application/vnd.github.raw');
     expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
     expect(sh).toMatch(/\{number, title, created_at, merged_at/);
   });

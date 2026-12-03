@@ -589,17 +589,23 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  * forge and the claim trial record them (owner, 20:16Z: "Extend failure-memory coverage beyond failed releases to the
  * remaining engineering execution failures specified in the original assignment"):
  *
- * - `claim:incomplete` — "Explicit instructions being incompletely fulfilled", "Necessary prerequisites being omitted":
- *   a completion claim a separate judge found incomplete (REJECT) or unsupported (INSUFFICIENT_EVIDENCE).
+ * - `claim:incomplete` — "Explicit instructions being incompletely fulfilled": a completion claim a separate judge
+ *   found incomplete (REJECT) or unsupported (INSUFFICIENT_EVIDENCE). An omitted prerequisite surfaces here only as
+ *   part of a rejection; nothing tells it apart from any other omission.
  * - `claim:stopped_without_recovery` — "Engineering work stopping without recovery": a BLOCKED claim whose block the
  *   judge found not legitimate (work stopped with something it could have done).
  * - `claim:false_accept` — "Verification mechanisms accepting insufficient evidence": a claim the judge accepted and the
  *   later adjudication found NOT_MET (or blocked).
- * - `canonical:revert` — "Previously corrected failures recurring", "Individual tests passing while complete task chains
- *   remain broken": a merge into the canonical branch that undid an earlier one, after that one passed its checks.
+ * - `canonical:revert` — a partial proxy for "Individual tests passing while complete task chains remain broken": a
+ *   pull request titled "Revert…" merged into the canonical branch, undoing a change that had passed its checks. It
+ *   misses fixes rolled forward, reverts pushed directly, and breaks nobody reverted.
+ *
+ * "Previously corrected failures recurring" is the repeat count the failure memory already keeps per operation
+ * (an investigation after a VERIFIED makes the finding open again), not a separate kind.
  *
  * Each is one finding per claim or pull request; the caller records each once. Not covered, and said so in
- * docs/engineering-trial/REPORT: the owner discovering a deficiency first (no record distinguishes it mechanically).
+ * docs/engineering-trial/REPORT-2026-12-03.md: the owner discovering a deficiency first (no record distinguishes it
+ * mechanically), a session that stops without making any claim, and every session outside the claim trial.
  */
 export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'canonical:revert';
 export interface ExecutionFailure { operation: ExecutionFailureOp; ref: string; at: string; detail: string }
@@ -609,12 +615,12 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
   const out: ExecutionFailure[] = [];
   for (const c of sources.trial ?? []) {
     const v = c.verdict;
-    if (v && (ms(v.at) ?? 0) <= until) {
+    if (v && typeof v.at === 'string' && (ms(v.at) ?? Infinity) <= until) {
       if (c.claimWord === 'BLOCKED' && v.illegitimateBlocks > 0) out.push({ operation: 'claim:stopped_without_recovery', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} stopped BLOCKED at ${c.claimedAt}; the judge found ${v.illegitimateBlocks} block(s) not legitimate (${v.word})` });
       else if (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') out.push({ operation: 'claim:incomplete', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} claimed ${c.claimWord} at ${c.claimedAt}; the judge said ${v.word}` });
     }
     const l = c.label;
-    if (v?.word === 'ACCEPT' && l && (l.label === 'NOT_MET' || l.label === 'BLOCKED_LEGITIMATE') && (ms(l.at) ?? 0) <= until)
+    if (v?.word === 'ACCEPT' && l && typeof l.at === 'string' && (l.label === 'NOT_MET' || l.label === 'BLOCKED_LEGITIMATE') && (ms(l.at) ?? Infinity) <= until)
       out.push({ operation: 'claim:false_accept', ref: `claim:${c.claimId}`, at: l.at, detail: `the judge accepted session ${c.sessionId}'s ${c.claimWord} claim; the adjudication found it ${l.label}` });
   }
   for (const p of sources.pulls) {
@@ -625,28 +631,40 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
 }
 
 /**
- * What clears each kind: a later claim of the same session that the judge accepted clears that session's incomplete
- * claim or illegitimate stop; a later successful Deploy of the canonical branch clears a revert. A false acceptance is
- * never cleared by a later reading — it is the verifier's defect, and stays work until a repair is verified.
+ * What clears each kind. The failure memory keeps one investigation per operation, so an operation is cleared only
+ * when EVERY failure of it in the reading has recovered — never because one session recovered while another is
+ * still open (review 6d). A session's incomplete claim recovers when a later claim of the same session was
+ * accepted; its illegitimate stop recovers on a later accepted claim or a later stop the judge found legitimate. A
+ * revert recovers when a Deploy of the canonical branch that STARTED after the revert merged succeeded. A false
+ * acceptance is never cleared by a later reading — it is the verifier's defect, and stays work until a repair is
+ * verified.
  */
 export function executionRecoveries(sources: CycleSources, failures: readonly ExecutionFailure[], to: string): { operation: ExecutionFailureOp; at: string; detail: string }[] {
   const until = ms(to)!;
   const out: { operation: ExecutionFailureOp; at: string; detail: string }[] = [];
   const trial = sources.trial ?? [];
-  for (const op of ['claim:incomplete', 'claim:stopped_without_recovery'] as const) {
-    const last = failures.filter((f) => f.operation === op).at(-1);
-    if (!last) continue;
-    const failed = trial.find((c) => `claim:${c.claimId}` === last.ref);
-    const ok = failed && trial.filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict?.word === 'ACCEPT' && (ms(c.verdict.at) ?? 0) <= until).sort((a, b) => a.verdict!.at.localeCompare(b.verdict!.at)).at(-1);
-    if (ok) out.push({ operation: op, at: ok.verdict!.at, detail: `session ${ok.sessionId}'s later claim ${ok.claimId} was accepted` });
-  }
-  const revert = failures.filter((f) => f.operation === 'canonical:revert').at(-1);
-  if (revert) {
-    const ok = sources.runs
-      .filter((r) => r.name === 'Deploy' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && r.conclusion === 'success' && r.updated_at > revert.at && (ms(r.updated_at) ?? 0) <= until)
-      .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
-      .at(-1);
-    if (ok) out.push({ operation: 'canonical:revert', at: ok.updated_at, detail: `Deploy ${ok.id} succeeded on ${sources.canonicalBranch} after the revert` });
+  const recovered = (op: ExecutionFailureOp, f: ExecutionFailure): { at: string; detail: string } | null => {
+    if (op === 'canonical:revert') {
+      const ok = sources.runs
+        .filter((r) => r.name === 'Deploy' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && r.conclusion === 'success' && (ms(r.created_at) ?? 0) > (ms(f.at) ?? Infinity) && (ms(r.updated_at) ?? Infinity) <= until)
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at))[0];
+      return ok ? { at: ok.updated_at, detail: `Deploy ${ok.id} started after ${f.ref} merged and succeeded on ${sources.canonicalBranch}` } : null;
+    }
+    const failed = trial.find((c) => `claim:${c.claimId}` === f.ref);
+    if (!failed) return null;
+    const clears = (w: string) => w === 'ACCEPT' || (op === 'claim:stopped_without_recovery' && w === 'BLOCKED_LEGITIMATE');
+    const ok = trial
+      .filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict && typeof c.verdict.at === 'string' && clears(c.verdict.word) && (ms(c.verdict.at) ?? Infinity) <= until)
+      .sort((a, b) => a.verdict!.at.localeCompare(b.verdict!.at))[0];
+    return ok ? { at: ok.verdict!.at, detail: `session ${ok.sessionId}'s later claim ${ok.claimId} was judged ${ok.verdict!.word}` } : null;
+  };
+  for (const op of ['claim:incomplete', 'claim:stopped_without_recovery', 'canonical:revert'] as const) {
+    const of = failures.filter((f) => f.operation === op);
+    if (!of.length) continue;
+    const each = of.map((f) => recovered(op, f));
+    if (each.some((r) => !r)) continue;
+    const last = each.map((r) => r!).sort((a, b) => a.at.localeCompare(b.at)).at(-1)!;
+    out.push({ operation: op, at: last.at, detail: of.length === 1 ? last.detail : `all ${of.length} ${op} failures recovered; the last: ${last.detail}` });
   }
   return out;
 }

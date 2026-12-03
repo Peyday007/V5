@@ -66,7 +66,7 @@ jobs:
             *) echo "::error::A bin id is bin_ followed by hex."; exit 1 ;;
           esac
           case "$DIAG_READING" in
-            ''|query-times|restarts|liveness|gpu-answers|heap-sources|heap-profile|row-bytes|lane-capacity|routing-why|accepted-by-producer|idle-why|execution-check|stale-ready) ;;
+            ''|query-times|restarts|liveness|gpu-answers|heap-sources|heap-profile|row-bytes|lane-capacity|routing-why|accepted-by-producer|idle-why|execution-check|stale-ready|engineering-failures) ;;
             *) echo "::error::A reading is query-times, restarts, liveness, gpu-answers, heap-sources, heap-profile, row-bytes or lane-capacity."; exit 1 ;;
           esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
