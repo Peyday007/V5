@@ -498,7 +498,7 @@ moved. If the change touched persistence, run the same selection against the
 other backend:
 
 ```
-npm run test:pg        # the same selection on a throwaway local Postgres
+npm run test:pg        # the selection's database-reaching tests, on a throwaway local Postgres
 ```
 
 `--list` prints the selection without running it; `--transitive` widens it to
