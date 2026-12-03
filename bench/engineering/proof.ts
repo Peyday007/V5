@@ -47,7 +47,7 @@
 import { loadEvidence } from './report.ts';
 
 const ev = loadEvidence();
-const lines = (kind: string) => ev.flatMap((e) => e.lines.filter((l) => l.kind === kind).map((l) => ({ run: e.runId, ...(l.data as Record<string, any>) })));
+const lines = (kind: string): Record<string, any>[] => ev.flatMap((e) => e.lines.filter((l) => l.kind === kind).map((l): Record<string, any> => ({ run: e.runId, ...(l.data as Record<string, any>) })));
 const results = lines('RESULT');
 const reviews = lines('REVIEW');
 const watch = lines('WATCH');

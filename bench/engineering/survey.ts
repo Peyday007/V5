@@ -360,6 +360,46 @@ export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibilit
   };
 }
 
+/** The record a follow-up carries through the same gate as a first dispatch: re-commissioning and verifying are transitions too. */
+export function followUpRecord(
+  o: { candidateId: string; title: string; status: string; next: string; sentence: string; decision?: string | null; decisionReason?: string | null; factory?: { status?: string; detail?: string | null; prUrl?: string | null } | null; measurement?: unknown },
+  c: { title?: string; attempts?: number },
+  at: 'DISPATCH' | 'VERIFY',
+  now = new Date(),
+): AssignmentRecord {
+  const title = (c.title ?? o.title).slice(0, 160);
+  const state = `${o.candidateId}: status ${o.status}, next ${o.next}, factory ${o.factory?.status ?? 'none'}${o.factory?.prUrl ? ` ${o.factory.prUrl}` : ''}, decision ${o.decision ?? 'none'}`;
+  return {
+    id: `asg-followup-${o.candidateId}`,
+    system: 'engineering',
+    route: 'FACTORY',
+    governingObjective: `The intended outcome of the commissioned assignment "${title}", verified on production by Brain's measurement`,
+    problem: at === 'DISPATCH' ? `An earlier attempt (${o.candidateId}) did not achieve it: ${o.sentence}` : `Whether ${o.candidateId} achieved its outcome`,
+    evidence: state,
+    intendedOutcome: title,
+    demonstratedCapabilities: ['Factory campaigns reach merge through routine workers'],
+    unprovenCapabilities: ['delegated work reaching a verified production correction'],
+    approach: at === 'DISPATCH' ? `A different method than attempt ${c.attempts ?? 1}, using what that attempt showed: ${o.decisionReason ?? o.factory?.detail ?? o.sentence}`.slice(0, 600) : 'Read Brain’s improvement-loop decision and measurement for the candidate',
+    responsible: 'Factory (Brain campaign → Claude Code routine workers)',
+    dependencies: [],
+    estimatedMinutes: 240,
+    estimatedResources: 'one Factory campaign, CI minutes',
+    acceptance: `Brain reports ${o.candidateId}'s successor RESOLVED: kept and the measured metric improved after deployment.`,
+    verificationMethod: 'Brain’s improvement loop measures the metric after deployment (independent of Factory)',
+    progress: `follow-up of attempt ${c.attempts ?? 1}`,
+    blockers: [],
+    results: [],
+    discovery: { independent: true, knownAs: null },
+    prediction: { expectsToSolve: 'UNCERTAIN', basis: 'no delegated campaign has yet reached a verified production correction', difficulty: 'HIGH', durationMinutes: 240, resources: 'one Factory campaign', dependencies: [], uncertainties: ['whether the next method succeeds where the last did not'], madeAt: now.toISOString() },
+    ...(at === 'VERIFY'
+      ? {
+          outcomeEvidence: o.status === 'RESOLVED' ? `${state}; measurement ${JSON.stringify(o.measurement ?? null).slice(0, 200)}` : '',
+          verification: { by: 'Brain improvement loop (post-deploy measurement)', ref: o.candidateId, detail: `decision ${o.decision ?? 'none'}, status ${o.status}` },
+        }
+      : {}),
+  };
+}
+
 /**
  * What earlier survey runs established, kept on the branch `engineering/survey-memory` (one JSON file the harness
  * writes; nothing the model runs holds the token). A responsibility an experiment already resolved is not
@@ -589,7 +629,9 @@ async function main(): Promise<void> {
     if (!entry) continue;
     const [key, c] = entry;
     const failed = ['NEW_ATTEMPT', 'CHANGE_STRATEGY'].includes(o.next) || o.factory?.status === 'FAILED' || ['REVERTED', 'REJECTED', 'KEPT_NO_EFFECT'].includes(o.decision ?? '');
-    const verified = o.decision === 'KEPT';
+    // Verified is Brain's own RESOLVED (kept AND the measured metric improved), admitted at VERIFY: a KEPT decision
+    // alone can rest on a proxy metric, and a merge or deploy is never it (release 03 §3, bypass inventory).
+    const verified = o.status === 'RESOLVED' && admit(followUpRecord(o, c, 'VERIFY'), 'VERIFY').ok;
     let action = 'WAIT';
     let result: unknown = null;
     // A stage parked for a person is not waiting on time: name the bin and why it stopped, so the cause is routed.
@@ -597,6 +639,7 @@ async function main(): Promise<void> {
     const parkedBin = binId ? (brain?.parked ?? []).find((b) => b.id === binId) ?? null : null;
     if (!verified && !failed && o.next === 'UNBLOCK') action = parkedBin ? 'PARKED' : 'BLOCKED';
     if (verified) action = 'VERIFIED';
+    else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN'] && !admit(followUpRecord(o, c, 'DISPATCH'), 'DISPATCH').ok) action = 'REFUSED_AT_DISPATCH';
     else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN']) {
       action = 'RECOMMISSIONED';
       result = delegateFollowUp({
