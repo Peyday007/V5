@@ -637,6 +637,12 @@ export interface PoolOptions {
   grants?: () => Promise<CapacityGrant[]>;
   /** Test seam: when the pool started, for the startup hold (a pool given `pressure` otherwise starts outside it). */
   startedAt?: number;
+  /**
+   * Test seam: the database pool's workload ceiling the share cap reads (`poolShare`), instead of the live pool's;
+   * null is an unmeasured pool. Without it a test's expected target holds on SQLite (no measured pool) and is capped
+   * on Postgres (the test cluster's pool of 2 reads a share of 3 per model: Postgres suite on 7fbce5c).
+   */
+  poolMax?: number | null;
 }
 let poolOptions: PoolOptions = {};
 
@@ -849,7 +855,7 @@ export async function controlStep(): Promise<ControlReading | null> {
     // lane's slots together stay within a multiple of the pool's own ceiling.
     const othersTarget = [...pools.values()].reduce((sum, p) => (p === pool ? sum : sum + p.target), 0);
     const gpuBeside = !!config.runpod && [...pools.values()].some((p) => p !== pool && isRunpodSlot(p.worker.model));
-    const share = poolShare({ gpu: !!gpu, models: pools.size, othersTarget, gpuBeside });
+    const share = poolShare({ gpu: !!gpu, models: pools.size, othersTarget, gpuBeside, ...(poolOptions.poolMax !== undefined ? { poolMax: poolOptions.poolMax } : {}) });
     if (share !== null && decision.target > share) {
       // The cap bounds the step; it does not erase why the step was taken (the gate's
       // measured constraint stays on the record beside it).

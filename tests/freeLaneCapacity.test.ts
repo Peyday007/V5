@@ -192,7 +192,7 @@ describe('the adaptive pool on a real queue', () => {
 describe('the startup hold caps open slots and never erases what the lane learned', () => {
   async function stepAfterStart(startedAt: number): Promise<void> {
     const before = lastControlReading();
-    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt }, 60_000);
+    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt, poolMax: null }, 60_000);
     // The start's own control step, awaited rather than raced with a second one.
     for (let i = 0; i < 200 && lastControlReading() === before; i += 1) await new Promise((r) => setTimeout(r, 25));
     expect(lastControlReading()).not.toBe(before);
@@ -229,14 +229,14 @@ describe('a stopped lane stays stopped', () => {
   it('a control step in flight across a stop does not rebuild the pools from the old run', async () => {
     await getDb().run('DELETE FROM free_lane_capacity', []);
     await getDb().run("INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 6, 6, '2026-12-01T00:00:00Z', 't'), ('brain-b', 6, 6, '2026-12-01T00:00:00Z', 't')", []);
-    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt: 0 }, 60_000);
+    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt: 0, poolMax: null }, 60_000);
     const inFlight = controlStep();
     stopAdaptivePool();
     expect(await inFlight).toBeNull();
     // The next run learned 16 meanwhile: it must resume from that, not from pools the late step rebuilt at 6/2.
     await getDb().run("UPDATE free_lane_capacity SET target = 16, stable_high = 16", []);
     const before = lastControlReading();
-    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt: Date.now() }, 60_000);
+    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt: Date.now(), poolMax: null }, 60_000);
     for (let i = 0; i < 200 && lastControlReading() === before; i += 1) await new Promise((r) => setTimeout(r, 25));
     for (const one of lastControlReading()!.models) expect(one.target).toBe(8);
   });
