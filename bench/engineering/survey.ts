@@ -19,13 +19,16 @@
  * such, and not dispatched. A FACTORY assignment is commissioned through the same door the watch uses
  * (`scripts/engineering-delegate.sh`), bounded by `--commission`; Brain's rules decide what it becomes.
  *
- * Prints `ENGINEERING-SURVEY <json>` (one per system), `ENGINEERING-ASSIGNMENT <json>` (one per assignment)
+ * The lane is resolved, probed and bounded by `lane.ts`.
+ *
+ * Prints `ENGINEERING-SURVEY <json>` (one per system, with the lane's endpoint source and served model), `ENGINEERING-ASSIGNMENT <json>` (one per assignment)
  * and `ENGINEERING-SURVEY-SUMMARY <json>`.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { chatFor, type ChatFn } from '../../server/services/cheap/modelBench.ts';
+import type { ChatFn } from '../../server/services/cheap/modelBench.ts';
+import { guardLane, laneFields, resolveLane, routeFailure } from './lane.ts';
 import { admit, type AssignmentRecord, type Route } from './assignment.ts';
 import { ROUTE_CAPABILITY, SYSTEMS, type SystemSpec } from './systems.ts';
 
@@ -510,15 +513,21 @@ async function surveyOne(spec: SystemSpec, chat: ChatFn, brain: BrainEvidence | 
   let parsed: ReturnType<typeof parseReport> = null;
   let error: string | null = null;
   let served: string | null = null;
+  const attempts: { ms: number; why: string | null }[] = [];
   for (let attempt = 0; attempt < 2 && !parsed; attempt += 1) {
     const r = await chat([{ role: 'user', content: prompt }], [REPORT_TOOL], 6000, 'report_system');
-    error = r.error;
     served = r.served ?? served;
     parsed = parseReport(r.toolCalls.find((c) => c.name === 'report_system')?.args ?? null);
+    // Why an attempt produced nothing is recorded, never left as a null error (the four GPU runs of 2026-12-02 read
+    // `error: null, understood: false` on all 44 systems, and what the route returned instead was not kept).
+    error = parsed ? null : (routeFailure(r, 'report_system') ?? 'report_system arguments did not parse as a report');
+    attempts.push({ ms: r.ms, why: error });
+    // A deadline or an open breaker is not retried: the second attempt would only repeat the refusal.
+    if (/^deadline exceeded|circuit open/.test(r.error ?? '')) break;
   }
   // Absences are not evidence: empty lists and nulls are left out of what a claim may quote.
   const corpus = JSON.stringify({ records, workflows: workflows.map((w) => ({ ...w, summary: `${w.name} ${w.failures}/${w.runs}` })), capacity }, (_k, v) => (v === null || (Array.isArray(v) && v.length === 0) ? undefined : v));
-  return { spec, objectiveChars: objective.length, objective, files, records, corpus, parsed, error, served, ms: Date.now() - started };
+  return { spec, objectiveChars: objective.length, objective, files, records, corpus, parsed, error, served, attempts, ms: Date.now() - started };
 }
 
 /** At most `n` at a time, in order. */
@@ -535,18 +544,18 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
 }
 
 async function main(): Promise<void> {
-  const { endpointFor } = await import('./run.ts');
   const only = arg('systems')?.split(',');
   const systems = SYSTEMS.filter((s) => !only || only.includes(s.id));
   const lane = arg('lane') ?? 'free';
-  const endpoint = endpointFor(lane);
-  if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
-    // The secret's address goes stale when Brain's supervisor recreates the pod; the live pod is found, never created.
-    const { findPod } = await import('../../server/services/cheap/runpodRestore.ts');
-    const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
-    if (pod) endpoint.url = pod.url;
-  }
-  const chat = chatFor(endpoint, fetch, 300_000);
+  // Found the way Brain finds its pod (the secret only when discovery is unavailable), proven on /v1/models before any
+  // work, and bounded: one deadline per system (both attempts), a breaker that stops sending to a lane that fails.
+  const resolved = await resolveLane(lane);
+  for (const note of resolved.notes) console.log(`ENGINEERING-NOTE ${note}`);
+  const endpoint = resolved.endpoint;
+  const guard = guardLane(resolved, { callDeadlineMs: 300_000, breakerAfter: Math.max(1, Number(arg('breaker') ?? 3)) });
+  const systemDeadlineMs = Math.max(10, Number(arg('deadline-s') ?? 240)) * 1000;
+  const chat = guard.chat;
+  const lanes = laneFields(resolved);
   const started = Date.now();
 
   const memory = readMemory();
@@ -555,7 +564,7 @@ async function main(): Promise<void> {
   console.log(`ENGINEERING-SURVEY-EVIDENCE ${JSON.stringify({ brain: brain ? { deficiencies: brain.deficiencies.length, inventory: brain.inventory.length, engineering: brain.engineering.length } : null, workflows: workflows.map((w) => `${w.name} ${w.failures}/${w.runs} failed, last ${w.last}`) })}`);
 
   const results = await pool(systems, Math.max(1, Number(arg('concurrency') ?? 4)), (spec) =>
-    surveyOne(spec, chat, brain, workflows.filter((w) => spec.workflows.includes(w.name)), brain?.capacity ?? null),
+    surveyOne(spec, guard.scope(systemDeadlineMs), brain, workflows.filter((w) => spec.workflows.includes(w.name)), brain?.capacity ?? null),
   );
 
   const assignments: AssignmentRecord[] = [];
@@ -593,7 +602,7 @@ async function main(): Promise<void> {
     totals.untested += counts.UNTESTED;
     totals.fulfilled += counts.FULFILLED;
     console.log(
-      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, model: endpoint.model, served: r.served, understood: !!r.parsed, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
+      `ENGINEERING-SURVEY ${JSON.stringify({ system: r.spec.id, name: r.spec.name, ms: r.ms, ...lanes, model: endpoint.model, served: r.served, understood: !!r.parsed, attempts: r.attempts, error: r.parsed ? null : r.error, purpose: r.parsed?.purpose ?? null, responsibilities: judged, counts, ungrounded, discoveries: { independent, known } })}`,
     );
   }
 
@@ -764,6 +773,7 @@ async function main(): Promise<void> {
     `ENGINEERING-SURVEY-SUMMARY ${JSON.stringify({
       systems: results.length,
       understood,
+      lane: { ...lanes, sent: guard.sent, skipped: guard.skipped, breaker: guard.open ? `OPEN: ${guard.openReason}` : 'closed' },
       minutes: Math.round((Date.now() - started) / 600) / 100,
       assignments: assignments.length,
       discoveries: totals,

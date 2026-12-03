@@ -62,6 +62,8 @@ export interface ChatResult {
    * attributed to the model that produced it (owner question, 2026-12-02).
    */
   served?: string | null;
+  /** The completion's `finish_reason` (`length` means max_tokens ran out first), when the endpoint gave one. */
+  finishReason?: string | null;
 }
 
 export type Message = Record<string, unknown>;
@@ -116,7 +118,7 @@ export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch
       if (!res.ok) return { content: '', toolCalls: [], ms, completionTokens: 0, error: `HTTP ${res.status} ${text.slice(0, 200)}` };
       const body = JSON.parse(text) as {
         model?: string;
-        choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[];
+        choices?: { finish_reason?: string | null; message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[];
         usage?: { completion_tokens?: number };
       };
       const message = body.choices?.[0]?.message ?? {};
@@ -132,7 +134,7 @@ export function chatFor(endpoint: BenchEndpoint, fetchImpl: typeof fetch = fetch
         return { id: call.id ?? `call_${i}`, name: call.function?.name ?? '', args, raw };
       });
       const served = [body.model, routed].filter(Boolean).join(' ') || null;
-      return { content: stripThink(message.content ?? ''), toolCalls, ms, completionTokens: body.usage?.completion_tokens ?? 0, error: null, served };
+      return { content: stripThink(message.content ?? ''), toolCalls, ms, completionTokens: body.usage?.completion_tokens ?? 0, error: null, served, finishReason: body.choices?.[0]?.finish_reason ?? null };
     } catch (error) {
       return { content: '', toolCalls: [], ms: Date.now() - started, completionTokens: 0, error: (error as Error).message.slice(0, 200) };
     }

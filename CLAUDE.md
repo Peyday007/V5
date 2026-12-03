@@ -82,8 +82,8 @@ compaction. These rules answer each of those.
    others.
 3. **Merge and release your own work.** Owner's standing order, 2026-11-01:
    *"Always merge it on your own, never make me merge it. Remember this always."*
-   A direct session merges its own PR into the canonical branch, dispatches
-   `Deploy` there (§28 in the record), and verifies the outcome on production.
+   A direct session merges its own PR into the canonical branch — the push
+   dispatches `Deploy` itself (`release-on-push.yml`, §28) — and verifies the outcome on production.
    A PR, a green test or "ready for review" is never the end.
 4. **Waiting is not stopping.** Background a long process and keep doing
    independent work. End a turn only when a notification is armed (a background
@@ -498,7 +498,7 @@ moved. If the change touched persistence, run the same selection against the
 other backend:
 
 ```
-npm run test:pg        # the same selection on a throwaway local Postgres
+npm run test:pg        # the selection's database-reaching tests, on a throwaway local Postgres
 ```
 
 `--list` prints the selection without running it; `--transitive` widens it to

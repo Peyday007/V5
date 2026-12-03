@@ -22,13 +22,35 @@
  *     deployment ownership walk, and the workflow rules. They are cheap, and they
  *     are exactly the defects that arrive as a clean merge and fail at boot.
  *
+ * The Postgres selection. SQLite and Postgres are one repository layer over two
+ * databases, and a test can pass on one and fail on the other: production went
+ * red after merge twice on 2026-12-03 for exactly that (Postgres suite run
+ * 47028727206, shard 8: tests/freeLaneCapacity.test.ts read the *measured*
+ * database pool, which only Postgres has). So the selection is also narrowed to
+ * the tests that reach the database at run time — a runtime import chain from
+ * the test, through tests/ helpers and server code, to server/db/ — and that
+ * subset is what `--postgres` runs. A test that never opens a database cannot
+ * answer differently on the other backend, so running it twice buys nothing.
+ *
+ * What gates the merge is the `Postgres (impacted)` pull-request check
+ * (.github/workflows/postgres-impacted.yml), which runs `--postgres` against the
+ * PR's base, and `npm run release-wait`, which refuses to let a session merge a
+ * PR whose check is red. Locally `npm run test:pg` runs the same selection on a
+ * throwaway cluster; it is not automatic here, because Factory's release gate
+ * already runs the whole suite on Postgres after this script, and a local run
+ * that silently skipped Postgres where no cluster can start would be no gate.
+ *
  * Usage:
  *   npm run test:impacted                  # against origin/<canonical branch>
  *   npm run test:impacted -- --base <ref>  # against another base
  *   npm run test:impacted -- --list        # print the selection, run nothing
  *   npm run test:impacted -- --transitive  # every test the module graph reaches
+ *   npm run test:impacted -- --postgres    # only the database-reaching tests, on Postgres
+ *                                          # (a throwaway cluster via scripts/test-postgres.sh
+ *                                          # unless BRAIN_TEST_DATABASE_URL is already set)
  *
- * Against Postgres: set BRAIN_TEST_DATABASE_URL, exactly as for the full suite.
+ * With BRAIN_TEST_DATABASE_URL set and no --postgres, the whole selection runs
+ * on that database, as before.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -110,8 +132,8 @@ const transitive = process.argv.includes('--transitive');
  * exists to stop paying on every commit. `--transitive` asks vitest for the
  * wide answer when a change genuinely needs it.
  */
-function importsOf(file) {
-  const text = fs.readFileSync(file, 'utf8');
+/** The relative imports of a file that run code: static (not `import type`), side-effect and dynamic. */
+function runtimeImportsOf(file, text = fs.readFileSync(file, 'utf8')) {
   const out = [];
   const add = (spec) => out.push(path.normalize(path.join(path.dirname(file), spec)));
   // A static import, skipped when it is `import type`: that is erased before the
@@ -122,6 +144,11 @@ function importsOf(file) {
   // A side-effect import and a dynamic one always run code.
   for (const match of text.matchAll(/(?:^|\n)\s*import\s+['"](\.{1,2}\/[^'"]+)['"]/g)) add(match[1]);
   for (const match of text.matchAll(/import\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]/g)) add(match[1]);
+  return out;
+}
+function importsOf(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const out = runtimeImportsOf(file, text);
   // A test that reads a file's source by its repository path (`fs.readFileSync('server/…/plan.ts', …)`) asserts on
   // that file as surely as one that imports it. Missing it let a refactor pass this selection and fail the released
   // SHA's full gate (Deploy 47017058471: tests/instructionReferee.test.ts reads release/plan.ts as text).
@@ -144,14 +171,75 @@ const guards = [
 ]
   .filter((file) => fs.existsSync(file) && !directlyCovering.includes(file));
 
+/** A relative import as written (`./x.ts`, `./x.js`, `./x`) to the file that exists, or null. */
+function resolveSource(spec) {
+  for (const candidate of [spec, spec.replace(/\.js$/, '.ts'), spec.replace(/\.jsx$/, '.tsx'), `${spec}.ts`, `${spec}.tsx`, path.join(spec, 'index.ts')]) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // not this one
+    }
+  }
+  return null;
+}
+const runtimeImportCache = new Map();
+/**
+ * Whether running this test opens the database: a runtime import chain from it
+ * reaches server/db/. Type-only imports are erased and do not count. Every
+ * repository and almost every service reaches it, which is right: those are
+ * exactly the tests whose answer can depend on the backend.
+ */
+function reachesDatabase(test) {
+  const seen = new Set([test]);
+  const queue = [test];
+  while (queue.length) {
+    const file = queue.shift();
+    if (file.startsWith('server/db/')) return true;
+    let imports = runtimeImportCache.get(file);
+    if (!imports) {
+      imports = runtimeImportsOf(file).map(resolveSource).filter(Boolean);
+      runtimeImportCache.set(file, imports);
+    }
+    for (const next of imports) {
+      if (!seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return false;
+}
+
+const postgresOnly = process.argv.includes('--postgres');
+const postgresSelection = [...directlyCovering, ...guards].filter(reachesDatabase);
+
 console.log(`test:impacted: ${changed.size} changed file(s) since ${base} (${mergeBase.slice(0, 7)})`);
 console.log(`  tests covering them directly: ${directlyCovering.length}`);
 console.log(`  structural guards: ${guards.join(', ') || 'none'}`);
+console.log(`  reaching the database (the Postgres selection): ${postgresSelection.length}`);
 
 const vitest = path.join(root, 'node_modules', 'vitest', 'vitest.mjs');
 function run(args) {
   const result = spawnSync(process.execPath, [vitest, ...args], { stdio: 'inherit' });
   return result.status ?? 1;
+}
+
+if (postgresOnly) {
+  // The Postgres pass: the database-reaching part of the selection, on Postgres.
+  if (listOnly) {
+    for (const file of postgresSelection) console.log(`${file}  (postgres)`);
+    process.exit(0);
+  }
+  if (postgresSelection.length === 0) {
+    console.log('test:impacted: no selected test reaches the database; nothing to run on Postgres.');
+    process.exit(0);
+  }
+  if (!process.env.BRAIN_TEST_DATABASE_URL) {
+    // A throwaway loopback cluster, as `npm run test:pg` has always used.
+    const result = spawnSync('sh', ['scripts/test-postgres.sh', 'run', '--', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
+    process.exit(result.status ?? 1);
+  }
+  process.exit(run(['run', ...postgresSelection]));
 }
 
 if (transitive) {
@@ -171,7 +259,11 @@ const selected = [...directlyCovering, ...guards];
 if (listOnly) {
   for (const file of directlyCovering) console.log(file);
   for (const file of guards) console.log(`${file}  (guard)`);
+  for (const file of postgresSelection) console.log(`${file}  (postgres)`);
   process.exit(0);
+}
+if (postgresSelection.length && !process.env.BRAIN_TEST_DATABASE_URL) {
+  console.log(`  ${postgresSelection.length} of them reach the database: \`npm run test:pg\` runs those on Postgres, and the PR check \`Postgres (impacted)\` gates the merge on them.`);
 }
 if (selected.length === 0) {
   console.log('test:impacted: nothing to run.');

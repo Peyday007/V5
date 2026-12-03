@@ -1,0 +1,72 @@
+# A merge into the canonical branch releases itself.
+#
+# Until 2026-12-03 every Deploy was dispatched by hand, by whoever merged: a
+# session ran "release-wait && merge && dispatch Deploy" as a background process
+# in its own container. When that container restarted (exit 137) the release was
+# lost until the session re-created it, ~20 minutes later; and the release queue
+# was 72% of the engineering critical path (Brain's deficiency dfx_9f48b5843ef7:
+# "dispatch Deploy on every canonical push and coalesce merges into the newest
+# tip"). A release must not depend on a conversation's process surviving.
+#
+# So the push asks for the Deploy. `npm run release-wait -- --deploy-on-push`
+# reads the current tip (not this event's commit — the branch may have moved)
+# and dispatches `deploy.yml` unless a Deploy of that tip is queued, in flight,
+# already released, or failed (a failed gate is a verdict; the fix's push asks
+# again). It cancels nothing: a Deploy in its gate is left alone, and the new
+# one waits in the `brain-release` group, whose single pending slot always holds
+# the newest tip — that is the coalescing. Every guard of `deploy.yml` applies
+# unchanged; this file only asks for a run of it.
+#
+# Dispatched with this run's `GITHUB_TOKEN`, so the Deploy's triggering actor is
+# the bot and its `hand-off` job runs the Factory release pass, the plan
+# integrity check and the evaluator, exactly as for a Factory release's Deploy.
+# A push made with a `GITHUB_TOKEN` (the Factory release's own merge) raises no
+# push event; that path dispatches its own Deploy, as before.
+name: Release on push
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest push's question matters, and it reads the current tip anyway.
+# This group holds only this workflow's decision, never a Deploy.
+concurrency:
+  group: release-on-push
+  cancel-in-progress: true
+
+jobs:
+  dispatch:
+    name: Dispatch Deploy for the canonical tip
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Dispatch unless a Deploy of the tip is queued, in flight or released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set +e
+          npx tsx scripts/release-wait.ts --deploy-on-push --repo "$GITHUB_REPOSITORY" | tee decision.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          if [ "$code" = 3 ]; then echo "::notice title=release on push::$(cat decision.txt)"; exit 0; fi
+          if [ "$code" != 0 ]; then exit "$code"; fi
+          canonical=$(tr -d '[:space:]' < .github/CANONICAL_BRANCH)
+          gh workflow run deploy.yml -R "$GITHUB_REPOSITORY" --ref "$canonical" \
+            -f reason="release on push of $(git rev-parse --short HEAD) by $ACTOR"
+          echo "::notice title=release on push::$(cat decision.txt)"
