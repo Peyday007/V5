@@ -454,7 +454,7 @@ export interface SuiteBreakage {
   /** The merge that broke it, when the completed runs isolate one; otherwise null and `candidates` names them all. */
   breaking: SuiteMerge | null;
   candidates: SuiteMerge[];
-  /** DETERMINISTIC: failed on two or more consecutive completed canonical commits — not a flake, not to be re-run as one. */
+  /** DETERMINISTIC: the test file itself was named failing on two or more completed canonical commits of its range — not a flake, not to be re-run as one. A shard name never counts. */
   classification: 'DETERMINISTIC' | 'FIRST_FAILURE';
   failedRuns: number[];
 }
@@ -499,7 +499,16 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
     const pr = (byNumber !== null ? pulls.get(byNumber) : undefined) ?? (input.pulls ?? []).find((p) => p.mergeSha === c.headSha);
     return { sha: c.headSha, runId: c.id, pr: pr?.number ?? byNumber, author: pr?.author ?? c.author, title: pr?.title ?? (c.message ?? '').split('\n')[0]!.slice(0, 120) };
   };
-  const fails = (e: (typeof chain)[number] | undefined, t: string): boolean => !!e && e.red && (e.failed === null || !e.complete || e.failed.has(t));
+  // A shard is no identity: vitest slices files into `--shard=N/8` blocks by hashed position, so adding or removing any
+  // test file moves others between shards. An entry that is not a test file (a red job that named no test) therefore
+  // says nothing about which tests failed — its run excludes no test — and it is never the same failure on another commit.
+  const isTest = (t: string): boolean => TEST_FILE.test(t);
+  const excludesNothing = (e: (typeof chain)[number]): boolean => e.failed === null || !e.complete || [...e.failed].some((x) => !isTest(x));
+  const fails = (e: (typeof chain)[number] | undefined, t: string): boolean => !!e && e.red && (excludesNothing(e) || e.failed!.has(t));
+  /** Red in a shard that named no test, and t not named: whether it failed t is unknown. */
+  const shardBlind = (e: (typeof chain)[number], t: string): boolean => e.red && !!e.failed && !e.failed.has(t) && [...e.failed].some((x) => !isTest(x));
+  /** Positively named as failing in this run — the only evidence that counts toward "deterministic", decided per test. */
+  const named = (e: (typeof chain)[number], t: string): boolean => isTest(t) && e.red && !!e.failed && e.failed.has(t);
 
   const suspectedFlakes: ReleaseLaneVerdict['suspectedFlakes'] = [];
   chain.forEach((e, i) => {
@@ -516,18 +525,24 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
     while (start > 0 && fails(chain[start - 1], t)) start--;
     const first = chain[start]!;
     const before = start > 0 ? chain[start - 1]! : null;
-    const key = `${first.sha}|${before?.sha ?? ''}`;
+    // A run red only in a shard that named no test may or may not have failed t, so the merge after it stays a
+    // candidate: the range ends at the first run that names t (or the first one that is not shard-blind to it).
+    let end = start;
+    while (end < chain.length - 1 && shardBlind(chain[end]!, t)) end++;
+    const last = chain[end]!;
+    const key = `${first.sha}|${before?.sha ?? ''}|${last.sha}`;
     const existing = groups.get(key);
     if (existing) { existing.tests.push(t); continue; }
     const lo = before ? commits.findIndex((c) => c.headSha === before.sha) + 1 : 0;
-    const hi = commits.findIndex((c) => c.headSha === first.sha);
+    const hi = commits.findIndex((c) => c.headSha === last.sha);
     const candidates = commits.slice(lo, hi + 1).map(merge);
     const failedRuns = chain.slice(start).map((e) => e.run.id);
+    const namedRuns = chain.slice(start).filter((e) => named(e, t)).length;
     groups.set(key, {
       tests: [t], firstFailedRunId: first.run.id, firstFailedSha: first.sha, lastPassedRunId: before?.run.id ?? null, lastPassedSha: before?.sha ?? null,
       // With no completed commit before the first failure in the window the range is open: nothing is isolated.
       breaking: before && candidates.length === 1 ? candidates[0]! : null,
-      candidates, classification: failedRuns.length >= 2 ? 'DETERMINISTIC' : 'FIRST_FAILURE', failedRuns,
+      candidates, classification: namedRuns >= 2 ? 'DETERMINISTIC' : 'FIRST_FAILURE', failedRuns,
     });
   }
   return { state: 'RED', latestRunId: latest.run.id, latestSha: latest.sha, breakages: [...groups.values()], suspectedFlakes };
