@@ -19,6 +19,7 @@
  */
 import { getDb } from '../../db/database.ts';
 import { recordEvent } from '../../repos/events.ts';
+import { correctiveRefFor, type AcknowledgedFinding, type OpenCorrectiveWork } from '../failureMemory/recurrence.ts';
 import {
   EXISTING_OWNER_CADENCE,
   STATUS_SCHEMA,
@@ -456,15 +457,33 @@ async function routeFinding(anchor: string, f: Finding, routed: Record<string, s
  * Findings the investigator ACKNOWLEDGED and nobody has corrected past their severity's bound become corrective
  * work through failure memory (`escalateAged`, once per episode). Production, 2026-12-02: HIGH PUBLISHED_UNREFEREED had
  * been ACKNOWLEDGED since 2026-11-28 with no corrective work. A finding is corrected when its stage moved past
- * ACKNOWLEDGED (a repair recorded), so only the stage is read.
+ * ACKNOWLEDGED (a repair recorded), or when corrective work for it is already open (`correctiveRefFor` over the
+ * improvement loop's open candidates) — that one is under way and is not escalated a second time.
  */
+export function acknowledgedFindings(
+  view: Pick<CoordinatorView, 'findings'>,
+  routed: Record<string, string>,
+  openCorrective: readonly OpenCorrectiveWork[],
+): AcknowledgedFinding[] {
+  return view.findings.map((f) => ({
+    key: f.key,
+    code: f.code,
+    severity: f.severity,
+    stage: f.stage,
+    goalId: f.goalId,
+    acknowledgedAt: routed[f.key] ?? f.since,
+    correctiveRef: correctiveRefFor({ key: f.key, code: f.code, goalId: f.goalId }, openCorrective),
+  }));
+}
+
 async function escalateAgedAcknowledgements(anchor: string, view: CoordinatorView, routed: Record<string, string>, nowMs: number): Promise<string[]> {
   const { agedAcknowledgements, escalateAged } = await import('../failureMemory/recurrence.ts');
-  const aged = agedAcknowledgements(
-    view.findings.map((f) => ({ key: f.key, code: f.code, severity: f.severity, stage: f.stage, goalId: f.goalId, acknowledgedAt: routed[f.key] ?? f.since, correctiveRef: null })),
-    undefined,
-    nowMs,
-  );
+  if (!view.findings.some((f) => f.stage === 'ACKNOWLEDGED')) return [];
+  // The corrective work already assigned: the improvement loop's open candidates. A read that fails throws, so the pass
+  // records it as missing and escalates nothing — an unknown is never read as "nothing assigned".
+  const { listCandidates } = await import('../../repos/improvement.ts');
+  const openCorrective = (await listCandidates({ open: true })).map((c) => ({ id: c.id, weaknessKey: c.weaknessKey }));
+  const aged = agedAcknowledgements(acknowledgedFindings(view, routed, openCorrective), undefined, nowMs);
   const out: string[] = [];
   for (const a of aged) {
     const f = view.findings.find((x) => x.key === a.finding.key);

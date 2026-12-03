@@ -132,4 +132,31 @@ describe('the coordinator pass on a real database', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.detail).toMatch(/^ENGINEERING_REPAIR/);
   });
+  it('an aged acknowledgement whose corrective work is already open is not escalated (correctiveRef is read, not null)', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { upsertCandidate } = await import('../server/repos/improvement.ts');
+    const t0 = Date.now();
+    const goal = 'wst_corrective_open';
+    const unrefereed = { code: 'PUBLISHED_UNREFEREED', severity: 'HIGH' as const, detail: 'SYNTHETIC a plan was published and no referee verdict is recorded (corrective work open)' };
+    await svc.postTeamStatus({ ...post(20, 'RUNNING', unrefereed, new Date(t0).toISOString()), subject: { kind: 'GOAL', ref: goal }, producer: 'PLANNING', eventId: 'syn-ack-open-1' }, 'test');
+    svc.resetCoordinatorForTests();
+    const routedPass = (await svc.coordinatorPass(t0 + 60_000))!;
+    const finding = routedPass.view.findings.find((f) => f.subject.includes('PUBLISHED_UNREFEREED') && f.goalId === goal);
+    expect(finding).toBeDefined();
+    svc.resetCoordinatorForTests();
+    expect((await svc.coordinatorPass(t0 + 2 * 60_000))!.view.findings.find((f) => f.key === finding!.key)!.stage).toBe('ACKNOWLEDGED');
+
+    // The improvement loop already holds the corrective work for this goal and code (the key failureMemoryWeaknesses mints).
+    await upsertCandidate({
+      weaknessKey: `FAILURE:${goal}:UNFAMILIAR:${finding!.code}`, kind: 'FAILURE_MEMORY_BLOCKER', title: 'SYNTHETIC', problem: 'SYNTHETIC',
+      metric: 'PLANNING_BRAIN_DEFECT_RATE', downstreamMetric: 'OWNER_INTERVENTIONS_PER_DAY', ownerComponent: 'server/services/planning', frequency: 1, denominator: 1,
+      scope: 'GENERAL', severity: 'HIGH', evidence: {},
+    } as Parameters<typeof upsertCandidate>[0]);
+    svc.resetCoordinatorForTests();
+    const late = (await svc.coordinatorPass(t0 + 4 * 24 * H))!;
+    expect(late.agedEscalated).not.toContain(finding!.key);
+    const rows = await getDb().all(`SELECT id FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = 'acknowledgement_aged' AND work_ref = ?`, [finding!.key]);
+    expect(rows).toHaveLength(0);
+  });
 });

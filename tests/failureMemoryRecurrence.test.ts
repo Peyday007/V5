@@ -15,6 +15,7 @@ import {
   AGED_ACKNOWLEDGEMENT_OPERATION,
   RECURRENCE_WINDOW_MS,
   agedAcknowledgements,
+  correctiveRefFor,
   escalateAged,
   recurrenceOf,
   reopenOnRecurrence,
@@ -75,10 +76,14 @@ describe('reopenOnRecurrence: the stage is no longer VERIFIED and the mechanism 
     const routedAt = new Date(Date.now() - 3 * H).toISOString();
     await recordFailureEvent({ kind: 'INVESTIGATION', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation: 'execution_starvation', failureCode: 'EXECUTION_STARVATION', workRef: 'imp_starvation_4' });
     await recordFailureEvent({ kind: 'VERIFIED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation: 'execution_starvation', failureCode: 'EXECUTION_STARVATION', workRef: 'imp_starvation_4' });
+    // The closure was verified a second ago (as `prior.verifiedAt` below says): written in the same millisecond as the
+    // REOPENED row, the two would tie and the stage would read VERIFIED by chance, not by the lifecycle.
+    const verifiedAt = new Date(Date.now() - 1000).toISOString();
+    await getDb().run(`UPDATE failure_events SET first_at = ?, last_at = ? WHERE kind = 'VERIFIED' AND work_ref = 'imp_starvation_4'`, [verifiedAt, verifiedAt]);
     const finding = { goalId: null, code: 'EXECUTION_STARVATION' as const, route: { owner: 'EXECUTION' } as never };
     expect(findingStage(finding, routedAt, await readings('EXECUTION_STARVATION'), true)).toBe('VERIFIED');
 
-    const prior = closure({ verifiedAt: new Date(Date.now() - 1000).toISOString(), workRef: 'imp_starvation_4' });
+    const prior = closure({ verifiedAt, workRef: 'imp_starvation_4' });
     const v = recurrenceOf(prior, [prior], Date.now());
     expect(v.verdict).toBe('REOPEN');
     const ctx = { cycle: 'ENGINEERING' as const, entryPoint: 'MONITORING' as const, goalId: null, operation: 'execution_starvation' };
@@ -141,5 +146,24 @@ describe('agedAcknowledgements and escalateAged: an acknowledgement is not corre
     expect((await escalateAged({ cycle: 'PLANNING' }, aged!)).escalated).toBe(false);
     const rows = await getDb().all<{ work_ref: string; goal_id: string }>(`SELECT work_ref, goal_id FROM failure_events WHERE kind = 'INVESTIGATION' AND operation = ?`, [AGED_ACKNOWLEDGEMENT_OPERATION]);
     expect(rows).toEqual([{ work_ref: 'PUBLISHED_UNREFEREED:wst_5e3a85b8ae854e2a9cc4:PLAN', goal_id: 'wst_5e3a85b8ae854e2a9cc4' }]);
+  });
+});
+
+describe('correctiveRefFor: corrective work already open is a corrective assignment (reviewer finding F5)', () => {
+  const f = { key: 'PUBLISHED_UNREFEREED:wst_5e3a85b8ae854e2a9cc4:PLAN', code: 'PUBLISHED_UNREFEREED', goalId: 'wst_5e3a85b8ae854e2a9cc4' };
+  it("reads the improvement loop's failure-memory blocker on the finding's goal and code, any attempt", () => {
+    expect(correctiveRefFor(f, [{ id: 'imp_a', weaknessKey: 'FAILURE:wst_5e3a85b8ae854e2a9cc4:UNFAMILIAR:PUBLISHED_UNREFEREED' }])).toBe('imp_a');
+    expect(correctiveRefFor(f, [{ id: 'imp_b', weaknessKey: 'FAILURE:wst_5e3a85b8ae854e2a9cc4:M-LOST-HANDOFF:PUBLISHED_UNREFEREED#2' }])).toBe('imp_b');
+    expect(correctiveRefFor(f, [{ id: 'imp_c', weaknessKey: `COORDINATOR:${f.key}` }])).toBe('imp_c');
+  });
+  it('another goal, another code, or nothing open is no assignment', () => {
+    expect(correctiveRefFor(f, [])).toBeNull();
+    expect(correctiveRefFor(f, [{ id: 'x', weaknessKey: 'FAILURE:wst_other:UNFAMILIAR:PUBLISHED_UNREFEREED' }])).toBeNull();
+    expect(correctiveRefFor(f, [{ id: 'y', weaknessKey: 'FAILURE:wst_5e3a85b8ae854e2a9cc4:UNFAMILIAR:STALE_LEASE' }])).toBeNull();
+    expect(correctiveRefFor({ ...f, goalId: null }, [{ id: 'z', weaknessKey: 'FAILURE:null:UNFAMILIAR:PUBLISHED_UNREFEREED' }])).toBeNull();
+  });
+  it('an aged acknowledgement whose corrective work is open is not escalated', () => {
+    const open = [{ id: 'imp_a', weaknessKey: 'FAILURE:wst_5e3a85b8ae854e2a9cc4:UNFAMILIAR:PUBLISHED_UNREFEREED' }];
+    expect(agedAcknowledgements([ack({ correctiveRef: correctiveRefFor(ack(), open) })], ACKNOWLEDGEMENT_SLA_MS, NOW)).toEqual([]);
   });
 });
