@@ -22,7 +22,14 @@
  *         the portfolio basis is COVERAGE and planReady's EVIDENCE_FOR_ASSUMPTIONS refuses (`domain/planReady.ts`);
  *       calibration — the quant portfolio's defensible range (`quant/portfolio.ts`), unavailable while an input fails
  *         validation; and §95's measured record, read from `goal_plan_readings` × `goal_outcomes` (earlier accepted
- *         plans and what they achieved). Without that record a plan with every link established stays CANDIDATE_ONLY.
+ *         plans and what they achieved). Without that record a plan with every link established stayed CANDIDATE_ONLY.
+ *
+ * Cause (repair F2): `judgeAcceptance` (server/services/goals/plan.ts, the MEASURED_RECORD branch,
+ *   `recordMeets = !!m && …`) demanded §95's record even when the goal's words require no likelihood — where, by
+ *   F-04 (`RECOMMENDATION_POLICY.requiredProbability`), a plan qualifies on structural soundness and only reports its
+ *   probability. No Brain starts with ten finished accepted plans, so a production goal could never be accepted. The
+ *   second case reproduces production's state (no goal_plan_readings, no goal_outcomes) and is accepted on structure
+ *   once the evidence is filed; the next two show conversion and a stated likelihood still hold it back.
  *     Economics, price, market volume and current demand are research-answerable. The last describe block shows each
  *     of them, one at a time, through the writer a finished evidence search uses (`writeEvidenceAnswerOrWhy`, called
  *     by `applyResearchAnswers`): the link it answers is open before and established on the next reading.
@@ -166,23 +173,64 @@ describe('a plan read NEEDS_EVIDENCE is read again once its missing evidence exi
     expect((after.portfolio?.missing ?? []).join(' ')).toMatch(/calibration is unavailable/);
   }, 120_000);
 
-  it('without a measured record of plans like it, the fully evidenced plan stays a candidate: the evidence is absent, not ignored', async () => {
+  it('without a measured record of plans like it — production\'s state — the plan is ACCEPTED on structure once the evidence is filed', async () => {
+    // No goal_plan_readings or goal_outcomes rows: production's state when gpr_caf077d2…, gpr_50b4afdf… and
+    // gpr_0f21f456… read NEEDS_EVIDENCE — no Brain has ten finished accepted plans when it starts. The goal's words state
+    // no likelihood, so §95's record is reported, not required (F-04). Conversion is answered by the buyer's own written
+    // acceptance, recorded through the journey repository as an operation records it — not a planner row.
     await proveCapabilities();
-    const o = await playWithoutCosts('Agreed monthly reports', 400_000);
+    const o = await playWithoutCosts('Monthly reports', 400_000);
     await insertAgreement({ projectId, opportunityId: o.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-9', recordedBy: 'PERSON', requestKey: `agree-${o.id}` });
     const id = await goal(1_000_000);
+    expect(await getDb().get<{ n: number }>('SELECT COUNT(*) AS n FROM goal_outcomes')).toMatchObject({ n: 0 });
+    expect(await getDb().get<{ n: number }>('SELECT COUNT(*) AS n FROM goal_plan_readings')).toMatchObject({ n: 0 });
+
     const before = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(before.verdict).toBe('NEEDS_EVIDENCE');
+    expect(before.acceptance.status).not.toBe('ACCEPTED');
     expect(missingLinks(before)).toContain('ECONOMICS');
+    expect(before.measuredChance).toBeNull();
 
     await fact(o, 'directCosts', '$20');
     const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
-    // The filed evidence was read: the link it answers is established on the very next reading.
     expect(missingLinks(after)).not.toContain('ECONOMICS');
-    // What still stands between it and acceptance is the measured record, which no research fact supplies.
-    expect(after.measuredChance?.lowerBound ?? 0).toBeLessThan(0.9);
-    expect(after.acceptance.status).not.toBe('ACCEPTED');
-    expect(after.verdict).toBe('NEEDS_EVIDENCE');
-    expect((await notifyPlanReady(id, after)).status).toBe('NOT_READY');
+    expect(after.measuredChance).toBeNull();
+    expect(after.acceptance.required).toBeNull();
+    expect(after.acceptance.status).toBe('ACCEPTED');
+    // Accepted on structure: no probability is claimed, and the sentence says why none is stated.
+    expect(after.acceptance.probability).toBeNull();
+    expect(after.acceptance.sentence).toMatch(/requires no likelihood/);
+    expect(after.integrity ?? []).toEqual([]);
+    expect(after.verdict).toBe('RECOMMENDABLE');
+  }, 120_000);
+
+  it('the bar is not lowered: with no record and conversion unmeasured, the costed plan stays NEEDS_EVIDENCE', async () => {
+    await proveCapabilities();
+    const o = await playWithoutCosts('Monthly reports', 400_000);
+    await fact(o, 'directCosts', '$20');
+    const id = await goal(1_000_000);
+    const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    // Nobody knows how many buyers would agree: conversion is evidence absent, and structure is not complete without it.
+    expect(missingLinks(reading)).toContain('CONVERSION');
+    expect(missingLinks(reading)).not.toContain('ECONOMICS');
+    expect(reading.acceptance.status).not.toBe('ACCEPTED');
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+    expect((await notifyPlanReady(id, reading)).status).toBe('NOT_READY');
+  }, 120_000);
+
+  it('a goal that states a required likelihood still needs the measured record: structure alone does not meet a stated 90%', async () => {
+    await proveCapabilities();
+    const o = await playWithoutCosts('Monthly reports', 400_000);
+    await insertAgreement({ projectId, opportunityId: o.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-9', recordedBy: 'PERSON', requestKey: `agree-${o.id}` });
+    const g = await createWorkstream({ projectId, title: 'Collect cash fast', intent: 'Collect settled cash within the window with a 90% chance of reaching the target.', purpose: 'REVENUE_DIRECT', createdByUserId: userId });
+    await setTerms(g.id, { dueAt: inDays(30), ownerUserId: userId }, `person:${userId}`);
+    expect((await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'SETTLED_CASH', amountCents: 1_000_000, currency: 'USD', projectId, capitalCeilingCents: null, hoursCeiling: 200, now: new Date(now.getTime() - 60_000) })).ok).toBe(true);
+    await fact(o, 'directCosts', '$20');
+    const reading = (await readGoalPlan({ goalId: g.id, evaluations: 2_000 }))!;
+    expect(missingLinks(reading)).not.toContain('ECONOMICS');
+    expect(reading.acceptance.required).toBe(0.9);
+    expect(reading.acceptance.status).not.toBe('ACCEPTED');
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
   }, 120_000);
 });
 
