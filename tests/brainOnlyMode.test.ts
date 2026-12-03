@@ -307,7 +307,7 @@ describe('the assignment query enforces it', () => {
     if (answer.assigned) expect(answer.assignment.binId).toBe(goalBin);
   });
 
-  it('admits the planning path’s review and verification of an owner-directed goal’s plan, and no other goal’s (2026-11-27 journey 1)', async () => {
+  it('admits the planning path’s review and verification of a live goal’s plan, and no other work on it (2026-11-27 journey 1)', async () => {
     const owner = await createUser({ email: `pr-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' });
     const now = new Date().toISOString();
     const insert = (id: string, ownerId: string | null) => getDb().run(
@@ -321,13 +321,109 @@ describe('the assignment query enforces it', () => {
     const item = (workType: string, goalId: string) => ({ bin_id: null, orchestration_id: null, project_id: play.project.id, work_type: workType, payload: JSON.stringify({ goalId, revisionId: 'rev_x' }) });
     expect(await workItemPurposeAdmits(item('PLAN_REVIEW', 'wst_0e0a1a7e0000000000000a01'))).toBe(true);
     expect(await workItemPurposeAdmits(item('PLAN_VERIFY', 'wst_0e0a1a7e0000000000000a01'))).toBe(true);
-    // A goal nobody owns (one a connector's worker created) is not owner-directed: its review is held back.
-    expect(await workItemPurposeAdmits(item('PLAN_REVIEW', 'wst_0e0a1a7e0000000000000a02'))).toBe(false);
+    // A goal nobody owns (one a connector's worker created) is not owner-directed, but its planning is still
+    // Brain-improvement work (2026-12-03, the planning glass ball): its review is admitted too.
+    expect(await workItemPurposeAdmits(item('PLAN_REVIEW', 'wst_0e0a1a7e0000000000000a02'))).toBe(true);
     // The exception is the planning items' alone: any other bin-less work on that goal's play project stays denied.
     expect(await workItemPurposeAdmits(item('SOMETHING_ELSE', 'wst_0e0a1a7e0000000000000a01'))).toBe(false);
     // Paused, the owner-directed goal's review goes back to waiting like the rest of its work.
     await getDb().run("UPDATE workstreams SET paused_at = ?, paused_reason = 'test' WHERE id = ?", [now, 'wst_0e0a1a7e0000000000000a01']);
     expect(await workItemPurposeAdmits(item('PLAN_REVIEW', 'wst_0e0a1a7e0000000000000a01'))).toBe(false);
+  });
+
+  it('hands a targetless, ownerless live goal’s planning bin to a routine, and still not its research (production 2026-12-03)', async () => {
+    /*
+     * Starter goals wst_b3f29a77575b4a13bcd3 and wst_df34a1375d9a48fe9384 — no numeric target, no recorded owner —
+     * had PLAN_CONTINUE "construct the first revision" items QUEUED for 16 hours with 0 attempts beside 11 idle
+     * routines: their bin (kind PLAN_REVIEW, goal_id set) was refused by `purposeAdmitsSql`, which admitted a play
+     * project's bin only through `ownerDirectedGoalBinSql`, and that requires owner_user_id and a target.
+     */
+    const goalId = 'wst_0e0a1a7e0000000000000c01';
+    const now = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO workstreams (id, project_id, title, intent, purpose, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [goalId, play.project.id, 'Starter goal', 'Plan an unfamiliar objective', 'REVENUE_DIRECT', now, now],
+    );
+    const planning = await createBin({
+      projectId: play.project.id,
+      goalId,
+      kind: 'PLAN_REVIEW',
+      title: `Continue planning: 1 action(s) on goal ${goalId}`,
+      objective: 'construct the first revision',
+      manifest: {
+        objective: 'construct the first revision',
+        why: 'the goal has no plan yet',
+        independentOf: [],
+        lineage: { projectId: play.project.id, layerId: null, goal: null, orchestrationId: null },
+        units: [],
+        acceptableSources: ['brain_planning_state and brain_planning_context for the goal'],
+        excludedSources: [],
+        evidence: ['one revision'],
+        outputs: ['one brain_planning_submit_revision'],
+        authorizedActions: ["claim the bin's one item with brain_bin_next_item"],
+        prohibitedActions: ['spending'],
+        budgetUnits: 1,
+        retry: { maxAttempts: 6, backoffSeconds: 60 },
+        stoppingConditions: ['the item is complete'],
+      } as BinManifest,
+      completionContract: 'PLAN_REVIEW_V1',
+      workloadClass: 'RESEARCH_PLAN_REVIEW_V1',
+      maxAttempts: 6,
+      priority: 9,
+      ready: true,
+      createdByType: 'SYSTEM',
+      createdById: 'session-planning',
+    });
+    expect(planning.purpose).toBe('PLAY_RESEARCH');
+    const continueItem = await enqueueWork({ projectId: play.project.id, binId: planning.id, workType: 'PLAN_CONTINUE', payload: { goalId, revisionId: null, actions: [{ key: 'CONSTRUCT_PLAN' }] }, requiredScopes: ['project:read', 'queue:complete'], createdByType: 'SYSTEM', createdById: 'session-planning' });
+    const asItem = { bin_id: planning.id, orchestration_id: null, project_id: play.project.id, work_type: 'PLAN_CONTINUE', payload: continueItem.payload };
+    // Its research packet, linked to the same goal, is not planning: §84 still holds it back.
+    const research = await bin(play.project.id, 'Who buys this product, and at what price', 3);
+    const layer = await play.layerByName('Discovery Logic');
+    const run = await createRun({ projectId: play.project.id, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'q' });
+    const packet = await createOrchestration({ projectId: play.project.id, layerId: layer.id, runId: run.id, title: 'q', assignment: 'q', provider: 'WORKER', autoApprove: false });
+    await getDb().run('UPDATE bins SET orchestration_id = ? WHERE id = ?', [packet.id, research]);
+    await getDb().run(
+      `INSERT INTO workstream_links (id, workstream_id, kind, ref, relation, recorded_by, created_at)
+       VALUES ('wsl_starter_packet', ?, 'PACKET', ?, 'PURSUES', 'BRAIN', ?)`,
+      [goalId, packet.id, now],
+    );
+
+    expect(await brainOnlyMode()).toBe(true);
+    expect(await binPurposeAdmits(planning.id)).toBe(true);
+    expect(await workItemPurposeAdmits(asItem)).toBe(true);
+    expect(await binPurposeAdmits(research)).toBe(false);
+    expect(await workItemPurposeAdmits({ bin_id: research, orchestration_id: null, project_id: play.project.id })).toBe(false);
+    const claimable = await getDb().all<{ id: string }>(`SELECT id FROM bins WHERE state = 'READY' AND ${purposeAdmitsSql('bins.')}`, []);
+    expect(claimable.map((r) => r.id)).toEqual([planning.id]);
+
+    // Paused, its planning goes back to waiting with the rest of its work.
+    await getDb().run("UPDATE workstreams SET paused_at = ?, paused_reason = 'test' WHERE id = ?", [now, goalId]);
+    expect(await binPurposeAdmits(planning.id)).toBe(false);
+    expect(await workItemPurposeAdmits(asItem)).toBe(false);
+    const negated = await getDb().get<{ n: number | string }>(`SELECT COUNT(*) AS n FROM bins WHERE id = ? AND NOT ${purposeAdmitsSql('')}`, [planning.id]);
+    expect(Number(negated?.n)).toBe(1);
+    // Cancelled, the same.
+    await getDb().run('UPDATE workstreams SET paused_at = NULL, cancelled_at = ? WHERE id = ?', [now, goalId]);
+    expect(await binPurposeAdmits(planning.id)).toBe(false);
+
+    // Live again: the routine's own check-in is handed the planning bin, not the research.
+    await getDb().run('UPDATE workstreams SET cancelled_at = NULL WHERE id = ?', [goalId]);
+    // A routine serves the RESEARCH family (`research:write`) a planning bin's class is in, and reads the project.
+    const base = routine();
+    const researcher = { ...base, memberships: base.memberships.map((m) => ({ ...m, scopes: [...m.scopes, 'research:write', 'project:read'] })) } as Principal;
+    const answer = await checkIn({ principal: researcher, workerId });
+    expect(answer.assigned).toBe(true);
+    if (!answer.assigned) return;
+    expect(answer.assignment.binId).toBe(planning.id);
+    // And the drain hands it the PLAN_CONTINUE item rather than refusing it and handing the bin back.
+    const next = await nextItemInBin({
+      principal: researcher,
+      workerId,
+      proof: { binId: answer.assignment.binId, leaseId: answer.assignment.leaseId, leaseGeneration: answer.assignment.leaseGeneration, workerId },
+    });
+    expect(next.held).toBe(true);
+    if (next.held) expect(next.item?.workItemId).toBe(continueItem.id);
   });
 
   it('reaches the goal’s research through a mission the goal links, as the goal model does', async () => {
