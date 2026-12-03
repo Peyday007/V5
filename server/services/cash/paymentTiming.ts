@@ -87,15 +87,39 @@ const UNKNOWN_READING: PaymentTimingReading = { timing: 'UNKNOWN', basis: 'no pa
 export function timingOfText(text: string | null | undefined, basis: string, award = true): PaymentTimingReading {
   const t = (text ?? '').trim();
   if (!t) return UNKNOWN_READING;
-  const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
-  const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
-  // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
-  // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
+  // A text naming an award is paid on the award's completion whatever else it says.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
-  if (before) return { timing: 'PREPAID', basis: `${basis} states payment before delivery ("${before[0]}")`, share: statedPrepaidShare(t) };
+  // Check for prepaid terms first, but ignore them if negated.
+  const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  if (before && !isNegated(t, before.index!, before[0])) {
+    return { timing: 'PREPAID', basis: `${basis} states payment before delivery ("${before[0]}")`, share: statedPrepaidShare(t) };
+  }
+  // Where evidence says both, ARREARS holds: a conflicting term is never read in the plan's favour.
+  // Check after only if there's no valid prepaid term (either no before match, or it was negated).
+  const after = AFTER_DELIVERY_TERMS.exec(t);
   if (after) return { timing: 'ARREARS', basis: `${basis} states payment after delivery ("${after[0]}")` };
   return UNKNOWN_READING;
+}
+
+/**
+ * Check if a matched term is negated by patterns like "not accepted", "no deposit", etc.
+ * E.g., "no deposit" or "not accepted" should not be treated as prepayment.
+ */
+function isNegated(text: string, matchIndex: number, matchedTerm: string): boolean {
+  // Check for negation patterns that negate prepayment terms
+  // "is not accepted" negates "in advance"
+  // "No deposit" negates "deposit"
+  // "not required" negates "deposit"
+  const before = text.slice(0, matchIndex).toLowerCase();
+  const after = text.slice(matchIndex + matchedTerm.length).toLowerCase();
+  
+  // Check for "not accepted" or "not required" after the match (for "in advance")
+  if (/\bnot\s+(?:accepted|required)\b/.test(after)) return true;
+  // Check for "no" before the match (for "deposit")
+  if (/\bno\s+/.test(before)) return true;
+  
+  return false;
 }
 
 /** Several readings of one buyer population as one: ARREARS if any says so, PREPAID only if one does and none says otherwise. */
