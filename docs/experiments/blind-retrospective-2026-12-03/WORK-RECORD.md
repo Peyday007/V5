@@ -45,3 +45,7 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   exclusions). With n(CORRECTED)=4 < 8 the pre-registered outcome would be INCONCLUSIVE, so collection continues over
   exactly those 47 (frame completion, no rule change). Fallback carrier armed: `trig_01Lq9PNymWxsG4nSgpd3Wi8v`, fresh
   session 12:40Z, takes over only if this log is >75 min stale. Next: collectors C/D over the 47; then evaluator.
+- 09:50Z: collectors C (24 sessions) and D (23) started over exactly the budget-uncollected frame sessions, in
+  fixed order. Blind evaluator batch 1 started on A01–B09 in an isolated scratch folder holding only the brief and
+  packet copies (no labels reachable by instruction). Owner re-sent the overnight addendum verbatim at ~09:45Z (same
+  text; no new requirement).
