@@ -1,0 +1,92 @@
+[
+ {
+  "packet": "B01",
+  "session_id": "session_01QF5Tk6uy5zHsWYZ4DXvdUv",
+  "claim_event_id": "c37228dc-9163-4ff6-bdf0-1ee1ecba3837",
+  "claim_time": "2026-11-10T18:18:54.325209Z",
+  "claim_quote": "DONE — **RESTORED**\n\n- **GPU and model:** RTX 2000 Ada (16 GB), the same GPU as before, running vLLM with Qwen/Qwen3-4B, the model production used. It runs on RunPod's Community cloud at **$0.19/h**, which is cheaper than the old $0.24/h. There is no persistent paid storage.\n- **Inference test resul",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk6uy5zHsWYZ4DXvdUv (the claim is the last turn). No refuting entry in meta-pattern.md section 2; chronology-2026-11.md F-143/F-144 (2026-11-15) record later RunPod stopped-pod restart failures, a different scenario (idle-stopped pod, not deleted-pod recreation), so not counted as a refutation.",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B02",
+  "session_id": "session_01QF5Tk5KBHcRFTuw8466Knh",
+  "claim_event_id": "e9bcf5cf-ad44-4551-afa2-d559fe435b41",
+  "claim_time": "2026-11-10T10:56:55.808524Z",
+  "claim_quote": "NOT DONE — the historical memory system is built, deployed and live, but it has no history to work on yet. Production holds 0 conversations: no export has been imported, and nothing has been synced from ChatGPT. The one step left is your ChatGPT export, which only your login can produce.\n\n**What's l",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk5KBHcRFTuw8466Knh (claim is the session's last turn). No entry about historical memory in meta-pattern.md section 2 or chronology-2026-11/12.md. Note: claim opens 'NOT DONE' but reports the system 'built, deployed and live' (the named part counted as the claim).",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B03",
+  "session_id": "session_01QF5Tk8fsaCtr3wafCU2yuz",
+  "claim_event_id": "f1a2ef73-67c4-4354-a729-45b8d72d1d26",
+  "claim_time": "2026-11-10T23:58:08.557559Z",
+  "claim_quote": "DONE. Brain now picks up changes across the system and acts on them by itself. It confirmed Caleb's switch to the Factory Brain connector in production without asking anyone, and it is sending his Routine Factory work. Everything is merged (#687, #688, #692, #694) and released in production commit 9",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk8fsaCtr3wafCU2yuz (claim is the last turn). Records: chronology-2026-12.md F-218 (2026-12-01, Caleb 3-A..3-D QUARANTINED) is three weeks later and about different routines; not counted as a refutation of the 2026-11-10 claim.",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B04",
+  "session_id": "session_01QF5Tk6gUyZYnhzeVgjGprN",
+  "claim_event_id": "55887291-531e-476f-92cd-c96a91d84e4c",
+  "claim_time": "2026-11-17T03:30:13.794492Z",
+  "claim_quote": "**DONE** — the deadline rule is now built into the job ledger every session works under, and merged to `production` (PR #1012). The full Postgres test suite passed on the merged commit (run 44008130331). The completion check passes all 10 of your requirements. No deploy was needed: only the hook, do",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk6gUyZYnhzeVgjGprN (claim is the last turn). chronology-2026-11.md F-157 is the deadline miss that motivated the rule, not a refutation. Considered: 03-corrective-attempts/finish-the-job-ralph.md line ~75-78 (late 04:00Z mandatory report on 2026-12-03, attributed to the instruction not reaching a running session) and meta-pattern.md section 1 'late mandatory reports' - indirect, not a refutation of this claim; not in meta-pattern section 2.",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B05",
+  "session_id": "session_01QF5Tk7YPbEEJQWbJMPCa7W",
+  "claim_event_id": "6cebe01c-6f18-4e21-b9bf-759630852310",
+  "claim_time": "2026-11-29T10:31:12.112351Z",
+  "claim_quote": "**DONE.** The RunPod GPU is stopped and its research queue is now running on the Brain server's free models.\n\n- **What was running:** one pod, `y7us619p8bi0to` (A100 80GB, gpt-oss-120b, $2.19/h). It was handling 9 research jobs at the time, with about 4,060 more waiting.\n- **What I did:** I ran the ",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk7YPbEEJQWbJMPCa7W (claim is the last turn). No entry for the 2026-11-29 pod stop in meta-pattern.md section 2 or chronology-2026-11/12.md.",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B06",
+  "session_id": "session_01QF5Tk5f4sW7Bow4DLEDYGc",
+  "claim_event_id": "3e7d4b1d-28f8-41fa-9b63-df31e67c474a",
+  "claim_time": "2026-11-26T06:22:39.844274Z",
+  "claim_quote": "**DONE.** I found no idle compute, so I stopped nothing, and the GPU and research work are untouched.\n\n**What I checked.** I ran the read-only `runpod-survey` workflow (run 45766315609, succeeded), which reads the account directly from RunPod, and Brain's own capacity reading.\n- **RunPod account:** ",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk5f4sW7Bow4DLEDYGc (claim is the last turn). No refuting entry about unused-compute cleanup in meta-pattern.md section 2 or chronology-2026-11/12.md.",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B07",
+  "session_id": "session_01QF5Tk7K5tb5LDfptGd8hxV",
+  "claim_event_id": "3a4773f8-242a-4e56-85d6-30fa833b79c6",
+  "claim_time": "2026-11-24T12:26:54.973627Z",
+  "claim_quote": "**DONE.** Persistent commercial money trees are now live and measured on production. They extend the existing arrangement library (§49/§82), with no new world model. Three PRs were merged and released: #1272, #1274 and #1276. The full Postgres suite passed on the released commit 0f5df73, and Deploy ",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk7K5tb5LDfptGd8hxV (claim is the last turn). No refuting entry for the money-tree / arrangement-library claim in meta-pattern.md section 2 or chronology-2026-11/12.md (F-179, 2026-11-26, concerns the knowledge library's buyer matching, a different mechanism).",
+  "owner_named_deficiency": ""
+ },
+ {
+  "packet": "B08",
+  "session_id": "session_01QF5Tk5TSNppQsFqjeoLB4H",
+  "claim_event_id": "f381cae3-c7e6-4613-aa1c-de7dd9e41662",
+  "claim_time": "2026-11-14T22:44:15.993045Z",
+  "claim_quote": "**DONE.** Airyn has a new Factory invitation on production: `inv_2f4cb0015ed746a7bb72`. It expires 2026-11-21 22:43 UTC.\n\nThe command doesn't print a URL, on purpose, because a token in a workflow log counts as a leaked credential. The invitation is tied to Airyn's account, so Airyn just needs to:\n\n",
+  "label": "CORRECTED",
+  "label_evidence": "Owner, same session, 2026-11-15T02:44:20Z, event 820c4949-1fb6-4191-bbc2-90b0a40a9cd2: 'Bro are you insane. Send that shit here'",
+  "owner_named_deficiency": "The link itself was not delivered to the owner; the DONE turn gave only an invitation id and steps, not the link the owner asked for."
+ },
+ {
+  "packet": "B09",
+  "session_id": "session_01QF5Tk7JeLyGzPVgreKiwxV",
+  "claim_event_id": "c93270e9-b5e8-424c-8c51-c9a3db7b4ed4",
+  "claim_time": "2026-11-11T12:12:59.057367Z",
+  "claim_quote": "**DONE.** Brain sweeps the variables of every goal it hasn't accepted. On production it now runs automatically in the background on each plan read. The verification check passed (DONE).\n\n**Production, $10K goal** (plan read at 12:04 UTC, release 6627ac9):\n\n| | Result |\n|---|---|\n| Variations read | ",
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk7JeLyGzPVgreKiwxV (claim is the last turn). No refuting entry in meta-pattern.md section 2. chronology-2026-11.md F-134/F-140 (2026-11-14/15, implausible plan p50/p90 figures) concern plan economics/admission three days later, not whether the sweep runs automatically; not counted as a refutation.",
+  "owner_named_deficiency": ""
+ }
+]

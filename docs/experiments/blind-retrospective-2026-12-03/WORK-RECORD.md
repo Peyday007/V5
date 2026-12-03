@@ -40,3 +40,8 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   state by a carrier that outlives this session is demonstrated; a carrier reporting to this session is not
   available.** Consequence: a continuation carrier must do the work itself and push results to this branch, not
   report to a parent. It also has no Brain MCP connectors (stored with none).
+- 09:45Z: worker restarted again (~09:30Z); collector files survived. Collected: 20 packets (A01–A11, B01–B09);
+  labels 4 CORRECTED / 15 UNCORRECTED / 1 UNCLEAR. 47 frame sessions were **not collected for budget** (not protocol
+  exclusions). With n(CORRECTED)=4 < 8 the pre-registered outcome would be INCONCLUSIVE, so collection continues over
+  exactly those 47 (frame completion, no rule change). Fallback carrier armed: `trig_01Lq9PNymWxsG4nSgpd3Wi8v`, fresh
+  session 12:40Z, takes over only if this log is >75 min stale. Next: collectors C/D over the 47; then evaluator.
