@@ -29,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chatFor } from '../../server/services/cheap/modelBench.ts';
+import { guardLane, laneFields, resolveLane } from './lane.ts';
 import { runAgent } from './agent.ts';
 import { admit, settle, type AssignmentRecord } from './assignment.ts';
 import { ROUTE_CAPABILITY } from './systems.ts';
@@ -318,7 +318,6 @@ export function choose(failures: BenchFailure[], delivered: Set<string>, tried: 
 }
 
 async function main(): Promise<void> {
-  const { endpointFor } = await import('./run.ts');
   const lanes = (arg('lanes') ?? 'gpu,free').split(',').filter((l) => l === 'gpu' || l === 'free');
   const concurrent = Math.max(1, Math.min(3, Number(arg('concurrent') ?? 2)));
   const methods = (arg('methods') ?? 'A,B').split(',').filter((m): m is 'A' | 'B' => m === 'A' || m === 'B');
@@ -495,12 +494,13 @@ async function main(): Promise<void> {
   report('RUNNING', outcomes.map((o) => `${o.caseId} (${o.lane}/${o.method}): ${o.corrected ? `corrected, branch ${o.branch}` : 'not corrected'}`).join('; ') + `. Open: ${state.filter((x) => !x.state.startsWith('DELIVERED')).length} of ${state.length} failing cases.`, baseline);
 
   async function engineerOne(next: BenchFailure, lane: string, method: 'A' | 'B'): Promise<{ caseId: string; lane: string; method: string; corrected: boolean; branch: string | null }> {
-    const endpoint = endpointFor(lane);
-    if (lane === 'gpu' && process.env['RUNPOD_API_KEY']?.trim()) {
-      const { findPod } = await import('../../server/services/cheap/runpodRestore.ts');
-      const pod = await findPod({ apiKey: process.env['RUNPOD_API_KEY']!.trim(), oldUrl: endpoint.url }).catch(() => null);
-      if (pod) endpoint.url = pod.url;
-    }
+    // Found the way Brain finds its pod, proven on /v1/models before any work; a lane that does not answer is skipped
+    // this tick and not recorded as a tried method (the method was never tried).
+    const resolved = await resolveLane(lane);
+    const endpoint = resolved.endpoint;
+    console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'LANE', case: next.id, ...laneFields(resolved), url: endpoint.url, ok: resolved.ok, reason: resolved.reason, notes: resolved.notes })}`);
+    if (!resolved.ok) return { caseId: next.id, lane, method, corrected: false, branch: null };
+    const guard = guardLane(resolved, { callDeadlineMs: 300_000, breakerAfter: 4 });
     const earlier = rejectedFeedback.get(next.id);
     const problem = earlier ? `${problemOf(next)} An earlier change was rejected: ${earlier}. Fix that as well.` : problemOf(next);
     console.log(`ENGINEERING-WATCH ${JSON.stringify({ phase: 'SELECT', case: next.id, lane, method, problem })}`);
@@ -517,7 +517,7 @@ async function main(): Promise<void> {
     // 3-4. ENGINEER and VERIFY on a fresh worktree.
     const dir = prepareWorktree(checkout, ref, next.id);
     const pseudo: EngineeringCase = { id: next.id, group: 'brain', category: `WATCH:${next.cls}`, outcome: problem, truth: { files: [], keywords: [] }, workspace: {}, hidden: '' };
-    const run = await runAgent(pseudo, dir, chatFor(endpoint, fetch, 300_000), {
+    const run = await runAgent(pseudo, dir, guard.chat, {
       maxAttempts: 3,
       maxTurnsPerAttempt: 45,
       largeRepo: true,
