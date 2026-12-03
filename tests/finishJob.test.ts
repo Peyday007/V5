@@ -406,8 +406,15 @@ describe('arming, cancelling and surviving a restart', () => {
     // Third review: the guards refused ordinary reads, and missed these writes.
     const T = `/root/.claude/projects/-home-user-V5/${SID}.jsonl`;
     const g = (command: string) => hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }).code;
-    for (const read of [`grep -c user ${T} 2>/dev/null`, `jq -c .type ${T} 2>&1 | head`, `cp ${T} /tmp/copy.jsonl`, `node -e "[1].map((x) => x)" ${T}`, 'printenv CLAUDE_CODE_SESSION_ID', 'git commit -m "note: CLAUDE_CODE_SESSION_ID= is refused"']) expect(g(read), read).toBe(0);
-    for (const write of [`ln -sf /tmp/x ${T}`, `perl -pi -e s/a/b/ ${T}`, `cat x > ${T}`, `rm ${T}`, 'unset CLAUDE_CODE_SESSION_ID; npm run trial', 'env -u CLAUDE_CODE_SESSION_ID npm run trial']) expect(g(write), write).toBe(2);
+    // Review 4: a list of write forms is never complete, so the guard lists read forms (a reader may name the
+    // directory; nothing may redirect into it) and the variable may only be printed.
+    for (const read of [`grep -c user ${T} 2>/dev/null`, `jq -c .type ${T} 2>&1 | head`, `tail -n 3 ${T} | wc -l`, 'printenv CLAUDE_CODE_SESSION_ID', 'echo $CLAUDE_CODE_SESSION_ID', 'git commit -m "trial fixes"']) expect(g(read), read).toBe(0);
+    for (const write of [
+      `ln -sf /tmp/x ${T}`, `perl -pi -e s/a/b/ ${T}`, `cat x > ${T}`, `printf x 1>${T}`, `cat x &>${T}`, `rm ${T}`, `cp ${T} /tmp/copy.jsonl`,
+      'mv /tmp/a.jsonl /root/.claude/projects/-home-user-V5/', 'cp -t /root/.claude/projects/-home-user-V5/ /tmp/a.jsonl', `node -e "require('fs').appendFileSync('${T}', 'x')"`,
+      'unset CLAUDE_CODE_SESSION_ID; npm run trial', 'env -u CLAUDE_CODE_SESSION_ID npm run trial', 'bash -c "CLAUDE_CODE_SESSION_ID=x npm run trial"',
+      `eval 'CLAUDE_CODE_SESSION_ID=x npm run trial'`, `node -e "process.env.CLAUDE_CODE_SESSION_ID='x'"`, 'git commit -m "CLAUDE_CODE_SESSION_ID= note"',
+    ]) expect(g(write), write).toBe(2);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {

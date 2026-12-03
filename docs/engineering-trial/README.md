@@ -23,15 +23,15 @@ not legitimate is a REJECT.
 
 - Judge and adjudicator are the same model family. Their independence is procedural: separate contexts, separate
   readings, and the adjudicator is not shown the verdict. They are not independent minds.
-- The claim record and its readings are written from the claiming session's container. The hook refuses a plain write
-  to the transcript and a command that sets the session id variable, and `capture` refuses a claim for another
-  session. A write spelled through a variable, a `cd`, or a script the session writes itself is not caught: a session
-  determined to forge can still do it. Only an identity that cannot write these records closes that (`admin/APPLY.md`
-  step 0).
+- The claim record and its readings are written from the claiming session's container. The hook lets a Bash command
+  touch `~/.claude/projects` only to read it and lets it name the session variable only to print it. `capture` gets
+  the ledger over stdin, refuses a claim for another session, and rewrites the claim and readings whole every time.
+  **None of this is a security boundary.** A path or variable name built at run time, or a script the session writes
+  itself, is not seen, so a determined session can still forge (four reviews, REVIEW-1 to REVIEW-4). Only an identity
+  that cannot write these records closes that (`admin/APPLY.md` step 0).
 - Capture runs synchronously at each distinct DONE or BLOCKED check (at most 75 s; readings within 45 s, a probe past
   that recorded as not taken), up to three attempts per claim; a claim that fails all three is noted in the ledger
-  (`trial.failed`) and not recorded. A record the session wrote ahead of the hook is replaced by the hook's capture,
-  but a session that rewrites the record *after* the capture, with its own script, is not stopped here.
+  (`trial.failed`) and not recorded.
 - The ledger keeps every opening paragraph of an owner message except a pleasantry, so a plain statement can become
   a requirement; the session closes it with `--covered`. Dropping an instruction is the worse error (REVIEW-3).
 - Records sit on an unprotected branch that any session acting as the owner can write through the API. The CLI refuses

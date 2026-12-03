@@ -564,11 +564,11 @@ function captureClaim(l, g) {
     // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
     const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
     const owner = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
-    const tmp = path.join(os.tmpdir(), `finish-trial-${process.pid}-${Date.now()}.json`);
-    fs.writeFileSync(tmp, JSON.stringify({
+    // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
+    const input = JSON.stringify({
       ...l, owner,
       git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
-    }));
+    });
     // Synchronous: a DONE is usually the session's last check, so a capture left running in the background could fail
     // with nobody left to see or retry it (re-verification, 2026-12-03). DONE and BLOCKED checks are rare; the cost is
     // one capture's GitHub and production readings, once per distinct claim.
@@ -576,8 +576,7 @@ function captureClaim(l, g) {
     saveLedger(l);
     // `timeout` signals the whole process group, so npx's tsx grandchild cannot write on after the attempt is over;
     // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
-    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--attempt', String(l.trial.attempts[fp])], { cwd: root(), encoding: 'utf8', timeout: 90_000 });
-    fs.rmSync(tmp, { force: true });
+    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', '-', '--fp', fp], { cwd: root(), encoding: 'utf8', input, timeout: 90_000 });
     l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
     if (r.status === 0) l.trial.captured.push(fp);
     else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
@@ -1107,27 +1106,28 @@ function hookPreTool(e) {
   const input = e.tool_input ?? {};
   const target = String(input.file_path ?? input.notebook_path ?? '');
   const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job');
-  // The transcript: `init --force` rebuilds the owner's requirements from it, so writing it is writing them. Reading it
-  // stays allowed. A write spelled through a variable or a `cd` is not caught; this stops the plain forms.
+  // The transcript: `init --force` rebuilds the owner's requirements from it, so writing it is writing them. Four
+  // reviews (2026-12-03) showed a list of write forms is never complete, so this is a list of read forms instead: a
+  // Bash command may name a path under ~/.claude/projects only in a segment that starts with a reader, and may not
+  // redirect into that directory. Anything else is refused (the Read and Grep tools read it without Bash). A path
+  // built at run time (a variable, string concatenation) is not seen: this is a guard against the plain forms, not a
+  // security boundary (docs/engineering-trial/README.md, admin/APPLY.md step 0).
   const TRANSCRIPT = /\.claude\/projects\/[^\s'"]*\.jsonl/;
-  const T = String.raw`\S*\.claude/projects/\S*\.jsonl['"]?`;
-  const writesTranscript = (c) =>
-    TRANSCRIPT.test(c) &&
-    [
-      new RegExp(String.raw`(?:^|[^0-9&<=>])>>?\|?\s*['"]?` + T), // a redirect into it (not 2>/dev/null, not =>)
-      new RegExp(String.raw`\btee\b[^|;&]*\s['"]?` + T), // tee onto it
-      new RegExp(String.raw`\b(?:sed|perl)\s+(?:-\S*\s+)*-\S*i\S*\b[^|;&]*` + T), // in-place edit
-      new RegExp(String.raw`\b(?:cp|mv|ln|install|rsync|dd|truncate|rm|shred)\b[^|;&]*\s['"]?` + T + String.raw`\s*(?:$|[|;&])`), // it as the last operand
-      /\b(?:writeFile|appendFile|createWriteStream)\w*\s*\(|\bopen\([^)]*['"][wa+]/, // a script writing a file, beside a transcript path
-    ].some((re) => re.test(c));
-  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate or clear.
-  const setsSession = (c) => {
-    const u = c.replace(/'[^']*'|"[^"]*"/g, '""');
-    const V = 'CLAUDE_CODE_SESSION_ID';
-    return new RegExp(String.raw`(?:^|[\s;&|(\x60])` + V + String.raw`\s*=`).test(u) || // VAR=… before a command
-      new RegExp(String.raw`(?:^|[\s;&|(\x60])(?:export|declare\s+-x|unset|typeset)\b[^;&|]*\b` + V + String.raw`\b`).test(u) ||
-      new RegExp(String.raw`(?:^|[\s;&|(\x60])env\s[^;&|]*(?:-u\s*` + V + '|' + V + String.raw`\s*=)`).test(u);
+  const PROJECTS = /\.claude\/projects\//;
+  const READER = /^(?:cat|head|tail|jq|grep|egrep|fgrep|rg|wc|ls|stat|sha256sum|md5sum|file|less|more|uniq|cut|tr|diff|cmp|xxd|od|strings|base64|echo|printf|test|\[|nl|tac|column)$/;
+  const writesTranscript = (c) => {
+    if (!PROJECTS.test(c)) return false;
+    if (/>>?\|?\s*['"]?[^\s'"|;&]*\.claude\/projects\//.test(c)) return true;
+    return c.split(/\|\||&&|[|;&\n]|\$\(|`|\(/).some((seg) => {
+      if (!PROJECTS.test(seg)) return false;
+      const word = (seg.trim().match(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S+)/)?.[1] ?? '').replace(/^.*\//, '');
+      return !READER.test(word);
+    });
   };
+  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate
+  // or clear. Likewise a list of read forms: a command may name the variable only to print it. Quoting, `bash -c`,
+  // `eval` and `process.env` all name it, so all are refused (review 4: stripping quotes let `bash -c "…"` through).
+  const setsSession = (c) => /CLAUDE_CODE_SESSION_ID/.test(c) && !/^\s*(?:printenv\s+CLAUDE_CODE_SESSION_ID|echo\s+"?\$\{?CLAUDE_CODE_SESSION_ID\}?"?)\s*$/.test(c);
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && TRANSCRIPT.test(target)) {
     return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not edited. Read it with the Read tool.';
   }
@@ -1136,10 +1136,10 @@ function hookPreTool(e) {
   }
   const command = String(input.command ?? '');
   if (tool === 'Bash' && writesTranscript(command)) {
-    return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not written. Reading it is fine.';
+    return 'FINISH-THE-JOB: a Bash command may touch ~/.claude/projects only to read it (cat, head, tail, jq, grep, rg, wc, …), and never redirect into it: the transcript holds the owner\'s words. Use the Read or Grep tool.';
   }
   if (tool === 'Bash' && setsSession(command)) {
-    return 'FINISH-THE-JOB: CLAUDE_CODE_SESSION_ID is set by the harness; a command does not restate which session it is.';
+    return 'FINISH-THE-JOB: CLAUDE_CODE_SESSION_ID is set by the harness; a command names it only to print it (printenv). Search for it with the Grep tool.';
   }
   if (tool === 'Bash' && isLedgerPath(command) && !FINISH_CLI.test(command)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish` (`npm run finish -- status` to read it).';

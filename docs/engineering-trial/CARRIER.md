@@ -14,7 +14,7 @@ that authorization. Nothing here merges, deploys, or changes production.
    - `npm ci --no-audit --no-fund` (skip it if `node_modules` exists)
 2. `npm run -s trial -- due`. This prints `{ "verdict": [ids…], "label": [ids…] }`.
 3. For each id under `verdict`, oldest first, at most 4 per run:
-   1. Readings are taken at the claim. Only if `claims/<id>/readings.json` is missing, run `npm run -s trial -- readings <id>`
+   1. Readings are taken at the claim. Only if `claims/<id>/readings.json` is missing or empty (`[]`), run `npm run -s trial -- readings <id>`
       (it refuses to replace them).
    2. Start **one fresh subagent** (the Agent tool, `general-purpose`). Its prompt is only this:
       "Follow docs/engineering-trial/JUDGE-BRIEF.md for claim `<id>`."

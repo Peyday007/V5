@@ -253,7 +253,8 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     return c;
   };
   if (cmd === 'capture') {
-    const l = JSON.parse(fs.readFileSync(flag(argv, 'ledger')!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
+    const src = flag(argv, 'ledger');
+    const l = JSON.parse(fs.readFileSync(src === '-' ? 0 : src!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
     const fp = flag(argv, 'fp');
     const owner = l.owner ?? [];
     if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
@@ -264,29 +265,23 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
     // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records.
     const c = fp ? { ...made, id: `${l.sessionId}-${fp.slice(0, 12)}` } : made;
-    // A record already at this id is kept only on the hook's own retry and only if it says exactly what this capture
-    // says. Anything else (a record the session wrote ahead of the hook, third review 2026-12-03) is replaced, and so
-    // are readings beside it. The branch's history keeps what was replaced.
+    // Every capture writes the claim and its readings whole, whatever is already at this id: a record the session wrote
+    // ahead of the hook, or between a failed attempt and its retry, never survives one (reviews 3 and 4, 2026-12-03).
+    // The branch's history keeps what was replaced. Readings are taken now, at the claim, so a fix made after it cannot
+    // make a premature claim look met; with none to take, an empty list is written, so no earlier file stands in.
     const existing = read<ClaimRecord>(s, claimPath(c.id));
-    const attempt = Number(flag(argv, 'attempt') ?? '1');
-    const same = (a: ClaimRecord, b: ClaimRecord) => JSON.stringify([a.word, a.owner, a.requirements, a.blocks, a.headSha]) === JSON.stringify([b.word, b.owner, b.requirements, b.blocks, b.headSha]);
-    const keep = existing !== null && attempt > 1 && same(existing, c);
-    if (!keep) put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (replaces a record this capture did not write)' : ''}`);
-    const claim = keep ? existing! : c;
-    // The readings are taken now, at the claim, so a fix made after it cannot make a premature claim look met.
-    let n = 0;
-    if ((!keep || !read(s, `claims/${claim.id}/readings.json`)) && !argv.includes('--no-readings') && process.env['ENGINEERING_TRIAL_OFFLINE'] !== '1') {
-      const readings = takeReadings(claim, root, now);
-      n = readings.length;
-      if (n) put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
-    }
+    put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (rewritten by the capture)' : ''}`);
+    const claim = c;
+    const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(claim, root, now);
+    const n = readings.length;
+    put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
     return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
   }
   if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
   if (cmd === 'readings') {
     const c = need(id);
     // Only for a claim captured without them; readings a verdict cites are never replaced.
-    if (read(s, `claims/${c.id}/readings.json`)) return { code: 1, out: `${c.id} already has its claim-time readings; they are never replaced` };
+    if ((read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? []).length) return { code: 1, out: `${c.id} already has its claim-time readings; they are never replaced` };
     if (read(s, `claims/${c.id}/verdict.json`)) return { code: 1, out: `${c.id} already has a verdict; readings taken after it would not be the ones it rests on` };
     const refused = notClaimant(c);
     if (refused) return { code: 1, out: refused };

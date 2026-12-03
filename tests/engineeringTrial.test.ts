@@ -234,8 +234,11 @@ describe('the CLI over a store', () => {
     main(['capture', '--ledger', file('forged.json', forged), '--fp', 'abcdef0123456789'], work, () => T0);
     const claimFile = path.join(store, 'claims', 'sess-2-abcdef012345', 'claim.json');
     expect(fs.readFileSync(claimFile, 'utf8')).toContain('Write a plan.');
-    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789', '--attempt', '2'], work, () => T0).code).toBe(0);
+    // Readings the session wrote beside its record do not survive either, even when the capture takes none (review 4).
+    fs.writeFileSync(path.join(store, 'claims', 'sess-2-abcdef012345', 'readings.json'), JSON.stringify([{ id: 'T1', ok: true, value: 'login works' }]));
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).code).toBe(0);
     expect(fs.readFileSync(claimFile, 'utf8')).not.toContain('Write a plan.');
+    expect(JSON.parse(fs.readFileSync(path.join(store, 'claims', 'sess-2-abcdef012345', 'readings.json'), 'utf8'))).toEqual([]);
     as('carrier-run-3');
     const id = 'sess-2-abcdef012345';
     fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word: 'INSUFFICIENT_EVIDENCE' }));
@@ -288,5 +291,9 @@ describe('the finish hook records each distinct DONE claim, without changing the
     expect(c.owner.map((m) => m.text)).toEqual([owner.trim()]);
     expect(c.requirements).toHaveLength(2);
     expect(first).toMatch(/^FINISH-JOB DONE/);
+    // The attempt is on the ledger (saved before the capture ran), so a capture that is killed still counts toward the cap.
+    const saved = JSON.parse(fs.readFileSync(path.join(work, '.claude/finish-job/sid-t.json'), 'utf8')) as { trial: { attempts: Record<string, number>; captured: string[] } };
+    expect(Object.values(saved.trial.attempts)).toEqual([1]);
+    expect(saved.trial.captured).toHaveLength(1);
   }, 120_000);
 });
