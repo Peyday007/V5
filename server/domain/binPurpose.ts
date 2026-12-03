@@ -69,6 +69,35 @@ export function ownerDirectedGoalIdsSql(): string {
   );
 }
 
+/**
+ * The kind of every bin the session planning path makes for one goal's planning (`reviewBin` in
+ * `services/planning/sessionPlanning.ts`): a continuation (PLAN_CONTINUE), an independent review (PLAN_REVIEW) and a
+ * research verification (PLAN_VERIFY) all ride a one-item bin of this kind, stamped with the goal's id (`bins.goal_id`).
+ * Set by that code path only, never by a caller.
+ */
+export const PLANNING_BIN_KIND = 'PLAN_REVIEW';
+
+/** The planning path's own queue items. */
+export const PLANNING_WORK_TYPES: readonly string[] = ['PLAN_REVIEW', 'PLAN_VERIFY', 'PLAN_CONTINUE'];
+
+/**
+ * The goals whose PLANNING work is Brain-improvement work under brain-only mode: every live goal — not archived,
+ * cancelled or paused — whatever its target or owner, as one uncorrelated sub-select of `workstreams.id`.
+ *
+ * Planning quality on unfamiliar objectives is the owner's primary objective (the planning glass ball,
+ * INT-PLANNER-READINESS; §114), so constructing, reviewing and verifying any live goal's plan improves Brain itself.
+ * This widens only planning: a goal's research packets, campaigns and missions stay behind
+ * `ownerDirectedGoalIdsSql` (§84, §118).
+ *
+ * Production, 2026-12-03: starter goals wst_b3f29a77575b4a13bcd3 and wst_df34a1375d9a48fe9384 (no numeric target,
+ * no recorded owner user) had PLAN_CONTINUE "construct the first revision" items QUEUED for 16 hours with 0 attempts
+ * beside 11 idle routines: #1518 queued them, and the bin rule refused their bins because the goals were not
+ * owner-directed — the same failure PLAN-REVIEW-DISPATCH-001 (2026-11-30) answered with one hard-coded id.
+ */
+export function livePlanningGoalIdsSql(): string {
+  return 'SELECT pg.id FROM workstreams pg WHERE pg.archived_at IS NULL AND pg.cancelled_at IS NULL AND pg.paused_at IS NULL';
+}
+
 /** The project whose research is how Brain researches (`capability/ingest.ts`). */
 export const BRAIN_PROJECT_SLUG = 'brain-architecture';
 

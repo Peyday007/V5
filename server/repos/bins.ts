@@ -31,7 +31,7 @@ import { newId, nowIso, parseJson, retryAtWithin, toJson } from './util.ts';
 import { bindRoutineWorker, getRoutine, recordRoutineCheckIn, recordWorkerSession } from './fleet.ts';
 import { normalizeSessionRef, sameProviderSession, sessionSpellings } from '../domain/sessionRef.ts';
 import { contractLeaseFloorMs } from '../domain/binLease.ts';
-import { classifyBinPurpose, ownerDirectedGoalIdsSql as ownerDirectedGoalIdsFromRows, type PurposeDecision } from '../domain/binPurpose.ts';
+import { classifyBinPurpose, livePlanningGoalIdsSql, ownerDirectedGoalIdsSql as ownerDirectedGoalIdsFromRows, PLANNING_BIN_KIND, type PurposeDecision } from '../domain/binPurpose.ts';
 import { goalLinksLiveSql, goalPacketIdsSql, LIVE_GOAL_IDS_SQL, liveGoalPacketIdsSql } from '../services/goals/goalWork.ts';
 
 export { liveGoalPacketIdsSql };
@@ -1634,7 +1634,20 @@ export function purposeAdmitsSql(prefix: string): string {
   return (
     `(COALESCE(${prefix}purpose, '') <> 'BLOCKED_LEGAL' AND (${prefix}purpose = 'BRAIN_IMPROVEMENT'` +
     ` OR NOT EXISTS (SELECT 1 FROM brain_switches bs WHERE bs.name = 'brain_only_mode' AND bs.enabled = 1)` +
-    ` OR ${ownerDirectedGoalBinSql(prefix)}))`
+    ` OR ${ownerDirectedGoalBinSql(prefix)} OR ${livePlanningBinSql(prefix)}))`
+  );
+}
+
+/**
+ * A live goal's own planning bin (`PLANNING_BIN_KIND`, stamped with the goal by `164_bin_goal.sql`): brain-only mode
+ * admits it whatever the goal's target or owner (`livePlanningGoalIdsSql`). Only the planning bin: the goal's research
+ * packets are still admitted by `ownerDirectedGoalBinSql` alone. Uncorrelated and never NULL, like that predicate.
+ */
+export function livePlanningBinSql(prefix: string): string {
+  const outer = prefix === '' ? 'bins.' : prefix;
+  return (
+    `(${outer}kind = '${PLANNING_BIN_KIND}' AND ${outer}goal_id IS NOT NULL` +
+    ` AND ${outer}goal_id IN (${livePlanningGoalIdsSql()}))`
   );
 }
 
