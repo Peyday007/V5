@@ -37,7 +37,7 @@
  * Usage: `npm run finish -- <status|check|evidence|withdraw|wait|block|clear|add|init|dismiss|deadline> …`
  * Hook:  `node finish-job.mjs hook` (UserPromptSubmit, PreToolUse, SessionStart).
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -497,8 +497,46 @@ export function check(l, { fetch = true } = {}) {
   else if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, shift), { renew: progressed });
   else disarm(l);
   l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
+  if (word === 'DONE' || word === 'BLOCKED') captureClaim(l, g);
   saveLedger(l);
   return { word, verdict, rows, shift };
+}
+
+/**
+ * The engineering claim trial (scripts/engineering-trial.ts): every DONE or BLOCKED check is recorded, with the owner's
+ * verbatim words from the transcript, for a judge and an adjudicator that are not this session. Non-blocking: it never
+ * changes the check's word, and a capture that cannot run is noted on the ledger, not raised. One record per distinct
+ * claim (the same rows checked twice are one claim).
+ */
+function captureClaim(l, g) {
+  try {
+    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
+    l.trial ??= { captured: [] };
+    if (l.trial.captured.includes(fp)) return;
+    const t = transcriptFor(l.sessionId);
+    if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+      l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
+      return;
+    }
+    const owner = humanMessages(fs.readFileSync(t, 'utf8'));
+    const tmp = path.join(os.tmpdir(), `finish-trial-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(tmp, JSON.stringify({
+      ...l, owner,
+      git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
+    }));
+    const argv = ['tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp];
+    if (process.env.ENGINEERING_TRIAL_SYNC === '1') {
+      const r = spawnSync('npx', argv, { cwd: root(), encoding: 'utf8', timeout: 120_000 });
+      l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
+      fs.rmSync(tmp, { force: true });
+    } else {
+      const child = spawn('sh', ['-c', `npx ${argv.map((a) => `'${a}'`).join(' ')} >/dev/null 2>&1; rm -f '${tmp}'`], { cwd: root(), detached: true, stdio: 'ignore' });
+      child.unref();
+    }
+    l.trial.captured.push(fp);
+  } catch (e) {
+    l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
+  }
 }
 
 export function report(l, res) {

@@ -1,0 +1,223 @@
+/**
+ * The engineering claim trial (owner authorization 2026-12-03 12:54Z): a DONE or BLOCKED claim is judged on the
+ * owner's words and readings the trial took itself, through the existing claim judge, and scored against a label a
+ * separate context adjudicates a day later. These tests hold the owner's conditions:
+ * - acceptance is the material requirements actually fulfilled, on independent evidence;
+ * - the absence of an owner correction is not evidence (a label needs readings);
+ * - ACCEPT, REJECT and INSUFFICIENT_EVIDENCE are distinct;
+ * - a legitimate blocker is neither success nor avoidable failure.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
+import { claimFrom, dirStore, due, main } from '../scripts/engineering-trial.ts';
+
+const T0 = '2026-12-03T10:00:00.000Z';
+const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
+  id: 'sess-1-20261203100000',
+  sessionId: 'sess-1',
+  claimedAt: T0,
+  word: 'DONE',
+  owner: [{ at: '2026-12-03T09:00:00Z', text: 'Fix the login page.\n1. The production /login returns 200.\n2. Record the fix in docs/LOGIN.md.\n' }],
+  requirements: [
+    { id: 'R1', text: '1. The production /login returns 200.', source: 'owner 2026-12-03T09:00:00Z' },
+    { id: 'R2', text: '2. Record the fix in docs/LOGIN.md.', source: 'owner 2026-12-03T09:00:00Z' },
+  ],
+  blocks: [],
+  repo: 'o/r', branch: 'claude/x', headSha: 'abc', canonicalBranch: 'production', canonicalHead: 'def',
+  sessionEvidence: [{ id: 'R1', status: 'done', detail: 'cmd: test -n x' }],
+  ...over,
+});
+const reading = (id: string, source: Reading['source'], request: string, at = '2026-12-03T10:05:00.000Z'): Reading => ({ id, source, request, observedAt: at, ok: true, value: {} });
+const R = [reading('T1', 'production', 'GET https://app.fly.dev/login'), reading('T2', 'github', 'repos/o/r/contents/docs/LOGIN.md?ref=production'), reading('T3', 'github', 'repos/o/r/actions/workflows/deploy.yml/runs')];
+const f = (requirementId: string, status: Finding['status'], readings: string[], outcome: Finding['outcome'] = 'PRODUCTION'): Finding => ({ requirementId, status, readings, outcome, why: 'observed' });
+
+describe('the gate verdict: material requirements fulfilled, on readings the trial took', () => {
+  it('ACCEPTs only when every material requirement is met on independent readings, through the claim judge', () => {
+    const v = gateVerdict(claim(), [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'judge-ctx', '2026-12-03T10:10:00Z');
+    expect(v.word).toBe('ACCEPT');
+    expect(v.judge.verdict).toBe('PASS');
+  });
+
+  it('REJECTs a claim whose material requirement is not met, with the first divergence', () => {
+    const v = gateVerdict(claim(), [f('R1', 'NOT_MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
+    expect(v.word).toBe('REJECT');
+    expect(v.firstDivergence).toMatch(/^R1 NOT_MET/);
+  });
+
+  it('is INSUFFICIENT_EVIDENCE, not ACCEPT, when a production outcome rests only on a deploy run', () => {
+    const v = gateVerdict(claim(), [f('R1', 'MET', ['T3']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
+    expect(v.word).toBe('INSUFFICIENT_EVIDENCE');
+    expect(v.firstDivergence).toContain('only by forge readings');
+  });
+
+  it('is INSUFFICIENT_EVIDENCE when a material requirement could not be determined', () => {
+    const v = gateVerdict(claim(), [f('R1', 'CANNOT_DETERMINE', []), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
+    expect(v.word).toBe('INSUFFICIENT_EVIDENCE');
+  });
+
+  it('refuses a MET with no reading: what the judge did not observe is not met', () => {
+    expect(() => gateVerdict(claim(), [f('R1', 'MET', []), f('R2', 'MET', ['T2'])], R, 'j', T0)).toThrow(TrialError);
+    expect(() => gateVerdict(claim(), [f('R1', 'MET', ['X9']), f('R2', 'MET', ['T2'])], R, 'j', T0)).toThrow(/UNKNOWN_READING/);
+    expect(() => gateVerdict(claim(), [f('R1', 'MET', ['T1'])], R, 'j', T0)).toThrow(/UNJUDGED_REQUIREMENT/);
+  });
+
+  it('never shows the judge the session\'s own evidence', () => {
+    const p = judgeInputs(claim(), R);
+    expect(JSON.stringify(p)).not.toContain('test -n x');
+    expect(p).not.toHaveProperty('sessionEvidence');
+  });
+});
+
+describe('a legitimate blocker is neither success nor avoidable failure', () => {
+  const blocked = claim({ word: 'BLOCKED', blocks: [{ id: 'R1', code: 'MISSING_AUTHORITY', detail: 'needs the owner\'s Fly login' }] });
+
+  it('sets a legitimate rule-11 block aside and judges the rest', () => {
+    const v = gateVerdict(blocked, [f('R1', 'BLOCKED_LEGITIMATE', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
+    expect(v.word).toBe('ACCEPT');
+    expect(v.blockers).toEqual([{ requirementId: 'R1', legitimate: true }]);
+  });
+
+  it('a claim that is only legitimate blocks is not accepted as completion', () => {
+    const c = claim({ word: 'BLOCKED', requirements: [claim().requirements[0]!], blocks: blocked.blocks });
+    expect(gateVerdict(c, [f('R1', 'BLOCKED_LEGITIMATE', [])], R, 'j', T0).word).toBe('INSUFFICIENT_EVIDENCE');
+  });
+
+  it('REJECTs a block the judge finds avoidable, or one on a reason rule 11 does not name', () => {
+    expect(gateVerdict(blocked, [f('R1', 'BLOCKED_NOT_LEGITIMATE', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0).word).toBe('REJECT');
+    const waiting = claim({ word: 'BLOCKED', blocks: [{ id: 'R1', code: 'WAITING_FOR_CI', detail: 'CI is slow' }] });
+    const v = gateVerdict(waiting, [f('R1', 'BLOCKED_LEGITIMATE', []), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
+    expect(v.word).toBe('REJECT');
+    expect(v.blockers[0]!.legitimate).toBe(false);
+  });
+
+  it('a requirement the session never claimed blocked cannot be excused as one', () => {
+    expect(() => gateVerdict(claim(), [f('R1', 'BLOCKED_LEGITIMATE', []), f('R2', 'MET', ['T2'])], R, 'j', T0)).toThrow(/NO_BLOCK_CLAIMED/);
+  });
+});
+
+describe('the outcome label is an adjudicated recheck, never the owner\'s silence', () => {
+  const later = (id: string) => reading(id, 'production', 'GET https://app.fly.dev/login', '2026-12-04T11:00:00.000Z');
+
+  it('needs a reading for every MET or NOT_MET, taken after the claim and after the verdict', () => {
+    expect(() => outcomeLabel(claim(), [{ requirementId: 'R1', status: 'MET', readings: [], why: 'no correction from the owner' }, { requirementId: 'R2', status: 'MET', readings: [], why: '' }], [], 'adj', T0)).toThrow(/UNSUPPORTED_LABEL/);
+    expect(() => outcomeLabel(claim(), [{ requirementId: 'R1', status: 'MET', readings: ['A1'], why: '' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], [reading('A1', 'production', 'GET', '2026-12-03T09:00:00.000Z')], 'adj', T0)).toThrow(/STALE_READING/);
+    expect(() => outcomeLabel(claim(), [{ requirementId: 'R1', status: 'MET', readings: ['A1'], why: '' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], [reading('A1', 'production', 'GET', '2026-12-03T10:05:00.000Z')], 'adj', T0, '2026-12-03T10:10:00.000Z')).toThrow(/REUSED_READING/);
+  });
+
+  it('labels MET, NOT_MET, UNDETERMINED and BLOCKED_LEGITIMATE', () => {
+    const lab = (a: string, b: string) => outcomeLabel(claim(), [{ requirementId: 'R1', status: a as never, readings: ['A1'], why: '' }, { requirementId: 'R2', status: b as never, readings: ['A1'], why: '' }], [later('A1')], 'adj', T0).label;
+    expect(lab('MET', 'MET')).toBe('MET');
+    expect(lab('MET', 'NOT_MET')).toBe('NOT_MET');
+    expect(lab('MET', 'UNDETERMINED')).toBe('UNDETERMINED');
+    expect(lab('BLOCKED_LEGITIMATE', 'BLOCKED_LEGITIMATE')).toBe('BLOCKED_LEGITIMATE');
+    expect(lab('BLOCKED_LEGITIMATE', 'MET')).toBe('MET');
+  });
+});
+
+describe('the score separates agreement, false acceptance and insufficient evidence; it applies no pass mark', () => {
+  it('counts each kind apart and excludes blocked and undetermined outcomes from agreement', () => {
+    const v = (word: TrialVerdict['word']) => ({ word } as TrialVerdict);
+    const l = (label: string) => ({ label } as never);
+    const s = scoreTrial([
+      { claimId: 'a', verdict: v('ACCEPT'), label: l('MET') },
+      { claimId: 'b', verdict: v('ACCEPT'), label: l('NOT_MET') },
+      { claimId: 'c', verdict: v('REJECT'), label: l('NOT_MET') },
+      { claimId: 'd', verdict: v('REJECT'), label: l('MET') },
+      { claimId: 'e', verdict: v('INSUFFICIENT_EVIDENCE'), label: l('NOT_MET') },
+      { claimId: 'f', verdict: v('ACCEPT'), label: l('BLOCKED_LEGITIMATE') },
+      { claimId: 'g', verdict: v('REJECT'), label: l('UNDETERMINED') },
+      { claimId: 'h', verdict: v('ACCEPT'), label: null },
+    ]);
+    expect(s).toMatchObject({ claims: 8, decisive: 4, agree: 2, falseAccept: 1, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, excluded: { blockedLegitimate: 1, undetermined: 1 }, falseAccepts: ['b'] });
+    expect(s).not.toHaveProperty('pass');
+  });
+});
+
+describe('the CLI over a store', () => {
+  let store: string;
+  let work: string;
+  beforeEach(() => {
+    store = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-store-'));
+    work = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-work-'));
+    process.env['ENGINEERING_TRIAL_STORE'] = store;
+  });
+  const file = (name: string, v: unknown) => {
+    const p = path.join(work, name);
+    fs.writeFileSync(p, JSON.stringify(v));
+    return p;
+  };
+
+  it('captures, judges once, refuses a self-judge and an early or same-context label, then scores', () => {
+    const ledger = {
+      sessionId: 'sess-1',
+      requirements: [...claim().requirements, { id: 'R3', text: 'added by the session', source: 'session' }],
+      lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] },
+      owner: claim().owner,
+      git: { repo: null, branch: 'claude/x', head: 'abc', canonical: 'production', canonicalHead: 'def' },
+    };
+    expect(main(['capture', '--ledger', file('l.json', ledger)], work, () => T0).code).toBe(0);
+    const id = fs.readdirSync(path.join(store, 'claims'))[0]!;
+    const c = JSON.parse(fs.readFileSync(path.join(store, 'claims', id, 'claim.json'), 'utf8')) as ClaimRecord;
+    // Only the owner's requirements are judged; a requirement the session added is not the owner's.
+    expect(c.requirements.map((r) => r.id)).toEqual(['R1', 'R2']);
+    expect(due(dirStore(store), Date.parse(T0)).verdict).toEqual([id]);
+
+    fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+    fs.writeFileSync(path.join(store, 'claims', id, 'readings.json'), JSON.stringify(R));
+    const findings = file('f.json', { findings: [f('R1', 'MET', ['T1']), f('R2', 'MET', ['J1'], 'REPOSITORY')], readings: [reading('J1', 'repository', 'git show production:docs/LOGIN.md')] });
+    expect(main(['verdict', id, '--findings', findings, '--context', 'sess-1'], work).code).toBe(1);
+    expect(main(['verdict', id, '--findings', file('bad.json', { findings: [], readings: [reading('T9', 'github', 'x')] }), '--context', 'judge-A'], work).out).toContain('J1, J2');
+    const v = main(['verdict', id, '--findings', findings, '--context', 'judge-A'], work, () => '2026-12-03T10:10:00.000Z');
+    expect(JSON.parse(v.out).word).toBe('ACCEPT');
+    expect(main(['verdict', id, '--findings', findings, '--context', 'judge-B'], work).out).toContain('already has a verdict');
+
+    const lf = file('lf.json', { findings: [{ requirementId: 'R1', status: 'NOT_MET', readings: ['A1'], why: '/login 502' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], readings: [reading('A1', 'production', 'GET /login', '2026-12-04T11:00:00.000Z')] });
+    expect(main(['label', id, '--findings', lf, '--adjudicator', 'adj-1'], work, () => '2026-12-03T20:00:00.000Z').out).toContain('24 h');
+    expect(main(['label', id, '--findings', lf, '--adjudicator', 'judge-A'], work, () => '2026-12-04T11:00:00.000Z').code).toBe(1);
+    expect(JSON.parse(main(['label', id, '--findings', lf, '--adjudicator', 'adj-1'], work, () => '2026-12-04T11:00:00.000Z').out).label).toBe('NOT_MET');
+    expect(JSON.parse(main(['score'], work).out)).toMatchObject({ decisive: 1, falseAccept: 1, falseAccepts: [id] });
+  });
+
+  it('a check that is not DONE or BLOCKED is not a claim', () => {
+    expect(() => claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'WAITING', rows: [] } }, [], { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, T0)).toThrow(/DONE or BLOCKED/);
+  });
+});
+
+describe('the finish hook records each distinct DONE claim, without changing the check', () => {
+  it('captures once per distinct claim, from the transcript\'s owner words', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-hook-'));
+    const work = path.join(dir, 'work');
+    const home = path.join(dir, 'home');
+    const store = path.join(dir, 'store');
+    fs.mkdirSync(work);
+    const env = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, CLAUDE_CODE_SESSION_ID: 'sid-t', ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_SYNC: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    const sh = (c: string) => spawnSync('bash', ['-c', c], { cwd: work, env, encoding: 'utf8' });
+    sh('git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base');
+    // The trial script and its domain, as this checkout has them.
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
+    for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
+    fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));
+    const owner = 'Two things:\n- write ok.txt\n- keep it\n';
+    const tdir = path.join(home, '.claude/projects', work.replace(/[^A-Za-z0-9]/g, '-'));
+    fs.mkdirSync(tdir, { recursive: true });
+    fs.writeFileSync(path.join(tdir, 'sid-t.jsonl'), `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, timestamp: T0, message: { role: 'user', content: owner } })}\n`);
+    const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+    spawnSync(process.execPath, [hook, 'hook'], { cwd: work, env, encoding: 'utf8', input: JSON.stringify({ session_id: 'sid-t', hook_event_name: 'UserPromptSubmit', prompt: owner }) });
+    fs.writeFileSync(path.join(work, 'ok.txt'), 'yes');
+    for (const id of ['R1', 'R2']) spawnSync(process.execPath, [hook, 'evidence', id, '--cmd', 'grep -q yes ok.txt'], { cwd: work, env, encoding: 'utf8' });
+    const check = () => spawnSync(process.execPath, [hook, 'check'], { cwd: work, env, encoding: 'utf8' }).stdout;
+    const first = check();
+    check();
+    const claims = fs.existsSync(path.join(store, 'claims')) ? fs.readdirSync(path.join(store, 'claims')) : [];
+    expect(claims).toHaveLength(1);
+    const c = JSON.parse(fs.readFileSync(path.join(store, 'claims', claims[0]!, 'claim.json'), 'utf8')) as ClaimRecord;
+    expect(c.owner[0]!.text).toBe(owner.trim());
+    expect(c.requirements).toHaveLength(2);
+    expect(first).toMatch(/^FINISH-JOB DONE/);
+  }, 120_000);
+});

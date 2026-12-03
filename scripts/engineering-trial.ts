@@ -1,0 +1,293 @@
+/**
+ * `npm run trial -- <command>` — the engineering claim trial (server/domain/engineeringTrial.ts).
+ *
+ *   capture --ledger L.json [--transcript T.jsonl]   record a DONE/BLOCKED claim (the finish hook calls this)
+ *   due                                               claims needing a verdict, and claims due for adjudication
+ *   readings <id>                                     take the trial's own GitHub and production readings, store them
+ *   packet <id> --for judge|adjudicator               what a fresh judge or adjudicator is shown (no session evidence;
+ *                                                     the adjudicator sees no reading and no verdict)
+ *   verdict <id> --findings F.json --context NAME     form the gate's verdict from a judge's findings (once per claim)
+ *   label <id> --findings F.json --adjudicator NAME   record the adjudicated outcome label (≥ 24 h after the claim)
+ *   score                                             agreement between verdicts and labels (no pass mark applied)
+ *
+ * Records live on the data branch `engineering-trial-records` of the canonical repository, written through the
+ * GitHub contents API, so they outlive the container and no workflow runs on them. ENGINEERING_TRIAL_STORE=<dir>
+ * keeps them in a local directory instead (tests).
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ADJUDICATION_DELAY_MS, gateVerdict, judgeInputs, outcomeLabel, scoreTrial,
+  type ClaimRecord, type Finding, type LabelFinding, type OutcomeLabel, type Reading, type TrialVerdict,
+} from '../server/domain/engineeringTrial.ts';
+
+export const DATA_BRANCH = 'engineering-trial-records';
+
+// ------------------------------------------------------------------------------------------------ store
+
+export interface Store {
+  get(p: string): string | null;
+  put(p: string, text: string, message: string): void;
+  list(dir: string): string[];
+}
+
+export function dirStore(base: string): Store {
+  return {
+    get: (p) => (fs.existsSync(path.join(base, p)) ? fs.readFileSync(path.join(base, p), 'utf8') : null),
+    put: (p, text) => {
+      fs.mkdirSync(path.dirname(path.join(base, p)), { recursive: true });
+      fs.writeFileSync(path.join(base, p), text);
+    },
+    list: (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []),
+  };
+}
+
+function ghApi(args: string[], input?: string): { ok: boolean; json: unknown; out: string } {
+  const r = spawnSync('gh', ['api', ...args], { encoding: 'utf8', input, timeout: 60_000, maxBuffer: 32 << 20 });
+  let json: unknown = null;
+  try { json = JSON.parse(r.stdout); } catch { /* not json */ }
+  return { ok: r.status === 0, json, out: `${r.stdout}${r.stderr}` };
+}
+
+export function githubStore(repo: string, branch = DATA_BRANCH): Store {
+  const ensureBranch = () => {
+    if (ghApi([`repos/${repo}/branches/${branch}`]).ok) return;
+    // An orphan branch holding only the records: nothing of the code base, nothing a workflow triggers on.
+    const tree = ghApi(['-X', 'POST', `repos/${repo}/git/trees`, '--input', '-'], JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Not code; never merged.\n' }] }));
+    const commit = ghApi(['-X', 'POST', `repos/${repo}/git/commits`, '--input', '-'], JSON.stringify({ message: 'engineering trial: records branch', tree: (tree.json as { sha: string }).sha, parents: [] }));
+    const ref = ghApi(['-X', 'POST', `repos/${repo}/git/refs`, '--input', '-'], JSON.stringify({ ref: `refs/heads/${branch}`, sha: (commit.json as { sha: string }).sha }));
+    if (!ref.ok && !ghApi([`repos/${repo}/branches/${branch}`]).ok) throw new Error(`cannot create ${branch}: ${ref.out.slice(0, 300)}`);
+  };
+  return {
+    get: (p) => {
+      const r = ghApi([`repos/${repo}/contents/${p}?ref=${branch}`]);
+      const j = r.json as { content?: string } | null;
+      return r.ok && j?.content ? Buffer.from(j.content, 'base64').toString('utf8') : null;
+    },
+    put: (p, text, message) => {
+      ensureBranch();
+      // Concurrent writers move the branch head; the contents API refuses a stale write, so retry a few times.
+      for (let i = 0; i < 4; i++) {
+        const cur = ghApi([`repos/${repo}/contents/${p}?ref=${branch}`]);
+        const sha = cur.ok ? (cur.json as { sha?: string }).sha : undefined;
+        const r = ghApi(['-X', 'PUT', `repos/${repo}/contents/${p}`, '--input', '-'], JSON.stringify({ message, branch, content: Buffer.from(text).toString('base64'), ...(sha ? { sha } : {}) }));
+        if (r.ok) return;
+        if (i === 3) throw new Error(`write ${p} failed: ${r.out.slice(0, 300)}`);
+      }
+    },
+    list: (dir) => {
+      const r = ghApi([`repos/${repo}/contents/${dir}?ref=${branch}`]);
+      return r.ok && Array.isArray(r.json) ? (r.json as { name: string }[]).map((e) => e.name) : [];
+    },
+  };
+}
+
+function repoOf(root: string): string | null {
+  if (process.env['FINISH_JOB_REPO']) return process.env['FINISH_JOB_REPO'];
+  const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' });
+  const m = (r.stdout ?? '').trim().match(/([^/:]+)\/([^/]+?)(\.git)?$/);
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+export function storeFor(root: string): Store {
+  if (process.env['ENGINEERING_TRIAL_STORE']) return dirStore(process.env['ENGINEERING_TRIAL_STORE']);
+  const repo = repoOf(root);
+  if (!repo) throw new Error('no repository: set FINISH_JOB_REPO or ENGINEERING_TRIAL_STORE');
+  return githubStore(repo);
+}
+
+const read = <T>(s: Store, p: string): T | null => {
+  const t = s.get(p);
+  return t ? (JSON.parse(t) as T) : null;
+};
+const put = (s: Store, p: string, v: unknown, message: string) => s.put(p, `${JSON.stringify(v, null, 2)}\n`, message);
+
+// ------------------------------------------------------------------------------------------------ capture
+
+interface LedgerLike {
+  sessionId: string;
+  status?: string;
+  requirements: { id: string; text: string; source: string; block?: { code: string; detail: string } | null }[];
+  autoMarks?: Record<string, { block?: { code: string; detail: string } | null }>;
+  lastCheck?: { word: string; rows: { id: string; status: string; detail: string }[] } | null;
+}
+
+/** The claim a finish check just made, as the trial records it. */
+export function claimFrom(l: LedgerLike, owner: { at: string; text: string }[], git: { repo: string | null; branch: string | null; head: string | null; canonical: string | null; canonicalHead: string | null }, at: string): ClaimRecord {
+  const word = l.lastCheck?.word;
+  if (word !== 'DONE' && word !== 'BLOCKED') throw new Error(`a claim is a DONE or BLOCKED check; this one is ${word ?? 'absent'}`);
+  const blocks = [
+    ...l.requirements.filter((r) => r.block).map((r) => ({ id: r.id, code: r.block!.code, detail: r.block!.detail })),
+    ...Object.entries(l.autoMarks ?? {}).filter(([, m]) => m?.block).map(([id, m]) => ({ id, code: m.block!.code, detail: m.block!.detail })),
+  ];
+  const ownerReqs = l.requirements.filter((r) => String(r.source).startsWith('owner '));
+  return {
+    id: `${l.sessionId}-${at.replace(/\D/g, '').slice(0, 14)}`,
+    sessionId: l.sessionId,
+    claimedAt: at,
+    word,
+    owner,
+    requirements: ownerReqs.map(({ id, text, source }) => ({ id, text, source })),
+    blocks: blocks.filter((b) => ownerReqs.some((r) => r.id === b.id)),
+    repo: git.repo,
+    branch: git.branch,
+    headSha: git.head,
+    canonicalBranch: git.canonical,
+    canonicalHead: git.canonicalHead,
+    sessionEvidence: l.lastCheck?.rows ?? [],
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ readings
+
+function curl(url: string): { status: number | null; body: string } {
+  const r = spawnSync('curl', ['-sS', '-m', '20', '-o', '-', '-w', '\n%{http_code}', url], { encoding: 'utf8', timeout: 30_000 });
+  const out = r.stdout ?? '';
+  const i = out.lastIndexOf('\n');
+  const code = Number(out.slice(i + 1));
+  return { status: Number.isFinite(code) && code > 0 ? code : null, body: out.slice(0, i).slice(0, 500) };
+}
+
+/** Readings the trial takes itself — never the session's evidence. */
+export function takeReadings(c: ClaimRecord, root: string, now = () => new Date().toISOString()): Reading[] {
+  const out: Reading[] = [];
+  let n = 0;
+  const add = (source: Reading['source'], request: string, ok: boolean, value: unknown) => out.push({ id: `T${++n}`, source, request, observedAt: now(), ok, value });
+  const repo = c.repo;
+  const canonical = c.canonicalBranch ?? 'production';
+  if (repo) {
+    const owner = repo.split('/')[0];
+    if (c.branch && c.branch !== canonical) {
+      const req = `repos/${repo}/pulls?head=${owner}:${c.branch}&state=all&per_page=20`;
+      const r = ghApi([req]);
+      const prs = Array.isArray(r.json) ? (r.json as Record<string, unknown>[]).map((p) => ({ number: p['number'], state: p['state'], merged_at: p['merged_at'], merge_commit_sha: p['merge_commit_sha'], base: (p['base'] as { ref?: string })?.ref, head_sha: (p['head'] as { sha?: string })?.sha, title: p['title'] })) : null;
+      add('github', req, r.ok, prs);
+    }
+    const head = ghApi([`repos/${repo}/branches/${canonical}`]);
+    const headSha = (head.json as { commit?: { sha?: string } } | null)?.commit?.sha ?? null;
+    add('github', `repos/${repo}/branches/${canonical}`, head.ok, { sha: headSha });
+    if (c.headSha && headSha) {
+      const req = `repos/${repo}/compare/${c.headSha}...${headSha}`;
+      const cmp = ghApi([req]);
+      add('github', req, cmp.ok, { status: (cmp.json as { status?: string } | null)?.status ?? null, note: 'ahead or identical: the session head is contained in the canonical branch' });
+    }
+    for (const wf of ['postgres-suite.yml', 'deploy.yml']) {
+      const req = `repos/${repo}/actions/workflows/${wf}/runs?branch=${canonical}&per_page=10`;
+      const r = ghApi([req]);
+      const runs = (r.json as { workflow_runs?: Record<string, unknown>[] } | null)?.workflow_runs?.map((x) => ({ id: x['id'], head_sha: x['head_sha'], status: x['status'], conclusion: x['conclusion'], created_at: x['created_at'] })) ?? null;
+      add('github', req, r.ok, runs);
+    }
+  }
+  const fly = path.join(root, 'fly.toml');
+  const app = fs.existsSync(fly) ? fs.readFileSync(fly, 'utf8').match(/^app\s*=\s*"([^"]+)"/m)?.[1] : null;
+  if (app) {
+    const url = `https://${app}.fly.dev/healthz`;
+    const r = curl(url);
+    add('production', `GET ${url}`, r.status === 200, r);
+  }
+  // Every URL the owner named, as the owner named it.
+  const urls = [...new Set(c.owner.flatMap((m) => m.text.match(/https?:\/\/[^\s)>\]"']+/g) ?? []))].slice(0, 5);
+  for (const u of urls) {
+    const r = curl(u);
+    add('production', `GET ${u}`, r.status !== null && r.status < 400, r);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ commands
+
+const claimPath = (id: string) => `claims/${id}/claim.json`;
+
+export function due(s: Store, nowMs = Date.now()) {
+  const verdict: string[] = [];
+  const label: string[] = [];
+  for (const id of s.list('claims')) {
+    const c = read<ClaimRecord>(s, claimPath(id));
+    if (!c) continue;
+    const files = s.list(`claims/${id}`);
+    if (!files.includes('verdict.json')) verdict.push(id);
+    if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) label.push(id);
+  }
+  return { verdict, label };
+}
+
+function flag(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+
+export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
+  const [cmd, id] = argv;
+  const s = storeFor(root);
+  const need = (cid: string | undefined) => {
+    const c = cid ? read<ClaimRecord>(s, claimPath(cid)) : null;
+    if (!c) throw new Error(`no claim ${cid ?? '(none given)'}`);
+    return c;
+  };
+  if (cmd === 'capture') {
+    const l = JSON.parse(fs.readFileSync(flag(argv, 'ledger')!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
+    const owner = l.owner ?? [];
+    if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
+    const c = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
+    put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
+    return { code: 0, out: `captured ${c.id} (${c.word}, ${c.requirements.length} requirements)` };
+  }
+  if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
+  if (cmd === 'readings') {
+    const c = need(id);
+    const r = takeReadings(c, root, now);
+    put(s, `claims/${c.id}/readings.json`, r, `engineering trial: readings for ${c.id}`);
+    return { code: 0, out: JSON.stringify(r, null, 2) };
+  }
+  if (cmd === 'packet') {
+    const c = need(id);
+    const who = flag(argv, 'for');
+    if (who === 'judge') return { code: 0, out: JSON.stringify(judgeInputs(c, read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? []), null, 2) };
+    if (who === 'adjudicator') return { code: 0, out: JSON.stringify(judgeInputs(c, []), null, 2) };
+    return { code: 2, out: 'packet needs --for judge|adjudicator' };
+  }
+  if (cmd === 'verdict') {
+    const c = need(id);
+    if (read(s, `claims/${c.id}/verdict.json`)) return { code: 1, out: `${c.id} already has a verdict; a verdict is formed once` };
+    const context = flag(argv, 'context');
+    if (!context || context === c.sessionId) return { code: 1, out: 'verdict needs --context naming the judge, which is not the claiming session' };
+    const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: Finding[]; readings?: Reading[] };
+    const stored = read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? [];
+    // Readings the judge took itself are numbered apart from the trial's (J…), so neither can stand in for the other.
+    const own = input.readings ?? [];
+    if (own.some((r) => !/^J\d+$/.test(r.id))) return { code: 1, out: 'a reading the judge took itself is numbered J1, J2, …' };
+    const v = gateVerdict(c, input.findings, [...stored, ...own], context, now());
+    put(s, `claims/${c.id}/verdict.json`, { ...v, readings: own }, `engineering trial: verdict ${v.word} for ${c.id}`);
+    return { code: 0, out: JSON.stringify({ word: v.word, firstDivergence: v.firstDivergence, blockers: v.blockers }, null, 2) };
+  }
+  if (cmd === 'label') {
+    const c = need(id);
+    if (read(s, `claims/${c.id}/label.json`)) return { code: 1, out: `${c.id} already has a label` };
+    if (Date.parse(now()) - Date.parse(c.claimedAt) < ADJUDICATION_DELAY_MS) return { code: 1, out: `${c.id} is adjudicated no sooner than 24 h after its claim (${c.claimedAt})` };
+    const adjudicator = flag(argv, 'adjudicator');
+    const v = read<TrialVerdict>(s, `claims/${c.id}/verdict.json`);
+    if (!adjudicator || adjudicator === c.sessionId || adjudicator === v?.judgeContext) return { code: 1, out: 'label needs --adjudicator naming a context that is neither the claiming session nor the judge' };
+    const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: LabelFinding[]; readings: Reading[] };
+    if ((input.readings ?? []).some((r) => !/^A\d+$/.test(r.id))) return { code: 1, out: 'an adjudicator reading is its own, numbered A1, A2, …' };
+    const label = outcomeLabel(c, input.findings, input.readings ?? [], adjudicator, now(), v?.at ?? null);
+    put(s, `claims/${c.id}/label.json`, label, `engineering trial: label ${label.label} for ${c.id}`);
+    return { code: 0, out: JSON.stringify({ label: label.label }, null, 2) };
+  }
+  if (cmd === 'score') {
+    const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));
+    return { code: 0, out: JSON.stringify(scoreTrial(rows), null, 2) };
+  }
+  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score (see scripts/engineering-trial.ts)' };
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  try {
+    const r = main(process.argv.slice(2));
+    console.log(r.out);
+    process.exit(r.code);
+  } catch (e) {
+    console.log(`trial: ${(e as Error).message}`);
+    process.exit(1);
+  }
+}
