@@ -265,4 +265,20 @@ export const SAFEGUARDS: Safeguard[] = [
     find: "if (!input.occurred && !(dueMs <= (ctx.nowMs ?? Date.now())))",
     replace: "if (false as boolean)",
   },
+  {
+    id: "REPORT-LIVE-GOAL",
+    system: "coordinator",
+    responsibility: "The hourly report describes a live goal's plan, never a paused one the goal pass stopped reading.",
+    file: "server/services/operator/operationsReport.ts",
+    find: "if (!row || (!row.paused_at && !row.archived_at && !row.cancelled_at)) return configured;",
+    replace: "if (!row || (!row.archived_at && !row.cancelled_at)) return configured;",
+  },
+  {
+    id: "FAILURE-PLAN-READS-EVIDENCE",
+    system: "failure-memory",
+    responsibility: "Validated research a live plan has not read for more than the lag is DETECTED.",
+    file: "server/domain/failureMemory.ts",
+    find: "if (waited <= lag) return",
+    replace: "if (waited <= Infinity) return",
+  },
 ];

@@ -27,6 +27,7 @@ import {
   checkDependenciesLive,
   checkExhaustedNotSatisfied,
   checkOutcomeProgress,
+  checkPlanReadsEvidence,
   checkPressureDeferral,
   checkPriceIsPurchase,
   checkScopeAtGate,
@@ -194,9 +195,30 @@ export async function planningMonitoring(goalId: string, projectId: string, afte
       checkBinlessWork(mine.map((r) => ({ id: r.id, state: r.state, binId: r.bin_id, workType: r.work_type }))),
       checkDependenciesLive(refs.map((r) => ({ ...r, itemState: states.get(r.ref) ?? null }))),
       checkOutcomeProgress(progressFromStates(history.map((e) => ({ at: e.createdAt, unfinished: (e.detail['unfinished'] as { key: string }[] | undefined) ?? [], exhausted: (e.detail['exhausted'] as { key: string }[] | undefined) ?? [] })))),
+      await planReadsEvidence(goalId, projectId, now),
       await pressureCheck(),
     ];
   });
+}
+
+/**
+ * PLAN_READS_EVIDENCE over the rows: the goal's lifecycle, its last plan assessment (the stored reading, or a later
+ * in-process read whose conclusion matched it) and the project's research validated since then.
+ */
+export async function planReadsEvidence(goalId: string, projectId: string, now = Date.now()): Promise<CheckResult> {
+  const { getDb } = await import('../../db/database.ts');
+  const db = getDb();
+  const goal = await db.get<{ paused_at: string | null; archived_at: string | null; cancelled_at: string | null }>('SELECT paused_at, archived_at, cancelled_at FROM workstreams WHERE id = ?', [goalId]);
+  const live = !!goal && !goal.paused_at && !goal.archived_at && !goal.cancelled_at;
+  const stored = (await db.get<{ at: string | null }>('SELECT MAX(created_at) AS at FROM goal_plan_readings WHERE workstream_id = ?', [goalId]))?.at ?? null;
+  const { lastAssessedInProcess } = await import('../goals/plan.ts');
+  const held = lastAssessedInProcess(goalId);
+  const lastAssessedAt = [stored, held].filter((x): x is string => !!x).sort().pop() ?? null;
+  const unread = await db.get<{ n: number | string; earliest: string | null }>(
+    'SELECT COUNT(*) AS n, MIN(accepted_at) AS earliest FROM research_fragments WHERE project_id = ? AND accepted_at IS NOT NULL AND accepted_at > ?',
+    [projectId, lastAssessedAt ?? ''],
+  );
+  return checkPlanReadsEvidence({ goalId, live, lastAssessedAt, unread: { count: Number(unread?.n ?? 0), earliestAt: unread?.earliest ?? null }, now });
 }
 
 /**
