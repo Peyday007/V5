@@ -19,4 +19,10 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
 
 ## Log
 
-- 09:10Z: protocol pre-registered (this commit). Next: continuation carrier; collector.
+- 09:10Z: protocol pre-registered (`a10e8ff`). Next: continuation carrier; collector.
+- ~09:15Z: this session's worker process was restarted mid-turn (platform notice). State was already pushed; the
+  session resumed from the conversation. Recorded as a real interruption.
+- 09:16Z: carrier test armed: one-shot scheduled task `trig_01F1uFcNUW8GvW7jZ5b1J95d`, fresh session at 09:20Z, reads
+  this file from the branch and reports back by message. It stores no connectors (tool warning): a fresh session cannot
+  use Brain's MCP tools.
+- 09:18Z: two collectors started (A: sessions 10-08..11-10, B: 11-10..12-02). Evaluator brief fixed before any packet.
