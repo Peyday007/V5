@@ -216,7 +216,7 @@ Sources: `docs/planning-session-reliability-2026-11-26/README.md` and `run*/READ
 | Run 16 "standard met" 15/16 (11-28) | Release 02 invalidated the standard. The 12-01 structural baseline on the deterministic bench was e2e 23/40 and production 28/50 | R |
 | Starter plans "supported directly" (ledger, 11-30) | 12-02: starter goals failed the money planner, then sat with nothing queued. 12-03: admit_routes refused them. Three successive defects on one path | R |
 | Release-03 integration "repaired" after audit 3 (12-02) | Four transitions still not held, listed by the session itself | R |
-| Planning "accepted work, 24 h" | 12-02 ~01:5xZ: PLAN_VERIFY 3, PLAN_CONTINUE 3, PLAN_REVIEW 1, against research 925 items | R (`execution-reliability/WORK-RECORD.md:114`) |
+| Planning "accepted work, 24 h" | 12-02 ~01:5xZ: PLAN_VERIFY 3, PLAN_CONTINUE 3, PLAN_REVIEW 1, against research FRAGMENT 401, VERIFY 209, AUDIT 234, SYNTHESIZE 81, PLAN 38 | R (`execution-reliability/WORK-RECORD.md:114`) |
 
 ---
 

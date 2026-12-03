@@ -86,3 +86,23 @@ for (const f of ['agentrx.yml', 'cheap-lane.yml', 'engineering-cycle.yml', 'engi
   rows.push([f, crons.join(' ; '), from.toISOString().slice(0, 16), exp, sched.length, pct(sched.length, exp), gaps.length ? q(gaps, 0.5).toFixed(0) : '', gaps.length ? gaps.at(-1).toFixed(0) : '']);
 }
 tbl(['workflow', 'cron(s)', 'window start (UTC)', 'expected fires', 'scheduled runs observed', 'delivered', 'median gap (min)', 'max gap (min)'], rows);
+
+// ---- runs per SHA (canonical branch) and success duration
+for (const [name, runs] of [['Deploy', deploy], ['Postgres suite', pg]]) {
+  const r = runs.filter((x) => x.head_branch === ref); const m = new Map();
+  for (const x of r) (m.get(x.head_sha) ?? m.set(x.head_sha, []).get(x.head_sha)).push(x.conclusion);
+  const shas = [...m.keys()];
+  const failThenOk = shas.filter((s) => { const a = m.get(s); /* ascending by created_at */ const i = a.indexOf('failure'); return i >= 0 && a.indexOf('success', i) > i; }).length;
+  const dur = r.filter((x) => x.conclusion === 'success' && x.run_started_at).map((x) => (new Date(x.updated_at) - new Date(x.run_started_at)) / 60000).sort((a, b) => a - b);
+  console.log(`${name} on ${ref}: runs ${r.length}, distinct SHAs ${shas.length}, SHAs with >1 run ${shas.filter((s) => m.get(s).length > 1).length}, SHAs with >1 success ${shas.filter((s) => m.get(s).filter((c) => c === 'success').length > 1).length}, SHAs failed-then-succeeded ${failThenOk}; successful run wall time (min) median ${q(dur, 0.5).toFixed(1)} p90 ${q(dur, 0.9).toFixed(1)}`);
+}
+console.log('');
+
+// ---- scheduled runs per ISO week, all time
+console.log('### scheduled runs per week (event=schedule)');
+const sw = new Map(); const names = [];
+for (const f of ['production-guard.yml', 'factory-release.yml', 'cheap-lane.yml', 'evolution-eval.yml', 'engineering-cycle.yml', 'launch.yml', 'integrations.yml']) {
+  if (!existsSync(`${dir}/runs-${f}.json`)) continue; names.push(f);
+  for (const r of load(f).filter((x) => x.event === 'schedule')) { const w = weekOf(r.created_at); const o = sw.get(w) ?? {}; o[f] = (o[f] ?? 0) + 1; sw.set(w, o); }
+}
+tbl(['week', ...names], [...sw.entries()].sort().map(([w, o]) => [w, ...names.map((n) => o[n] ?? '')]));
