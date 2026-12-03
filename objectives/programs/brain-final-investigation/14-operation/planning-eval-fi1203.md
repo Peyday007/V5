@@ -50,3 +50,19 @@ The first stage of the planning chain is the governing objective being read corr
 - **None reached planning.** Funnel passes report "0 handed to planning".
 
 **F4 (weekly hours):** `waternews` still holds `hoursCeiling: 5` as a total. The goal was created at 07:45 by the old reader, and the fix changes new readings only. A fresh reading is in `## F4 read-back` below.
+
+## F4 read-back (production, 11:20Z)
+
+I created one throwaway goal, `fi1203v/hours` (planning-eval run 47094912190), from the identical waternews sentence and **retired it right away** (run 47095086572: "1 goal(s) cancelled").
+
+Production `6c673655a` now reads that sentence as:
+
+```
+read CASH 1000 USD by 2027-03-03 hours<=64 (5/week) recurring=MONTHLY metric=SETTLED_CASH
+```
+
+At 07:45, before the fix, the same sentence read as `hours ≤ 5` in total.
+
+**F4 is demonstrated on production.**
+- 5 h/week over the 90-day window gives a 64-hour total. The weekly figure is kept.
+- MRR is read as recurring monthly settled cash.
