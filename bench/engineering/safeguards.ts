@@ -209,4 +209,12 @@ export const SAFEGUARDS: Safeguard[] = [
     find: 'AND NOT ${arrivingSql}',
     replace: '',
   },
+  {
+    id: 'FREE-LANE-STOP-GENERATION',
+    system: 'scheduling',
+    responsibility: 'A control step in flight when the free lane stops does not rebuild the stopped pools from the previous run.',
+    file: 'server/services/freeLane/capacity.ts',
+    find: 'if (gen !== generation) return null;\n  for (const [index, worker] of workersCache.entries()) {',
+    replace: 'for (const [index, worker] of workersCache.entries()) {',
+  },
 ];

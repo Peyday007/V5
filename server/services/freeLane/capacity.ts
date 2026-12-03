@@ -621,6 +621,8 @@ const pools = new Map<string, ModelPool>();
 let workersCache: FreeWorker[] = [];
 let controlTimer: NodeJS.Timeout | null = null;
 let stopped = true;
+/** Bumped by every stop: a control step that began before it must not rebuild the stopped lane (see controlStep). */
+let generation = 0;
 
 export interface PoolOptions {
   completer?: Completer;
@@ -777,8 +779,13 @@ export function lastControlReading(): ControlReading | null {
 export async function controlStep(): Promise<ControlReading | null> {
   const config = poolOptions.config ?? laneConfig();
   if (!config) return null;
+  const gen = generation;
   if (workersCache.length === 0) workersCache = await ensureFreeWorkers(config);
   const persisted = new Map((await readCapacity()).map((r) => [r.model, r]));
+  // A step still awaiting the database when the lane stopped (a deploy's shutdown, a restart) would otherwise
+  // re-create the pools `stopAdaptivePool` cleared, from the previous run's saved row, and the next start — which
+  // returns early only on its timer — would inherit them (Postgres suite on ecc464e read a target of 3, not 8).
+  if (gen !== generation) return null;
   for (const [index, worker] of workersCache.entries()) {
     if (!pools.has(worker.model)) {
       const saved = persisted.get(worker.model);
@@ -913,6 +920,7 @@ export async function controlStep(): Promise<ControlReading | null> {
   } catch (error) {
     console.warn('[free-lane] closing filed bins failed:', (error as Error).message);
   }
+  if (gen !== generation) return null;
   lastReading = reading;
   return reading;
 }
@@ -982,6 +990,7 @@ export function startAdaptivePool(options: PoolOptions = {}, intervalMs = CONTRO
 
 export function stopAdaptivePool(): void {
   stopped = true;
+  generation += 1;
   if (controlTimer) clearInterval(controlTimer);
   controlTimer = null;
   pools.clear();

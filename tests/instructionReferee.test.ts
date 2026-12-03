@@ -89,7 +89,9 @@ describe('2. during execution', () => {
     expect(milestoneOf('Refuse finalization of a plan with a missing payer link')).toBeNull();
     expect(milestoneOf('Deploy the fix so that production refuses stale plans')).toBeNull();
     expect(fs.readFileSync('server/services/planning/sessionPlanning.ts', 'utf8')).toContain('milestoneOf(`${rev.strategy.title}. ${rev.strategy.why}`)');
-    expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('optimizes: milestoneOf(view.changeRequest.objective)');
+    // The release gate and COMPLETE share one referee call (release 03); the objective it judges is still the change request's.
+    expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('optimizes: milestoneOf(objective)');
+    expect(fs.readFileSync('server/services/factory/release/plan.ts', 'utf8')).toContain('refereeCampaign(campaign, view.changeRequest.objective,');
     expect(fs.readFileSync('server/mcp/engineeringTools.ts', 'utf8')).toContain("stage: 'BEFORE_WORK'");
   });
   it('a Factory campaign is stamped when it is created and released only against that stamp', () => {
