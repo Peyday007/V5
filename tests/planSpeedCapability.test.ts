@@ -11,11 +11,21 @@
  * `fastReading`/`sweepVariables` (~10%). The fix belongs to those owners, re-commissioned with
  * their paths; this test fails if the meter or the report ever joins the timed path, at which
  * point a change in them could matter and the commission's scope would be right.
+ *
+ * Correction (review finding F4): the same local run read reachDelta -0.0504 (reach 0.8348 against
+ * the 0.8852 reference). The suite's declared guard is reachDelta with tolerance 0.01
+ * (server/domain/evolutionSuites.ts), not the 0.03 the first commit cited — 0.03 is the runner's
+ * own per-case pass bound (bench/planSpeed/index.ts REACH_TOLERANCE), which is looser than the
+ * guard it serves. The evaluator applies the guard as a regression of reachDelta from the baseline
+ * result's (server/domain/evolution.ts guards loop; BASELINE.md records 0), so the observation breaches the declared guard by five times its tolerance and is
+ * a guard deficiency of its own (the plan read is no longer the baseline's plan), separate from the
+ * p50ms miss; the last test below pins both figures so the record cannot drift back.
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { EVOLUTION_SUITES } from '../server/domain/evolutionSuites.ts';
+import { REACH_TOLERANCE, REFERENCE_REACH } from '../bench/planSpeed/index.ts';
 
 // Any load of the commissioned modules during the timed run is recorded: the planner reaches the meter only through a
 // dynamic import inside server/services/goals/plan.ts (`recordPlanningForecast`), so a load means it ran.
@@ -95,4 +105,22 @@ describe('planSpeed capability deficiency (OPERATOR:CAPABILITY_BELOW_TARGET:7d75
     expect(run.ms).toBeGreaterThan(0);
     expect(loaded.slice(before)).toEqual([]);
   }, 120_000);
+
+  it('the observed reachDelta is judged against the declared guard (0.01), not the runner\'s looser pass bound (0.03)', () => {
+    const suite = EVOLUTION_SUITES.find((s) => s.name === 'planSpeed')!;
+    const guard = suite.guards.find((g) => g.metric === 'reachDelta')!;
+    expect(guard).toEqual({ metric: 'reachDelta', direction: 'HIGHER', tolerance: 0.01 });
+    // The runner's own per-case bound differs from the declared guard; the guard is the one the evaluator applies.
+    expect(REACH_TOLERANCE).toBe(0.03);
+    expect(REACH_TOLERANCE).toBeGreaterThan(guard.tolerance);
+
+    const observed = { reach: 0.8348, reference: REFERENCE_REACH['goal10k-23']! };
+    expect(observed.reference).toBe(0.8852);
+    const delta = Math.round((observed.reach - observed.reference) * 10_000) / 10_000;
+    expect(delta).toBe(-0.0504);
+    // Breaches the declared guard (and, more loosely, the runner's bound): a guard deficiency in its own right.
+    expect(delta).toBeLessThan(-guard.tolerance);
+    expect(Math.abs(delta) / guard.tolerance).toBeGreaterThan(5);
+    expect(delta).toBeLessThan(-REACH_TOLERANCE);
+  });
 });
