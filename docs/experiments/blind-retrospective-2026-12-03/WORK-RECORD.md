@@ -87,3 +87,9 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   `EVALUATOR-BRIEF-AMENDED.md`, committed **before** any re-judged verdict. Thresholds unchanged; original score kept.
   Next: rebuild all 43 packets under one redaction rule plus a claimed-scope line, relabel with one rule, re-judge
   blind, score both, second review.
+- 11:06Z: amendment-1 rebuild done by two fresh agents: 43 redacted packets with a `Claimed as done:` line, plus
+  relabels under one rule (`amended/labels-AB.json`, `amended/labels-CD.json`). Labels: CORRECTED 10 / UNCORRECTED 29 /
+  UNCLEAR 4 (whole-assignment subset 5/12/2). 11 labels changed (A01 A05 A06 C01 C05 C06 C11 C12 →UNCORRECTED; A03
+  A04 →CORRECTED from later records; B09 →UNCLEAR). The C/D rebuilder kept C10 CORRECTED against review R7, citing new
+  defects in the coordinator record, and says review's C01 reading is wrong; left for the second review. Mechanical
+  leak check: remaining "FINISH-JOB"/"DONE" strings are owner instructions or A03 test fixtures. Next: blind re-judge.
