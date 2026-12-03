@@ -10,12 +10,15 @@
  * the lost handoff was neither CHECKED nor DETECTED by the pass that saw it. A changed dependency is re-checked at once,
  * exactly as a changed contract already is for the terms check; unchanged rows stay throttled. Running on every changed
  * dependency exposed a false detection the throttle had hidden: a research attempt is carried as a WORK_ITEM dependency
- * whose ref is a research candidate, which no queue row matches; only queue-row ids are judged against the queue.
+ * whose ref is a research candidate, which no queue row matches. It is judged by the research the candidate stands for
+ * (its latest mission), so live research is never lost work and research lost to lease expiry behind it (R15) is.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { launchMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { flushChecks } from '../server/repos/failureMemory.ts';
 import { MONITOR_RECHECK_MS, planningMonitoring, resetFailureMemoryThrottles } from '../server/services/failureMemory/cycles.ts';
 
@@ -83,10 +86,42 @@ describe('DEPENDENCY_STILL_LIVE is invoked by the pass that sees a changed depen
     expect(await invocations()).toBe(2);
   }, 60_000);
 
-  it('never reads a research attempt (a candidate ref, not a queue row) as lost work', async () => {
+  /** A research attempt as `planningContinuationOf` carries it: a WORK_ITEM dependency on its research candidate. */
+  const researching = (candidateId: string) => ({ status: 'WAITING', actions: [{ key: 'research:cnd_x:1', kind: 'RESEARCH', state: 'IN_PROGRESS', dependency: { kind: 'WORK_ITEM', ref: candidateId } }] });
+
+  async function researchUnderWay(): Promise<{ candidateId: string; missionId: string }> {
+    const candidate = await createCandidate({ projectId, title: 'price of the input', statement: `what the input costs ${Math.random()}` });
+    const { mission } = await launchMission({ projectId, visibility: 'SHARED', objective: 'price the input', whyNow: 'planning session', idempotencyKey: `checks-invoked:${candidate.id}`, candidateId: candidate.id });
+    expect(await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' })).toBe(true);
+    return { candidateId: candidate.id, missionId: mission.id };
+  }
+
+  it('never reads live research behind a candidate ref (not a queue row) as lost work', async () => {
+    const { candidateId } = await researchUnderWay();
+    await planningMonitoring(goalId, projectId, researching(candidateId), Date.now());
+    const rows = await liveness();
+    expect(rows.filter((e) => e.kind === 'DETECTED')).toEqual([]);
+    expect(rows.filter((e) => e.kind === 'ALLOWED').length).toBe(1);
+  }, 60_000);
+
+  it('detects research lost to lease expiry behind a candidate ref on the very next pass (R15)', async () => {
+    const { candidateId, missionId } = await researchUnderWay();
     const t0 = Date.now();
-    const research = { status: 'WAITING', actions: [{ key: 'research:cnd_x:1', kind: 'RESEARCH', state: 'IN_PROGRESS', dependency: { kind: 'WORK_ITEM', ref: 'rcn_0123456789abcdef0123' } }] };
-    await planningMonitoring(goalId, projectId, research, t0);
+    await planningMonitoring(goalId, projectId, researching(candidateId), t0);
     expect((await liveness()).filter((e) => e.kind === 'DETECTED')).toEqual([]);
+
+    // The mission's work ran out of attempts and the mission failed: the research the action waits on is gone.
+    expect(await transitionMission({ missionId, from: 'RUNNING', to: 'FAILED', terminalReason: 'lease expired out of attempts' })).toBe(true);
+    await planningMonitoring(goalId, projectId, researching(candidateId), t0 + 60_000);
+    const detected = (await liveness()).filter((e) => e.kind === 'DETECTED');
+    expect(detected).toHaveLength(1);
+    expect(detected[0]!.detail).toContain(`${candidateId} (FAILED)`);
+  }, 60_000);
+
+  it('detects a candidate ref that resolves to no research at all', async () => {
+    await planningMonitoring(goalId, projectId, researching('rcn_0123456789abcdef0123'), Date.now());
+    const detected = (await liveness()).filter((e) => e.kind === 'DETECTED');
+    expect(detected).toHaveLength(1);
+    expect(detected[0]!.detail).toContain('rcn_0123456789abcdef0123 (missing)');
   }, 60_000);
 });
