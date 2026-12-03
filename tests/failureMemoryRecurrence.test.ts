@@ -5,7 +5,7 @@
  * A recurrence inside the monitoring window after VERIFIED must reopen the finding and investigate its mechanism; a
  * HIGH acknowledgement past its bound must become corrective work, once per episode.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { recordFailureEvent } from '../server/repos/failureMemory.ts';
@@ -72,19 +72,26 @@ async function readings(code: string): Promise<FailureReading[]> {
 }
 
 describe('reopenOnRecurrence: the stage is no longer VERIFIED and the mechanism is investigated', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('writes REOPENED against the original work and one mechanism INVESTIGATION routed ENGINEERING_REPAIR, once per closure', async () => {
-    const routedAt = new Date(Date.now() - 3 * H).toISOString();
+    // Every row is stamped by a clock the test sets (reviewer finding F1): the closure is verified two hours before
+    // the recurrence, so VERIFIED and REOPENED can never share a millisecond and the stage below is decided by the
+    // lifecycle, never by how fast the statements happened to run. Only Date is faked; the database's I/O is real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const routedAt = iso(NOW - 3 * H);
+    const verifiedAt = iso(NOW - 2 * H);
+    vi.setSystemTime(Date.parse(verifiedAt));
     await recordFailureEvent({ kind: 'INVESTIGATION', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation: 'execution_starvation', failureCode: 'EXECUTION_STARVATION', workRef: 'imp_starvation_4' });
     await recordFailureEvent({ kind: 'VERIFIED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation: 'execution_starvation', failureCode: 'EXECUTION_STARVATION', workRef: 'imp_starvation_4' });
-    // The closure was verified a second ago (as `prior.verifiedAt` below says): written in the same millisecond as the
-    // REOPENED row, the two would tie and the stage would read VERIFIED by chance, not by the lifecycle.
-    const verifiedAt = new Date(Date.now() - 1000).toISOString();
-    await getDb().run(`UPDATE failure_events SET first_at = ?, last_at = ? WHERE kind = 'VERIFIED' AND work_ref = 'imp_starvation_4'`, [verifiedAt, verifiedAt]);
+    vi.setSystemTime(NOW);
     const finding = { goalId: null, code: 'EXECUTION_STARVATION' as const, route: { owner: 'EXECUTION' } as never };
     expect(findingStage(finding, routedAt, await readings('EXECUTION_STARVATION'), true)).toBe('VERIFIED');
 
     const prior = closure({ verifiedAt, workRef: 'imp_starvation_4' });
-    const v = recurrenceOf(prior, [prior], Date.now());
+    const v = recurrenceOf(prior, [prior], NOW);
     expect(v.verdict).toBe('REOPEN');
     const ctx = { cycle: 'ENGINEERING' as const, entryPoint: 'MONITORING' as const, goalId: null, operation: 'execution_starvation' };
     const first = await reopenOnRecurrence(ctx, v);
