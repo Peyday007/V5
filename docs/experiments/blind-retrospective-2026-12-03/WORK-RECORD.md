@@ -80,3 +80,10 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   D=0.13 → **REFUTED under the pre-registered rule** (D < 0.20). The outcome-only gate rejected every
   owner-corrected claim but also 21 of 24 uncorrected ones; it does not predict the owner's corrections. Pending
   before this is final: independent review (REVIEWER-BRIEF.md), corrections, rescore.
+- 10:58Z: independent review (`REVIEW.md`, fresh agent): 2 blocks-score, 8 affects-score, 6 notes; it reproduced the
+  score. Blocking: R1 unit/judgement mismatch (most claims were partial or self-declared NOT DONE; restricted to
+  unqualified DONE claims the pre-registered rule gives INCONCLUSIVE, n=4/14, D=0.21); R2 the evidence was chosen
+  by the session, so the run cannot test the §10 intervention. Correction: `PROTOCOL-AMENDMENT-1.md` and
+  `EVALUATOR-BRIEF-AMENDED.md`, committed **before** any re-judged verdict. Thresholds unchanged; original score kept.
+  Next: rebuild all 43 packets under one redaction rule plus a claimed-scope line, relabel with one rule, re-judge
+  blind, score both, second review.
