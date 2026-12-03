@@ -33,3 +33,10 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   (they share the parent session id). While collectors run, every stop is refused even after `check` says WAITING
   (verified: `check` deletes the Ralph state file; it reappears before the stop). Effect: the loop spins turns doing
   nothing. Proposed fix for owner review: skip re-arm when the hook input carries `agent_id` (subagent call).
+- 09:28Z: **carrier test result (read from its transcript, session_01QF5Tk6poY3QZph9Keqx2G4):** the one-shot task
+  fired at 09:20:49 in a fresh session, cloned the repo, fetched this branch, read this file's last log line and the
+  head hash `d9fde272` correctly. Its report back failed: `SendMessage` refused with "this cloud session's credential
+  is accepted only for its own work, not for delivering to another session". So: **resumption from durable branch
+  state by a carrier that outlives this session is demonstrated; a carrier reporting to this session is not
+  available.** Consequence: a continuation carrier must do the work itself and push results to this branch, not
+  report to a parent. It also has no Brain MCP connectors (stored with none).
