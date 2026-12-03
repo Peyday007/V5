@@ -434,7 +434,17 @@ export interface TickReport {
   retiredPacketWork: { orchestrationId: string; retired: number }[];
   /** Syntheses reissued because Brain itself could not file them. See `recoverFilingFailures`. */
   filingRecoveries: FilingRecovery[];
-  /** Packets parked on a judge's PATCH or MORE_RESEARCH, resumed or named as a person's. See `judgeRound.ts`. */
+  /**
+   * Packets parked on a judge's PATCH or MORE_RESEARCH, resumed or named as a person's. See `judgeRound.ts`.
+   *
+   * This list is the tick's own reading and is not kept: the timer drops the
+   * report. The durable, countable record of the sweep's screening is the
+   * `RESEARCH_BRANCH_RETIRED` project event `recordScreen` appends once per
+   * judged audit, with `decidedBy` the judge-round actor, its criterion and
+   * its reason — count those rows, not a field on this report. The coordinator
+   * does (`readResearchScreens`, `summarizeScreens`): the research glass ball
+   * reports them as its screening figure.
+   */
   judgeRounds: JudgeRoundResult[];
   /** Fragments recovered (or refused) because a probe later read their blocking host. See `recoverReachableFragments`. */
   surfaceRecoveries: AutomaticSurfaceRecovery[];
