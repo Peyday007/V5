@@ -1428,9 +1428,11 @@ export function evaluateGoalPortfolio(input: {
   const worlds = input.worlds ?? PORTFOLIO_WORLDS;
   const seed = input.seed ?? 20261103;
   const stated = statedContactsPerDay(input.resources);
-  const interval = input.measuredRates ? measuredReplyInterval(input.measuredRates) : null;
-  const record = input.measuredRates ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced ?? 0 } : null;
-  const assessment = record ? assessOutreachRecord({ ...record, campaigns: input.measuredRates?.campaigns ?? [] }) : null;
+  const offered = input.measuredRates ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced ?? 0 } : null;
+  const assessment = offered ? assessOutreachRecord({ ...offered, campaigns: input.measuredRates?.campaigns ?? [] }) : null;
+  // The interval and the reading come from the counts the assessment judged (Brain's subset when it was judged on its own), so a plan never receives the workspace's rate under the subset's authority.
+  const record = assessment ? assessment.judged : null;
+  const interval = record ? measuredReplyInterval(record) : null;
   const applied: MeasuredRatesReading['applied'] = input.forceMeasured || assessment?.authority === 'TRANSFERABLE' ? 'BINDS' : assessment?.authority === 'COMPARABLE' ? 'FLOOR_OF_RANGE' : 'AS_IS_FLOOR_ONLY';
   const measuredRates: MeasuredRatesReading | null = record && interval && assessment ? { ...record, ...interval, assessment, applied } : null;
   const contactsPerDay: ModelInput = input.contactsPerDay ??
