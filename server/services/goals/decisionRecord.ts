@@ -549,6 +549,14 @@ export function deriveDecisionStates(records: Array<{ eventId: string; record: D
     } else if (now.verdict === 'STALE') {
       current = 'SUPERSEDED_BY_POLICY';
       why = now.reason;
+    } else if (record.status !== 'IN_FORCE' || record.authority?.verdict !== 'CURRENT') {
+      // The record is immutable history: a decision its own authority refused when it was
+      // written (policy unknown or stale) is never promoted to in force by a later reading.
+      current = record.status === 'POLICY_UNKNOWN' || record.authority?.verdict === 'UNKNOWN' ? 'POLICY_UNKNOWN' : 'SUPERSEDED_BY_POLICY';
+      why = `when it was recorded its authority refused it (${record.authority?.verdict ?? 'no verdict'}): ${record.authority?.reason ?? 'no reason recorded'}`;
+    } else if (policy.known && record.authority.policyEventId !== policy.eventId) {
+      current = 'SUPERSEDED_BY_POLICY';
+      why = `it was decided under owner decision ${record.authority.policyEventId ?? 'none'}, not the governing ${policy.eventId} (version ${policy.version})`;
     } else if (record.readingId !== newest) {
       current = 'REPLACED';
       why = `a later plan reading (${newest}) replaced it`;
