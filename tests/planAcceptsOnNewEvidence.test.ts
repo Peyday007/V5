@@ -26,6 +26,13 @@
  *     Economics, price, market volume and current demand are research-answerable. The last describe block shows each
  *     of them, one at a time, through the writer a finished evidence search uses (`writeEvidenceAnswerOrWhy`, called
  *     by `applyResearchAnswers`): the link it answers is open before and established on the next reading.
+ *   - Review finding F1 (those cases never drove a finished search through `applyResearchAnswers`): the search path is
+ *     now driven end to end per category, and one cause on it was reproduced and fixed. When a field already holds a
+ *     broader fact and the plan still estimates the exact quantity, `pathResearch` asks it under `estimateQuestionKey`,
+ *     and `writeEvidenceAnswerOrWhy` (server/services/cash/answers.ts, `mayReplace(existing, 'EVIDENCE')`) refused every
+ *     answer as OUTRANKED by that same broader fact — so the question was re-asked, answered and refused across readings.
+ *     An accepted answer to the plan's exact-quantity question now replaces earlier evidence (never a person's), and the
+ *     event names the evidence it replaced.
  *   - The recorded rows themselves (gpr_caf077d2…, gpr_50b4afdf…, gpr_0f21f456… and the four goals) are production
  *     data. A repository worker cannot read them, so this file reproduces their categories and does not quote their
  *     link bases.
@@ -50,16 +57,31 @@ import { proveCapabilities } from '../server/services/cash/deliverables/capabili
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
 import type { CashOpportunity, ResearchClaim } from '../server/domain/types.ts';
 import type { ChainLink } from '../server/services/goals/plan.ts';
+import { applyResearchAnswers } from '../server/services/cash/answers.ts';
+import { raiseNeed } from '../server/services/cash/needs.ts';
+import { estimateQuestionKey, questionKey } from '../server/services/cash/conditions.ts';
+import { cardFact } from '../server/repos/cashCardFacts.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
+import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { resetFailureMemoryThrottles } from '../server/services/failureMemory/cycles.ts';
+import type { Layer } from '../server/domain/types.ts';
 
 let projectId = '';
 let userId = '';
 let cashModeId = '';
+let layer: Layer;
 const now = new Date();
 const inDays = (n: number) => new Date(now.getTime() + n * 86_400_000).toISOString();
 
 beforeEach(async () => {
   forgetGoalReadings();
-  projectId = (await freshProject()).project.id;
+  const fixture = await freshProject();
+  projectId = fixture.project.id;
+  layer = await fixture.layerByName('Discovery Logic');
+  resetFailureMemoryThrottles();
   userId = (await createUser({ email: `goal-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
   expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
   cashModeId = (await getCashMode(projectId))!.id;
@@ -268,5 +290,138 @@ describe('each research-answerable category the deficiency names is read again o
 
     const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
     expect(openLinks(after, o.id)).not.toContain(link);
+  }, 120_000);
+});
+
+/*
+ * The search itself, end to end (review finding F1: the cases above call the writer, never the pass a finished search
+ * goes through). Each category is asked the way the plan asks it — a need under `questionKey(opening, field)` for the
+ * field `pathResearch` raises for that chain link (OFFER_AND_PRICE asks `revenueRange`, not `price`) — its research
+ * runs as a mission whose fragment the gate accepted, and `applyResearchAnswers` (the one pass a finished search's
+ * answers reach a card through) carries the accepted claim across. The plan is then read again. A cause anywhere on
+ * that path — the need's field not rebuilt (`fieldOf`), the claim screened out, written under a field or kind the
+ * planner does not read — leaves the link open here.
+ */
+const SEARCH_FIELD: Readonly<Record<Withheld, string>> = {
+  price: 'revenueRange',
+  buyerVolume: 'buyerVolume',
+  buyingEvidence: 'buyingEvidence',
+  directCosts: 'directCosts',
+};
+
+/** A need raised exactly as the plan raises it, with the idea its research runs under. */
+async function askedByThePlan(opportunityId: string, field: string, requestKey: string = questionKey(opportunityId, field)): Promise<string> {
+  const raised = await raiseNeed({
+    projectId, opportunityId, actorRef: 'BRAIN', blockedAction: 'The path to money', whyItMatters: 'A goal plan rests on this opening.', recommendedPath: `Research the ${field}.`,
+    setupEffort: 'One bounded look.', nextStep: `Research the ${field}.`, completionCondition: `The ${field} is recorded on this card.`, blocksState: 'EXECUTING', requestKey,
+  });
+  if (!raised.ok) throw new Error(raised.reason);
+  const idea = await createCandidate({ projectId, title: `q ${field}`, statement: `Research the ${field}.` });
+  await setNeedCandidate(raised.value.id, idea.id);
+  return raised.value.id;
+}
+
+/** That need's research, finished: one fragment the gate accepted, carrying one accepted, sourced and dated claim. */
+async function searchFinished(needId: string, claim: string): Promise<void> {
+  const need = (await getDb().get<{ candidate_id: string; next_step: string }>('SELECT candidate_id, next_step FROM cash_needs WHERE id = ?', [needId]))!;
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: need.next_step });
+  const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: need.next_step, assignment: need.next_step, provider: 'WORKER', autoApprove: false });
+  await createFragments([
+    {
+      orchestrationId: orchestration.id, projectId, layerId: layer.id, geography: 'the market', requiredEvidence: [{ id: 'lane', description: 'a published source', necessity: 'REQUIRED' }],
+      acceptableSourceTypes: ['published pages'], excludedSourceTypes: [], completionCriteria: ['a passage'], minIndependentSources: 1, maxRepairs: 2, fragmentIndex: 0, fragmentKey: 'q', question: need.next_step, dependsOn: [], attempt: 1,
+    },
+  ] as unknown as Parameters<typeof createFragments>[0]);
+  const [fragment] = await currentFragments(orchestration.id);
+  await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date().toISOString(), blockedReason: null });
+  const sourceDate = inDays(-2).slice(0, 10);
+  const inserted = await insertClaims([
+    {
+      orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'BROAD_SCAN' as const, claim, sourceUrl: 'https://example.test/page', sourceTitle: 'A page', sourcePublisher: 'Org',
+      sourceDate, evidenceExcerpt: claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: sourceDate, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: 'SOURCED_FACT' as const, contentHash: `${needId}|${claim}`,
+    },
+  ] as never);
+  for (const c of inserted) await decideClaim(c.id, { accepted: true });
+  const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: need.next_step, whyNow: 'w', idempotencyKey: `m:${orchestration.id}`, candidateId: need.candidate_id });
+  await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+  await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+  await transitionMission({ missionId: mission.id, from: 'RUNNING', to: 'DONE' });
+}
+
+describe('each research-answerable category is established by a finished evidence search, through applyResearchAnswers', () => {
+  it.each(['price', 'buyerVolume', 'buyingEvidence', 'directCosts'] as const)('%s', async (withheld) => {
+    await proveCapabilities();
+    const o = await playWithout(withheld);
+    if (withheld !== 'price') {
+      await insertAgreement({ projectId, opportunityId: o.id, amountCents: 400_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-9', recordedBy: 'PERSON', requestKey: `agree-${o.id}` });
+    }
+    const id = await goal(1_000_000);
+    const link = LINK_FOR[withheld];
+    const field = SEARCH_FIELD[withheld];
+
+    const before = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(openLinks(before, o.id)).toContain(link);
+
+    const needId = await askedByThePlan(o.id, field);
+    await searchFinished(needId, ANSWER[withheld]);
+    const applied = await applyResearchAnswers(projectId);
+    // The finished search's answer reached the card, on the field the plan asked, and closed the question.
+    expect(applied.unanswered.filter((u) => u.needId === needId)).toEqual([]);
+    expect(applied.applied.map((a) => [a.needId, a.field])).toContainEqual([needId, field]);
+    const state = await getDb().get<{ state: string }>('SELECT state FROM cash_needs WHERE id = ?', [needId]);
+    expect(state?.state).toBe('RESOLVED');
+    forgetGoalReadings();
+
+    const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(openLinks(after, o.id)).not.toContain(link);
+  }, 120_000);
+});
+
+/*
+ * The plan's second way of asking (pathResearch, production 2026-12-01): when the card's field already holds a broader
+ * fact and the plan under review still ESTIMATES the exact quantity that field stands for, the exact quantity is asked
+ * under its own key (`estimateQuestionKey`), and the need's completion condition is "a source establishing the exact
+ * quantity the plan estimates is recorded as this card's <field>". Its answer reaches the card through the same writer —
+ * which refused to let evidence replace evidence (`mayReplace`: EVIDENCE over EVIDENCE is false), so every such answer
+ * was OUTRANKED by the very fact the plan had said does not establish the quantity. The need was re-asked with a new
+ * method, answered, refused again: the same evidence stayed missing across repeated readings despite the searches.
+ */
+describe("the plan's exact-quantity question is answered onto the field it asked about", () => {
+  it('an accepted answer to an estimate question replaces the broader evidence the plan said does not establish it', async () => {
+    const o = await playWithoutCosts('Route postcards', 400_000);
+    const broad = await cardFact(o.id, 'buyerVolume');
+    expect(broad?.kind).toBe('EVIDENCE');
+
+    const needId = await askedByThePlan(o.id, 'buyerVolume', estimateQuestionKey(o.id, 'buyerVolume', 'route homes'));
+    const exact = 'The carrier route serves 2,140 homes, each of which can be mailed weekly.';
+    await searchFinished(needId, exact);
+    const applied = await applyResearchAnswers(projectId);
+
+    expect(applied.unanswered.filter((u) => u.needId === needId)).toEqual([]);
+    expect(applied.applied.map((a) => [a.needId, a.field])).toContainEqual([needId, 'buyerVolume']);
+    const now = await cardFact(o.id, 'buyerVolume');
+    expect(now?.kind).toBe('EVIDENCE');
+    expect(now?.value).toBe(exact);
+    expect(now?.claimId).not.toBe(broad?.claimId);
+    expect((await getDb().get<{ state: string }>('SELECT state FROM cash_needs WHERE id = ?', [needId]))?.state).toBe('RESOLVED');
+    // Not silent (invariant 17): the event that records the answer names the evidence it replaced.
+    const event = await getDb().get<{ detail: string }>(`SELECT detail FROM cash_events WHERE opportunity_id = ? AND kind = 'CASH_CARD_ANSWERED' ORDER BY rowid DESC LIMIT 1`, [o.id]);
+    expect(JSON.parse(event!.detail).replacedClaimId).toBe(broad?.claimId);
+  }, 120_000);
+
+  it("a person's answer still outranks research, and a plain field question never replaces evidence", async () => {
+    const o = await playWithoutCosts('Route postcards', 400_000);
+    await recordCardFact({ projectId, opportunityId: o.id, field: 'directCosts', kind: 'PERSON', value: '$15', claimId: null, decidedBy: userId });
+    const byPerson = await askedByThePlan(o.id, 'directCosts', estimateQuestionKey(o.id, 'directCosts', 'cost per report'));
+    await searchFinished(byPerson, 'Producing one monthly report costs $20 in data fees.');
+    const plain = await askedByThePlan(o.id, 'buyerVolume');
+    await searchFinished(plain, '9,000 property managers are listed nationally.');
+    const before = await cardFact(o.id, 'buyerVolume');
+
+    const applied = await applyResearchAnswers(projectId);
+    expect(applied.applied.map((a) => a.needId)).not.toContain(byPerson);
+    expect(applied.applied.map((a) => a.needId)).not.toContain(plain);
+    expect((await cardFact(o.id, 'directCosts'))?.kind).toBe('PERSON');
+    expect((await cardFact(o.id, 'buyerVolume'))?.claimId).toBe(before?.claimId);
   }, 120_000);
 });
