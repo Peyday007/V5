@@ -425,7 +425,9 @@ async function routeFinding(anchor: string, f: Finding, routed: Record<string, s
   if (routed[f.key]) return false; // this episode is already with its investigator
   const { reportFailure } = await import('../failureMemory/guard.ts');
   const { RECURRENCE_WINDOW_MS, recurrenceOf, reopenOnRecurrence } = await import('../failureMemory/recurrence.ts');
-  const cycle = f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const) : f.route.cycle;
+  // An execution-owned finding is an execution defect, investigated under ENGINEERING where the improvement loop's
+  // execution route reads it (`executionInvestigations`); filed as PLANNING, its reopened recurrences had no consumer.
+  const cycle = f.route.owner === 'EXECUTION' ? 'ENGINEERING' as const : f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const) : f.route.cycle;
   const operation = `coordinator:${f.code}`;
   // This finding's own closures, selected in the query: filtering after a shared limit would let other findings'
   // closures crowd its own out of the window and file a real recurrence as NEW.
@@ -489,7 +491,8 @@ async function escalateAgedAcknowledgements(anchor: string, view: CoordinatorVie
   const out: string[] = [];
   for (const a of aged) {
     const f = view.findings.find((x) => x.key === a.finding.key);
-    const cycle = f?.route?.cycle && f.route.cycle !== 'SHARED' ? f.route.cycle : f?.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const;
+    // A goal-less finding has no goal-keyed consumer; its escalation is engineering work (`executionInvestigations`).
+    const cycle = !a.finding.goalId ? 'ENGINEERING' as const : f?.route?.cycle && f.route.cycle !== 'SHARED' ? f.route.cycle : f?.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' as const : 'PLANNING' as const;
     if ((await escalateAged({ cycle, projectId: anchor }, a)).escalated) out.push(a.finding.key);
   }
   return out;

@@ -36,7 +36,7 @@
  *
  * No model call is made anywhere here: lookup and checking are deterministic and cost no GPU or subscription time.
  */
-import { FINDING_ROUTES } from './coordinator.ts';
+import { FINDING_ROUTES, TEAMS } from './coordinator.ts';
 import type { Weakness } from './improvement.ts';
 
 // ------------------------------------------------------------------------------------- vocabulary
@@ -893,6 +893,12 @@ export interface ExecutionInvestigation {
   /** The last VERIFIED or REPAIRED for the operation, if any. */
   closedAt: string | null;
   episodesClosed: number;
+  /**
+   * The last REOPENED for the operation, and how many: a VERIFIED closure the same failure came back after inside its
+   * monitoring window (`recurrence.ts`). Each one is a repair that did not hold, so one is already recurrence.
+   */
+  reopenedAt?: string | null;
+  reopenedCount?: number;
 }
 
 /** An open execution finding becomes repair work after this long unverified, or at this many closed episodes (recurring). */
@@ -944,6 +950,42 @@ export const COORDINATOR_EXECUTION_OPERATIONS: readonly string[] = Object.entrie
 export const EXECUTION_OPERATIONS: readonly string[] = [...DISPATCH_OPERATIONS, ...COORDINATOR_EXECUTION_OPERATIONS];
 
 /**
+ * What a repair of one of the coordinator's execution-owned findings may touch: the execution owner's own code (the
+ * dispatcher, the watchdog, the bins), which is where starvation, stale leases and idle capacity are produced.
+ * Production, 2026-12-02: EXECUTION_STARVATION and STALE_LEASE were REOPENED four times each and no consumer turned the
+ * reopening into work, because these operations had no repair scope and `executionDefectWeaknesses` skipped them.
+ */
+const COORDINATOR_EXECUTION_SCOPE: readonly string[] = ['server/services/dispatch/**', 'server/services/engineering/watchdog.ts', 'server/repos/bins.ts', 'tests/dispatch*.test.ts', 'tests/executionLifecycle*.test.ts'];
+
+/**
+ * The operation a goal-less aged acknowledgement is read under (`executionInvestigations`): `acknowledgement_aged:<code>`.
+ * An acknowledgement with no goal has no goal-keyed consumer (`openInvestigations` reads goal-bound rows only), so the
+ * execution-defect route is the improvement loop's door for it, one weakness per finding code.
+ */
+export const AGED_ACKNOWLEDGEMENT_OPERATION = 'acknowledgement_aged';
+export const AGED_ACKNOWLEDGEMENT_PREFIX = `${AGED_ACKNOWLEDGEMENT_OPERATION}:`;
+
+/** The owning team's code, as a scope: the directory of its owner module. */
+function teamScope(code: string): string[] | undefined {
+  const route = (FINDING_ROUTES as Record<string, { owner: string } | undefined>)[code];
+  const owner = route ? TEAMS.find((t) => t.id === route.owner)?.owner : undefined;
+  if (!owner) return undefined;
+  return [`${owner.slice(0, owner.lastIndexOf('/'))}/**`];
+}
+
+/**
+ * The files a repair of an execution investigation may touch, or undefined when the operation is not the execution
+ * route's to repair (a referee verdict, an operator run): the dispatcher's own operations, the coordinator's
+ * execution-owned findings, and a goal-less finding acknowledged past its bound (its owning team's code).
+ */
+export function executionRepairScope(operation: string): readonly string[] | undefined {
+  if (EXECUTION_SCOPE[operation]) return EXECUTION_SCOPE[operation];
+  if (COORDINATOR_EXECUTION_OPERATIONS.includes(operation)) return COORDINATOR_EXECUTION_SCOPE;
+  if (operation.startsWith(AGED_ACKNOWLEDGEMENT_PREFIX)) return teamScope(operation.slice(AGED_ACKNOWLEDGEMENT_PREFIX.length));
+  return undefined;
+}
+
+/**
  * The second route out of failure memory (assignment §5: detect, classify, investigate, route, verify): a goal-less
  * execution finding that its own continuation did not clear within its bound, or that keeps recurring, is engineering
  * work for the improvement loop — keyed `EXECUTION:<operation>`, so every recurrence is one candidate. A finding that
@@ -954,21 +996,24 @@ export function executionDefectWeaknesses(rows: readonly ExecutionInvestigation[
   const now = Date.parse(nowIso);
   const out: Weakness[] = [];
   for (const r of rows) {
-    const scope = EXECUTION_SCOPE[r.operation];
-    if (!scope) continue;
+    const scope = executionRepairScope(r.operation);
+    if (!scope || scope.length === 0) continue;
     const open = !(r.closedAt && r.closedAt >= r.lastAt);
     const stuckOpen = open && now - Date.parse(r.lastAt) >= EXECUTION_OPEN_BOUND_MS;
-    const recurring = r.episodesClosed >= EXECUTION_RECURRING_EPISODES && r.occurrences >= EXECUTION_RECURRING_EPISODES;
+    // A REOPENED closure is a verified repair that did not hold: the recurrence is already established, so the shared
+    // mechanism is repair work now, not after two more verified repairs.
+    const reopened = (r.reopenedCount ?? 0) > 0;
+    const recurring = reopened || (r.episodesClosed >= EXECUTION_RECURRING_EPISODES && r.occurrences >= EXECUTION_RECURRING_EPISODES);
     if (!stuckOpen && !recurring) continue;
     out.push({
       key: `EXECUTION:${r.operation}`.slice(0, 200),
       kind: 'EXECUTION_DEFECT',
       title: `An execution defect ${stuckOpen ? 'its continuation did not clear' : 'keeps recurring'}: ${r.operation}`,
-      problem: `${r.detail.slice(0, 400)} (${r.occurrences} occurrence(s) ${r.firstAt} → ${r.lastAt}; ${r.episodesClosed} episode(s) verified cleared; ${open ? `open, ${r.resumedAt && r.resumedAt >= r.lastAt ? 'resumed' : 'not resumed'} since its last occurrence` : 'currently clear'})`,
+      problem: `${r.detail.slice(0, 400)} (${r.occurrences} occurrence(s) ${r.firstAt} → ${r.lastAt}; ${r.episodesClosed} episode(s) verified cleared${reopened ? `; reopened ${r.reopenedCount} time(s) after a verified repair, last ${r.reopenedAt}` : ''}; ${open ? `open, ${r.resumedAt && r.resumedAt >= r.lastAt ? 'resumed' : 'not resumed'} since its last occurrence` : 'currently clear'})`,
       metric: 'AUTO_RECOVERY_RATE',
       downstreamMetric: 'OWNER_INTERVENTIONS_PER_DAY',
       ownerComponent: scope[0]!.replace('/**', '/'),
-      mutationScope: scope,
+      mutationScope: [...scope],
       frequency: r.occurrences,
       denominator: r.occurrences,
       scope: 'GENERAL',

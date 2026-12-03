@@ -19,6 +19,7 @@
  */
 import type { FindingStage, Severity } from '../../domain/coordinator.ts';
 import type { Cycle, Investigation } from '../../domain/failureMemory.ts';
+import { AGED_ACKNOWLEDGEMENT_OPERATION } from '../../domain/failureMemory.ts';
 import { recordFailureEvent } from '../../repos/failureMemory.ts';
 import { reportFailure, type GuardContext } from './guard.ts';
 
@@ -187,8 +188,8 @@ export function correctiveRefFor(finding: Pick<AcknowledgedFinding, 'key' | 'cod
   return null;
 }
 
-/** The operation an aged acknowledgement is investigated under. */
-export const AGED_ACKNOWLEDGEMENT_OPERATION = 'acknowledgement_aged';
+/** The operation an aged acknowledgement is investigated under (declared beside its reader, `executionInvestigations`). */
+export { AGED_ACKNOWLEDGEMENT_OPERATION } from '../../domain/failureMemory.ts';
 
 /**
  * Route one aged acknowledgement to corrective work: an ENGINEERING_REPAIR investigation through `reportFailure`,
