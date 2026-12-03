@@ -26,6 +26,7 @@ import { dirname, resolve, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { EVOLUTION_SUITES } from '../server/domain/evolutionSuites.ts';
 import { REACH_TOLERANCE, REFERENCE_REACH } from '../bench/planSpeed/index.ts';
+import { meetsTarget, targetValue } from '../server/domain/evolution.ts';
 
 // Any load of the commissioned modules during the timed run is recorded: the planner reaches the meter only through a
 // dynamic import inside server/services/goals/plan.ts (`recordPlanningForecast`), so a load means it ran.
@@ -75,9 +76,16 @@ describe('planSpeed capability deficiency (OPERATOR:CAPABILITY_BELOW_TARGET:7d75
     // The target is relative to a baseline (0.6×), so 9696.12 is a 40% speed-up demanded of a ~16.2 s baseline:
     // an optimisation target for the reconstruction's engine, not a regression in a reporting module.
     expect(suite.target).toEqual({ baselineFactor: 0.6 });
-    const recorded = { p50ms: 11514.9, target: 9696.12 };
-    expect(recorded.p50ms).toBeGreaterThan(recorded.target);
-    expect(Math.round((recorded.target / 0.6) * 100) / 100).toBe(16160.2);
+    // The recorded miss is judged by Brain's own target functions (server/domain/evolution.ts), not by comparing two
+    // literals: the first production baseline 16160.2 ms is the one the recorded target implies (9696.12 / 0.6; the
+    // baseline row itself is in production, not the repository), and the recorded p50 must fail the suite's real check.
+    const firstBaseline = 16160.2;
+    expect(targetValue(suite, firstBaseline)).toBeCloseTo(9696.12, 2);
+    expect(meetsTarget(suite, 11514.9, firstBaseline)).toBe(false);
+    // The same check passes at the target and is unresolved without a baseline, so the miss above is the function's
+    // verdict on the recorded figure rather than a check that cannot pass.
+    expect(meetsTarget(suite, 9696.12, firstBaseline)).toBe(true);
+    expect(meetsTarget(suite, 11514.9, null)).toBeNull();
   });
 
   it('the timed path reaches the engine modules the profile names; the meter only through plan.ts, never the report', () => {
