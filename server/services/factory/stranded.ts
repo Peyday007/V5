@@ -36,8 +36,8 @@
  * Factory event, so the Command Center and the watchdog read what was done.
  */
 import { getDb } from '../../db/database.ts';
-import { binNow, getBin, listDispatchesForBin, recordBinEvent, retireBin } from '../../repos/bins.ts';
-import { STRANDED_REARM_CEILING, STRANDED_REARM_STEP } from '../dispatch/rearm.ts';
+import { binNow, exhaustedIntentSql, getBin, listDispatchesForBin, recordBinEvent, retireBin } from '../../repos/bins.ts';
+import { STRANDED_REARM_STEP } from '../dispatch/rearm.ts';
 
 /** The admission refusal `reviewLineage` gives when the implementer may be the reviewer. */
 export const INDEPENDENCE_REFUSAL = /could be that very session|implemented part of this campaign, so its verdict/;
@@ -68,10 +68,9 @@ async function strandedFactoryBins(): Promise<Candidate[]> {
       WHERE b.state = 'READY' AND b.factory_campaign_id IS NOT NULL
         AND EXISTS (SELECT 1 FROM bin_dispatch d
                      WHERE d.bin_id = b.id AND d.lease_generation = b.lease_generation
-                       AND (d.state = 'SUPERSEDED' OR (d.state = 'ABANDONED' AND d.max_attempts >= ?)))
+                       AND (d.state = 'SUPERSEDED' OR ${exhaustedIntentSql('d.')}))
       ORDER BY b.priority DESC, b.created_at
       LIMIT 20`,
-    [STRANDED_REARM_CEILING],
   );
 }
 
