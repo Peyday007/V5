@@ -1,0 +1,237 @@
+[
+  {
+    "id": "T1",
+    "source": "github",
+    "request": "repos/Peyday007/V5/pulls?head=Peyday007:claude/engineering-process-diagnosis-oz3tlf&state=all&per_page=20",
+    "observedAt": "2026-12-03T20:15:45.137Z",
+    "ok": true,
+    "value": [
+      {
+        "number": 1578,
+        "state": "closed",
+        "merged_at": "2026-12-03T15:03:20Z",
+        "merge_commit_sha": "26b9a46861d65dd1dfeeca41695352234fe403f7",
+        "base": "production",
+        "head_sha": "256e8e8f0aceb9aaeb4109471839df4506cfeaa7",
+        "title": "Engineering cycle: failed releases enter the failure memory"
+      },
+      {
+        "number": 1577,
+        "state": "closed",
+        "merged_at": "2026-12-03T14:14:10Z",
+        "merge_commit_sha": "be6ab788a1c37c1cc048d629efdb0314d2112f46",
+        "base": "production",
+        "head_sha": "5fdf0c508fb1ebc3321b566340858cf0c955c76b",
+        "title": "Engineering trial: write records with git push"
+      },
+      {
+        "number": 1575,
+        "state": "closed",
+        "merged_at": "2026-12-03T14:06:46Z",
+        "merge_commit_sha": "64a1f7ba403d0ed139372bfc994ee51a4e266607",
+        "base": "production",
+        "head_sha": "d171132b6ce7490e2c4c28fef7908dcf7d5b46a3",
+        "title": "Engineering claim trial + finish-hook fixes (re-arm, duplicate requirements, init bypass)"
+      },
+      {
+        "number": 1568,
+        "state": "closed",
+        "merged_at": "2026-12-03T07:48:19Z",
+        "merge_commit_sha": "82ec9a164c499266f221df4f1a0ee5c7c87c472f",
+        "base": "production",
+        "head_sha": "11f660425d9a04d4f6f14bc6b66367cb17e509f0",
+        "title": "Record: is engineering outside Brain's protections the foundational cause? (2026-12-03)"
+      }
+    ]
+  },
+  {
+    "id": "T2",
+    "source": "github",
+    "request": "repos/Peyday007/V5/branches/production",
+    "observedAt": "2026-12-03T20:15:45.584Z",
+    "ok": true,
+    "value": {
+      "sha": "763bdf519e673ab23d7cdf656c43625340b876a6"
+    }
+  },
+  {
+    "id": "T3",
+    "source": "github",
+    "request": "repos/Peyday007/V5/compare/44937dcb057954f06cf43abbecaf58ff0b803bcc...763bdf519e673ab23d7cdf656c43625340b876a6",
+    "observedAt": "2026-12-03T20:15:46.883Z",
+    "ok": true,
+    "value": {
+      "status": "diverged",
+      "note": "ahead or identical: the session head is contained in the canonical branch"
+    }
+  },
+  {
+    "id": "T4",
+    "source": "github",
+    "request": "repos/Peyday007/V5/actions/workflows/postgres-suite.yml/runs?branch=production&per_page=10",
+    "observedAt": "2026-12-03T20:15:47.613Z",
+    "ok": true,
+    "value": [
+      {
+        "id": 47142741270,
+        "head_sha": "763bdf519e673ab23d7cdf656c43625340b876a6",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-03T15:47:13Z"
+      },
+      {
+        "id": 47133923085,
+        "head_sha": "26b9a46861d65dd1dfeeca41695352234fe403f7",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T15:03:24Z"
+      },
+      {
+        "id": 47124360910,
+        "head_sha": "be6ab788a1c37c1cc048d629efdb0314d2112f46",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T14:14:13Z"
+      },
+      {
+        "id": 47122985377,
+        "head_sha": "64a1f7ba403d0ed139372bfc994ee51a4e266607",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-03T14:06:49Z"
+      },
+      {
+        "id": 47111884375,
+        "head_sha": "2d64b8d51efbe5c677d4cd52882d2b80f123c831",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T13:04:11Z"
+      },
+      {
+        "id": 47105319188,
+        "head_sha": "07e82164566c9df494c6ffb903c873f9356e2df9",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T12:24:35Z"
+      },
+      {
+        "id": 47066267059,
+        "head_sha": "6c673655ab22c41ed1d751bd202205c8dbdb20ba",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T08:24:42Z"
+      },
+      {
+        "id": 47065399071,
+        "head_sha": "dacae7bf29f880f35f44fb16ae3a0d8342a4b5ef",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-03T08:18:52Z"
+      },
+      {
+        "id": 47060970202,
+        "head_sha": "82ec9a164c499266f221df4f1a0ee5c7c87c472f",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T07:48:22Z"
+      },
+      {
+        "id": 47059389305,
+        "head_sha": "53e70aa24591733c9afb7166084e9b5ce3e8426d",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-03T07:37:01Z"
+      }
+    ]
+  },
+  {
+    "id": "T5",
+    "source": "github",
+    "request": "repos/Peyday007/V5/actions/workflows/deploy.yml/runs?branch=production&per_page=10",
+    "observedAt": "2026-12-03T20:15:48.182Z",
+    "ok": true,
+    "value": [
+      {
+        "id": 47140936415,
+        "head_sha": "763bdf519e673ab23d7cdf656c43625340b876a6",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-03T15:38:15Z"
+      },
+      {
+        "id": 47134040044,
+        "head_sha": "26b9a46861d65dd1dfeeca41695352234fe403f7",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T15:04:00Z"
+      },
+      {
+        "id": 47124473898,
+        "head_sha": "be6ab788a1c37c1cc048d629efdb0314d2112f46",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T14:14:49Z"
+      },
+      {
+        "id": 47123061572,
+        "head_sha": "64a1f7ba403d0ed139372bfc994ee51a4e266607",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T14:07:13Z"
+      },
+      {
+        "id": 47121811696,
+        "head_sha": "c4d04a704f7691e5496878a9cd2126cd2f6a82f5",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T14:00:34Z"
+      },
+      {
+        "id": 47109789630,
+        "head_sha": "2d64b8d51efbe5c677d4cd52882d2b80f123c831",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-03T12:51:45Z"
+      },
+      {
+        "id": 47105376199,
+        "head_sha": "07e82164566c9df494c6ffb903c873f9356e2df9",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T12:24:56Z"
+      },
+      {
+        "id": 47065445140,
+        "head_sha": "6c673655ab22c41ed1d751bd202205c8dbdb20ba",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-03T08:19:11Z"
+      },
+      {
+        "id": 47065441831,
+        "head_sha": "6c673655ab22c41ed1d751bd202205c8dbdb20ba",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-03T08:19:09Z"
+      },
+      {
+        "id": 47061049757,
+        "head_sha": "82ec9a164c499266f221df4f1a0ee5c7c87c472f",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-03T07:48:58Z"
+      }
+    ]
+  },
+  {
+    "id": "T6",
+    "source": "production",
+    "request": "GET https://northline-brain.fly.dev/healthz",
+    "observedAt": "2026-12-03T20:15:48.331Z",
+    "ok": true,
+    "value": {
+      "status": 200,
+      "body": "ok"
+    }
+  }
+]
