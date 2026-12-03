@@ -17,6 +17,8 @@ interface Judgement {
   potential: number;
   floor: number;
   at: number;
+  /** The goal's plan modelled it: the plan stands on it, whatever its size alone. */
+  member: boolean;
 }
 
 const byOpportunity = new Map<string, Map<string, Judgement>>();
@@ -27,7 +29,7 @@ const STALE_MS = 3 * 60 * 60 * 1000;
 export function recordMateriality(
   goalId: string,
   remainingMajor: number,
-  considered: ReadonlyArray<{ opportunityId: string; supportedReach: number; potentialReach: number | null; volumeEstablished?: boolean; competitiveAward?: boolean; paysOnce?: boolean }>,
+  considered: ReadonlyArray<{ opportunityId: string; supportedReach: number; potentialReach: number | null; volumeEstablished?: boolean; competitiveAward?: boolean; paysOnce?: boolean; modelled?: boolean }>,
   at = Date.now(),
 ): void {
   const floor = remainingMajor * MIN_SHARE_WORTH_RESEARCHING;
@@ -50,20 +52,30 @@ export function recordMateriality(
       byOpportunity.get(one.opportunityId)?.delete(goalId);
       continue;
     }
+    /*
+     * An opening the goal's plan modelled is a member of it: the plan combines
+     * its modelled openings, so several each under the floor can together be
+     * the plan. Judged alone, every member was screened TOO_SMALL_FOR_GOAL, the
+     * evidence the plan lacked was never asked for, and the goal read
+     * NEEDS_EVIDENCE with the same evidence missing each time
+     * (OPERATOR:CAPABILITY_BELOW_TARGET:c8d28bf24aa7992c). Like a sale
+     * (`exemptSales`), a plan member is never too small for any goal to
+     * research while the plan that stands on it is current.
+     */
     const potential = Math.max(one.supportedReach, one.potentialReach);
     if (!byOpportunity.has(one.opportunityId)) byOpportunity.set(one.opportunityId, new Map());
-    byOpportunity.get(one.opportunityId)!.set(goalId, { goalId, potential, floor, at });
+    byOpportunity.get(one.opportunityId)!.set(goalId, { goalId, potential, floor, at, member: one.modelled === true });
   }
 }
 
 /**
- * The opening is too small for every goal that judged it, recently, and at
- * least one did. Null when any goal could still use it or none has read it.
+ * The opening is too small for every goal that judged it, recently, at least
+ * one did, and no recent plan stands on it. Null when any goal could still use it or none has read it.
  */
 export function tooSmallForGoals(opportunityId: string, now = Date.now()): { potential: number; floor: number } | null {
   const judged = [...(byOpportunity.get(opportunityId)?.values() ?? [])].filter((one) => now - one.at <= STALE_MS);
   if (judged.length === 0) return null;
-  if (judged.some((one) => one.potential >= one.floor)) return null;
+  if (judged.some((one) => one.member || one.potential >= one.floor)) return null;
   const largest = judged.reduce((a, b) => (b.potential > a.potential ? b : a));
   return { potential: largest.potential, floor: largest.floor };
 }
