@@ -168,6 +168,39 @@ describe('the report', () => {
     expect(r.text).toContain('no earlier reports yet');
     expect(r.text).not.toContain('NaN');
   });
+
+  it('says UNKNOWN, naming the unread reads, for a conclusion whose inputs the budget skipped (production, 2026-12-03T07:00Z)', () => {
+    // What the skipped reads fall back to: empty lists, no plan, n/a counts.
+    const now = win({ factory: { campaignsActive: 0, campaignsBlocked: 0, campaignsCompleted: 0, workers: [], waitingByClass: {} }, integrationFailures: [] });
+    for (const k of ['runsStarted', 'runsDone', 'runsFailed', 'toolCalls', 'toolCallsFailed'] as const) now.hermes[k] = Number.NaN;
+    now.hermes.failureReasons = {};
+    now.queues.research = q({ queued: Number.NaN, running: Number.NaN, completed: Number.NaN, failed: Number.NaN });
+    now.models.cheapCallsByModel = {};
+    const skipped = ['report goal', 'plan reading', 'operator runs', 'operator events', 'factory units', 'factory workers', 'worker leases', 'capacity pools', 'research work items', 'research bins', 'cheap-lane calls', 'integration events']
+      .map((w) => `${w} (skipped: the report's read budget ran out)`);
+    const r = renderReport({
+      hourEnding: '2026-12-03T07:00:00.000Z', now, prev: null, baseline: null, partial: skipped,
+      plan: null, planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
+    });
+    expect(r.text).not.toContain('None the rows identify');
+    expect(r.text).not.toContain('none identified from the rows');
+    expect(r.text).toMatch(/TOP 3 BOTTLENECKS\nUNKNOWN — not computed: its inputs were not read this hour \(report goal, plan reading, operator runs/);
+    expect(r.text).toMatch(/Main remaining constraint: UNKNOWN — .*plan reading/);
+    expect(r.text).toContain('STRONGER MODEL: UNKNOWN — not computed: its input was not read this hour (operator runs)');
+    expect(r.text).toContain('MORE RESEARCH CAPACITY: UNKNOWN — not computed: its inputs were not read this hour (report goal, plan reading, capacity pools, research work items, research bins)');
+    expect(r.text).toContain('MORE FINANCIAL CAPITAL: UNKNOWN — not computed: its inputs were not read this hour (report goal, plan reading)');
+    expect(r.text).toMatch(/MORE AGENTS: UNKNOWN/);
+    expect(r.text).toMatch(/MORE GPU CAPACITY: UNKNOWN/);
+    expect(r.text).not.toMatch(/(STRONGER MODEL|MORE RESEARCH CAPACITY|MORE FINANCIAL CAPITAL|MORE AGENTS): NO/);
+  });
+
+  it('keeps a call whose inputs were all read even when unrelated reads were skipped', () => {
+    const r = renderReport({
+      hourEnding: '2026-11-13T11:00:00.000Z', now: win(), prev: null, baseline: null, partial: ["sales replies (skipped: the report's read budget ran out)"],
+      plan: plan(), planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
+    });
+    expect(r.text).not.toContain('UNKNOWN');
+  });
 });
 
 /* ------------------------------------------------------------------------- */
@@ -334,6 +367,9 @@ describe('built from production rows, recorded once an hour, and read by the own
     expect(text).not.toContain('$n/a');
     expect(text).not.toContain('NaN');
     expect(text).toContain('Runs / actions / real outcomes: n/a started');
+    // Every conclusion drawn from skipped reads is UNKNOWN, never NO or None (production, 2026-12-03T07:00Z).
+    expect(text).not.toContain('None the rows identify');
+    for (const call of ['MORE AGENTS', 'STRONGER MODEL', 'MORE GPU CAPACITY', 'MORE RESEARCH CAPACITY', 'MORE FINANCIAL CAPITAL']) expect(text).toContain(`${call}: UNKNOWN — not computed`);
   });
 
   it('runs in the background: the tick returns at once, one generation at a time, recovering missed hours without duplicates', async () => {

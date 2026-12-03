@@ -338,7 +338,7 @@ export function bottlenecks(now: OpsWindow, plan: PlanReadingFacts | null, persi
   return out.sort((a, b) => b.weight - a.weight).slice(0, 3);
 }
 
-export type Call = 'YES' | 'NO' | 'INSUFFICIENT EVIDENCE';
+export type Call = 'YES' | 'NO' | 'INSUFFICIENT EVIDENCE' | 'UNKNOWN';
 export interface ScalingCall {
   call: Call;
   why: string;
@@ -410,6 +410,43 @@ export function scalingDecisions(now: OpsWindow, plan: PlanReadingFacts | null):
     ? { call: 'INSUFFICIENT EVIDENCE', why: `The plan names capital as a constraint, but the $3,000 limit is yours; Brain will not propose exceeding it without a plan that clears acceptance at the higher figure.` }
     : { call: 'NO', why: 'Capital is not a binding shortfall in the latest plan reading; more money would not move acceptance.' };
   return { agents, model, gpu, research, capital };
+}
+
+/**
+ * The reads each conclusion is computed from, named as the service names them in `partial`.
+ *
+ * Production, hour ending 2026-12-03T07:00Z: the read budget ran out and 35 reads were skipped,
+ * each falling back to an empty list, a null plan or n/a — and the report still printed "TOP 3
+ * BOTTLENECKS: None the rows identify", "STRONGER MODEL: NO", "MORE RESEARCH CAPACITY: NO" and
+ * "MORE FINANCIAL CAPITAL: NO", conclusions drawn from the fallbacks rather than from rows
+ * (invariant 39: an unknown is never read as a favourable assumption). A conclusion whose
+ * inputs were not read is UNKNOWN, and says which reads it is missing.
+ */
+export const CONCLUSION_INPUTS = {
+  bottlenecks: ['report goal', 'plan reading', 'operator runs', 'operator events', 'factory units', 'factory workers', 'worker leases', 'capacity pools', 'research work items', 'research bins', 'integration events'],
+  agents: ['capacity pools', 'factory units', 'factory workers', 'worker leases'],
+  model: ['operator runs'],
+  gpu: ['cheap-lane calls'],
+  research: ['report goal', 'plan reading', 'capacity pools', 'research work items', 'research bins'],
+  capital: ['report goal', 'plan reading'],
+} as const;
+
+/** Which of `inputs` the report could not read (skipped by the budget or failed), in order. */
+export function unreadInputs(partial: readonly string[], inputs: readonly string[]): string[] {
+  return inputs.filter((what) => partial.some((m) => m.startsWith(`${what} (`)));
+}
+
+const unknownBecause = (unread: string[]): string =>
+  `not computed: ${unread.length === 1 ? 'its input was' : 'its inputs were'} not read this hour (${unread.join(', ')}), so the rows cannot say.`;
+
+/** The scaling calls with every one whose inputs went unread replaced by UNKNOWN. */
+export function scalingDecisionsGiven(now: OpsWindow, plan: PlanReadingFacts | null, partial: readonly string[]): ReturnType<typeof scalingDecisions> {
+  const calls = scalingDecisions(now, plan);
+  for (const k of Object.keys(calls) as (keyof typeof calls)[]) {
+    const unread = unreadInputs(partial, CONCLUSION_INPUTS[k]);
+    if (unread.length) calls[k] = { call: 'UNKNOWN', why: unknownBecause(unread) };
+  }
+  return calls;
 }
 
 /**
@@ -487,7 +524,9 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const { now, prev, baseline, plan } = r;
   const h = now.hermes;
   const top = bottlenecks(now, plan, r.persistence);
-  const scale = scalingDecisions(now, plan);
+  const scale = scalingDecisionsGiven(now, plan, r.partial);
+  const bottleneckUnread = unreadInputs(r.partial, CONCLUSION_INPUTS.bottlenecks);
+  const bottleneckUnknown = bottleneckUnread.length ? `UNKNOWN — ${unknownBecause(bottleneckUnread)}` : null;
   const eta = timeToPlan(r.planHistory, plan?.required ?? null);
   const accepted = plan?.acceptance === 'ACCEPTED';
   const reachMoved = plan && r.planPrev && plan.reach !== null && r.planPrev.reach !== null && plan.reach !== r.planPrev.reach;
@@ -520,14 +559,14 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const planSame = !!(plan?.readAt && r.planPrev?.readAt && plan.readAt === r.planPrev.readAt && plan.goalId === r.planPrev.goalId);
   const planWhen = plan ? ` [plan assessment taken ${plan.readAt ?? 'at an unknown time'}${planAge !== null ? `, ${planAge} h before this hour's end` : ''}${planSame ? '; the same assessment as the previous report, not a fresh evaluation' : ''}; goal ${plan.goalId}]` : '';
   L.push(`Plan readiness: ${accepted ? 'QUALIFYING PLAN EXISTS' : `not qualified — ${plan?.acceptance ?? 'no plan reading'}${plan?.reach !== null && plan?.reach !== undefined ? `, best reach ${pct(plan.reach)} (${plan.reachBasis === 'PROBABILITY' ? 'probability' : 'coverage'}; needs ${pct(plan.required)} lower bound)` : ''}`}${planWhen}`);
-  L.push(`Main remaining constraint: ${top[0] ? `${top[0].problem} — ${top[0].intervention}` : 'none identified from the rows'}`);
+  L.push(`Main remaining constraint: ${top[0] ? `${top[0].problem} — ${top[0].intervention}${bottleneckUnknown ? ` (ranking incomplete: ${bottleneckUnread.join(', ')} not read)` : ''}` : bottleneckUnknown ?? 'none identified from the rows'}`);
   L.push(`Constraints eliminated this hour: ${eliminated.length ? eliminated.join(', ') : 'none'}.`);
   L.push(`Work being performed right now: research ${num(q.research.running)} running / ${num(q.research.queued)} queued; Factory ${num(q.factoryUnits.running)} unit(s) running / ${num(q.factoryUnits.queued)} queued; coding agents ${num(q.coding.running)} running.`);
   L.push(`Independent fixes running simultaneously: ${running.length ? running.map((e) => `${e.title} (${e.status})`).join('; ') : 'none open'}.`);
-  L.push(`Resource or intelligence bottlenecks: ${top.slice(1).map((b) => b.problem).join(' | ') || 'none beyond the main constraint'}.`);
+  L.push(`Resource or intelligence bottlenecks: ${top.slice(1).map((b) => b.problem).join(' | ') || (bottleneckUnknown ?? 'none beyond the main constraint')}.`);
   L.push(`Initiated by Hermes without being asked: ${num(h.commissioned)} engineering commission(s), ${num(h.actionsExecuted)} action(s) executed, ${num(h.reprioritized)} reprioritization(s), ${num(h.strategyChanges)} strategy change(s).`);
   L.push(`What actually improved: ${improvement}${why}`);
-  L.push(`Would agents, compute or capital accelerate it: ${yes.length ? `YES — ${yes.join(', ')} (see SCALING DECISIONS)` : 'no measured case this hour (see SCALING DECISIONS)'}.`);
+  L.push(`Would agents, compute or capital accelerate it: ${yes.length ? `YES — ${yes.join(', ')} (see SCALING DECISIONS)` : Object.values(scale).some((c) => c.call === 'UNKNOWN') ? 'UNKNOWN — some scaling calls could not be computed from unread rows (see SCALING DECISIONS)' : 'no measured case this hour (see SCALING DECISIONS)'}.`);
   L.push(`Remaining time to a qualifying plan: ${eta.eta ?? 'not defensibly estimable'} — ${eta.why}`);
   L.push(`Collected ${usd(plan?.collectedCents ?? now.money.collectedCents)} of ${usd(plan?.targetCents ?? null)} (expected revenue is not collected revenue); ${plan?.daysLeft ?? '—'} days left.`);
   L.push('');
@@ -620,7 +659,8 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   L.push(`Since the last report: resolved ${resolved.length ? resolved.join(', ') : 'none'}; persisting ${persisting.length ? persisting.map((k) => `${k} (${r.persistence[k] ?? 1} report(s))`).join(', ') : 'none'}; new ${top.filter((b) => !r.lastKeys.includes(b.key)).map((b) => b.key).join(', ') || 'none'}.`);
   L.push('');
   L.push('TOP 3 BOTTLENECKS');
-  if (!top.length) L.push('None the rows identify.');
+  if (!top.length) L.push(bottleneckUnknown ?? 'None the rows identify.');
+  else if (bottleneckUnknown) L.push(`Ranking incomplete — ${unknownBecause(bottleneckUnread)}`);
   top.forEach((b, i) => {
     L.push(`${i + 1}. ${b.problem} → Cause: ${b.cause} → Evidence: ${b.evidence} → Impact: ${b.impact} Affects: ${b.affects} → Best intervention: ${b.intervention} → Estimated improvement: ${b.estimate} (Hermes acting: ${b.hermesActing}; owner needed: ${b.ownerNeeded ? 'yes' : 'no'})`);
   });
