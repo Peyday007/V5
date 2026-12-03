@@ -119,7 +119,7 @@ import {
 } from '../research/packetRunner.ts';
 import { reconcileRetrospectives } from '../research/intelligence/retrospective.ts';
 import { recoverFilingFailures, type FilingRecovery } from '../research/synthesisRecovery.ts';
-import { resumeJudgeParkedPackets, type JudgeRoundResult } from '../research/judgeRound.ts';
+import { resumeJudgeParkedPackets, tallyJudgeRounds, type JudgeRoundResult } from '../research/judgeRound.ts';
 import {
   recoverReachableFragments,
   type AutomaticSurfaceRecovery,
@@ -436,6 +436,13 @@ export interface TickReport {
   filingRecoveries: FilingRecovery[];
   /** Packets parked on a judge's PATCH or MORE_RESEARCH, resumed or named as a person's. See `judgeRound.ts`. */
   judgeRounds: JudgeRoundResult[];
+  /**
+   * The judge-round sweep's progress, counted: packets resumed, sent to a
+   * person, or screened out (`CONTINUED_ELSEWHERE`, each one recorded as a
+   * `RESEARCH_BRANCH_RETIRED` decision with its criterion). Derived from
+   * `judgeRounds` by `tallyJudgeRounds`, so the count and the list cannot disagree.
+   */
+  judgeRoundTally: ReturnType<typeof tallyJudgeRounds>;
   /** Fragments recovered (or refused) because a probe later read their blocking host. See `recoverReachableFragments`. */
   surfaceRecoveries: AutomaticSurfaceRecovery[];
   /** Campaigns whose lessons were written this tick. See `retrospective.ts`. */
@@ -1126,6 +1133,7 @@ const EMPTY: TickReport = {
   retiredPacketWork: [],
   filingRecoveries: [],
   judgeRounds: [],
+  judgeRoundTally: tallyJudgeRounds([]),
   surfaceRecoveries: [],
   researchLessons: [],
   abandonedParks: [],
@@ -1206,6 +1214,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
     retiredPacketWork: [],
     filingRecoveries: [],
     judgeRounds: [],
+    judgeRoundTally: tallyJudgeRounds([]),
     surfaceRecoveries: [],
     researchLessons: [],
     abandonedParks: [],
@@ -1537,6 +1546,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
      */
     await runPass(report, 'judge-rounds', async () => {
       report.judgeRounds = await resumeJudgeParkedPackets();
+      report.judgeRoundTally = tallyJudgeRounds(report.judgeRounds);
       await releaseStartedJudgeRoundStalls();
     });
 
