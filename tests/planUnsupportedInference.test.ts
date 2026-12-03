@@ -21,6 +21,7 @@ import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { modelOpportunity, type ModelInput, type ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 import { economicsState } from '../server/services/goals/plan.ts';
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
+import { applyProposal, proposeTerms } from '../server/services/cash/answers.ts';
 
 const fixed = (value: number, provenance: ModelInput['provenance'] = 'EVIDENCE'): ModelInput => ({ value, low: value, high: value, provenance, source: null, note: '' });
 
@@ -74,13 +75,13 @@ describe('ECONOMICS rests only on established figures', () => {
     expect(economicsState(opening({ directCost: fixed(2300), capital: fixed(0, 'ASSUMPTION') }), { capitalBeforeProofCents: null }).basis).toMatch(/loses money/);
   });
 
-  it('a card whose money tied up is a bare column or Brain’s proposal below the established cost does not establish ECONOMICS; a sourced one does', async () => {
+  it('a card whose money tied up is a bare column, or Brain’s proposal left below a risen established cost, does not establish ECONOMICS; a sourced one, or the proposer’s reading of the current cost, does', async () => {
     const projectId = (await freshProject()).project.id;
     const userId = (await createUser({ email: `unsupported-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
     expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
     const cashModeId = (await getCashMode(projectId))!.id;
 
-    const card = async (title: string, exposure: 'NONE' | 'RECOMMENDATION' | 'EVIDENCE') => {
+    const card = async (title: string, exposure: 'NONE' | 'EVIDENCE') => {
       const o = await createOpportunity({
         projectId, cashModeId, ownerUserId: userId, title, mechanism: 'RESALE_OR_ASSET', currency: 'USD',
         sourceClaimId: `clm_src_${title.length}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher', requiredCapabilities: [],
@@ -90,7 +91,6 @@ describe('ECONOMICS rests only on established figures', () => {
       await recordCardFact({ projectId, opportunityId: o.id, field: 'price', kind: 'EVIDENCE', value: '$1140', claimId: `clm_p_${o.id}`, decidedBy: 'BRAIN' });
       await recordCardFact({ projectId, opportunityId: o.id, field: 'directCosts', kind: 'EVIDENCE', value: '$600', claimId: `clm_d_${o.id}`, decidedBy: 'BRAIN' });
       if (exposure === 'EVIDENCE') await recordCardFact({ projectId, opportunityId: o.id, field: 'exposure', kind: 'EVIDENCE', value: '$100', claimId: `clm_e_${o.id}`, decidedBy: 'BRAIN' });
-      if (exposure === 'RECOMMENDATION') await recordCardFact({ projectId, opportunityId: o.id, field: 'exposure', kind: 'RECOMMENDATION', value: '$100', decidedBy: 'BRAIN' });
       const modelled = await modelOpportunity((await getOpportunity(o.id))!, 0, 'QUALIFIED', 'USD', [], null, new Date(), 60);
       if ('reason' in modelled) throw new Error(modelled.reason);
       return modelled;
@@ -102,9 +102,50 @@ describe('ECONOMICS rests only on established figures', () => {
     expect(bare.capital.provenance).toBe('ASSUMPTION');
     expect(economicsState(bare, { capitalBeforeProofCents: null }).ok).toBe(false);
 
-    const proposed = await card('Lanterns, money tied up proposed by Brain', 'RECOMMENDATION');
+    /*
+     * Brain's own proposal, written by the production proposer (answers.ts proposeTerms → applyProposal), never by
+     * hand. It reads the exposure from the evidenced direct cost, so it rests on that evidence and establishes the
+     * link. When the evidenced cost then rises, the proposal stays below it: applyProposal writes a term only where
+     * `mayReplace(existing, 'RECOMMENDATION')` (server/repos/cashCardFacts.ts), which refuses to replace an existing
+     * RECOMMENDATION, so a later proposal pass leaves the stale figure in place. That below-cost proposal is a state
+     * production keeps, and ECONOMICS refuses it on every pass.
+     */
+    const reproposed = async (id: string) => {
+      const o = (await getOpportunity(id))!;
+      await applyProposal({ opportunity: o, proposal: await proposeTerms(o) });
+      const m = await modelOpportunity((await getOpportunity(id))!, 0, 'QUALIFIED', 'USD', [], null, new Date(), 60);
+      if ('reason' in m) throw new Error(m.reason);
+      return m;
+    };
+    const p = await createOpportunity({
+      projectId, cashModeId, ownerUserId: userId, title: 'Lanterns, money tied up proposed by Brain', mechanism: 'RESALE_OR_ASSET', currency: 'USD',
+      sourceClaimId: 'clm_src_proposed', opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher', requiredCapabilities: [],
+    });
+    await recordCardFact({ projectId, opportunityId: p.id, field: CAPTURE_KEY, kind: 'EVIDENCE', value: 'Sell one lot to each shop.', claimId: `clm_c_${p.id}`, decidedBy: 'BRAIN' });
+    await updateOpportunity(p.id, { price_cents: 114_000, offer_scope: 'One lot', payer: 'Gift shops' });
+    await recordCardFact({ projectId, opportunityId: p.id, field: 'price', kind: 'EVIDENCE', value: '$1140', claimId: `clm_p_${p.id}`, decidedBy: 'BRAIN' });
+    await recordCardFact({ projectId, opportunityId: p.id, field: 'buyingEvidence', kind: 'EVIDENCE', value: 'Gift shops ask for one lot of lanterns each season.', claimId: `clm_b_${p.id}`, decidedBy: 'BRAIN' });
+    await recordCardFact({ projectId, opportunityId: p.id, field: 'directCosts', kind: 'EVIDENCE', value: '$100', claimId: `clm_d1_${p.id}`, decidedBy: 'BRAIN' });
+
+    const proposed = await reproposed(p.id);
+    expect(proposed.capital.value).toBe(100);
     expect(proposed.capital.provenance).toBe('ASSUMPTION');
-    expect(economicsState(proposed, { capitalBeforeProofCents: null }).ok).toBe(false);
+    expect(economicsState(proposed, { capitalBeforeProofCents: null })).toEqual({ ok: true, basis: 'cost 100, tied up 100' });
+
+    await recordCardFact({ projectId, opportunityId: p.id, field: 'directCosts', kind: 'EVIDENCE', value: '$600', claimId: `clm_d2_${p.id}`, decidedBy: 'BRAIN' });
+    const stale = await modelOpportunity((await getOpportunity(p.id))!, 0, 'QUALIFIED', 'USD', [], null, new Date(), 60);
+    if ('reason' in stale) throw new Error(stale.reason);
+    expect(stale.directCost.value).toBe(600);
+    expect(stale.capital.value).toBe(100);
+    expect(stale.capital.provenance).toBe('ASSUMPTION');
+    const refused = economicsState(stale, { capitalBeforeProofCents: null });
+    expect(refused.ok).toBe(false);
+    expect(refused.basis).toMatch(/below the established cost of 600/);
+
+    const reread = await reproposed(p.id);
+    expect(reread.capital.value).toBe(100);
+    expect(reread.capital.provenance).toBe('ASSUMPTION');
+    expect(economicsState(reread, { capitalBeforeProofCents: null }).ok).toBe(false);
 
     const sourced = await card('Lanterns, money tied up from a source', 'EVIDENCE');
     expect(sourced.capital.provenance).toBe('EVIDENCE');
