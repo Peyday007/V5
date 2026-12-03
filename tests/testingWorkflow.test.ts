@@ -7,6 +7,8 @@
  * to the Postgres suite's push trigger, or the impacted runner disappearing,
  * passes every behavioural test there is.
  */
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -112,6 +114,24 @@ describe('ordinary development has a focused runner', () => {
     // And the migration chains whenever either one moved.
     expect(runner).toContain("'tests/migrations.test.ts'");
   });
+
+  it('selects a test that reads a changed file as source text, not only one that imports it', () => {
+    // Deploy 47017058471: a refactor of release/plan.ts passed the selection and failed the full gate, because
+    // tests/instructionReferee.test.ts asserts on plan.ts through fs.readFileSync, not an import.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impacted-'));
+    try {
+      execFileSync('git', ['worktree', 'add', '--detach', dir, 'HEAD'], { cwd: ROOT, stdio: 'ignore' });
+      // The selector under test is this checkout's; it resolves files from its own location, so it runs in the copy.
+      fs.copyFileSync(path.join(ROOT, 'scripts/test-impacted.mjs'), path.join(dir, 'scripts/test-impacted.mjs'));
+      execFileSync('git', ['commit', '-qam', 'selector under test', '--no-verify'], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+      fs.appendFileSync(path.join(dir, 'server/services/factory/release/plan.ts'), '\n// touched\n');
+      const out = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+      expect(out).toContain('tests/instructionReferee.test.ts');
+      expect(out).toContain('tests/factoryRelease.test.ts');
+    } finally {
+      execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT, stdio: 'ignore' });
+    }
+  }, 60_000);
 
   it('does not count a type-only import as covering a file', () => {
     // `import type` is erased before a test runs; counting it pulls most of the

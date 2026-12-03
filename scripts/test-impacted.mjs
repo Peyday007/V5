@@ -122,6 +122,10 @@ function importsOf(file) {
   // A side-effect import and a dynamic one always run code.
   for (const match of text.matchAll(/(?:^|\n)\s*import\s+['"](\.{1,2}\/[^'"]+)['"]/g)) add(match[1]);
   for (const match of text.matchAll(/import\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]/g)) add(match[1]);
+  // A test that reads a file's source by its repository path (`fs.readFileSync('server/…/plan.ts', …)`) asserts on
+  // that file as surely as one that imports it. Missing it let a refactor pass this selection and fail the released
+  // SHA's full gate (Deploy 47017058471: tests/instructionReferee.test.ts reads release/plan.ts as text).
+  for (const match of text.matchAll(/readFileSync\(\s*['"]((?:server|scripts|client|bench|\.github)\/[^'"]+)['"]/g)) out.push(path.normalize(match[1]));
   return out;
 }
 const testFiles = fs.readdirSync('tests').filter((name) => /\.test\.tsx?$/.test(name)).map((name) => `tests/${name}`);
