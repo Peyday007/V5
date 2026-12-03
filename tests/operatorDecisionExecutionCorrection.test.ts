@@ -129,7 +129,7 @@ describe('an operator decision on a bucket whose misses were EXECUTION_BEHAVIOR'
   it('tells the operator the "execution:" convention when an EXECUTION_BEHAVIOR miss is verified', async () => {
     const first = await decide(base, ctx());
     expect(first.verdict).toBe('COMMITTED');
-    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'the research round was never run', signals: { executionDeviated: true } }, ctx());
+    const verified = await verify({ decisionId: first.decisionId!, occurred: false, evidence: 'the research round was never run', signals: { executionDeviated: true } }, { ...ctx(), nowMs: Date.now() + 3 * 86_400_000 });
     expect(verified['ok']).toBe(true);
     expect(String(verified['nextDecisionOfThisKind'] ?? '')).toContain(EXECUTION_ASSUMPTION_INSTRUCTION);
     const preds = [{ id: 'p1', comparableKey: 'operator:RESEARCH', probability: 0.9 }];
