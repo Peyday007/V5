@@ -89,7 +89,10 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   if (!t) return UNKNOWN_READING;
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
-  const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  const beforeRaw = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
+  const negatedDeposit = /no\s+deposit|deposit\s+is\s+not\s+required|deposit\s+not\s+required/i.test(t);
+  const negatedAdvance = /not\s+accepted|is\s+not\s+accepted/i.test(t);
+  const before = beforeRaw && !negatedDeposit && !negatedAdvance ? beforeRaw : null;
   // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
   // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
