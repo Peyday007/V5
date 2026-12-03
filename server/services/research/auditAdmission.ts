@@ -213,20 +213,42 @@ export async function verifierAdmission(
   item: WorkItemRow,
 ): Promise<{ ok: boolean; reason?: string; sessionBlocked?: boolean }> {
   if (!item.fragment_id) return { ok: true };
-  const researchers = await getDb().all<{ worker_id: string }>(
-    `SELECT DISTINCT l.worker_id AS worker_id
-       FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
-      WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'`,
-    [item.fragment_id],
-  );
-  if (researchers.some((row) => row.worker_id === executor.workerId)) {
-    return {
-      ok: false,
-      reason:
-        'NOT_INDEPENDENT: this worker researched the fragment it would verify. Verification goes to a different principal; another session or model behind the same worker is not independent.',
-    };
+  const key = `${executor.workerId}|${item.fragment_id}`;
+  if (!knownResearchers.has(key)) {
+    const researchers = await getDb().all<{ worker_id: string }>(
+      `SELECT DISTINCT l.worker_id AS worker_id
+         FROM work_items f JOIN work_leases l ON l.work_item_id = f.id
+        WHERE f.fragment_id = ? AND f.work_type = 'RESEARCH_FRAGMENT'`,
+      [item.fragment_id],
+    );
+    if (!researchers.some((row) => row.worker_id === executor.workerId)) return { ok: true };
+    if (knownResearchers.size >= KNOWN_RESEARCHERS_MAX) knownResearchers.clear();
+    knownResearchers.add(key);
   }
-  return { ok: true };
+  return {
+    ok: false,
+    reason:
+      'NOT_INDEPENDENT: this worker researched the fragment it would verify. Verification goes to a different principal; another session or model behind the same worker is not independent.',
+  };
+}
+
+/**
+ * (worker, fragment) pairs already read as "this worker researched it", so the refusal is not read again.
+ *
+ * `claimWork` asks `admit` once per candidate, and a refused verification stays QUEUED at the head of the queue,
+ * so every later take by the same worker re-read the same answer: measured, one free-lane take over 150
+ * verifications its own worker had researched ran 132 of these reads (of 162 statements), and an idle slot repeats
+ * the take every 20 s. The answer cannot change: `work_leases` is append-only (§5) and **any** lease counts, so a
+ * worker that researched a fragment researched it for good. Only the refusal is kept; an admission is read afresh,
+ * because a lease can still be taken after it. Bounded: past the cap the set starts over, which costs reads, never
+ * a wrong admission.
+ */
+const knownResearchers = new Set<string>();
+const KNOWN_RESEARCHERS_MAX = 20_000;
+
+/** Tests: forget which workers were read as having researched which fragments. */
+export function resetKnownResearchers(): void {
+  knownResearchers.clear();
 }
 
 /**

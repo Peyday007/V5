@@ -484,9 +484,32 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   // Card fields already established (from a source or by a person): never proposed again.
   // Bounded to this pass's live openings and to the fields a proposal can ask (never the project's whole card history).
   const proposable = Object.keys(PROPOSED_ASKS);
-  const established = new Set(
-    (await perIdChunk<{ opportunity_id: string; field: string }>(liveIds, (m) => `SELECT opportunity_id, field FROM cash_card_facts WHERE project_id = ? AND kind <> 'RECOMMENDATION' AND field IN (${proposable.map(() => '?').join(', ')}) AND opportunity_id IN (${m})`, [projectId, ...proposable]).catch(() => [])).map((f) => `${f.opportunity_id}:${f.field}`),
-  );
+  const { CORE_LINK_FIELDS, readinessStage } = await import('../../domain/openingReadiness.ts');
+  const coreFields = Object.values(CORE_LINK_FIELDS).flatMap((groups) => groups.flatMap((g) => [...g.fields]));
+  const readFields = [...new Set([...proposable, ...coreFields])];
+  // One read serves both: which proposable fields are established, and each opening's core chain from its card facts.
+  const factRows = await perIdChunk<{ opportunity_id: string; field: string; kind: string; value: string | null }>(liveIds, (m) => `SELECT opportunity_id, field, kind, value FROM cash_card_facts WHERE project_id = ? AND field IN (${readFields.map(() => '?').join(', ')}) AND opportunity_id IN (${m})`, [projectId, ...readFields]).catch(() => []);
+  const established = new Set(factRows.filter((f) => f.kind !== 'RECOMMENDATION' && proposable.includes(f.field)).map((f) => `${f.opportunity_id}:${f.field}`));
+  const coreFacts = new Map<string, Map<string, { key: string; kind: string; value: string | null }>>();
+  for (const f of factRows) {
+    if (!coreFields.includes(f.field) || !String(f.value ?? '').trim()) continue;
+    const m = coreFacts.get(f.opportunity_id) ?? new Map<string, { key: string; kind: string; value: string | null }>();
+    // A sourced fact or a person's decision outranks an estimate for the same field; nothing else establishes a link.
+    const kind = f.kind === 'EVIDENCE' ? 'EVIDENCE' : f.kind === 'PERSON' ? 'DECISION' : 'RECOMMENDATION';
+    if (!m.has(f.field) || m.get(f.field)!.kind === 'RECOMMENDATION') m.set(f.field, { key: f.field, kind, value: f.value });
+    coreFacts.set(f.opportunity_id, m);
+  }
+  /*
+   * The core chain read from sourced card facts alone (never an unsourced column, never a model's estimate): what
+   * lets an opening with nothing left to ask go to planning instead of being deferred for a lower bound only a plan
+   * supplies. The offer is Brain's own choice (`ownChoice`), so the opening's own offer scope answers it.
+   */
+  const coreOf = (o: OpeningRow): 'SUPPORTED' | 'EXPLORATORY' => {
+    const entries = [...(coreFacts.get(o.id)?.values() ?? [])];
+    if (o.offerScope?.trim() && !coreFacts.get(o.id)?.has('offer')) entries.push({ key: 'offer', kind: 'RECOMMENDATION', value: o.offerScope });
+    return readinessStage(entries).stage;
+  };
+  const { closingInstant } = await import('../cash/worthResearching.ts');
   const { MAX_ASKINGS, attemptHistory, nextApproach } = await import('../goals/pathResearch.ts');
   const { questionKey } = await import('../cash/conditions.ts');
   // A key answered, or asked every way it may be, is not proposed again: re-asking it is not a new approach.
@@ -546,7 +569,9 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       }
     }
     if (exhausted) exhaustion.exhausted.push({ id: o.id, why: exhausted });
-    const closes = o.expiresAt ? (Date.parse(o.expiresAt) - nowMs) / 86_400_000 : null;
+    // The one reader of the free-text closing date (an ISO date closes at the end of that UTC day), as the screen reads it.
+    const closesAt = closingInstant(o.expiresAt);
+    const closes = closesAt === null ? null : (closesAt - nowMs) / 86_400_000;
     candidates.push({
       id: o.id,
       signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
@@ -562,6 +587,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       familiar: provenMechanisms.has(o.mechanism ?? ''),
       method: o.source ?? 'UNKNOWN',
       stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
+      core: coreOf(o),
       ...(exhausted ? { exhausted } : {}),
     } satisfies FunnelCandidate);
   }
@@ -968,12 +994,18 @@ async function recordCorrection(goalId: string, projectId: string, from: unknown
 export async function handoffTransition(goalId: string, projectId: string, ready: readonly string[], intentId: string): Promise<{ handed: string[]; withheld: { id: string; why: string }[]; held: string | null; stages: HandoffStage[] }> {
   if (!ready.length) return { handed: [], withheld: [], held: null, stages: [] };
   const rows = await getDb().all<{ id: string; payer: string | null; mechanism: string | null }>(`SELECT id, payer, mechanism FROM cash_opportunities WHERE id IN (${ready.map(() => '?').join(',')})`, [...ready]).catch(() => [] as { id: string; payer: string | null; mechanism: string | null }[]);
+  // A payer answered by a gated claim is a card fact beside a blank column (`applyValidationAnswers`); it is a payer.
+  const payerFacts = new Set(
+    (await getDb().all<{ opportunity_id: string; value: string | null }>(`SELECT opportunity_id, value FROM cash_card_facts WHERE field = 'payer' AND kind <> 'RECOMMENDATION' AND opportunity_id IN (${ready.map(() => '?').join(',')})`, [...ready]).catch(() => [] as { opportunity_id: string; value: string | null }[]))
+      .filter((f) => String(f.value ?? '').trim())
+      .map((f) => f.opportunity_id),
+  );
   const withheld: { id: string; why: string }[] = [];
   const eligible: string[] = [];
   for (const id of ready) {
     const r = rows.find((x) => x.id === id);
     if (!r) withheld.push({ id, why: 'its row cannot be read: not handed over' });
-    else if (!r.payer?.trim()) withheld.push({ id, why: 'no payer is established or marked unknown: a signal, not a qualified opportunity' });
+    else if (!r.payer?.trim() && !payerFacts.has(id)) withheld.push({ id, why: 'no payer is established or marked unknown: a signal, not a qualified opportunity' });
     else if (!r.mechanism?.trim()) withheld.push({ id, why: 'no transaction mechanism: a signal, not a qualified opportunity' });
     else eligible.push(id);
   }

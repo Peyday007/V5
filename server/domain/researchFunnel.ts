@@ -72,6 +72,12 @@ export interface FunnelCandidate {
   method: string;
   stage: FunnelStage;
   /**
+   * The readiness stage of its core chain read from sourced card facts alone (`readinessStage` over EVIDENCE and
+   * PERSON facts; a model's estimate or an unsourced column never establishes a link), when the caller read it.
+   * SUPPORTED means payer, offer and price, fulfilment and payment are each established by evidence.
+   */
+  core?: 'SUPPORTED' | 'EXPLORATORY' | null;
+  /**
    * Why evaluating this discovery is exhausted on unchanged evidence (planning's evaluation of it ran to its end and is
    * still unresolved), or absent. It is deferred, never discarded: new evidence or a recorded new approach reopens it.
    */
@@ -83,7 +89,7 @@ export type FunnelDecision =
   | { kind: 'ADVANCE'; question: FunnelQuestion; decisionValue: number; why: string; exploration: boolean }
   | { kind: 'WAIT'; question: FunnelQuestion; decisionValue: number; why: string }
   | { kind: 'DEFER'; why: string; potential: 'LOW_POTENTIAL' | 'NO_DECISIVE_QUESTION' | 'EXHAUSTED'; reopenWhen: string }
-  | { kind: 'REJECT'; reason: 'UNFIT' | 'IRRELEVANT'; why: string }
+  | { kind: 'REJECT'; reason: 'UNFIT' | 'IRRELEVANT' | 'EXPIRED'; why: string }
   | { kind: 'DUPLICATE'; of: string; why: string };
 
 export interface FunnelEntry {
@@ -185,10 +191,16 @@ function informationOf(c: FunnelCandidate, cut: number | null): FunnelEntry['inf
  * how wrong either decision could be. For an unknown bound the regret is the set's own spread above the cut (the most
  * an unbounded discovery could turn out to be worth relative to what is carried), so an unknown is never valued at zero
  * and never at infinity.
+ *
+ * A discovery whose upper bound is known (its price, capped at the goal's target) but whose lower bound is not can be
+ * worth at most that upper bound: its regret is its own optimistic value above the cut, never the whole set's spread.
+ * Charging it the spread gave every opening outside the plan's allocation the same regret, so with one median cost
+ * every such question tied (production 2026-12-02: 3,480,133.724 on every listed Detroit question).
  */
 export function regretOf(c: FunnelCandidate, cut: number | null, spread: number): number {
   const { low, high } = c.value;
-  if (low === null || high === null) return spread;
+  if (high === null) return spread;
+  if (low === null) return Math.min(spread, Math.max(0, high - (cut ?? 0)));
   if (cut === null) return c.fit === 'UNKNOWN' || c.fit === 'STRETCH' ? Math.max(0, high - low) : 0;
   if (high < cut) return 0;
   if (low >= cut) return c.fit === 'FITS' ? 0 : Math.max(0, high - cut);
@@ -227,6 +239,13 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
     const information = c.fit === 'UNFIT' ? 'NOT_APPLICABLE' : informationOf(c, cut);
     if (c.fit === 'UNFIT') {
       entries.push({ candidate: c, information, decision: { kind: 'REJECT', reason: 'UNFIT', why: c.unfitBecause ?? 'it does not fit the resources Brain holds' } });
+      continue;
+    }
+    // A window that has already closed is not research's and not planning's: the screen's first rule (EXPIRED), applied
+    // here too because a goal's screen decision may not exist yet. Never funded first as "closing soonest".
+    if (c.closesInDays !== null && c.closesInDays < 0) {
+      const ago = Math.max(1, Math.round(-c.closesInDays));
+      entries.push({ candidate: c, information: 'NOT_APPLICABLE', decision: { kind: 'REJECT', reason: 'EXPIRED', why: `its window closed ${ago} day(s) ago; a re-dated or reopened source reopens it` } });
       continue;
     }
     // Already qualified by the evidence card (payer, offer, delivery and exposure credible): planning's, not research's.
@@ -270,6 +289,12 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
       entries.push({ candidate: c, information, decision: { kind: 'READY', why: 'no open question can change the decision to carry it', verify: EVIDENCE_RANK[c.evidence] < EVIDENCE_RANK.MODERATE } });
       continue;
     }
+    // Its core chain is established by evidence and nothing is left to ask: planning's. Deferring it as "no question can
+    // move it across the cut" stranded it, because its missing lower bound is one only a plan's allocation supplies.
+    if (!best && c.core === 'SUPPORTED' && (cut === null || c.value.high === null || c.value.high >= cut)) {
+      entries.push({ candidate: c, information, decision: { kind: 'READY', why: 'its core chain (payer, offer and price, fulfilment, payment) is established by evidence and no open question remains', verify: EVIDENCE_RANK[c.evidence] < EVIDENCE_RANK.MODERATE } });
+      continue;
+    }
     if (!best) {
       entries.push({
         candidate: c,
@@ -299,7 +324,10 @@ export function runFunnel(input: readonly FunnelCandidate[], capacity: FunnelCap
     // A window that closes before the next pass goes first (earliest deadline), then decision value per minute.
     const da = a.c.closesInDays ?? Infinity;
     const db = b.c.closesInDays ?? Infinity;
-    if ((da <= 1 || db <= 1) && da !== db) return da - db;
+    // Only a window still open counts as closing soon; a past one never reaches here (rejected above as EXPIRED).
+    const soonA = da >= 0 && da <= 1;
+    const soonB = db >= 0 && db <= 1;
+    if ((soonA || soonB) && da !== db) return soonA && soonB ? da - db : soonA ? -1 : 1;
     return b.v - a.v || (a.c.id < b.c.id ? -1 : 1);
   };
   let spent = 0;

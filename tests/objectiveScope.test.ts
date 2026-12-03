@@ -28,6 +28,14 @@ describe('reading the objective', () => {
     expect(readObjective('Earn $5,000 in monthly recurring revenue within 90 days', NOW)).toMatchObject({ amount: 5_000, recurring: 'MONTHLY' });
   });
 
+  it('reads an hours rate with words between the figure and its period as a weekly limit, never a total (held-out, 2026-12-03)', () => {
+    const r = readObjective('Launch a paid newsletter about municipal water-infrastructure procurement and reach $1,000 in monthly recurring revenue within 90 days, with at most 5 hours of owner time per week.', NOW);
+    // The monthly recurring revenue is a run-rate, and the 5 hours are a week's, bounded over the 90-day window.
+    expect(r).toMatchObject({ kind: 'CASH', amount: 1_000, recurring: 'MONTHLY', hoursPerWeek: 5, hoursCeiling: Math.round((5 * 90) / 7) });
+    expect(r.unread).toEqual([]);
+    expect(readObjective('Make $5,000 within 60 days with no more than 8 hours of my own time a week', NOW)).toMatchObject({ hoursPerWeek: 8, hoursCeiling: Math.round((8 * 60) / 7) });
+  });
+
   it('still names what it cannot place: a money rate that is not recurring revenue, an hours rate with no window', () => {
     const rate = readObjective('Earn $1,000 a week', NOW);
     expect(rate.amount).toBeNull();

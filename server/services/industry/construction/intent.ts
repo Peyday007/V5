@@ -661,10 +661,17 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
 
   // 3. Hours a person will put in. A rate ("10 hours a week") is a per-week limit, bounded over a stated window only (below).
   let hoursCeiling: number | null = null;
+  /*
+   * What may sit between an hours figure and its period: "10 hours of work a week",
+   * "5 hours of owner time per week", "8 hours of my own time a week". One word was
+   * once all it allowed, so "at most 5 hours of owner time per week" was read as 5
+   * hours in total over a 90-day window instead of 5 a week (held-out evaluation, 2026-12-03).
+   */
+  const OF_WHOSE = String.raw`(?:of\s+(?:[\w'-]+\s+){1,3})?`;
   const hourPatterns = [
     new RegExp(String.raw`(?:\b${LIMIT}\s+)?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s+of\s+(?:(?:my|our|own|total)\s+)*(?:time|work|effort|labou?r)\b(?!\s+(?:per|a|each|every)\s+(?:day|week|month))`, 'gi'),
-    new RegExp(String.raw`\b(?:put|putting|spend|spending|give it|work)\s+in\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b(?:\s+(?:this|that)\s+week)?(?!\s+(?:of\s+\w+\s+)?(?:per|a|each|every)\s+(?:day|week|month))`, 'gi'),
-    new RegExp(String.raw`\b(?:at most|no more than|not more than|up to|only|a maximum of|max(?:imum)?)\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b(?!\s+(?:of\s+\w+\s+)?(?:per|a|each|every)\s+(?:day|week|month))`, 'gi'),
+    new RegExp(String.raw`\b(?:put|putting|spend|spending|give it|work)\s+in\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b(?:\s+(?:this|that)\s+week)?(?!\s+${OF_WHOSE}(?:per|a|each|every)\s+(?:day|week|month))`, 'gi'),
+    new RegExp(String.raw`\b(?:at most|no more than|not more than|up to|only|a maximum of|max(?:imum)?)\s+(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b(?!\s+${OF_WHOSE}(?:per|a|each|every)\s+(?:day|week|month))`, 'gi'),
   ];
   for (const re of hourPatterns) {
     for (const m of text.matchAll(re)) {
@@ -717,7 +724,7 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
       hoursCeiling = Math.round((hoursPerWeek * ((deadline as Date).getTime() - now.getTime())) / (7 * 86_400_000));
     }
   }
-  for (const m of text.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:(?:of\s+\w+\s+)?(?:per|a|each|every)\s+|\/\s?)(day|week|wk|month)\b/gi)) {
+  for (const m of text.matchAll(new RegExp(String.raw`\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:${OF_WHOSE}(?:per|a|each|every)\s+|\/\s?)(day|week|wk|month)\b`, 'gi'))) {
     const span = { start: m.index!, end: m.index! + m[0].length, text: m[0] };
     if (overlaps(span, consumed)) continue;
     consumed.push(span);
