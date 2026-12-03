@@ -1827,12 +1827,21 @@ async function synthesizeAndAudit(
     : 'NEEDS_HUMAN';
   await updateOrchestration(orchestrationId, {
     status,
+    /*
+     * The reason states only what was actually decided. A verdict this build
+     * does not define never reached `outcomeFor`, so nothing was concluded
+     * about repairs or the gap authorization, and saying otherwise would hand
+     * the person a false account of the packet.
+     */
     ...(status === 'NEEDS_HUMAN'
       ? {
-          failureReason:
-            `The report was filed and audited, and the judge's verdict was ${verdict ?? 'none'}: ` +
-            'no fragment can be attempted again and this packet is not authorized to record its ' +
-            'gaps, so a person decides whether to file it short or stop.',
+          failureReason: knownVerdict
+            ? `The report was filed and audited, and the judge's verdict was ${knownVerdict}: ` +
+              'no fragment can be attempted again and this packet is not authorized to record its ' +
+              'gaps, so a person decides whether to file it short or stop.'
+            : `The report was filed and audited, but the judge's verdict (${verdict ?? 'none'}) is ` +
+              'not one this build defines, so what it means for the packet was not decided: a ' +
+              'person reads the audit and decides.',
         }
       : {}),
     auditId,
