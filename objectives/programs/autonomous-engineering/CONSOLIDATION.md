@@ -45,3 +45,22 @@ The first session (`session_01QF5Tk97o3auVvvbRBtTrky`) was already archived at 0
 ## One reporting stream
 
 Owner reports come from this session only: `REPORTS-release-03.md` plus the coordinator (`brain_coordinator post_status`, project `prj_22fb4fec295f403a8a22`).
+
+## SUSPENDED 2026-12-03 ~06:55 UTC by the owner ("IMMEDIATE STRATEGIC PRIORITY CHANGE")
+
+The autonomous engineering incubation, the engineering surge and general infrastructure hardening are suspended as independent objectives. Do not resume without explicit owner authorization. The two glass balls (planning, opportunity) are the primary objectives. Infrastructure work is allowed only under the owner's rule 4: (A) a demonstrated blocker of a glass ball, (B) an essential safeguard, or (C) a small correction that materially speeds glass-ball work.
+
+**State at suspension (for resumption without reconstruction):**
+
+| item | state |
+|---|---|
+| Release 01/02/03 and surge requirements | Open in the session ledger. Evidence so far is in WORK-RECORD §8.1–8.5 and REPORTS-release-03.md |
+| #1562 (pre-merge Postgres gate, release-on-push, watch self-clock, CI GPU lane) | Merged fe20995; live in CI. Canonical red fixed by #1564 (4ddded9) |
+| #1565 (batch 2: database read amplification, research-round treadmill, Factory plan exhaustion and rollback 403, selector root-file gap) | Being settled. Justified under rule 4: the database saturation blocks both glass balls (production reads time out at 60 s); the round treadmill retires research rounds before they report (opportunity) |
+| Survey memory write failure (`remembered:false`) | Investigation stopped at suspension. Partial work is on branch `worktree-agent-acdec4c95e0d86a23`, unverified |
+| Interruption and recovery experiments | Not run beyond the natural container restart, recorded in REPORTS-release-03.md |
+| Factory #1559 (ENG-RELEASE-LANE) | Held: inert in production, no forge token |
+| Factory #1558 (ablation gap test) | Verified (KILLED), not merged; suspended with the program |
+| PR #1550 (first delegated correction) | Live; Brain's measurement pending; no action |
+| Engineering watch (cron, Postgres-suite trigger, `next-tick`), ablation, release-on-push, PR Postgres check | Kept running: existing safeguards and operational mechanisms, not expansion |
+| 08:15Z report deadline | Delivered as the owner's new glass-ball progress report (the owner replaced the reporting focus) |
