@@ -58,7 +58,7 @@ import { recordEvent } from '../server/repos/events.ts';
 import { createWorkstream, getWorkstream } from '../server/repos/register.ts';
 import { setTerms } from '../server/services/goals/decide.ts';
 import { setTarget } from '../server/services/goals/target.ts';
-import { forgetGoalReadings, readGoalPlan, type PlanReading } from '../server/services/goals/plan.ts';
+import { forgetGoalReadings, listReadings, readGoalPlan, type PlanReading } from '../server/services/goals/plan.ts';
 import { notifyPlanReady } from '../server/services/goals/planReady.ts';
 import { proveCapabilities } from '../server/services/cash/deliverables/capabilities.ts';
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
@@ -207,14 +207,14 @@ describe('a plan read NEEDS_EVIDENCE is read again once its missing evidence exi
     expect(await getDb().get<{ n: number }>('SELECT COUNT(*) AS n FROM goal_outcomes')).toMatchObject({ n: 0 });
     expect(await getDb().get<{ n: number }>('SELECT COUNT(*) AS n FROM goal_plan_readings')).toMatchObject({ n: 0 });
 
-    const before = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    const before = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
     expect(before.verdict).toBe('NEEDS_EVIDENCE');
     expect(before.acceptance.status).not.toBe('ACCEPTED');
     expect(missingLinks(before)).toContain('ECONOMICS');
     expect(before.measuredChance).toBeNull();
 
     await fact(o, 'directCosts', '$20');
-    const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    const after = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
     expect(missingLinks(after)).not.toContain('ECONOMICS');
     expect(after.measuredChance).toBeNull();
     expect(after.acceptance.required).toBeNull();
@@ -224,6 +224,12 @@ describe('a plan read NEEDS_EVIDENCE is read again once its missing evidence exi
     expect(after.acceptance.sentence).toMatch(/requires no likelihood/);
     expect(after.integrity ?? []).toEqual([]);
     expect(after.verdict).toBe('RECOMMENDABLE');
+    // As production records it: the persisted gpr row of the re-read plan is the accepted one, and the earlier row
+    // stays the NEEDS_EVIDENCE reading it was (history is not rewritten).
+    const rows = await listReadings(id);
+    expect(rows.map((one) => one.verdict)).toEqual(['NEEDS_EVIDENCE', 'RECOMMENDABLE']);
+    expect(JSON.parse(rows[0]!.forecast!).acceptance.status).not.toBe('ACCEPTED');
+    expect(JSON.parse(rows[1]!.forecast!).acceptance.status).toBe('ACCEPTED');
   }, 120_000);
 
   it('the bar is not lowered: with no record and conversion unmeasured, the costed plan stays NEEDS_EVIDENCE', async () => {
