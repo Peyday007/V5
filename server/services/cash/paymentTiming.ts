@@ -36,6 +36,10 @@ export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|
 export const PART_BEFORE_DELIVERY = /\b(deposits?|retainers?|(?:at|on) (?:order|booking|checkout|signing))\b/i;
 /** Payment falls due only once the work is delivered or accepted. */
 export const AFTER_DELIVERY_TERMS = /\b(net\s*\d{1,3}|(?:on|upon|after) (?:delivery|completion|acceptance|receipt of (?:the )?(?:goods|work|deliverable))|in arrears|due on receipt)\b/i;
+/** A prepayment term that is negated: "not accepted", "not required", "no deposit", "do not take", etc. */
+export const NEGATED_PREPAID = /\b(not|no|never|do not|don't|does not|doesn't|refuse[sd]?|declin(?:e[sd]?|ed))\b.{0,15}\b(accepted|required|taken|takes?|taking|allowed|permitted|expected|needed|wanted|paid)\b.{0,30}\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|deposits?|retainers?|paid (?:at|on) (?:order|booking|checkout|signing)|before (?:work|delivery|fulfil+ment))\b/i;
+/** A prepayment term that is negated (prepayment term comes first, then negation): "in advance is not accepted", "deposit not required", etc. */
+export const NEGATED_PREPAID_REVERSE = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|deposits?|retainers?|paid (?:at|on) (?:order|booking|checkout|signing)|before (?:work|delivery|fulfil+ment))\b.{0,15}\b(is|are|was|were)?\s*(not|no|never|do not|don't|does not|doesn't|refuse[sd]?|declin(?:e[sd]?|ed))\b.{0,15}\b(accepted|required|taken|takes?|taking|allowed|permitted|expected|needed|wanted)\b/i;
 
 export type PaymentTiming = 'PREPAID' | 'ARREARS' | 'UNKNOWN';
 
@@ -90,9 +94,12 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
   const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
-  // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
-  // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
+  const negated = NEGATED_PREPAID.exec(t) ?? NEGATED_PREPAID_REVERSE.exec(t);
+  // A text naming an award is paid on the award's completion whatever else it says.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
+  // A negated prepayment term means the buyer does NOT pay before delivery.
+  if (negated) return { timing: 'ARREARS', basis: `${basis} negates payment before delivery ("${negated[0]}")` };
+  // Otherwise any money stated before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
   if (before) return { timing: 'PREPAID', basis: `${basis} states payment before delivery ("${before[0]}")`, share: statedPrepaidShare(t) };
   if (after) return { timing: 'ARREARS', basis: `${basis} states payment after delivery ("${after[0]}")` };
   return UNKNOWN_READING;
