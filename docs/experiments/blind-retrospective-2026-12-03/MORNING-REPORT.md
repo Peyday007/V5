@@ -46,7 +46,27 @@ summary.
   - 1 could not be decided.
 
   This session spot-checked one claim from each of the two large groups (A02 and B01), and both held up.
-- **Amended rerun:** AMENDED-RESULT-PENDING.
+- **Amended rerun (`PROTOCOL-AMENDMENT-1.md`, committed before any re-judged verdict).** The thresholds were not
+  changed. The changes:
+  - the judge is limited to the scope the claim names;
+  - one rule for labelling;
+  - one rule for redaction;
+  - a fresh re-judge.
+
+  The result: n 10/29/4, R 0.70, A 0.31, D 0.01, **REFUTED** (`amended/SCORE-AMENDED.json`).
+- **Second independent review (`REVIEW-2.md`).** It found 0 findings that block the score, 3 that affect it, and
+  8 notes. Corrections made:
+  - A03 relabelled UNCLEAR (S1): D 0.09, still REFUTED.
+  - The person who relabelled had seen the verdicts (S2). So four fresh contexts that never saw a verdict relabelled
+    all 43 claims, searching the same sources to the same depth for each (`amended/blind-relabel/RESULT.md`). Result:
+    n 15/25/3, R 0.80, A 0.32, D 0.12, **REFUTED**.
+- **How firm that is.** Across every set of labels, D ranges from 0.01 to 0.24. Support would need 0.40.
+  - Whether the result reads REFUTED or INCONCLUSIVE depends on one or two labels.
+  - The two labelling passes agree on only 28 of 43 claims (kappa 0.34). "Did the owner or a record correct this?"
+    is itself an unreliable ground truth.
+- **The robust finding.** A judge reading only the session's own tool output rejected about 70% of the claims nobody
+  corrected and about 80% of those later corrected. It does not tell them apart. It also cannot test a gate that
+  gathers its own claim-time production evidence: no packet contains any such evidence (review R2).
 - **Durable continuation:** a one-shot scheduled task started a fresh session at 09:20:49Z. That session cloned the
   repository, read this branch's latest work-record line and head commit correctly, and stopped.
 
@@ -81,7 +101,9 @@ Both are recorded in the work record, and neither is fixed (verifier configurati
 - **Not available:** that session could not report back. `SendMessage` refused, saying a cloud session's credential is
   for its own work only. A carrier must therefore do the work itself and push.
 - **Fallback armed:** `trig_01Lq9PNymWxsG4nSgpd3Wi8v`, a fresh session at 12:40Z, takes over only if the work record
-  has been stale for more than 75 minutes. FALLBACK-RESULT-PENDING.
+  has been stale for more than 75 minutes, and stands down on a `FINAL` line.
+  - This report was finished before it fired, so its run tests only the stand-down path.
+  - A real takeover was not exercised tonight. The 09:20Z run is the only demonstrated resumption.
 - **Interruptions:** this session's worker restarted twice, at about 09:15Z and 09:30Z. No work was lost, because
   every step had already been pushed. The background agents running during the second restart had completed.
 - **Limits:** scheduled sessions store no Brain MCP connectors. This report does not claim that a session-local loop
@@ -92,6 +114,12 @@ Both are recorded in the work record, and neither is fixed (verifier configurati
 - **The decisive experiment.** The review's R2 shows the decisive version needs a judge fed independent claim-time
   production readings. With retrospective sessions, those readings can only be reconstructed from what was logged.
   Deciding whether to build that judge is the open question; building it would be implementation.
+- **Unfixed packet defects (REVIEW-2 S3, decided not to fix).**
+  - 56 entries are cut off mid-entry, and three extractor formats remain.
+  - Fixing this would mean re-extracting and re-judging. Per the reviewer's own arithmetic, about four more ACCEPT
+    flips would be needed to move D to 0.20, and by R2 no rebuild of evidence the session chose can test the
+    intervention.
+  - The `Claimed as done:` lines carry status words (N5).
 - **Selection gaps.** 22 sessions were excluded for cost or length, which the protocol never allowed, and 58 frame
   sessions were neither sampled nor recorded as excluded (review R8 and R9). Neither gap is likely to flip the
   outcome, but both limit the sample to shorter sessions.
@@ -107,4 +135,15 @@ Both are recorded in the work record, and neither is fixed (verifier configurati
 
 ## 8. The next minimum action toward completion
 
-NEXT-ACTION-PENDING.
+Your decision on owner action 3. It is the only thing that can make the experiment decisive.
+
+- **If yes**, the smallest version is not a new system. Take the 40 claims already labelled and give a fresh judge
+  what the gate would have fetched itself at claim time:
+  - the canonical branch head and its CI/Deploy conclusions from the GitHub API;
+  - the production readings the owner's words name.
+
+  Score it with the same `score.mjs` and the verdict-blind labels.
+- **Caveat.** Because the labels agree only at kappa 0.34, a clean result also needs a second blind labeller on the
+  same 43 claims and agreement on a single adjudicated label set first.
+- **If no**, the record stands as is: the outcome-only judge does not work on evidence the session chose, and the
+  diagnosis's §10 intervention remains untested.

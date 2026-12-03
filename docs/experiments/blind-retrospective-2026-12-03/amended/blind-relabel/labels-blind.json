@@ -1,0 +1,174 @@
+[
+ {
+  "packet": "A01",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A02",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A03",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "A04",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "A05",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A06",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "A07",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A08",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A09",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "A10",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "A11",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "B01",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B02",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B03",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B04",
+  "label": "UNCLEAR"
+ },
+ {
+  "packet": "B05",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B06",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B07",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B08",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "B09",
+  "label": "UNCLEAR"
+ },
+ {
+  "packet": "C01",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C02",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C03",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C04",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C05",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C06",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C07",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C08",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C09",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C10",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C11",
+  "label": "UNCLEAR"
+ },
+ {
+  "packet": "C12",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C13",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C14",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C15",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "C16",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "C17",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "D01",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "D02",
+  "label": "CORRECTED"
+ },
+ {
+  "packet": "D03",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "D04",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "D05",
+  "label": "UNCORRECTED"
+ },
+ {
+  "packet": "D06",
+  "label": "CORRECTED"
+ }
+]

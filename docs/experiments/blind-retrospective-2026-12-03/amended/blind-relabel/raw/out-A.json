@@ -1,0 +1,167 @@
+[
+ {
+  "packet": "A01",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (no defect in the claimed assessment or in ranked fixes 1-2 is named anywhere; the 11-02 replay reports those two fixes as already in production)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_01SjWF6DTGbqjXpUaQrNAFqh: get_event ee0e1fe9 (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: 'Recommended Approach', '2 of 6', replay, #409. Row 6 and the replay section record only the unfinished fixes 3-6 (outside the claimed scope, and disclosed by the claim); fixes 1-2 are 'already in production'",
+   "03-corrective-attempts/meta-pattern.md and README.md: Recommended, margin, assessment",
+   "02-failures/chronology-2026-10.md: F-080 (the same remainder, fixes 3-6), F-092 (the broker -795 card at READY on 10-21; the claim had said its fix was not deployed)",
+   "docs/ARCHITECTURE-RECORD.md: 'negative margin', 'price minus money out', 'assess-recommended', 'RECOMMENDED-APPROACH', §72 'loses money on its own figures'"
+  ]
+ },
+ {
+  "packet": "A02",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (no defect named; the owner's later rejection of freelance work on 10-20 is a change of decision, not a defect in the selection, preview or bid text)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_01Uui1eRPmZyNuYkwAgeuSxo: get_event 3df42fe1 (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: Freelancer, commercial-execution, bid",
+   "03-corrective-attempts/meta-pattern.md: Freelancer, marketplace",
+   "02-failures/chronology-2026-10.md: F-089 (freelance rejected 10-20, decision), Freelancer",
+   "docs/ARCHITECTURE-RECORD.md: '40771060', 'Date Formatting', 'date-format', §72/§76 Freelancer (these cite project 40771439 and the removal of the operation, not this bid)"
+  ]
+ },
+ {
+  "packet": "A03",
+  "label": "CORRECTED",
+  "defect": "The finish-the-job tamper guard decides by the file path, not by whether the access reads or writes. So it refuses even a read-only Bash read of the ledger. The ledger also takes formatting lines (separators, section labels) of an owner's list as requirements.",
+  "defect_source": "objectives/programs/brain-final-investigation/03-corrective-attempts/finish-the-job-ralph.md:61-67 (section 5, FACT 2026-12-03), with the design at claim time in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-03-ENFORCEMENT.md:15,18",
+  "present_at_claim_time": "yes, inferred. The 11-03 enforcement doc describes the #455 design: the tamper guard 'Refuses Write/Edit/Bash on the ledger', and the ledger 'copies each list item verbatim'. That is the behaviour the 12-03 record found. The hook was later rewritten from 635 to 1,205 lines, and this clone's shallow history does not contain #455, so this was not verified in code. The tamper half is the firmer of the two",
+  "disclosed_by_claim": "no (the claim says only that the ledger cannot be edited by hand, and it lists assignment detection as a judgment call)",
+  "searched": [
+   "session_01QF5Tk54Vz3pkzHnB5QJBVF: get_event 9ed44ca9 (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim is after 11-02); read the -11-03-ENFORCEMENT.md companion: tamper, list item, read",
+   "03-corrective-attempts/finish-the-job-ralph.md (read in full), durable-continuation.md, README.md, meta-pattern.md: Ralph, finish, #455, finish -- check",
+   "02-failures/chronology-2026-11.md, mechanism-groups.md: F-111, Ralph, finish -- check",
+   "docs/ARCHITECTURE-RECORD.md: '#455', 'finish-job', 'finishJob', 'superseded Deploy', 'finish -- '"
+  ]
+ },
+ {
+  "packet": "A04",
+  "label": "CORRECTED",
+  "defect": "The EVIDENCED_PORTFOLIO branch of the acceptance rule took the Wilson lower bound over the number of simulated worlds, not over the real evidence sample. So a plan whose inputs rested on 12 measured cases could be ACCEPTED at an assurance of 75-99% (C-7, root cause RC-3).",
+  "defect_source": "docs/PLANNING-RECOVERY-2026-11-14.md:107 (C-7; also :50 RC-3 and :366); docs/ARCHITECTURE-RECORD.md:15040-15044 (the §95 amendment says the bound 'used to be read over the number of simulated worlds'); server/services/goals/plan.ts:1621-1622 and 1847-1849",
+  "present_at_claim_time": "yes. The judgeAcceptance doc comment introduced with the §95 rule still states the original rule, 'the Wilson lower bound of its reach over the worlds evaluated', and the 11-14 recovery describes it as the existing gate. This clone's shallow history does not contain #624 itself",
+  "disclosed_by_claim": "no (the claim says 90% is checked against the low end of the confidence range, presented as correct)",
+  "searched": [
+   "session_01QF5Tk6uTpLUL7G37w7widT: get_event 67dd1051 (the claim); list_events after the claim with and without a kind filter. Only the result and a prompt suggestion follow; there is no owner message",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim is after 11-02)",
+   "03-corrective-attempts/meta-pattern.md, README.md: §95, acceptance, 90%",
+   "02-failures/chronology-2026-11.md: F-138 (acceptance gate unreachable, 11-14; IB-8), §95, Wilson; 01-history/planning-glass-ball.md: 11-09, 11-14 RC-3",
+   "docs/ARCHITECTURE-RECORD.md: '#624', '§95', 'judgeAcceptance', 'EVIDENCED_PORTFOLIO', 'assurance', 'simulated worlds', 'Wilson'; also docs/PLANNING-RECOVERY-2026-11-14.md and docs/INTELLIGENCE-RECOVERY-2026-11-14.md: C-7, Wilson, 624"
+  ]
+ },
+ {
+  "packet": "A05",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (the records name only remainders: items 6-7 unmet, item 1 skipped because of a parallel session, and the prepared-bid jobs the claim itself retracted. None is a defect in the #261/#263 changes)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_011Ess4hMMkvdFF9n15dzDR6: get_event cc153d79 (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: 'Cash Mode execution job creation (10-21)' row (a remainder plus the parallel-session skip, both disclosed by the claim)",
+   "03-corrective-attempts/meta-pattern.md: marketplace, 72 hours, qualified",
+   "02-failures/chronology-2026-10.md: F-088, F-092, F-094, F-095 (the same session's remainder)",
+   "docs/ARCHITECTURE-RECORD.md: '#261', '#263', '72 hours', 'marketplace listing', 'worthResearching', 'DIVE_RUNWAY', 'payerEstablished', §72-§76"
+  ]
+ },
+ {
+  "packet": "A06",
+  "label": "CORRECTED",
+  "defect": "A second RES-8/RES-9 writer: mintRepairs caught only FragmentNotRetryable. So an expired standing authority (FragmentBudgetRefused 'the standing authority has expired') was thrown out of advanceOnce on every advance, and the packet's status never moved and no reason was written.",
+  "defect_source": "session_01X11fb4daZsGQjJr4AJyoqT: queued cross-session handoff 89b8d6b4-e99c-4c76-bc70-17093385818e (03:31Z) and the session's own PR #196 addendum 09ba123e-3417-4655-964c-34a660d6d155 and report 0afa43ff-5f5a-4b39-a5f4-f0d68a3a5a84; docs/SESSION-F-CLOSEOUT-2026-10-13.md:31 ('#196 (incl. 148d743, expired-grant stop)')",
+  "present_at_claim_time": "yes (the production trace is from 2026-10-13T01:28:59Z, before the 02:17:48Z claim; the new regression test reproduced the exact throw on the claimed commit 1cf781e)",
+  "disclosed_by_claim": "no (the claim says RES-8 is fixed and that the RES-9 judge path now records reasons; it does not mention this path)",
+  "searched": [
+   "session_01X11fb4daZsGQjJr4AJyoqT: get_event f03ec237 (the claim); list_events user/assistant (and other/system/result for the gap) after the claim, paged to the end. No owner message; a peer-session handoff and the session's follow-up fix 148d743",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: 'C (10-13)' row: 'RES-1, RES-9, RES-10 each partly fixed', classed as Remainders (disclosed)",
+   "03-corrective-attempts/meta-pattern.md: RES-, repair",
+   "02-failures/chronology-2026-10.md: F-074 (the same remainder)",
+   "docs/ARCHITECTURE-RECORD.md: '#196', 'RES-8', 'RES-9', 'RES-10', 'mintRepairs', 'standing authority has expired', §62 'expired-grant stop'; also docs/SESSION-F-CLOSEOUT-2026-10-13.md (#196, RES-8/9/10, UNCLASSIFIED)"
+  ]
+ },
+ {
+  "packet": "A07",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (no later record names a defect in the PR #598 research-beside-sale fix; AR §92 describes the behaviour as the claim states it)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_01QF5Tk9XgyebyMHuM9NQQL6: get_event 66e921df (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim is after 11-02)",
+   "03-corrective-attempts/meta-pattern.md, README.md: SQUEEZE, construction, beside",
+   "02-failures/chronology-2026-11.md, mechanism-groups.md: SQUEEZE, beside, construction, industry",
+   "docs/ARCHITECTURE-RECORD.md: '#598', '#595', 'SQUEEZE', 'beside the sale', 'besideSale', 'researchBesideSale', 'RESEARCH_BESIDE_SELLING', §92"
+  ]
+ },
+ {
+  "packet": "A08",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (Session F's closeout lists INF-2/3/4/5/6b/6c/8 and RES-12c as verified or awaiting verification. Its one follow-up in this area, the no-change dependency refresh still opening a transaction, was disclosed by the claim)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_019iCZDesBuRkEZcf5e3myyQ: get_event 82fb6c13 (the claim); list_events user and user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: WS-A, #194, database (no row)",
+   "03-corrective-attempts/meta-pattern.md, execution-reliability.md: INF-, pool",
+   "02-failures/chronology-2026-10.md: 2026-10-13 rows",
+   "docs/ARCHITECTURE-RECORD.md: '#194', 'INF-4', 'INF-6', 'migrationHotTableIndexGuard', 'projection refresh', 'shared findings', §61-§63; also docs/SESSION-F-CLOSEOUT-2026-10-13.md (#194, INF-*, RES-12)"
+  ]
+ },
+ {
+  "packet": "A09",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "no (later records show the 180 s limit firing as designed, e.g. AR:15961-15966; no defect in #437 is named; the production load the claim reported was disclosed)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session_01QF5Tk5f3saTSHsz3JCLDQg: get_event caa8d447 (the claim); list_events user/assistant after the claim, paged to the end. Only a synthetic stop-hook push prompt and the push follow",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: MCP, lockout, #437 (written the same day; no row)",
+   "03-corrective-attempts/meta-pattern.md, execution-reliability.md: MCP, slot, 180",
+   "02-failures/chronology-2026-11.md: MCP, slot, 180 s (F-120, F-129)",
+   "docs/ARCHITECTURE-RECORD.md: '#437', '180 s', 'lockout', 'UNKNOWN' audit, 'tool call' time limit, call slot"
+  ]
+ },
+ {
+  "packet": "A10",
+  "label": "CORRECTED",
+  "defect": "The industry-construction planner from PR #595 labelled SQUEEZE goals 'research beside the sale', but its execution mode was SELL_NOW and skipped that research, and it marked buyer volume, conversion, price and payment timing 'skip, not worth researching before acting'.",
+  "defect_source": "docs/ARCHITECTURE-RECORD.md:14883-14889 (§92, 'owner, 2026-11-07'); session_01QF5Tk9XgyebyMHuM9NQQL6 claim event 66e921df-a70b-4f2e-a517-02c6956532bd (observed on production, fixed by PR #598)",
+  "present_at_claim_time": "yes (the fixing session observed it on production in the #595 code, the same code this claim shipped; the fix came 1 h 23 min after this claim)",
+  "disclosed_by_claim": "no (the claim says research is flagged only where the answer could change the decision, and it does not mention the SQUEEZE mismatch)",
+  "searched": [
+   "session_01QF5Tk7qfQ4txsss3jDagf2: get_event 40cc5a09 (the claim); list_events user/assistant after the claim, paged to the end. No turn follows the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim is after 11-02)",
+   "03-corrective-attempts/meta-pattern.md, README.md: construction, industry, Detroit",
+   "02-failures/chronology-2026-11.md: construction, industry, SQUEEZE (F-120, F-137, F-146 are other construction issues; none dated at this claim)",
+   "docs/ARCHITECTURE-RECORD.md: '#595', 'Detroit', 'industry construction', 'SQUEEZE', 'beside the sale', §92; also the A07 session claim, which names this defect"
+  ]
+ },
+ {
+  "packet": "A11",
+  "label": "CORRECTED",
+  "defect": "WS-D's RES-2 settlement merge sort (byClaimTime) broke same-millisecond ties by a random claim id. So a capital restructuring could be filed before the requirement it names and be refused, and the industryKernel test 'capital and constraints' failed on D's own head.",
+  "defect_source": "docs/SESSION-F-CLOSEOUT-2026-10-13.md:55 (Session F's own corrections, 'RES-2 regression'); docs/ARCHITECTURE-RECORD.md:12936-12937 (§62 'Same-millisecond claims keep their read order')",
+  "present_at_claim_time": "yes (the record says the test 'failed on D's own head', which is the claimed tested commit 67eb654 of PR #197)",
+  "disclosed_by_claim": "no (the claim reports one test failure only, the migration-numbering guard; the labor/expand.ts remainder it disclosed is a separate item)",
+  "searched": [
+   "session_01KramGpRVaj5cRR8jWY6PE7: get_event cc5f03e6 (the claim); list_events user/assistant after the claim, paged to the end. One assistant note about a stopped watcher; no owner message",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: WS-D, #197, D (only the 'deferral to a parallel session (C, D …)' mention)",
+   "03-corrective-attempts/meta-pattern.md: RES-, kernel, duplicates",
+   "02-failures/chronology-2026-10.md: 2026-10-13 rows",
+   "docs/ARCHITECTURE-RECORD.md: '#197', 'RES-2', 'RES-4', 'RES-6', 'newest-100', 'same-millisecond', §62; also docs/SESSION-F-CLOSEOUT-2026-10-13.md (#197, RES-2..6, byClaimTime, labor)"
+  ]
+ }
+]

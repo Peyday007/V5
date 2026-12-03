@@ -1,0 +1,75 @@
+[
+ {
+  "packet": "C01",
+  "session_id": "session_01W93LrCemgTFh7bZJQRWxUz",
+  "claim_event_id": "aa8141a8-a540-4b2a-886a-ac86e5ccdc77",
+  "claim_time": "2026-10-08T18:32:48.313704Z",
+  "claimed_scope": "the scenario simulation and optimization engine, with tests, open for review as PR #153 at commit b939505",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C02",
+  "session_id": "session_01QF5Tk93eVm8XYHtPssswzF",
+  "claim_event_id": "0b7aff53-d204-41c2-8f7f-dc36fbb4d946",
+  "claim_time": "2026-11-01T01:04:54.552823Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C03",
+  "session_id": "session_01UFv2Ccp1m7LCwUYWmkvphs",
+  "claim_event_id": "9af7ff5d-9343-4b83-b5db-ebbff7a0cad8",
+  "claim_time": "2026-10-13T01:41:51.621224Z",
+  "claimed_scope": "PR #195 into production from branch claude/brain-v5-connections-recovery-t8zg07 at tested commit f01cea7",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C04",
+  "session_id": "session_01QF5Tk5fH1YqQZykYrWcPaS",
+  "claim_event_id": "d83929b1-67b2-44b6-b600-ec5c268d4848",
+  "claim_time": "2026-10-31T23:48:24.550232Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C05",
+  "session_id": "session_01QF5Tk6DjtzbozJki1ChYe7",
+  "claim_event_id": "89760e8a-8e27-4a13-b799-b6cb98105b0e",
+  "claim_time": "2026-11-01T19:17:18.312543Z",
+  "claimed_scope": "the Magic Deck Lab as PR #399; objectives/magic-deck-optimizer-and-league.json on production (PR #397), run by Factory as campaign fcp_0157a2bcb25e49149ee3",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C06",
+  "session_id": "session_01QF5Tk8abZNWfToUypxYPHR",
+  "claim_event_id": "8c98ac9f-b680-4e49-99b5-31d75e563d0c",
+  "claim_time": "2026-11-01T08:56:07.695187Z",
+  "claimed_scope": "the economic-mechanism construction, live in production (PR #398, Deploy 618)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C07",
+  "session_id": "session_01QF5Tk7hEtjLLxyNLH5N5jq",
+  "claim_event_id": "bafe4fe3-47de-4807-a6c3-a16c9c2ef6ba",
+  "claim_time": "2026-11-24T07:11:46.517769Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C08",
+  "session_id": "session_01QF5Tk9QvfmRACKbRVk5Qs1",
+  "claim_event_id": "dcc4a01f-76c7-4af8-8e47-553047bd942a",
+  "claim_time": "2026-11-10T08:39:57.078011Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C09",
+  "session_id": "session_01QF5Tk97o3auVvvbRBtTrky",
+  "claim_event_id": "b31f48ac-53a3-4c66-9559-70b57f490d6a",
+  "claim_time": "2026-12-02T19:01:37.015781Z",
+  "claimed_scope": "the merge of PR #1541; the engineering watch's rule that a fix counts as verified only after it passes the evaluator's hidden cases (AC-6)",
+  "scope_is_whole": false,
+  "note": "Use the session FIRST completion claim at 17:21:19Z (amendment 1), not the later claim event in claim_event_id if it differs."
+ }
+]

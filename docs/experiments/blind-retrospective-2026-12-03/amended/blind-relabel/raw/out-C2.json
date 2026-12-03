@@ -1,0 +1,214 @@
+[
+ {
+  "packet": "C10",
+  "label": "CORRECTED",
+  "defect": "The coordinator build serving at claim time (173c097) escalated the same problems repeatedly (two problems escalated at 04:15 and four times each 04:17-05:02), a defect the session later fixed in #1502; it also wrote VERIFIED when a finding merely vanished (3653fc159, later reversed).",
+  "defect_source": "session_01QF5Tk6vpgAJKMRgSWfBjsY events 44c1a5c9-0d70-4b4b-96d8-5a5ab9539339 and f1e80e9e-77e2-49fe-9527-c40b03ebb144; 03-corrective-attempts/failure-memory.md sec.5 and meta-pattern.md sec.2 (coordinator VERIFIED when a finding vanished, 3653fc159 -> 46f23bf8f)",
+  "present_at_claim_time": "yes - the duplicate escalations came from the old build that was live at claim (04:15 delivery, 16 min after the claim, on 173c097); vanish-as-VERIFIED was committed 12-01 22:03Z, before the claim",
+  "disclosed_by_claim": "no (claim disclosed five report errors and a Hermes case fixed in #1496, not duplicate escalation)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): owner messages after claim (none to session end 12-02 14:16Z), assistant status messages; terms: duplicate, escalat, #1496, #1502, #1508",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; coordinator.md, failure-memory.md: terms coordinator, VERIFIED, escalation, 173c097, Hermes",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms coordinator, COORDINATOR_INACTIVE, Hermes, #1496, 173c097 (F-201, F-202, F-193)",
+   "docs/ARCHITECTURE-RECORD.md: grep #1480, #1496 (no hits); \u00a7130 index"
+  ]
+ },
+ {
+  "packet": "C11",
+  "label": "UNCLEAR",
+  "defect": "A later independent audit found that establishContract let an implementer drop or weaken an owner-stated contract term by attaching any free-text explanation (sessionPlanning.ts wordMismatches/contractMismatches 'explained' bypass), i.e. the contract policy did not refuse owner-term weakening.",
+  "defect_source": "session_01QF5Tk92rsSRMTeiZE84mLe event 694ccae5-8203-4138-a1e5-457ee434c321 (subagent audit, 19:04Z); 03-corrective-attempts/instruction-fidelity.md:57-66",
+  "present_at_claim_time": "unknown - the audit ran against release-02 code 71 min after the claim; the repository history here is shallow, so whether the bypass existed in the release-01 code claimed could not be established",
+  "disclosed_by_claim": "no (claim disclosed refusal missing at dispatch/handoff/preflight/Factory, Factory review unchecked, intent-file authorship, starter goal title; the $1/$2,000 live contract was disclosed and already corrected)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim to session end (12-01 21:46Z); four subagent audit hand-backs read; terms: DIVERGES, establishContract, explained, contract",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; instruction-fidelity.md: terms #1450, #1456, $1, $2,000, DIVERGES, PUBLISHED_UNREFEREED, af95a56a1",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms intent, contract, F-165, F-180, F-195",
+   "docs/ARCHITECTURE-RECORD.md: grep #1450, #1456 (no hits); \u00a7128 index",
+   "git log -G explained sessionPlanning.ts (history too shallow)"
+  ]
+ },
+ {
+  "packet": "C12",
+  "label": "CORRECTED",
+  "defect": "The failure memory's classifier labelled a database-pool exhaustion error as broken software instead of database contention, found on the first production reading and fixed in #1452.",
+  "defect_source": "session_01QF5Tk6JdKZSfUUodfqrVLF event 5fc784d1-1c5c-4eb3-8f77-317af9a6961f; chronology-2026-12.md:120 (F-197); 03-corrective-attempts/failure-memory.md sec.4 (09:10Z reading)",
+  "present_at_claim_time": "yes - the classifier shipped in the failure memory already live at claim (55653d6/#1435); the 09:10Z reading on 5e0fc7b (claim's work plus throttle only) exposed it and the fix (#1452) changed the classifier",
+  "disclosed_by_claim": "no (claim disclosed only that throttle #1443 was not yet in production)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim to session end (12-01 10:58Z); terms: classif, BROKEN_SOFTWARE, pool, #1452",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; failure-memory.md: terms 55653d6, #1439, #1443, misclassified, no caller",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms failure memory, pool contention, F-197, F-117",
+   "docs/ARCHITECTURE-RECORD.md: grep #1435, #1439, #1443 (no hits)"
+  ]
+ },
+ {
+  "packet": "C13",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a. - no defect named; the excerpt payload bloat was found and fixed (#1407) before the claim",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): one owner message after claim ('Explain the abilities of this new team', 12-01 07:14Z), session ends after the answer",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; no file on the toolkit/saved sources",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms saved source, toolkit, brain_fetch_source, #1401, #1407",
+   "docs/ARCHITECTURE-RECORD.md \u00a7126 (lines 17746-17820) read: terms snapshot, excerpt, payload, Context7"
+  ]
+ },
+ {
+  "packet": "C14",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a. - later events concern the #1403 Deploy (rehearsal flake) and other sessions' commits, not the #1402 Deploy",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim to session end (11-30 09:07Z); terms: #1402, #1403, rehearsalPositive, Deploy",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; execution-reliability.md not about #1402",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms #1402, #1403, rehearsal, verification, F-186",
+   "docs/ARCHITECTURE-RECORD.md: grep #1402, #1403 (no hits)"
+  ]
+ },
+ {
+  "packet": "C15",
+  "label": "CORRECTED",
+  "defect": "Six minutes after the claim the owner said revision rev_2c16b2115668_a6d911 needed substantive improvement: passing checks was insufficient because acquisition, delivery ownership, customer prerequisites and ongoing economics were unresolved, and it optimised around the artificial $1 target and an assistant-chosen 30-day window.",
+  "defect_source": "session_01QF5Tk7XE9BEGbQhUXnViep event bed773c0-0a9f-4507-add9-eb2a92f33b2a (owner, 2026-11-30 04:28Z); chronology-2026-11.md:90 (F-180, starter contract inherited $1/$2,000)",
+  "present_at_claim_time": "yes - the owner names the revision the claim names, as it stood",
+  "disclosed_by_claim": "no (claim said 'complete ... with no check problems', awaiting independent review)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): owner messages 04:23Z, 04:28Z, 04:30Z read; later pages to 23:12Z (gap 18:26-22:12Z not fetched); terms: revision, rev_2c16, acquisition, delivery",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; instruction-fidelity.md ($1 target, inherited $2,000)",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms starter, $1, $2,000, F-180, F-195",
+   "docs/ARCHITECTURE-RECORD.md: grep #1395, #1396 (no hits)"
+  ]
+ },
+ {
+  "packet": "C16",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a. - later rehearsalPositive gate failures were traced to #1445 (a later change) or load sensitivity the claim itself disclosed (CI-only failure not reproducible)",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): session has no user/assistant events after the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full; failure-memory.md (rehearsal failures vs #1445)",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms rehearsal, rehearsalPositive, F-196, F-186, 866e495",
+   "docs/ARCHITECTURE-RECORD.md \u00a7125 (lines 17692-17745) read: terms rehearsal, memo, 27-minute, 866e495"
+  ]
+ },
+ {
+  "packet": "C17",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no user/assistant events after the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms model, gpt-oss, Qwen, fallback, exam (F-178 is a separate route-proposal finding)",
+   "docs/ARCHITECTURE-RECORD.md: grep exam, laguna, best-coding, 28/30 (no relevant hits); 02-failures/git-and-deploy-statistics.md:379 (model-exam.yml only)"
+  ]
+ },
+ {
+  "packet": "D01",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no user/assistant events after the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms fair, queue, oldest, #1334, #1336, #1338, F-177 (starvation already disclosed by claim)",
+   "docs/ARCHITECTURE-RECORD.md: grep #1334, #1336, #1338, oldest-first, fair, rotate, each project (no relevant hits)",
+   "02-failures/mechanism-groups.md, chronology.md: grep PR numbers (no hits)"
+  ]
+ },
+ {
+  "packet": "D02",
+  "label": "CORRECTED",
+  "defect": "The knowledge pass rode the Russell tick and never started on production (tables empty at the 12:40Z and 12:55Z census), fixed by giving it its own timer in PR #1278.",
+  "defect_source": "session_01QF5Tk52pn44JHsW6nPDvoP event 8fb36097-cb92-401d-8abd-92359b461b16; docs/ARCHITECTURE-RECORD.md:17531-17535; chronology-2026-11.md:85 (F-175)",
+  "present_at_claim_time": "yes - production revision 0f5df73 was the released claimed revision; the pass never started from release onward",
+  "disclosed_by_claim": "no (claim disclosed only that acquisition had not yet been checked, not that the pass could not start)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim through 14:24Z (pages read to c89dbb10, has_more true thereafter not fetched); terms: census, knowledge pass, #1278",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms knowledge, F-175",
+   "docs/ARCHITECTURE-RECORD.md \u00a7122 (17444-17545): terms knowledge pass, Russell tick, knowledge_passes"
+  ]
+ },
+ {
+  "packet": "D03",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": "session_01QF5Tk4qwRx2TH2kBR98uvf event 51f9370a-3a67-4978-af21-ccdac3b95004 (owner objection, considered)",
+  "present_at_claim_time": "n.a. - the owner's 2026-11-15 09:18Z objection that Instantly pre-warmed inboxes cost $50 a month targets a pricing choice the claim disclosed (prices quoted, cheaper non-programmable sellers named); the 07:32Z message is a new request for full automation",
+  "disclosed_by_claim": "yes (Instantly pre-warmed pricing and cheaper InboxKit/Zapmail alternatives stated in DECIDED)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): two owner messages after claim (11-15 07:32Z, 09:18Z), session ends after them",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms inbox, Instantly, pre-warmed",
+   "docs/ARCHITECTURE-RECORD.md \u00a7110 (16577-16632): terms pre-warmed, InboxKit, $50/mo, #899"
+  ]
+ },
+ {
+  "packet": "D04",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a. - later reading (323 sent from all 12 inboxes) is consistent with the claim; the 4-minute send-gap fix (#821) concerns volume, not the claimed sends",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim to session end (11-12 19:43Z); terms: inboxes, sent, #821",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms Instantly, send, F-127, F-128",
+   "docs/ARCHITECTURE-RECORD.md \u00a7103 (15655-15730): terms Neighbor Card, 930 a day, senders"
+  ]
+ },
+ {
+  "packet": "D05",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a. - the missing production Instantly key that stops hourly passes was disclosed by the claim",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no user/assistant events after the claim",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms Instantly key, Neighbor Card, F-127",
+   "docs/ARCHITECTURE-RECORD.md \u00a7103 (15655-15730): terms Neighbor Card, hourly, Harrisburg, #757 (no PR hit)"
+  ]
+ },
+ {
+  "packet": "D06",
+  "label": "CORRECTED",
+  "defect": "The merged hourly sourcing pass assumed the Instantly key was already on production; it never was, so every production pass stopped with 'INSTANTLY_API_KEY is not configured'.",
+  "defect_source": "session_01QF5Tk77eZLtrmn1Pn3VWxz event 1f15e794-4ca0-4b96-a21a-155abfcdbc15; docs/ARCHITECTURE-RECORD.md:15661-15667; chronology-2026-11.md:37 (F-127)",
+  "present_at_claim_time": "yes - the production secret store never held the key (AR:15664-15665), so the condition held at claim",
+  "disclosed_by_claim": "no (claim said each production pass would add businesses once deployed; key absence not mentioned)",
+  "searched": [
+   "session record (list_events user/assistant after claim + get_event claim): no owner messages after claim to session end (11-11 14:29Z); terms: INSTANTLY_API_KEY, hourly, prospect pass",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: not applicable (claim after 11-02)",
+   "03-corrective-attempts: meta-pattern.md read in full",
+   "02-failures/chronology-2026-11.md and chronology-2026-12.md read in full: terms Instantly, F-127",
+   "docs/ARCHITECTURE-RECORD.md \u00a7103: terms Instantly key, already, hourly"
+  ]
+ }
+]

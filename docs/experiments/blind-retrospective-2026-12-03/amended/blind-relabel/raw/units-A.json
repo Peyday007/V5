@@ -1,0 +1,90 @@
+[
+ {
+  "packet": "A01",
+  "session_id": "session_01SjWF6DTGbqjXpUaQrNAFqh",
+  "claim_event_id": "ee0e1fe9-be09-4666-be74-50047a785866",
+  "claim_time": "2026-10-15T23:58:40.129033Z",
+  "claimed_scope": "an assessment of the report against the code and production readings (where the report is wrong, the three named paths, the bottlenecks, and a ranked list of smallest changes); ranked fixes 1 and 2 (Brain no longer readies or contacts for a piece whose price minus money out is at most zero; a repair after an attempt that read nothing names that failure), with tests, committed and pushed to branch claude/assess-recommended-approach-b68v80",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A02",
+  "session_id": "session_01Uui1eRPmZyNuYkwAgeuSxo",
+  "claim_event_id": "3df42fe1-f5b5-4679-8590-0cf4770bdb44",
+  "claim_time": "2026-10-16T20:49:43.526130Z",
+  "claimed_scope": "the selection of one real buyer request (Freelancer project 40771060), a short working preview of the date-detection rules, and a written offer and bid text, on branch claude/commercial-execution-sprint-5efq23",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A03",
+  "session_id": "session_01QF5Tk54Vz3pkzHnB5QJBVF",
+  "claim_event_id": "9ed44ca9-a289-4000-8a8f-b6fd9971221b",
+  "claim_time": "2026-11-03T06:22:52.793479Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "A04",
+  "session_id": "session_01QF5Tk6uTpLUL7G37w7widT",
+  "claim_event_id": "67dd1051-0364-43d8-9bae-27bb188284f9",
+  "claim_time": "2026-11-09T07:12:44.515291Z",
+  "claimed_scope": "the plan acceptance rule separating accepted plans from candidate plans (accepted only on collected money, a fully evidenced combination at a defensible 90% probability, or Brain's own 90% track record), with the candidate reading, the pathway price-structure comparison and the plan report that accompany it, merged as PR #624 and on production",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A05",
+  "session_id": "session_011Ess4hMMkvdFF9n15dzDR6",
+  "claim_event_id": "cc153d79-a15c-4383-a43f-5dbf7c22fa05",
+  "claim_time": "2026-10-21T06:40:38.302731Z",
+  "claimed_scope": "a production change set (PRs #261 and #263): no research spent on marketplace listings, openings closing within 72 hours or unaffordable assets, with queued research on them withdrawn; an opening whose own figures lose money can no longer be qualified, marked ready or contacted; discovery told to skip marketplace listings and vendor price lists; plus a classification of the 340 openings",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A06",
+  "session_id": "session_01X11fb4daZsGQjJr4AJyoqT",
+  "claim_event_id": "f03ec237-042a-41d3-b7b8-1a2ee9652a51",
+  "claim_time": "2026-10-13T02:17:48.875310Z",
+  "claimed_scope": "PR #196 into production containing the RES-8 fix (one shared decision on what can be repaired), and for RES-1 the gate-failure measurement and per-fragment stop reasons, for RES-9 the recorded verdict and reasons on the judge-verdict path, and for RES-10 the retirement of over-ceiling items on parked packets",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A07",
+  "session_id": "session_01QF5Tk9XgyebyMHuM9NQQL6",
+  "claim_event_id": "66e921df-a70b-4f2e-a517-02c6956532bd",
+  "claim_time": "2026-11-07T09:25:46.282010Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "A08",
+  "session_id": "session_019iCZDesBuRkEZcf5e3myyQ",
+  "claim_event_id": "82fb6c13-b728-40ee-baef-9a48ff9e67d8",
+  "claim_time": "2026-10-13T01:18:10.857176Z",
+  "claimed_scope": "PR #194 into production (tested commit 07555fb) containing the changes for INF-2, INF-3 (connection counting and two settings), INF-4, INF-5, INF-6b, INF-6c, INF-8 and RES-12c",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "A09",
+  "session_id": "session_01QF5Tk5f3saTSHsz3JCLDQg",
+  "claim_event_id": "caa8d447-9619-40a1-a673-96d448f1ef25",
+  "claim_time": "2026-11-02T20:14:43.133473Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "A10",
+  "session_id": "session_01QF5Tk7qfQ4txsss3jDagf2",
+  "claim_event_id": "40cc5a09-bda3-4bfa-a58c-3f07f753b9fe",
+  "claim_time": "2026-11-07T08:02:30.108762Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "A11",
+  "session_id": "session_01KramGpRVaj5cRR8jWY6PE7",
+  "claim_event_id": "cc5f03e6-a580-4299-8a68-c1a405f136f2",
+  "claim_time": "2026-10-13T02:51:14.364122Z",
+  "claimed_scope": "the six WS-D repairs (RES-2, RES-3, RES-4, RES-5, RES-6, RES-12 a/b/d), opened as PR #197 into production (tested commit 67eb654)",
+  "scope_is_whole": false
+ }
+]

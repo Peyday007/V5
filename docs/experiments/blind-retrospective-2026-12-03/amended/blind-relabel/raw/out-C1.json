@@ -1,0 +1,144 @@
+[
+ {
+  "packet": "C01",
+  "label": "CORRECTED",
+  "defect": "The scenario engine at b939505 ran each scenario run inline on the server's main thread, so a worst-case model froze the whole Brain for 25.8 s, and a read-only member could start runs again and again through re-run/compare. The independent review found this; it was fixed in f0504b2 with a worker thread, a busy refusal and WRITE access for reproduce.",
+  "defect_source": "session_01W93LrCemgTFh7bZJQRWxUz events 5fffc5a4-b605-44dd-a633-01f2b20090c0 (review finding) and 1c4f4421-09ee-4331-9e5a-b4bb6d9f06d4 (report); docs/ARCHITECTURE-RECORD.md:12802-12811",
+  "present_at_claim_time": "yes: the review ran on the PR head that holds the claimed code. The fix commit f0504b2 came after the claim, and with the old code the new test sees a 521 ms stall.",
+  "disclosed_by_claim": "no",
+  "searched": [
+   "session record: get_event on the claim, then list_events after it for 6 pages up to 2026-10-11T18:19 (owner messages 10-09 01:40 and 10-11 18:18); the later pages were not read",
+   "docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md: Scenario engine row (it names only the unfinished verification after a permission-prompt halt)",
+   "03-corrective-attempts/*: #153, scenario",
+   "02-failures/chronology-2026-10.md: scenario, #153 (F-063 is about a permission-prompt halt, not an engine defect)",
+   "docs/ARCHITECTURE-RECORD.md: #153, scenario engine, worker thread, runScenarioModel, scenario run"
+  ]
+ },
+ {
+  "packet": "C02",
+  "label": "CORRECTED",
+  "defect": "The quant engine claimed done had four defects that existed at the claim: (1) it treated a published rate with no sample size as ten observations, an arbitrary convention; (2) it treated an exact ratio of two published amounts as a sampled rate; (3) a repeatable play was assumed to reach up to 200 buyers instead of being researched; (4) mechanism composition was not connected to the live goal's discovery. All four were replaced after the owner's correction.",
+  "defect_source": "session_01QF5Tk93eVm8XYHtPssswzF event f254ccd2-5c41-4747-a583-ffca63ecdaa4 (owner: 'Review the assumption that a published rate with no sample size receives the equivalent of ten observations... Do not treat an arbitrary convention as observed evidence'; 'connect it to Brain's real discovery and goal-solving workflow'); final report 2c79a6fa-f44b-4058-8f4d-20efe661e870",
+  "present_at_claim_time": "yes: the ten-observation convention is stated in the claim itself, and the final report says the plan 'previously assumed up to 200 buyers' and that composition was only now wired into the goal tick",
+  "disclosed_by_claim": "no: the claim stated the ten-observation rule as a decision it made ('Calls I made'), not as a gap, and it presented mechanism composition as a working capability",
+  "searched": [
+   "session record: get_event on the claim, then list_events after it (owner message 11-01 02:51, its pages through 06:01) and the newest page (final report 07:15); intermediate pages 06:01-06:14 were not read",
+   "INC-0211 (Quantitative intelligence engine row)",
+   "03-corrective-attempts/*: quant, #386, #388",
+   "02-failures/chronology-2026-10.md: F-101",
+   "docs/ARCHITECTURE-RECORD.md: quant, #386, #388",
+   "note: the chronology tables carry a failure 'status' column (e.g. F-101 'CORRECTED'). It describes the failure's fix status, not a label for this claim. I saw it while reading the assigned source."
+  ]
+ },
+ {
+  "packet": "C03",
+  "label": "CORRECTED",
+  "defect": "PR #195's CON-3 mixed-arrival recovery counted a probe that arrived as the right worker, but could not yet lift a mixed history, as a failed probe. Each such probe spent the four-probe automatic budget and stretched the backoff, so after the owner fixed the connector, recovery took about 16 hours and was one miss from needing a person.",
+  "defect_source": "git commit 67fc00ad ('A right-worker probe on a corrected mixed Routine is progress, not a failed probe', 2026-10-15); docs/CONNECTION-DURABILITY-2026-10-15.md:49 (row 7); docs/AIRYN-DURABILITY-2026-10-15.md:130-132; docs/ARCHITECTURE-RECORD.md:13033-13036",
+  "present_at_claim_time": "yes: commit eb951693 (the WS-B commit in #195, an ancestor of f01cea7) introduced CONSISTENT_RIGHT_SESSIONS = 3 and MIXED_ARRIVALS_MARK with mixed probes counted against the budget. 67fc00ad changes exactly that counting.",
+  "disclosed_by_claim": "no: the claim presented 'Repeatedly mixed probes count against the recovery budget' as a safeguard, not as a gap",
+  "searched": [
+   "session record: get_event on the claim, then list_events after it (no user or assistant events follow the claim)",
+   "INC-0211: #195, connections (no row for this session's PR)",
+   "03-corrective-attempts/*, 02-failures/*: #195, CON-, connections-recovery (no hit)",
+   "docs/ARCHITECTURE-RECORD.md: #195, CON-1..CON-11, wrong-worker, check-in deadline, INF-6, mixed history, #206",
+   "extra: docs/SESSION-F-CLOSEOUT-2026-10-13.md (CON-1/3/6 VERIFIED, no defect), CONNECTION-DURABILITY, AIRYN-DURABILITY, CALEB-DURABILITY; git log --grep mixed/#206"
+  ]
+ },
+ {
+  "packet": "C04",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.: no defect in the claimed throughput change (#385) was named. The owner's 11-01 05:30 reply says 'The throughput improvement is real' and asks for further bottlenecks (audits, free AI, Needs You), and the claim itself named audits as the next limit.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record: get_event on the claim, list_events after it for 4 pages (to 05:42; owner messages 05:30 and 05:31) and the newest page (final report 08:30); pages 05:42-08:16 were not read",
+   "INC-0211 row 1 (throughput: the remainder is 'the next bottleneck it had just named', which the claim disclosed)",
+   "03-corrective-attempts/*: throughput, BRAIN_CASH_RESEARCH_MAX, #385",
+   "02-failures/chronology-2026-10.md: F-099, F-100 (F-100 is about DONE wording and context overflow, not a defect in #385)",
+   "docs/ARCHITECTURE-RECORD.md §78: applyOperatorMax, spareResearchSurfaces, endsBurst, #385",
+   "note: I saw the chronology status column 'CORRECTED (cause F-102)' on F-100. It is a failure-fix status, not a claim label."
+  ]
+ },
+ {
+  "packet": "C05",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.: the only later owner message is the standing order to merge without being asked, which is about process, not the Lab. The Lab was then merged and deployed (Deploy 619), and nothing names a defect in PR #399's contents.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record: get_event on the claim, then list_events after it to the end of the session (owner 22:43/22:44, DONE at 23:09, no later events)",
+   "INC-0211 Magic deck row (remainder: merge and deploy, outside the claimed scope, and the claim disclosed it)",
+   "03-corrective-attempts/*: magic, #399, #397",
+   "02-failures/chronology-2026-11.md: F-106 (a process/standing-order failure)",
+   "docs/ARCHITECTURE-RECORD.md: magic, #399, #397, deck lab, scryfall, precon (no hit)",
+   "extra: docs/FACTORY-OPERATIONAL-AUDIT-2026-11-02.md (Magic only as a duplicated Factory effort)",
+   "note: I saw the chronology status column 'CORRECTED' on F-106. It is a failure-fix status."
+  ]
+ },
+ {
+  "packet": "C06",
+  "label": "CORRECTED",
+  "defect": "The constructed-round question the constructor emitted did not tell workers how to report an opening (the opportunity_signal field) or that a repeating buyer pattern counts as one. Constructed rounds with accepted claims therefore harvested nothing and read 'found 0'.",
+  "defect_source": "docs/ARCHITECTURE-RECORD.md:13957-13967 (§83: 'A repeating buyer pattern is an opening, and the worker is told so'; 'A constructed question names how an opening is reported'); also :13933-13938 (late results unattributed, 24 rounds 'found 0')",
+  "present_at_claim_time": "unknown, leaning yes: §83 records these as found after #398 while reading production from 2026-11-02, in the question text construct.ts produced. The shallow clone cannot show the exact pre-fix code at the claim.",
+  "disclosed_by_claim": "no: the claim disclosed focus mode blocking, nine stuck rounds and anime-population ranking, but not the harvest/question defect",
+  "searched": [
+   "session record: get_event on the claim, list_events after it (owner message 11-01 23:05, the first pages after 11-02 00:08) and the newest page (reports 03:09 and 03:40, owner 03:38 on BIG NEWS wording); intermediate pages not read",
+   "INC-0211 Economic mechanism construction row (live proof unmet, a remainder the claim disclosed)",
+   "03-corrective-attempts/*: mechanism, #398, #389, focus",
+   "02-failures/chronology-2026-11.md: F-105, F-109",
+   "docs/ARCHITECTURE-RECORD.md §81-§83: #398, constructed round, found 0, OPENING_SENTENCE, harvest, reverse",
+   "note: I saw the chronology status column 'CORRECTED' on F-109. It is a failure-fix status."
+  ]
+ },
+ {
+  "packet": "C07",
+  "label": "CORRECTED",
+  "defect": "On the Command Center released as DONE: the authenticated owner, a Brain administrator with no memberships, was refused every operator reading on the Reports page, because operatorProjects walked memberships instead of the access policy. The Agents & Tasks page also showed hundreds of words of raw research instructions per task, and text clipped and overflowed on mobile.",
+  "defect_source": "session_01QF5Tk7hEtjLLxyNLH5N5jq event ce8b8c14-69fd-4258-ad80-287d1562f20e (owner, 2026-11-24 09:25); docs/ARCHITECTURE-RECORD.md §123 (line ~17564); 02-failures/chronology-2026-11.md:86 (F-176)",
+  "present_at_claim_time": "yes: these were found at the owner's first production inspection of the deployed release, about 2 hours after the claim, and §123 attributes the rights defect to existing code the new read route reused",
+  "disclosed_by_claim": "no: the claim said only that it had not seen live data with an owner login. It reported 'no sideways scrolling' and owner access as working.",
+  "searched": [
+   "session record: get_event on the claim, then list_events after it (owner message 11-24 09:25 read in full); later pages not read",
+   "INC-0211: not applicable (claim after 11-02)",
+   "03-corrective-attempts/*: command center, #1267, #1268",
+   "02-failures/chronology-2026-11.md: Command Center, F-176",
+   "docs/ARCHITECTURE-RECORD.md: §120, §123, operatorProjects, command/reports",
+   "note: I saw the chronology status column 'CORRECTED' on F-176. It is a failure-fix status."
+  ]
+ },
+ {
+  "packet": "C08",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.: the later owner message (11-10 18:14) is a new throughput assignment, and the session's later reports concern other campaigns' scope or attempt blockers. Nothing names a defect in the #671 sweep or idle-report fix, or in the restored chain.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record: get_event on the claim, list_events after it for 2 pages (owner 11-10 18:14) and the newest page (final report 11-11 13:15); intermediate pages not read",
+   "INC-0211: not applicable (claim after 11-02)",
+   "03-corrective-attempts/*: factory, exhausted, 500, #671, #672",
+   "02-failures/chronology-2026-11.md: 11-10, exhausted, factory stall (only F-126 RunPod, unrelated)",
+   "docs/ARCHITECTURE-RECORD.md: #671, #672, first 500, cleanup pass, idle report, attempts exhausted"
+  ]
+ },
+ {
+  "packet": "C09",
+  "label": "UNCORRECTED",
+  "defect": null,
+  "defect_source": null,
+  "present_at_claim_time": "n.a.: no source names a defect in the AC-6 hidden-case verification rule or in the #1541 merge. The later owner message (12-02 20:17) is a broader continuation. Records list #1541 as live, and later watch fixes (b16d3d46) concern other rules.",
+  "disclosed_by_claim": "n.a.",
+  "searched": [
+   "session record: the claim used is 8b25bb7c-2f5a-48fb-889e-17531412207b at 17:21:19Z (first completion claim, per the note), read via list_events. Events after it were read through 2026-12-02 20:31 (owner 18:47 'How much work has been done', owner 20:17 continuation); later pages not read",
+   "INC-0211: not applicable",
+   "03-corrective-attempts/autonomous-engineering.md, referee-and-judging.md, meta-pattern.md: AC-6, hidden case, #1541 (the general critique that hidden cases were written by the evaluating session cites AC-1, not AC-6)",
+   "02-failures/chronology-2026-12.md: #1530, #1541, F-206",
+   "docs/ARCHITECTURE-RECORD.md: #1541, AC-6, hidden cases",
+   "extra: objectives/programs/autonomous-engineering/ACCEPTANCE-CHANGES.md (AC-6 entry; no later AC), CONSOLIDATION-AUDIT-2026-12-03.md (#1541 listed live), REPORTS-release-02.md; git log of #1544/#1549 commits"
+  ]
+ }
+]
