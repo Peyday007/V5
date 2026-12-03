@@ -12,6 +12,7 @@
  */
 import { getDb } from '../../db/database.ts';
 import {
+  factoryUnitDisposition,
   renderReport,
   type OpsWindow,
   type PlanReadingFacts,
@@ -251,18 +252,30 @@ async function readWindowInto(db: ReturnType<typeof getDb>, start: string, end: 
   );
   const coding = await safe(emptyQueue(), () => queueFromBins(start, end, nowMs, true), missing, 'coding bins');
   const otherWork = await safe(emptyQueue(), () => queueFromWorkItems(start, end, nowMs, "work_type NOT LIKE '%RESEARCH%'"), missing, 'other work items');
-  const units = await safe([], () => db.all<{ state: string; model_class: string | null; updated_at: string; created_at: string }>(
-    `SELECT state, model_class, updated_at, created_at FROM factory_work_units WHERE state IN ('READY','LEASED','BLOCKED') OR (updated_at >= ? AND updated_at < ?) LIMIT 5000`,
+  const units = await safe([], () => db.all<{ state: string; model_class: string | null; updated_at: string; created_at: string; campaign_state: string | null; execution_mode: string | null }>(
+    `SELECT u.state, u.model_class, u.updated_at, u.created_at, c.state AS campaign_state, c.execution_mode AS execution_mode
+       FROM factory_work_units u LEFT JOIN factory_campaigns c ON c.id = u.campaign_id
+      WHERE u.state IN ('READY','LEASED','BLOCKED') OR (u.updated_at >= ? AND u.updated_at < ?) LIMIT 5000`,
     [start, end],
   ), missing, 'factory units');
-  const readyUnits = units.filter((u) => u.state === 'READY');
+  // Only units the line could run are eligible work; the rest are counted under why they are not (`factoryUnitDisposition`).
+  const dispositionOf = (u: { campaign_state: string | null; execution_mode: string | null }) =>
+    factoryUnitDisposition({ state: u.campaign_state, executionMode: u.execution_mode });
+  const notEligible: NonNullable<OpsWindow['factory']['notEligible']> = {};
+  for (const u of units) {
+    if (u.state !== 'READY' && u.state !== 'LEASED') continue;
+    const disposition = dispositionOf(u);
+    if (disposition !== 'ELIGIBLE') notEligible[disposition] = (notEligible[disposition] ?? 0) + 1;
+  }
+  const liveUnits = units.filter((u) => dispositionOf(u) === 'ELIGIBLE');
+  const readyUnits = liveUnits.filter((u) => u.state === 'READY');
   const unitAges = readyUnits.map((u) => minutesSince(u.updated_at ?? u.created_at, nowMs));
   const waitingByClass: Record<string, number> = {};
   for (const u of readyUnits) waitingByClass[u.model_class ?? 'ANY'] = (waitingByClass[u.model_class ?? 'ANY'] ?? 0) + 1;
   const factoryUnits: QueueReading = {
     queued: readyUnits.length,
-    running: units.filter((u) => u.state === 'LEASED').length,
-    blocked: units.filter((u) => u.state === 'BLOCKED').length,
+    running: liveUnits.filter((u) => u.state === 'LEASED').length,
+    blocked: liveUnits.filter((u) => u.state === 'BLOCKED').length,
     completed: units.filter((u) => ['IMPLEMENTED', 'INTEGRATED'].includes(u.state) && u.updated_at >= start && u.updated_at < end).length,
     failed: units.filter((u) => u.state === 'FAILED' && u.updated_at >= start && u.updated_at < end).length,
     oldestWaitMin: unitAges.length ? Math.max(...unitAges) : null,
@@ -359,6 +372,7 @@ async function readWindowInto(db: ReturnType<typeof getDb>, start: string, end: 
         rateLimited: !!w.rate_limited_until && Date.parse(w.rate_limited_until) > nowMs,
       })),
       waitingByClass,
+      notEligible,
     },
     pools,
     models: { researchJobsByModel, cheapCallsByModel },
