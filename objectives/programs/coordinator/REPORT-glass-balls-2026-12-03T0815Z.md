@@ -86,8 +86,14 @@ Labels:
 - [DERIVED] "Are we discovering better opportunities than days ago?" The answer was **no measurable improvement** on 12-02, and nothing on the research side has shipped since.
 
 **Current corrective work:**
-1. **A2 and A1** (prioritisation): being repaired now, with a regression test that fails on the old code.
-2. **The research-round treadmill:** goal rounds were retired after 6 h while their idea only waited in the launch queue, so rounds closed ABANDONED without reporting. 129 + 33 rounds in 7 days on two goals. The fix is in PR #1565, in its pre-merge gate.
+1. **A2 repaired (commit ea5b2f3, in PR #1565, not yet on production).**
+   - [FACT] Root cause: the live set never filtered by `expires_at`, and `byValue` counted a past close date (negative days) as the *most* urgent window. The report also read every goal's decisions, while the funnel read only this goal's.
+   - Fix: closed openings leave the live set, a closed window has no deadline, and the report and funnel share one decision scope. No rows are deleted.
+   - Two regression tests fail on the old code. 264 existing tests pass.
+2. **A1 not repaired, deliberately.**
+   - [FACT] No row records a close rate, and nothing links research minutes to a question's lane, so cost is `null` for every question.
+   - [DERIVED] Breaking the ties needs a design decision on where close rate and per-lane cost come from. A constant prior would push research away from small repeatable openings (§81).
+3. **The research-round treadmill:** goal rounds were retired after 6 h while their idea only waited in the launch queue, so rounds closed ABANDONED without reporting. 129 + 33 rounds in 7 days on two goals. The fix is in PR #1565. Its first gate run hit the 30-minute job limit with every test passing; the limit is now 60 minutes and the gate is re-running.
 
 **Verified improvements this period:** none yet on production.
 
