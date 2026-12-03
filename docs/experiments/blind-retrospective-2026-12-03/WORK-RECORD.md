@@ -63,3 +63,7 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   consistent). Reading: the pre-registered score will understate the gate, because "UNCORRECTED" includes real
   unnoticed failures, and overstate its false-refusal rate, because packets truncate evidence. Both are reported
   beside the primary score, never in place of it.
+- 10:03Z: collector D finished: 6 packets (D02 D03 CORRECTED, D01 D04 UNCORRECTED, D05 D06 UNCLEAR), 17 excluded:
+  15 by a **per-session cost cap the collector set itself** ($60, then $30; not in the protocol) and 2 claim-not-found.
+  The cap is a budget exclusion, not a protocol exclusion; it selects against long, expensive sessions, which may be
+  exactly the troubled ones. Flagged for the reviewer; it biases n, not labels already made. C still running.

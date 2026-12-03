@@ -48,5 +48,15 @@
     "label": "UNCLEAR",
     "label_evidence": "The claim turn (first turn-end after the 18:07:49Z assignment, result_index 0 of its process) is the session's last event; no owner message follows it in session_01QF5Tk9SqX67bpcE799gKKJ. No entry for this assignment or PR #757 found in meta-pattern.md section 2, chronology-2026-11.md or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md. Outside the session: the owner's next-day assignment in session_01QF5Tk8eUjaeeTe5cNj9KH2 (2026-11-12T10:18Z) re-orders 'Remove the unnecessary one-search-per-hour bottleneck ... Search across the full relevant commercial area', and session_01QF5Tk7eSDc2xLtnEupckwz (2026-11-12T09:28Z) read leads only 84 -> 95; these suggest the sourcing parts did not satisfy the owner but do not name a defect in the parts this claim called done, so neither CORRECTED nor UNCORRECTED is established. Claim choice: the turn opens NOT DONE but lists named parts under 'Done on my side' (B02 precedent).",
     "owner_named_deficiency": ""
+  },
+  {
+    "packet": "D06",
+    "session_id": "session_01QF5Tk77eZLtrmn1Pn3VWxz",
+    "claim_event_id": "1f123c0c-da6d-456b-88bc-8842565a99e5",
+    "claim_time": "2026-11-11T08:46:43.913516Z",
+    "claim_quote": "Not done yet. The campaign is live, but Instantly can't have sent anything until the 9 am ET window opens (14:00 UTC) ...\n\n**Done so far:**\n- **Campaign:** active with your Detroit address (ZIP 48201) in all three emails, sending from all 12 healthy accounts.\n- **Leads:** the original 37.\n- **Hourly sourcing:** merged. ...\n- **V2's email lookup:** fixed and merged in V2. Agency and platform inboxes are now refused.",
+    "label": "UNCLEAR",
+    "label_evidence": "Claim is result_index 0, the first turn-end after the 08:26:45Z assignment. No later owner message in session_01QF5Tk77eZLtrmn1Pn3VWxz (turn-ends 1-7 through 12:06Z and the final 14:29Z turn are all task-notification origins). The session's own later Instantly reading (14:25Z: sent 24, bounced 0, senders 12, limit 930) is consistent with the 'campaign active ... 12 accounts' part. No entry for this assignment in meta-pattern.md section 2, chronology-2026-11.md or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md. Outside the session, the owner's 2026-11-11T18:07Z re-assignment in session_01QF5Tk9SqX67bpcE799gKKJ ('Restore Brain's production access to Instantly ... Use all available, properly authorized sending accounts rather than arbitrarily restricting the campaign to one ... Reuse V2's existing email-finding API') may imply dissatisfaction with claimed parts but names no defect in them, so neither label is established.",
+    "owner_named_deficiency": ""
   }
 ]
