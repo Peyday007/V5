@@ -44,7 +44,6 @@ import {
   type GoalReading,
   type NoticeReading,
   type ReportSnapshot,
-  type ResearchScreenReading,
   type TeamStatusEventV1,
 } from '../../domain/coordinator.ts';
 
@@ -269,19 +268,6 @@ export function foldEpisodes(
   return out;
 }
 
-/** The screening decisions of the last day, from both writers of `RESEARCH_BRANCH_RETIRED`, across every project. */
-export async function readResearchScreens(nowMs: number): Promise<ResearchScreenReading[]> {
-  const rows = await getDb().all<{ payload: string; created_at: string }>(
-    `SELECT payload, created_at FROM project_events WHERE event_type = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 2000`,
-    ['RESEARCH_BRANCH_RETIRED', isoDaysAgo(nowMs, 1)],
-  );
-  return rows.map((row) => {
-    const p = parse(row.payload);
-    const text = (v: unknown) => (typeof v === 'string' ? v : '');
-    return { at: row.created_at, decidedBy: text(p['decidedBy']) || 'SYSTEM:research-intelligence', criterion: text(p['because']), reason: text(p['why']), orchestrationId: text(p['orchestrationId']) || null };
-  });
-}
-
 async function readDuplicateWork(): Promise<NonNullable<CoordinatorReadings['duplicateWork']>> {
   const rows = await getDb().all<{ work_type: string; payload: string; n: number }>(
     // An item's identity is its payload with its own keys (2026-12-02, production: 4,984 RESEARCH_FRAGMENT items
@@ -402,7 +388,6 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
     }, missing, 'referee verdicts');
     const failures = await safe([], () => readFailures(nowMs), missing, 'failure memory');
     const duplicateWork = await safe([], () => readDuplicateWork(), missing, 'duplicate work items');
-    const researchScreens = await safe(null, () => readResearchScreens(nowMs), missing, 'research screening decisions');
     const execution = await safe(null, () => readExecution(nowMs), missing, 'execution chain (work queue, leases, workers)');
     const lifecycle = await safe(null, async () => {
       const { executionLifecycle } = await import('../engineering/watchdog.ts');
@@ -416,7 +401,7 @@ export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORD
       const { brainUtilization } = await import('../engineering/watchdog.ts');
       return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting, because: p.because }));
     }, missing, 'capacity pools');
-    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, researchScreens, execution, operatorRuns, lifecycle } };
+    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, execution, operatorRuns, lifecycle } };
   } finally {
     readDeadline = Number.POSITIVE_INFINITY;
   }

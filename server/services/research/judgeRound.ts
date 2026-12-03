@@ -76,24 +76,6 @@ const JUDGE_ROUND_BIN_ATTEMPTS = 5;
 const DIVE_ENVELOPE = 'RUSSELL_CASH_VALIDATION_V1';
 const RESUMABLE_VERDICTS = new Set(['PATCH', 'MORE_RESEARCH']);
 
-/**
- * Why a parked packet is not resumed although its judge asked for more.
- *
- * Every one but `CASH_DIVE_CONTINUES` is a screen: the packet's answer no
- * longer bears on any commercial decision (invariant 43), so it is retired
- * from the corrected-round sweep, and the decision is recorded with this
- * criterion and its reason (`recordScreen`).
- */
-export type ScreenCriterion =
-  | 'CASH_DIVE_CONTINUES'
-  | 'NEED_ASKED_ELSEWHERE'
-  | 'NEED_NOT_OPEN'
-  | 'OPENING_DUPLICATE'
-  | 'OPENING_CLOSED';
-
-/** The event a screen is recorded as: the packet's question stopped bearing on the decision (invariant 43). */
-export const JUDGE_SCREEN_EVENT = 'RESEARCH_BRANCH_RETIRED';
-
 export type JudgeRoundAssessment =
   | {
       kind: 'RESUME';
@@ -106,7 +88,7 @@ export type JudgeRoundAssessment =
       followUps: AuditGap[];
     }
   | { kind: 'PERSON'; reason: string }
-  | { kind: 'CONTINUED_ELSEWHERE'; reason: string; criterion: ScreenCriterion }
+  | { kind: 'CONTINUED_ELSEWHERE'; reason: string }
   | { kind: 'NOT_PARKED' };
 
 /** Whether this is the park this module answers: a judge asked for more, and a person was asked. */
@@ -142,10 +124,7 @@ export async function judgeRoundsSoFar(orchestration: ResearchOrchestration): Pr
  * the need's own `blocked_action`, which is the idea's title), its state, and
  * its opening's. Not a cash need at all is null — this says nothing about it.
  */
-async function noDecisionConsumes(
-  projectId: string,
-  candidateId: string,
-): Promise<{ criterion: ScreenCriterion; reason: string } | null> {
+async function noDecisionConsumes(projectId: string, candidateId: string): Promise<string | null> {
   const db = getDb();
   const candidate = await db.get<{ title: string }>('SELECT title FROM russell_candidates WHERE id = ?', [candidateId]);
   const need =
@@ -162,16 +141,10 @@ async function noDecisionConsumes(
       : undefined);
   if (!need) return null;
   if (need.candidate_id && need.candidate_id !== candidateId) {
-    return {
-      criterion: 'NEED_ASKED_ELSEWHERE',
-      reason: `Its cash need (${need.id}) has since been asked again by another idea, so this packet's answer is read by nothing.`,
-    };
+    return `Its cash need (${need.id}) has since been asked again by another idea, so this packet's answer is read by nothing.`;
   }
   if (need.state !== 'OPEN') {
-    return {
-      criterion: 'NEED_NOT_OPEN',
-      reason: `Its cash need (${need.id}) is ${need.state}, so no decision is waiting on this packet's answer.`,
-    };
+    return `Its cash need (${need.id}) is ${need.state}, so no decision is waiting on this packet's answer.`;
   }
   if (need.opportunity_id) {
     const opportunity = await db.get<{ state: string; duplicate_of_id: string | null }>(
@@ -179,16 +152,10 @@ async function noDecisionConsumes(
       [need.opportunity_id],
     );
     if (opportunity?.duplicate_of_id) {
-      return {
-        criterion: 'OPENING_DUPLICATE',
-        reason: `Its opening is a duplicate of ${opportunity.duplicate_of_id}, so no decision is waiting on this packet's answer.`,
-      };
+      return `Its opening is a duplicate of ${opportunity.duplicate_of_id}, so no decision is waiting on this packet's answer.`;
     }
     if (opportunity && (opportunity.state === 'DECLINED' || opportunity.state === 'ARCHIVED')) {
-      return {
-        criterion: 'OPENING_CLOSED',
-        reason: `Its opening is ${opportunity.state}, so no decision is waiting on this packet's answer.`,
-      };
+      return `Its opening is ${opportunity.state}, so no decision is waiting on this packet's answer.`;
     }
   }
   return null;
@@ -202,7 +169,6 @@ export async function assessJudgeRound(orchestration: ResearchOrchestration): Pr
   if (orchestration.approvalEnvelopeId === DIVE_ENVELOPE) {
     return {
       kind: 'CONTINUED_ELSEWHERE',
-      criterion: 'CASH_DIVE_CONTINUES',
       reason:
         'A cash deep dive: the opening it qualifies continues with its next dive round, which reads ' +
         'this packet\'s accepted claims, so resuming the packet would research the same question twice.',
@@ -221,7 +187,7 @@ export async function assessJudgeRound(orchestration: ResearchOrchestration): Pr
   }
   if (mission?.candidateId) {
     const unconsumed = await noDecisionConsumes(orchestration.projectId, mission.candidateId);
-    if (unconsumed) return { kind: 'CONTINUED_ELSEWHERE', criterion: unconsumed.criterion, reason: unconsumed.reason };
+    if (unconsumed) return { kind: 'CONTINUED_ELSEWHERE', reason: unconsumed };
   }
   const rounds = await judgeRoundsSoFar(orchestration);
   if (rounds >= MAX_JUDGE_ROUNDS) {
@@ -270,69 +236,6 @@ export interface JudgeRoundResult {
 }
 
 /**
- * Record a screen once per judged audit: which criterion retired the packet and why.
- *
- * Production, 2026-12-03 (OPERATOR:CAPABILITY_BELOW_TARGET:9d36868cc4cca2a8):
- * the sweep decided that a parked packet's answer no longer bore on any
- * commercial decision and returned that reason to the tick report, which
- * nothing kept. No row said the packet had been screened out, on what
- * criterion, or why, so the screening could not be read back or counted. The
- * packet's status is left exactly as it was (a person may still answer it);
- * this only appends the decision, once per audit, so a tick that re-reads the
- * same park does not write it again.
- *
- * Scope, stated because the recorded failure named three things and this
- * reproduces one. Reproduced and fixed here: the third, "no evidence of
- * systematic screening or rejection with documented rationale", for the parks
- * this module decides (tests/judgeRoundScreeningDecision.test.ts fails without
- * this function). Not reproduced, and not changed by this module:
- *  - "23 research rounds ... ended ABANDONED". Those are
- *    `cash_discovery_rounds`, closed by `server/services/cash/discovery.ts`
- *    (a round closes ABANDONED the moment its mission parks, or when it expires
- *    unlaunched) and each cause already recorded on
- *    `CASH_DISCOVERY_ROUND_STOPPED` and classified by `diagnoseAbandonedRounds`.
- *    Nothing in this module closes, reopens or writes a round; a screen of a
- *    packet whose round already closed ABANDONED is recorded and the round row
- *    is left exactly as it was (the test pins both).
- *  - "304 potentially duplicated verification items". The coordinator counts
- *    those; this module neither creates nor dedupes verification work, so no
- *    cause for them was found here.
- */
-async function recordScreen(orchestration: ResearchOrchestration, criterion: ScreenCriterion, reason: string): Promise<void> {
-  const rows = await getDb().all<{ payload: string }>(
-    `SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND entity_id = ?`,
-    [orchestration.projectId, JUDGE_SCREEN_EVENT, orchestration.runId],
-  );
-  const already = rows.some((row) => {
-    const payload = parseJson<Record<string, unknown>>(row.payload, {});
-    return payload['orchestrationId'] === orchestration.id && payload['auditId'] === orchestration.auditId;
-  });
-  if (already) return;
-  await recordEvent({
-    projectId: orchestration.projectId,
-    layerId: orchestration.layerId,
-    entityType: 'RUN',
-    entityId: orchestration.runId,
-    eventType: JUDGE_SCREEN_EVENT,
-    payload: {
-      orchestrationId: orchestration.id,
-      auditId: orchestration.auditId,
-      verdict: orchestration.verdict,
-      because: criterion,
-      why: reason,
-      decidedBy: JUDGE_ROUND_ACTOR,
-    },
-  });
-}
-
-/** How many packets one sweep resumed, sent to a person, or screened out: the sweep's progress, countable. */
-export function tallyJudgeRounds(results: readonly JudgeRoundResult[]): Record<JudgeRoundResult['outcome'], number> {
-  const tally: Record<JudgeRoundResult['outcome'], number> = { RESUMED: 0, PERSON: 0, CONTINUED_ELSEWHERE: 0, SKIPPED: 0 };
-  for (const result of results) tally[result.outcome] += 1;
-  return tally;
-}
-
-/**
  * Begin one corrected round, or say why not.
  *
  * The packet moves first, by a compare-and-swap naming the state and the audit
@@ -347,7 +250,6 @@ export async function resumeJudgeRound(orchestrationId: string): Promise<JudgeRo
   if (assessed.kind === 'NOT_PARKED') return { orchestrationId, outcome: 'SKIPPED', reason: null };
   if (assessed.kind === 'PERSON') return { orchestrationId, outcome: 'PERSON', reason: assessed.reason };
   if (assessed.kind === 'CONTINUED_ELSEWHERE') {
-    if (assessed.criterion !== 'CASH_DIVE_CONTINUES') await recordScreen(orchestration, assessed.criterion, assessed.reason);
     return { orchestrationId, outcome: 'CONTINUED_ELSEWHERE', reason: assessed.reason };
   }
 

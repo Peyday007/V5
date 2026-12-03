@@ -277,45 +277,6 @@ export interface VerdictReading {
 /** Subject refs the referee judges (`refereeRef` in services/intent/gate.ts): a DONE on one needs its verdict. */
 const REFEREE_SUBJECT = /^(?:plan|campaign|ledger):/;
 
-/** One recorded screening decision: a research branch retired because its answer stopped bearing on a decision (invariant 43). */
-export interface ResearchScreenReading {
-  at: string;
-  /** Who decided: the writer's own actor, or the intelligence pass when the row names none. */
-  decidedBy: string;
-  /** The rejection criterion as recorded (`because`). */
-  criterion: string;
-  /** The recorded rationale (`why`). */
-  reason: string;
-  orchestrationId: string | null;
-}
-
-/** The research glass ball's screening metric: decisions with a recorded criterion and rationale, counted from rows. */
-export interface ScreeningSummary {
-  windowHours: number;
-  total: number;
-  byCriterion: Record<string, number>;
-  byDecider: Record<string, number>;
-  /** Decisions whose row carried no criterion or no rationale: recorded, but not documented. */
-  undocumented: number;
-  examples: string[];
-}
-
-/** Count the screens in the window (pure). A row without a criterion or a reason is counted as undocumented, never dropped. */
-export function summarizeScreens(rows: readonly ResearchScreenReading[], nowIso: string, windowHours = 24): ScreeningSummary {
-  const inWindow = rows.filter((x) => minutesBetween(x.at, nowIso) <= windowHours * 60);
-  const byCriterion: Record<string, number> = {};
-  const byDecider: Record<string, number> = {};
-  let undocumented = 0;
-  for (const x of inWindow) {
-    const c = x.criterion || 'UNSTATED';
-    byCriterion[c] = (byCriterion[c] ?? 0) + 1;
-    byDecider[x.decidedBy] = (byDecider[x.decidedBy] ?? 0) + 1;
-    if (!x.criterion || !x.reason) undocumented += 1;
-  }
-  const examples = inWindow.filter((x) => x.criterion && x.reason).slice(0, 3).map((x) => `${x.criterion}${x.orchestrationId ? ` on ${x.orchestrationId}` : ''}: ${x.reason.slice(0, 120)}`);
-  return { windowHours, total: inWindow.length, byCriterion, byDecider, undocumented, examples };
-}
-
 export type FailureKind = 'DETECTED' | 'INVESTIGATION' | 'REPAIRED' | 'RESUMED' | 'VERIFIED' | 'REOPENED' | 'PREVENTED' | 'FALSE_POSITIVE';
 
 export interface FailureReading {
@@ -367,12 +328,6 @@ export interface CoordinatorReadings {
   operatorRuns?: { id: string; state: string; startedAt: string; reachedTools: boolean; error: string | null }[] | null;
   /** Live work items whose identical payloads appear more than once (from the work queue). */
   duplicateWork?: { workType: string; count: number; fingerprint: string; example: string }[];
-  /**
-   * Research screening decisions in the last 24 h: every `RESEARCH_BRANCH_RETIRED` project event, from either writer
-   * (the judge-round sweep's `recordScreen`, or the intelligence pass retiring an uncertainty), with its criterion and
-   * its reason. Absent or null when not read — then the figure is UNKNOWN, never zero.
-   */
-  researchScreens?: ResearchScreenReading[] | null;
   /** Reads that failed or were skipped: their figures are UNKNOWN, never zero. */
   missing: string[];
   lastPassAt: string | null;
@@ -690,12 +645,6 @@ export interface ObjectiveView {
   teams: TeamId[];
   handoffs: { id: string; producer: TeamId; consumer: TeamId; artifact: string; state: 'OK' | 'MISSED' | 'NOT_EXERCISED'; evidence: string }[];
   verifiedProgress: string[];
-  /**
-   * Research only: the screening decisions recorded in the window (`RESEARCH_BRANCH_RETIRED`). Null when the rows were
-   * not read (UNKNOWN). A screen is a documented decision, reported as its own measurement; it is not counted as
-   * verified progress and does not clear stagnation.
-   */
-  screening?: ScreeningSummary | null;
   findings: Finding[];
   nextTransition: string;
   counts: Record<'RUNNING' | 'WAITING' | 'STALLED' | 'BLOCKED' | 'IDLE', number>;
@@ -1003,7 +952,6 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     teams: ['RESEARCH', 'PLANNING', 'REFEREE', 'FAILURE_MEMORY', 'EXECUTION'],
     handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'], 'RESEARCH_SYSTEM')],
     verifiedProgress: verifiedFor('RESEARCH'),
-    screening: r.researchScreens ? summarizeScreens(r.researchScreens, now) : null,
     findings: resFindings,
     nextTransition: resFindings[0] ? `${resFindings[0].owner ?? 'NO OWNER'}: ${resFindings[0].nextAction}` : 'the research funnel continues its passes',
     counts: count(researchRows),
@@ -1153,7 +1101,6 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
     if (ex) for (const line of renderExecution(ex, opts.executionWindowMin ?? 60)) L.push(line);
     else if (o.objectiveClass !== 'SUPPORT_INFRASTRUCTURE') L.push('[UNKNOWN] Execution: the work queue was not read for this report.');
     L.push(o.verifiedProgress.length ? `[FACT] Verified progress (24 h): ${o.verifiedProgress.slice(0, 4).join('; ')}` : '[FACT] Verified progress (24 h): none');
-    if (o.objectiveClass === 'RESEARCH_SYSTEM') L.push(renderScreening(o.screening ?? null));
     const missed = o.handoffs.filter((h) => h.state === 'MISSED');
     if (missed.length) L.push(`[DERIVED] Missed handoffs: ${missed.map((h) => `${h.id} (${h.evidence})`).join('; ')}`);
     if (o.findings.length) {
@@ -1202,15 +1149,6 @@ export function renderCoordinatorReport(view: CoordinatorView, opts: { prev: Rep
 }
 
 /** Consolidated escalation text for consequential findings (one notice per finding key, sent once). */
-/** The research screening line: a measured count from the rows, or UNKNOWN when they were not read. */
-export function renderScreening(s: ScreeningSummary | null): string {
-  if (!s) return '[UNKNOWN] Screening decisions (24 h): RESEARCH_BRANCH_RETIRED rows were not read for this report.';
-  if (!s.total) return `[FACT] Screening decisions (${s.windowHours} h): none recorded (RESEARCH_BRANCH_RETIRED).`;
-  const crit = Object.entries(s.byCriterion).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
-  const who = Object.entries(s.byDecider).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ');
-  return `[FACT] Screening decisions (${s.windowHours} h): ${s.total} research branch(es) retired with a recorded criterion (${crit}; decided by ${who})${s.undocumented ? `, ${s.undocumented} without a criterion or rationale` : ''}${s.examples.length ? `. e.g. ${s.examples.join('; ')}` : ''}. A screen is a decision, not verified progress.`;
-}
-
 export function renderEscalation(f: Finding): { subject: string; text: string } {
   const subject = `BRAIN COORDINATOR — ESCALATION: ${f.code}${f.goalId ? ` (${f.goalId})` : ''}`;
   const text = [subject, `Severity: ${f.severity}. Objective: ${OBJECTIVE_TITLE[f.objectiveClass]}.`, `[FACT] ${f.detail}`, `Evidence: ${f.evidence.slice(0, 5).join('; ')}`, `Responsible: ${f.owner ?? 'NO ELIGIBLE OWNER (capability gap)'} — stage ${f.stage}.`, `Next: ${f.nextAction}`, `Resolved when: ${f.resolutionCondition}`, `Full record: brain_coordinator {action: "finding", key: "${f.key}"}`].join('\n');
