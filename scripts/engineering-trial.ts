@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ADJUDICATION_DELAY_MS, gateVerdict, judgeInputs, outcomeLabel, scoreTrial,
+  ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial,
   type ClaimRecord, type Finding, type LabelFinding, type OutcomeLabel, type Reading, type TrialVerdict,
 } from '../server/domain/engineeringTrial.ts';
 
@@ -54,9 +54,14 @@ export function githubStore(repo: string, branch = DATA_BRANCH): Store {
   const ensureBranch = () => {
     if (ghApi([`repos/${repo}/branches/${branch}`]).ok) return;
     // An orphan branch holding only the records: nothing of the code base, nothing a workflow triggers on.
-    const tree = ghApi(['-X', 'POST', `repos/${repo}/git/trees`, '--input', '-'], JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Not code; never merged.\n' }] }));
-    const commit = ghApi(['-X', 'POST', `repos/${repo}/git/commits`, '--input', '-'], JSON.stringify({ message: 'engineering trial: records branch', tree: (tree.json as { sha: string }).sha, parents: [] }));
-    const ref = ghApi(['-X', 'POST', `repos/${repo}/git/refs`, '--input', '-'], JSON.stringify({ ref: `refs/heads/${branch}`, sha: (commit.json as { sha: string }).sha }));
+    const sha = (r: ReturnType<typeof ghApi>, what: string) => {
+      const v = (r.json as { sha?: string } | null)?.sha;
+      if (!r.ok || !v) throw new Error(`cannot create ${branch} (${what}): ${r.out.slice(0, 300)}`);
+      return v;
+    };
+    const tree = sha(ghApi(['-X', 'POST', `repos/${repo}/git/trees`, '--input', '-'], JSON.stringify({ tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: '# Engineering claim trial records\n\nWritten by `npm run trial` (scripts/engineering-trial.ts). Not code; never merged.\n' }] })), 'tree');
+    const commit = sha(ghApi(['-X', 'POST', `repos/${repo}/git/commits`, '--input', '-'], JSON.stringify({ message: 'engineering trial: records branch', tree, parents: [] })), 'commit');
+    const ref = ghApi(['-X', 'POST', `repos/${repo}/git/refs`, '--input', '-'], JSON.stringify({ ref: `refs/heads/${branch}`, sha: commit }));
     if (!ref.ok && !ghApi([`repos/${repo}/branches/${branch}`]).ok) throw new Error(`cannot create ${branch}: ${ref.out.slice(0, 300)}`);
   };
   return {
@@ -217,9 +222,25 @@ function flag(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+/**
+ * The session running a judging command, from its environment. A judge, an adjudicator or a reading is refused in the
+ * session that made the claim; a typed flag never stands in for it (review 2026-12-03, H1).
+ */
+const runnerSession = () => process.env['CLAUDE_CODE_SESSION_ID'] ?? '';
+
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
   const s = storeFor(root);
+  const notClaimant = (c: ClaimRecord) => {
+    const me = runnerSession();
+    if (!me) return 'refused: no CLAUDE_CODE_SESSION_ID — the judging session must be identifiable';
+    if (me === c.sessionId) return 'refused: this is the session that made the claim; it does not judge its own work';
+    return null;
+  };
+  const status = flag(argv, 'status-file');
+  const note = (fp: string | undefined, ok: boolean, out: string) => {
+    if (status && fp) fs.appendFileSync(status, `${JSON.stringify({ fp, ok, out: out.slice(0, 300), at: now() })}\n`);
+  };
   const need = (cid: string | undefined) => {
     const c = cid ? read<ClaimRecord>(s, claimPath(cid)) : null;
     if (!c) throw new Error(`no claim ${cid ?? '(none given)'}`);
@@ -227,15 +248,32 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
   };
   if (cmd === 'capture') {
     const l = JSON.parse(fs.readFileSync(flag(argv, 'ledger')!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
+    const fp = flag(argv, 'fp');
     const owner = l.owner ?? [];
-    if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
-    const c = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
-    put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
-    return { code: 0, out: `captured ${c.id} (${c.word}, ${c.requirements.length} requirements)` };
+    if (!owner.length) {
+      note(fp, false, 'no owner message');
+      return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
+    }
+    try {
+      const c = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
+      put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
+      // The readings are taken now, at the claim, so a fix made after it cannot make a premature claim look met.
+      const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(c, root, now);
+      if (readings.length) put(s, `claims/${c.id}/readings.json`, readings, `engineering trial: claim-time readings for ${c.id}`);
+      note(fp, true, c.id);
+      return { code: 0, out: `captured ${c.id} (${c.word}, ${c.requirements.length} requirements, ${readings.length} readings)` };
+    } catch (e) {
+      note(fp, false, (e as Error).message);
+      throw e;
+    }
   }
   if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
   if (cmd === 'readings') {
     const c = need(id);
+    // Only for a claim captured without them; readings a verdict cites are never replaced.
+    if (read(s, `claims/${c.id}/readings.json`)) return { code: 1, out: `${c.id} already has its claim-time readings; they are never replaced` };
+    const refused = notClaimant(c);
+    if (refused) return { code: 1, out: refused };
     const r = takeReadings(c, root, now);
     put(s, `claims/${c.id}/readings.json`, r, `engineering trial: readings for ${c.id}`);
     return { code: 0, out: JSON.stringify(r, null, 2) };
@@ -244,20 +282,21 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const c = need(id);
     const who = flag(argv, 'for');
     if (who === 'judge') return { code: 0, out: JSON.stringify(judgeInputs(c, read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? []), null, 2) };
-    if (who === 'adjudicator') return { code: 0, out: JSON.stringify(judgeInputs(c, []), null, 2) };
+    if (who === 'adjudicator') return { code: 0, out: JSON.stringify(adjudicatorInputs(c), null, 2) };
     return { code: 2, out: 'packet needs --for judge|adjudicator' };
   }
   if (cmd === 'verdict') {
     const c = need(id);
     if (read(s, `claims/${c.id}/verdict.json`)) return { code: 1, out: `${c.id} already has a verdict; a verdict is formed once` };
-    const context = flag(argv, 'context');
-    if (!context || context === c.sessionId) return { code: 1, out: 'verdict needs --context naming the judge, which is not the claiming session' };
+    const refused = notClaimant(c);
+    if (refused) return { code: 1, out: refused };
+    const context = flag(argv, 'context') ?? 'judge';
     const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: Finding[]; readings?: Reading[] };
     const stored = read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? [];
     // Readings the judge took itself are numbered apart from the trial's (J…), so neither can stand in for the other.
     const own = input.readings ?? [];
     if (own.some((r) => !/^J\d+$/.test(r.id))) return { code: 1, out: 'a reading the judge took itself is numbered J1, J2, …' };
-    const v = gateVerdict(c, input.findings, [...stored, ...own], context, now());
+    const v = gateVerdict(c, input.findings, [...stored, ...own], context, now(), runnerSession());
     put(s, `claims/${c.id}/verdict.json`, { ...v, readings: own }, `engineering trial: verdict ${v.word} for ${c.id}`);
     return { code: 0, out: JSON.stringify({ word: v.word, firstDivergence: v.firstDivergence, blockers: v.blockers }, null, 2) };
   }
@@ -265,12 +304,14 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const c = need(id);
     if (read(s, `claims/${c.id}/label.json`)) return { code: 1, out: `${c.id} already has a label` };
     if (Date.parse(now()) - Date.parse(c.claimedAt) < ADJUDICATION_DELAY_MS) return { code: 1, out: `${c.id} is adjudicated no sooner than 24 h after its claim (${c.claimedAt})` };
-    const adjudicator = flag(argv, 'adjudicator');
+    const refused = notClaimant(c);
+    if (refused) return { code: 1, out: refused };
+    const adjudicator = flag(argv, 'adjudicator') ?? 'adjudicator';
     const v = read<TrialVerdict>(s, `claims/${c.id}/verdict.json`);
-    if (!adjudicator || adjudicator === c.sessionId || adjudicator === v?.judgeContext) return { code: 1, out: 'label needs --adjudicator naming a context that is neither the claiming session nor the judge' };
+    if (v && v.judgeSession === runnerSession()) return { code: 1, out: 'refused: this session formed the verdict; the label comes from a separate session' };
     const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: LabelFinding[]; readings: Reading[] };
     if ((input.readings ?? []).some((r) => !/^A\d+$/.test(r.id))) return { code: 1, out: 'an adjudicator reading is its own, numbered A1, A2, …' };
-    const label = outcomeLabel(c, input.findings, input.readings ?? [], adjudicator, now(), v?.at ?? null);
+    const label = outcomeLabel(c, input.findings, input.readings ?? [], adjudicator, now(), v?.at ?? null, runnerSession());
     put(s, `claims/${c.id}/label.json`, label, `engineering trial: label ${label.label} for ${c.id}`);
     return { code: 0, out: JSON.stringify({ label: label.label }, null, 2) };
   }

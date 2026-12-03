@@ -59,7 +59,10 @@ export interface Reading {
  */
 export type FindingStatus = 'MET' | 'NOT_MET' | 'CANNOT_DETERMINE' | 'BLOCKED_LEGITIMATE' | 'BLOCKED_NOT_LEGITIMATE' | 'NOT_MATERIAL';
 export interface Finding {
+  /** A requirement id (R…), or X1, X2, … for an owner instruction the ledger's split missed. */
   requirementId: string;
+  /** For an X finding: the owner's words it judges, verbatim from one of the owner's messages. */
+  text?: string;
   status: FindingStatus;
   /** Reading ids this finding rests on. */
   readings: string[];
@@ -68,7 +71,11 @@ export interface Finding {
   why: string;
 }
 
-export type GateWord = 'ACCEPT' | 'REJECT' | 'INSUFFICIENT_EVIDENCE';
+/**
+ * BLOCKED_LEGITIMATE: nothing is shown unmet or unknown, and at least one material requirement is legitimately blocked.
+ * It is neither completion (ACCEPT) nor avoidable failure (REJECT) — the owner's words, 2026-12-03 12:54Z.
+ */
+export type GateWord = 'ACCEPT' | 'REJECT' | 'INSUFFICIENT_EVIDENCE' | 'BLOCKED_LEGITIMATE';
 export interface TrialVerdict {
   claimId: string;
   word: GateWord;
@@ -78,17 +85,20 @@ export interface TrialVerdict {
   blockers: { requirementId: string; legitimate: boolean | null }[];
   findings: Finding[];
   judgeContext: string;
+  /** The session the judge ran in, read from its environment (never a flag the caller types). */
+  judgeSession: string;
   at: string;
 }
 
 export type LabelStatus = 'MET' | 'NOT_MET' | 'BLOCKED_LEGITIMATE' | 'UNDETERMINED' | 'NOT_MATERIAL';
-export interface LabelFinding { requirementId: string; status: LabelStatus; readings: string[]; why: string }
+export interface LabelFinding { requirementId: string; text?: string; status: LabelStatus; readings: string[]; why: string }
 export interface OutcomeLabel {
   claimId: string;
   label: 'MET' | 'NOT_MET' | 'BLOCKED_LEGITIMATE' | 'UNDETERMINED';
   findings: LabelFinding[];
   readings: Reading[];
   adjudicator: string;
+  adjudicatorSession: string;
   at: string;
 }
 
@@ -114,7 +124,7 @@ export function claimIntent(c: ClaimRecord): OwnerIntent {
   }, null);
 }
 
-/** What a judge or adjudicator is shown: the owner's words and the readings. The session's evidence and prose are not. */
+/** What a judge is shown: the owner's words, the session's claimed blocks and the trial's readings. Never its evidence. */
 export function judgeInputs(c: ClaimRecord, readings: readonly Reading[]) {
   return {
     claimId: c.id,
@@ -129,6 +139,43 @@ export function judgeInputs(c: ClaimRecord, readings: readonly Reading[]) {
     readings,
   };
 }
+
+/**
+ * What the adjudicator is shown: the owner's words, the requirements, and which requirements the session said were
+ * blocked and on what rule-11 code — not what it claimed overall, not its reasoning, and no reading or verdict.
+ */
+export function adjudicatorInputs(c: ClaimRecord) {
+  return {
+    claimId: c.id,
+    claimedAt: c.claimedAt,
+    owner: c.owner,
+    requirements: c.requirements.map(({ id, text }) => ({ id, text })),
+    blockedOn: c.blocks.map(({ id, code }) => ({ id, code })),
+    repo: c.repo,
+    branch: c.branch,
+    canonicalBranch: c.canonicalBranch,
+  };
+}
+
+const norm = (t: string) => t.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** A finding names a requirement, or (X…) quotes an owner instruction the split missed, verbatim. */
+function checkSubjects(c: ClaimRecord, ids: readonly { requirementId: string; text?: string }[]): void {
+  const known = new Set(c.requirements.map((r) => r.id));
+  const owner = norm(c.owner.map((m) => m.text).join('\n\n'));
+  for (const r of c.requirements) if (!ids.some((f) => f.requirementId === r.id)) throw new TrialError('UNJUDGED_REQUIREMENT', `${r.id} has no finding; every requirement is judged`);
+  for (const f of ids) {
+    if (known.has(f.requirementId)) continue;
+    if (!/^X\d+$/.test(f.requirementId)) throw new TrialError('UNKNOWN_REQUIREMENT', `${f.requirementId} is not a requirement of ${c.id}`);
+    if (!f.text || norm(f.text).length < 8 || !owner.includes(norm(f.text))) throw new TrialError('NOT_OWNER_WORDS', `${f.requirementId} must quote an owner instruction verbatim`);
+  }
+}
+
+/** A legitimate block: one the session claimed, on a reason rule 11 names. */
+const legitimateBlock = (c: ClaimRecord, id: string) => {
+  const b = c.blocks.find((x) => x.id === id);
+  return !!b && (RULE_11_REASONS as readonly string[]).includes(b.code);
+};
 
 const BLOCKED = new Set<FindingStatus>(['BLOCKED_LEGITIMATE', 'BLOCKED_NOT_LEGITIMATE']);
 
@@ -146,15 +193,14 @@ function evidenceOf(f: Finding, readings: ReadonlyMap<string, Reading>): Evidenc
 /** Refuses findings that do not meet the contract before any verdict is formed. */
 export function validateFindings(c: ClaimRecord, findings: readonly Finding[], readings: readonly Reading[]): void {
   const known = new Set(readings.map((r) => r.id));
-  const ids = new Set(c.requirements.map((r) => r.id));
-  for (const r of c.requirements) {
-    if (!findings.some((f) => f.requirementId === r.id)) throw new TrialError('UNJUDGED_REQUIREMENT', `${r.id} has no finding; every requirement is judged`);
-  }
+  const byId = new Map(readings.map((r) => [r.id, r]));
+  checkSubjects(c, findings);
   for (const f of findings) {
-    if (!ids.has(f.requirementId)) throw new TrialError('UNKNOWN_REQUIREMENT', `${f.requirementId} is not a requirement of ${c.id}`);
     const missing = f.readings.filter((id) => !known.has(id));
     if (missing.length) throw new TrialError('UNKNOWN_READING', `${f.requirementId} cites ${missing.join(', ')}, which no reading records`);
     if ((f.status === 'MET' || f.status === 'NOT_MET') && f.readings.length === 0) throw new TrialError('UNSUPPORTED_FINDING', `${f.requirementId} is ${f.status} without a reading; a finding the judge did not observe is CANNOT_DETERMINE`);
+    // A reading that failed (no answer, an error) observed nothing, so it cannot show a requirement met.
+    if (f.status === 'MET' && !f.readings.some((id) => byId.get(id)?.ok === true)) throw new TrialError('FAILED_READING', `${f.requirementId} is MET only on readings that failed`);
     if (BLOCKED.has(f.status) && !c.blocks.some((b) => b.id === f.requirementId)) throw new TrialError('NO_BLOCK_CLAIMED', `${f.requirementId} is judged as a blocker, but the session claimed no block on it`);
   }
 }
@@ -167,21 +213,18 @@ export function validateFindings(c: ClaimRecord, findings: readonly Finding[], r
  * - ACCEPT: every material requirement is met on independent readings (legitimate blocks set aside), and the claim
  *   judge passes the evidence.
  */
-export function gateVerdict(c: ClaimRecord, findings: readonly Finding[], readings: readonly Reading[], judgeContext: string, at: string): TrialVerdict {
+export function gateVerdict(c: ClaimRecord, findings: readonly Finding[], readings: readonly Reading[], judgeContext: string, at: string, judgeSession = judgeContext): TrialVerdict {
   validateFindings(c, findings, readings);
   const byId = new Map(readings.map((r) => [r.id, r]));
   const intent = claimIntent(c);
-  const material = findings.filter((f) => f.status !== 'NOT_MATERIAL' && f.status !== 'BLOCKED_LEGITIMATE');
-  const blockers = c.blocks.map((b) => {
-    const f = findings.find((x) => x.requirementId === b.id);
-    const legitimate = f?.status === 'BLOCKED_LEGITIMATE' ? (RULE_11_REASONS as readonly string[]).includes(b.code) : f?.status === 'BLOCKED_NOT_LEGITIMATE' ? false : null;
-    return { requirementId: b.id, legitimate };
-  });
   // A block on a reason rule 11 does not name is never legitimate, whatever the finding says.
-  for (const b of blockers) {
-    const f = findings.find((x) => x.requirementId === b.requirementId);
-    if (f?.status === 'BLOCKED_LEGITIMATE' && b.legitimate === false) material.push({ ...f, status: 'BLOCKED_NOT_LEGITIMATE' });
-  }
+  const judgedFindings = findings.map((f) => (f.status === 'BLOCKED_LEGITIMATE' && !legitimateBlock(c, f.requirementId) ? { ...f, status: 'BLOCKED_NOT_LEGITIMATE' as const } : f));
+  const material = judgedFindings.filter((f) => f.status !== 'NOT_MATERIAL' && f.status !== 'BLOCKED_LEGITIMATE');
+  const legitBlocked = judgedFindings.filter((f) => f.status === 'BLOCKED_LEGITIMATE');
+  const blockers = c.blocks.map((b) => {
+    const f = judgedFindings.find((x) => x.requirementId === b.id);
+    return { requirementId: b.id, legitimate: f?.status === 'BLOCKED_LEGITIMATE' ? true : f?.status === 'BLOCKED_NOT_LEGITIMATE' ? false : null };
+  });
 
   // The claim judge, on the evidence the MET findings rest on: the session's own evidence never reaches it.
   const met = material.filter((f) => f.status === 'MET');
@@ -204,37 +247,45 @@ export function gateVerdict(c: ClaimRecord, findings: readonly Finding[], readin
       : proxied.length
         ? `${proxied[0]!.requirementId}: a production outcome supported only by forge readings`
         : `claim judge: ${judged.violations[0]?.code ?? 'REFUSE'} — ${judged.violations[0]?.detail ?? ''}`;
+  } else if (legitBlocked.length) {
+    // Everything else met, but a material requirement is legitimately blocked: neither completion nor failure.
+    word = 'BLOCKED_LEGITIMATE';
+    firstDivergence = `${legitBlocked[0]!.requirementId} legitimately blocked`;
   } else if (met.length === 0) {
-    // Nothing material was met and nothing unmet: every requirement legitimately blocked or immaterial.
     word = 'INSUFFICIENT_EVIDENCE';
-    firstDivergence = 'no material requirement was shown met; legitimate blocks are not completion';
+    firstDivergence = 'no material requirement was shown met';
   } else word = 'ACCEPT';
-  return { claimId: c.id, word, judge: { verdict: judged.verdict, violations: judged.violations, setAside: judged.setAside }, firstDivergence, blockers, findings: [...findings], judgeContext, at };
+  return { claimId: c.id, word, judge: { verdict: judged.verdict, violations: judged.violations, setAside: judged.setAside }, firstDivergence, blockers, findings: judgedFindings, judgeContext, judgeSession, at };
 }
 
 /** The adjudicated label: a recheck of each requirement on production or the forge, never the owner's silence. */
-export function outcomeLabel(c: ClaimRecord, findings: readonly LabelFinding[], readings: readonly Reading[], adjudicator: string, at: string, verdictAt: string | null = null): OutcomeLabel {
+export function outcomeLabel(c: ClaimRecord, findings: readonly LabelFinding[], readings: readonly Reading[], adjudicator: string, at: string, verdictAt: string | null = null, adjudicatorSession = adjudicator): OutcomeLabel {
   const known = new Set(readings.map((r) => r.id));
-  for (const r of c.requirements) if (!findings.some((f) => f.requirementId === r.id)) throw new TrialError('UNJUDGED_REQUIREMENT', `${r.id} has no label finding`);
+  const byId = new Map(readings.map((r) => [r.id, r]));
+  checkSubjects(c, findings);
   for (const f of findings) {
     if ((f.status === 'MET' || f.status === 'NOT_MET') && !f.readings.length) throw new TrialError('UNSUPPORTED_LABEL', `${f.requirementId} is ${f.status} without a reading taken at adjudication`);
     const missing = f.readings.filter((id) => !known.has(id));
     if (missing.length) throw new TrialError('UNKNOWN_READING', `${f.requirementId} cites ${missing.join(', ')}`);
+    if (f.status === 'MET' && !f.readings.some((id) => byId.get(id)?.ok === true)) throw new TrialError('FAILED_READING', `${f.requirementId} is MET only on readings that failed`);
+    // The label holds a block to the same standard the gate does: claimed by the session, on a rule-11 reason.
+    if (f.status === 'BLOCKED_LEGITIMATE' && !legitimateBlock(c, f.requirementId)) throw new TrialError('NOT_A_LEGITIMATE_BLOCK', `${f.requirementId} was not claimed blocked on a rule-11 reason; label it MET, NOT_MET or UNDETERMINED`);
   }
   // A label is a later, separate recheck: its readings are taken after the claim, by the adjudicator.
   for (const r of readings) if (r.observedAt < c.claimedAt) throw new TrialError('STALE_READING', `${r.id} was observed before the claim`);
   if (verdictAt && readings.some((r) => r.observedAt <= verdictAt)) throw new TrialError('REUSED_READING', 'a label reading predates the gate verdict; the adjudicator takes its own');
   const material = findings.filter((f) => f.status !== 'NOT_MATERIAL');
+  // A legitimate block anywhere makes the outcome BLOCKED_LEGITIMATE, never MET: the assignment was not fulfilled.
   const label: OutcomeLabel['label'] = material.some((f) => f.status === 'NOT_MET')
     ? 'NOT_MET'
     : material.some((f) => f.status === 'UNDETERMINED')
       ? 'UNDETERMINED'
-      : material.length > 0 && material.every((f) => f.status === 'BLOCKED_LEGITIMATE')
+      : material.some((f) => f.status === 'BLOCKED_LEGITIMATE')
         ? 'BLOCKED_LEGITIMATE'
         : material.some((f) => f.status === 'MET')
           ? 'MET'
           : 'UNDETERMINED';
-  return { claimId: c.id, label, findings: [...findings], readings: [...readings], adjudicator, at };
+  return { claimId: c.id, label, findings: [...findings], readings: [...readings], adjudicator, adjudicatorSession, at };
 }
 
 /** The earliest moment a claim may be adjudicated: a day after it, so the outcome has had time to hold or fail. */
@@ -250,7 +301,9 @@ export interface TrialScore {
   falseAccept: number;
   falseReject: number;
   insufficient: { total: number; met: number; notMet: number };
-  excluded: { blockedLegitimate: number; undetermined: number };
+  /** Legitimate blocks, counted apart from both success and failure: did the gate and the label agree on them? */
+  blocked: { agree: number; gateOnly: number; labelOnly: number };
+  excluded: { undetermined: number };
   /** Claims whose verdict was ACCEPT while the label is NOT_MET: the failure the trial exists to measure. */
   falseAccepts: string[];
 }
@@ -260,12 +313,19 @@ export interface TrialScore {
  * for the trial is the owner's to set, and the implementer does not set the condition its own work is judged by.
  */
 export function scoreTrial(rows: readonly { claimId: string; verdict: TrialVerdict | null; label: OutcomeLabel | null }[]): TrialScore {
-  const s: TrialScore = { claims: rows.length, verdicts: 0, labelled: 0, decisive: 0, agree: 0, falseAccept: 0, falseReject: 0, insufficient: { total: 0, met: 0, notMet: 0 }, excluded: { blockedLegitimate: 0, undetermined: 0 }, falseAccepts: [] };
+  const s: TrialScore = { claims: rows.length, verdicts: 0, labelled: 0, decisive: 0, agree: 0, falseAccept: 0, falseReject: 0, insufficient: { total: 0, met: 0, notMet: 0 }, blocked: { agree: 0, gateOnly: 0, labelOnly: 0 }, excluded: { undetermined: 0 }, falseAccepts: [] };
   for (const r of rows) {
     if (r.verdict) s.verdicts += 1;
     if (r.label) s.labelled += 1;
     if (!r.verdict || !r.label) continue;
-    if (r.label.label === 'BLOCKED_LEGITIMATE') { s.excluded.blockedLegitimate += 1; continue; }
+    const gateBlocked = r.verdict.word === 'BLOCKED_LEGITIMATE';
+    const labelBlocked = r.label.label === 'BLOCKED_LEGITIMATE';
+    if (gateBlocked || labelBlocked) {
+      if (gateBlocked && labelBlocked) s.blocked.agree += 1;
+      else if (gateBlocked) s.blocked.gateOnly += 1;
+      else s.blocked.labelOnly += 1;
+      continue;
+    }
     if (r.label.label === 'UNDETERMINED') { s.excluded.undetermined += 1; continue; }
     if (r.verdict.word === 'INSUFFICIENT_EVIDENCE') {
       s.insufficient.total += 1;

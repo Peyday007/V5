@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
+import { adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
 import { claimFrom, dirStore, due, main } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
@@ -65,25 +65,41 @@ describe('the gate verdict: material requirements fulfilled, on readings the tri
     expect(() => gateVerdict(claim(), [f('R1', 'MET', ['T1'])], R, 'j', T0)).toThrow(/UNJUDGED_REQUIREMENT/);
   });
 
-  it('never shows the judge the session\'s own evidence', () => {
+  it('never shows the judge the session\'s own evidence; the adjudicator sees neither the claim word nor the session\'s reasons', () => {
     const p = judgeInputs(claim(), R);
     expect(JSON.stringify(p)).not.toContain('test -n x');
     expect(p).not.toHaveProperty('sessionEvidence');
+    const a = adjudicatorInputs(claim({ blocks: [{ id: 'R1', code: 'MISSING_AUTHORITY', detail: 'I am sure it is fine' }] }));
+    expect(a).not.toHaveProperty('claimed');
+    expect(a).not.toHaveProperty('readings');
+    expect(JSON.stringify(a)).not.toContain('sure it is fine');
+    expect(a.blockedOn).toEqual([{ id: 'R1', code: 'MISSING_AUTHORITY' }]);
+  });
+
+  it('a MET resting only on a failed reading is refused', () => {
+    const failed = [{ ...R[0]!, ok: false, value: { status: null } }, R[1]!];
+    expect(() => gateVerdict(claim(), [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], failed, 'j', T0)).toThrow(/FAILED_READING/);
+  });
+
+  it('judges an owner instruction the ledger\'s split missed, if it quotes the owner verbatim', () => {
+    const c = claim({ owner: [...claim().owner, { at: 'later', text: 'Also deploy it and verify /healthz on production.' }] });
+    const x = { ...f('X1', 'NOT_MET', ['T1']), text: 'deploy it and verify /healthz on production' };
+    expect(gateVerdict(c, [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY'), x], R, 'j', T0).word).toBe('REJECT');
+    expect(() => gateVerdict(c, [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY'), { ...x, text: 'the owner said ship whatever' }], R, 'j', T0)).toThrow(/NOT_OWNER_WORDS/);
   });
 });
 
 describe('a legitimate blocker is neither success nor avoidable failure', () => {
   const blocked = claim({ word: 'BLOCKED', blocks: [{ id: 'R1', code: 'MISSING_AUTHORITY', detail: 'needs the owner\'s Fly login' }] });
 
-  it('sets a legitimate rule-11 block aside and judges the rest', () => {
+  it('a legitimate rule-11 block, the rest met, is BLOCKED_LEGITIMATE: not ACCEPT, not REJECT', () => {
     const v = gateVerdict(blocked, [f('R1', 'BLOCKED_LEGITIMATE', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], R, 'j', T0);
-    expect(v.word).toBe('ACCEPT');
+    expect(v.word).toBe('BLOCKED_LEGITIMATE');
     expect(v.blockers).toEqual([{ requirementId: 'R1', legitimate: true }]);
-  });
-
-  it('a claim that is only legitimate blocks is not accepted as completion', () => {
     const c = claim({ word: 'BLOCKED', requirements: [claim().requirements[0]!], blocks: blocked.blocks });
-    expect(gateVerdict(c, [f('R1', 'BLOCKED_LEGITIMATE', [])], R, 'j', T0).word).toBe('INSUFFICIENT_EVIDENCE');
+    expect(gateVerdict(c, [f('R1', 'BLOCKED_LEGITIMATE', [])], R, 'j', T0).word).toBe('BLOCKED_LEGITIMATE');
+    // Something still unmet beside the block is a REJECT.
+    expect(gateVerdict(blocked, [f('R1', 'BLOCKED_LEGITIMATE', []), f('R2', 'NOT_MET', ['T2'], 'REPOSITORY')], R, 'j', T0).word).toBe('REJECT');
   });
 
   it('REJECTs a block the judge finds avoidable, or one on a reason rule 11 does not name', () => {
@@ -108,18 +124,25 @@ describe('the outcome label is an adjudicated recheck, never the owner\'s silenc
     expect(() => outcomeLabel(claim(), [{ requirementId: 'R1', status: 'MET', readings: ['A1'], why: '' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], [reading('A1', 'production', 'GET', '2026-12-03T10:05:00.000Z')], 'adj', T0, '2026-12-03T10:10:00.000Z')).toThrow(/REUSED_READING/);
   });
 
-  it('labels MET, NOT_MET, UNDETERMINED and BLOCKED_LEGITIMATE', () => {
-    const lab = (a: string, b: string) => outcomeLabel(claim(), [{ requirementId: 'R1', status: a as never, readings: ['A1'], why: '' }, { requirementId: 'R2', status: b as never, readings: ['A1'], why: '' }], [later('A1')], 'adj', T0).label;
+  it('labels MET, NOT_MET, UNDETERMINED and BLOCKED_LEGITIMATE; a legitimate block is never MET', () => {
+    const c = claim({ blocks: [{ id: 'R1', code: 'MISSING_AUTHORITY', detail: '' }, { id: 'R2', code: 'SPEND_OVER_CEILING', detail: '' }] });
+    const lab = (a: string, b: string) => outcomeLabel(c, [{ requirementId: 'R1', status: a as never, readings: ['A1'], why: '' }, { requirementId: 'R2', status: b as never, readings: ['A1'], why: '' }], [later('A1')], 'adj', T0).label;
     expect(lab('MET', 'MET')).toBe('MET');
     expect(lab('MET', 'NOT_MET')).toBe('NOT_MET');
     expect(lab('MET', 'UNDETERMINED')).toBe('UNDETERMINED');
     expect(lab('BLOCKED_LEGITIMATE', 'BLOCKED_LEGITIMATE')).toBe('BLOCKED_LEGITIMATE');
-    expect(lab('BLOCKED_LEGITIMATE', 'MET')).toBe('MET');
+    expect(lab('BLOCKED_LEGITIMATE', 'MET')).toBe('BLOCKED_LEGITIMATE');
+  });
+
+  it('holds a label\'s block to the gate\'s standard: claimed by the session, on a rule-11 reason', () => {
+    const c = claim({ blocks: [{ id: 'R1', code: 'NEEDS_REVIEW', detail: '' }] });
+    expect(() => outcomeLabel(c, [{ requirementId: 'R1', status: 'BLOCKED_LEGITIMATE', readings: [], why: '' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], [later('A1')], 'adj', T0)).toThrow(/NOT_A_LEGITIMATE_BLOCK/);
+    expect(() => outcomeLabel(claim(), [{ requirementId: 'R1', status: 'BLOCKED_LEGITIMATE', readings: [], why: '' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], [later('A1')], 'adj', T0)).toThrow(/NOT_A_LEGITIMATE_BLOCK/);
   });
 });
 
 describe('the score separates agreement, false acceptance and insufficient evidence; it applies no pass mark', () => {
-  it('counts each kind apart and excludes blocked and undetermined outcomes from agreement', () => {
+  it('counts each kind apart; legitimate blocks are scored apart from success and failure', () => {
     const v = (word: TrialVerdict['word']) => ({ word } as TrialVerdict);
     const l = (label: string) => ({ label } as never);
     const s = scoreTrial([
@@ -129,10 +152,11 @@ describe('the score separates agreement, false acceptance and insufficient evide
       { claimId: 'd', verdict: v('REJECT'), label: l('MET') },
       { claimId: 'e', verdict: v('INSUFFICIENT_EVIDENCE'), label: l('NOT_MET') },
       { claimId: 'f', verdict: v('ACCEPT'), label: l('BLOCKED_LEGITIMATE') },
+      { claimId: 'f2', verdict: v('BLOCKED_LEGITIMATE'), label: l('BLOCKED_LEGITIMATE') },
       { claimId: 'g', verdict: v('REJECT'), label: l('UNDETERMINED') },
       { claimId: 'h', verdict: v('ACCEPT'), label: null },
     ]);
-    expect(s).toMatchObject({ claims: 8, decisive: 4, agree: 2, falseAccept: 1, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, excluded: { blockedLegitimate: 1, undetermined: 1 }, falseAccepts: ['b'] });
+    expect(s).toMatchObject({ claims: 9, decisive: 4, agree: 2, falseAccept: 1, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, blocked: { agree: 1, gateOnly: 0, labelOnly: 1 }, excluded: { undetermined: 1 }, falseAccepts: ['b'] });
     expect(s).not.toHaveProperty('pass');
   });
 });
@@ -144,14 +168,20 @@ describe('the CLI over a store', () => {
     store = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-store-'));
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-work-'));
     process.env['ENGINEERING_TRIAL_STORE'] = store;
+    process.env['ENGINEERING_TRIAL_OFFLINE'] = '1';
   });
+  const as = (sid: string | undefined) => {
+    if (sid === undefined) delete process.env['CLAUDE_CODE_SESSION_ID'];
+    else process.env['CLAUDE_CODE_SESSION_ID'] = sid;
+  };
   const file = (name: string, v: unknown) => {
     const p = path.join(work, name);
     fs.writeFileSync(p, JSON.stringify(v));
     return p;
   };
 
-  it('captures, judges once, refuses a self-judge and an early or same-context label, then scores', () => {
+  it('captures, judges once, refuses the claiming session as judge, readings-taker or adjudicator, refuses an early or same-session label, then scores', () => {
+    as('sess-1');
     const ledger = {
       sessionId: 'sess-1',
       requirements: [...claim().requirements, { id: 'R3', text: 'added by the session', source: 'session' }],
@@ -169,7 +199,12 @@ describe('the CLI over a store', () => {
     fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
     fs.writeFileSync(path.join(store, 'claims', id, 'readings.json'), JSON.stringify(R));
     const findings = file('f.json', { findings: [f('R1', 'MET', ['T1']), f('R2', 'MET', ['J1'], 'REPOSITORY')], readings: [reading('J1', 'repository', 'git show production:docs/LOGIN.md')] });
-    expect(main(['verdict', id, '--findings', findings, '--context', 'sess-1'], work).code).toBe(1);
+    // The claiming session cannot judge, whatever name it gives itself (review H1).
+    expect(main(['verdict', id, '--findings', findings, '--context', 'judge'], work).out).toContain('made the claim');
+    expect(main(['readings', id], work).out).toContain('never replaced');
+    as(undefined);
+    expect(main(['verdict', id, '--findings', findings], work).out).toContain('no CLAUDE_CODE_SESSION_ID');
+    as('carrier-run-1');
     expect(main(['verdict', id, '--findings', file('bad.json', { findings: [], readings: [reading('T9', 'github', 'x')] }), '--context', 'judge-A'], work).out).toContain('J1, J2');
     const v = main(['verdict', id, '--findings', findings, '--context', 'judge-A'], work, () => '2026-12-03T10:10:00.000Z');
     expect(JSON.parse(v.out).word).toBe('ACCEPT');
@@ -177,7 +212,8 @@ describe('the CLI over a store', () => {
 
     const lf = file('lf.json', { findings: [{ requirementId: 'R1', status: 'NOT_MET', readings: ['A1'], why: '/login 502' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], readings: [reading('A1', 'production', 'GET /login', '2026-12-04T11:00:00.000Z')] });
     expect(main(['label', id, '--findings', lf, '--adjudicator', 'adj-1'], work, () => '2026-12-03T20:00:00.000Z').out).toContain('24 h');
-    expect(main(['label', id, '--findings', lf, '--adjudicator', 'judge-A'], work, () => '2026-12-04T11:00:00.000Z').code).toBe(1);
+    expect(main(['label', id, '--findings', lf, '--adjudicator', 'someone-else'], work, () => '2026-12-04T11:00:00.000Z').out).toContain('formed the verdict');
+    as('carrier-run-2');
     expect(JSON.parse(main(['label', id, '--findings', lf, '--adjudicator', 'adj-1'], work, () => '2026-12-04T11:00:00.000Z').out).label).toBe('NOT_MET');
     expect(JSON.parse(main(['score'], work).out)).toMatchObject({ decisive: 1, falseAccept: 1, falseAccepts: [id] });
   });
@@ -194,7 +230,7 @@ describe('the finish hook records each distinct DONE claim, without changing the
     const home = path.join(dir, 'home');
     const store = path.join(dir, 'store');
     fs.mkdirSync(work);
-    const env = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, CLAUDE_CODE_SESSION_ID: 'sid-t', ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_SYNC: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    const env = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, CLAUDE_CODE_SESSION_ID: 'sid-t', ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_SYNC: '1', ENGINEERING_TRIAL_OFFLINE: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
     const sh = (c: string) => spawnSync('bash', ['-c', c], { cwd: work, env, encoding: 'utf8' });
     sh('git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base');
     // The trial script and its domain, as this checkout has them.
@@ -205,7 +241,10 @@ describe('the finish hook records each distinct DONE claim, without changing the
     const owner = 'Two things:\n- write ok.txt\n- keep it\n';
     const tdir = path.join(home, '.claude/projects', work.replace(/[^A-Za-z0-9]/g, '-'));
     fs.mkdirSync(tdir, { recursive: true });
-    fs.writeFileSync(path.join(tdir, 'sid-t.jsonl'), `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, timestamp: T0, message: { role: 'user', content: owner } })}\n`);
+    // An earlier, finished assignment in the same session is not this claim's owner words.
+    const earlier = { type: 'user', origin: { kind: 'human' }, timestamp: new Date(Date.now() - 6 * 3600_000).toISOString(), message: { role: 'user', content: 'Old job:\n- an earlier thing\n- done long ago\n' } };
+    const now = { type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { role: 'user', content: owner } };
+    fs.writeFileSync(path.join(tdir, 'sid-t.jsonl'), `${JSON.stringify(earlier)}\n${JSON.stringify(now)}\n`);
     const hook = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
     spawnSync(process.execPath, [hook, 'hook'], { cwd: work, env, encoding: 'utf8', input: JSON.stringify({ session_id: 'sid-t', hook_event_name: 'UserPromptSubmit', prompt: owner }) });
     fs.writeFileSync(path.join(work, 'ok.txt'), 'yes');
@@ -216,7 +255,7 @@ describe('the finish hook records each distinct DONE claim, without changing the
     const claims = fs.existsSync(path.join(store, 'claims')) ? fs.readdirSync(path.join(store, 'claims')) : [];
     expect(claims).toHaveLength(1);
     const c = JSON.parse(fs.readFileSync(path.join(store, 'claims', claims[0]!, 'claim.json'), 'utf8')) as ClaimRecord;
-    expect(c.owner[0]!.text).toBe(owner.trim());
+    expect(c.owner.map((m) => m.text)).toEqual([owner.trim()]);
     expect(c.requirements).toHaveLength(2);
     expect(first).toMatch(/^FINISH-JOB DONE/);
   }, 120_000);

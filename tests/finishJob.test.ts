@@ -301,6 +301,25 @@ describe('the owner\'s words become requirements whole', () => {
       '1. Plan and delegate.',
       '2. Verify the outcome,\non production.',
       'PRIORITY 4 — DEMONSTRATION: Measure human interventions.',
+      // The objective that opens the message, set apart from the list, is a requirement too.
+      'OBJECTIVE: remove routine intervention.',
+    ]);
+  });
+
+  it('an opening instruction set apart from the list is kept; a lead-in run into the list is not; a numbered section title heads its prose', () => {
+    // 2026-12-03 12:54Z: the message opened with these, and none reached the ledger.
+    assign(
+      'Proceed with the original implementation assignment.\n\nDo not repeat or expand that experiment.\n\nThe owner authorizes the following:\n\n' +
+        '1. Implement the trial.\n\n2. INDEPENDENT REVIEW\n\nUse fresh reviewers.\n\n3. PROTECT THE EXISTING SYSTEM\n\nPreserve production.\n',
+    );
+    expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
+      '1. Implement the trial.',
+      '2. INDEPENDENT REVIEW',
+      'INDEPENDENT REVIEW: Use fresh reviewers.',
+      '3. PROTECT THE EXISTING SYSTEM',
+      'PROTECT THE EXISTING SYSTEM: Preserve production.',
+      'Proceed with the original implementation assignment.',
+      'Do not repeat or expand that experiment.',
     ]);
   });
 
@@ -357,6 +376,10 @@ describe('arming, cancelling and surviving a restart', () => {
     fs.writeFileSync(path.join(dir, 'other.jsonl'), '');
     expect(cli('init', '--force', '--transcript', path.join(dir, 'other.jsonl')).code).toBe(1);
     expect(ledger().requirements).toHaveLength(3);
+    // Nor by writing the transcript a forced rebuild reads (review 2026-12-03).
+    const forge = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `echo '{}' >> ~/.claude/projects/-home-user-V5/${SID}.jsonl` } });
+    expect(forge.code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `/root/.claude/projects/-home-user-V5/${SID}.jsonl`, content: '' } }).code).toBe(2);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {

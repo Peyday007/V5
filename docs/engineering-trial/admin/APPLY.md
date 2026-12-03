@@ -66,6 +66,12 @@ working.
 [U] Unverified: whether `required_approving_review_count: 0` together with `require_code_owner_review: true` still
 demands the code owner's approval. Step 3.2 settles it. If it merges without you, set the count to 1.
 
+## Step 3b — the trial's records branch
+
+Add `refs/heads/engineering-trial-records` to the ruleset's `include`, with only `deletion` and `non_fast_forward`.
+That prevents rewriting history. It does not stop a session acting as you from adding a forged record; only step 0
+does that.
+
 ## Step 4 — only if the trial passes
 
 When the claim trial (`docs/engineering-trial/README.md`) passes the rule you set, add its verdict as a required check

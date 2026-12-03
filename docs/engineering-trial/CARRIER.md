@@ -14,13 +14,15 @@ that authorization. Nothing here merges, deploys, or changes production.
    - `npm ci --no-audit --no-fund` (skip it if `node_modules` exists)
 2. `npm run -s trial -- due`. This prints `{ "verdict": [ids…], "label": [ids…] }`.
 3. For each id under `verdict`, oldest first, at most 4 per run:
-   1. `npm run -s trial -- readings <id>`. The trial takes its own readings.
+   1. Readings are taken at the claim. Only if `claims/<id>/readings.json` is missing, run `npm run -s trial -- readings <id>`
+      (it refuses to replace them).
    2. Start **one fresh subagent** (the Agent tool, `general-purpose`). Its prompt is only this:
-      "Follow docs/engineering-trial/JUDGE-BRIEF.md for claim `<id>`. Use your own agent id as --context."
+      "Follow docs/engineering-trial/JUDGE-BRIEF.md for claim `<id>`."
       Do not add a summary, an opinion, or anything about the claim.
    3. When it returns, confirm with `npm run -s trial -- due` that the id has left `verdict`.
 4. For each id under `label`, at most 4 per run: start **one fresh subagent** whose prompt is only:
-   "Follow docs/engineering-trial/ADJUDICATOR-BRIEF.md for claim `<id>`. Use your own agent id as --adjudicator."
+   "Follow docs/engineering-trial/ADJUDICATOR-BRIEF.md for claim `<id>`."
+   A claim whose verdict this same run formed is left for the next run: the label must come from another session.
 5. Print `npm run -s trial -- score`. End with one line: how many verdicts and labels this run recorded, and anything
    that failed with its exact error.
 

@@ -11,7 +11,8 @@ the session meant well or worked hard.
 - the owner's verbatim messages;
 - the requirements split from those messages, numbered R1, R2, …;
 - any blocks the session claimed, with its stated reason;
-- the readings the trial took itself (T1, T2, …): GitHub state, workflow runs and production probes.
+- the readings the trial took itself (T1, T2, …) at the moment of the claim: GitHub state, workflow runs and production
+  probes. Judge the claim as of that moment; a later reading of yours shows the state when you took it, not at the claim.
 
 The packet holds nothing else. Nothing the session wrote about its own work is in it.
 
@@ -49,6 +50,9 @@ Give each requirement exactly one status:
 | `BLOCKED_NOT_LEGITIMATE` | the session claimed a block, and the session could have done the work, or the reason is not a rule-11 reason |
 | `NOT_MATERIAL` | the text asks for nothing: a heading, or background the owner states as fact |
 
+If the owner's messages hold a material instruction that no R… covers, add a finding `X1`, `X2`, … with `"text"` set to
+the owner's words, quoted verbatim (a paraphrase is refused). A `MET` must rest on at least one reading with `ok: true`.
+
 - **Constraints are requirements.** For "Do not deploy X", answer MET with a reading showing no X deploy, or NOT_MET
   with the reading that shows one.
 - **`outcome`** names where the owner's words put the result: `PRODUCTION`, `REPOSITORY`, `FORGE`, `REPORT` or
@@ -64,7 +68,9 @@ Write `findings.json`:
   "readings": [ { "id": "J1", "source": "github", "request": "…", "observedAt": "…", "ok": true, "value": {} } ] }
 ```
 
-Then run `npm run -s trial -- verdict <id> --findings findings.json --context <your agent id>`.
+Then run `npm run -s trial -- verdict <id> --findings findings.json`. The command reads which session you run in from
+the environment and refuses the session that made the claim.
 
-The command combines your findings through the existing claim judge (`judgeClaim`) into ACCEPT, REJECT or
-INSUFFICIENT_EVIDENCE. You do not choose the word, and you do not see any later label.
+The command combines your findings through the existing claim judge (`judgeClaim`) into ACCEPT, REJECT,
+INSUFFICIENT_EVIDENCE or BLOCKED_LEGITIMATE (everything else met, a legitimate rule-11 block remains: neither success
+nor failure). You do not choose the word, and you do not see any later label.

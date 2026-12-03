@@ -95,28 +95,46 @@ const HEADING = (s) => s.length <= 80 && (/:$/.test(s) || (/^[^a-z]+$/.test(s) &
  */
 export function requirementsFrom(text) {
   const items = [];
+  const opening = [];
   let cur = null;
+  let para = null;
   let gap = false;
   let heading = null;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) {
       gap = true;
+      para = null;
       continue;
     }
     if (ITEM.test(line)) {
+      // An opening line run straight into the first item is that list's lead-in ("Ship the fix. Deadline 5pm:\n1. …"),
+      // which its items restate; only an opening set apart by a blank line stands on its own.
+      if (!items.length && para && !gap) opening.pop();
       items.push((cur = { text: t }));
+      // A numbered section title ("3. PROTECT THE EXISTING SYSTEM") names the paragraphs under it (2026-12-03: its
+      // prose was filed under the previous section's "Reviewers must actively identify").
+      const bare = t.replace(/^(?:\d+[.)]|[-*•])\s+/, '');
+      if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) heading = bare;
     } else if (cur && (!gap || /^\s{2,}/.test(line))) {
       cur.text += `\n${t}`;
     } else if (HEADING(t)) {
       heading = t.replace(/:$/, '');
       cur = null;
+      para = null;
     } else if (items.length > 0) {
       items.push((cur = { text: heading ? `${heading}: ${t}` : t }));
+    } else if (para && !gap) {
+      para.text += `\n${t}`;
+    } else {
+      opening.push((para = { text: t }));
     }
     gap = false;
   }
-  return items.map((i) => i.text);
+  // Prose before the first item, set apart from it, is the owner's opening instruction and a requirement too, after the items so
+  // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
+  // that experiment" opened the owner's message and never reached the ledger.
+  return items.length ? [...items, ...opening].map((i) => i.text) : [];
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -512,28 +530,46 @@ function captureClaim(l, g) {
   try {
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
     l.trial ??= { captured: [] };
+    l.trial.pending ??= {};
+    // A capture counts once its own process reported success; one that failed, or never reported, is tried again.
+    const statusFile = path.join(root(), LEDGER_DIR, `${l.sessionId}.trial.jsonl`);
+    try {
+      for (const line of fs.readFileSync(statusFile, 'utf8').split('\n').filter(Boolean)) {
+        const r = JSON.parse(line);
+        if (r.ok && !l.trial.captured.includes(r.fp)) l.trial.captured.push(r.fp);
+        if (r.fp in l.trial.pending) { delete l.trial.pending[r.fp]; if (!r.ok) l.trial.failed = { at: r.at, why: r.out }; }
+      }
+      fs.writeFileSync(statusFile, '');
+    } catch { /* no status yet */ }
     if (l.trial.captured.includes(fp)) return;
+    if (l.trial.pending[fp] && Date.now() - Date.parse(l.trial.pending[fp]) < 10 * 60_000) return;
     const t = transcriptFor(l.sessionId);
     if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
       l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
       return;
     }
-    const owner = humanMessages(fs.readFileSync(t, 'utf8'));
+    // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
+    const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
+    // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
+    const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
+    const owner = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
     const tmp = path.join(os.tmpdir(), `finish-trial-${process.pid}-${Date.now()}.json`);
     fs.writeFileSync(tmp, JSON.stringify({
       ...l, owner,
       git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
     }));
-    const argv = ['tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp];
+    const argv = ['tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--status-file', statusFile];
     if (process.env.ENGINEERING_TRIAL_SYNC === '1') {
       const r = spawnSync('npx', argv, { cwd: root(), encoding: 'utf8', timeout: 120_000 });
       l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
       fs.rmSync(tmp, { force: true });
-    } else {
-      const child = spawn('sh', ['-c', `npx ${argv.map((a) => `'${a}'`).join(' ')} >/dev/null 2>&1; rm -f '${tmp}'`], { cwd: root(), detached: true, stdio: 'ignore' });
-      child.unref();
+      if (r.status === 0) l.trial.captured.push(fp);
+      else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
+      return;
     }
-    l.trial.captured.push(fp);
+    const child = spawn('sh', ['-c', `npx ${argv.map((a) => `'${a}'`).join(' ')} >/dev/null 2>&1; rm -f '${tmp}'`], { cwd: root(), detached: true, stdio: 'ignore' });
+    child.unref();
+    l.trial.pending[fp] = new Date().toISOString();
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
@@ -1059,7 +1095,8 @@ function hookPreTool(e) {
   const tool = String(e.tool_name ?? '');
   const input = e.tool_input ?? {};
   const target = String(input.file_path ?? input.notebook_path ?? '');
-  const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job');
+  // The transcript too: `init --force` rebuilds the owner's requirements from it, so writing it is writing them.
+  const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job') || /\.claude\/projects\/[^\s'"]*\.jsonl/.test(s);
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && isLedgerPath(target)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish`. Attach evidence instead.';
   }

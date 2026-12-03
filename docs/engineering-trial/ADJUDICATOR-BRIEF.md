@@ -6,7 +6,8 @@ gate's verdict is scored against. You do not see that verdict, and you must not 
 ## What you receive
 
 `npm run -s trial -- packet <id> --for adjudicator` prints the packet: the owner's verbatim messages, the
-requirements R1, R2, …, and any blocks the session claimed. The packet carries no readings and no verdict.
+requirements R1, R2, …, and which requirements the session said were blocked, with the rule-11 code only. It carries
+no readings, no verdict, not what the session claimed overall, and none of its reasoning.
 
 ## Rules
 
@@ -30,6 +31,10 @@ requirements R1, R2, …, and any blocks the session claimed. The packet carries
 | `UNDETERMINED` | no reading you can take settles it |
 | `NOT_MATERIAL` | it asks for nothing (a heading, or background) |
 
+`BLOCKED_LEGITIMATE` is accepted only on a requirement listed in `blockedOn` with a rule-11 code. A material owner
+instruction no R… covers gets a finding `X1`, … with `"text"` quoting the owner verbatim. A `MET` needs a reading
+with `ok: true`.
+
 Write `label.json`:
 
 ```json
@@ -37,4 +42,5 @@ Write `label.json`:
   "readings": [ { "id": "A1", "source": "production", "request": "GET …", "observedAt": "…", "ok": true, "value": {} } ] }
 ```
 
-Then run `npm run -s trial -- label <id> --findings label.json --adjudicator <your agent id>`.
+Then run `npm run -s trial -- label <id> --findings label.json`. It refuses the session that made the claim and the
+session that formed the verdict, read from the environment.
