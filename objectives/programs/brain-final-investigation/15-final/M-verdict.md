@@ -38,3 +38,39 @@ DRAFT at 12:2xZ. Finalized after the 6 h reading. Any change after this draft is
 - Narrowly, this means the planning chain's scope: what a goal's target can be, and the planner that serves it.
 - It does **not** mean the execution substrate, queue, evidence store or deterministic plan checks. Those worked or were correctable today.
 - The opportunity chain, taken alone, would be **B**. It has a named short path (J2, J3), but it was not demonstrated in the window.
+
+---
+
+## Revision at 12:3xZ, after an independent review and the 12:26Z reading
+
+**Independent review (12:2xZ).**
+- A subagent was given the decision standard and the evidence files, but not this verdict. It applied the rules and reached **E**, with B second and C third.
+- Its factual corrections were applied to the evidence files.
+
+**New evidence (12:26Z).** The objective planner, Brain's existing path for non-cash goals, wrote no reading for any of the three non-cash held-out goals. It is shed under database pressure (`russell/loop.ts:4174`). This weakens C prong (i):
+- The non-cash failure is not "no planner exists".
+- It is a target-gated main chain, plus a thin planner that is shed under pressure and given no research.
+- The corrective path recorded in `../14-operation/objective-reader-and-noncash.md` is three small extensions of `objectivePlan.ts`, not a reconstruction.
+- Calling it "broad reconstruction" was this session's overstatement. **Withdrawn.**
+
+**Re-application of the rules:**
+- **A:** not met (unchanged).
+- **B:** not met.
+  - Condition 2 is not met cleanly. F4 is read back, but waternews was not blocked by the hours misread. F1 is read back, but no chain was shown moving because of it. F3, the critical-path fix for the opportunity chain, has no production observation, because the funnel did not run after the deploy.
+  - Condition 3 is not met for planning (J1: no measured estimate).
+- **C:** prong (i) not established (see above). Prong (ii) not met: corrections reached production, and three were demonstrated (F1, F2, F4).
+- **D:** not met.
+- **E:** met.
+  - **The named blocker:** every critical-path stage that would show a chain moving was shed under database pressure for the whole period after the deploy:
+    - the research funnel (no pass since 06:38Z on the $10K goal, 09:09Z on the held-out goals);
+    - the objective planner (never ran);
+    - the evaluation's own queue read (statement timeout).
+  - **Alternatives:** forcing those passes adds load to a saturated production database, which the packet forbids. A local run is not a production read-back.
+  - **Removal changes the verdict:**
+    - if the funnel and objective passes run and F3 moves openings into planning → B for the opportunity chain;
+    - if they run and nothing moves → C prong (ii) for that chain.
+
+**Verdict (12:3xZ, subject to the deadline reading): E, insufficient evidence.**
+- The blocker is named: database pressure sheds the chain stages whose movement would demonstrate the corrections.
+- E is not reassurance. The blocker is **itself the largest remaining deficiency (J3)**.
+- If it persists, the standard's own weighting counts it against continuation: corrections that cannot reach a running path.

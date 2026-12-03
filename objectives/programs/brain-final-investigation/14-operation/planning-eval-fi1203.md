@@ -66,3 +66,32 @@ At 07:45, before the fix, the same sentence read as `hours ≤ 5` in total.
 **F4 is demonstrated on production.**
 - 5 h/week over the 90-day window gives a 64-hour total. The weekly figure is kept.
 - MRR is read as recurring monthly settled cash.
+
+### Reading 2: 12:26Z, 4 h 41 min after creation (planning-eval run 47105345000 at script `07e821645`; raw `fi1203-read-1226Z.txt`)
+
+**New in this reading.** `read` now also prints `objectivePlan`, the objective planner's latest `goal_objective_readings` row (#1573).
+- Before #1573 the evaluation could not see a non-cash plan.
+- So reading 1's "no plan" for pottery, saascost and ontbooks was **unverified, not established**. Corrected here.
+
+| case | since reading 1 | objectivePlan | cash plan | state |
+|---|---|---|---|---|
+| pottery | 11:44 `PLANNING_CONTINUATION`: "1 session action(s), 0 question(s) sent to research"; "a planning session is constructing the first one". 11:47 `PLANNING_FORECAST`: "planner STRUCTURAL_DEFECTS_REMAIN; plan NOT_READY". | **null** | null | No plan |
+| saascost | same pattern, 11:47 and 11:49 | **null** | null | No plan |
+| ontbooks | same pattern, 11:49 and 11:52 | **null** | null | No plan |
+| ptde | 11:56 `GOAL_CAPACITY_ALLOCATED` (1 bin to priority 8). Research 6 RESEARCHING (was 5). No funnel pass since 09:09. | n/a | NEEDS_EVIDENCE | No plan |
+| waternews | **nothing since 09:10** | n/a | NEEDS_EVIDENCE | No plan |
+
+**Why the objective planner wrote nothing (FACT, code).**
+- `russell/loop.ts:4174`: `if (options.maxReads === undefined) await advanceObjectivePlans()`.
+- The objective pass runs only when the tick is not read-limited, and the tick is read-limited under database pressure.
+- `EVAL_CYCLE.last_error` again reports goal passes not settling, and `EVAL_QUEUE` timed out on a statement.
+- So the planner meant for non-cash objectives **did not run in 4 h 41 min**.
+- Whether a lane model is configured for it is UNKNOWN, because it never got as far as asking.
+
+**Revision of the classification (12:3xZ).** The non-cash failure is not "no planner exists". It is two things:
+1. The main chain is target-gated, and the reader sets a target only for money (architecture, M5).
+2. The thin planner meant for these goals is optional work, shed under database pressure (M3).
+
+Even when it runs, it gets no research: its questions are not dispatched (`../14-operation/objective-reader-and-noncash.md`). The corrective path recorded there is three small extensions of `objectivePlan.ts`, not a new planner.
+
+**Count:** still **0 of 5** plans at 4 h 41 min.
