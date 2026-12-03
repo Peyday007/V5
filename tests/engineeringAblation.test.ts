@@ -46,32 +46,41 @@ const guard = { id: 'T', system: 'engineering', responsibility: 'negatives refus
 const sensitive = (root: string): TestRunner => () => ({ status: readFileSync(join(root, 'src/rule.ts'), 'utf8').includes(guard.find) ? 0 : 1, out: '', timedOut: false });
 
 describe('ablation verdicts', () => {
+  it('lanes run side by side: two slow ablations take about one runner time, not two', async () => {
+    const roots = [fixture(), fixture()];
+    const slow: TestRunner = (cwd) => new Promise((res) => setTimeout(() => res({ status: readFileSync(join(cwd, 'src/rule.ts'), 'utf8').includes(guard.find) ? 0 : 1, out: '', timedOut: false }), 150));
+    const t0 = Date.now();
+    const rs = await Promise.all(roots.map((r) => ablate(guard, r, slow)));
+    expect(rs.map((r) => r.verdict)).toEqual(['KILLED', 'KILLED']);
+    expect(Date.now() - t0).toBeLessThan(550);
+    for (const r of roots) rmSync(r, { recursive: true, force: true });
+  });
   it('selects the tests that import the file, not a type-only import', () => {
     const root = fixture();
     expect(coveringTests('src/rule.ts', root)).toEqual(['tests/rule.test.ts']);
     rmSync(root, { recursive: true, force: true });
   });
-  it('KILLED when the covering tests fail with the guard off; the file is restored', () => {
+  it('KILLED when the covering tests fail with the guard off; the file is restored', async () => {
     const root = fixture();
-    const r = ablate(guard, root, sensitive(root));
+    const r = await ablate(guard, root, sensitive(root));
     expect(r.verdict).toBe('KILLED');
     expect(readFileSync(join(root, 'src/rule.ts'), 'utf8')).toContain(guard.find);
     rmSync(root, { recursive: true, force: true });
   });
-  it('SURVIVED when they still pass, UNCOVERED with no test, STALE when the text moved, BASELINE_RED on red intact code', () => {
+  it('SURVIVED when they still pass, UNCOVERED with no test, STALE when the text moved, BASELINE_RED on red intact code', async () => {
     const root = fixture();
-    expect(ablate(guard, root, () => ({ status: 0, out: '', timedOut: false })).verdict).toBe('SURVIVED');
-    expect(ablate(guard, root, () => ({ status: 1, out: 'red', timedOut: false })).verdict).toBe('BASELINE_RED');
-    expect(ablate({ ...guard, find: 'if (x > 0)' }, root, sensitive(root)).verdict).toBe('STALE');
+    expect((await ablate(guard, root, () => ({ status: 0, out: '', timedOut: false }))).verdict).toBe('SURVIVED');
+    expect((await ablate(guard, root, () => ({ status: 1, out: 'red', timedOut: false }))).verdict).toBe('BASELINE_RED');
+    expect((await ablate({ ...guard, find: 'if (x > 0)' }, root, sensitive(root))).verdict).toBe('STALE');
     rmSync(join(root, 'tests/rule.test.ts'));
-    expect(ablate(guard, root, sensitive(root)).verdict).toBe('UNCOVERED');
+    expect((await ablate(guard, root, sensitive(root))).verdict).toBe('UNCOVERED');
     expect(readFileSync(join(root, 'src/rule.ts'), 'utf8')).toContain(guard.find);
     rmSync(root, { recursive: true, force: true });
   });
-  it('a runner that throws still leaves the file restored', () => {
+  it('a runner that throws still leaves the file restored', async () => {
     const root = fixture();
     let calls = 0;
-    expect(() => ablate(guard, root, () => { calls += 1; if (calls === 2) throw new Error('boom'); return { status: 0, out: '', timedOut: false }; })).toThrow('boom');
+    await expect(ablate(guard, root, () => { calls += 1; if (calls === 2) throw new Error('boom'); return { status: 0, out: '', timedOut: false }; })).rejects.toThrow('boom');
     expect(readFileSync(join(root, 'src/rule.ts'), 'utf8')).toContain(guard.find);
     rmSync(root, { recursive: true, force: true });
   });

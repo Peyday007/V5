@@ -19,7 +19,7 @@
  * Code decides every verdict; no model is involved. Output: one `ENGINEERING-ABLATION` line per safeguard and an
  * `ENGINEERING-ABLATION-SUMMARY`.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, normalize } from 'node:path';
@@ -66,24 +66,36 @@ export function coveringTests(file: string, root = '.'): string[] {
   return out.sort();
 }
 
-export type TestRunner = (cwd: string, tests: string[]) => { status: number | null; out: string; timedOut: boolean };
+export type TestRun = { status: number | null; out: string; timedOut: boolean };
+export type TestRunner = (cwd: string, tests: string[]) => TestRun | Promise<TestRun>;
 
-/** Runs the selected test files with the repository's own vitest, bounded. */
-export const vitestRunner: TestRunner = (cwd, tests) => {
-  const r = spawnSync(process.execPath, [join(cwd, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--reporter=dot', ...tests], {
-    cwd,
-    encoding: 'utf8',
-    timeout: 900_000,
-    env: { ...process.env, CI: '1' },
+/**
+ * Runs the selected test files with the repository's own vitest, bounded. Asynchronous, so the lanes of one run
+ * really run side by side (a synchronous spawn blocked the event loop and serialized them).
+ */
+export const vitestRunner: TestRunner = (cwd, tests) =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(cwd, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--reporter=dot', ...tests], { cwd, env: { ...process.env, CI: '1' } });
+    let out = '';
+    const keep = (b: Buffer) => (out = (out + b.toString()).slice(-4000));
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, 900_000);
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      resolve({ status, out: out.slice(-2000), timedOut });
+    });
   });
-  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.slice(-2000), timedOut: r.error !== undefined && /ETIMEDOUT/.test(String(r.error)) };
-};
 
 /**
  * Ablates one safeguard in `worktree` (a disposable copy of the repository) and restores the file afterwards.
  * The verdict is decided here, from exit statuses only.
  */
-export function ablate(s: Safeguard, worktree: string, run: TestRunner = vitestRunner): AblationResult {
+export async function ablate(s: Safeguard, worktree: string, run: TestRunner = vitestRunner): Promise<AblationResult> {
   const started = Date.now();
   const done = (verdict: AblationVerdict, tests: string[], detail: string): AblationResult => ({ id: s.id, system: s.system, verdict, tests, detail, seconds: Math.round((Date.now() - started) / 1000) });
   const path = join(worktree, s.file);
@@ -93,12 +105,12 @@ export function ablate(s: Safeguard, worktree: string, run: TestRunner = vitestR
   if (n !== 1) return done('STALE', [], `the guard text occurs ${n} times in ${s.file}, not once`);
   const tests = [...new Set([...coveringTests(s.file, worktree), ...(s.tests ?? []).filter((t) => existsSync(join(worktree, t)))])].sort();
   if (!tests.length) return done('UNCOVERED', [], `no test imports ${s.file}: disabling "${s.responsibility}" cannot fail any developer gate`);
-  const base = run(worktree, tests);
+  const base = await run(worktree, tests);
   if (base.timedOut) return done('INCONCLUSIVE', tests, 'the covering tests did not finish on the intact code');
   if (base.status !== 0) return done('BASELINE_RED', tests, `the covering tests fail on the intact code: ${base.out.slice(-400)}`);
   try {
     writeFileSync(path, original.replace(s.find, s.replace));
-    const r = run(worktree, tests);
+    const r = await run(worktree, tests);
     if (r.timedOut) return done('INCONCLUSIVE', tests, 'the covering tests did not finish with the safeguard disabled');
     return r.status === 0
       ? done('SURVIVED', tests, `with "${s.responsibility}" switched off, all ${tests.length} covering test file(s) still pass`)
@@ -178,7 +190,7 @@ async function main(): Promise<void> {
       lanes.map(async (wt) => {
         while (next < selected.length) {
           const s = selected[next++]!;
-          const r = await Promise.resolve().then(() => ablate(s, wt));
+          const r = await ablate(s, wt);
           results.push(r);
           console.log(`ENGINEERING-ABLATION ${JSON.stringify(r)}`);
         }
