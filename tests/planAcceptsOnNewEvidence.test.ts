@@ -23,7 +23,12 @@
  *       calibration — the quant portfolio's defensible range (`quant/portfolio.ts`), unavailable while an input fails
  *         validation; and §95's measured record, read from `goal_plan_readings` × `goal_outcomes` (earlier accepted
  *         plans and what they achieved). Without that record a plan with every link established stays CANDIDATE_ONLY.
- *     Economics, price, market volume and current demand are research-answerable, and are re-read as shown.
+ *     Economics, price, market volume and current demand are research-answerable. The last describe block shows each
+ *     of them, one at a time, through the writer a finished evidence search uses (`writeEvidenceAnswerOrWhy`, called
+ *     by `applyResearchAnswers`): the link it answers is open before and established on the next reading.
+ *   - The recorded rows themselves (gpr_caf077d2…, gpr_50b4afdf…, gpr_0f21f456… and the four goals) are production
+ *     data. A repository worker cannot read them, so this file reproduces their categories and does not quote their
+ *     link bases.
   */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
@@ -31,8 +36,9 @@ import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, updateOpportunity } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, getOpportunity, updateOpportunity } from '../server/repos/cashPortfolio.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { writeEvidenceAnswerOrWhy } from '../server/services/cash/answers.ts';
 import { insertAgreement } from '../server/repos/cashJourney.ts';
 import { recordEvent } from '../server/repos/events.ts';
 import { createWorkstream, getWorkstream } from '../server/repos/register.ts';
@@ -42,7 +48,8 @@ import { forgetGoalReadings, readGoalPlan, type PlanReading } from '../server/se
 import { notifyPlanReady } from '../server/services/goals/planReady.ts';
 import { proveCapabilities } from '../server/services/cash/deliverables/capabilities.ts';
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
-import type { CashOpportunity } from '../server/domain/types.ts';
+import type { CashOpportunity, ResearchClaim } from '../server/domain/types.ts';
+import type { ChainLink } from '../server/services/goals/plan.ts';
 
 let projectId = '';
 let userId = '';
@@ -176,5 +183,90 @@ describe('a plan read NEEDS_EVIDENCE is read again once its missing evidence exi
     expect(after.acceptance.status).not.toBe('ACCEPTED');
     expect(after.verdict).toBe('NEEDS_EVIDENCE');
     expect((await notifyPlanReady(id, after)).status).toBe('NOT_READY');
+  }, 120_000);
+});
+
+/*
+ * Every research-answerable category the deficiency names (dfx_95c76e385169: price, market volume, current demand,
+ * economics), one at a time, filed through the writer a finished evidence search uses (`writeEvidenceAnswerOrWhy`, the
+ * one `applyResearchAnswers` calls) rather than written straight onto the card. Each case withholds exactly one
+ * category from an otherwise evidenced play, reads the plan with that chain link open, files a gated, dated research
+ * claim answering it, and reads the plan again. Conversion and calibration are not here: no research claim answers
+ * them (measured outreach and §95's record do), and the cases above show what they hold back.
+ */
+type Withheld = 'price' | 'buyerVolume' | 'buyingEvidence' | 'directCosts';
+
+const LINK_FOR: Readonly<Record<Withheld, ChainLink>> = {
+  price: 'OFFER_AND_PRICE',
+  buyerVolume: 'MARKET_VOLUME',
+  buyingEvidence: 'CURRENT_DEMAND',
+  directCosts: 'ECONOMICS',
+};
+
+/** What an evidence search came back with for this field: a gated, sourced and dated claim. */
+const ANSWER: Readonly<Record<Withheld, string>> = {
+  price: 'Property managers pay $4,000 for one monthly portfolio report.',
+  buyerVolume: '400 property managers are listed in the state directory; each orders a report monthly.',
+  buyingEvidence: 'A property manager posted asking for a monthly portfolio report this week.',
+  directCosts: 'Producing one monthly report costs $20 in data fees.',
+};
+
+function claimFor(field: Withheld): ResearchClaim {
+  const sourceDate = inDays(-2).slice(0, 10);
+  return {
+    id: `clm_search_${field}_${Math.random().toString(36).slice(2, 10)}`, claim: ANSWER[field], claimType: 'FACT',
+    sourceUrl: `https://example.test/${field}`, sourceTitle: field, sourcePublisher: 'A publisher', sourceDate, retrievedAt: sourceDate,
+    evidenceExcerpt: ANSWER[field], evidenceLocator: 'p1', primarySource: true,
+  } as unknown as ResearchClaim;
+}
+
+/** An evidenced, repeatable play with exactly one research-answerable category left open. */
+async function playWithout(withheld: Withheld): Promise<CashOpportunity> {
+  const o = await createOpportunity({
+    projectId, cashModeId, ownerUserId: userId, title: `Monthly reports without ${withheld}`, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD',
+    sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher',
+    requiredCapabilities: ['PRODUCE_SPREADSHEET'],
+  });
+  await fact(o, CAPTURE_KEY, 'Sell a monthly report to each buyer.');
+  await fact(o, 'payer', 'Property managers');
+  await fact(o, 'delivery', 'A spreadsheet Brain produces.');
+  await updateOpportunity(o.id, {
+    // The card carries a price either way; withheld, nothing shows buyers pay it, so it is a guess, not evidence.
+    payer: 'Property managers', price_cents: 400_000, offer_scope: 'One monthly report', reachable_channel: 'Published business email addresses', peak_funding_cents: 0, human_hours: 3,
+    ...(withheld === 'buyingEvidence' ? {} : { buying_signal: 'Posted asking for this report', signal_observed_at: inDays(-3) }),
+  });
+  if (withheld !== 'price') await fact(o, 'price', '$4000');
+  if (withheld !== 'buyerVolume') await fact(o, 'buyerVolume', ANSWER.buyerVolume);
+  if (withheld !== 'directCosts') await fact(o, 'directCosts', '$20');
+  await fact(o, 'timeToFirstCash', '7 days');
+  await fact(o, 'exposure', '$0');
+  return o;
+}
+
+/** The chain links any strategy holding this opening reads as not established. */
+const openLinks = (r: PlanReading, opportunityId: string): ChainLink[] =>
+  [...new Set(r.strategies.filter((s) => s.opportunityIds.includes(opportunityId)).flatMap((s) => s.links.filter((l) => !l.ok).map((l) => l.link)))];
+
+describe('each research-answerable category the deficiency names is read again once an evidence search answers it', () => {
+  it.each(['price', 'buyerVolume', 'buyingEvidence', 'directCosts'] as const)('%s', async (withheld) => {
+    await proveCapabilities();
+    const o = await playWithout(withheld);
+    // An agreement establishes the offer and price by itself, so the price case runs without one.
+    if (withheld !== 'price') {
+      await insertAgreement({ projectId, opportunityId: o.id, amountCents: 400_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-9', recordedBy: 'PERSON', requestKey: `agree-${o.id}` });
+    }
+    const id = await goal(1_000_000);
+    const link = LINK_FOR[withheld];
+
+    const before = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(before.verdict).not.toBe('RECOMMENDABLE');
+    expect(openLinks(before, o.id)).toContain(link);
+
+    // The search's answer, through the writer applyResearchAnswers uses: it lands, or says why it did not.
+    expect(await writeEvidenceAnswerOrWhy({ opportunity: (await getOpportunity(o.id))!, field: withheld, claim: claimFor(withheld), needId: null })).toBe(true);
+    forgetGoalReadings();
+
+    const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(openLinks(after, o.id)).not.toContain(link);
   }, 120_000);
 });
