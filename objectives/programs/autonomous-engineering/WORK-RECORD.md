@@ -190,4 +190,19 @@ The owner's text is `release-03.md`, verbatim. The incubation clock continues fr
 | Research-slot idle only with free-lane room; backlog age over claimable rows | `engineering/watchdog.ts` | `tests/brainUtilization.test.ts` |
 | Verification by silence, delivery-as-verified, vanish-as-verified, weak operator verify | `failureMemory/guard.ts`, `coordinator/coordinator.ts`, `operator/decisions.ts` | (in progress) |
 | Stale $10K plan assessment (163 h) | (in progress) | |
-| Factory 16 queued vs pool 0; routines idle beside work | (in progress) | |
+| Factory 16 queued vs pool 0 (dead units of finished campaigns); routines idle beside work (fires in flight counted as waiting) | `operator/operationsReport.ts`, `domain/operationsReport.ts`, `engineering/watchdog.ts` | `tests/operationsReport.test.ts`, `tests/brainUtilization.test.ts` |
+| Free-lane stop race: a control step in flight across a stop rebuilt the pools from the previous run | `freeLane/capacity.ts` | `tests/freeLaneCapacity.test.ts`; ablation `FREE-LANE-STOP-GENERATION` KILLED |
+| `test:impacted` ignored tests that read a changed file as source text | `scripts/test-impacted.mjs` | `tests/testingWorkflow.test.ts` (behavioural, fails on the old selector) |
+
+### 8.4 Release events
+
+- **#1555 merged (ecc464e).** Deploy 47017058471 was refused at its gate:
+  - The SQLite shard failed on `instructionReferee` (a source-text wiring test of the moved referee call).
+  - The Postgres suite failed on the same test, plus the new startup-hold test (target 3, not 8).
+  - Production was untouched.
+- **The development failure mechanism behind it** is exactly the owner's §1 pattern: component tests passed, then the integrated gate failed. Two causes:
+  1. The impacted selection did not see tests that read files as text.
+  2. A production race (stop during an in-flight control step) was visible only under Postgres timing.
+
+  Both are fixed in #1557, with tests that fail on the old code. The second is a real product defect, not only a test fault.
+- **Ablation over the whole registry (24 guards):** 23 KILLED, 1 SURVIVED (`FACTORY-REMOTE-COMPLETE-HOLD`), which became an admitted Factory assignment. A first 4-way run read 3 capacity guards BASELINE_RED under load. Re-run at 3-way they were KILLED. The harness now retries a red baseline once and names any test that flips.
