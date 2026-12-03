@@ -441,7 +441,9 @@ export interface TickReport {
    * report. The durable, countable record of the sweep's screening is the
    * `RESEARCH_BRANCH_RETIRED` project event `recordScreen` appends once per
    * judged audit, with `decidedBy` the judge-round actor, its criterion and
-   * its reason — count those rows, not a field on this report.
+   * its reason — count those rows, not a field on this report. The coordinator
+   * does (`readResearchScreens`, `summarizeScreens`): the research glass ball
+   * reports them as its screening figure.
    */
   judgeRounds: JudgeRoundResult[];
   /** Fragments recovered (or refused) because a probe later read their blocking host. See `recoverReachableFragments`. */
