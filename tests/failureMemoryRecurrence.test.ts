@@ -174,3 +174,77 @@ describe('correctiveRefFor: corrective work already open is a corrective assignm
     expect(agedAcknowledgements([ack({ correctiveRef: correctiveRefFor(ack(), open) })], ACKNOWLEDGEMENT_SLA_MS, NOW)).toEqual([]);
   });
 });
+
+/*
+ * Reviewer finding F7-consumer-untested: the recurrence a coordinator pass records must reach a consumer. Production,
+ * 2026-12-02: the coordinator closed EXECUTION_STARVATION / STALE_LEASE VERIFIED and reopened them under
+ * `coordinator:<code>` (filed under cycle PLANNING), while `execution.recovery` read {verified: 25, reopened: 0} and no
+ * improvement work was raised. These read the rows through the two real consumers — the watchdog's
+ * `executionLifecycle().recovery` and the improvement loop's `executionInvestigations` → `executionDefectWeaknesses`
+ * (server/services/improvement/loop.ts) — so a regression in any link fails here.
+ */
+describe('a reopened execution finding and a goal-less aged acknowledgement reach their consumers', () => {
+  const week = () => iso(Date.now() - 7 * 24 * H);
+  const lifecycle = async (code: string, opts: { cycle: 'PLANNING' | 'ENGINEERING' }) => {
+    const operation = `coordinator:${code}`;
+    const key = `${code}:-:${code === 'STALE_LEASE' ? 'stale' : 'starvation'}:PLANNING_SYSTEM`;
+    // As the coordinator writes them: the investigation (pre-F7 passes filed it under PLANNING), its VERIFIED close
+    // (closeCleared, cycle SHARED), and the REOPENED the recurrence writes (reopenOnRecurrence).
+    await recordFailureEvent({ kind: 'INVESTIGATION', cycle: opts.cycle, entryPoint: 'MONITORING', operation, failureCode: code, detail: `SYNTHETIC ${code}`, workRef: key });
+    await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'MONITORING', operation, failureCode: code, checkId: code, detail: 'condition cleared', workRef: key });
+    await recordFailureEvent({ kind: 'REOPENED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', operation, failureCode: code, detail: `${code} recurred after it was verified`, workRef: key });
+    return operation;
+  };
+
+  it('watchdog execution.recovery counts the reopening of a coordinator execution-owned finding (was reopened: 0)', async () => {
+    await lifecycle('EXECUTION_STARVATION', { cycle: 'PLANNING' });
+    await lifecycle('STALE_LEASE', { cycle: 'ENGINEERING' });
+    const { executionLifecycle } = await import('../server/services/engineering/watchdog.ts');
+    const recovery = (await executionLifecycle(new Date())).recovery;
+    expect(recovery.reopened).toBe(2);
+    expect(recovery.verified).toBe(2);
+    expect(recovery.ownedElsewhere).not.toContain('coordinator:EXECUTION_STARVATION');
+    expect(recovery.ownedElsewhere).not.toContain('coordinator:STALE_LEASE');
+  });
+
+  it('one REOPENED makes a coordinator execution finding repair work scoped to the execution owner, whatever cycle filed it', async () => {
+    const starvation = await lifecycle('EXECUTION_STARVATION', { cycle: 'PLANNING' });
+    const stale = await lifecycle('STALE_LEASE', { cycle: 'ENGINEERING' });
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionDefectWeaknesses } = await import('../server/domain/failureMemory.ts');
+    const rows = await executionInvestigations(week());
+    for (const op of [starvation, stale]) {
+      const row = rows.find((r) => r.operation === op);
+      expect(row, op).toBeDefined();
+      expect(row!.reopenedCount).toBe(1);
+      expect(row!.episodesClosed).toBe(1);
+    }
+    const weaknesses = executionDefectWeaknesses(rows, iso(Date.now()));
+    for (const op of [starvation, stale]) {
+      const w = weaknesses.find((x) => x.key === `EXECUTION:${op}`);
+      expect(w, op).toBeDefined();
+      expect(w!.title).toMatch(/keeps recurring/);
+      expect(w!.problem).toMatch(/reopened 1 time\(s\) after a verified repair/);
+      expect(w!.mutationScope).toContain('server/services/dispatch/**');
+    }
+  });
+
+  it('a goal-less finding acknowledged past its bound becomes repair work scoped to its owning team', async () => {
+    const aged: AcknowledgedFinding = { key: 'STALE_LEASE:-:stale:PLANNING_SYSTEM', code: 'STALE_LEASE', severity: 'CRITICAL', stage: 'ACKNOWLEDGED', goalId: null, acknowledgedAt: iso(Date.now() - 2 * 24 * H), correctiveRef: null };
+    const [one] = agedAcknowledgements([aged], ACKNOWLEDGEMENT_SLA_MS, Date.now());
+    expect(one).toBeDefined();
+    expect((await escalateAged({ cycle: 'ENGINEERING' }, one!)).escalated).toBe(true);
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionDefectWeaknesses } = await import('../server/domain/failureMemory.ts');
+    const rows = await executionInvestigations(week());
+    const row = rows.find((r) => r.operation === `${AGED_ACKNOWLEDGEMENT_OPERATION}:STALE_LEASE`);
+    expect(row).toBeDefined();
+    // Open, never resumed or verified: past the open bound it is repair work for the owner of STALE_LEASE.
+    const { EXECUTION_OPEN_BOUND_MS } = await import('../server/domain/failureMemory.ts');
+    const later = iso(Date.parse(row!.lastAt) + EXECUTION_OPEN_BOUND_MS + 60_000);
+    const w = executionDefectWeaknesses(rows, later).find((x) => x.key === `EXECUTION:${AGED_ACKNOWLEDGEMENT_OPERATION}:STALE_LEASE`);
+    expect(w).toBeDefined();
+    expect(w!.mutationScope.length).toBeGreaterThan(0);
+    expect(w!.mutationScope.every((s) => s.endsWith('/**'))).toBe(true);
+  });
+});
