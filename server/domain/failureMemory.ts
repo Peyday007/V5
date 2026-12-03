@@ -36,6 +36,7 @@
  *
  * No model call is made anywhere here: lookup and checking are deterministic and cost no GPU or subscription time.
  */
+import { FINDING_ROUTES } from './coordinator.ts';
 import type { Weakness } from './improvement.ts';
 
 // ------------------------------------------------------------------------------------- vocabulary
@@ -912,8 +913,35 @@ const EXECUTION_SCOPE: Record<string, string[]> = {
  * VERIFIED). Other goal-less ENGINEERING investigations are not execution defects and have their own owners: a referee
  * verdict on a Factory release is an enforced outcome (§128), the coordinator routes its own findings to improvement
  * (§130), an operator run's failure is the operator's. Reading them here would send unrelated work at the dispatcher.
+ * The coordinator's execution-owned findings are the exception, below: they are measured as execution recovery.
  */
-export const EXECUTION_OPERATIONS: readonly string[] = Object.keys(EXECUTION_SCOPE);
+const DISPATCH_OPERATIONS: readonly string[] = Object.keys(EXECUTION_SCOPE);
+
+/**
+ * The operation the coordinator records a finding's investigation, VERIFIED close and REOPENED recurrence under
+ * (`coordinator.ts` routeFinding / closeCleared): `coordinator:<code>`.
+ */
+export const coordinatorOperation = (code: string): string => `coordinator:${code}`;
+
+/**
+ * The coordinator's findings whose owner is the execution route (EXECUTION_STARVATION, STALE_LEASE, IDLE_BESIDE_WORK,
+ * …), as the operations they are recorded under. They are execution recovery, whoever's pass detected them: production,
+ * 2026-12-02, EXECUTION_STARVATION and STALE_LEASE were each closed VERIFIED four times in 24 h and then REOPENED under
+ * `coordinator:<code>`, while `brain_operator_capacity` execution.recovery read {verified: 25, reopened: 0} because it
+ * counted only the dispatcher's own operations — the recurrence was recorded and never measured. Derived from
+ * FINDING_ROUTES, so every execution-owned finding the coordinator gains is counted without another list to keep.
+ */
+export const COORDINATOR_EXECUTION_OPERATIONS: readonly string[] = Object.entries(FINDING_ROUTES)
+  .filter(([, route]) => route.owner === 'EXECUTION')
+  .map(([code]) => coordinatorOperation(code));
+
+/**
+ * Every operation whose INVESTIGATION / RESUMED / VERIFIED / REPAIRED / REOPENED rows are execution recovery — what
+ * `executionLifecycle` (watchdog) reads as `recovery`, and so what the operator measures. The dispatcher's own
+ * operations (which also have a repair scope, `executionDefectWeaknesses`) and the coordinator's execution-owned
+ * findings (which are routed through the coordinator's own recurrence path and carry no repair scope here).
+ */
+export const EXECUTION_OPERATIONS: readonly string[] = [...DISPATCH_OPERATIONS, ...COORDINATOR_EXECUTION_OPERATIONS];
 
 /**
  * The second route out of failure memory (assignment §5: detect, classify, investigate, route, verify): a goal-less
