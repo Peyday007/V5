@@ -69,3 +69,21 @@ The 27 claims the checker accepted were not independently re-verified here.
   - a code claim must cite path:line that exists.
 - Give the survey the investigator's read tools for code-level responsibilities.
 - Distinguish "refused: false" from "refused: unsupported" in the summary.
+
+## Update 2026-12-03 ~01:00 UTC — the served model, measured (production watch run 47005583201, after #1549)
+
+The route alias `auto/best-coding` is a router. In this run it sent the 11 system surveys to four models from three providers:
+
+| served model | provider | systems | claims | accepted by the checker | refused, quotes its document | refused, unsupported |
+|---|---|---|---|---|---|---|
+| gemini-3.1-flash-lite | gemini | 8 | 64 | 26 | 5 | 33 (52%) |
+| openai/gpt-oss-120b | groq | 1 | 6 | 6 | 0 | 0 |
+| openai/gpt-oss-20b | groq | 1 | 14 | 0 | 14 | 0 |
+| poolside/laguna-xs-2.1 | nvidia | 1 | 0 | 0 | 0 | 0 |
+
+- Most claims in the earlier runs most likely came from the same router mix; those runs did not record the served model, so this is inferred, not measured.
+- With one run and one system per model outside gemini, the sample is far too small to rank the models.
+- What it establishes:
+  - Which model answered is a variable of the result.
+  - The unsupported share sits mainly with gemini-3.1-flash-lite, the "lite" model the router chose most often.
+- Next experiment: the same survey with the route pinned to one model per run, compared on accepted / documented / unsupported.
