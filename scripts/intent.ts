@@ -47,95 +47,51 @@ const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'ME
 const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.mjs/i;
 
 /**
- * What a requirement asks for, read from the role its words play in the sentence rather than from the words alone.
+ * What a requirement asks for, for the evidence it needs.
  *
- * Until 2026-12-03 any requirement that contained "production", "live", "demonstrat", "resume" or "serves" had to be
- * closed by a production probe. That refused "Defer documentation-only production merges" (an instruction NOT to do a
- * production action), "Distinguish production functionality, staged implementation and unverified claims" (what a
- * report must contain) and "What was independently demonstrated." (a report heading) whatever evidence they carried.
- * The owner's ruling (2026-12-03T20:16Z): "Evidence requirements must follow the actual semantics of the requirement,
- * not isolated words."
+ * Until 2026-12-03 any requirement naming production, live, serving, a demonstration or a resumption had to be closed by
+ * a production probe, which refused "Defer documentation-only production merges …" (an instruction NOT to act), a list
+ * of what a report must distinguish, and a report heading, whatever evidence they carried. The owner's ruling
+ * (2026-12-03T20:16Z): "Evidence requirements must follow the actual semantics of the requirement, not isolated words."
  *
- * The correction only ever EXEMPTS; it never adds a kind of evidence. Two shapes are exempt, and only in their plain
- * form:
- * - CONSTRAINT: a clause that forbids or defers the agent's own action ("Do not", "Never", "Avoid", "Defer", "Refrain
- *   from"), where every production word sits inside that action ("Defer documentation-only production merges until
- *   they can be included without unnecessary deployment activity"). It is not exempt when a production word follows a
- *   condition, a contrast, a second demand or a clause break ("Do not declare it done without production evidence",
- *   "Do not merely merge — it must be live"), nor when what it forbids is harm to production itself ("Never leave
- *   production broken", "Do not disrupt production"): that is a demand on production's state, which a probe shows.
- * - REPORT: a clause that a reporting verb leads (report, distinguish, list, describe, explain, summarize) or a listed
- *   question heading that names no production ("- What was independently demonstrated."), with no condition and no
- *   second demand in it
- *   ("Report when production serves the release" and "List the routes and verify each returns 200" stay strict).
- * Everything else that names production, live or serving is PRODUCTION, and a demonstration or a resumption is
- * OPERATIONAL; both need a production probe, exactly as before. A lead-in that names production ("Production
- * acceptance: …") makes its sentence PRODUCTION. Every exempt sentence of every program release file is pinned in
- * tests/fixtures/intent-exempt.json, so widening an exemption fails a test (independent review, 2026-12-03).
- * `npm run intent -- asks --ledger F` prints each call.
+ * Two attempts to read the semantics with word rules were rejected by independent review the same day: each exempted
+ * sentences an owner could plainly mean as production demands ("Never skip the production deploy", "Report and fix any
+ * production errors", "Do not declare it done without production evidence"). So the semantics are not guessed here.
+ * The gate stays strict for every such sentence, exactly as before, and exempts only a sentence an independent
+ * reviewer has judged, one by one, to be a constraint on the agent's own action or report content:
+ * objectives/intents/evidence-exemptions.json, matched on the normalized sentence. That file is under CODEOWNERS, and
+ * an entry is added only with the review recorded beside it. The correction never adds a kind of evidence.
  */
 export type RequirementAsk = 'PRODUCTION' | 'OPERATIONAL' | 'REPORT' | 'CONSTRAINT' | 'NONE';
 const PRODUCTION_WORDS = /\bproduction\b|\blive\b|\bserves?\b|\bserving\b/i;
 const OPERATION_WORDS = /\bdemonstrat|\bresum(?:e|es|ed|ing)\b/i;
-const REPORT_VERB = /^(?:report|distinguish|list|describe|explain|summari[sz]e)\b/i;
-const QUESTION_HEAD = /^(?:what|which|whether)\b/i;
-const FORBID = /^(?:do not|don't|never|avoid|defer|refrain from)\b/i;
-/** Anything after which a production word may be a demand: a condition, a contrast, a second demand, a clause break. */
-// A word counts only standing alone: "documentation-only" is not "only".
-const CONDITION_OR_DEMAND = String.raw`(?<![\w-])(?:until|unless|before|after|once|when|whenever|if|without|only|except|but|instead|rather|so that|then|verify|verified|ensure|confirm|check|prove|make sure|must|should|need|needs|keep|get)(?![\w-])`;
-const STRICT_AFTER = new RegExp(String.raw`${CONDITION_OR_DEMAND}|[,:;—–]|\s-\s`, 'i');
-/** A report clause may list with commas; a condition, a second demand or any other break makes it strict. */
-const NOT_PLAIN = new RegExp(String.raw`${CONDITION_OR_DEMAND}|[:;—–]|\s-\s`, 'i');
-/** What a forbidding clause forbids when it is harm to production's own state. */
-const HARM = /\b(?:disrupt\w*|destruct\w*|break\w*|broke|broken|overload\w*|harm\w*|degrad\w*|damag\w*|leave|let|allow|regress\w*|outage|fail\w*|down)\b/i;
+export const EXEMPTIONS_FILE = 'objectives/intents/evidence-exemptions.json';
 
-export function requirementAsk(text: string): RequirementAsk {
-  let t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
-  if (/^#/.test(t)) return 'NONE';
-  const ENUM = /^(?:[-*•]|\d+[.)]|[A-Za-z][.)])\s+/;
-  const listed = ENUM.test(t);
-  t = t.replace(ENUM, '');
-  // The lead-in the ledger carries before the owner's sentence ("Reviewers must actively identify: …", "Production
-  // acceptance: …"). It never exempts; a lead that names production or a demonstration makes its sentence that demand.
-  let lead = '';
+/** The sentence alone: no list marker, no lead-in the ledger carried before it, one space, lower case, no final stop. */
+export function exemptionKey(text: string): string {
+  const ENUM = /^(?:[-*•]|\d+[.)])\s+/;
+  let t = text.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(ENUM, '');
   const m = /^([^:]{1,80}):\s+(.+)$/.exec(t);
-  if (m && /^[A-Z0-9-]/.test(m[2]!)) {
-    lead = m[1]!;
-    t = m[2]!.replace(ENUM, '');
-  }
-  // Each sentence, and each clause after a semicolon or an item dash, is read on its own; the strictest reading wins.
-  const clauses = t.split(/(?<=[.!?]["”’)]?)\s+(?=["“(]?[A-Z])|;\s+|\s+-\s+(?=[A-Z])/).filter((c) => c.trim());
-  const asks = clauses.map((c) => askOfClause(c.trim(), listed && clauses.length === 1));
-  const own: RequirementAsk = asks.includes('PRODUCTION') ? 'PRODUCTION' : asks.includes('OPERATIONAL') ? 'OPERATIONAL' : (asks.find((a) => a !== 'NONE') ?? 'NONE');
-  if (lead && PRODUCTION_WORDS.test(lead) && own !== 'PRODUCTION') return 'PRODUCTION';
-  if (lead && OPERATION_WORDS.test(lead) && own === 'NONE') return 'OPERATIONAL';
-  return own;
+  // A lead-in that itself names production or a demonstration is part of the demand and is never stripped.
+  if (m && /^[A-Z0-9-]/.test(m[2]!) && !PRODUCTION_WORDS.test(m[1]!) && !OPERATION_WORDS.test(m[1]!)) t = m[2]!.replace(ENUM, '');
+  return t.toLowerCase().replace(/[.!?]+$/, '');
 }
 
-function askOfClause(s: string, listed: boolean): RequirementAsk {
-  const prod = PRODUCTION_WORDS.test(s);
-  const strict: RequirementAsk = prod ? 'PRODUCTION' : 'OPERATIONAL';
-  if (!prod && !OPERATION_WORDS.test(s)) return 'NONE';
-  // Where a condition, contrast, second demand or break first appears: a production word at or after it may be a demand.
-  const breakAt = (from: number) => {
-    const i = s.slice(from).search(STRICT_AFTER);
-    return i < 0 ? s.length : from + i;
-  };
-  const namedAfter = (at: number) => PRODUCTION_WORDS.test(s.slice(at)) || OPERATION_WORDS.test(s.slice(at));
-  const f = FORBID.exec(s);
-  if (f) {
-    if (HARM.test(s) && prod) return 'PRODUCTION';
-    return namedAfter(breakAt(f[0].length)) ? strict : 'CONSTRAINT';
-  }
-  const r = REPORT_VERB.exec(s);
-  // "Distinguish production functionality, staged implementation and unverified claims": commas in a plain list are
-  // allowed in a report clause; a condition or a second demand is not.
-  const plainList = (from: number) => s.slice(from).search(NOT_PLAIN) < 0;
-  if (r && plainList(r[0].length)) return 'REPORT';
-  // A listed question heading is exempt only when it asks what was demonstrated; "- Which production routes work." may be
-  // read as asking that they work, so a heading that names production stays strict.
-  if (listed && !prod && QUESTION_HEAD.test(s) && plainList(0) && !/,/.test(s)) return 'REPORT';
-  return strict;
+let exemptions: Map<string, 'REPORT' | 'CONSTRAINT'> | null = null;
+function exemptionsOf(root = process.cwd()): Map<string, 'REPORT' | 'CONSTRAINT'> {
+  if (exemptions) return exemptions;
+  const file = `${root}/${EXEMPTIONS_FILE}`;
+  const rows = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as { exemptions: { text: string; ask: 'REPORT' | 'CONSTRAINT'; why: string }[] }).exemptions : [];
+  exemptions = new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask]));
+  return exemptions;
+}
+
+export function requirementAsk(text: string): RequirementAsk {
+  const prod = PRODUCTION_WORDS.test(text);
+  if (!prod && !OPERATION_WORDS.test(text)) return 'NONE';
+  const exempt = exemptionsOf().get(exemptionKey(text));
+  if (exempt) return exempt;
+  return prod ? 'PRODUCTION' : 'OPERATIONAL';
 }
 
 const normLine = (t: string) => t.normalize('NFKC').replace(/^[^:]{0,80}:\s(?=[-\d])/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
