@@ -92,12 +92,8 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
   const [measured, rates] = await Promise.all([instantlyCapacity().catch(() => null), instantlyMeasuredRates().catch(() => null)]);
   const { measuredReplyInterval, withMeasuredReply } = await import('../goals/portfolio.ts');
   const { assessOutreachRecord } = await import('../goals/evidenceAuthority.ts');
-  // Apply the counts the authority was judged on (Brain's own subset when that is what cleared the thresholds), not
-  // the workspace aggregate: a subset's COMPARABLE authority on the owner's defective aggregate is a mislabelled floor.
-  const assessment = rates ? assessOutreachRecord({ ...rates, bounced: rates.bounced ?? 0, campaigns: rates.campaigns ?? [] }) : null;
-  const authority = assessment?.authority ?? null;
-  const judged = assessment?.judged ?? null;
-  const interval = judged ? measuredReplyInterval(judged) : null;
+  const interval = rates ? measuredReplyInterval(rates) : null;
+  const authority = rates ? assessOutreachRecord({ ...rates, bounced: rates.bounced ?? 0, campaigns: rates.campaigns ?? [] }).authority : null;
   const grounds: GroundedGap[] = [];
   const gap = (one: GroundedGap) => grounds.push(one);
   const json = <T>(id: string, field: string, valid: (v: any) => boolean): T | null => {
@@ -112,7 +108,7 @@ export async function loadRevisionModel(revision: PlanRevisionInput, contract: G
       const claims = [one[field].source, ...(one[field].inferred?.sources ?? [])].filter((s) => s?.kind === 'CLAIM');
       if (claims.some((s) => !acceptedProfiles.has(s!.ref))) gap(grounded('MISSING_EVIDENCE', `${id}: ${field} rests on a withdrawn or unverified source claim`));
     }
-    if (judged && interval && (authority === 'TRANSFERABLE' || authority === 'COMPARABLE')) one = withMeasuredReply(one, { ...judged, ...interval }, authority === 'TRANSFERABLE' ? 'BINDS' : 'FLOOR_OF_RANGE');
+    if (rates && interval && (authority === 'TRANSFERABLE' || authority === 'COMPARABLE')) one = withMeasuredReply(one, { ...rates, ...interval, bounced: rates.bounced ?? 0 }, authority === 'TRANSFERABLE' ? 'BINDS' : 'FLOOR_OF_RANGE');
     const l = revision.execution?.legs.find((x) => x.opportunityId === id);
     return [{ model: one,
       capacity: json<ExecutionCapacity>(id, 'deliveryCapacity', (v) => validExecutionEvidence('deliveryCapacity', v)),

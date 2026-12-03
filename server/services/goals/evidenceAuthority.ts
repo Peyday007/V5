@@ -78,12 +78,6 @@ export interface EvidenceAssessment {
   sentence: string;
   bounceRate: number;
   replyRate: number;
-  /**
-   * The counts the authority was judged on: Brain's own subset when that is what cleared the thresholds, otherwise the
-   * whole record. A caller that applies the record (a reply interval, a floor) applies these counts — applying the
-   * aggregate under a subset's authority would label the owner's defective workspace as a sound, comparable list.
-   */
-  judged: { sent: number; replies: number; opportunities: number; bounced: number };
 }
 
 const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
@@ -93,28 +87,6 @@ const pct = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
  * `opportunityId` null means "any cold-outreach opening" (the workspace-wide use).
  */
 export function assessOutreachRecord(record: OutreachRecord, opportunityId: string | null = null): EvidenceAssessment {
-  /*
-   * A workspace record mixes Brain's own campaigns with the owner's older
-   * ones. Judged only as the aggregate, the owner's campaigns made Brain's own
-   * measurement DIFFERENT_OFFER and their bounces made it LIST_QUALITY, so it
-   * was CONTEXT_ONLY on every reading (OPERATOR:CAPABILITY_BELOW_TARGET:
-   * c8d28bf24aa7992c). The defect is in other campaigns: judge Brain's subset
-   * on its own counts, under the same thresholds, and use it only when it
-   * clears them; otherwise the aggregate's judgement stands unchanged.
-   */
-  const own = (record.campaigns ?? []).filter((c) => c.brainOwned);
-  if (own.length > 0 && own.length < (record.campaigns ?? []).length) {
-    const sum = (k: 'sent' | 'replies' | 'opportunities' | 'bounced') => own.reduce((n, c) => n + c[k], 0);
-    const subset = assessOutreachRecord({ sent: sum('sent'), replies: sum('replies'), opportunities: sum('opportunities'), bounced: sum('bounced'), campaigns: own }, opportunityId);
-    if (subset.authority === 'TRANSFERABLE' || subset.authority === 'COMPARABLE') {
-      // The subset's counts are Brain's campaigns' alone; say the owner's others were judged apart, not dropped.
-      const others = (record.campaigns ?? []).length - own.length;
-      return {
-        ...subset,
-        answers: `${subset.answers}, judged apart from the owner's ${others} other campaign${others === 1 ? '' : 's'} in the same workspace (${record.sent} sends in all)`,
-      };
-    }
-  }
   const bounceRate = record.sent > 0 ? record.bounced / record.sent : 0;
   const replyRate = record.sent > 0 ? record.replies / record.sent : 0;
   const defects: EvidenceDefect[] = [];
@@ -149,14 +121,7 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
   if (record.sent < MIN_RECORD_SENDS) authority = 'NOISE';
   else if (defects.some((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER')) authority = 'CONTEXT_ONLY';
   else authority = matched > 0 ? 'TRANSFERABLE' : 'COMPARABLE';
-  // Name whose campaigns the counts are: the record may be Brain's own subset, the owner's, or both.
-  const brainNames = campaigns.filter((c) => c.brainOwned).map((c) => c.name).filter(Boolean);
-  const whose = allBrains
-    ? `Brain's own campaign${campaigns.length === 1 ? '' : 's'}${brainNames.length ? ` (${brainNames.slice(0, 6).join(', ')})` : ''}`
-    : brainNames.length > 0
-      ? `the workspace's campaigns (Brain's own and the owner's earlier ones)`
-      : `the owner's earlier campaigns`;
-  const answers = `how ${whose} performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} reply, ${pct(bounceRate)} bounced)`;
+  const answers = `how the owner's earlier campaigns performed as they were run: ${record.replies} replies and ${record.opportunities} opportunities on ${record.sent} sends (${pct(replyRate)} reply, ${pct(bounceRate)} bounced)`;
   const sentence =
     authority === 'TRANSFERABLE'
       ? `It was measured on this opening's own campaign on a sound list, so it binds the estimate.`
@@ -165,5 +130,5 @@ export function assessOutreachRecord(record: OutreachRecord, opportunityId: stri
         : authority === 'NOISE'
           ? `It is too small to say anything about a reply rate.`
           : `It does not bind a redesigned implementation: ${defects.filter((d) => d.kind === 'LIST_QUALITY' || d.kind === 'DIFFERENT_OFFER').map((d) => d.sentence).join('; ')}. It is kept as the as-is floor: what the plan reaches if the new campaign performs no better than the old ones.`;
-  return { authority, defects, answers, sentence, bounceRate, replyRate, judged: { sent: record.sent, replies: record.replies, opportunities: record.opportunities, bounced: record.bounced } };
+  return { authority, defects, answers, sentence, bounceRate, replyRate };
 }
