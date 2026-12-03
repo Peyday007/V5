@@ -35,6 +35,14 @@ export interface AblationResult {
   tests: string[];
   detail: string;
   seconds: number;
+  /** Tests that failed on intact code and then passed: load-sensitive, reported as their own finding. */
+  flaky?: string[];
+}
+
+/** The failing tests a vitest run names (`FAIL  tests/x.test.ts > suite > case`), colour codes removed. */
+export function failingTests(out: string): string[] {
+  const plain = out.replace(/\u001b\[[0-9;]*m/g, '');
+  return [...new Set([...plain.matchAll(/FAIL\s+(tests\/\S+\.test\.tsx?(?: > [^\n]+)?)/g)].map((m) => m[1]!.trim().slice(0, 200)))];
 }
 
 /** How many times the guard text occurs in the file's contents. */
@@ -105,16 +113,25 @@ export async function ablate(s: Safeguard, worktree: string, run: TestRunner = v
   if (n !== 1) return done('STALE', [], `the guard text occurs ${n} times in ${s.file}, not once`);
   const tests = [...new Set([...coveringTests(s.file, worktree), ...(s.tests ?? []).filter((t) => existsSync(join(worktree, t)))])].sort();
   if (!tests.length) return done('UNCOVERED', [], `no test imports ${s.file}: disabling "${s.responsibility}" cannot fail any developer gate`);
-  const base = await run(worktree, tests);
+  let base = await run(worktree, tests);
+  let flaky: string[] = [];
+  if (!base.timedOut && base.status !== 0) {
+    // Red on intact code is either a real red or a test that fails under load (Deploy 46963945262 failed on one).
+    // Once more decides which; a test that flips is named, so it becomes its own finding rather than hiding the verdict.
+    const first = failingTests(base.out);
+    base = await run(worktree, tests);
+    if (base.status === 0) flaky = first.length ? first : ['(unnamed)'];
+  }
   if (base.timedOut) return done('INCONCLUSIVE', tests, 'the covering tests did not finish on the intact code');
-  if (base.status !== 0) return done('BASELINE_RED', tests, `the covering tests fail on the intact code: ${base.out.slice(-400)}`);
+  if (base.status !== 0) return done('BASELINE_RED', tests, `the covering tests fail on the intact code, twice: ${failingTests(base.out).join('; ') || base.out.slice(-300)}`);
+  const note = flaky.length ? ` (baseline flaky under load: ${flaky.join('; ')})` : '';
   try {
     writeFileSync(path, original.replace(s.find, s.replace));
     const r = await run(worktree, tests);
     if (r.timedOut) return done('INCONCLUSIVE', tests, 'the covering tests did not finish with the safeguard disabled');
     return r.status === 0
-      ? done('SURVIVED', tests, `with "${s.responsibility}" switched off, all ${tests.length} covering test file(s) still pass`)
-      : done('KILLED', tests, `the covering tests fail with the safeguard disabled (exit ${r.status})`);
+      ? { ...done('SURVIVED', tests, `with "${s.responsibility}" switched off, all ${tests.length} covering test file(s) still pass${note}`), flaky }
+      : { ...done('KILLED', tests, `the covering tests fail with the safeguard disabled: ${failingTests(r.out).slice(0, 3).join('; ') || `exit ${r.status}`}${note}`), flaky };
   } finally {
     writeFileSync(path, original);
   }
@@ -225,7 +242,8 @@ async function main(): Promise<void> {
     if (commissioned) writeMemory(memory);
   }
   const by = results.reduce<Record<string, number>>((m, r) => ((m[r.verdict] = (m[r.verdict] ?? 0) + 1), m), {});
-  console.log(`ENGINEERING-ABLATION-SUMMARY ${JSON.stringify({ safeguards: results.length, ...by, gaps: gaps.map((g) => g.id), commissioned })}`);
+  const flaky = [...new Set(results.flatMap((r) => r.flaky ?? []))];
+  console.log(`ENGINEERING-ABLATION-SUMMARY ${JSON.stringify({ safeguards: results.length, ...by, gaps: gaps.map((g) => g.id), commissioned, flaky })}`);
   // STALE means the registry no longer describes the code: that fails the run, so it is repaired with the code.
   if (results.some((r) => r.verdict === 'STALE')) process.exitCode = 1;
 }

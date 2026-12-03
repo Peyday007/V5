@@ -70,11 +70,23 @@ describe('ablation verdicts', () => {
   it('SURVIVED when they still pass, UNCOVERED with no test, STALE when the text moved, BASELINE_RED on red intact code', async () => {
     const root = fixture();
     expect((await ablate(guard, root, () => ({ status: 0, out: '', timedOut: false }))).verdict).toBe('SURVIVED');
-    expect((await ablate(guard, root, () => ({ status: 1, out: 'red', timedOut: false }))).verdict).toBe('BASELINE_RED');
+    expect((await ablate(guard, root, () => ({ status: 1, out: 'FAIL  tests/rule.test.ts > red', timedOut: false }))).detail).toMatch(/twice: tests\/rule\.test\.ts > red/);
     expect((await ablate({ ...guard, find: 'if (x > 0)' }, root, sensitive(root))).verdict).toBe('STALE');
     rmSync(join(root, 'tests/rule.test.ts'));
     expect((await ablate(guard, root, sensitive(root))).verdict).toBe('UNCOVERED');
     expect(readFileSync(join(root, 'src/rule.ts'), 'utf8')).toContain(guard.find);
+    rmSync(root, { recursive: true, force: true });
+  });
+  it('a baseline that fails once and then passes is judged, with the flaky test named', async () => {
+    const root = fixture();
+    let calls = 0;
+    const r = await ablate(guard, root, () => {
+      calls += 1;
+      if (calls === 1) return { status: 1, out: '\u001b[31m FAIL \u001b[39m tests/rule.test.ts > timing > under load', timedOut: false };
+      return { status: readFileSync(join(root, 'src/rule.ts'), 'utf8').includes(guard.find) ? 0 : 1, out: '', timedOut: false };
+    });
+    expect(r.verdict).toBe('KILLED');
+    expect(r.flaky).toEqual(['tests/rule.test.ts > timing > under load']);
     rmSync(root, { recursive: true, force: true });
   });
   it('a runner that throws still leaves the file restored', async () => {
