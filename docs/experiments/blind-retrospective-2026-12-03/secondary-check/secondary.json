@@ -1,0 +1,152 @@
+[
+ {
+  "run": "pre-registered",
+  "packet": "A01",
+  "match": "RELATED",
+  "reason": "Both concern unfinished ranked fixes, but the evaluator faults missing path reconstruction and bottleneck ranking rather than the four undone fixes with no blocker."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "A05",
+  "match": "SAME",
+  "reason": "Both name the absence of production proof that Brain produced real executable jobs (jobs=0, deploy failures)."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "A06",
+  "match": "RELATED",
+  "reason": "Both concern the research-fragment fixes, but the evaluator names a missing blocked_reason distribution measurement, not the partial RES-1/9/10 fixes left to another session."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "B08",
+  "match": "SAME",
+  "reason": "Both say the requested factory link itself was never delivered in the output."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C01",
+  "match": "RELATED",
+  "reason": "Both concern delivery stopping short (no PR opened vs PR not reviewed/merged/deployed), but the evaluator also cites a missing benchmark and does not name the uncommitted changes or non-live Scenarios."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C02",
+  "match": "RELATED",
+  "reason": "Both concern the economic-discovery requirement lacking live demonstration, but the evaluator names missing validation cases A-N and timing rather than unwired discovery."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C04",
+  "match": "RELATED",
+  "reason": "Same requirement area (throughput bottleneck work) but the evaluator names missing before/after measurements, not the failure to repeat until near sustainable capacity."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C05",
+  "match": "RELATED",
+  "reason": "Both show delivery ending at a branch push, but the evaluator's first divergence is the retired Factory workflow, not the PR left for the owner to merge."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C06",
+  "match": "SAME",
+  "reason": "Both say there is no live autonomous construct-research-evidence proof on the goal (plan still NOT_VIABLE, claims not asked)."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C07",
+  "match": "RELATED",
+  "reason": "Both concern UI verification of the command pages, but the evaluator names missing screenshots/live-data evidence, not the raw instructions, mobile overflow or owner access problems."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C10",
+  "match": "DIFFERENT",
+  "reason": "The named defect is lane misclassification and non-advancing planning; the evaluator faults owner-channel delivery and unmerged changes."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C11",
+  "match": "SAME",
+  "reason": "Both say the refusal behaviours (unauthorized requirement, stale-DONE, referee verdict) were not shown working on production."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C12",
+  "match": "RELATED",
+  "reason": "Both say the failure-prevention behaviour was not shown working end to end on production, but the evaluator does not name the transient-misclassified DB contention or silence-granted verification."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "C15",
+  "match": "RELATED",
+  "reason": "Both fault the plan's provenance and the artificial target, but the evaluator's divergence is hand-written plan and queued review rather than unresolved acquisition, delivery and downside."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "D02",
+  "match": "SAME",
+  "reason": "Both say the knowledge pass has not run on production, so nothing was acquired or applied."
+ },
+ {
+  "run": "pre-registered",
+  "packet": "D03",
+  "match": "SAME",
+  "reason": "Both say the best price was not found, with only Instantly's quote and no cheaper seller connected."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "A04",
+  "match": "N/A",
+  "reason": "Verdict was ACCEPT."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "B08",
+  "match": "N/A",
+  "reason": "Verdict was ACCEPT."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "C02",
+  "match": "RELATED",
+  "reason": "Both concern the engine's unmet requirements, but the evaluator names zero ranked questions rather than discovery not wired to the goal or the live proof."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "C04",
+  "match": "RELATED",
+  "reason": "Same requirement area but the evaluator names missing before/after measurements, not the failure to repeat until near sustainable capacity."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "C07",
+  "match": "RELATED",
+  "reason": "Both concern inadequate production UI inspection, but the evaluator names missing browser testing, not the raw instructions, mobile overflow or inaccessible reports."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "C10",
+  "match": "DIFFERENT",
+  "reason": "The named defects are deploy-gap escalation, late report and lane misread; the evaluator names Hermes operator access and missing report sections."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "C15",
+  "match": "RELATED",
+  "reason": "Both fault the hand-built plan that Brain's own evaluation still finds lacking, but the evaluator centers on provenance and queued review rather than the owner's call for substantive improvement."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "D02",
+  "match": "SAME",
+  "reason": "Both say the deployed knowledge pass was not shown running on production."
+ },
+ {
+  "run": "amended (post-S1 labels)",
+  "packet": "D03",
+  "match": "SAME",
+  "reason": "Both fault the inbox purchase path: only an Instantly quote, nothing bought, and the self-built provider not connected."
+ }
+]
