@@ -22,7 +22,7 @@ import {
 } from '../server/domain/instructionFidelity.ts';
 import { CORPUS, runCorpus, soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, chainsFromRegistry, envelopeIntent, readRegistry } from '../server/services/intent/registry.ts';
-import { finishGate, moneyGoalFixture, registryIntents } from '../scripts/intent.ts';
+import { finishGate, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
 import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
 import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
 
@@ -220,6 +220,68 @@ describe('F. integration points share the one gate', () => {
     expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
     expect(own.verdict).toBe('REFUSE');
     expect(finishGate({ ...own0, semantic }, intents, []).verdict).toBe('PASS');
+  });
+});
+
+describe('what a requirement asks for decides its evidence, not an isolated word (owner ruling 2026-12-03T20:16Z)', () => {
+  // Every sentence is the owner's own, from this assignment's ledger or a program's release file.
+  const cases: [string, RequirementAsk][] = [
+    // Refused by the keyword rule whatever their evidence: an instruction NOT to act, report content, a report heading.
+    ['7. Defer documentation-only production merges until\nthey can be included without unnecessary deployment\nactivity.', 'CONSTRAINT'],
+    ['When the owner returns, provide: Distinguish production functionality, staged\nimplementation and unverified claims.', 'REPORT'],
+    ['- What was independently demonstrated.', 'REPORT'],
+    ['- Whether existing fixes reached production.', 'REPORT'],
+    ['5. Which corrections were independently demonstrated?', 'REPORT'],
+    ['Do not deliberately disrupt production.', 'CONSTRAINT'],
+    ['Avoid excessive production queries.', 'CONSTRAINT'],
+    // Still demands of the strict kind.
+    ['Reviewers must actively identify: Preserve existing production functionality and both glass-ball objectives.', 'PRODUCTION'],
+    ['Verify production serves the release.', 'PRODUCTION'],
+    ['Reviewers must actively identify: Verify that the work can resume after an\ninterruption using an authorized execution carrier\nthat survives the current session.', 'OPERATIONAL'],
+    ['- Demonstrated continuation across independent sessions.', 'OPERATIONAL'],
+    ['Demonstrate the actual intended engineering outcome.', 'OPERATIONAL'],
+    // A forbidding sentence whose condition, or a following clause, demands the outcome.
+    ['Do not stop until production serves the release.', 'PRODUCTION'],
+    ['Do not credit Brain with a delivery capability merely because it can discuss it; demonstrate capability with appropriate real-world or production evidence.', 'PRODUCTION'],
+    ['Do not depend on conversational memory or an acknowledgment that you “understand.” Demonstrate coverage through implementation and evidence.', 'OPERATIONAL'],
+    // A question word that opens a subordinate clause is not a report heading; a lead-in names the kind of demand.
+    ['Where production authority requires explicit approval, demonstrate readiness and request only the necessary authorization.', 'PRODUCTION'],
+    ['Production acceptance: On a user-selected sample goal, Brain independently creates a meaningfully diversified set of candidate plans.', 'PRODUCTION'],
+    ['Acceptance demonstration: Given an unfamiliar proposed venture, Brain derives and costs its real institutional prerequisites.', 'OPERATIONAL'],
+    ['Additional verification: - For a mature market, derive estimates; distinguish the transferable evidence. - For a proposed 90% cash outcome, reproduce the calculation and demonstrate the effect of correlated failures.', 'OPERATIONAL'],
+    ['### 21.8 Production acceptance demonstrations', 'NONE'],
+    ['Use typecheck and the impacted tests while developing.', 'NONE'],
+  ];
+  it.each(cases)('%s → %s', (text, ask) => expect(requirementAsk(text)).toBe(ask));
+
+  it('keeps the strict reading for every sentence it cannot settle, across every program release file', () => {
+    // No sentence that names production outside a forbidding, reporting or heading shape loses its production demand.
+    const files = fs.readdirSync('objectives/programs').flatMap((d) => (fs.statSync(`objectives/programs/${d}`).isDirectory() ? fs.readdirSync(`objectives/programs/${d}`).filter((f) => /^release-.*\.md$/.test(f)).map((f) => `objectives/programs/${d}/${f}`) : []));
+    expect(files.length).toBeGreaterThan(5);
+    let strict = 0;
+    for (const f of files) for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+      const t = line.trim();
+      if (!/\bproduction\b/i.test(t) || /^#/.test(t)) continue;
+      const ask = requirementAsk(t);
+      if (ask === 'PRODUCTION') strict++;
+      else expect([ask, t]).toEqual([expect.stringMatching(/^(?:REPORT|CONSTRAINT)$/), t]);
+    }
+    expect(strict).toBeGreaterThan(100);
+  });
+
+  it('the finish gate takes the evidence each kind of ask needs', () => {
+    const gate = (text: string, evidence: { kind: string; run?: string }[]) => finishGate({ requirements: [{ id: 'R1', text, evidence }, { id: 'R2', text: 'Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
+    const tests = [{ kind: 'cmd', run: 'npx vitest run tests/x.test.ts' }];
+    const records = [{ kind: 'cmd', run: 'git fetch -q origin engineering-trial-records && git ls-tree -r FETCH_HEAD | grep -q verdict.json' }];
+    // A constraint and a report item are no longer refused for naming production.
+    expect(gate('7. Defer documentation-only production merges until they can be included without unnecessary deployment activity.', tests).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
+    expect(gate('- What was independently demonstrated.', [{ kind: 'file' }]).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
+    // A production demand still needs production; a record of operation does not stand in for it.
+    expect(gate('Verify production serves the release.', records).refusals.join(' ')).toMatch(/R1: asks for a production\/live outcome/);
+    // An operational demand needs production or a record a separate session wrote; a local test is neither.
+    expect(gate('- Demonstrated continuation across independent sessions.', tests).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
+    expect(gate('- Demonstrated continuation across independent sessions.', records).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
+    expect(gate('- Demonstrated continuation across independent sessions.', [{ kind: 'http' }]).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
   });
 });
 
