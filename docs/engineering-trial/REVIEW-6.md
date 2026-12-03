@@ -69,6 +69,14 @@ All four were corrected in `f2cf38d7`.
 - An INSUFFICIENT_EVIDENCE verdict still counts as the session's failure, even when the judge could not observe. A later MET label does not withdraw it. It is recorded, and it clears on a later accepted claim.
 - Three API calls are made per claim on each reading.
 
+**Re-verification of `e3abde11`: APPROVE.** The reviewer probed the cross-session case, null or garbage times, revert timing, and the diagnose SQL on both SQLite and Postgres 16. It raised four non-blocking points, all corrected in the next commit:
+- **A.** An acceptance that the adjudication later found NOT_MET no longer counts as a recovery. A test covers it.
+- **B.** The reading no longer prints a "newest" work ref, which it was choosing by string comparison.
+- **C.** The docs now say that a revert is normally cleared by its own Deploy.
+- **F.** The diagnose error message now lists every reading.
+
+Left as they are: claims past 500 are taken in tree order, not by time, though a warning is printed; and a claim dropped as malformed is absent from the reading.
+
 ## What these reviews do not establish
 
 - **Same identity.** The reviewers share the implementer's model family, and its GitHub identity.

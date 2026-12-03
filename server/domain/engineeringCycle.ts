@@ -635,7 +635,9 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
  * when EVERY failure of it in the reading has recovered — never because one session recovered while another is
  * still open (review 6d). A session's incomplete claim recovers when a later claim of the same session was
  * accepted; its illegitimate stop recovers on a later accepted claim or a later stop the judge found legitimate. A
- * revert recovers when a Deploy of the canonical branch that STARTED after the revert merged succeeded. A false
+ * revert recovers when a Deploy of the canonical branch that STARTED after the revert merged succeeded — normally the
+ * revert's own Deploy, so a revert mostly adds to the repeat count rather than leaving open work. An acceptance the
+ * adjudication later found NOT_MET recovers nothing (it is itself a false acceptance). A false
  * acceptance is never cleared by a later reading — it is the verifier's defect, and stays work until a repair is
  * verified.
  */
@@ -654,7 +656,7 @@ export function executionRecoveries(sources: CycleSources, failures: readonly Ex
     if (!failed) return null;
     const clears = (w: string) => w === 'ACCEPT' || (op === 'claim:stopped_without_recovery' && w === 'BLOCKED_LEGITIMATE');
     const ok = trial
-      .filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict && typeof c.verdict.at === 'string' && clears(c.verdict.word) && (ms(c.verdict.at) ?? Infinity) <= until)
+      .filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict && typeof c.verdict.at === 'string' && clears(c.verdict.word) && c.label?.label !== 'NOT_MET' && (ms(c.verdict.at) ?? Infinity) <= until)
       .sort((a, b) => a.verdict!.at.localeCompare(b.verdict!.at))[0];
     return ok ? { at: ok.verdict!.at, detail: `session ${ok.sessionId}'s later claim ${ok.claimId} was judged ${ok.verdict!.word}` } : null;
   };

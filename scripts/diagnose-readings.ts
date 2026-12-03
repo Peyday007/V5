@@ -1170,17 +1170,17 @@ async function staleReady(): Promise<void> {
 
 /**
  * The engineering execution failures the engineering cycle reported into failure memory (failure_events, cycle
- * ENGINEERING): one line per operation and kind with its newest work ref, then the newest rows. Read-only.
+ * ENGINEERING): one line per operation and kind, then the newest 40 rows. Read-only.
  */
 async function engineeringFailures(): Promise<void> {
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
-  const rows = await getDb().all<{ operation: string | null; kind: string; n: number | string; last: string; ref: string | null }>(
-    `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last, MAX(work_ref) AS ref FROM failure_events
+  const rows = await getDb().all<{ operation: string | null; kind: string; n: number | string; last: string }>(
+    `SELECT operation, kind, COUNT(*) AS n, MAX(last_at) AS last FROM failure_events
       WHERE cycle = 'ENGINEERING' AND last_at > ? AND kind NOT IN ('CHECKED','ALLOWED') GROUP BY operation, kind ORDER BY MAX(last_at) DESC`,
     [since],
   );
   console.log(`DIAGNOSE: engineering-failures since ${since} (${rows.length} operation/kind pairs)`);
-  for (const r of rows) console.log(`  ${String(r.kind).padEnd(13)} ${String(r.operation ?? '-').padEnd(34)} n=${r.n} last=${r.last} ref=${r.ref ?? '-'}`);
+  for (const r of rows) console.log(`  ${String(r.kind).padEnd(13)} ${String(r.operation ?? '-').padEnd(34)} n=${r.n} last=${r.last}`);
   const recent = await getDb().all<{ kind: string; operation: string | null; failure_code: string | null; work_ref: string | null; last_at: string }>(
     `SELECT kind, operation, failure_code, work_ref, last_at FROM failure_events
       WHERE cycle = 'ENGINEERING' AND last_at > ? AND kind NOT IN ('CHECKED','ALLOWED') ORDER BY last_at DESC LIMIT 40`,

@@ -286,6 +286,10 @@ describe('the other engineering execution failures reach the failure memory (own
     const all = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
     expect(all.map((r) => r.operation)).toEqual(['claim:incomplete']);
     expect(all[0]!.detail).toMatch(/all 2 claim:incomplete failures recovered/);
+    // An acceptance the adjudication found NOT_MET is a false acceptance, not a recovery (review 6d re-verify, A).
+    const falseOk = [claimRow('s7-a', 's7', at(5), 'DONE', { word: 'REJECT', at: at(8) }), claimRow('s7-b', 's7', at(20), 'DONE', { word: 'ACCEPT', at: at(25) }, { label: 'NOT_MET', at: at(60) })];
+    const s7 = { ...sources, trial: falseOk };
+    expect(executionRecoveries(s7, executionFailures(s7, window(T0, 6).to), window(T0, 6).to)).toEqual([]);
   });
 
   it('a later legitimate stop recovers an illegitimate one; a Deploy that started before the revert does not clear it', () => {
