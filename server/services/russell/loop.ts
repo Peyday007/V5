@@ -119,7 +119,7 @@ import {
 } from '../research/packetRunner.ts';
 import { reconcileRetrospectives } from '../research/intelligence/retrospective.ts';
 import { recoverFilingFailures, type FilingRecovery } from '../research/synthesisRecovery.ts';
-import { resumeJudgeParkedPackets, tallyJudgeRounds, type JudgeRoundResult } from '../research/judgeRound.ts';
+import { resumeJudgeParkedPackets, type JudgeRoundResult } from '../research/judgeRound.ts';
 import {
   recoverReachableFragments,
   type AutomaticSurfaceRecovery,
@@ -434,15 +434,16 @@ export interface TickReport {
   retiredPacketWork: { orchestrationId: string; retired: number }[];
   /** Syntheses reissued because Brain itself could not file them. See `recoverFilingFailures`. */
   filingRecoveries: FilingRecovery[];
-  /** Packets parked on a judge's PATCH or MORE_RESEARCH, resumed or named as a person's. See `judgeRound.ts`. */
-  judgeRounds: JudgeRoundResult[];
   /**
-   * The judge-round sweep's progress, counted: packets resumed, sent to a
-   * person, or screened out (`CONTINUED_ELSEWHERE`, each one recorded as a
-   * `RESEARCH_BRANCH_RETIRED` decision with its criterion). Derived from
-   * `judgeRounds` by `tallyJudgeRounds`, so the count and the list cannot disagree.
+   * Packets parked on a judge's PATCH or MORE_RESEARCH, resumed or named as a person's. See `judgeRound.ts`.
+   *
+   * This list is the tick's own reading and is not kept: the timer drops the
+   * report. The durable, countable record of the sweep's screening is the
+   * `RESEARCH_BRANCH_RETIRED` project event `recordScreen` appends once per
+   * judged audit, with `decidedBy` the judge-round actor, its criterion and
+   * its reason — count those rows, not a field on this report.
    */
-  judgeRoundTally: ReturnType<typeof tallyJudgeRounds>;
+  judgeRounds: JudgeRoundResult[];
   /** Fragments recovered (or refused) because a probe later read their blocking host. See `recoverReachableFragments`. */
   surfaceRecoveries: AutomaticSurfaceRecovery[];
   /** Campaigns whose lessons were written this tick. See `retrospective.ts`. */
@@ -1133,7 +1134,6 @@ const EMPTY: TickReport = {
   retiredPacketWork: [],
   filingRecoveries: [],
   judgeRounds: [],
-  judgeRoundTally: tallyJudgeRounds([]),
   surfaceRecoveries: [],
   researchLessons: [],
   abandonedParks: [],
@@ -1214,7 +1214,6 @@ async function tickOnce(owner: string): Promise<TickReport> {
     retiredPacketWork: [],
     filingRecoveries: [],
     judgeRounds: [],
-    judgeRoundTally: tallyJudgeRounds([]),
     surfaceRecoveries: [],
     researchLessons: [],
     abandonedParks: [],
@@ -1546,7 +1545,6 @@ async function tickOnce(owner: string): Promise<TickReport> {
      */
     await runPass(report, 'judge-rounds', async () => {
       report.judgeRounds = await resumeJudgeParkedPackets();
-      report.judgeRoundTally = tallyJudgeRounds(report.judgeRounds);
       await releaseStartedJudgeRoundStalls();
     });
 
