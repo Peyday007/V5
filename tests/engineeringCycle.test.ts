@@ -11,6 +11,7 @@ import {
   LIMITING_SHARE_THRESHOLD,
   bottleneckChange,
   measureThroughput,
+  releaseFailures,
   type CycleSources,
   type CycleStage,
   type ForgeJob,
@@ -169,6 +170,53 @@ describe('feeding the existing loop', () => {
     expect(after.value).toBeCloseTo(115 / 60, 2);
     const { compare } = await import('../server/domain/improvement.ts');
     expect(compare(before, after).verdict).toBe('REGRESSED');
+  });
+});
+
+describe('a failed release reaches the failure memory (Release 03: engineering failures were outside it)', () => {
+  beforeEach(async () => {
+    await freshProject();
+  });
+
+  it('reports each failed Deploy or full gate on the canonical branch once, through reportFailure; a cancelled or off-branch run is not a failure', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 6, testBound, { failEvery: 2 });
+    const base = Math.floor(T0 / 1000) + 500;
+    sources.runs.push(
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'g', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 40 * MIN) },
+      { id: base + 2, name: 'Postgres suite', status: 'completed', conclusion: 'cancelled', head_branch: 'production', head_sha: 'h', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 41 * MIN) },
+      { id: base + 3, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'claude/x', head_sha: 'i', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 42 * MIN) },
+    );
+    expect(releaseFailures(sources, null, window(T0, 6).to).map((f) => f.workflow)).toEqual(['Deploy', 'Postgres suite', 'Deploy', 'Deploy']);
+
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(4);
+    const rows = await getDb().all<{ operation: string; failure_code: string; occurrences: number; cycle: string; entry_point: string }>(
+      `SELECT operation, failure_code, occurrences, cycle, entry_point FROM failure_events WHERE kind = 'INVESTIGATION' ORDER BY operation`,
+    );
+    expect(rows.map((r) => [r.operation, r.cycle, r.entry_point])).toEqual([
+      ['release:deploy', 'ENGINEERING', 'MONITORING'],
+      ['release:full_gate', 'ENGINEERING', 'MONITORING'],
+    ]);
+    // Three Deploy failures are one recurring failure, counted three times: the repeat is visible, not three strangers.
+    expect(rows.find((r) => r.operation === 'release:deploy')!.occurrences).toBe(3);
+
+    // A later green Deploy closed the Deploy failures; nothing green followed the full gate's, so it stays open.
+    expect(first.failuresCleared).toBe(1);
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionDefectWeaknesses } = await import('../server/domain/failureMemory.ts');
+    const open = await executionInvestigations(iso(T0 - 60 * MIN));
+    const weaknesses = executionDefectWeaknesses(open, iso(Date.now() + 2 * 60 * MIN));
+    // The improvement loop is handed the release left red, not the one the next release cleared.
+    expect(weaknesses.map((w) => [w.key, w.severity])).toEqual([['EXECUTION:release:full_gate', 'HIGH']]);
+    expect(weaknesses[0]!.mutationScope).toContain('.github/workflows/postgres-suite.yml');
+
+    // The next reading overlaps the last one: what it already reported is not reported again.
+    const again = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(again.failuresReported).toBe(0);
+    expect(again.failuresCleared).toBe(0);
+    // Reading without recording reports nothing.
+    expect((await measureAndRecord(sources, window(T0, 6), { record: false })).failuresReported).toBe(0);
   });
 });
 

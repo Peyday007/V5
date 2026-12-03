@@ -377,6 +377,50 @@ export function rankCorrections(
 }
 
 /** The whole reading for one window. */
+/** A release of the canonical branch that failed: a Deploy, or the full gate (the Postgres suite) it waits on. */
+export interface ReleaseFailure {
+  runId: number;
+  workflow: 'Deploy' | 'Postgres suite';
+  headSha: string;
+  at: string;
+  attempt: number;
+}
+
+/**
+ * The canonical branch's failed releases that completed after `since` and by `to` (Release 03: an engineering failure
+ * must reach the failure memory). Only `failure` and `timed_out` count: a cancelled run was superseded by a newer
+ * commit, which is the release lane working, not failing. `since` is the previous reading's end, so a run read by two
+ * overlapping windows is reported once.
+ */
+export function releaseFailures(sources: CycleSources, since: string | null, to: string): ReleaseFailure[] {
+  const after = since ? ms(since)! : -Infinity;
+  const until = ms(to)!;
+  return sources.runs
+    .filter((r) => (r.name === 'Deploy' || r.name === 'Postgres suite') && r.head_branch === sources.canonicalBranch && r.status === 'completed')
+    .filter((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out')
+    .filter((r) => {
+      const at = ms(r.updated_at) ?? 0;
+      return at > after && at <= until;
+    })
+    .map((r) => ({ runId: r.id, workflow: r.name as ReleaseFailure['workflow'], headSha: r.head_sha, at: r.updated_at, attempt: r.run_attempt ?? 1 }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** The newest successful run of each release workflow on the canonical branch in (since, to]: what closes a failure. */
+export function releaseRecoveries(sources: CycleSources, since: string | null, to: string): ReleaseFailure[] {
+  const after = since ? ms(since)! : -Infinity;
+  const until = ms(to)!;
+  const newest = new Map<string, ReleaseFailure>();
+  for (const r of sources.runs) {
+    if ((r.name !== 'Deploy' && r.name !== 'Postgres suite') || r.head_branch !== sources.canonicalBranch || r.status !== 'completed' || r.conclusion !== 'success') continue;
+    const at = ms(r.updated_at) ?? 0;
+    if (at <= after || at > until) continue;
+    const prev = newest.get(r.name);
+    if (!prev || prev.at < r.updated_at) newest.set(r.name, { runId: r.id, workflow: r.name as ReleaseFailure['workflow'], headSha: r.head_sha, at: r.updated_at, attempt: r.run_attempt ?? 1 });
+  }
+  return [...newest.values()];
+}
+
 export function measureThroughput(
   sources: CycleSources,
   window: { from: string; to: string },

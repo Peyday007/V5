@@ -25,6 +25,8 @@ import { join } from 'node:path';
 import {
   bottleneckChange,
   measureThroughput,
+  releaseFailures,
+  releaseRecoveries,
   type BottleneckChange,
   type CycleReading,
   type CycleSources,
@@ -190,12 +192,51 @@ export async function measureAndRecord(
   sources: CycleSources,
   window: { from: string; to: string },
   options: { record: boolean; recordedById?: string; recordedByType?: 'OPERATOR' | 'BRAIN' },
-): Promise<{ reading: CycleReading; change: BottleneckChange; recorded: string | null }> {
+): Promise<{ reading: CycleReading; change: BottleneckChange; recorded: string | null; failuresReported: number; failuresCleared: number }> {
   const reading = measureThroughput(sources, window, await verifiedImprovements());
   const previous = (await storedCycles({ repository: sources.repository, limit: 1 }))[0]?.reading ?? null;
   const change = bottleneckChange(previous, reading);
   let recorded: string | null = null;
+  let failuresReported = 0;
+  let failuresCleared = 0;
   if (options.record) {
+    // Each failed release since the previous reading enters the failure memory through its one reactive door, so a
+    // repeated engineering failure is seen as a repeat (`priorSameInput`) and routed like any other (Release 03).
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    for (const f of releaseFailures(sources, previous?.to ?? null, window.to)) {
+      const inv = await reportFailure({
+        cycle: 'ENGINEERING',
+        entryPoint: 'MONITORING',
+        goalId: null,
+        operation: f.workflow === 'Deploy' ? 'release:deploy' : 'release:full_gate',
+        failureCode: f.workflow === 'Deploy' ? 'RELEASE_DEPLOY_FAILED' : 'RELEASE_GATE_FAILED',
+        message: `${f.workflow} failed on ${sources.canonicalBranch} at ${f.headSha.slice(0, 12)} (attempt ${f.attempt}): https://github.com/${sources.repository}/actions/runs/${f.runId}`,
+        resource: `${sources.repository}@${f.headSha}`,
+        workRef: `run:${f.runId}`,
+      });
+      if (inv) failuresReported += 1;
+    }
+    // A later success of the same workflow closes its open failure (VERIFIED, as an execution monitor records a
+    // transition that held), so the improvement loop raises only a release left red or red again and again.
+    const { executionInvestigations, recordFailureEvent } = await import('../../repos/failureMemory.ts');
+    for (const ok of releaseRecoveries(sources, previous?.to ?? null, window.to)) {
+      const operation = ok.workflow === 'Deploy' ? 'release:deploy' : 'release:full_gate';
+      const open = (await executionInvestigations('1970-01-01T00:00:00.000Z', [operation]))[0];
+      // Compared run to run: an investigation is dated when this reading recorded it, after the runs it describes.
+      const lastFailure = releaseFailures(sources, null, window.to).filter((f) => f.workflow === ok.workflow).map((f) => f.at).sort().at(-1) ?? null;
+      if (!open || (open.closedAt && open.closedAt >= open.lastAt) || (lastFailure && ok.at <= lastFailure)) continue;
+      await recordFailureEvent({
+        kind: 'VERIFIED',
+        cycle: 'ENGINEERING',
+        entryPoint: 'MONITORING',
+        goalId: null,
+        operation,
+        failureCode: ok.workflow === 'Deploy' ? 'RELEASE_DEPLOY_FAILED' : 'RELEASE_GATE_FAILED',
+        evidenceRef: `https://github.com/${sources.repository}/actions/runs/${ok.runId}`,
+        detail: `${ok.workflow} succeeded on ${sources.canonicalBranch} at ${ok.headSha.slice(0, 12)} after the failure last seen ${open.lastAt}`,
+      });
+      failuresCleared += 1;
+    }
     recorded = await recordEvidence({
       repository: sources.repository,
       propertyKey: CYCLE_PROPERTY,
@@ -207,5 +248,5 @@ export async function measureAndRecord(
       metadata: { reading, change },
     });
   }
-  return { reading, change, recorded };
+  return { reading, change, recorded, failuresReported, failuresCleared };
 }
