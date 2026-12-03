@@ -20,7 +20,7 @@
 | 01 | [`01-history/planning-glass-ball.md`](01-history/planning-glass-ball.md) | Planning chronology, the 0.90 threshold history, ledger status, 12 recurring mechanisms (PLAN-M1…M12), unknowns | done |
 | | [`01-history/opportunity-glass-ball.md`](01-history/opportunity-glass-ball.md) | Opportunity/research chronology, toolkit history, measured output over time, 8 mechanisms (OPP-M-A…H), unknowns | done |
 | | [`01-history/infrastructure-history.md`](01-history/infrastructure-history.md) | Queue, scheduler, cron, Factory, Hermes, GPU/RunPod, free routes, DB, deploy: dated incidents and corrections | done |
-###: index and per-month files | done |
+| 02 | [`02-failures/chronology.md`](02-failures/chronology.md) | Cross-system incident register: 217 incidents F-001…F-218, index and per-month files | done |
 | | [`02-failures/mechanism-groups.md`](02-failures/mechanism-groups.md) | Incidents grouped by underlying mechanism, with resolution class and categories A–J | done |
 | | [`02-failures/git-and-deploy-statistics.md`](02-failures/git-and-deploy-statistics.md) | Commits, PRs, fix share, reverts, hot spots, deploy failure rate, cron delivery, size growth, parallel sessions | done |
 | 03 | [`03-corrective-attempts/README.md`](03-corrective-attempts/README.md) | One row per corrective initiative: intended, implemented, claimed, actual, verdict | done |
