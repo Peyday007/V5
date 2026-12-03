@@ -105,6 +105,7 @@ describe('an active reader for every rule (a stored rule nobody reads is an inte
     'CONTRACT_TERMS_SOURCED@ASSIGNMENT': 'termsSourcedAtAssignment',
     'BINLESS_PLANNING_WORK@MONITORING': 'planningMonitoring',
     'PLAN_READS_EVIDENCE@MONITORING': 'planReadsEvidence(',
+    'GOAL_ROUNDS_REPORT@MONITORING': 'goalRoundsReport(',
     'DEPENDENCY_STILL_LIVE@MONITORING': 'planningMonitoring',
     'OUTCOME_PROGRESS@MONITORING': 'Monitoring(',
     'STRUCTURAL_ZERO@COMPLETION': 'researchReportHonest',
@@ -339,5 +340,55 @@ describe('PLAN_READS_EVIDENCE: validated evidence reaches a live goal\'s plan (p
     // Read after the evidence: passes.
     await reading('gpr_fresh', new Date(now - 4 * H).toISOString());
     expect((await planReadsEvidence(goal, project.id, now)).outcome).toBe('PASS');
+  });
+});
+
+describe('GOAL_ROUNDS_REPORT: a live goal\'s research rounds end with a report (production 2026-12-03, dfx_7d5218be66c4)', () => {
+  it('is pure: detects a goal whose settled rounds are mostly ABANDONED, passes a mostly harvested one, and judges nothing from too little', async () => {
+    const { checkGoalRoundsReport, GOAL_ROUNDS_MIN_SETTLED } = await import('../server/domain/failureMemory.ts');
+    expect(checkGoalRoundsReport({ goalId: 'wst_a', live: true, harvested: 0, abandoned: 129, examples: ['cdr_1'] })).toMatchObject({ outcome: 'DETECTED', classification: 'BROKEN_SOFTWARE_OR_HANDOFF' });
+    expect(checkGoalRoundsReport({ goalId: 'wst_a', live: true, harvested: 3, abandoned: 1 }).outcome).toBe('PASS');
+    expect(checkGoalRoundsReport({ goalId: 'wst_a', live: true, harvested: 2, abandoned: 2 }).outcome).toBe('PASS');
+    expect(checkGoalRoundsReport({ goalId: 'wst_a', live: true, harvested: 0, abandoned: GOAL_ROUNDS_MIN_SETTLED - 1 }).outcome).toBe('NOT_APPLICABLE');
+    expect(checkGoalRoundsReport({ goalId: 'wst_a', live: false, harvested: 0, abandoned: 50 }).outcome).toBe('NOT_APPLICABLE');
+  });
+
+  it('reads the rows: the goal\'s own rounds settled in the window, never another goal\'s or an old one', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { createWorkstream } = await import('../server/repos/register.ts');
+    const { createUser } = await import('../server/repos/identity.ts');
+    const { activate } = await import('../server/services/cash/lifecycle.ts');
+    const { getCashMode } = await import('../server/repos/cashMode.ts');
+    const { openRound, closeRound } = await import('../server/repos/cashDiscovery.ts');
+    const { goalRoundsReport } = await import('../server/services/failureMemory/cycles.ts');
+    const { project } = await freshProject();
+    const user = await createUser({ email: `rounds-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' });
+    expect((await activate({ projectId: project.id, ownerUserId: user.id, actorUserId: user.id, objective: 'Collect cash.' })).ok).toBe(true);
+    const mode = (await getCashMode(project.id))!;
+    const goal = (await createWorkstream({ projectId: project.id, title: 'Collect $10,000', intent: 'Collect cash.', purpose: 'REVENUE_DIRECT', createdByUserId: null })).id;
+    const other = (await createWorkstream({ projectId: project.id, title: 'Another goal', intent: 'Collect cash.', purpose: 'REVENUE_DIRECT', createdByUserId: null })).id;
+    let n = 0;
+    const settle = async (goalId: string, to: 'HARVESTED' | 'ABANDONED') => {
+      n += 1;
+      const { round } = await openRound({ projectId: project.id, cashModeId: mode.id, bucketId: `goal-${goalId}-ind-ind_${n}`, mechanism: 'DEMAND', round: 1, candidateId: `rcn_rounds_${n}` });
+      expect(await closeRound({ id: round.id, to, found: 0 })).toBe(true);
+      return round.id;
+    };
+    for (let i = 0; i < 5; i += 1) await settle(goal, 'ABANDONED');
+    await settle(goal, 'HARVESTED');
+    // Another goal's harvested rounds do not dilute this one's.
+    for (let i = 0; i < 6; i += 1) await settle(other, 'HARVESTED');
+    const now = Date.now() + 60_000;
+    const broken = await goalRoundsReport(goal, project.id, now);
+    expect(broken.outcome).toBe('DETECTED');
+    expect(broken.detail).toContain('5 of 6');
+    expect((await goalRoundsReport(other, project.id, now)).outcome).toBe('PASS');
+    // Paused by its owner: not judged.
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [new Date().toISOString(), goal]);
+    expect((await goalRoundsReport(goal, project.id, now)).outcome).toBe('NOT_APPLICABLE');
+    await getDb().run('UPDATE workstreams SET paused_at = NULL WHERE id = ?', [goal]);
+    // Eight days later every one of them is outside the window.
+    expect((await goalRoundsReport(goal, project.id, now + 8 * 24 * 3_600_000)).outcome).toBe('NOT_APPLICABLE');
   });
 });

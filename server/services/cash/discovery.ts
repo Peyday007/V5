@@ -2792,11 +2792,41 @@ async function rejectUnlaunchedIdea(candidateId: string): Promise<boolean> {
  */
 async function expireUnlaunchedGoalRound(round: CashDiscoveryRound, candidateId: string): Promise<boolean> {
   if (!round.bucketId.startsWith(GOAL_BUCKET_PREFIX)) return false;
-  if (Date.now() - Date.parse(round.openedAt) < UNLAUNCHED_GOAL_ROUND_MS) return false;
+  const waited = Date.now() - Date.parse(round.openedAt);
+  if (waited < UNLAUNCHED_GOAL_ROUND_MS) return false;
   // Not while every research mission slot is held: that wait is the grant's, not the idea's,
   // and rejecting the idea for it would discard a question that was simply queued.
   if (await unlaunchedWaitIsTheGrants(round.projectId)) return false;
+  // Nor while the idea is in the launch queue behind other ideas (dfx_7d5218be66c4): that wait is
+  // the launch pass's, and retiring it sends its replacement to the back of the same queue.
+  if (waited < UNLAUNCHED_QUEUED_GOAL_ROUND_MS && (await unlaunchedWaitIsTheLaunchQueues(candidateId))) return false;
   return rejectUnlaunchedIdea(candidateId);
+}
+
+/**
+ * How long a goal round whose idea is waiting its turn in the launch queue
+ * (`queuedForLaunch`) is kept before the expiry retires it anyway.
+ *
+ * The six-hour expiry was written for an idea that met something that will not
+ * answer by itself. It also retired ideas that were only queued: with research
+ * slots free and the launch pass bounded per tick (database pressure, the
+ * tick's launch budget), a goal idea routinely waited longer than six hours,
+ * was REJECTED, its round closed ABANDONED, and the lens asked next was a new
+ * idea created later — so it queued behind the same ideas plus every one added
+ * since, and met the same expiry. Production 2026-12-03: 129 rounds of goal
+ * wst_8338db0c964f47609b88 and 33 of wst_5e3a85b8ae854e2a9cc4 ABANDONED in 7
+ * days, every one round 1 of a fresh lens, while RESEARCH_SLOTS read "341
+ * launchable idea(s) have a free slot in their own project's grant". A queued
+ * idea keeps its place now, and this is the runaway bound on it — an idea the
+ * launch pass reaches and refuses on every tick without moving it is not held
+ * for ever.
+ */
+export const UNLAUNCHED_QUEUED_GOAL_ROUND_MS = 48 * 60 * 60 * 1000;
+
+/** Whether an unlaunched goal round's idea is waiting in the launch queue (`queuedForLaunch`). */
+async function unlaunchedWaitIsTheLaunchQueues(candidateId: string): Promise<boolean> {
+  const { queuedForLaunch } = await import('../russell/loop.ts');
+  return (await queuedForLaunch(candidateId).catch(() => false)) === true;
 }
 
 function clamp(text: string, max: number): string {
