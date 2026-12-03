@@ -12,6 +12,11 @@
  *   - and the opening the plan stands on is never screened away as too small to research while that holds
  *     (`tooSmallForGoals`, server/services/goals/materiality.ts: a modelled plan member is material).
  *
+ * The regulatory kind too: an opening whose words name a licensed act (`licensedActIn`,
+ * server/domain/operatingModel.ts) reads with that licence stated on the step that delivers it
+ * (`PlanStep.licence`, set by `fulfilmentStep` in server/services/goals/arrangementSteps.ts), and an opening
+ * that names none carries no licence.
+ *
  * On the pinned base this passes: the failure class was not reproduced through `readGoalPlan`, and no server
  * file was changed. The case stays as the regression record of the exposure.
  */
@@ -49,9 +54,9 @@ async function fact(o: CashOpportunity, field: string, value: string): Promise<v
 }
 
 /** A qualified, repeatable play with every evidence link but conversion filed. */
-async function play(): Promise<CashOpportunity> {
+async function play(title = 'Monthly reports', offerScope = 'One monthly report'): Promise<CashOpportunity> {
   const o = await createOpportunity({
-    projectId, cashModeId, ownerUserId: userId, title: 'Monthly reports', mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD',
+    projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD',
     sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher',
     requiredCapabilities: ['PRODUCE_SPREADSHEET'],
   });
@@ -59,7 +64,7 @@ async function play(): Promise<CashOpportunity> {
   await fact(o, 'payer', 'Property managers');
   await fact(o, 'delivery', 'A spreadsheet Brain produces.');
   await updateOpportunity(o.id, {
-    payer: 'Property managers', price_cents: 400_000, offer_scope: 'One monthly report',
+    payer: 'Property managers', price_cents: 400_000, offer_scope: offerScope,
     reachable_channel: 'Published business email addresses', buying_signal: 'Posted asking for this report', signal_observed_at: inDays(-3),
     peak_funding_cents: 0, human_hours: 3,
   });
@@ -110,5 +115,35 @@ describe('a plan exposes unavailable external resources as unresolved dependenci
 
     // An opening the plan stands on is never screened away as too small while its dependencies stand open.
     expect(tooSmallForGoals(o.id)).toBeNull();
+  }, 120_000);
+
+  it('states a regulatory constraint — a licensed act the opening names — on the step that delivers it', async () => {
+    await proveCapabilities();
+    const o = await play('Monthly reports with notarization', 'One monthly report, notarized by a commissioned notary public');
+    const id = await goal(1_000_000);
+
+    const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    // The evidence gap is still reported beside it.
+    expect(reading.acceptance.status).not.toBe('ACCEPTED');
+
+    // The licence is a dependency of delivering, stated on the plan's own steps: which act, and on which step.
+    const licensed = reading.steps.filter((s) => s.licence);
+    expect(licensed.length).toBeGreaterThan(0);
+    for (const s of licensed) {
+      expect(s.licence).toMatch(/notar/i);
+      expect(s.detail).toContain('Licence constraint');
+    }
+    // The external resources that are missing stay exposed in the same reading.
+    expect(reading.steps.flatMap((s) => s.execution)).toContain('CONTACT_BUYER');
+    expect(tooSmallForGoals(o.id)).toBeNull();
+  }, 120_000);
+
+  it('states no licence on a plan whose opening names no licensed act', async () => {
+    await proveCapabilities();
+    await play();
+    const id = await goal(1_000_000);
+    const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
+    expect(reading.steps.length).toBeGreaterThan(0);
+    expect(reading.steps.filter((s) => s.licence)).toEqual([]);
   }, 120_000);
 });
