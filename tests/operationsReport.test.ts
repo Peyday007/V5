@@ -170,23 +170,24 @@ describe('the report', () => {
   });
 
   it('says UNKNOWN, naming the unread reads, for a conclusion whose inputs the budget skipped (production, 2026-12-03T07:00Z)', () => {
-    // What the skipped reads fall back to: empty lists, no plan, n/a counts.
+    // The production hour: operator runs and events were read (2 runs, both done, 15/20 tool calls); these 35 were
+    // skipped and fell back to empty lists, no plan and n/a counts.
     const now = win({ factory: { campaignsActive: 0, campaignsBlocked: 0, campaignsCompleted: 0, workers: [], waitingByClass: {} }, integrationFailures: [] });
-    for (const k of ['runsStarted', 'runsDone', 'runsFailed', 'toolCalls', 'toolCallsFailed'] as const) now.hermes[k] = Number.NaN;
-    now.hermes.failureReasons = {};
+    Object.assign(now.hermes, { runsStarted: 2, runsDone: 2, runsFailed: 0, toolCalls: 20, toolCallsFailed: 5, failureReasons: {} });
     now.queues.research = q({ queued: Number.NaN, running: Number.NaN, completed: Number.NaN, failed: Number.NaN });
     now.models.cheapCallsByModel = {};
-    const skipped = ['report goal', 'plan reading', 'operator runs', 'operator events', 'factory units', 'factory workers', 'worker leases', 'capacity pools', 'research work items', 'research bins', 'cheap-lane calls', 'integration events']
+    const skipped = ['operator lessons', 'opportunities', 'qualified opportunities', 'research fragments', 'failed research', 'validated evidence', 'scenario runs', 'failed scenario runs', 'constructions', 'plan readings', 'opportunities in execution', 'sales leads', 'sales replies', 'research work items', 'research bins', 'coding bins', 'other work items', 'factory units', 'factory campaigns', 'factory workers', 'worker leases', 'capacity pools', 'research jobs', 'cheap-lane calls', 'collected money', 'spent money', 'spend ledger', 'infrastructure incidents', 'integration events', 'report goal', 'plan reading', 'last operator run', 'operator tool access', 'serving process', 'open engineering']
       .map((w) => `${w} (skipped: the report's read budget ran out)`);
+    expect(skipped).toHaveLength(35);
     const r = renderReport({
       hourEnding: '2026-12-03T07:00:00.000Z', now, prev: null, baseline: null, partial: skipped,
       plan: null, planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
     });
     expect(r.text).not.toContain('None the rows identify');
     expect(r.text).not.toContain('none identified from the rows');
-    expect(r.text).toMatch(/TOP 3 BOTTLENECKS\nUNKNOWN — not computed: its inputs were not read this hour \(report goal, plan reading, operator runs/);
+    expect(r.text).toMatch(/TOP 3 BOTTLENECKS\nUNKNOWN — not computed: its inputs were not read this hour \(report goal, plan reading, factory units/);
     expect(r.text).toMatch(/Main remaining constraint: UNKNOWN — .*plan reading/);
-    expect(r.text).toContain('STRONGER MODEL: UNKNOWN — not computed: its input was not read this hour (operator runs)');
+    expect(r.text).toMatch(/STRONGER MODEL: UNKNOWN — 2 run\(s\) completed with 15\/20 tool calls succeeding; whether the plan's shortfall is reasoning is not computed: its inputs were not read this hour \(report goal, plan reading\)/);
     expect(r.text).toContain('MORE RESEARCH CAPACITY: UNKNOWN — not computed: its inputs were not read this hour (report goal, plan reading, capacity pools, research work items, research bins)');
     expect(r.text).toContain('MORE FINANCIAL CAPITAL: UNKNOWN — not computed: its inputs were not read this hour (report goal, plan reading)');
     expect(r.text).toMatch(/MORE AGENTS: UNKNOWN/);
@@ -200,6 +201,16 @@ describe('the report', () => {
       plan: plan(), planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
     });
     expect(r.text).not.toContain('UNKNOWN');
+  });
+
+  it('keeps a stronger-model YES drawn from failing runs that were read, with the plan unread', () => {
+    const now = win();
+    Object.assign(now.hermes, { runsStarted: 2, runsDone: 0, runsFailed: 2, failureReasons: { model: 2 } });
+    const r = renderReport({
+      hourEnding: '2026-12-03T06:00:00.000Z', now, prev: null, baseline: null, partial: ["plan reading (skipped: the report's read budget ran out)"],
+      plan: null, planPrev: null, planHistory: [], hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
+    });
+    expect(r.text).toMatch(/STRONGER MODEL: YES/);
   });
 });
 

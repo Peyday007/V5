@@ -446,6 +446,12 @@ export function scalingDecisionsGiven(now: OpsWindow, plan: PlanReadingFacts | n
     const unread = unreadInputs(partial, CONCLUSION_INPUTS[k]);
     if (unread.length) calls[k] = { call: 'UNKNOWN', why: unknownBecause(unread) };
   }
+  // "NO" after runs that all succeeded rests on the plan as well ("the plan's shortfall is evidence, not
+  // reasoning" -- 07:00Z printed it with the plan unread); a YES from failing runs rests on the runs alone.
+  const planUnread = unreadInputs(partial, ['report goal', 'plan reading']);
+  if (calls.model.call === 'NO' && planUnread.length && !(now.hermes.runsFailed > 0)) {
+    calls.model = { call: 'UNKNOWN', why: `${calls.model.why.split(';')[0]}; whether the plan's shortfall is reasoning is ${unknownBecause(planUnread)}` };
+  }
   return calls;
 }
 
@@ -560,7 +566,7 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const planWhen = plan ? ` [plan assessment taken ${plan.readAt ?? 'at an unknown time'}${planAge !== null ? `, ${planAge} h before this hour's end` : ''}${planSame ? '; the same assessment as the previous report, not a fresh evaluation' : ''}; goal ${plan.goalId}]` : '';
   L.push(`Plan readiness: ${accepted ? 'QUALIFYING PLAN EXISTS' : `not qualified — ${plan?.acceptance ?? 'no plan reading'}${plan?.reach !== null && plan?.reach !== undefined ? `, best reach ${pct(plan.reach)} (${plan.reachBasis === 'PROBABILITY' ? 'probability' : 'coverage'}; needs ${pct(plan.required)} lower bound)` : ''}`}${planWhen}`);
   L.push(`Main remaining constraint: ${top[0] ? `${top[0].problem} — ${top[0].intervention}${bottleneckUnknown ? ` (ranking incomplete: ${bottleneckUnread.join(', ')} not read)` : ''}` : bottleneckUnknown ?? 'none identified from the rows'}`);
-  L.push(`Constraints eliminated this hour: ${eliminated.length ? eliminated.join(', ') : 'none'}.`);
+  L.push(`Constraints eliminated this hour: ${eliminated.length ? eliminated.join(', ') : 'none'}${bottleneckUnknown && eliminated.length ? ` (not established: absent from an incomplete ranking; ${bottleneckUnread.join(', ')} not read)` : ''}.`);
   L.push(`Work being performed right now: research ${num(q.research.running)} running / ${num(q.research.queued)} queued; Factory ${num(q.factoryUnits.running)} unit(s) running / ${num(q.factoryUnits.queued)} queued; coding agents ${num(q.coding.running)} running.`);
   L.push(`Independent fixes running simultaneously: ${running.length ? running.map((e) => `${e.title} (${e.status})`).join('; ') : 'none open'}.`);
   L.push(`Resource or intelligence bottlenecks: ${top.slice(1).map((b) => b.problem).join(' | ') || (bottleneckUnknown ?? 'none beyond the main constraint')}.`);
