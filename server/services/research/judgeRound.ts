@@ -280,6 +280,23 @@ export interface JudgeRoundResult {
  * packet's status is left exactly as it was (a person may still answer it);
  * this only appends the decision, once per audit, so a tick that re-reads the
  * same park does not write it again.
+ *
+ * Scope, stated because the recorded failure named three things and this
+ * reproduces one. Reproduced and fixed here: the third, "no evidence of
+ * systematic screening or rejection with documented rationale", for the parks
+ * this module decides (tests/judgeRoundScreeningDecision.test.ts fails without
+ * this function). Not reproduced, and not changed by this module:
+ *  - "23 research rounds ... ended ABANDONED". Those are
+ *    `cash_discovery_rounds`, closed by `server/services/cash/discovery.ts`
+ *    (a round closes ABANDONED the moment its mission parks, or when it expires
+ *    unlaunched) and each cause already recorded on
+ *    `CASH_DISCOVERY_ROUND_STOPPED` and classified by `diagnoseAbandonedRounds`.
+ *    Nothing in this module closes, reopens or writes a round; a screen of a
+ *    packet whose round already closed ABANDONED is recorded and the round row
+ *    is left exactly as it was (the test pins both).
+ *  - "304 potentially duplicated verification items". The coordinator counts
+ *    those; this module neither creates nor dedupes verification work, so no
+ *    cause for them was found here.
  */
 async function recordScreen(orchestration: ResearchOrchestration, criterion: ScreenCriterion, reason: string): Promise<void> {
   const rows = await getDb().all<{ payload: string }>(

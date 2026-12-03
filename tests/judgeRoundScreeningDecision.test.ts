@@ -14,7 +14,8 @@ import { getDb } from '../server/db/database.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createOrchestration, getOrchestration } from '../server/repos/research.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
-import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
+import { getMissionByOrchestration, launchMission, linkMission } from '../server/repos/russellMissions.ts';
+import { closeRound, listRounds, openRound } from '../server/repos/cashDiscovery.ts';
 import {
   JUDGE_SCREEN_EVENT,
   resumeJudgeParkedPackets,
@@ -93,6 +94,31 @@ describe('judge-round screening', () => {
     const packetId = await parkedForNeed('an open need', 'OPEN');
     await resumeJudgeRound(packetId);
     expect(await screens(packetId)).toHaveLength(0);
+  });
+
+  it('records the screen of a packet whose discovery round already closed ABANDONED, and leaves the round row untouched', async () => {
+    // Production's path (server/services/cash/discovery.ts): a round closes
+    // ABANDONED the moment its mission parks. The screen documents why the
+    // parked packet is not resumed; it is not a fix for, and must not rewrite,
+    // the abandoned round, whose cause discovery.ts records on its own.
+    const packetId = await parkedForNeed('an abandoned round', 'RESOLVED');
+    const mission = await getMissionByOrchestration(packetId);
+    const { round } = await openRound({
+      projectId: t.project.id, cashModeId: 'csm_test', bucketId: `bucket-${packetId}`,
+      mechanism: 'test', round: 1, candidateId: mission!.candidateId!,
+    });
+    expect(await closeRound({ id: round.id, to: 'ABANDONED', found: 0 })).toBe(true);
+    const before = (await listRounds(t.project.id)).find((one) => one.id === round.id);
+
+    const result = await resumeJudgeRound(packetId);
+    expect(result.outcome).toBe('CONTINUED_ELSEWHERE');
+    const recorded = await screens(packetId);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ because: 'NEED_NOT_OPEN', why: result.reason });
+
+    const after = (await listRounds(t.project.id)).find((one) => one.id === round.id);
+    expect(after).toEqual(before);
+    expect(after?.state).toBe('ABANDONED');
   });
 
   it('counts what one sweep decided', async () => {
