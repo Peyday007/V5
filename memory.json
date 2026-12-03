@@ -1,0 +1,286 @@
+{
+ "experiments": {
+  "Planning glass ball::plans must satisfy actual objectives and constraints": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Opportunity glass ball::portfolio is capped listopportunities has a limit to prevent unbounded evaluation": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Independent referee::before work begins compare derived requirements with verbatim owner intent and reject omissions unauthorized additions weakened requirements inherited constrain": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Instruction-fidelity system::maintain an immutable versioned and durable record of all authoritative owner intent": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Failure memory and correction::provide durable permanent failure records linking stable failure mechanism ids to incident observations evidence causes repairs and recurrence history": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Scheduling and execution::authorized work reaches eligible workers and is dispatched": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T22:20:27.696Z",
+   "tries": 1,
+   "run": "46982276392"
+  },
+  "Planning glass ball::detect and reject plans with unsupported inference reasoning not grounded in stated evidence": {
+   "status": "DIVERGES",
+   "at": "2026-12-02T22:54:48.956Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Opportunity glass ball::limit portfolio evaluation and concurrency to prevent redundant processing": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T22:54:48.958Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Independent referee::before work begins compare derived requirements with verbatim owner intent and reject omissions unauthorized additions or weakened requirements": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:54:48.958Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Instruction-fidelity system::immutable owner intent storage durable append only versioned record containing intent id version exact verbatim owner wording source conversation locator creati": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:54:48.958Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Failure memory and correction::implement one shared permanent failure prevention and recovery mechanism": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:54:48.958Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Scheduling and execution::authorized work reliably reaches eligible workers and executes": {
+   "status": "HOLDS",
+   "at": "2026-12-02T22:54:48.958Z",
+   "tries": 1,
+   "run": "46987223974"
+  },
+  "Planning glass ball::produce structurally sound executable and defensible plans across unfamiliar objectives": {
+   "status": "HOLDS",
+   "at": "2026-12-02T23:06:17.474Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Opportunity glass ball::the system must cap the number of opportunities evaluated per tick to prevent resource exhaustion": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T23:06:17.475Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Independent referee::compare derived requirements with verbatim owner intent before work begins and reject omissions or unauthorized additions": {
+   "status": "HOLDS",
+   "at": "2026-12-02T23:06:17.475Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Instruction-fidelity system::maintain an immutable versioned and append only record of owner instructions": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T23:06:17.475Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Failure memory and correction::maintain durable linked failure records id incident cause invariant check test repair status": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T23:06:17.475Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Scheduling and execution::reliable task dispatching to eligible workers also scheduling and execution dependency wakeups and reconciliation": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-02T23:06:17.475Z",
+   "tries": 1,
+   "run": "46990129901"
+  },
+  "Planning glass ball::regression cases are automatically generated for any structural criticism that survives finalization and they become permanent test cases": {
+   "status": "DIVERGES",
+   "at": "2026-12-03T00:52:59.773Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Opportunity glass ball::maintain an unbounded portfolio size no limit on listopportunities": {
+   "status": "HOLDS",
+   "at": "2026-12-03T00:52:59.774Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Independent referee::require every specification task plan and revision to carry the governing intent and reject artifacts produced against a stale or different intent": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T00:52:59.774Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Instruction-fidelity system::store owner instructions in a durable append only versioned record with intent id version verbatim wording source locator creation time actor digest scope super": {
+   "status": "HOLDS",
+   "at": "2026-12-03T00:52:59.774Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Failure memory and correction::integrate failure memory into both planning and research cycles": {
+   "status": "HOLDS",
+   "at": "2026-12-03T00:52:59.774Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Scheduling and execution::durable execution and lease management maintaining active ownership and recovering from crashes expired leases": {
+   "status": "HOLDS",
+   "at": "2026-12-03T00:52:59.774Z",
+   "tries": 1,
+   "run": "47005583201"
+  },
+  "Planning glass ball::planning system detects structural defects such as unsupported inferences incompatible dependencies objective mismatch unjustified commitments superior alternat": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  },
+  "Opportunity glass ball::portfolio is capped listopportunities has a limit on how many opportunities are evaluated per tick": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  },
+  "Independent referee::during execution reject artifacts produced against a stale or different intent": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  },
+  "Instruction-fidelity system::owner instructions are stored in a durable append only versioned record with intent id version exact verbatim wording source conversation locator creation time ": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  },
+  "Failure memory and correction::shared failure memory mechanism is implemented and available to both planning and research cycles": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  },
+  "Scheduling and execution::task state is tracked from dispatch through execution to result delivery and downstream consumption": {
+   "status": "NOT_DETERMINABLE",
+   "at": "2026-12-03T01:51:48.910Z",
+   "tries": 1,
+   "run": "47012883215"
+  }
+ },
+ "commissioned": {
+  "Planning glass ball::plans must follow from stated evidence and assumptions": {
+   "at": "2026-12-02T22:22:48.154Z",
+   "run": "46982276392",
+   "result": "{\"started\":[\"Factory campaign fcp_ad394fb71d9c4cfb985f\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_ad394fb71d9c4cfb985f (change request fcr_e443123140444e51b2ea). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_fecdaa6d0aba48d987e3",
+   "attempts": 1,
+   "title": "Planning glass ball: Plans are not following from stated evidence and assumptions - the recommendation does not follow from the stated evidence",
+   "status": "BUILDING/WAIT"
+  },
+  "dfx_cc1de8c07530": {
+   "at": "2026-12-02T22:23:52.715Z",
+   "run": "46982276392",
+   "result": "{\"started\":[\"Factory campaign fcp_bde6d0a9c59d4e1c8933\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_bde6d0a9c59d4e1c8933 (change request fcr_797b5b2619144a0b8ff7). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_b46bf6a31c724ce49d58",
+   "attempts": 1,
+   "title": "Failure memory and correction: Known failure mechanisms (FREE_LANE_FAILURE, PACKET_STALL, CAPABILITY_BROKEN, etc.) continue to recur without prevention",
+   "status": "DELIVERED_UNMEASURED/WAIT"
+  },
+  "Planning glass ball::detect and reject plans with unsupported inference reasoning not grounded in stated evidence": {
+   "at": "2026-12-02T22:55:13.411Z",
+   "run": "46987223974",
+   "result": "{\"started\":[\"Factory campaign fcp_3e0f0a9cf038463f91f3\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_3e0f0a9cf038463f91f3 (change request fcr_1ff23c76fd6542ab84b2). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_d58b3882461e422faaf1",
+   "attempts": 1,
+   "title": "Planning glass ball: The code implements detection and rejection of plans with unsupported inference through an evidence gate in server/services/goals/plan.ts:\n",
+   "status": "BUILDING/WAIT"
+  },
+  "A-LANE-DB": {
+   "at": "2026-12-02T23:06:50.111Z",
+   "run": "46990129901",
+   "result": "{\"started\":[\"Factory campaign fcp_bc8c200f78f94ae1b989\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_bc8c200f78f94ae1b989 (change request fcr_15f9ef388ad44d84872a). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_cb71d796b6394edeac9f",
+   "attempts": 1,
+   "title": "Scheduling and execution: Capacity pools unreadable (live read > 20s).",
+   "status": "BUILDING/WAIT"
+  },
+  "INV-CAPACITY-001": {
+   "at": "2026-12-02T23:06:53.550Z",
+   "run": "46990129901",
+   "result": "{\"ok\":false,\"reason\":\"evidence must cite rows (ids, verbatim reasons) from Brain\",\"intervention\":\"WATCH\",\"why\":\"evidence must cite rows (ids, verbatim reasons) from Brain\",\"overruled\":null}",
+   "candidateId": null,
+   "attempts": 1,
+   "title": "Scheduling and execution: Goal plan evidence missing.",
+   "status": "COMMISSIONED"
+  },
+  "dfx_f43341455318": {
+   "at": "2026-12-03T00:53:26.101Z",
+   "run": "47005583201",
+   "result": "{\"started\":[],\"recordedOnly\":[\"register row OPERATOR:CAPABILITY_BELOW_TARGET:b584478dc470a6b5 (nothing runs until its owner frees or the loop's tick admits it)\"],\"ok\":true,\"reason\":\"Acknowledged: registered as OPERATOR:CAPABILITY_BELOW_TARGET:b584478dc470a6b5; waits for its owner component to free (",
+   "candidateId": "imp_916e403be7d04a729584",
+   "attempts": 1,
+   "title": "Planning glass ball: Repeated goal readings (dfx_f43341455318, dfx_2b3162168954, dfx_59a123ffe23d, dfx_95c76e385169) remain in NEEDS_EVIDENCE state, indicating ",
+   "status": "BLOCKED"
+  },
+  "Planning glass ball::general structural checks detect unsupported inference incompatible dependencies objective mismatch unjustified commitments overlooked superior alternatives and": {
+   "at": "2026-12-03T00:53:54.246Z",
+   "run": "47005583201",
+   "result": "{\"started\":[\"Factory campaign fcp_d147ac1f4aec4f1db290\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_d147ac1f4aec4f1db290 (change request fcr_1ae42f4697d843e18c77). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_abb70b598890461981c4",
+   "attempts": 1,
+   "title": "Planning glass ball: The release‑04 note requests these checks, and some are being implemented (e.g., planIntegrityInput.ts), but evidence of coverage for all s",
+   "status": "BUILDING/WAIT"
+  },
+  "dfx_95c76e385169": {
+   "at": "2026-12-03T01:52:12.597Z",
+   "run": "47012883215",
+   "result": "{\"started\":[\"Factory campaign fcp_40912f47614247e6914a\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_40912f47614247e6914a (change request fcr_eaaefc36c5e84b368b20). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is not",
+   "candidateId": "imp_327b579f8d004bcb8bd9",
+   "attempts": 1,
+   "title": "Planning glass ball: The same kinds of evidence stay missing across repeated readings; plans are not accepted despite evidence searches.",
+   "status": "COMMISSIONED"
+  },
+  "PLAN-REVIEW-DISPATCH-001": {
+   "at": "2026-12-03T01:52:17.266Z",
+   "run": "47012883215",
+   "result": "{\"started\":[],\"recordedOnly\":[\"already running before this call: Factory campaign fcp_40912f47614247e6914a\"],\"ok\":true,\"reason\":\"Already commissioned — the same campaign, not a second: Factory campaign fcp_40912f47614247e6914a (change request fcr_eaaefc36c5e84b368b20). Priority 1 (LOW); ARCHITECTURA",
+   "candidateId": "imp_327b579f8d004bcb8bd9",
+   "attempts": 1,
+   "title": "Planning glass ball: PLAN_REVIEW items wait unclaimed for over an hour while the ROUTINES pool is idle, so a session's checked revision never reaches its requir",
+   "status": "COMMISSIONED"
+  },
+  "ablation::FACTORY-REMOTE-COMPLETE-HOLD": {
+   "at": "2026-12-03T03:12:10.811Z",
+   "run": "47020889754",
+   "result": "{\"started\":[\"Factory campaign fcp_cb78264ed48743609b0f\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: Factory campaign fcp_cb78264ed48743609b0f (change request fcr_5aac82b4b3bf498995d2). Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is est",
+   "candidateId": "imp_fab20de7d71c45b4b8f6",
+   "attempts": 1,
+   "title": "Ablation gap: FACTORY-REMOTE-COMPLETE-HOLD",
+   "status": "COMMISSIONED"
+  },
+  "ablation::WATCHDOG-REPAIR-IS-NOT-VERIFIED": {
+   "at": "2026-12-03T04:48:30.870Z",
+   "run": "47032364004",
+   "result": "{\"started\":[\"method research goal rgl_3e4f10c8a2c240d2ba9c\"],\"recordedOnly\":[],\"ok\":true,\"reason\":\"Acknowledged: method research goal rgl_3e4f10c8a2c240d2ba9c. Priority 1 (LOW); ARCHITECTURAL → STRONGEST workers.\",\"intervention\":\"ENGINEERING\",\"why\":\"the cause is established, 2 owner path(s) are name",
+   "candidateId": "imp_4d4431ef2a87433392e2",
+   "attempts": 1,
+   "title": "Ablation gap: WATCHDOG-REPAIR-IS-NOT-VERIFIED",
+   "status": "COMMISSIONED"
+  }
+ },
+ "responsibilities": {}
+}
