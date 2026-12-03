@@ -126,6 +126,59 @@ describe('assessing the canonical Postgres suite (pure)', () => {
     expect(b.firstFailedSha).toBe('b2');
     expect(b.breaking).toMatchObject({ pr: 31 });
   });
+
+  // R1-SHARD-IDENTITY-UNSTABLE. vitest assigns files to `--shard=N/8` by hashed position in blocks of
+  // ceil(files/8), so adding any test file moves others between shards: a shard is no identity across commits.
+  const shard = (n: number): string => `The whole suite, against Postgres (shard ${n}/8) (no failing test named)`;
+
+  it('a red shard that names no test (a job timeout) never excludes a test, so a later named failure is not blamed on the next merge', () => {
+    // 2026-12-02 mix: run 2's shard 3 hit the 30 s timeouts and named nothing; tests/coordinator.test.ts may have been
+    // in it. Run 3 (a merge that only added a test file, moving shard boundaries) names tests/coordinator.test.ts.
+    const v = assessReleaseLane({
+      runs: [
+        run(1, 'a1', 'success', 0, 'Merge pull request #50 from x/a'),
+        run(2, 'b2', 'failure', 10, 'Merge pull request #51 from x/b', 'author-51'),
+        run(3, 'c3', 'failure', 20, 'Merge pull request #52 from x/adds-a-test-file', 'author-52'),
+      ],
+      failures: { 2: [shard(3)], 3: ['tests/coordinator.test.ts'] },
+    });
+    const b = v.breakages.find((x) => x.tests.includes('tests/coordinator.test.ts'))!;
+    expect(b.lastPassedSha).toBe('a1');
+    expect(b.breaking).toBeNull();
+    expect(b.candidates.map((c) => c.pr)).toEqual([51, 52]);
+    // Named on one commit only: not proven deterministic, so it is not claimed to be.
+    expect(b.classification).toBe('FIRST_FAILURE');
+  });
+
+  it('the same shard name failing on consecutive commits is not the same test, so it is never classified deterministic', () => {
+    const v = assessReleaseLane({
+      runs: [
+        run(1, 'a1', 'success', 0, 'Merge pull request #60 from x/a'),
+        run(2, 'b2', 'failure', 10, 'Merge pull request #61 from x/b'),
+        run(3, 'c3', 'failure', 20, 'Merge pull request #62 from x/c'),
+      ],
+      failures: { 2: [shard(5)], 3: [shard(5)] },
+    });
+    expect(v.state).toBe('RED');
+    expect(v.breakages.every((b) => b.classification === 'FIRST_FAILURE')).toBe(true);
+  });
+
+  it('deterministic is decided per test: a flake in one shard beside a real breakage in another is not merged into it', () => {
+    const v = assessReleaseLane({
+      runs: [
+        run(1, 'a1', 'success', 0, 'Merge pull request #70 from x/a'),
+        run(2, 'b2', 'failure', 10, 'Merge pull request #71 from x/b', 'author-71'),
+        run(3, 'c3', 'failure', 20, 'Merge pull request #72 from x/c'),
+      ],
+      failures: { 2: ['tests/coordinator.test.ts', shard(2)], 3: ['tests/coordinator.test.ts', 'tests/dispatchTickStuck.test.ts'] },
+    });
+    const byTest = Object.fromEntries(v.breakages.flatMap((b) => b.tests.map((t) => [t, b])));
+    expect(byTest['tests/coordinator.test.ts']!.classification).toBe('DETERMINISTIC');
+    expect(byTest['tests/coordinator.test.ts']!.breaking).toMatchObject({ pr: 71, author: 'author-71' });
+    // dispatchTickStuck may have been in run 2's unnamed shard 2, so the range widens — but it was named once only.
+    expect(byTest['tests/dispatchTickStuck.test.ts']!.classification).toBe('FIRST_FAILURE');
+    expect(byTest['tests/dispatchTickStuck.test.ts']!.breaking).toBeNull();
+  });
 });
 
 // ------------------------------------------------------------------------------------------------- journey
