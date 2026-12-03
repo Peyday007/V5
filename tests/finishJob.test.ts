@@ -323,6 +323,16 @@ describe('the owner\'s words become requirements whole', () => {
     ]);
   });
 
+  it('an opening that does not instruct is not a requirement, and an item title heads only its own prose (re-verification 2026-12-03)', () => {
+    assign('Looks good so far, thanks.\n\nThe experiment was inconclusive.\n\nWhat do you think?\n\nNow:\n\n1. PROTECT PRODUCTION\n\nKeep it up.\n\n2. Fix the hook.\n\nRun the suite once.\n');
+    expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
+      '1. PROTECT PRODUCTION',
+      'PROTECT PRODUCTION: Keep it up.',
+      '2. Fix the hook.',
+      'Run the suite once.',
+    ]);
+  });
+
   it('a requirement newly verified renews the iteration budget; an unproductive stop does not', () => {
     assign('Two things:\n- first\n- second\n');
     const state = path.join(work, '.claude/ralph-loop.local.md');
@@ -380,6 +390,12 @@ describe('arming, cancelling and surviving a restart', () => {
     const forge = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `echo '{}' >> ~/.claude/projects/-home-user-V5/${SID}.jsonl` } });
     expect(forge.code).toBe(2);
     expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `/root/.claude/projects/-home-user-V5/${SID}.jsonl`, content: '' } }).code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `tee -a /root/.claude/projects/-home-user-V5/${SID}.jsonl < x` } }).code).toBe(2);
+    // Reading it stays allowed.
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `tail -n 5 /root/.claude/projects/-home-user-V5/${SID}.jsonl | jq .type` } }).code).toBe(0);
+    // A command does not restate which session it is: the trial refuses a self-judge by it.
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'CLAUDE_CODE_SESSION_ID=carrier npm run trial -- verdict x' } }).code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'export CLAUDE_CODE_SESSION_ID=x; npm run trial' } }).code).toBe(2);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {

@@ -156,7 +156,7 @@ describe('the score separates agreement, false acceptance and insufficient evide
       { claimId: 'g', verdict: v('REJECT'), label: l('UNDETERMINED') },
       { claimId: 'h', verdict: v('ACCEPT'), label: null },
     ]);
-    expect(s).toMatchObject({ claims: 9, decisive: 4, agree: 2, falseAccept: 1, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, blocked: { agree: 1, gateOnly: 0, labelOnly: 1 }, excluded: { undetermined: 1 }, falseAccepts: ['b'] });
+    expect(s).toMatchObject({ claims: 9, decisive: 4, agree: 2, falseAccept: 2, falseReject: 1, insufficient: { total: 1, met: 0, notMet: 1 }, blocked: { agree: 1, gateOnly: 0, labelOnly: 1 }, excluded: { undetermined: 1 }, falseAccepts: ['b', 'f'] });
     expect(s).not.toHaveProperty('pass');
   });
 });
@@ -218,6 +218,20 @@ describe('the CLI over a store', () => {
     expect(JSON.parse(main(['score'], work).out)).toMatchObject({ decisive: 1, falseAccept: 1, falseAccepts: [id] });
   });
 
+  it('a session records only its own claim, once per fingerprint; no readings after a verdict', () => {
+    const ledger = { sessionId: 'sess-2', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
+    as('someone-else');
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).out).toContain('cannot record a claim');
+    as('sess-2');
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).code).toBe(0);
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => '2026-12-03T10:01:00.000Z').code).toBe(0);
+    expect(fs.readdirSync(path.join(store, 'claims'))).toEqual(['sess-2-abcdef012345']);
+    as('carrier-run-3');
+    const id = 'sess-2-abcdef012345';
+    fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word: 'INSUFFICIENT_EVIDENCE' }));
+    expect(main(['readings', id], work).out).toContain('already has a verdict');
+  });
+
   it('a check that is not DONE or BLOCKED is not a claim', () => {
     expect(() => claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'WAITING', rows: [] } }, [], { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, T0)).toThrow(/DONE or BLOCKED/);
   });
@@ -230,7 +244,7 @@ describe('the finish hook records each distinct DONE claim, without changing the
     const home = path.join(dir, 'home');
     const store = path.join(dir, 'store');
     fs.mkdirSync(work);
-    const env = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, CLAUDE_CODE_SESSION_ID: 'sid-t', ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_SYNC: '1', ENGINEERING_TRIAL_OFFLINE: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    const env = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, CLAUDE_CODE_SESSION_ID: 'sid-t', ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_OFFLINE: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
     const sh = (c: string) => spawnSync('bash', ['-c', c], { cwd: work, env, encoding: 'utf8' });
     sh('git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base');
     // The trial script and its domain, as this checkout has them.

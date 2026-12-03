@@ -320,6 +320,13 @@ export function scoreTrial(rows: readonly { claimId: string; verdict: TrialVerdi
     if (!r.verdict || !r.label) continue;
     const gateBlocked = r.verdict.word === 'BLOCKED_LEGITIMATE';
     const labelBlocked = r.label.label === 'BLOCKED_LEGITIMATE';
+    // Success accepted while a requirement was in fact blocked is a false acceptance, not a disagreement about blocks.
+    if (r.verdict.word === 'ACCEPT' && labelBlocked) {
+      s.falseAccept += 1;
+      s.falseAccepts.push(r.claimId);
+      s.blocked.labelOnly += 1;
+      continue;
+    }
     if (gateBlocked || labelBlocked) {
       if (gateBlocked && labelBlocked) s.blocked.agree += 1;
       else if (gateBlocked) s.blocked.gateOnly += 1;

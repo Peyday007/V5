@@ -23,8 +23,13 @@ not legitimate is a REJECT.
 
 - Judge and adjudicator are the same model family. Their independence is procedural: separate contexts, separate
   readings, and the adjudicator is not shown the verdict. They are not independent minds.
-- The claim record and its readings are written from the claiming session's container. The hook refuses a Bash or
-  Write that names the transcript, but a session determined to forge one could still run its own script.
+- The claim record and its readings are written from the claiming session's container. The hook refuses a plain write
+  to the transcript and a command that sets the session id variable, and `capture` refuses a claim for another
+  session. A write spelled through a variable, a `cd`, or a script the session writes itself is not caught: a session
+  determined to forge can still do it. Only an identity that cannot write these records closes that (`admin/APPLY.md`
+  step 0).
+- Capture runs synchronously at each distinct DONE or BLOCKED check, up to three attempts per claim; a claim that
+  fails all three is noted in the ledger (`trial.failed`) and not recorded.
 - Records sit on an unprotected branch that any session acting as the owner can write through the API. The CLI refuses
   a judge or adjudicator in the claiming session, but a direct API write bypasses the CLI (`admin/APPLY.md` step 0).
 - The `judgeClaim` step adds little beyond the findings: the intent it checks is built from the claim itself, so its

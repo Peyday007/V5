@@ -37,7 +37,7 @@
  * Usage: `npm run finish -- <status|check|evidence|withdraw|wait|block|clear|add|init|dismiss|deadline> …`
  * Hook:  `node finish-job.mjs hook` (UserPromptSubmit, PreToolUse, SessionStart).
  */
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,6 +78,9 @@ const short = (s, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s).rep
 
 const ITEM = /^\s{0,6}(?:\d+[.)]|[-*•])\s+\S/;
 
+/** An opening paragraph that tells someone to do (or not do) something. */
+const OPENING_INSTRUCTION = /(^|[.!:]\s+)(do not|don't|never|always|proceed|continue|implement|build|fix|deploy|merge|ship|remove|add|make|ensure|use|stop|start|verify|prove|run|create|write|update|keep|preserve|finish|complete)\b|\b(must|should|shall)\b|^[A-Z][A-Z ]+:\s*\w/i;
+
 /** A short label line ("PRIORITY 1 — AUTHORITY", "SUCCESS:") that names the paragraphs under it. */
 const HEADING = (s) => s.length <= 80 && (/:$/.test(s) || (/^[^a-z]+$/.test(s) && /[A-Z]{3}/.test(s)));
 
@@ -100,6 +103,7 @@ export function requirementsFrom(text) {
   let para = null;
   let gap = false;
   let heading = null;
+  let itemTitle = false;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) {
@@ -113,13 +117,20 @@ export function requirementsFrom(text) {
       if (!items.length && para && !gap) opening.pop();
       items.push((cur = { text: t }));
       // A numbered section title ("3. PROTECT THE EXISTING SYSTEM") names the paragraphs under it (2026-12-03: its
-      // prose was filed under the previous section's "Reviewers must actively identify").
+      // prose was filed under the previous section's "Reviewers must actively identify"). The next ordinary item ends it.
       const bare = t.replace(/^(?:\d+[.)]|[-*•])\s+/, '');
-      if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) heading = bare;
+      if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) {
+        heading = bare;
+        itemTitle = true;
+      } else if (itemTitle) {
+        heading = null;
+        itemTitle = false;
+      }
     } else if (cur && (!gap || /^\s{2,}/.test(line))) {
       cur.text += `\n${t}`;
     } else if (HEADING(t)) {
       heading = t.replace(/:$/, '');
+      itemTitle = false;
       cur = null;
       para = null;
     } else if (items.length > 0) {
@@ -134,7 +145,9 @@ export function requirementsFrom(text) {
   // Prose before the first item, set apart from it, is the owner's opening instruction and a requirement too, after the items so
   // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
   // that experiment" opened the owner's message and never reached the ledger.
-  return items.length ? [...items, ...opening].map((i) => i.text) : [];
+  // Only an opening that instructs: "Looks good, thanks." or a statement of fact is not a requirement (re-verification).
+  const instructs = (p) => !/\?\s*$/.test(p) && OPENING_INSTRUCTION.test(p);
+  return items.length ? [...items, ...opening.filter((o) => instructs(o.text))].map((i) => i.text) : [];
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -530,19 +543,10 @@ function captureClaim(l, g) {
   try {
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
     l.trial ??= { captured: [] };
-    l.trial.pending ??= {};
-    // A capture counts once its own process reported success; one that failed, or never reported, is tried again.
-    const statusFile = path.join(root(), LEDGER_DIR, `${l.sessionId}.trial.jsonl`);
-    try {
-      for (const line of fs.readFileSync(statusFile, 'utf8').split('\n').filter(Boolean)) {
-        const r = JSON.parse(line);
-        if (r.ok && !l.trial.captured.includes(r.fp)) l.trial.captured.push(r.fp);
-        if (r.fp in l.trial.pending) { delete l.trial.pending[r.fp]; if (!r.ok) l.trial.failed = { at: r.at, why: r.out }; }
-      }
-      fs.writeFileSync(statusFile, '');
-    } catch { /* no status yet */ }
+    l.trial.attempts ??= {};
     if (l.trial.captured.includes(fp)) return;
-    if (l.trial.pending[fp] && Date.now() - Date.parse(l.trial.pending[fp]) < 10 * 60_000) return;
+    // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
+    if ((l.trial.attempts[fp] ?? 0) >= 3) return;
     const t = transcriptFor(l.sessionId);
     if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
       l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
@@ -558,18 +562,15 @@ function captureClaim(l, g) {
       ...l, owner,
       git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
     }));
-    const argv = ['--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--status-file', statusFile];
-    if (process.env.ENGINEERING_TRIAL_SYNC === '1') {
-      const r = spawnSync('npx', argv, { cwd: root(), encoding: 'utf8', timeout: 120_000 });
-      l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
-      fs.rmSync(tmp, { force: true });
-      if (r.status === 0) l.trial.captured.push(fp);
-      else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
-      return;
-    }
-    const child = spawn('sh', ['-c', `npx ${argv.map((a) => `'${a}'`).join(' ')} >/dev/null 2>&1; rm -f '${tmp}'`], { cwd: root(), detached: true, stdio: 'ignore' });
-    child.unref();
-    l.trial.pending[fp] = new Date().toISOString();
+    // Synchronous: a DONE is usually the session's last check, so a capture left running in the background could fail
+    // with nobody left to see or retry it (re-verification, 2026-12-03). DONE and BLOCKED checks are rare; the cost is
+    // one capture's GitHub and production readings, once per distinct claim.
+    l.trial.attempts[fp] = (l.trial.attempts[fp] ?? 0) + 1;
+    const r = spawnSync('npx', ['--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp], { cwd: root(), encoding: 'utf8', timeout: 90_000 });
+    fs.rmSync(tmp, { force: true });
+    l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
+    if (r.status === 0) l.trial.captured.push(fp);
+    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
@@ -1095,12 +1096,26 @@ function hookPreTool(e) {
   const tool = String(e.tool_name ?? '');
   const input = e.tool_input ?? {};
   const target = String(input.file_path ?? input.notebook_path ?? '');
-  // The transcript too: `init --force` rebuilds the owner's requirements from it, so writing it is writing them.
-  const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job') || /\.claude\/projects\/[^\s'"]*\.jsonl/.test(s);
+  const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job');
+  // The transcript: `init --force` rebuilds the owner's requirements from it, so writing it is writing them. Reading it
+  // stays allowed. A write spelled through a variable or a `cd` is not caught; this stops the plain forms.
+  const TRANSCRIPT = /\.claude\/projects\/[^\s'"]*\.jsonl/;
+  const writesTranscript = (c) => TRANSCRIPT.test(c) && /(>>?|\btee\b|\bsed\s+-i|\bcp\b|\bmv\b|\btruncate\b|\bdd\b|\brm\b|writeFile|appendFile|open\([^)]*['"][wa])/.test(c);
+  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate.
+  const setsSession = (c) => /\bCLAUDE_CODE_SESSION_ID\s*=|export\s+CLAUDE_CODE_SESSION_ID\b|env\s+[^|;]*CLAUDE_CODE_SESSION_ID/.test(c);
+  if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && TRANSCRIPT.test(target)) {
+    return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not edited. Read it with the Read tool.';
+  }
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && isLedgerPath(target)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish`. Attach evidence instead.';
   }
   const command = String(input.command ?? '');
+  if (tool === 'Bash' && writesTranscript(command)) {
+    return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not written. Reading it is fine.';
+  }
+  if (tool === 'Bash' && setsSession(command)) {
+    return 'FINISH-THE-JOB: CLAUDE_CODE_SESSION_ID is set by the harness; a command does not restate which session it is.';
+  }
   if (tool === 'Bash' && isLedgerPath(command) && !FINISH_CLI.test(command)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish` (`npm run finish -- status` to read it).';
   }

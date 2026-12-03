@@ -15,3 +15,7 @@
 /docs/engineering-trial/                 @Peyday007
 /package.json                            @Peyday007
 /.claude/skills/finish-the-job/          @Peyday007
+/.github/actions/                        @Peyday007
+/CLAUDE.md                               @Peyday007
+/tests/finishJob.test.ts                 @Peyday007
+/tests/engineeringTrial.test.ts          @Peyday007

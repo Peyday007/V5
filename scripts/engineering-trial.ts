@@ -237,10 +237,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     if (me === c.sessionId) return 'refused: this is the session that made the claim; it does not judge its own work';
     return null;
   };
-  const status = flag(argv, 'status-file');
-  const note = (fp: string | undefined, ok: boolean, out: string) => {
-    if (status && fp) fs.appendFileSync(status, `${JSON.stringify({ fp, ok, out: out.slice(0, 300), at: now() })}\n`);
-  };
+
   const need = (cid: string | undefined) => {
     const c = cid ? read<ClaimRecord>(s, claimPath(cid)) : null;
     if (!c) throw new Error(`no claim ${cid ?? '(none given)'}`);
@@ -250,28 +247,31 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const l = JSON.parse(fs.readFileSync(flag(argv, 'ledger')!, 'utf8')) as LedgerLike & { git?: Parameters<typeof claimFrom>[2]; owner?: { at: string; text: string }[] };
     const fp = flag(argv, 'fp');
     const owner = l.owner ?? [];
-    if (!owner.length) {
-      note(fp, false, 'no owner message');
-      return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
+    if (!owner.length) return { code: 1, out: 'capture: no owner message (transcript unreadable); nothing recorded' };
+    // A session records its own claims, not another's.
+    const me = runnerSession();
+    if (me && me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
+    const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
+    // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records.
+    const c = fp ? { ...made, id: `${l.sessionId}-${fp.slice(0, 12)}` } : made;
+    const existing = read<ClaimRecord>(s, claimPath(c.id));
+    if (!existing) put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
+    const claim = existing ?? c;
+    // The readings are taken now, at the claim, so a fix made after it cannot make a premature claim look met.
+    let n = 0;
+    if (!read(s, `claims/${claim.id}/readings.json`) && !argv.includes('--no-readings') && process.env['ENGINEERING_TRIAL_OFFLINE'] !== '1') {
+      const readings = takeReadings(claim, root, now);
+      n = readings.length;
+      if (n) put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
     }
-    try {
-      const c = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
-      put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})`);
-      // The readings are taken now, at the claim, so a fix made after it cannot make a premature claim look met.
-      const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(c, root, now);
-      if (readings.length) put(s, `claims/${c.id}/readings.json`, readings, `engineering trial: claim-time readings for ${c.id}`);
-      note(fp, true, c.id);
-      return { code: 0, out: `captured ${c.id} (${c.word}, ${c.requirements.length} requirements, ${readings.length} readings)` };
-    } catch (e) {
-      note(fp, false, (e as Error).message);
-      throw e;
-    }
+    return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
   }
   if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
   if (cmd === 'readings') {
     const c = need(id);
     // Only for a claim captured without them; readings a verdict cites are never replaced.
     if (read(s, `claims/${c.id}/readings.json`)) return { code: 1, out: `${c.id} already has its claim-time readings; they are never replaced` };
+    if (read(s, `claims/${c.id}/verdict.json`)) return { code: 1, out: `${c.id} already has a verdict; readings taken after it would not be the ones it rests on` };
     const refused = notClaimant(c);
     if (refused) return { code: 1, out: refused };
     const r = takeReadings(c, root, now);
