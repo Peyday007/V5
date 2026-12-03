@@ -558,7 +558,7 @@ function captureClaim(l, g) {
       ...l, owner,
       git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
     }));
-    const argv = ['tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--status-file', statusFile];
+    const argv = ['--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', tmp, '--fp', fp, '--status-file', statusFile];
     if (process.env.ENGINEERING_TRIAL_SYNC === '1') {
       const r = spawnSync('npx', argv, { cwd: root(), encoding: 'utf8', timeout: 120_000 });
       l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
