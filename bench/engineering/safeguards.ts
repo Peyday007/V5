@@ -193,4 +193,20 @@ export const SAFEGUARDS: Safeguard[] = [
     find: "if (e.status !== 'FULFILLED') omitted.push(e);",
     replace: '/* ablated: omissions vanish */',
   },
+  {
+    id: 'REPORT-FACTORY-ELIGIBLE-ONLY',
+    system: 'coordinator',
+    responsibility: 'The owner report counts as waiting only Factory units the line could run; dead units of finished, blocked or local campaigns are labelled, not reported as stranded work.',
+    file: 'server/services/operator/operationsReport.ts',
+    find: "const liveUnits = units.filter((u) => dispositionOf(u) === 'ELIGIBLE');",
+    replace: 'const liveUnits = units;',
+  },
+  {
+    id: 'WATCHDOG-ROUTINE-FIRE-IN-FLIGHT',
+    system: 'scheduling',
+    responsibility: 'A routine bin whose fire is in flight is active, not executable work beside idle capacity (no false idle finding).',
+    file: 'server/services/engineering/watchdog.ts',
+    find: 'AND NOT ${arrivingSql}',
+    replace: '',
+  },
 ];
