@@ -36,6 +36,6 @@
 ## Why the funnel did not run (FACT, code)
 - `russell/loop.ts:1058` → `throttleUnderPressure('research-funnel')` (`db/pressure.ts:234`).
 - Under SHEDDING, **one goal per 20 minutes**, stalest first (`researchOperation.ts:1050`), across **every** live targeted goal, evaluation goals included.
-- So under sustained pressure the cadence per goal is (number of live targeted goals) × 20 min. With dozens of evaluation goals live, the owner's goal waits hours.
+- So under sustained pressure the cadence per goal is (number of live targeted goals) × 20 min. How many goals are live is not counted here (UNKNOWN). The owner's goal had waited 4 h 38 min by 11:16Z.
 - This is the M1 × M3 interaction: evaluation goals share production capacity with the owner's goals and are not priced or ordered differently.
 - F1 fixed it for the Routines lane only. Not changed here: ordering owner goals first would starve the held-out measurement, and that trade is the owner's call (`J-remaining-deficiencies.md`).

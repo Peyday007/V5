@@ -9,7 +9,7 @@
 |---|---|---|---|
 | **Where the planning chain failed** | Stage 1, reader: weekly hours read as a total; non-cash terms dropped. Stage 2: non-cash goals receive no work. Cash goals: research → qualified opening. | Stage 1: weekly hours **read correctly** (F4, demonstrated). Non-cash terms still dropped. Stage 2: **unchanged** (3/5 untouched). Cash goals: **unchanged**, stalled at research. | Yes. The same sentence was re-read on production. |
 | **Where the opportunity chain failed** | Prioritization: identical decision values; closed windows funded first. Handoff: evidence-complete openings deferred. Consumption 0. | Code fixed (F3). **Not observed**, because the funnel did not run after the deploy (see 6 h). Consumption still 0. | Not yet. Needs a post-deploy funnel pass. |
-| **Mechanisms corrected** | — | M1 instance (routing admission), M2 instance (owner-report unknowns), M5 instance (hours reader), M3 hottest read, M4 test selection, M6 instance (suspended workflows still running) | n/a |
+| **Mechanisms corrected** | — | M1 instance (routing admission), M2 instance (owner-report unknowns), M5 instance (hours reader), M6 instance (suspended workflows disabled, read back); **deployed, effect not measured:** M3 hottest read (F5), M4 test selection (F6) | n/a |
 | **Historical failures contained** | MG-06: 1,192 intents blocked NO_SURFACE; Routines 0/12 running | **7** blocked; Routines **4/12 running** | **Yes. Demonstrated.** |
 | | MG-10: owner report "NO / none" from unread sections (11:00Z report, old code) | 12:00Z report: see 6 h observation | Pending |
 | **Outcomes independently demonstrated** | none in this operation | F1 (routing), F4 (reader), F7 (suspension enforced) | Yes |

@@ -247,6 +247,10 @@ async function read(): Promise<void> {
     ).catch((error: unknown) => [{ error: String((error as Error)?.message ?? error) }]);
     const plan = reading && !('error' in reading) ? reading : null;
     const report = plan ? planningReportLines(planningReport(plan as never, goal.dueAt ?? null)) : [];
+    // A goal with no cash target is planned by `goals/objectivePlan.ts` (G-1), not `readGoalPlan`: read its stored
+    // reading too, as `readGoalPlanSummary` does, or an evaluation reports "no plan" for a goal that has one.
+    const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+    const objectiveReading = goal.target ? null : await latestObjectiveReading(goal.id).catch((error: unknown) => ({ error: String((error as Error)?.message ?? error) }));
     const out = {
       project: project.id, goal: goal.id, objective: goal.intent || goal.title, resources: goal.target?.resources ?? null, limits: goal.target ? { capitalCeilingCents: goal.target.capitalCeilingCents, hoursCeiling: goal.target.hoursCeiling } : null, createdAt: goal.createdAt, readMs: Date.now() - started,
       error: reading && 'error' in reading ? reading.error : null,
@@ -259,6 +263,7 @@ async function read(): Promise<void> {
             steps: (plan as unknown as Record<string, unknown>)['steps'] ?? (plan as unknown as Record<string, unknown>)['planSteps'] ?? null,
           })
         : null,
+      objectivePlan: objectiveReading ? clip(objectiveReading) : null,
       openings: cards,
       research,
       ideas,
