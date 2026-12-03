@@ -9,8 +9,11 @@
  *
  * Investigation (recorded so the next reader does not re-derive it): the cited evidence, Goals run 46995734237, is the
  * post-Deploy `goals check` (.github/workflows/goals.yml -> scripts/goals.ts). It printed `GOALS: INTEGRITY FAILED`
- * because the check's 26-minute budget was spent on the first goal and the other twelve read "ERROR not reached"
- * (scripts/goals.ts, the INTEGRITY FAILED lines) — a time budget, not a structural check refusing or missing anything.
+ * because the check's 26-minute budget ran out: Goals job 143874492900 printed `INTEGRITY <goal> OK` for 29 goals, then
+ * `ERROR not reached: the check's 26-minute budget was spent on the goals before it` for the remaining 12, then
+ * `GOALS: INTEGRITY FAILED` (scripts/goals.ts:118-135). No goal that was read failed a structural check: it is a time
+ * budget, not a structural check refusing or missing anything. (The commit that introduced this file said "spent on the
+ * first goal and the other twelve"; that misstated the run and is corrected here.)
  */
 import { describe, expect, it } from 'vitest';
 import type { PlanRevisionInput } from '../server/domain/sessionPlanning.ts';
