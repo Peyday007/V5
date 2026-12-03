@@ -182,6 +182,52 @@ describe('the FREE_LANE row-path capacity read on a production-sized queue', () 
   });
 
   /*
+   * The recorded failure class, reproduced: on Postgres the ROUTINES pool's executable count (idleCounts,
+   * engineering/watchdog.ts) is one statement carrying the dispatcher's whole predicate — a dozen correlated
+   * subplans over bins, bin_events, bin_dispatch, work_items and the goal links. Its estimated cost on a
+   * production-sized queue is far above `jit_optimize_above_cost`, so the server JIT-compiles and optimizes every
+   * expression in it (~290 functions) before reading a row. Measured on this seed (4,000 bins, 2,600 items) at
+   * 905cee9 on Postgres 16 with its default settings, at a larger one (4,000 bins, 30,000 items, 100,000 bin
+   * events): the statement took ~3,400 ms, of which JIT was ~3,260 ms ("Optimization 1852 ms, Emission 1366 ms"),
+   * and ~104 ms with JIT off; brainUtilization end to end ~3,430 ms against ~159 ms. A per-read compile of seconds,
+   * paid on every pools read and growing with the predicate rather than the rows, under a contended database
+   * is the 20 s the operator measured. The plan the read's own connection would run is asserted to carry no JIT.
+   */
+  it.skipIf(!POSTGRES)('counts executable bins without compiling the statement on the backend production runs', async () => {
+    await getDb().run('ANALYZE bins', []);
+    await getDb().run('ANALYZE work_items', []);
+    await getDb().run('ANALYZE bin_events', []);
+    const jitAbove = Number((await getDb().get<{ jit_above_cost: string }>('SHOW jit_above_cost', []))?.jit_above_cost ?? 0);
+    const db = getDb();
+    const original = db.get;
+    const plans: Array<{ cost: number; jit: boolean }> = [];
+    // Explain the count where idleCounts issues it — the same async context, so the same connection and transaction,
+    // and so whatever session settings that read runs under.
+    db.get = (async (sql: string, params?: SqlParam[]) => {
+      if (/^\s*SELECT COUNT\(\*\) AS n FROM bins WHERE/.test(sql) && /DISPATCH_UNROUTED/.test(sql)) {
+        const rows = await original.call(db, `EXPLAIN (FORMAT JSON) ${sql}`, params) as Record<string, unknown> | undefined;
+        const raw = rows?.['QUERY PLAN'];
+        const root = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Array<{ Plan: { 'Total Cost': number }; JIT?: unknown }>;
+        plans.push({ cost: root[0]!.Plan['Total Cost'], jit: root[0]!.JIT !== undefined });
+      }
+      return original.call(db, sql, params);
+    }) as typeof db.get;
+    let counts: Awaited<ReturnType<typeof idleCounts>>;
+    const started = performance.now();
+    try {
+      counts = await idleCounts(new Date());
+    } finally {
+      db.get = original;
+    }
+    console.log(`idleCounts on Postgres: ${(performance.now() - started).toFixed(1)} ms, executable ${counts.executableWork}, plans ${JSON.stringify(plans)}, jit_above_cost ${jitAbove}`);
+    expect(plans).toHaveLength(1);
+    // The seed is in the regime the failure needs: the statement's estimated cost is past the JIT threshold.
+    expect(plans[0]!.cost).toBeGreaterThan(jitAbove);
+    expect(plans[0]!.jit).toBe(false);
+    expect(counts.executableWork).toBeGreaterThan(0);
+  }, 60_000);
+
+  /*
    * The recorded failure is the whole pools read (operationsReport readPoolsLive -> utilizationWithin ->
    * brainUtilization), not only the free lane's query: idleCounts, the free lane, the research slots, the Factory
    * line and the execution lifecycle run one after another, then the failure-memory verify. Each is timed on the
