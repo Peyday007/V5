@@ -162,6 +162,9 @@ export async function goalOfProject(projectId: string): Promise<string | null> {
   return rows.length === 1 ? rows[0]!.id : null;
 }
 
+/** The prefix every queue row's id carries (`enqueueWork`: `newId('wki')`). */
+const WORK_ITEM_ID_PREFIX = 'wki_';
+
 interface ContinuationView {
   status: string;
   actions: readonly { key: string; kind: string; state: string; dependency?: { kind: string; ref: string } }[];
@@ -172,11 +175,33 @@ interface ContinuationView {
  * waiting action on live work (R15), and outcome progress across the recorded passes (R23/R29).
  */
 export async function planningMonitoring(goalId: string, projectId: string, after: ContinuationView, now = Date.now()): Promise<void> {
-  const key = `${goalId}|${after.status}`;
+  /*
+   * The throttle skips re-reading unchanged rows, never a changed dependency: the work each waiting action stands on,
+   * and that work's state, are part of the key, as a changed contract is part of the terms check's. Keyed on the goal
+   * and status alone, a lease that expired out of attempts (R15) or a repair that pointed an action at new work went
+   * unchecked by the pass that saw it (OPERATOR:CAPABILITY_BELOW_TARGET:40f37b94da145ed0). Reading the states is one
+   * primary-key lookup of the waited-on items, only when there are any.
+   */
+  const { getDb } = await import('../../db/database.ts');
+  /*
+   * Only a queue row's id is judged against the queue. A settled research attempt is carried as a WORK_ITEM dependency
+   * whose ref is its research candidate (`rcn_…`, `planningContinuationOf`), which no work_items row can ever match:
+   * read as "missing", it was a false lost handoff on every pass that was not throttled away.
+   */
+  const refs = after.actions
+    .filter((a) => (a.state === 'WAITING' || a.state === 'IN_PROGRESS') && a.dependency?.kind === 'WORK_ITEM' && typeof a.dependency.ref === 'string' && a.dependency.ref.startsWith(WORK_ITEM_ID_PREFIX))
+    .map((a) => ({ actionKey: a.key, ref: a.dependency!.ref }));
+  const rows = refs.length
+    ? await getDb().all<{ id: string; state: string }>(`SELECT id, state FROM work_items WHERE id IN (${refs.map(() => '?').join(', ')})`, refs.map((r) => r.ref)).catch(() => null)
+    : [];
+  // An unreadable queue is not lost work: no pass is recorded rather than a false detection, and the memory stays out of the way.
+  if (rows === null) return;
+  const states = new Map(rows.map((r) => [r.id, r.state]));
+  const dependencies = refs.map((r) => `${r.actionKey}>${r.ref}=${states.get(r.ref) ?? 'missing'}`).sort().join(',');
+  const key = `${goalId}|${after.status}|${dependencies}`;
   if (now - (monitoredAt.get(key) ?? -Infinity) < MONITOR_RECHECK_MS) return;
   monitoredAt.set(key, now);
   await guarded({ cycle: 'PLANNING', entryPoint: 'MONITORING', goalId, projectId, operation: 'continue_planning' }, async () => {
-    const { getDb } = await import('../../db/database.ts');
     const items = await getDb().all<{ id: string; work_type: string; state: string; bin_id: string | null; payload: unknown }>(
       `SELECT id, work_type, state, bin_id, payload FROM work_items WHERE project_id = ? AND work_type IN ('PLAN_REVIEW', 'PLAN_VERIFY', 'PLAN_CONTINUE') AND state IN ('QUEUED', 'LEASED')`,
       [projectId],
@@ -185,10 +210,6 @@ export async function planningMonitoring(goalId: string, projectId: string, afte
       const p = (typeof r.payload === 'string' ? JSON.parse(r.payload || '{}') : (r.payload ?? {})) as { goalId?: string };
       return p.goalId === goalId;
     });
-    const refs = after.actions.filter((a) => (a.state === 'WAITING' || a.state === 'IN_PROGRESS') && a.dependency?.kind === 'WORK_ITEM').map((a) => ({ actionKey: a.key, ref: a.dependency!.ref }));
-    const states = refs.length
-      ? new Map((await getDb().all<{ id: string; state: string }>(`SELECT id, state FROM work_items WHERE id IN (${refs.map(() => '?').join(', ')})`, refs.map((r) => r.ref))).map((r) => [r.id, r.state]))
-      : new Map<string, string>();
     const { workstreamEventsOfKind } = await import('../../repos/register.ts');
     const history = (await workstreamEventsOfKind(goalId, 'PLANNING_CONTINUATION', '1970-01-01T00:00:00.000Z', 200)).filter((e) => e.detail['phase'] === 'STATE').reverse();
     return [
