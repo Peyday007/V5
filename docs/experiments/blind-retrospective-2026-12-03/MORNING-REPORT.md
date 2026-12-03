@@ -19,7 +19,8 @@ addendum:
 Overnight, under the addendum, the diagnosis's §11 experiment was run five ways. The forge run was then corrected
 after review.
 
-**None was decisive. The retrospective design cannot decide the question,** for two reasons:
+**None was decisive.** Depending on the labels, the results range from REFUTED to a weak, underpowered signal for the
+hypothesis (§2). **The retrospective design cannot decide the question,** for two reasons:
 - **The yardstick is wrong.** The experiment's yardstick was "the owner later corrected it". That does not separate
   claims that were met from claims nobody checked.
 - **§11's rule does not follow.** The diagnosis's own §11 rule ("refuted … the cause then lies elsewhere") does not
@@ -71,16 +72,19 @@ this session's summary. Their independence has limits:
 | verdict-blind relabel (`amended/blind-relabel/`) | same | four agent contexts that saw no verdict | 15 / 25 | 0.12 | REFUTED | 4 / 13, D 0.13, INCONCLUSIVE |
 | forge-only claim-time gate (`forge/`, amendment 2) | GitHub readings the gate gathered itself as of claim time, plus the session-derived scope line | adjudicated | 16 / 25 | −0.05 | REFUTED | 5 / 13, D −0.20, INCONCLUSIVE |
 | **forge gate, corrected after REVIEW-4** (`forge-corrected/`) | same, with post-claim fields stripped from 10 packets, re-judged | adjudicated, A03 → UNCLEAR | 15 / 25 | −0.03 | REFUTED | 4 / 13, D 0.00, INCONCLUSIVE |
+| **session-evidence judge (amendment 1) on the same corrected labels** | session's own tool output, claimed scope | adjudicated, A03 → UNCLEAR | 15 / 25 | 0.23 | **INCONCLUSIVE** | **4 / 13, R 1.00, A 0.46, D 0.46**, INCONCLUSIVE (n<8) |
 
 C and U are claims that the owner or a later record corrected, and claims nobody corrected. SUPPORTED needs D ≥ 0.40.
 
 **How to read the table.**
-- **Settled:** no run supports the idea that a judge working from what can be reconstructed after the fact separates
-  the claims you corrected from the ones nobody corrected.
-  - Among valid pairings of judge and labels, the highest D is 0.26 (session evidence, adjudicated labels, unqualified
-    subset with n=5).
-  - An invalid cross-pairing (pre-registered labels against the amendment-1 judge, which judged a different scope)
-    gives 0.40. So "no run reaches SUPPORTED" rests on the pairings being kept apart.
+- **Not settled either way.** No run reaches SUPPORTED, but the result swings with the labels.
+  - On the most-corrected labels (adjudicated, with A03 UNCLEAR), the scope-limited session-evidence judge is
+    INCONCLUSIVE overall (D 0.23), not REFUTED.
+  - On unqualified DONE claims it rejected all 4 corrected claims and accepted 6 of the 13 uncorrected ones. That is
+    D 0.46, above the SUPPORTED margin, but on 4 claims against a required 8.
+  - That is a weak, underpowered signal **for** the hypothesis, on the protocol's own question. It is not evidence
+    against it.
+  - The forge-only gate shows no separation (D about 0) because it refuses almost everything.
 - **On the question the protocol actually asks** (unqualified DONE claims), **every run is INCONCLUSIVE**. No run had
   8 corrected unqualified claims.
 - **The REFUTED results are fragile.** Under the verdict-blind labels, two changed labels or verdicts move the
@@ -89,11 +93,13 @@ C and U are claims that the owner or a later record corrected, and claims nobody
   amendment 1 is 28 of 43, kappa 0.34. A low D therefore cannot be told apart from noisy ground truth.
 - **What the forge gate showed:** reading only GitHub at claim time, it refused 38 of the 40 labelled claims (corrected
   run), including 24 of the 25 that nobody ever corrected.
+  - **The objective forge state behind those refusals:** a Deploy still running at the claim, a PR not yet merged or
+    not yet opened, failing shards (C15). In about 8 cases the only gap was a production reading that cannot be
+    reconstructed now.
+  - **What that means:** many claims were premature by the forge's own record, whether or not anyone noticed. That is
+    a fact about the claims, not a validation of the gate.
   - **The judge varies between runs.** D01 was ACCEPTed in the first run and REJECTed when re-judged, with nothing it
-    depended on changed. The objective forge state behind those refusals: a Deploy still running at
-  the claim, a PR not yet merged or not yet opened, failing shards (C15). In about 8 cases the only gap was a
-  production reading that cannot be reconstructed now. So many claims were premature by the forge's own record,
-  whether or not anyone noticed. That is a fact about the claims, not a validation of the gate.
+    depended on changed.
 - **The protocol's secondary check (`secondary-check/`).** Pre-registered run: for the 16 corrected claims, the judge's
   first divergence named the same deficiency the owner or record named in 6, a related one in 9, and a different one
   in 1.
@@ -104,6 +110,13 @@ C and U are claims that the owner or a later record corrected, and claims nobody
   verdict-blind relabel).
 - `REVIEW-3-MORNING-REPORT.md` found this report's first draft overstated and found the decisive run was this
   session's to do (answered by the forge run and this rewrite).
+- `REVIEW-4-VERIFY.md` checked the REVIEW-4 corrections. It found F8 uncorrected and three new errors:
+  - the A03 relabel had not been applied to the session-evidence score, which hid the D 0.23 and D 0.46 figures
+    above;
+  - the wrong workflow list in §7;
+  - a layout slip.
+
+  All three are corrected here.
 - `REVIEW-4.md` reviewed the forge run and the rewrite. It found 0 must-fix, 10 should-fix and 8 notes. The forge
   corrections came from it:
   - post-claim fields stripped;
@@ -156,7 +169,10 @@ Found tonight, unverified beyond this session's own observation:
   - **What it did not do:** it performed no assignment step.
 - **The fallback `trig_01Lq9PNymWxsG4nSgpd3Wi8v` is scheduled for 12:40Z.** Its prompt was updated at 11:38Z:
   - it now uses the newest branch commit time to tell whether this session is alive;
-  - it targets the amendment-2 steps.
+  - it targets the amendment-2 steps, all of which are now done.
+
+  So at 12:40Z it will find a fresh commit and a `- FINAL` line and stand down. Its takeover path was never
+  exercised (REVIEW-4 F8, not otherwise corrected).
 
   Its run had not happened when this report was written, so a real takeover was not exercised tonight.
 - **Interruptions:** this session's worker restarted twice, at about 09:15Z and 09:30Z.
@@ -187,8 +203,9 @@ Found tonight, unverified beyond this session's own observation:
 1. **Authorize, or decline, merging the experiment records into `production`.**
    - Merging will dispatch a production Deploy through `release-on-push.yml`, which has no docs-only exemption. Your
      07:53Z message forbids that without your say.
-   - The same merge's push also starts the Factory release, Engineering cycle, Evolution eval and AgentRx workflows,
-     as the 07:48 merge did.
+   - The push starts Release on push and the Postgres suite, then Deploy.
+   - After Deploy, a Factory release pass is always dispatched. The plan-integrity check and Evolution eval are
+     dispatched only if Deploy succeeds (REVIEW-4-VERIFY).
    - It would carry the corrected §11.
    - The branch must first be brought up to date with `production`; at 11:57Z it was five commits behind.
 2. **Decide whether to apply `staged/finish-job-subagent-rearm.patch`.** It changes the session's own verifier.

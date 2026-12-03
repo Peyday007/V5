@@ -195,9 +195,10 @@ owner-discovered deficiencies with the 11-02 baseline.
   - So "Refuted … the cause then lies elsewhere" does not follow from a failure to separate the two classes.
 - **The run fed the judge the wrong evidence.** It received the session's own tool output, not readings the evaluator
   gathered itself.
-- **What five runs gave:**
+- **What the runs gave:**
   - every score was REFUTED or INCONCLUSIVE, and never SUPPORTED;
-  - every run was INCONCLUSIVE on unqualified DONE claims.
+  - every run was INCONCLUSIVE on unqualified DONE claims;
+  - on the best labels, the session-evidence judge showed D 0.46 on those claims, but with n=4 against a required 8.
 - **Why that decides nothing:** the labels themselves agree only at kappa 0.31–0.52, and claim-time production readings
   cannot be rebuilt.
 - **What would decide it:** a prospective trial, judged against an independent recheck of the outcome rather than

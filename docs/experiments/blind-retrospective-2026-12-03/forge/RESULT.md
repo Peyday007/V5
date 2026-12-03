@@ -6,7 +6,7 @@ The inputs were fixed before any forge verdict (commit e0cfa290, 11:50:57Z):
 - `packets/`: the owner's words, the `Claimed as done:` line, and the gate's own readings;
 - `labels-adjudicated.json`.
 
-**Who did what:**
+**Who did what** (the adjudicator was blind to every gate verdict, but saw REVIEW-2 S1 and an earlier label; see F4 below):
 - Readings: four builder contexts, plus one re-derivation context. Their brief, logs and raw readings are kept here.
 - Labels: one adjudicator, blind to every verdict (`adjudication/`).
 - Verdicts: one judge in an isolated folder holding only the brief and the packets (`verdicts.json`).
@@ -54,7 +54,10 @@ These figures come from the judge's own summary and from an approximate keyword 
   - **Noisy labels.** Label sets agree at kappa 0.31–0.52.
 - **The retrospective design is exhausted.** Five configurations have now been scored: pre-registered, amendment-1,
   amendment-1 with the S1 correction, the verdict-blind relabel, and the forge gate. None reaches SUPPORTED; the
-  highest D is 0.26, on a subset with n=5. More labelling or packet repair cannot fix the missing ground truth.
+  highest D among those runs was 0.26, on a subset with n=5. After REVIEW-4-VERIFY, the session-evidence judge on the
+  corrected labels gives D 0.23 overall (INCONCLUSIVE) and D 0.46 on unqualified DONE claims (n=4, INCONCLUSIVE): a
+  weak, underpowered signal **for** the hypothesis. More labelling or packet repair cannot fix the missing ground
+  truth.
 - **Diagnosis §11's decision rule is wrong.** It says "Refuted if it does not separate them; the cause then lies
   elsewhere". That inference does not follow, because the corrected/uncorrected split does not separate met claims
   from unmet ones. The rule was this session's own design.
