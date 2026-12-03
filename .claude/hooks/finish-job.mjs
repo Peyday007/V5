@@ -127,6 +127,26 @@ export function isAssignment(text) {
   return t.length >= 300 && /\b(implement|build|fix|deploy|merge|ship|install|create|add|make|finish|complete|prove|run|write|update|remove|migrate|open|start|produce|research|find|launch|verify|test|reduce|increase|improve)\b/i.test(t);
 }
 
+/**
+ * Appends a later owner message's items, unless that message is already in the ledger.
+ * 2026-12-03 a worker restart re-delivered the 09:04Z addendum as a fresh prompt at
+ * 09:40Z and the ledger doubled (R57-R112 repeated R1-R56). A message is the same one when
+ * its digest was seen before, or (for a ledger written before digests) when every item it
+ * yields is already an owner requirement word for word.
+ */
+export function addOwnerMessage(l, text, at) {
+  const items = requirementsFrom(text);
+  if (items.length < 2) return false;
+  const digest = createHash('sha256').update(text.trim()).digest('hex');
+  l.ownerDigests ??= [];
+  if (l.ownerDigests.includes(digest)) return false;
+  const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
+  l.ownerDigests.push(digest);
+  if (items.every((t) => known.has(t))) return false;
+  l.requirements.push(...makeReqs(text, l.requirements.length + 1, `owner ${at}`));
+  return true;
+}
+
 function makeReqs(text, start, source) {
   const items = requirementsFrom(text);
   return (items.length ? items : [text.trim()]).map((t, i) => ({
@@ -153,13 +173,15 @@ const isOpen = (l) => l && !['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].incl
 export function newLedger(sid, messages) {
   const [first, ...later] = messages;
   const reqs = makeReqs(first.text, 1, `owner ${first.at}`);
-  for (const m of later) if (requirementsFrom(m.text).length >= 2) reqs.push(...makeReqs(m.text, reqs.length + 1, `owner ${m.at}`));
   const g = gitInfo(false);
-  return {
+  const l = {
     version: 1, sessionId: sid, createdAt: new Date().toISOString(), status: 'ACTIVE',
     base: g.ok ? g.canonicalHead : null, requirements: reqs, autoMarks: {},
     checks: 0, lastFp: null, same: 0, lastParkFp: null, unchangedParks: 0, cache: {},
+    ownerDigests: [createHash('sha256').update(first.text.trim()).digest('hex')],
   };
+  for (const m of later) addOwnerMessage(l, m.text, m.at);
+  return l;
 }
 
 const ralphPath = () => path.join(root(), RALPH_FILE);
@@ -981,7 +1003,7 @@ function hookUserPrompt(e) {
     saveLedger(l);
     return `${brief(l)}\nThese are the owner's words, split by list item. Attach evidence to each; \`npm run finish -- check\` decides DONE.`;
   }
-  if (requirementsFrom(prompt).length >= 2) l.requirements.push(...makeReqs(prompt, l.requirements.length + 1, `owner ${new Date().toISOString()}`));
+  addOwnerMessage(l, prompt, new Date().toISOString());
   const named = deadlineIn(prompt);
   // Only the owner's own later message can move a deadline (rule 7); it unlocks one `deadline set`.
   if (named && l.deadline?.at) l.deadline.ownerRevision = { text: named, at: new Date(clock()).toISOString() };
@@ -1020,7 +1042,11 @@ function hookPreTool(e) {
       return `FINISH-THE-JOB: nothing changed since the last wait (${l.unchangedParks}x). A further check-in must be at least ${minDelay(l)} minutes out — or watch the real event (a run, a PR) instead of polling.`;
     }
   }
-  if ((l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
+  // A background subagent's tool call reaches this hook under the parent's session_id, with
+  // `agent_id` set (observed 2026-12-03: the main thread's calls carry no agent_id). The
+  // subagent acting is not the session waking: re-arming on it un-parked a genuine wait.
+  const bySubagent = typeof e.agent_id === 'string' && e.agent_id !== '';
+  if (!bySubagent && (l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
     l.status = 'ACTIVE';
     arm(l);
     saveLedger(l);
@@ -1088,6 +1114,12 @@ export function cli(argv) {
 
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
+    // An open ledger holds the owner's words. Replacing it with text the session supplies
+    // (--text, --file, or a --transcript it chose) would let the session rewrite the
+    // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
+    if (isOpen(l) && (flags.text || flags.file || flags.transcript)) {
+      return fail('an open ledger is rebuilt only from this session\'s own transcript: `npm run finish -- init --force` with no --text, --file or --transcript.');
+    }
     let messages;
     if (flags.text || flags.file) messages = [{ at: new Date().toISOString(), text: flags.text ?? fs.readFileSync(flags.file, 'utf8') }];
     else {

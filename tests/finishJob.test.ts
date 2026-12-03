@@ -133,6 +133,13 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     expect(ledger().status).toBe('WAITING');
     expect(ledger().requirements).toHaveLength(3);
 
+    // A background subagent's tool call reaches the hook under this session_id with agent_id set
+    // (observed 2026-12-03, docs/engineering-trial/agent-id-probe-2026-12-03.jsonl). It is not the
+    // session waking, so the genuine wait stays parked.
+    hook({ hook_event_name: 'PreToolUse', agent_id: 'a9a37a6c9e9fe8ee2', agent_type: 'general-purpose', tool_name: 'Glob', tool_input: { pattern: '*' } });
+    expect(ledger().status).toBe('WAITING');
+    expect(ralph()).toBeNull();
+
     // The wake fires; the first thing the session does re-arms the assignment, not just the status read.
     hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'gh api repos/x/actions/runs' } });
     expect(ledger().status).toBe('ACTIVE');
@@ -320,6 +327,36 @@ describe('arming, cancelling and surviving a restart', () => {
     assign('<agent-message from="ad9b5cf3">\n[Subagent hand-back] The report follows:\n  - add Bash(cat:*)\n  - add Bash(jq:*)\n</agent-message>');
     assign('[SYSTEM NOTIFICATION - NOT USER INPUT]\n- one\n- two\n');
     expect(ledger().requirements.length).toBe(before);
+  });
+
+  it('an owner message re-delivered after a worker restart adds no requirement twice', () => {
+    assign(TEN_K);
+    const addendum = 'ADDENDUM\n\n1. Keep working.\n2. Review independently.\n';
+    assign(addendum);
+    expect(ledger().requirements).toHaveLength(5);
+    // 2026-12-03: the 09:04Z addendum came back as a fresh prompt at 09:40Z and became R57-R112.
+    assign(addendum);
+    assign(TEN_K);
+    expect(ledger().requirements).toHaveLength(5);
+    // A ledger written before digests: the same items, word for word, are the same message.
+    const l = ledger();
+    delete l.ownerDigests;
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(l));
+    assign(`${addendum}\n`);
+    expect(ledger().requirements).toHaveLength(5);
+    // A genuinely new message is still added.
+    assign('More:\n- a third thing\n- a fourth thing\n');
+    expect(ledger().requirements).toHaveLength(7);
+  });
+
+  it('an open ledger cannot be rebuilt from text the session supplies', () => {
+    assign(TEN_K);
+    const forged = cli('init', '--force', '--text', 'Done list:\n- nothing\n- at all\n');
+    expect(forged.code).toBe(1);
+    expect(forged.out).toContain("only from this session's own transcript");
+    fs.writeFileSync(path.join(dir, 'other.jsonl'), '');
+    expect(cli('init', '--force', '--transcript', path.join(dir, 'other.jsonl')).code).toBe(1);
+    expect(ledger().requirements).toHaveLength(3);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {
