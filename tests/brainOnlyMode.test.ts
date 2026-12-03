@@ -12,7 +12,17 @@ import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
-import { binPurposeAdmits, createBin, getBin, listBinEvents, purposeAdmitsSql } from '../server/repos/bins.ts';
+import {
+  binPurposeAdmits,
+  createBin,
+  ensureDispatchIntent,
+  getBin,
+  listBinEvents,
+  listDispatchableBinHeads,
+  purposeAdmitsSql,
+  supersedeStaleIntents,
+} from '../server/repos/bins.ts';
+import { recordWorkstreamEvent } from '../server/repos/register.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createOrchestration } from '../server/repos/research.ts';
@@ -26,7 +36,7 @@ import {
   setBrainOnlyMode,
   workItemPurposeAdmits,
 } from '../server/services/bins/brainOnly.ts';
-import { OWNER_DIRECTED_GOAL_IDS, binLane, classifyBinPurpose } from '../server/domain/binPurpose.ts';
+import { EVALUATION_GOAL_ACTOR_PREFIX, OWNER_DIRECTED_GOAL_IDS, binLane, classifyBinPurpose } from '../server/domain/binPurpose.ts';
 import { WORKER_INSTRUCTIONS, instructionProblems } from '../server/services/bins/workerInstructions.ts';
 import type { BinManifest, Principal, ProjectMembership } from '../server/domain/types.ts';
 
@@ -305,6 +315,49 @@ describe('the assignment query enforces it', () => {
     const answer = await checkIn({ principal: routine(), workerId });
     expect(answer.assigned).toBe(true);
     if (answer.assigned) expect(answer.assignment.binId).toBe(goalBin);
+  });
+
+  it('does not treat a planning-evaluation persona goal as owner-directed, so its play bins get no routine intent (production 2026-12-03: 1,192 NO_SURFACE_SERVES_THIS_PROJECT)', async () => {
+    // The thirty fm1126b persona goals were created by scripts/planningEval.ts in the
+    // administrator's name with a target, so they read as owner-directed; brain-only
+    // mode admitted their PLAY_RESEARCH bins to the Claude lane, the dispatcher gave
+    // each an intent, and no Routine's worker is a member of those projects.
+    const owner = await createUser({ email: `ev-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' });
+    const now = new Date().toISOString();
+    const goals: Record<'owner' | 'evaluation', { goalId: string; binId: string }> = {
+      owner: { goalId: 'wst_0e0a1a7e00000000000000a1', binId: '' },
+      evaluation: { goalId: 'wst_0e0a1a7e00000000000000e1', binId: '' },
+    };
+    for (const [which, entry] of Object.entries(goals)) {
+      const project = which === 'owner' ? play.project : await createProject({ name: 'Planning evaluation fm1126b f01', slug: 'planning-evaluation-fm1126b-f01' });
+      await getDb().run(
+        `INSERT INTO workstreams (id, project_id, title, intent, purpose, owner_user_id, target_metric, target_amount_cents,
+           target_currency, target_project_id, target_set_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'SETTLED_CASH', 300000, 'USD', ?, ?, ?, ?)`,
+        [entry.goalId, project.id, '$3K', 'Earn 3000 dollars', 'REVENUE_DIRECT', owner.id, project.id, now, now, now],
+      );
+      await recordWorkstreamEvent({
+        workstreamId: entry.goalId,
+        kind: 'WORKSTREAM_OPENED',
+        summary: 'Created from the objective in words',
+        actorRef: which === 'owner' ? `user:${owner.id}` : `${EVALUATION_GOAL_ACTOR_PREFIX}fm1126b`,
+      });
+      entry.binId = await bin(project.id, `Constructed: who pays for this service (${which})`, 3);
+      await getDb().run('UPDATE bins SET goal_id = ? WHERE id = ?', [entry.goalId, entry.binId]);
+      expect((await getBin(entry.binId))?.purpose).toBe('PLAY_RESEARCH');
+    }
+    // The owner's goal keeps the exception; the persona goal does not.
+    expect(await binPurposeAdmits(goals.owner.binId)).toBe(true);
+    expect(await binPurposeAdmits(goals.evaluation.binId)).toBe(false);
+    const heads = (await listDispatchableBinHeads(500)).map((one) => one.id);
+    expect(heads).toContain(goals.owner.binId);
+    expect(heads).not.toContain(goals.evaluation.binId);
+    // An intent the old reading already created is retired by the ordinary supersede pass.
+    const evaluationBin = (await getBin(goals.evaluation.binId))!;
+    expect(await ensureDispatchIntent(evaluationBin)).toBe(true);
+    expect(await supersedeStaleIntents()).toBeGreaterThanOrEqual(1);
+    const intent = await getDb().get<{ state: string }>('SELECT state FROM bin_dispatch WHERE bin_id = ?', [evaluationBin.id]);
+    expect(intent?.state).toBe('SUPERSEDED');
   });
 
   it('admits the planning path’s review and verification of an owner-directed goal’s plan, and no other goal’s (2026-11-27 journey 1)', async () => {

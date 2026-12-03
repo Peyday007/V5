@@ -41,6 +41,7 @@
 | 11 | [`11-solutions/README.md`](11-solutions/README.md) | Empty by instruction: no solution before the master packet | empty |
 | 12 | [`12-implementation/README.md`](12-implementation/README.md) | No production change during initialization | empty |
 | 13 | [`13-acceptance/README.md`](13-acceptance/README.md) | Acceptance is the complete task chains on production | empty |
+| 14 | [`14-operation/verification-defects.md`](14-operation/verification-defects.md) | Owner-report conclusions from unread rows (fixed); survey claim checker (documented); verification levels A–F | written |
 
 ## Owner's §3 subsystems → where each history is
 

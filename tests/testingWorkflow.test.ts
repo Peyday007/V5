@@ -128,6 +128,10 @@ describe('ordinary development has a focused runner', () => {
       const out = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
       expect(out).toContain('tests/instructionReferee.test.ts');
       expect(out).toContain('tests/factoryRelease.test.ts');
+      // A root-level file read as text (fe20995: package.json's test:pg, asserted by factoryPermissions as text).
+      fs.appendFileSync(path.join(dir, 'package.json'), '\n');
+      const root = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+      expect(root).toContain('tests/factoryPermissions.test.ts');
     } finally {
       execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT, stdio: 'ignore' });
     }

@@ -40,6 +40,7 @@ import { createProject, listProjects } from '../server/repos/projects.ts';
 import { listUsers } from '../server/repos/identity.ts';
 import { createGoal } from '../server/services/goals/decide.ts';
 import { listWorkstreams, recordWorkstreamEvent } from '../server/repos/register.ts';
+import { EVALUATION_GOAL_ACTOR_PREFIX } from '../server/domain/binPurpose.ts';
 
 const argv = process.argv.slice(2);
 const command = argv[0] ?? '';
@@ -106,9 +107,10 @@ async function createOne(run: string, kase: string, objective: string): Promise<
   if (admins.length !== 1) fail(`an evaluation goal is set by the Brain's one enabled administrator; found ${admins.length}`);
   const admin = admins[0]!;
   const project = await createProject({ name, description: `A planning evaluation request (run ${run}, case ${kase}). Research only.` });
-  const result = await createGoal({ projectId: project.id, objective, actorRef: `planning-evaluation:${run}`, userId: admin.id });
+  // The actor prefix is the row that keeps a persona goal out of the owner-directed set (`ownerDirectedGoalIdsSql`).
+  const result = await createGoal({ projectId: project.id, objective, actorRef: `${EVALUATION_GOAL_ACTOR_PREFIX}${run}`, userId: admin.id });
   const r = result.reading;
-  console.log(`  read ${r.kind}${r.amount !== null ? ` ${r.amount} ${r.currency ?? '?'}` : ''}${r.deadline ? ` by ${r.deadline}` : ''}${r.capitalCeiling !== null ? ` capital<=${r.capitalCeiling}` : ''}${r.hoursCeiling !== null ? ` hours<=${r.hoursCeiling}` : ''}`);
+  console.log(`  read ${r.kind}${r.amount !== null ? ` ${r.amount} ${r.currency ?? '?'}` : ''}${r.deadline ? ` by ${r.deadline}` : ''}${r.capitalCeiling !== null ? ` capital<=${r.capitalCeiling}` : ''}${r.hoursCeiling !== null ? ` hours<=${r.hoursCeiling}` : ''}${r.hoursPerWeek !== null ? ` (${r.hoursPerWeek}/week)` : ''}${r.recurring ? ` recurring=${r.recurring}` : ''}${r.metric ? ` metric=${r.metric}` : ''}`);
   for (const u of r.unread) console.log(`  unread ${u}`);
   if (!result.ok) {
     console.log(`EVAL ${run} ${kase} project=${project.id} goal=none REFUSED ${result.reason}`);
@@ -245,6 +247,10 @@ async function read(): Promise<void> {
     ).catch((error: unknown) => [{ error: String((error as Error)?.message ?? error) }]);
     const plan = reading && !('error' in reading) ? reading : null;
     const report = plan ? planningReportLines(planningReport(plan as never, goal.dueAt ?? null)) : [];
+    // A goal with no cash target is planned by `goals/objectivePlan.ts` (G-1), not `readGoalPlan`: read its stored
+    // reading too, as `readGoalPlanSummary` does, or an evaluation reports "no plan" for a goal that has one.
+    const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+    const objectiveReading = goal.target ? null : await latestObjectiveReading(goal.id).catch((error: unknown) => ({ error: String((error as Error)?.message ?? error) }));
     const out = {
       project: project.id, goal: goal.id, objective: goal.intent || goal.title, resources: goal.target?.resources ?? null, limits: goal.target ? { capitalCeilingCents: goal.target.capitalCeilingCents, hoursCeiling: goal.target.hoursCeiling } : null, createdAt: goal.createdAt, readMs: Date.now() - started,
       error: reading && 'error' in reading ? reading.error : null,
@@ -257,6 +263,7 @@ async function read(): Promise<void> {
             steps: (plan as unknown as Record<string, unknown>)['steps'] ?? (plan as unknown as Record<string, unknown>)['planSteps'] ?? null,
           })
         : null,
+      objectivePlan: objectiveReading ? clip(objectiveReading) : null,
       openings: cards,
       research,
       ideas,

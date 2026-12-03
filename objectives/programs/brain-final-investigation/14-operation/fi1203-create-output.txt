@@ -1,0 +1,15 @@
+SERVING_REVISION b2cec43df7c39ce05400c7c7de411bce03263a6a
+  read OTHER by 2027-02-01T07:45:04.023Z capital<=4000
+EVAL fi1203 pottery project=prj_38bf32a0e6fe422cb8ee goal=wst_f218f4261cb247c1b9f0
+  read OTHER by 2027-01-17T07:45:10.470Z
+  unread "$9,000": a figure the reader could not place
+  unread "$5,000": a figure the reader could not place
+EVAL fi1203 saascost project=prj_7d8d9175cf9544f7b002 goal=wst_7282de5a551d4386aec5
+  read CASH 2500 USD by 2026-12-24T07:45:16.932Z capital<=1500
+EVAL fi1203 ptde project=prj_9080181739754cfd8884 goal=wst_513dd142051c4ee0a955
+  read OTHER
+  unread "$50": a figure the reader could not place
+EVAL fi1203 ontbooks project=prj_7b66dce3adc9449d9f46 goal=wst_a752e1d26f7e495eb884
+  read CASH 1000 USD by 2027-03-03T07:45:23.583Z hours<=5
+EVAL fi1203 waternews project=prj_8ae449f8072848e3847e goal=wst_f3e0790df0d34808a3d5
+PLANNING_EVAL: OK
