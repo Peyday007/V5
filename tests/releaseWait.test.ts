@@ -3,7 +3,17 @@
  * the canonical tip is in its gate, and goes otherwise. The forge is a stub.
  */
 import { describe, expect, it } from 'vitest';
-import { reachedFly, readLane, releaseLane, waitForReleaseLane, type GitHubGet, type LaneJob } from '../scripts/release-wait.ts';
+import {
+  prPostgresCheck,
+  reachedFly,
+  readLane,
+  releaseLane,
+  waitForPrPostgresCheck,
+  waitForReleaseLane,
+  type CheckRun,
+  type GitHubGet,
+  type LaneJob,
+} from '../scripts/release-wait.ts';
 
 const REPO = 'owner/repo';
 const TIP = 'a'.repeat(40);
@@ -120,5 +130,75 @@ describe('waitForReleaseLane', () => {
 
   it('fails open when the Actions API cannot be read', async () => {
     expect(await waitForReleaseLane({ get: async () => null, repo: REPO, branch: 'production', log: () => {} })).toBe('unreadable');
+  });
+});
+
+describe("the PR's own Postgres check refuses a merge while it is red", () => {
+  // 2026-12-03: tests/freeLaneCapacity.test.ts passed test:impacted on SQLite and failed the canonical branch's
+  // Postgres suite after merge (run 47028727206, shard 8). The PR check runs that selection on Postgres first.
+  const HEAD = 'c'.repeat(40);
+  function prForge(runs: CheckRun[] | null, pulls: unknown = [{ number: 7, head: { sha: HEAD } }]): { get: GitHubGet; calls: string[] } {
+    const calls: string[] = [];
+    return {
+      calls,
+      get: async (path) => {
+        calls.push(path);
+        if (path.startsWith(`/repos/${REPO}/pulls?`)) return pulls;
+        if (path.startsWith(`/repos/${REPO}/actions/workflows/postgres-impacted.yml/runs?head_sha=${HEAD}`)) return runs ? { workflow_runs: runs } : null;
+        return null;
+      },
+    };
+  }
+  const wait = (get: GitHubGet, extra: Partial<Parameters<typeof waitForPrPostgresCheck>[0]> = {}) =>
+    waitForPrPostgresCheck({ get, repo: REPO, base: 'production', branch: 'claude/x', log: () => {}, ...extra });
+
+  it('reads the newest run on exactly the PR head', () => {
+    const runs: CheckRun[] = [
+      { id: 1, status: 'completed', conclusion: 'failure', head_sha: HEAD },
+      { id: 2, status: 'completed', conclusion: 'success', head_sha: HEAD },
+      { id: 3, status: 'completed', conclusion: 'failure', head_sha: OLD },
+    ];
+    expect(prPostgresCheck({ head: HEAD, runs }).decision).toBe('go');
+    expect(prPostgresCheck({ head: HEAD, runs: runs.slice(0, 1) }).decision).toBe('red');
+    expect(prPostgresCheck({ head: HEAD, runs: [{ id: 4, status: 'in_progress', head_sha: HEAD }] }).decision).toBe('wait');
+    expect(prPostgresCheck({ head: HEAD, runs: [runs[2]!] }).decision).toBe('absent');
+  });
+
+  it('refuses a red check, and asks for the open PR from this branch into the canonical one', async () => {
+    const { get, calls } = prForge([{ id: 9, status: 'completed', conclusion: 'failure', head_sha: HEAD }]);
+    expect(await wait(get)).toBe('red');
+    expect(calls[0]).toBe(`/repos/${REPO}/pulls?state=open&base=production&head=${encodeURIComponent('owner:claude/x')}`);
+  });
+
+  it('holds while the check runs, then goes when it passes', async () => {
+    let clock = 0;
+    let polls = 0;
+    const get: GitHubGet = async (path) =>
+      prForge([{ id: 9, status: polls >= 1 ? 'completed' : 'in_progress', conclusion: polls >= 1 ? 'success' : null, head_sha: HEAD }]).get(path);
+    const result = await wait(get, {
+      now: () => clock,
+      sleep: async (ms) => {
+        polls += 1;
+        clock += ms;
+      },
+    });
+    expect(result).toBe('go');
+    expect(polls).toBe(1);
+  });
+
+  it('fails open on no PR, no run or an unreadable API: no evidence is not red', async () => {
+    expect(await wait(prForge([], []).get)).toBe('unreadable');
+    expect(await wait(prForge([]).get)).toBe('absent');
+    expect(await wait(prForge(null).get)).toBe('unreadable');
+    let clock = 0;
+    const running = prForge([{ id: 9, status: 'queued', head_sha: HEAD }]).get;
+    const result = await wait(running, {
+      timeoutMs: 60_000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
+    expect(result).toBe('timeout');
   });
 });
