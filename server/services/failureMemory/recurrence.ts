@@ -166,6 +166,27 @@ export function agedAcknowledgements(findings: readonly AcknowledgedFinding[], s
   return out.sort((a, b) => b.ageMs - a.ageMs);
 }
 
+/** Open corrective work the improvement loop holds (an `improvement_candidates` row with no decision yet). */
+export interface OpenCorrectiveWork {
+  id: string;
+  weaknessKey: string;
+}
+
+/**
+ * Pure. The corrective assignment an acknowledged finding already has, read from the improvement loop's open
+ * candidates: the failure-memory blocker on the finding's goal and code (`FAILURE:<goal>:<mechanism>:<code>`, any
+ * attempt `#N`), or a candidate whose weakness key names the finding itself. Null when nothing is assigned — only then
+ * is an aged acknowledgement escalated, so work already under way is not investigated a second time.
+ */
+export function correctiveRefFor(finding: Pick<AcknowledgedFinding, 'key' | 'code' | 'goalId'>, open: readonly OpenCorrectiveWork[]): string | null {
+  for (const c of open) {
+    const base = c.weaknessKey.replace(/#\d+$/, '');
+    if (finding.goalId && base.startsWith(`FAILURE:${finding.goalId}:`) && base.endsWith(`:${finding.code}`)) return c.id;
+    if (finding.key && c.weaknessKey.includes(finding.key)) return c.id;
+  }
+  return null;
+}
+
 /** The operation an aged acknowledgement is investigated under. */
 export const AGED_ACKNOWLEDGEMENT_OPERATION = 'acknowledgement_aged';
 
