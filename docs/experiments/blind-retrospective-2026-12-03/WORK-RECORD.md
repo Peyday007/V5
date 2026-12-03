@@ -67,3 +67,6 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   15 by a **per-session cost cap the collector set itself** ($60, then $30; not in the protocol) and 2 claim-not-found.
   The cap is a budget exclusion, not a protocol exclusion; it selects against long, expensive sessions, which may be
   exactly the troubled ones. Flagged for the reviewer; it biases n, not labels already made. C still running.
+- 10:05Z: blind evaluator batch 2 (D01–D06, isolated folder, explicit file list) → 0 ACCEPT / 6 REJECT
+  (`verdicts-batch2.json`). Several rejections cite production readings inside the packet that contradict the
+  claim (0 emails sent, 403 refused, 0 fragments in 6 h). Waiting on collector C.
