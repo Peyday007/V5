@@ -245,13 +245,24 @@ export interface ScoutedDirection {
   refutedBy: string | null;
 }
 
+/**
+ * What a route is proposed and filed against: a goal's target reading, or a starter goal's stored limits, where
+ * `remainingCents` is null because the owner set no money target.
+ */
+export type RouteTarget = Pick<TargetReading, 'projectId' | 'currency' | 'capitalBeforeProofCents' | 'capitalCeilingCents' | 'scope' | 'proven' | 'hoursCeiling' | 'resources'> & { daysLeft: number | null; remainingCents: number | null };
+
 /** What the prompt is built from. Every field is a row or a limit, never prose Brain wrote. */
 export interface RouteContext {
   /** The owner's own words, verbatim: the goal's intent, and its title where that says something more. */
   objective: string;
   currency: string;
-  remaining: number;
-  daysLeft: number;
+  /**
+   * Money still needed, and days left in the window. Null where the owner set none: a starter goal ("get a first
+   * paying client") has no money target and no window, so a route is judged on reaching its first paying buyer
+   * inside the stated limits (planning release 04, production 2026-12-02: such a goal could file no route at all).
+   */
+  remaining: number | null;
+  daysLeft: number | null;
   /** Most that may be tied up before money comes back; null when nobody set a limit. */
   capitalLimit: number | null;
   /**
@@ -392,7 +403,9 @@ export function windowEnd(today: string, daysLeft: number): string {
 function limitLines(ctx: RouteContext): string[] {
   return [
     // The window's last day, written out (dec1125c p10): told only "90 day(s)" on 25 November, the critic dropped a snow route because "first snow is in December, after the window ends".
-    `The money still needed: ${money(ctx.remaining, ctx.currency)} (${ctx.currency}), collected within ${ctx.daysLeft} day(s)${ctx.today ? `, by ${windowEnd(ctx.today, ctx.daysLeft)}` : ''}.`,
+    ctx.remaining === null
+      ? 'The owner set no money target: a route is judged on reaching its first paying buyer inside the limits below.'
+      : `The money still needed: ${money(ctx.remaining, ctx.currency)} (${ctx.currency})${ctx.daysLeft === null ? '' : `, collected within ${ctx.daysLeft} day(s)${ctx.today ? `, by ${windowEnd(ctx.today, ctx.daysLeft)}` : ''}`}.`,
     ctx.capitalLimit !== null ? `Capital: at most ${money(ctx.capitalLimit, ctx.currency)} may be tied up before money comes back. A route needing more is not allowed.` : 'Capital: the owner set no figure; prefer routes that tie up little.',
     ctx.hoursPerWeek
       ? `Owner's time: at most ${ctx.hoursPerWeek} hour(s) a week of the owner's own work (about ${Math.round(weeklyToMonthly(ctx.hoursPerWeek))} a month), every route's work together. Routes must fit inside it.`
@@ -400,7 +413,9 @@ function limitLines(ctx: RouteContext): string[] {
         ? `Owner's time: at most ${ctx.hoursLimit} hour(s) of the owner's own work in the whole window. Routes must fit inside it.`
         : "Owner's time: no figure set; the owner does no routine personal work.",
     ctx.resources ? `What the owner said they have, verbatim: ${ctx.resources}` : '',
-    `Time: the first money must settle inside ${ctx.daysLeft} day(s). A buyer who pays in arrears, on invoice terms or after a long sales cycle that would land later is not allowed.`,
+    ctx.daysLeft === null
+      ? 'Time: the owner set no window; prefer routes whose first money settles soonest.'
+      : `Time: the first money must settle inside ${ctx.daysLeft} day(s). A buyer who pays in arrears, on invoice terms or after a long sales cycle that would land later is not allowed.`,
     ctx.industry ? `The owner confined this goal to: ${ctx.industry}. Every route must be in it.` : 'No industry is excluded: choose on economics, time to cash and whether it can be done.',
     ctx.recurring ? 'The target is monthly recurring revenue: every route must be billed monthly.' : '',
     ctx.exclusions.length ? `The owner excluded: ${ctx.exclusions.join('; ')}.` : '',
@@ -850,9 +865,9 @@ export function routeHours(
 ): { needed: number; allowed: number; unit: string; deals: number } | null {
   const perWeek = ctx.hoursPerWeek && ctx.hoursPerWeek > 0 ? ctx.hoursPerWeek : null;
   if (ctx.hoursLimit === null && perWeek === null) return null;
-  const deals = Math.max(1, Math.ceil(ctx.remaining / Math.max(1, route.price - route.directCost)));
+  const deals = ctx.remaining === null ? 1 : Math.max(1, Math.ceil(ctx.remaining / Math.max(1, route.price - route.directCost)));
   const needed = route.ownerHoursPerDeal * deals;
-  const months = Math.max(1, ctx.daysLeft / DAYS_PER_MONTH);
+  const months = ctx.daysLeft === null ? 1 : Math.max(1, ctx.daysLeft / DAYS_PER_MONTH);
   if (route.monthly) return { needed, allowed: perWeek !== null ? weeklyToMonthly(perWeek) : ctx.hoursLimit! / months, unit: 'a month', deals };
   return { needed, allowed: ctx.hoursLimit ?? weeklyToMonthly(perWeek!) * months, unit: 'in the window', deals };
 }
@@ -886,8 +901,9 @@ export function routeEconomics(
 ): RouteEconomics {
   const marginPerSale = route.price - route.directCost - (route.acquisitionCostPerSale ?? 0);
   // Billed monthly, a buyer pays once a month from first cash to the window's end.
-  const months = route.monthly ? Math.max(1, Math.floor((ctx.daysLeft - route.daysToFirstCash) / DAYS_PER_MONTH) + 1) : 1;
-  const salesNeeded = marginPerSale > 0 ? Math.max(1, Math.ceil(ctx.remaining / (marginPerSale * months))) : Number.POSITIVE_INFINITY;
+  const months = route.monthly && ctx.daysLeft !== null ? Math.max(1, Math.floor((ctx.daysLeft - route.daysToFirstCash) / DAYS_PER_MONTH) + 1) : 1;
+  // No money target: the objective is the first paying buyer, so one sale.
+  const salesNeeded = marginPerSale <= 0 ? Number.POSITIVE_INFINITY : ctx.remaining === null ? 1 : Math.max(1, Math.ceil(ctx.remaining / (marginPerSale * months)));
   const finite = Number.isFinite(salesNeeded);
   return {
     marginPerSale,
@@ -906,12 +922,12 @@ export function economicsLine(route: ProposedRoute, ctx: RouteContext): string {
   if (!Number.isFinite(e.salesNeeded)) return `COMPUTED: each ${unit} earns nothing after its costs.`;
   return [
     `COMPUTED (exact): each ${unit} earns ${money(e.marginPerSale, ctx.currency)} after its direct cost${route.acquisitionCostPerSale !== null ? ` and ${money(route.acquisitionCostPerSale, ctx.currency)} to win the buyer` : ''}`,
-    `alone it needs ${e.salesNeeded} ${route.monthly ? 'paying buyer(s)' : 'sale(s)'} for the ${money(ctx.remaining, ctx.currency)} still needed`,
+    ctx.remaining === null ? 'the goal states no money target: one paying buyer is its first proof' : `alone it needs ${e.salesNeeded} ${route.monthly ? 'paying buyer(s)' : 'sale(s)'} for the ${money(ctx.remaining, ctx.currency)} still needed`,
     e.acquisitionSpend !== null
       ? `winning them costs ${money(e.acquisitionSpend, ctx.currency)} in total${ctx.capitalLimit !== null && e.acquisitionSpend + route.capital > ctx.capitalLimit ? `, more than the ${money(ctx.capitalLimit, ctx.currency)} capital, so it reaches the target only by reinvesting what early sales bring in` : ''}`
       : 'it states no cost to win a buyer',
     `${Math.round(e.ownerHours * 10) / 10} owner hour(s)`,
-    e.firstCashBy ? `first money by ${e.firstCashBy}${ctx.today ? ` (the window ends ${windowEnd(ctx.today, ctx.daysLeft)})` : ''}` : '',
+    e.firstCashBy ? `first money by ${e.firstCashBy}${ctx.today && ctx.daysLeft !== null ? ` (the window ends ${windowEnd(ctx.today, ctx.daysLeft)})` : ''}` : '',
     e.buyersShort ? `it counts only ${route.buyerCount} such buyers, fewer than it needs alone` : '',
   ]
     .filter(Boolean)
@@ -971,7 +987,7 @@ export function parseRoutes(obj: Record<string, unknown> | null, ctx: RouteConte
       reject('no days to first cash', 'DAYS');
       continue;
     }
-    if (days >= ctx.daysLeft) {
+    if (ctx.daysLeft !== null && days >= ctx.daysLeft) {
       reject(`the first money settles after ${days} day(s), beyond the ${ctx.daysLeft} left`, 'DEADLINE');
       continue;
     }
@@ -1674,8 +1690,11 @@ export function ownerWords(goal: { title: string; intent?: string | null }): str
 }
 
 /** The context a goal's routes are proposed in, read from its rows. */
-export async function routeContext(goal: Workstream, target: TargetReading, heldTitles: readonly string[], deps: RouteDeps = {}): Promise<{ ctx: RouteContext; routes: CashOpportunity[]; liveScouts: CashOpportunity[]; scoutIds: Set<string> } | null> {
-  if (target.daysLeft === null || target.daysLeft <= 0 || target.remainingCents <= 0) return null;
+export async function routeContext(goal: Workstream, target: RouteTarget, heldTitles: readonly string[], deps: RouteDeps = {}): Promise<{ ctx: RouteContext; routes: CashOpportunity[]; liveScouts: CashOpportunity[]; scoutIds: Set<string> } | null> {
+  // A goal with a target and no window, or nothing left to raise, has nothing to propose for; a starter goal (no
+  // target: `remainingCents` null) is proposed for inside its own limits.
+  if (target.remainingCents !== null && (target.daysLeft === null || target.daysLeft <= 0 || target.remainingCents <= 0)) return null;
+  if (target.remainingCents === null && target.daysLeft !== null && target.daysLeft <= 0) return null;
   const delivers = await (deps.delivers ?? (async (projectId: string, currency: string) => (await executionFrame(projectId, currency))?.delivers ?? []))(target.projectId, target.currency).catch(() => [] as string[]);
   // Unreadable exclusions are not "none" (instruction fidelity release 03; research audit F-03): routes proposed without
   // the goal's own exclusions could propose what the owner excluded, so the proposal is held for this pass (null, the
@@ -1702,7 +1721,7 @@ export async function routeContext(goal: Workstream, target: TargetReading, held
     ctx: {
       objective: ownerWords(goal),
       currency: target.currency,
-      remaining: target.remainingCents / 100,
+      remaining: target.remainingCents === null ? null : target.remainingCents / 100,
       daysLeft: target.daysLeft,
       capitalLimit: capitalCents === null ? null : capitalCents / 100,
       budgets: {
@@ -1736,7 +1755,7 @@ export async function routeContext(goal: Workstream, target: TargetReading, held
  */
 export async function fileRoute(
   goal: Workstream,
-  target: TargetReading,
+  target: RouteTarget,
   cashModeId: string,
   ownerUserId: string,
   route: ProposedRoute,

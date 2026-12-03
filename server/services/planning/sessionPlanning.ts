@@ -545,12 +545,22 @@ async function planningContextFull(goalId: string) {
  * becomes one goal-scoped opening of hypotheses; a rejected route comes back with the parser's
  * reason. Idempotent per route key: a resumed session never files a route twice.
  */
+/** A goal with no money target, read as the limits it states: nothing remaining to raise, no window unless stated. */
+async function starterRouteTarget(goalId: string, contractCurrency: string): Promise<import('../goals/routeProposal.ts').RouteTarget | null> {
+  const t = await storedTerms(goalId);
+  if (t.targetCents !== null || !t.projectId) return null;
+  return { projectId: t.projectId, currency: t.currency ?? contractCurrency, capitalBeforeProofCents: t.capitalBeforeProofCents, capitalCeilingCents: t.capitalCeilingCents, hoursCeiling: t.hoursCeiling, resources: null, proven: t.proven, daysLeft: t.windowDays, remainingCents: null };
+}
+
 export async function admitRoutes(input: { goalId: string; routes: unknown[]; actor: PlanExecutor }) {
   const goal = await liveGoal(input.goalId);
   const contract = await currentContract(input.goalId);
   if (!contract) throw new PlanningRefusal('establish the goal contract before submitting routes', 'planning:contract');
-  const target = await readTarget(goal);
-  if (!target) throw new PlanningRefusal('the goal has no target to plan against', 'goal:read');
+  // A starter goal (no money target) files routes inside the limits its words state, never against a stand-in target
+  // (planning release 04, production 2026-12-02: "the goal has no target to plan against" refused every route, so a
+  // starter goal could hold no opening and no revision could pass).
+  const target: import('../goals/routeProposal.ts').RouteTarget | null = (await readTarget(goal)) ?? (await starterRouteTarget(goal.id, contract.terms.currency));
+  if (!target) throw new PlanningRefusal('the goal has no project to file routes in', 'goal:read');
   const { discoveryAllowed } = await import('../cash/lifecycle.ts');
   const gate = await discoveryAllowed(target.projectId);
   if (!gate.allowed || !gate.mode) throw new PlanningRefusal(`the project does not admit new openings: ${gate.reason ?? 'Cash Mode is off'}`, 'cash:discovery');
