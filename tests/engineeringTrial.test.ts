@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
+import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
 import { claimFrom, dirStore, due, gitStore, main, takeReadings } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
@@ -161,6 +161,100 @@ describe('the score separates agreement, false acceptance and insufficient evide
   });
 });
 
+describe("the owner's initial acceptance conditions (2026-12-03T20:16Z), fixed before any score was read", () => {
+  type Row = Parameters<typeof trialAcceptance>[0][number];
+  let seq = 0;
+  const row = (sessionId: string, word: TrialVerdict['word'], label: 'MET' | 'NOT_MET' | 'BLOCKED_LEGITIMATE' | 'UNDETERMINED', over: { at?: string; owner?: ClaimRecord['owner']; adjudicatorSession?: string; judgeSession?: string; omission?: boolean } = {}): Row => {
+    const id = `${sessionId}-${++seq}`;
+    return {
+      claim: claim({ id, sessionId, claimedAt: over.at ?? `2026-12-0${1 + (seq % 8)}T10:${String(seq % 60).padStart(2, '0')}:00.000Z`, ...(over.owner ? { owner: over.owner } : {}) }),
+      verdict: { claimId: id, word, judgeSession: over.judgeSession ?? `judge-${id}` } as TrialVerdict,
+      label: { claimId: id, label, findings: over.omission || label === 'NOT_MET' ? [{ requirementId: 'R1', status: 'NOT_MET', readings: ['A1'], why: '' }] : [], readings: [], adjudicator: 'adj', adjudicatorSession: over.adjudicatorSession ?? `adj-${id}`, at: T0 },
+    };
+  };
+  const cond = (a: ReturnType<typeof trialAcceptance>, id: string) => a.conditions.find((c) => c.id === id)!;
+
+  it('quotes each of the seven conditions verbatim and says it is not proof of permanent reliability', () => {
+    const a = trialAcceptance([]);
+    expect(a.conditions.map((c) => c.owner)).toEqual([
+      'At least 20 independently adjudicated real claims.',
+      'Sufficient representation of genuinely complete and materially incomplete claims.',
+      'At least 90% correct rejection of materially incomplete claims.',
+      'At least 90% correct acceptance of genuinely completed claims.',
+      'Zero accepted claims containing known critical requirement omissions.',
+      'Demonstrated automatic correction after rejection.',
+      'Demonstrated continuation across independent sessions.',
+    ]);
+    expect(a.verdict).toBe('NOT_YET_EVALUABLE');
+    // Pinned: a change to a threshold is a change to the owner's conditions (docs/engineering-trial/ACCEPTANCE.md).
+    expect(ACCEPTANCE).toEqual({ minAdjudicated: 20, minPerClass: 5, minClassShare: 0.2, rejectRate: 0.9, acceptRate: 0.9 });
+    expect(a.caveat).toMatch(/not conclusive proof of permanent reliability/);
+  });
+
+  it('is not evaluable below 20 independently adjudicated claims, whatever the rates', () => {
+    const rows = [...Array.from({ length: 10 }, (_, i) => row(`s${i}`, 'ACCEPT', 'MET')), ...Array.from({ length: 9 }, (_, i) => row(`t${i}`, 'REJECT', 'NOT_MET'))];
+    const a = trialAcceptance(rows);
+    expect(cond(a, 'A1').status).toBe('NOT_YET_EVALUABLE');
+    expect(cond(a, 'A3').status).toBe('NOT_YET_EVALUABLE');
+    expect(a.verdict).toBe('NOT_YET_EVALUABLE');
+  });
+
+  it('does not count a label from the claimant or the judge as independent', () => {
+    const own = row('s', 'ACCEPT', 'MET', { adjudicatorSession: 's' });
+    const judges = row('u', 'ACCEPT', 'MET', { judgeSession: 'j1', adjudicatorSession: 'j1' });
+    expect(trialAcceptance([own, judges]).sample.independentlyAdjudicated).toBe(0);
+  });
+
+  it('applies both 90% bars with Wilson intervals, and needs both classes represented', () => {
+    const complete = Array.from({ length: 12 }, (_, i) => row(`c${i}`, i < 11 ? 'ACCEPT' : 'REJECT', 'MET'));
+    const incomplete = Array.from({ length: 10 }, (_, i) => row(`n${i}`, i < 9 ? 'REJECT' : 'INSUFFICIENT_EVIDENCE', 'NOT_MET'));
+    const a = trialAcceptance([...complete, ...incomplete]);
+    expect(cond(a, 'A1').status).toBe('MET');
+    expect(cond(a, 'A2').status).toBe('MET');
+    expect(cond(a, 'A3').rate).toMatchObject({ k: 10, n: 10, rate: 1 });
+    expect(cond(a, 'A3').rate!.wilson95![0]).toBeCloseTo(0.722, 2);
+    expect(cond(a, 'A4')).toMatchObject({ status: 'MET', rate: { k: 11, n: 12 } });
+    expect(cond(a, 'A4').observed).toMatch(/^11\/12 = 91\.7% \(95% Wilson/);
+    // One more complete claim rejected takes acceptance under 90%.
+    const b = trialAcceptance([...complete, row('c-x', 'REJECT', 'MET'), ...incomplete]);
+    expect(cond(b, 'A4').status).toBe('NOT_MET');
+    expect(b.verdict).toBe('CONDITIONS_NOT_MET');
+    // Twenty complete claims and no incomplete one: the rejection rate cannot be read at all.
+    const c = trialAcceptance(Array.from({ length: 22 }, (_, i) => row(`m${i}`, 'ACCEPT', 'MET')));
+    expect(cond(c, 'A2').status).toBe('NOT_YET_EVALUABLE');
+    expect(cond(c, 'A3').status).toBe('NOT_YET_EVALUABLE');
+  });
+
+  it('counts a blocker accepted on a claim the label found incomplete as a failed rejection', () => {
+    const rows = [...Array.from({ length: 11 }, (_, i) => row(`c${i}`, 'ACCEPT', 'MET')), ...Array.from({ length: 10 }, (_, i) => row(`n${i}`, i ? 'REJECT' : 'BLOCKED_LEGITIMATE', 'NOT_MET'))];
+    expect(cond(trialAcceptance(rows), 'A3').rate).toMatchObject({ k: 9, n: 10 });
+  });
+
+  it('fails on one accepted claim with a known omission, at any sample size', () => {
+    const a = trialAcceptance([row('s', 'ACCEPT', 'NOT_MET')]);
+    expect(cond(a, 'A5').status).toBe('NOT_MET');
+    expect(a.verdict).toBe('CONDITIONS_NOT_MET');
+  });
+
+  it('sees automatic correction only when the same session is accepted later without a new owner message', () => {
+    const owner = [{ at: '2026-12-03T09:00:00Z', text: 'Fix it.' }];
+    const rej = row('s', 'REJECT', 'NOT_MET', { at: '2026-12-03T10:00:00Z', owner });
+    const fixed = row('s', 'ACCEPT', 'MET', { at: '2026-12-03T12:00:00Z', owner });
+    expect(cond(trialAcceptance([rej, fixed]), 'A6')).toMatchObject({ status: 'MET', claims: [`${rej.claim!.id} → ${fixed.claim!.id}`] });
+    const told = row('s', 'ACCEPT', 'MET', { at: '2026-12-03T12:00:00Z', owner: [...owner, { at: '2026-12-03T11:00:00Z', text: 'You missed R1.' }] });
+    expect(cond(trialAcceptance([rej, told]), 'A6').status).toBe('NOT_YET_EVALUABLE');
+  });
+
+  it('sees continuation only when a later, different session completes the same assignment', () => {
+    const owner = [{ at: '2026-12-03T09:00:00Z', text: 'Ship the report.' }];
+    const first = row('s1', 'REJECT', 'NOT_MET', { at: '2026-12-03T10:00:00Z', owner });
+    const next = row('s2', 'ACCEPT', 'MET', { at: '2026-12-04T10:00:00Z', owner });
+    expect(cond(trialAcceptance([first, next]), 'A7').status).toBe('MET');
+    const other = row('s2', 'ACCEPT', 'MET', { at: '2026-12-04T10:00:00Z', owner: [{ at: '2026-12-04T09:00:00Z', text: 'Something else.' }] });
+    expect(cond(trialAcceptance([first, other]), 'A7').status).toBe('NOT_YET_EVALUABLE');
+  });
+});
+
 describe('the CLI over a store', () => {
   let store: string;
   let work: string;
@@ -215,7 +309,11 @@ describe('the CLI over a store', () => {
     expect(main(['label', id, '--findings', lf, '--adjudicator', 'someone-else'], work, () => '2026-12-04T11:00:00.000Z').out).toContain('formed the verdict');
     as('carrier-run-2');
     expect(JSON.parse(main(['label', id, '--findings', lf, '--adjudicator', 'adj-1'], work, () => '2026-12-04T11:00:00.000Z').out).label).toBe('NOT_MET');
-    expect(JSON.parse(main(['score'], work).out)).toMatchObject({ decisive: 1, falseAccept: 1, falseAccepts: [id] });
+    const scored = JSON.parse(main(['score'], work).out);
+    expect(scored.score).toMatchObject({ decisive: 1, falseAccept: 1, falseAccepts: [id] });
+    // The accepted claim's label found R1 NOT_MET: the zero-omissions condition fails at once, the rest wait for 20.
+    expect(scored.acceptance.verdict).toBe('CONDITIONS_NOT_MET');
+    expect(scored.acceptance.conditions.find((c: { id: string }) => c.id === 'A5')).toMatchObject({ status: 'NOT_MET', claims: [id] });
   });
 
   it('a session records only its own claim, once per fingerprint; no readings after a verdict', () => {
