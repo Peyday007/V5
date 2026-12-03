@@ -6,6 +6,8 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   auditIntent,
@@ -23,7 +25,7 @@ import {
 } from '../server/domain/instructionFidelity.ts';
 import { CORPUS, runCorpus, soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, chainsFromRegistry, envelopeIntent, readRegistry } from '../server/services/intent/registry.ts';
-import { EXEMPTIONS_FILE, EXEMPTIONS_SHA256, exemptionKey, exemptionsOf, finishGate, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
+import { EXEMPTIONS_FILE, EXEMPTIONS_SHA256, exemptionKey, exemptionsOf, finishGate, loadExemptions, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
 import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
 import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
 
@@ -270,6 +272,15 @@ describe('what a requirement asks for decides its evidence, not an isolated word
   it('uses the exemption list only at its reviewed digest', () => {
     expect(createHash('sha256').update(fs.readFileSync(EXEMPTIONS_FILE)).digest('hex')).toBe(EXEMPTIONS_SHA256);
     expect(exemptionsOf().problem).toBeNull();
+    // A list one byte different exempts nothing and says so; a missing one too (re-verification, 2026-12-03).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exempt-'));
+    const changed = path.join(dir, 'list.json');
+    fs.writeFileSync(changed, fs.readFileSync(EXEMPTIONS_FILE, 'utf8') + '\n');
+    const read = loadExemptions(changed);
+    expect(read.map.size).toBe(0);
+    expect(read.problem).toMatch(/differs from its reviewed digest/);
+    expect(loadExemptions(path.join(dir, 'absent.json')).problem).toMatch(/missing/);
+    expect(loadExemptions(EXEMPTIONS_FILE).map.size).toBe(34);
   });
 
   it('exempts only reviewed sentences: each entry carries its review, and none is a sentence the reviews held strict', () => {

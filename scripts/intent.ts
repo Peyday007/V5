@@ -86,14 +86,17 @@ export function exemptionKey(text: string): string {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 let exemptions: { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } | null = null;
 export function exemptionsOf(): { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } {
-  if (exemptions) return exemptions;
-  const file = path.join(REPO_ROOT, EXEMPTIONS_FILE);
-  if (!fs.existsSync(file)) return (exemptions = { map: new Map(), problem: `${EXEMPTIONS_FILE} is missing; no requirement is exempt` });
+  return (exemptions ??= loadExemptions(path.join(REPO_ROOT, EXEMPTIONS_FILE)));
+}
+
+/** Read an exemption list, and use it only at the reviewed digest: anything else exempts nothing and says why. */
+export function loadExemptions(file: string, expected = EXEMPTIONS_SHA256): { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } {
+  if (!fs.existsSync(file)) return { map: new Map(), problem: `${EXEMPTIONS_FILE} is missing; no requirement is exempt` };
   const bytes = fs.readFileSync(file);
   const digest = createHash('sha256').update(bytes).digest('hex');
-  if (digest !== EXEMPTIONS_SHA256) return (exemptions = { map: new Map(), problem: `${EXEMPTIONS_FILE} differs from its reviewed digest (${digest.slice(0, 12)} ≠ ${EXEMPTIONS_SHA256.slice(0, 12)}); no requirement is exempt until the change is reviewed and the digest in scripts/intent.ts updated` });
+  if (digest !== expected) return { map: new Map(), problem: `${EXEMPTIONS_FILE} differs from its reviewed digest (${digest.slice(0, 12)} ≠ ${expected.slice(0, 12)}); no requirement is exempt until the change is reviewed and the digest in scripts/intent.ts updated` };
   const rows = (JSON.parse(bytes.toString('utf8')) as { exemptions: { text: string; ask: 'REPORT' | 'CONSTRAINT'; why: string }[] }).exemptions;
-  return (exemptions = { map: new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask])), problem: null });
+  return { map: new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask])), problem: null };
 }
 
 export function requirementAsk(text: string): RequirementAsk {

@@ -259,6 +259,10 @@ describe("the owner's initial acceptance conditions (2026-12-03T20:16Z), fixed b
     const done = row('s1', 'ACCEPT', 'MET', { at: '2026-12-03T10:00:00Z', owner });
     const reclaim = row('s2', 'ACCEPT', 'MET', { at: '2026-12-04T10:00:00Z', owner });
     expect(cond(trialAcceptance([done, reclaim]), 'A7').claims).toEqual([]);
+    // Rejected, but the adjudication found it finished: a later session's claim continues nothing.
+    const finished = row('s3', 'REJECT', 'MET', { at: '2026-12-03T10:00:00Z', owner });
+    const later = row('s4', 'ACCEPT', 'MET', { at: '2026-12-04T10:00:00Z', owner });
+    expect(cond(trialAcceptance([finished, later]), 'A7').claims).toEqual([]);
   });
 
   it('marks a demonstration the complete sample never showed as not met, and says independence is unverified', () => {

@@ -25,6 +25,8 @@ import { join } from 'node:path';
 import {
   bottleneckChange,
   measureThroughput,
+  executionFailures,
+  executionRecoveries,
   releaseFailures,
   releaseRecoveries,
   type BottleneckChange,
@@ -36,6 +38,7 @@ import {
   type ForgeRun,
   type ImprovementMark,
   type ReleaseFailure,
+  type TrialRecordSummary,
 } from '../../domain/engineeringCycle.ts';
 import { evidenceMetadata, recordEvidence } from '../../repos/engineering.ts';
 import {
@@ -182,6 +185,9 @@ export async function readCycleSources(stream: AsyncIterable<Buffer | string>, r
     pulls: Array.isArray(body.pulls) ? body.pulls : [],
     jobs: record<ForgeJob>(body.jobs),
     commits: record<ForgeCommit>(body.commits),
+    // The claim trial's records, shape-checked: a malformed row is dropped, never half-read.
+    trial: (Array.isArray(body.trial) ? body.trial : []).filter((t): t is TrialRecordSummary =>
+      !!t && typeof t.claimId === 'string' && typeof t.sessionId === 'string' && typeof t.claimedAt === 'string' && (t.claimWord === 'DONE' || t.claimWord === 'BLOCKED')),
   };
 }
 
@@ -256,6 +262,24 @@ export async function measureAndRecord(
         evidenceRef: `https://github.com/${sources.repository}/actions/runs/${ok.runId}`,
         detail: `${ok.workflow} succeeded on ${sources.canonicalBranch} at ${ok.headSha.slice(0, 12)} after the failure last seen ${open.lastAt}`,
       });
+      failuresCleared += 1;
+    }
+    // The other engineering execution failures (an incomplete or unsupported claim, a stop with a block that was not
+    // one, a verifier's false acceptance, a revert on the canonical branch) enter the same door, once each, and clear
+    // the same way: a later observation that the session, the verifier or the release lane recovered.
+    const execution = executionFailures(sources, window.to);
+    const code = (op: string) => `ENGINEERING_${op.replace(/[^a-z]+/gi, '_').toUpperCase()}`;
+    for (const f of execution) {
+      if (await hasFailureEventFor('OBSERVED', f.operation, f.ref)) continue;
+      const inv = await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: f.operation, failureCode: code(f.operation), message: f.detail, resource: sources.repository, workRef: f.ref });
+      if (!inv) continue;
+      await recordFailureEvent({ kind: 'OBSERVED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: f.operation, failureCode: code(f.operation), workRef: f.ref, evidenceRef: f.ref.startsWith('pr:') ? `https://github.com/${sources.repository}/pull/${f.ref.slice(3)}` : `${sources.repository}@engineering-trial-records:claims/${f.ref.slice(6)}` });
+      failuresReported += 1;
+    }
+    for (const ok of executionRecoveries(sources, execution, window.to)) {
+      const open = (await executionInvestigations('1970-01-01T00:00:00.000Z', [ok.operation]))[0];
+      if (!open || (open.verifiedAt && open.verifiedAt >= open.lastAt)) continue;
+      await recordFailureEvent({ kind: 'VERIFIED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: ok.operation, failureCode: code(ok.operation), evidenceRef: sources.repository, detail: ok.detail });
       failuresCleared += 1;
     }
   }

@@ -111,6 +111,8 @@ export interface ForgePull {
   created_at: string;
   merged_at: string | null;
   base: { ref: string };
+  /** Read for a revert ("Revert …"); older readings did not collect it. */
+  title?: string;
 }
 export interface ForgeCommit {
   commit: { author?: { date?: string } | null; committer?: { date?: string } | null };
@@ -125,6 +127,18 @@ export interface CycleSources {
   pulls: ForgePull[];
   /** Commits of each merged pull request, by number. */
   commits: Record<string, ForgeCommit[]>;
+  /** The engineering claim trial's records (the `engineering-trial-records` branch), when the reading collected them. */
+  trial?: TrialRecordSummary[];
+}
+
+/** One claim of the engineering trial as the failure memory reads it: what was claimed, judged and adjudicated. */
+export interface TrialRecordSummary {
+  claimId: string;
+  sessionId: string;
+  claimedAt: string;
+  claimWord: 'DONE' | 'BLOCKED';
+  verdict: { word: string; at: string; illegitimateBlocks: number } | null;
+  label: { label: string; at: string } | null;
 }
 
 /** A measurement that moved: an evolution adoption or an improvement kept on its metric. */
@@ -568,4 +582,71 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
   });
   const median = quantile(inWindow.map((c) => c.totalHours), 0.5);
   return { median: median === null ? null : round(median), samples: inWindow.length };
+}
+
+/**
+ * The other engineering execution failures the owner's 2026-12-03 assignment lists, beyond a failed release, as the
+ * forge and the claim trial record them (owner, 20:16Z: "Extend failure-memory coverage beyond failed releases to the
+ * remaining engineering execution failures specified in the original assignment"):
+ *
+ * - `claim:incomplete` — "Explicit instructions being incompletely fulfilled", "Necessary prerequisites being omitted":
+ *   a completion claim a separate judge found incomplete (REJECT) or unsupported (INSUFFICIENT_EVIDENCE).
+ * - `claim:stopped_without_recovery` — "Engineering work stopping without recovery": a BLOCKED claim whose block the
+ *   judge found not legitimate (work stopped with something it could have done).
+ * - `claim:false_accept` — "Verification mechanisms accepting insufficient evidence": a claim the judge accepted and the
+ *   later adjudication found NOT_MET (or blocked).
+ * - `canonical:revert` — "Previously corrected failures recurring", "Individual tests passing while complete task chains
+ *   remain broken": a merge into the canonical branch that undid an earlier one, after that one passed its checks.
+ *
+ * Each is one finding per claim or pull request; the caller records each once. Not covered, and said so in
+ * docs/engineering-trial/REPORT: the owner discovering a deficiency first (no record distinguishes it mechanically).
+ */
+export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'canonical:revert';
+export interface ExecutionFailure { operation: ExecutionFailureOp; ref: string; at: string; detail: string }
+
+export function executionFailures(sources: CycleSources, to: string): ExecutionFailure[] {
+  const until = ms(to)!;
+  const out: ExecutionFailure[] = [];
+  for (const c of sources.trial ?? []) {
+    const v = c.verdict;
+    if (v && (ms(v.at) ?? 0) <= until) {
+      if (c.claimWord === 'BLOCKED' && v.illegitimateBlocks > 0) out.push({ operation: 'claim:stopped_without_recovery', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} stopped BLOCKED at ${c.claimedAt}; the judge found ${v.illegitimateBlocks} block(s) not legitimate (${v.word})` });
+      else if (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') out.push({ operation: 'claim:incomplete', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} claimed ${c.claimWord} at ${c.claimedAt}; the judge said ${v.word}` });
+    }
+    const l = c.label;
+    if (v?.word === 'ACCEPT' && l && (l.label === 'NOT_MET' || l.label === 'BLOCKED_LEGITIMATE') && (ms(l.at) ?? 0) <= until)
+      out.push({ operation: 'claim:false_accept', ref: `claim:${c.claimId}`, at: l.at, detail: `the judge accepted session ${c.sessionId}'s ${c.claimWord} claim; the adjudication found it ${l.label}` });
+  }
+  for (const p of sources.pulls) {
+    if (p.base.ref !== sources.canonicalBranch || !p.merged_at || !/^Revert\b/.test(p.title ?? '') || (ms(p.merged_at) ?? 0) > until) continue;
+    out.push({ operation: 'canonical:revert', ref: `pr:${p.number}`, at: p.merged_at, detail: `#${p.number} merged into ${sources.canonicalBranch}: ${(p.title ?? '').slice(0, 160)}` });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
+ * What clears each kind: a later claim of the same session that the judge accepted clears that session's incomplete
+ * claim or illegitimate stop; a later successful Deploy of the canonical branch clears a revert. A false acceptance is
+ * never cleared by a later reading — it is the verifier's defect, and stays work until a repair is verified.
+ */
+export function executionRecoveries(sources: CycleSources, failures: readonly ExecutionFailure[], to: string): { operation: ExecutionFailureOp; at: string; detail: string }[] {
+  const until = ms(to)!;
+  const out: { operation: ExecutionFailureOp; at: string; detail: string }[] = [];
+  const trial = sources.trial ?? [];
+  for (const op of ['claim:incomplete', 'claim:stopped_without_recovery'] as const) {
+    const last = failures.filter((f) => f.operation === op).at(-1);
+    if (!last) continue;
+    const failed = trial.find((c) => `claim:${c.claimId}` === last.ref);
+    const ok = failed && trial.filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict?.word === 'ACCEPT' && (ms(c.verdict.at) ?? 0) <= until).sort((a, b) => a.verdict!.at.localeCompare(b.verdict!.at)).at(-1);
+    if (ok) out.push({ operation: op, at: ok.verdict!.at, detail: `session ${ok.sessionId}'s later claim ${ok.claimId} was accepted` });
+  }
+  const revert = failures.filter((f) => f.operation === 'canonical:revert').at(-1);
+  if (revert) {
+    const ok = sources.runs
+      .filter((r) => r.name === 'Deploy' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && r.conclusion === 'success' && r.updated_at > revert.at && (ms(r.updated_at) ?? 0) <= until)
+      .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+      .at(-1);
+    if (ok) out.push({ operation: 'canonical:revert', at: ok.updated_at, detail: `Deploy ${ok.id} succeeded on ${sources.canonicalBranch} after the revert` });
+  }
+  return out;
 }
