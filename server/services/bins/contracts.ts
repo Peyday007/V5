@@ -549,7 +549,7 @@ export async function readSurfaceProbe(bin: Bin): Promise<SurfaceProbeReading[]>
  */
 async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
   const { readPlanProposal } = await import('../factory/remote.ts');
-  const { validatePlan } = await import('../factory/planner.ts');
+  const { validatePlan, readNoChangeFinding, EMPTY_PLAN, NO_UNITS_GUIDANCE } = await import('../factory/planner.ts');
   const { getCampaign, getChangeRequest } = await import('../../repos/factory.ts');
 
   const campaignId = bin.factoryCampaignId;
@@ -572,10 +572,21 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
       'RETRY',
       [
         'No plan was submitted under unit key `plan`, or it was not valid JSON. Submit the ' +
-          'decomposition and Brain will tell you whether it is installable.',
+          'decomposition and Brain will tell you whether it is installable — or, if the repository ' +
+          'shows nothing should change, {"units":[],"noChange":{"finding":"…"}} with what you checked.',
       ],
       { campaignId },
     );
+  }
+
+  /*
+   * "Nothing should change", with the finding that says why, is an answer (see
+   * `readNoChangeFinding`). Without it the investigation objectives Brain's own
+   * improvement loop writes had no satisfiable plan, and their bins exhausted 12/12.
+   */
+  const finding = readNoChangeFinding(proposal);
+  if (finding !== null) {
+    return satisfied({ campaignId, unitsProposed: 0, noChange: finding.slice(0, 2000) });
   }
 
   const validation = validatePlan(proposal, changeRequest);
@@ -591,7 +602,8 @@ async function evaluateFactoryPlan(bin: Bin): Promise<ContractVerdict> {
     (id) => `No unit serves mandatory acceptance condition ${id}; every mandatory condition must be served by some unit.`,
   );
   if (!validation.ok || uncovered.length > 0) {
-    return refuse('RETRY', [...validation.errors, ...uncovered], {
+    const errors = validation.errors.map((error) => (error === EMPTY_PLAN ? NO_UNITS_GUIDANCE : error));
+    return refuse('RETRY', [...errors, ...uncovered], {
       campaignId,
       unitsProposed: validation.units.length,
       uncoveredConditions: validation.uncoveredConditions,
