@@ -160,7 +160,7 @@ Found tonight, unverified beyond this session's own observation:
 1. **Authorize, or decline, merging the experiment records into `production`.**
    - Merging will dispatch a production Deploy through `release-on-push.yml`, which has no docs-only exemption. Your
      07:53Z message forbids that without your say.
-   - The branch must first be brought up to date with `production`; it is two commits behind.
+   - The branch must first be brought up to date with `production`; at 11:57Z it was five commits behind.
 2. **Decide whether to apply `staged/finish-job-subagent-rearm.patch`.** It changes the session's own verifier.
 3. **Decide whether to run a prospective trial.** This is the only decisive test left.
    - **Smallest version:** for the next ~10 direct-merge assignments, a required check runs a fresh judge. The judge
