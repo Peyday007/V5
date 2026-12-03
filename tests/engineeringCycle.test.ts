@@ -319,6 +319,19 @@ describe('the scheduled reading (engineering-cycle.yml)', () => {
     expect(wf).not.toMatch(/--admin|inputs\.admin/);
   });
 
+  it("is dispatched by a bot's Deploy whatever its result, because that Deploy raises no workflow_run", () => {
+    // 2026-12-03: every Deploy was dispatched by github-actions[bot]; none raised workflow_run, the schedule ran once
+    // (08:16Z), and a red full gate on 763bdf51 went unread by the failure memory for hours.
+    const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    const handOff = deploy.slice(deploy.indexOf('  hand-off:'));
+    expect(handOff).toMatch(/if: \$\{\{ always\(\) && \(github\.triggering_actor \|\| github\.actor\) == 'github-actions\[bot\]' \}\}/);
+    const step = handOff.slice(handOff.indexOf('- name: Ask the engineering cycle to read this release'));
+    expect(step).toContain('gh workflow run engineering-cycle.yml -R "$GITHUB_REPOSITORY" --ref production');
+    // No success condition on this step: a failed release is what the reading must see.
+    expect(step.slice(0, step.indexOf('gh workflow run'))).not.toMatch(/if:/);
+    expect(readFileSync('.github/workflows/engineering-cycle.yml', 'utf8')).toContain('workflow_dispatch:');
+  });
+
   it('names the canonical branch itself, because the production image has no .github/', () => {
     // Every scheduled reading from 04:49Z to 13:36Z on 2026-11-22 died on the
     // machine with ENOENT '/app/.github/CANONICAL_BRANCH': the CLI read the file

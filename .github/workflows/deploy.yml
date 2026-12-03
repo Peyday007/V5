@@ -1208,3 +1208,14 @@ jobs:
         run: |
           gh workflow run evolution-eval.yml -R "$GITHUB_REPOSITORY" --ref production \
             || echo "::warning::The evaluator could not be dispatched; its schedule is the backstop."
+      # The engineering cycle records every failed release in the failure memory
+      # (§115, Release 03). Its `workflow_run: [Deploy]` trigger never fires for a
+      # bot's Deploy, and its six-hourly schedule ran once on 2026-12-03 (08:16Z)
+      # while four bot Deploys and a red full gate went unread. Whatever this
+      # Deploy's result: a failed release is exactly what the reading must see.
+      - name: Ask the engineering cycle to read this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run engineering-cycle.yml -R "$GITHUB_REPOSITORY" --ref production \
+            || echo "::warning::The engineering cycle could not be dispatched; its schedule is the backstop."
