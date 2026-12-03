@@ -375,7 +375,7 @@ describe('an execution defect its continuation does not clear is routed to repai
   it('reads the rows, and a delivered repair resumes the work, is verified after its watch, or reopens on recurrence', async () => {
     await freshProject();
     const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
-    const { reportFailure, afterExecutionRepairDelivered, verifyExecutionRepairs, executionFindingState, EXECUTION_REPAIR_WATCH_MS } = await import('../server/services/failureMemory/guard.ts');
+    const { reportFailure, afterExecutionRepairDelivered, verifyExecutionRepairs, verifyExecutionFinding, executionFindingState, EXECUTION_REPAIR_WATCH_MS } = await import('../server/services/failureMemory/guard.ts');
     await reportFailure({ cycle: 'ENGINEERING', entryPoint: 'RECOVERY', goalId: null, operation: 'dispatch_tick_failed', message: 'a tick threw', classification: null });
     const rows = await executionInvestigations(new Date(Date.now() - 3_600_000).toISOString());
     expect(rows.find((r) => r.operation === 'dispatch_tick_failed')?.occurrences).toBe(1);
@@ -385,9 +385,20 @@ describe('an execution defect its continuation does not clear is routed to repai
     const candidate = { id: 'imp_exec_test', weaknessKey: 'EXECUTION:dispatch_tick_failed', deliveredRef: 'pr:1', deliveredAt: new Date().toISOString() };
     expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(true);
     expect((await afterExecutionRepairDelivered(candidate))?.resumed).toBe(false);
-    expect((await executionFindingState('dispatch_tick_failed')).open).toBe(false);
-    // Inside the watch window nothing is decided; past it, with no recurrence, the repair is verified.
+    // A delivered repair is not a resolution (release 03): the finding stays open, repaired and awaiting verification.
+    const repaired = await executionFindingState('dispatch_tick_failed');
+    expect(repaired.open).toBe(true);
+    expect(repaired.repairedAt).not.toBeNull();
+    expect(repaired.verifiedAt).toBeNull();
+    // Inside the watch window nothing is decided; past it, silence alone verifies nothing — the operation never ran.
     expect((await verifyExecutionRepairs()).verified).toEqual([]);
+    expect((await verifyExecutionRepairs(Date.now() + EXECUTION_REPAIR_WATCH_MS + 1)).verified).toEqual([]);
+    expect((await executionFindingState('dispatch_tick_failed')).open).toBe(true);
+    // The operation's own monitor sees the transition hold (a clean tick after the repair): now the finding closes,
+    // and past its watch with no recurrence the repair is verified on that positive evidence.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await verifyExecutionFinding('dispatch_tick_failed', 'a dispatch tick settled cleanly')).toBe(true);
+    expect((await executionFindingState('dispatch_tick_failed')).open).toBe(false);
     expect((await verifyExecutionRepairs(Date.now() + EXECUTION_REPAIR_WATCH_MS + 1)).verified).toEqual(['imp_exec_test']);
     // A second repair whose finding recurs is reopened.
     const again = { ...candidate, id: 'imp_exec_test2', weaknessKey: 'EXECUTION:dispatch_tick_stuck' };
