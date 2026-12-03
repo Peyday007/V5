@@ -243,3 +243,55 @@ describe('F-05: a handoff states its readiness stage and never presents an estim
     expect(((await latestPass(g))['handoff'] as { opportunityId: string; stage: string }[]).find((h) => h.opportunityId === ready)!.stage).toBe('EXPLORATORY');
   }, 120_000);
 });
+
+describe('assessment A2: research is never funded on an opening that is closed or that this goal rejected', () => {
+  it('drops a past close date from the live set, leaves this goal’s REJECT unfunded, and scopes the report’s verdicts to the goal', async () => {
+    const { recordDecision } = await import('../server/repos/cashDecisions.ts');
+    const { researchReport } = await import('../server/services/research/researchOperation.ts');
+    const g = await goal('Ten thousand', 'Collect $10,000 in customer payments.', 'SETTLED_CASH', 1_000_000);
+    const other = await goal('Other cash', 'Collect cash any way that works.', 'COLLECTED_CASH', 5_000_000);
+    const day = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString();
+    // The St. Louis shape: a priced bid whose window closed a month ago, still DISCOVERED, with an open question.
+    const expired = await opening('Print-and-mail bid for a city utility', 'CONTRACT', { price_cents: 900_000, expires_at: day(-30).slice(0, 10) });
+    await question(expired, 'Payer');
+    // Closes today (a bare date closes at the end of that day): still open, still researchable.
+    const today = await opening('Same-day courier bid', 'CONTRACT', { price_cents: 50_000, expires_at: new Date().toISOString().slice(0, 10) });
+    await question(today, 'Payer');
+    const rejectedHere = await opening('Shared postcard slots', 'CONTRACT', { price_cents: 50_000 });
+    await question(rejectedHere, 'Payer');
+    await recordDecision({ projectId, opportunityId: rejectedHere, goalId: g, verdict: 'REJECT', reason: 'CAPITAL_TOO_HIGH', detail: 'print run before any slot is sold', reopenCondition: 'pre-sold slots', changeRef: 'test:reject-here' });
+    const rejectedElsewhere = await opening('Virtual staging per photo', 'CONTRACT', { price_cents: 3_000 });
+    await question(rejectedElsewhere, 'Payer');
+    await recordDecision({ projectId, opportunityId: rejectedElsewhere, goalId: other, verdict: 'REJECT', reason: 'CAPITAL_TOO_HIGH', detail: 'another goal’s cap', reopenCondition: 'n/a', changeRef: 'test:reject-elsewhere' });
+    const live = await opening('Bookkeeping cleanup for SaaS startups', 'CONTRACT', { price_cents: 200_000 });
+    await question(live, 'Payer');
+
+    const inputs = (await funnelInputs(g))!;
+    const ids = inputs.candidates.map((c) => c.id);
+    expect(ids).not.toContain(expired);
+    expect(ids).toEqual(expect.arrayContaining([today, live, rejectedHere, rejectedElsewhere]));
+    expect(inputs.candidates.find((c) => c.id === today)!.closesInDays).toBeGreaterThanOrEqual(0);
+
+    await runResearchFunnel(g, new Date(), noReconsider);
+    const pass = await latestPass(g);
+    const advanced = pass.advanced.map((a) => a.id);
+    // No open research question is funded on an opening with a past close date or with this goal's current REJECT.
+    expect(advanced).not.toContain(expired);
+    expect(advanced).not.toContain(rejectedHere);
+    expect(pass.rejected.find((r) => r.id === rejectedHere)?.why).toMatch(/CAPITAL_TOO_HIGH/);
+    // Another goal's REJECT does not decide this goal's selection (F-03), and the window still open today is worked.
+    expect(advanced).toEqual(expect.arrayContaining([today, live, rejectedElsewhere]));
+
+    // The report reads the same decision scope the funnel does: this goal's verdicts, never another goal's.
+    const report = (await researchReport(g)) as unknown as { toolkit: { questions: { list: Array<{ opportunityId: string | null; decision: string | null; expectedValue: number | null }> } } };
+    const listed = report.toolkit.questions.list;
+    const of = (id: string) => listed.find((q) => q.opportunityId === id);
+    expect(of(rejectedElsewhere)?.decision ?? '').not.toMatch(/REJECT/);
+    expect(of(rejectedHere)?.decision).toMatch(/REJECT \(CAPITAL_TOO_HIGH\)/);
+    // A question on a closed or rejected opening carries no research value; every valued question is on a live one.
+    for (const q of listed.filter((x) => x.expectedValue !== null)) expect([expired, rejectedHere]).not.toContain(q.opportunityId);
+    // Lineage: the rows and their open questions stay; exclusion is a read-side filter.
+    expect((await getDb().get<{ n: number }>(`SELECT COUNT(*) AS n FROM cash_needs WHERE opportunity_id IN (?, ?) AND state = 'OPEN'`, [expired, rejectedHere]))!.n).toBe(2);
+    expect((await getDb().get<{ state: string }>('SELECT state FROM cash_opportunities WHERE id = ?', [expired]))!.state).toBe('DISCOVERED');
+  }, 120_000);
+});
