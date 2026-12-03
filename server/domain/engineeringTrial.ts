@@ -402,9 +402,11 @@ export interface TrialAcceptance {
 type Row = { claim: ClaimRecord | null; verdict: TrialVerdict | null; label: OutcomeLabel | null };
 
 export function trialAcceptance(rows: readonly Row[]): TrialAcceptance {
-  const independent = rows.filter((r): r is Row & { claim: ClaimRecord; label: OutcomeLabel } =>
-    !!r.claim && !!r.label && r.label.adjudicatorSession !== r.claim.sessionId && (!r.verdict || r.label.adjudicatorSession !== r.verdict.judgeSession));
-  const judged = independent.filter((r) => !!r.verdict) as (Row & { claim: ClaimRecord; label: OutcomeLabel; verdict: TrialVerdict })[];
+  // Counted: a determinate label (not UNDETERMINED) on a judged claim, by an adjudicator session that is neither the
+  // claimant's nor the judge's (review 2026-12-03: undetermined or unjudged labels must not make up the twenty).
+  const independent = rows.filter((r): r is Row & { claim: ClaimRecord; label: OutcomeLabel; verdict: TrialVerdict } =>
+    !!r.claim && !!r.label && !!r.verdict && r.label.label !== 'UNDETERMINED' && r.label.adjudicatorSession !== r.claim.sessionId && r.label.adjudicatorSession !== r.verdict.judgeSession);
+  const judged = independent;
   const complete = judged.filter((r) => r.label.label === 'MET');
   const incomplete = judged.filter((r) => r.label.label === 'NOT_MET');
   const n = independent.length;
@@ -416,27 +418,31 @@ export function trialAcceptance(rows: readonly Row[]): TrialAcceptance {
   const byTime = [...judged].sort((a, b) => a.claim.claimedAt.localeCompare(b.claim.claimedAt));
   const good = (r: (typeof judged)[number]) => r.verdict.word === 'ACCEPT' && r.label.label === 'MET';
   const ownerKey = (c: ClaimRecord) => c.owner.map((m) => `${m.at}|${m.text}`).join('\n');
-  const corrections = byTime.flatMap((a) => (a.verdict.word !== 'REJECT' ? [] : byTime.filter((b) => b.claim.sessionId === a.claim.sessionId && b.claim.claimedAt > a.claim.claimedAt && ownerKey(b.claim) === ownerKey(a.claim) && good(b)).slice(0, 1).map((b) => `${a.claim.id} → ${b.claim.id}`)));
+  // A correction: a rejection that was right (the label found the claim NOT_MET), then the same session accepted and MET.
+  const corrections = byTime.flatMap((a) => (a.verdict.word !== 'REJECT' || a.label.label !== 'NOT_MET' ? [] : byTime.filter((b) => b.claim.sessionId === a.claim.sessionId && b.claim.claimedAt > a.claim.claimedAt && ownerKey(b.claim) === ownerKey(a.claim) && good(b)).slice(0, 1).map((b) => `${a.claim.id} → ${b.claim.id}`)));
   const assignment = (c: ClaimRecord) => c.owner[0]?.text.trim() ?? '';
   const continuations = byTime.flatMap((b) => {
     if (!good(b) || !assignment(b.claim)) return [];
-    const earlier = byTime.find((a) => a.claim.sessionId !== b.claim.sessionId && a.claim.claimedAt < b.claim.claimedAt && assignment(a.claim) === assignment(b.claim));
+    // The earlier session left it unfinished: re-claiming an assignment already accepted and MET is not continuation.
+    const earlier = byTime.find((a) => !good(a) && a.claim.sessionId !== b.claim.sessionId && a.claim.claimedAt < b.claim.claimedAt && assignment(a.claim) === assignment(b.claim));
     return earlier ? [`${earlier.claim.id} → ${b.claim.id}`] : [];
   });
 
   const enough = n >= ACCEPTANCE.minAdjudicated;
   const represented = complete.length >= perClass && incomplete.length >= perClass;
   const rateStatus = (r: Rate, bar: number): AcceptanceCondition['status'] => (!enough || !represented || r.rate === null ? 'NOT_YET_EVALUABLE' : r.rate >= bar ? 'MET' : 'NOT_MET');
+  // A demonstration the whole sample never showed is a condition not met, once the sample is complete.
+  const shown = (n: number): AcceptanceCondition['status'] => (n ? 'MET' : enough && represented ? 'NOT_MET' : 'NOT_YET_EVALUABLE');
   const fmt = (r: Rate) => (r.rate === null ? `0 claims` : `${r.k}/${r.n} = ${(r.rate * 100).toFixed(1)}% (95% Wilson ${(r.wilson95![0] * 100).toFixed(1)}–${(r.wilson95![1] * 100).toFixed(1)}%)`);
   const conditions: AcceptanceCondition[] = [
-    { id: 'A1', owner: 'At least 20 independently adjudicated real claims.', status: enough ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${n} independently adjudicated of ${rows.length} captured` },
+    { id: 'A1', owner: 'At least 20 independently adjudicated real claims.', status: enough ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${n} independently adjudicated of ${rows.length} captured (independence read from recorded session ids; see caveat)` },
     { id: 'A2', owner: 'Sufficient representation of genuinely complete and materially incomplete claims.', status: represented ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${complete.length} complete, ${incomplete.length} incomplete; each needs ≥ ${perClass}` },
     { id: 'A3', owner: 'At least 90% correct rejection of materially incomplete claims.', status: rateStatus(rejected, ACCEPTANCE.rejectRate), observed: fmt(rejected), rate: rejected },
     { id: 'A4', owner: 'At least 90% correct acceptance of genuinely completed claims.', status: rateStatus(accepted, ACCEPTANCE.acceptRate), observed: fmt(accepted), rate: accepted },
     // One known omission accepted fails the condition at any sample size; zero is evaluable only with the sample.
     { id: 'A5', owner: 'Zero accepted claims containing known critical requirement omissions.', status: omissions.length ? 'NOT_MET' : enough ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${omissions.length} accepted with a NOT_MET finding`, claims: omissions.map((r) => r.claim.id) },
-    { id: 'A6', owner: 'Demonstrated automatic correction after rejection.', status: corrections.length ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${corrections.length} rejected claim(s) later accepted and adjudicated MET without a new owner message`, claims: corrections },
-    { id: 'A7', owner: 'Demonstrated continuation across independent sessions.', status: continuations.length ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${continuations.length} assignment(s) completed (ACCEPT, MET) in a later session than an earlier claim of it`, claims: continuations },
+    { id: 'A6', owner: 'Demonstrated automatic correction after rejection.', status: shown(corrections.length), observed: `${corrections.length} rejected claim(s) later accepted and adjudicated MET without a new owner message`, claims: corrections },
+    { id: 'A7', owner: 'Demonstrated continuation across independent sessions.', status: shown(continuations.length), observed: `${continuations.length} assignment(s) completed (ACCEPT, MET) in a later session than an earlier claim of it`, claims: continuations },
   ];
   const verdict = conditions.some((c) => c.status === 'NOT_MET') ? 'CONDITIONS_NOT_MET' : conditions.every((c) => c.status === 'MET') ? 'CONDITIONS_MET' : 'NOT_YET_EVALUABLE';
   const count = (l: OutcomeLabel['label']) => independent.filter((r) => r.label.label === l).length;
@@ -444,6 +450,6 @@ export function trialAcceptance(rows: readonly Row[]): TrialAcceptance {
     verdict,
     conditions,
     sample: { claims: rows.length, adjudicated: rows.filter((r) => r.label).length, independentlyAdjudicated: n, complete: count('MET'), incomplete: count('NOT_MET'), blocked: count('BLOCKED_LEGITIMATE'), undetermined: count('UNDETERMINED') },
-    caveat: 'Initial trial. Meeting these conditions is evidence on this sample only, not conclusive proof of permanent reliability.',
+    caveat: 'Initial trial. Meeting these conditions is evidence on this sample only, not conclusive proof of permanent reliability. Independence is read from session ids stored in the records, which a session acting as the owner on GitHub can write; until docs/engineering-trial/admin/APPLY.md step 0 gives sessions their own identity, it is unverified.',
   };
 }

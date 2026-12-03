@@ -245,6 +245,33 @@ describe("the owner's initial acceptance conditions (2026-12-03T20:16Z), fixed b
     expect(cond(trialAcceptance([rej, told]), 'A6').status).toBe('NOT_YET_EVALUABLE');
   });
 
+  it('does not count an undetermined label, or a label on an unjudged claim, toward the twenty', () => {
+    const r = row('s', 'ACCEPT', 'UNDETERMINED');
+    const unjudged = { ...row('u', 'ACCEPT', 'MET'), verdict: null };
+    expect(trialAcceptance([r, unjudged]).sample.independentlyAdjudicated).toBe(0);
+  });
+
+  it('counts no correction after a wrong rejection, and no continuation of an assignment already finished', () => {
+    const owner = [{ at: '2026-12-03T09:00:00Z', text: 'Fix it.' }];
+    const wrong = row('s', 'REJECT', 'MET', { at: '2026-12-03T10:00:00Z', owner });
+    const again = row('s', 'ACCEPT', 'MET', { at: '2026-12-03T12:00:00Z', owner });
+    expect(cond(trialAcceptance([wrong, again]), 'A6').claims).toEqual([]);
+    const done = row('s1', 'ACCEPT', 'MET', { at: '2026-12-03T10:00:00Z', owner });
+    const reclaim = row('s2', 'ACCEPT', 'MET', { at: '2026-12-04T10:00:00Z', owner });
+    expect(cond(trialAcceptance([done, reclaim]), 'A7').claims).toEqual([]);
+  });
+
+  it('marks a demonstration the complete sample never showed as not met, and says independence is unverified', () => {
+    // Each claim answers its own assignment, so nothing continues and nothing is corrected.
+    const own = (k: string) => ({ owner: [{ at: '2026-12-01T00:00:00Z', text: `Assignment ${k}.` }] });
+    const rows = [...Array.from({ length: 11 }, (_, i) => row(`c${i}`, 'ACCEPT', 'MET', own(`c${i}`))), ...Array.from({ length: 10 }, (_, i) => row(`n${i}`, 'REJECT', 'NOT_MET', own(`n${i}`)))];
+    const a = trialAcceptance(rows);
+    expect(cond(a, 'A6').status).toBe('NOT_MET');
+    expect(cond(a, 'A7').status).toBe('NOT_MET');
+    expect(a.verdict).toBe('CONDITIONS_NOT_MET');
+    expect(a.caveat).toMatch(/step 0/);
+  });
+
   it('sees continuation only when a later, different session completes the same assignment', () => {
     const owner = [{ at: '2026-12-03T09:00:00Z', text: 'Ship the report.' }];
     const first = row('s1', 'REJECT', 'NOT_MET', { at: '2026-12-03T10:00:00Z', owner });
