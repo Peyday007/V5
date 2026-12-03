@@ -77,6 +77,7 @@ import { recordFactoryEvent, recordIntegration } from '../../repos/factoryFleet.
 import { FACTORY_EVENT_KINDS } from './metrics.ts';
 import { ownsPath } from './glob.ts';
 import { forbiddenIn, forbiddenPathsFor } from './forbidden.ts';
+import { MIN_NO_CHANGE_FINDING } from './planner.ts';
 
 /**
  * The forbidden set for a repository the forge addresses.
@@ -388,7 +389,13 @@ export async function createPlanBin(
           'than by step; and declare `dependsOn` only where a unit genuinely needs code another ' +
           'unit creates (it imports a new symbol, calls a new route, reads a new column). Two ' +
           'units touching related features in different files are independent. Prefer a wide, ' +
-          'shallow graph over a deep chain. A one-file objective is one unit.',
+          'shallow graph over a deep chain. A one-file objective is one unit.\n\n' +
+          'If, having read the repository, you find nothing should change — the failure does not ' +
+          'reproduce at the pinned commit, or the objective is already met there — do not submit ' +
+          'an empty plan and do not leave without submitting: both are refused and the stage is ' +
+          'fired again. Submit {"units":[],"noChange":{"finding":"..."}} instead, the finding ' +
+          `saying what you checked (file and line, or the test you ran) and what it showed, at ` +
+          `least ${MIN_NO_CHANGE_FINDING} characters. Brain closes the campaign with that finding.`,
         input: JSON.stringify({
           expectedOutcome: changeRequest.expectedOutcome,
           nonGoals: changeRequest.nonGoals,
