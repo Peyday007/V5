@@ -218,6 +218,48 @@ describe('built from production rows, recorded once an hour, and read by the own
     expect(report.bottleneckKeys[0]).toBe('plan:reply rate');
   });
 
+  it('counts as eligible only the Factory units the line could run, and every other READY unit under why it is not (2026-12-03)', async () => {
+    const { ensureChangeRequest, ensureCampaign, ensureUnit } = await import('../server/repos/factory.ts');
+    const { readWindow } = await import('../server/services/operator/operationsReport.ts');
+    const campaignWithReadyUnit = async (label: string, state: string, mode: 'REMOTE' | 'LOCAL') => {
+      const { changeRequest } = await ensureChangeRequest({
+        projectId, submissionKey: `ops-${label}-${Math.random().toString(36).slice(2)}`, objective: `objective ${label}`, expectedOutcome: 'lands',
+        nonGoals: [], acceptanceConditions: [{ id: 'A01', statement: 'works', verification: 'npm test', mandatory: true }],
+        repository: 'https://github.com/example/repo', repositoryRoot: '', baseBranch: 'main', baseSha: 'a'.repeat(40), environment: 'LOCAL',
+        riskClass: 'LOW', mutationScope: ['**'], deploymentPolicy: 'NONE', rollbackRequirement: 'revert', verificationCommands: ['npm test'],
+      });
+      const { campaign } = await ensureCampaign({ changeRequestId: changeRequest.id, projectId, baseSha: 'a'.repeat(40), laneTarget: 1, laneTargetReason: 'test', executionMode: mode });
+      await ensureUnit({
+        campaignId: campaign.id, unitKey: label, kind: 'IMPLEMENTATION', role: 'IMPLEMENTER', title: label, objective: `Implement ${label}.`,
+        acceptance: ['works'], ownedPaths: [`src/${label}.ts`], requiredContext: [], verification: ['npm test'], expectedArtifact: 'code',
+        risk: 'LOW', criticalPath: false, priority: 5, modelClass: 'STRONGEST', state: 'READY',
+      });
+      await getDb().run('UPDATE factory_campaigns SET state = ? WHERE id = ?', [state, campaign.id]);
+    };
+    const nowMs = Date.now();
+    const read = () => readWindow(new Date(nowMs - 3_600_000).toISOString(), new Date(nowMs).toISOString(), nowMs, []);
+    const before = await read();
+    await campaignWithReadyUnit('finished', 'COMPLETE', 'REMOTE');
+    await campaignWithReadyUnit('cancelled', 'CANCELLED', 'REMOTE');
+    await campaignWithReadyUnit('blocked', 'BLOCKED', 'REMOTE');
+    await campaignWithReadyUnit('local', 'EXECUTING', 'LOCAL');
+    await campaignWithReadyUnit('live', 'EXECUTING', 'REMOTE');
+    const after = await read();
+    // Production: "16 Factory unit(s) waiting, oldest 85,050 min" beside a FACTORY pool reading "Nothing is queued".
+    // Only the live REMOTE campaign's unit is work the line could run.
+    expect(after.queues.factoryUnits.queued - before.queues.factoryUnits.queued).toBe(1);
+    expect((after.factory.waitingByClass['STRONGEST'] ?? 0) - (before.factory.waitingByClass['STRONGEST'] ?? 0)).toBe(1);
+    const delta = (k: 'CAMPAIGN_FINISHED' | 'CAMPAIGN_BLOCKED' | 'LOCAL_CAMPAIGN') => (after.factory.notEligible?.[k] ?? 0) - (before.factory.notEligible?.[k] ?? 0);
+    expect(delta('CAMPAIGN_FINISHED')).toBe(2);
+    expect(delta('CAMPAIGN_BLOCKED')).toBe(1);
+    expect(delta('LOCAL_CAMPAIGN')).toBe(1);
+    const text = renderReport({
+      hourEnding: new Date(nowMs).toISOString(), now: after, prev: null, baseline: null, partial: [], plan: null, planPrev: null, planHistory: [],
+      hermesSummary: null, openEngineering: [], persistence: {}, lastKeys: [], ownerOpportunities: [], unmeasured: [],
+    } as never).text;
+    expect(text).toMatch(/Not eligible \(not waiting for capacity\): .*unit\(s\) of a finished or cancelled campaign/);
+  });
+
   it('records one report per hour as an owner notice, offers only the newest, and the conversation marks it delivered', async () => {
     const { recordHourlyReport, reportNoticeId } = await import('../server/services/operator/operationsReport.ts');
     // Five minutes into the current hour, so "a minute later" is always the same hour (this flaked when the run began in an hour's last minute).

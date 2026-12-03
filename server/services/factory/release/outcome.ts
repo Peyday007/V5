@@ -67,7 +67,27 @@ export interface OutcomeInput {
    * Without it a pull request nobody merged read as finished for weeks.
    */
   delivery?: DeliveryObservation | null;
+  /**
+   * The instruction referee's latest verdict on this campaign (§128, release 03), or null when it never judged it.
+   * A LIVE read from the forge rather than from a verified release run is held to it: a REJECTED verdict is never
+   * LIVE by a hand merge, and where the automatic release ran its gate (which requires a verdict) and ended unmerged,
+   * neither is a missing one — a person's merge does not stand in for the judgment the gate refused without.
+   */
+  referee?: { verdict: string; firstDivergence?: { code?: string; detail?: string } | null } | null;
 }
+
+/** Why a LIVE read from the forge is held by the referee, or null when it is not (§128, release 03). */
+function refereeHold(input: OutcomeInput, gateRan: boolean): string | null {
+  const verdict = input.referee ?? null;
+  if (verdict?.verdict === 'REJECTED') {
+    return `The instruction referee REJECTED this campaign (${verdict.firstDivergence?.code ?? 'REJECTED'}: ${verdict.firstDivergence?.detail ?? 'no detail'}); a merge does not make it LIVE.`;
+  }
+  if (gateRan && verdict?.verdict !== 'ACCEPTED') {
+    return 'The instruction referee has no ACCEPTED verdict on this campaign; the automatic release ended unmerged, and a merge by hand is not LIVE unjudged.';
+  }
+  return null;
+}
+const REFEREE_ACTION = 'Amend the objective so the change answers the governing owner intent, and release it again through the gate.';
 
 function pageUrl(input: OutcomeInput): string | null {
   const path = input.grant?.pagePath;
@@ -107,11 +127,19 @@ export function deriveOutcome(input: OutcomeInput): ObjectiveOutcome {
     personAction,
   });
 
+  // A release that ended without merging (refused, or failed at the gate for
+  // good) leaves the merge to a person — its own blocker says "release by hand" —
+  // and that merge is then read like any other (program fpg_2adb7f5e, 2026-11-10:
+  // links-d2 refused twice by flakes in the shared suite, never by its change),
+  // held to the referee's verdict the gate read (§128, release 03).
+  const releaseEndedUnmerged = run !== null && !run.mergeSha && (run.state === 'REFUSED' || (run.state === 'FAILED' && !releaseRetryable(run)));
   // Retired after its work landed through another request: what production runs decides.
   const carried = input.delivery?.via ? input.delivery : null;
   switch (campaign.state) {
     case 'CANCELLED':
       if (carried?.state === 'MERGED' && carried.deployed) {
+        const held = refereeHold(input, releaseEndedUnmerged);
+        if (held) return make('BLOCKED', `Delivered by #${carried.via} and running in production, but not accepted by the instruction referee.`, held, REFEREE_ACTION);
         return make('LIVE', `Delivered by #${carried.via} as ${carried.mergeSha?.slice(0, 12) ?? '—'} and running in production (${carried.revision?.slice(0, 12) ?? '—'}).`);
       }
       if (carried?.state === 'MERGED') {
@@ -163,16 +191,15 @@ export function deriveOutcome(input: OutcomeInput): ObjectiveOutcome {
    * while 53 such requests sat open (docs/FACTORY-PERFORMANCE-2026-11-02.md).
    */
   const delivery = input.delivery ?? null;
-  // A release that ended without merging (refused, or failed at the gate for
-  // good) leaves the merge to a person — its own blocker says "release by hand" —
-  // and that merge is then read like any other (program fpg_2adb7f5e, 2026-11-10:
-  // links-d2 refused twice by flakes in the shared suite, never by its change).
-  const releaseEndedUnmerged = run !== null && !run.mergeSha && (run.state === 'REFUSED' || (run.state === 'FAILED' && !releaseRetryable(run)));
   if (delivery && (!run || !base.autoRelease || releaseEndedUnmerged)) {
     if (delivery.state === 'CLOSED') {
       return make('CANCELLED', 'The pull request was closed without merging; nothing was delivered.');
     }
     if (delivery.state === 'MERGED' && delivery.deployed) {
+      const held = refereeHold(input, releaseEndedUnmerged);
+      if (held) {
+        return make('BLOCKED', `Merged as ${delivery.mergeSha?.slice(0, 12) ?? '—'} and running in production, but not accepted by the instruction referee.`, held, REFEREE_ACTION);
+      }
       return make(
         'LIVE',
         `Merged as ${delivery.mergeSha?.slice(0, 12) ?? '—'} and running in production ` +
@@ -243,10 +270,14 @@ export function deriveOutcome(input: OutcomeInput): ObjectiveOutcome {
 export async function objectiveOutcome(campaign: FactoryCampaign): Promise<ObjectiveOutcome> {
   const { latestRun: readLatest, liveGrantFor } = await import('../../../repos/factoryRelease.ts');
   const { latestDelivery } = await import('../delivery.ts');
-  const [grant, latest, delivery] = await Promise.all([
+  const { latestRefereeVerdict, refereeRef } = await import('../../intent/gate.ts');
+  const finished = campaign.state === 'COMPLETE' || campaign.state === 'CANCELLED';
+  const [grant, latest, delivery, verdict] = await Promise.all([
     liveGrantFor(campaign.changeRequestId),
     readLatest(campaign.id),
-    campaign.state === 'COMPLETE' || campaign.state === 'CANCELLED' ? latestDelivery(campaign.id) : Promise.resolve(null),
+    finished ? latestDelivery(campaign.id) : Promise.resolve(null),
+    finished ? latestRefereeVerdict(refereeRef.campaign(campaign.id)) : Promise.resolve(null),
   ]);
-  return deriveOutcome({ campaign, grant, latestRun: latest, origin: null, delivery });
+  const referee = verdict ? { verdict: verdict.verdict, firstDivergence: verdict.firstDivergence as { code?: string; detail?: string } | null } : null;
+  return deriveOutcome({ campaign, grant, latestRun: latest, origin: null, delivery, referee });
 }

@@ -439,6 +439,20 @@ async function advance(
   to: FactoryCampaignState,
   stageDetail: string,
 ): Promise<TickReport> {
+  if (to === 'COMPLETE') {
+    // Finished is the referee's to say too (§128, release 03): every way into COMPLETE asks it, and a REJECTED
+    // verdict holds the campaign for the contract's author instead.
+    const { REFEREE_HOLD_STAGE, refereeHoldsCompletion } = await import('./release/plan.ts');
+    const reviews = await listReviews(campaign.id);
+    const objective = (await getChangeRequest(campaign.changeRequestId))?.objective ?? '';
+    const hold = await refereeHoldsCompletion(campaign, objective, reviews[reviews.length - 1] ?? null);
+    if (hold.held) {
+      if (!hold.rejected) return { ...report, stage: hold.detail, progress: false };
+      const blocked = await block(report, campaign, 'CONTRADICTORY_CONTRACT', { detail: hold.detail });
+      await patchCampaign(campaign.id, { stageDetail: REFEREE_HOLD_STAGE });
+      return blocked;
+    }
+  }
   await patchCampaign(campaign.id, {
     state: to,
     stageDetail,

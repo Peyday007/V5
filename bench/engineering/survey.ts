@@ -360,6 +360,46 @@ export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibilit
   };
 }
 
+/** The record a follow-up carries through the same gate as a first dispatch: re-commissioning and verifying are transitions too. */
+export function followUpRecord(
+  o: { candidateId: string; title: string; status: string; next: string; sentence: string; decision?: string | null; decisionReason?: string | null; factory?: { status?: string; detail?: string | null; prUrl?: string | null } | null; measurement?: unknown },
+  c: { title?: string; attempts?: number },
+  at: 'DISPATCH' | 'VERIFY',
+  now = new Date(),
+): AssignmentRecord {
+  const title = (c.title ?? o.title).slice(0, 160);
+  const state = `${o.candidateId}: status ${o.status}, next ${o.next}, factory ${o.factory?.status ?? 'none'}${o.factory?.prUrl ? ` ${o.factory.prUrl}` : ''}, decision ${o.decision ?? 'none'}`;
+  return {
+    id: `asg-followup-${o.candidateId}`,
+    system: 'engineering',
+    route: 'FACTORY',
+    governingObjective: `The intended outcome of the commissioned assignment "${title}", verified on production by Brain's measurement`,
+    problem: at === 'DISPATCH' ? `An earlier attempt (${o.candidateId}) did not achieve it: ${o.sentence}` : `Whether ${o.candidateId} achieved its outcome`,
+    evidence: state,
+    intendedOutcome: title,
+    demonstratedCapabilities: ['Factory campaigns reach merge through routine workers'],
+    unprovenCapabilities: ['delegated work reaching a verified production correction'],
+    approach: at === 'DISPATCH' ? `A different method than attempt ${c.attempts ?? 1}, using what that attempt showed: ${o.decisionReason ?? o.factory?.detail ?? o.sentence}`.slice(0, 600) : 'Read Brain’s improvement-loop decision and measurement for the candidate',
+    responsible: 'Factory (Brain campaign → Claude Code routine workers)',
+    dependencies: [],
+    estimatedMinutes: 240,
+    estimatedResources: 'one Factory campaign, CI minutes',
+    acceptance: `Brain reports ${o.candidateId}'s successor RESOLVED: kept and the measured metric improved after deployment.`,
+    verificationMethod: 'Brain’s improvement loop measures the metric after deployment (independent of Factory)',
+    progress: `follow-up of attempt ${c.attempts ?? 1}`,
+    blockers: [],
+    results: [],
+    discovery: { independent: true, knownAs: null },
+    prediction: { expectsToSolve: 'UNCERTAIN', basis: 'no delegated campaign has yet reached a verified production correction', difficulty: 'HIGH', durationMinutes: 240, resources: 'one Factory campaign', dependencies: [], uncertainties: ['whether the next method succeeds where the last did not'], madeAt: now.toISOString() },
+    ...(at === 'VERIFY'
+      ? {
+          outcomeEvidence: o.status === 'RESOLVED' ? `${state}; measurement ${JSON.stringify(o.measurement ?? null).slice(0, 200)}` : '',
+          verification: { by: 'Brain improvement loop (post-deploy measurement)', ref: o.candidateId, detail: `decision ${o.decision ?? 'none'}, status ${o.status}` },
+        }
+      : {}),
+  };
+}
+
 /**
  * What earlier survey runs established, kept on the branch `engineering/survey-memory` (one JSON file the harness
  * writes; nothing the model runs holds the token). A responsibility an experiment already resolved is not
@@ -368,6 +408,8 @@ export function assignmentOf(spec: SystemSpec, purpose: string, r: Responsibilit
  */
 export interface SurveyMemory {
   experiments: Record<string, { status: string; at: string; tries: number; run: string }>;
+  /** The maintained responsibility map (release 03 §4), keyed by `memoryKey`; nothing leaves it by omission. */
+  responsibilities?: Record<string, MapEntry>;
   commissioned: Record<string, { at: string; run: string; result: string; candidateId?: string | null; attempts?: number; title?: string; status?: string }>;
 }
 
@@ -383,7 +425,7 @@ export function readMemory(): SurveyMemory {
   const r = sh(`git fetch -q "${remote()}" ${MEMORY_BRANCH} 2>/dev/null && git show FETCH_HEAD:memory.json`, {}, 120_000);
   try {
     const m = JSON.parse(r.out) as SurveyMemory;
-    return { experiments: m.experiments ?? {}, commissioned: m.commissioned ?? {} };
+    return { experiments: m.experiments ?? {}, commissioned: m.commissioned ?? {}, responsibilities: m.responsibilities ?? {} };
   } catch {
     return empty;
   }
@@ -399,6 +441,51 @@ export function writeMemory(m: SurveyMemory): boolean {
     120_000,
   );
   return r.status === 0;
+}
+
+/** One row of the responsibility map: what the system must do, what was last shown, and what is being done about it. */
+export interface MapEntry {
+  system: string;
+  responsibility: string;
+  status: Responsibility['status'];
+  evidence: string;
+  ownerPaths: string[];
+  firstSeen: string;
+  lastSeen: string;
+  /** Consecutive survey runs that did not state it. A material one is not dropped: it becomes an experiment. */
+  missedRuns: number;
+}
+
+/**
+ * Coverage by construction (release 03 §4: "A responsibility must not silently disappear because an agent omitted
+ * it"). The map keeps every responsibility any run stated. This run's statements update their rows; a row this run
+ * did not state is kept, its `missedRuns` counted, and — unless it was last shown FULFILLED — returned as `omitted`, so
+ * the caller turns it into an experiment instead of letting the model's omission close it.
+ */
+export function reconcileMap(
+  prev: Record<string, MapEntry>,
+  current: { system: string; responsibility: string; status: Responsibility['status']; evidence: string; ownerPaths: string[] }[],
+  surveyed: Set<string>,
+  now = new Date(),
+): { map: Record<string, MapEntry>; omitted: MapEntry[] } {
+  const at = now.toISOString();
+  const map: Record<string, MapEntry> = {};
+  for (const [k, e] of Object.entries(prev)) map[k] = { ...e };
+  const seen = new Set<string>();
+  for (const c of current) {
+    const k = memoryKey(c.system, c.responsibility);
+    seen.add(k);
+    const before = map[k];
+    map[k] = { system: c.system, responsibility: c.responsibility, status: c.status, evidence: c.evidence.slice(0, 400), ownerPaths: c.ownerPaths.slice(0, 8), firstSeen: before?.firstSeen ?? at, lastSeen: at, missedRuns: 0 };
+  }
+  const omitted: MapEntry[] = [];
+  for (const [k, e] of Object.entries(map)) {
+    // Only systems this run actually understood can omit anything; a system that failed to parse omitted nothing.
+    if (seen.has(k) || !surveyed.has(e.system)) continue;
+    e.missedRuns += 1;
+    if (e.status !== 'FULFILLED') omitted.push(e);
+  }
+  return { map, omitted };
 }
 
 /** The key a responsibility is remembered under: its system and its words. */
@@ -510,6 +597,25 @@ async function main(): Promise<void> {
     );
   }
 
+  // The responsibility map: what this run stated updates it; what it omitted is carried, and a material omission
+  // becomes an experiment, so a responsibility leaves only through a disposition, never through a model's silence.
+  const stated = results.flatMap((r) => (r.parsed?.responsibilities ?? []).map((x) => ({ system: r.spec.id, responsibility: x.responsibility, status: x.status, evidence: x.evidence ?? '', ownerPaths: x.ownerPaths ?? [] })));
+  const { map, omitted } = reconcileMap(memory.responsibilities ?? {}, stated, new Set(results.filter((r) => r.parsed).map((r) => r.spec.id)));
+  memory.responsibilities = map;
+  for (const e of omitted) {
+    const spec = SYSTEMS.find((x) => x.id === e.system);
+    if (!spec) continue;
+    assignments.push(assignmentOf(spec, `${spec.name} (carried by the responsibility map)`, { responsibility: e.responsibility, status: 'UNTESTED', evidence: `Last stated ${e.lastSeen} as ${e.status}: ${e.evidence}`.slice(0, 600), divergence: '', mechanism: 'unknown', correction: '', verification: '', ownerPaths: e.ownerPaths, knownAs: null }, codeIndex(spec), null));
+  }
+  const bySys = Object.values(map).reduce<Record<string, Record<string, number>>>((m, e) => {
+    const c = (m[e.system] ??= { total: 0, FULFILLED: 0, PARTIAL: 0, NOT_FULFILLED: 0, UNTESTED: 0, omittedThisRun: 0 });
+    c.total! += 1;
+    c[e.status] = (c[e.status] ?? 0) + 1;
+    if (e.missedRuns > 0 && e.status !== 'FULFILLED') c.omittedThisRun! += 1;
+    return m;
+  }, {});
+  console.log(`ENGINEERING-COVERAGE ${JSON.stringify({ responsibilities: Object.keys(map).length, omittedCarried: omitted.length, bySystem: bySys })}`);
+
   // One problem, one assignment: a Brain record cited by several systems' responsibilities (run 5 tied
   // ENG-RELEASE-LANE to the coordinator, integrations and engineering) becomes a single assignment, owned by the
   // record, with every responsibility it bears on kept on it.
@@ -589,7 +695,9 @@ async function main(): Promise<void> {
     if (!entry) continue;
     const [key, c] = entry;
     const failed = ['NEW_ATTEMPT', 'CHANGE_STRATEGY'].includes(o.next) || o.factory?.status === 'FAILED' || ['REVERTED', 'REJECTED', 'KEPT_NO_EFFECT'].includes(o.decision ?? '');
-    const verified = o.decision === 'KEPT';
+    // Verified is Brain's own RESOLVED (kept AND the measured metric improved), admitted at VERIFY: a KEPT decision
+    // alone can rest on a proxy metric, and a merge or deploy is never it (release 03 §3, bypass inventory).
+    const verified = o.status === 'RESOLVED' && admit(followUpRecord(o, c, 'VERIFY'), 'VERIFY').ok;
     let action = 'WAIT';
     let result: unknown = null;
     // A stage parked for a person is not waiting on time: name the bin and why it stopped, so the cause is routed.
@@ -597,6 +705,7 @@ async function main(): Promise<void> {
     const parkedBin = binId ? (brain?.parked ?? []).find((b) => b.id === binId) ?? null : null;
     if (!verified && !failed && o.next === 'UNBLOCK') action = parkedBin ? 'PARKED' : 'BLOCKED';
     if (verified) action = 'VERIFIED';
+    else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN'] && !admit(followUpRecord(o, c, 'DISPATCH'), 'DISPATCH').ok) action = 'REFUSED_AT_DISPATCH';
     else if (failed && (c.attempts ?? 1) < 3 && process.env['FLY_API_TOKEN']) {
       action = 'RECOMMISSIONED';
       result = delegateFollowUp({

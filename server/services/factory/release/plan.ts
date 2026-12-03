@@ -40,6 +40,43 @@ import { pullRequestNumber } from '../remote.ts';
 import { latestReview, loadCampaignView, openFindings } from '../campaignView.ts';
 import { decideRelease } from './gate.ts';
 import { recordFactoryEvent } from '../../../repos/factoryFleet.ts';
+import type { FactoryCampaign, FactoryReview } from '../../../domain/factory.ts';
+
+/**
+ * The instruction referee's judgment of a campaign as a finished change, against the governing owner intent (§128).
+ * One subject, asked at the two transitions that claim the change is done: a campaign becoming COMPLETE and the release
+ * gate. Its semantic judgment is the campaign's independent review — a reviewer whose bin carried the verbatim owner
+ * intent (envelopeIntent) — and a later SEMANTIC row overrides nothing it did not see; no review, no judgment.
+ * Null when the referee could not answer, which the caller treats as no verdict.
+ */
+export async function refereeCampaign(campaign: FactoryCampaign, objective: string, review: FactoryReview | null, operation: string) {
+  const fidelity = await import('../../intent/gate.ts');
+  const { milestoneOf } = await import('../../../domain/instructionFidelity.ts');
+  const semantic = review && review.independence !== 'UNKNOWN' ? { verdict: review.verdict === 'PASS' ? ('FAITHFUL' as const) : ('DIVERGES' as const), divergence: review.verdict === 'PASS' ? null : review.summary.slice(0, 400) || `review verdict ${review.verdict}`, evaluator: `factory reviewer ${review.reviewerSessionId ?? review.id}`, readSummary: false } : undefined;
+  return fidelity.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation, projectId: campaign.projectId, workRef: campaign.id, stage: 'COMPLETION' }, { kind: 'RELEASE', ref: fidelity.refereeRef.campaign(campaign.id), carries: (await (await import('../../../repos/intents.ts')).listBindings({ artifactRef: fidelity.refereeRef.campaign(campaign.id) }))[0]?.intent ?? null, claim: null, optimizes: milestoneOf(objective), ...(semantic ? { semantic } : {}), semanticRequired: true }).catch(() => null);
+}
+
+/** The stage a campaign the referee held at COMPLETE carries, so the next pass knows it is re-asking, not deciding. */
+export const REFEREE_HOLD_STAGE = 'held by the instruction referee';
+const REJUDGE_SPACING_MS = 30 * 60_000;
+
+export type CompletionHold = { held: false } | { held: true; rejected: boolean; detail: string };
+
+/**
+ * Whether the referee holds a campaign out of COMPLETE (§128, release 03). COMPLETE is where a Factory change is
+ * claimed finished, and before this it was reached with no referee involvement at all; the referee is asked here, and a
+ * REJECTED verdict holds the campaign. A campaign already held is re-judged when a newer review exists, or after the
+ * spacing — not every tick. A referee that cannot answer holds it too, transiently, for the next pass to ask again.
+ */
+export async function refereeHoldsCompletion(campaign: FactoryCampaign, objective: string, review: FactoryReview | null): Promise<CompletionHold> {
+  const { latestRefereeVerdict, refereeRef } = await import('../../intent/gate.ts');
+  const prior = campaign.state === 'BLOCKED' && campaign.stageDetail === REFEREE_HOLD_STAGE ? await latestRefereeVerdict(refereeRef.campaign(campaign.id)) : null;
+  const reuse = prior !== null && prior.verdict === 'REJECTED' && Date.now() - Date.parse(prior.createdAt) < REJUDGE_SPACING_MS && !(review && review.createdAt > prior.createdAt);
+  const verdict = reuse ? { verdict: prior.verdict, firstDivergence: prior.firstDivergence as { code?: string; detail?: string } | null } : await refereeCampaign(campaign, objective, review, 'factory_complete');
+  if (verdict?.verdict === 'ACCEPTED') return { held: false };
+  if (!verdict) return { held: true, rejected: false, detail: 'The instruction referee could not answer; the campaign is not COMPLETE unjudged, and the next pass asks again.' };
+  return { held: true, rejected: true, detail: `The instruction referee REJECTED this campaign: ${verdict.firstDivergence?.code ?? 'REJECTED'} — ${verdict.firstDivergence?.detail ?? 'no detail'}. Amend the objective so the change answers the governing owner intent.` };
+}
 
 export interface ReleaseActionBase {
   runId: string;
@@ -151,15 +188,8 @@ export async function planRelease(input: {
       changedFiles = comparison.body.files;
       truncated = comparison.body.truncated;
     }
-    // The instruction referee judges the release before the gate reads it: the campaign is held to the governing owner
-    // intent, and an independent semantic evaluator's DIVERGES verdict on it refuses the release (§128, release 02).
-    const fidelity = await import('../../intent/gate.ts');
-    // Its semantic judgment is the campaign's independent review — a reviewer whose bin carried the verbatim owner intent
-    // (envelopeIntent) — and a later SEMANTIC row overrides nothing it did not see; no review, no judgment, no release.
-    const { milestoneOf } = await import('../../../domain/instructionFidelity.ts');
-    const review = latestReview(view);
-    const semantic = review && review.independence !== 'UNKNOWN' ? { verdict: review.verdict === 'PASS' ? ('FAITHFUL' as const) : ('DIVERGES' as const), divergence: review.verdict === 'PASS' ? null : review.summary.slice(0, 400) || `review verdict ${review.verdict}`, evaluator: `factory reviewer ${review.reviewerSessionId ?? review.id}`, readSummary: false } : undefined;
-    const refVerdict = await fidelity.referee({ cycle: 'ENGINEERING', entryPoint: 'COMPLETION', operation: 'factory_release', projectId: campaign.projectId, workRef: campaign.id, stage: 'COMPLETION' }, { kind: 'RELEASE', ref: fidelity.refereeRef.campaign(campaign.id), carries: (await (await import('../../../repos/intents.ts')).listBindings({ artifactRef: fidelity.refereeRef.campaign(campaign.id) }))[0]?.intent ?? null, claim: null, optimizes: milestoneOf(view.changeRequest.objective), ...(semantic ? { semantic } : {}), semanticRequired: true }).catch(() => null);
+    // The instruction referee judges the release before the gate reads it (§128, release 02).
+    const refVerdict = await refereeCampaign(campaign, view.changeRequest.objective, latestReview(view), 'factory_release');
     const decision = decideRelease({
       referee: refVerdict ? { verdict: refVerdict.verdict, firstDivergence: refVerdict.firstDivergence } : null,
       campaign,
@@ -274,6 +304,14 @@ export async function mayMerge(runId: string): Promise<{ ok: boolean; reasons: s
     }
     if (view.changeRequest.state !== 'APPROVED') reasons.push(`The objective is ${view.changeRequest.state}.`);
     if (view.changeRequest.riskClass !== 'LOW') reasons.push(`The objective is risk class ${view.changeRequest.riskClass}.`);
+  }
+  // The referee's verdict is a fact that made the attempt eligible too: a REJECTED recorded while the gate ran (or a
+  // verdict that is gone) stops the merge like a withdrawn grant does (§128, release 03).
+  const { latestRefereeVerdict, refereeRef } = await import('../../intent/gate.ts');
+  const verdict = await latestRefereeVerdict(refereeRef.campaign(run.campaignId));
+  if (verdict?.verdict !== 'ACCEPTED') {
+    const first = (verdict?.firstDivergence ?? null) as { code?: string; detail?: string } | null;
+    reasons.push(verdict ? `The instruction referee REJECTED this campaign after it was gated: ${first?.code ?? verdict.verdict} — ${first?.detail ?? 'no detail'}` : 'The instruction referee has no verdict on this campaign; it is not merged unjudged.');
   }
   return { ok: reasons.length === 0, reasons };
 }

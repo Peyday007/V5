@@ -15,6 +15,33 @@
 /* What one hour holds                                                        */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * Whether a READY or LEASED Factory unit is work the line could run, or why not.
+ *
+ * Production, 2026-12-03 01:00Z: the report read "16 Factory unit(s) waiting, oldest 85,050 min" while
+ * the FACTORY pool (`factory/line.ts readLine`) read "Nothing is queued and no campaign has a stage
+ * waiting" — the report counted every READY unit row, and nothing closes a unit when its campaign
+ * finishes, is cancelled, blocks on a person or is a LOCAL campaign no hosted tick runs. The line
+ * reads only live REMOTE campaigns in a working state; this is that predicate for one unit, so the two
+ * readers agree and every unit the line does not run is counted under the reason it does not.
+ */
+export type FactoryUnitDisposition = 'ELIGIBLE' | 'CAMPAIGN_FINISHED' | 'CAMPAIGN_BLOCKED' | 'LOCAL_CAMPAIGN' | 'NO_CAMPAIGN';
+
+export function factoryUnitDisposition(campaign: { state: string | null; executionMode: string | null } | null): FactoryUnitDisposition {
+  if (!campaign || campaign.state === null) return 'NO_CAMPAIGN';
+  if (campaign.state === 'COMPLETE' || campaign.state === 'CANCELLED') return 'CAMPAIGN_FINISHED';
+  if (campaign.state === 'BLOCKED' || campaign.state === 'AWAITING_RELEASE') return 'CAMPAIGN_BLOCKED';
+  if (campaign.executionMode !== 'REMOTE') return 'LOCAL_CAMPAIGN';
+  return 'ELIGIBLE';
+}
+
+const DISPOSITION_LABEL: Record<Exclude<FactoryUnitDisposition, 'ELIGIBLE'>, string> = {
+  CAMPAIGN_FINISHED: 'of a finished or cancelled campaign (orphaned rows, nothing will run them)',
+  CAMPAIGN_BLOCKED: 'of a campaign blocked or awaiting release (waits on its blocker)',
+  LOCAL_CAMPAIGN: 'of a LOCAL campaign (only a local `factory tick` runs them; no hosted executor)',
+  NO_CAMPAIGN: 'with no campaign row',
+};
+
 export interface QueueReading {
   queued: number;
   running: number;
@@ -113,6 +140,12 @@ export interface OpsWindow {
     workers: { name: string; modelClass: string; availability: string; maxConcurrency: number; leased: number; rateLimited: boolean }[];
     /** Units waiting, by the model class they require. */
     waitingByClass: Record<string, number>;
+    /**
+     * READY or LEASED units that are not eligible work, by why (`factoryUnitDisposition`): their
+     * campaign finished or was cancelled, is stopped on a blocker, or runs on a local executor this
+     * deployment does not have. Counted under their own label, never as "eligible work waiting".
+     */
+    notEligible?: Partial<Record<Exclude<FactoryUnitDisposition, 'ELIGIBLE'>, number>>;
   };
   /**
    * Brain's four pools as `brain_operator_capacity` reads them, when a reading
@@ -572,6 +605,10 @@ export function renderReport(r: ReportInput): { subject: string; text: string; b
   const freeSlots = allWorkers.reduce((s, w) => s + (w.rateLimited ? 0 : Math.max(0, w.maxConcurrency - w.leased)), 0);
   const scarce = Object.entries(now.factory.waitingByClass).filter(([cls]) => !allWorkers.some((w) => (w.modelClass === cls || cls === 'ANY') && !w.rateLimited && w.leased < w.maxConcurrency)).map(([cls, n]) => `${cls} (${n} waiting, no free worker)`);
   L.push(`Eligible work waiting: ${fq.queued} unit(s), oldest ${fq.oldestWaitMin === null ? '—' : `${Math.round(fq.oldestWaitMin)} min`}; running ${fq.running}; blocked ${fq.blocked}.`);
+  const notEligible = Object.entries(now.factory.notEligible ?? {}).filter(([, n]) => (n ?? 0) > 0);
+  if (notEligible.length > 0) {
+    L.push(`Not eligible (not waiting for capacity): ${notEligible.map(([k, n]) => `${n} unit(s) ${DISPOSITION_LABEL[k as keyof typeof DISPOSITION_LABEL]}`).join('; ')}.`);
+  }
   L.push(`Scarce capabilities: ${scarce.join(', ') || 'none'}. Underutilized: ${allWorkers.filter((w) => w.leased === 0 && !w.rateLimited).map((w) => w.name).join(', ') || 'none'} (${freeSlots} free slot(s)).`);
   L.push(`Routing: ${now.factory.workers.length === 0 && fq.queued > 0 ? 'no registered Factory workers: this table does not describe Factory capacity (its stages run on routine surfaces — see the FACTORY pool); no conclusion about busy workers is drawn' : fq.queued > 0 && freeSlots > 0 ? 'work waits beside free slots — routing or eligibility is refusing them; scheduling is the inefficiency, not capacity' : fq.queued > 0 ? 'every eligible worker is busy; routing is not the cause' : 'nothing waiting'}.`);
   L.push(`More parallel workers: ${scale.agents.call} — ${scale.agents.why} Dividing work differently: not measurable from the rows (unit sizes are not recorded against durations). Claude Code capacity as the limit: ${allWorkers.some((w) => w.modelClass === 'STRONGEST') ? (allWorkers.filter((w) => w.modelClass === 'STRONGEST').every((w) => w.leased >= w.maxConcurrency) && (now.factory.waitingByClass['STRONGEST'] ?? 0) > 0 ? 'yes — STRONGEST workers are full with STRONGEST work waiting' : 'no — STRONGEST workers have room or nothing STRONGEST waits') : 'no STRONGEST worker registered'}. Cheaper agents: ${(now.factory.waitingByClass['FAST'] ?? 0) > 0 ? `${now.factory.waitingByClass['FAST']} FAST unit(s) wait and could go to cheaper agents` : 'no FAST work waiting for them'}.`);

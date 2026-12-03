@@ -16,6 +16,7 @@ import {
   controlStep,
   databaseSaturation,
   decideTarget,
+  lastControlReading,
   SATURATION_WAIT_MS,
   slotShare,
   SLOTS_PER_DB_CONNECTION,
@@ -37,7 +38,16 @@ describe('databaseSaturation: a queue is saturation only when it cost a caller a
   it('production 2026-11-26: a momentary control waiter or eight short workload waiters only hold the lane', () => {
     // The process readings of that day: workload checkouts p95 0 ms (worst 28 ms), control at most 257 ms, no failure.
     expect(databaseSaturation({ ...quiet, peakControlWaiting: 1, longestControlWaitMs: 257, longestWorkloadWaitMs: 28 })).toEqual({ db: false, dbContended: true });
-    expect(databaseSaturation({ ...quiet, peakWaiting: 8, longestWorkloadWaitMs: 28 })).toEqual({ db: false, dbContended: true });
+    // Eight callers queued for 28 ms cost nothing: not even contention (a measured wait decides, never a count).
+    expect(databaseSaturation({ ...quiet, peakWaiting: 8, longestWorkloadWaitMs: 28 })).toEqual({ db: false, dbContended: false });
+  });
+
+  it('one waiter that waited 0 ms is not contention, so it cannot hold the lane while work waits', () => {
+    expect(databaseSaturation({ ...quiet, peakWaiting: 1, longestWorkloadWaitMs: 0, longestControlWaitMs: 0 }).dbContended).toBe(false);
+    expect(databaseSaturation({ ...quiet, peakControlWaiting: 1, longestWorkloadWaitMs: 0, longestControlWaitMs: 0 }).dbContended).toBe(false);
+    // A real wait, a quarter of the saturation line or more, still holds.
+    expect(databaseSaturation({ ...quiet, peakWaiting: 1, longestWorkloadWaitMs: SATURATION_WAIT_MS / 4 }).dbContended).toBe(true);
+    expect(databaseSaturation({ ...quiet, peakWaiting: 1, longestWorkloadWaitMs: SATURATION_WAIT_MS / 4 - 1 }).dbContended).toBe(false);
   });
 
   it('a queue at the ceiling that made a caller wait a second still halves', () => {
@@ -177,6 +187,39 @@ describe('the adaptive pool on a real queue', () => {
     const grew = await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND outcome = 'GROW'", []);
     expect(Number(grew?.n)).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('the startup hold caps open slots and never erases what the lane learned', () => {
+  async function stepAfterStart(startedAt: number): Promise<void> {
+    const before = lastControlReading();
+    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm, grants: async () => [], startedAt }, 60_000);
+    // The start's own control step, awaited rather than raced with a second one.
+    for (let i = 0; i < 200 && lastControlReading() === before; i += 1) await new Promise((r) => setTimeout(r, 25));
+    expect(lastControlReading()).not.toBe(before);
+  }
+
+  it('a restart inside the hold keeps the saved target of 16, and the next start resumes at 8', async () => {
+    await queueFragments(3);
+    await getDb().run('DELETE FROM free_lane_capacity', []);
+    await getDb().run(
+      "INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 16, 16, '2026-12-01T00:00:00Z', 't'), ('brain-b', 16, 16, '2026-12-01T00:00:00Z', 't')",
+      [],
+    );
+    // Just restarted: the hold is in force.
+    await stepAfterStart(Date.now());
+    const held = lastControlReading()!;
+    for (const one of held.models) {
+      expect(one.target).toBe(8);
+      expect(one.running).toBeLessThanOrEqual(2);
+    }
+    for (const row of await readCapacity()) expect(row.target).toBeGreaterThanOrEqual(8);
+    stopAdaptivePool();
+    // Work still waits at the next start (the held slots may have finished the first three).
+    await queueFragments(10);
+    // Restarted again (another deploy), now past the hold: it resumes at half of 16, not at max(2, 2/2).
+    await stepAfterStart(0);
+    for (const one of lastControlReading()!.models) expect(one.target).toBeGreaterThanOrEqual(8);
+  }, 30_000);
 });
 
 describe('idle capacity is room, even after the controller lowered its target (production, 2026-11-07)', () => {

@@ -17,6 +17,7 @@ import { EXECUTION_OPERATIONS } from '../../domain/failureMemory.ts';
 import { capacityReading } from '../fleet/capacity.ts';
 import { dispatchTick } from '../dispatch/loop.ts';
 import { OPERATOR_RESOLVED_ROUTING_REFUSALS } from '../dispatch/router.ts';
+import { NO_SHOW_WINDOW_MS } from '../dispatch/candidates.ts';
 
 export const IDLE_RECORD_WINDOW_MS = 10 * 60_000;
 /** The failure-memory operation an idle-with-executable-work finding is investigated, resumed and verified under. */
@@ -135,6 +136,17 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
   // than a list of its refusals restated here: the list fell behind the dispatcher every time it grew. A deferral is
   // bounded by its own time — and an intent re-deferred for longer than `DEFERRAL_TRUSTED_MS` without ever being sent
   // is counted again whatever its next attempt says: a dispatcher that keeps deferring is the fault this alarm is for.
+  //
+  // And a bin whose current intent was SENT inside the no-show window has an activation in flight: the
+  // dispatcher cannot fire it again (one intent per bin and generation) and the router already counts the
+  // fire against its surface's target (`readInFlight`). It is arriving work, counted as active, not as
+  // executable work beside idle capacity — the Factory line has always read it so (`arriving`). Production,
+  // 2026-12-03 01:16Z: ROUTINES read "5 executable, 14 eligible, 4 active against a target of 12:
+  // unexplainedly idle" beside 11 fires awaiting arrival, while the dispatcher had nothing left to send.
+  const arrivingSql = `EXISTS (SELECT 1 FROM bin_dispatch d
+           WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
+             AND d.state = 'SENT' AND d.sent_at >= ?)`;
+  const noShowSince = new Date(now.getTime() - NO_SHOW_WINDOW_MS).toISOString();
   const operatorHeld = OPERATOR_RESOLVED_ROUTING_REFUSALS.map(() => '?').join(', ');
   const unroutedSince = new Date(now.getTime() - UNROUTED_WINDOW_MS).toISOString();
   const executable = await getDb().get<{ n: number | string }>(
@@ -152,7 +164,8 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
         AND NOT EXISTS (SELECT 1 FROM bin_dispatch d
            WHERE d.bin_id = bins.id AND d.lease_generation = bins.lease_generation
              AND d.state = 'PENDING' AND d.last_error_kind IS NOT NULL AND d.next_attempt_at > ?
-             AND d.created_at > ?)`,
+             AND d.created_at > ?)
+        AND NOT ${arrivingSql}`,
     [
       iso,
       iso,
@@ -163,18 +176,23 @@ export async function idleCounts(now = new Date()): Promise<Omit<IdleReading, 'i
       ...OPERATOR_RESOLVED_ROUTING_REFUSALS,
       iso,
       new Date(now.getTime() - DEFERRAL_TRUSTED_MS).toISOString(),
+      noShowSince,
     ],
   );
   const active = await getDb().get<{ n: number | string }>(
     "SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at > ?",
     [iso],
   );
+  const arriving = await getDb().get<{ n: number | string }>(
+    `SELECT COUNT(*) AS n FROM bins WHERE ${DISPATCHABLE_SQL} AND ${arrivingSql}`,
+    [iso, noShowSince],
+  );
   const capacity = await capacityReading();
   const eligible = capacity.eligibleNow;
   return {
     executableWork: Number(executable?.n ?? 0),
     eligibleCapacity: eligible,
-    activeWork: Number(active?.n ?? 0),
+    activeWork: Number(active?.n ?? 0) + Number(arriving?.n ?? 0),
     safeTarget: capacity.target ?? eligible,
   };
 }
@@ -356,9 +374,28 @@ async function researchSlotRows(now: Date): Promise<{
   return { waiting, running, capacity, startable, atCeiling, ungoverned };
 }
 
+/**
+ * The free lane's waiting count when it has no spare room for more research (`freeLaneSpareSurfaces`
+ * is zero), or null when it has room or no lane is configured (missions then run elsewhere).
+ */
+async function freeLaneBacklog(now: Date): Promise<number | null> {
+  const { laneConfig } = await import('../cheap/lane.ts');
+  if (!laneConfig()) return null;
+  const { freeLaneSpareSurfaces, waitingNow } = await import('../freeLane/capacity.ts');
+  if ((await freeLaneSpareSurfaces(now.getTime())) > 0) return null;
+  return waitingNow();
+}
+
 async function researchSlotPool(now: Date): Promise<PoolReading> {
   const { waiting, running, capacity, startable, atCeiling, ungoverned } = await researchSlotRows(now);
-  const idle = startable > 0;
+  /*
+   * A launched mission's planning and fragments are free-lane work, so a free grant slot is
+   * not idle capacity while the lane has no room: launching more only lengthens the lane's
+   * queue. Production: "363 launchable ideas" read idle beside 5,509 items waiting on the
+   * lane, and kept `dispatch_idle_with_executable_work` open on a false positive.
+   */
+  const laneBacklog = startable > 0 ? await freeLaneBacklog(now) : null;
+  const idle = startable > 0 && laneBacklog === null;
   /*
    * When nothing can start, the reading names what holds the waiting ideas
    * rather than calling them launchable: a full grant, no grant at all, or a
@@ -379,7 +416,9 @@ async function researchSlotPool(now: Date): Promise<PoolReading> {
     idle,
     because: idle
       ? `${startable} launchable idea(s) have a free slot in their own project's grant: the launch pass takes the most important first`
-      : waiting === 0
+      : laneBacklog !== null
+        ? `${startable} launchable idea(s) have a free slot, held: the free lane's queue is backing up (${laneBacklog} waiting)`
+        : waiting === 0
         ? 'nothing launchable is waiting'
         : `${waiting} waiting idea(s) and none can start now: ${gates.join('; ')}`,
   };
@@ -490,10 +529,17 @@ export interface ExecutionLifecycle {
     /** Synthetic probe items completed in the last 24 h — proof the queue works, not throughput. */
     probes24h: number;
     /**
-     * How long the waiting work has waited: minutes since the oldest ready item became available. The completed-item
+     * How long the waiting work has waited: minutes since the oldest ready item the claim scan could hand a worker
+     * (`CLAIMABLE_READY_SQL`) became available. The completed-item
      * medians above say nothing about a backlog that is not being reached; this does.
      */
     oldestReadyAgeMin: number | null;
+    /**
+     * Ready (QUEUED, available) rows the claim scan cannot hand any worker — at their attempt ceiling, or in a project
+     * no worker is a member of — counted apart so they cannot set the backlog's age, and the oldest one's age.
+     */
+    unclaimableReady: number;
+    oldestUnclaimableAgeMin: number | null;
     /** Why ready queue work waits, from the free lane's own controller (set by the pool reading); null when not read. */
     waitingBecause: string | null;
   };
@@ -560,6 +606,16 @@ export const PLANNING_CONTINUATION_LAPSE_MS = 45 * 60_000;
 /** Work types that exist to prove the machinery, counted apart from useful throughput. */
 const SYNTHETIC_WORK_TYPES: ReadonlySet<string> = new Set(['SYNTHETIC_ECHO']);
 
+/**
+ * A ready queue item the claim scan could hand a worker: `CLAIMABLE_SQL`'s queued branch with its attempt
+ * ceiling, in a project a worker principal holds an active membership in (every claimant claims only
+ * within its memberships). One `?`, bound to now. Unqualified columns: the outer table is `work_items`.
+ */
+const CLAIMABLE_READY_SQL =
+  `(state = 'QUEUED' AND available_at <= ? AND attempt_count < max_attempts` +
+  ` AND EXISTS (SELECT 1 FROM project_memberships m WHERE m.project_id = work_items.project_id` +
+  ` AND m.principal_type = 'WORKER' AND m.revoked_at IS NULL))`;
+
 function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
@@ -622,9 +678,19 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const binStale = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bins WHERE state = 'LEASED' AND lease_expires_at <= ?", [iso]);
 
   const qReady = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at <= ?", [iso]);
+  /*
+   * The backlog's age is read over what the claim scan could hand a worker (`claimWork`): under the
+   * attempt ceiling, in a project some worker holds an active membership in. Read over every QUEUED
+   * row, one orphan test-project fragment from 2026-08-30 made the age 136,414 min and meaningless.
+   * Ready rows no worker can be given are counted apart (`unclaimableReady`), never hidden.
+   */
   const oldestReady = await db.get<{ at: string | null }>(
-    "SELECT MIN(available_at) AS at FROM work_items WHERE state = 'QUEUED' AND available_at <= ?",
+    `SELECT MIN(available_at) AS at FROM work_items WHERE ${CLAIMABLE_READY_SQL}`,
     [iso],
+  );
+  const unclaimable = await db.get<{ n: number | string; at: string | null }>(
+    `SELECT COUNT(*) AS n, MIN(available_at) AS at FROM work_items WHERE state = 'QUEUED' AND available_at <= ? AND NOT (${CLAIMABLE_READY_SQL})`,
+    [iso, iso],
   );
   const qBackoff = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'QUEUED' AND available_at > ?", [iso]);
   const qRunning = await db.get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE state = 'LEASED' AND lease_expires_at > ?", [iso]);
@@ -798,6 +864,8 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
       executionMedianMin: median(runs),
       probes24h,
       oldestReadyAgeMin: oldestReady?.at ? Math.round((now.getTime() - Date.parse(oldestReady.at)) / 6_000) / 10 : null,
+      unclaimableReady: n(unclaimable),
+      oldestUnclaimableAgeMin: unclaimable?.at ? Math.round((now.getTime() - Date.parse(unclaimable.at)) / 6_000) / 10 : null,
       waitingBecause: null,
     },
     unmeasured: [

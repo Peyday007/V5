@@ -274,6 +274,9 @@ export interface VerdictReading {
   at: string;
 }
 
+/** Subject refs the referee judges (`refereeRef` in services/intent/gate.ts): a DONE on one needs its verdict. */
+const REFEREE_SUBJECT = /^(?:plan|campaign|ledger):/;
+
 export type FailureKind = 'DETECTED' | 'INVESTIGATION' | 'REPAIRED' | 'RESUMED' | 'VERIFIED' | 'REOPENED' | 'PREVENTED' | 'FALSE_POSITIVE';
 
 export interface FailureReading {
@@ -343,6 +346,7 @@ export type FindingCode =
   | 'VERIFICATION_PENDING'
   | 'REFEREE_REJECTED'
   | 'PUBLISHED_UNREFEREED'
+  | 'DONE_UNREFEREED'
   | 'CONFLICTING_REPORTS'
   | 'EXAMPLE_AS_SYSTEM_COMPLETION'
   | 'COMPLETE_WITH_OPEN_FINDING'
@@ -379,6 +383,7 @@ export const FINDING_ROUTES: Record<Exclude<FindingCode, 'NO_ELIGIBLE_OWNER'>, F
   VERIFICATION_PENDING: { owner: 'FAILURE_MEMORY', mechanismId: 'M-PROGRESS-CONFLATION', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   REFEREE_REJECTED: { owner: 'REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   PUBLISHED_UNREFEREED: { owner: 'REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'PLANNING', escalate: true },
+  DONE_UNREFEREED: { owner: 'REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   CONFLICTING_REPORTS: { owner: 'FAILURE_MEMORY', mechanismId: 'M-GREEN-WHILE-FAILING', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
   EXAMPLE_AS_SYSTEM_COMPLETION: { owner: 'REFEREE', mechanismId: 'M-INSTRUCTION-DRIFT', classification: 'INVALID_EVIDENCE_OR_REASONING', cycle: 'SHARED', escalate: false },
   COMPLETE_WITH_OPEN_FINDING: { owner: 'FAILURE_MEMORY', mechanismId: 'M-PROGRESS-CONFLATION', classification: 'BROKEN_SOFTWARE_OR_HANDOFF', cycle: 'SHARED', escalate: false },
@@ -816,6 +821,13 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     if (v && v.verdict === 'REJECTED') {
       refusedClaims.push({ eventId: e.eventId, reason: `referee REJECTED ${e.subject.ref}: ${v.firstDivergence ?? 'no divergence recorded'}` });
       add({ code: 'REFEREE_REJECTED', severity: 'HIGH', objectiveClass: e.objectiveClass, goalId: e.subject.kind === 'GOAL' ? e.subject.ref : null, subject: e.subject.ref, detail: `${e.producer} reported ${e.subject.ref} DONE while the referee's latest verdict is REJECTED (${v.firstDivergence ?? 'no divergence recorded'}). The coordinator does not count it.`, evidence: [`coordination status ${e.eventId}`, `intent_verdicts REJECTED ${v.at}`], nextAction: 'the producing team corrects the first divergence and the referee judges again', resolutionCondition: 'an ACCEPTED referee verdict for the subject', blocksObjective: true, since: v.at, handoff: null });
+      continue;
+    }
+    // A subject in the referee's own convention (`refereeRef`: plan:, campaign:, ledger:) is one whose DONE the referee
+    // decides: no verdict is not an acceptance, so an unjudged DONE is refused like a rejected one (§128, release 03).
+    if (!v && REFEREE_SUBJECT.test(e.subject.ref)) {
+      refusedClaims.push({ eventId: e.eventId, reason: `the referee has not judged ${e.subject.ref}` });
+      add({ code: 'DONE_UNREFEREED', severity: 'HIGH', objectiveClass: e.objectiveClass, goalId: e.subject.kind === 'GOAL' ? e.subject.ref : null, subject: e.subject.ref, detail: `${e.producer} reported ${e.subject.ref} DONE and the referee has no verdict on it. An unjudged subject is not counted.`, evidence: [`coordination status ${e.eventId}`, 'intent_verdicts: no REFEREE row for the subject'], nextAction: 'the referee judges the subject against its governing intent', resolutionCondition: 'an ACCEPTED referee verdict for the subject', blocksObjective: true, since: e.observedAt, handoff: null });
       continue;
     }
     if ((e.objectiveClass === 'PLANNING_SYSTEM' || e.objectiveClass === 'RESEARCH_SYSTEM') && e.subject.kind === 'SYSTEM') {
