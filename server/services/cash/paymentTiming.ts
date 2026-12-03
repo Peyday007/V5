@@ -34,8 +34,8 @@ export const COMPETITIVE_AWARD = /\b(rfp|rfq|rfi|rfx|tender|solicitation|bids?|b
 export const PREPAID_TERMS = /\b(pre-?paid|prepay(?:ment)?|up-?front|in advance|paid (?:at|on) (?:order|booking|checkout)|before (?:work|delivery|fulfil+ment) (?:starts|begins)?)/i;
 /** A share of the price is paid before delivery: a deposit, a retainer, a payment at order or signing. */
 export const PART_BEFORE_DELIVERY = /\b(deposits?|retainers?|(?:at|on) (?:order|booking|checkout|signing))\b/i;
-/** Payment falls due only once the work is delivered or accepted. */
-export const AFTER_DELIVERY_TERMS = /\b(net\s*\d{1,3}|(?:on|upon|after) (?:delivery|completion|acceptance|receipt of (?:the )?(?:goods|work|deliverable))|in arrears|due on receipt)\b/i;
+/** Payment falls due only once the work is delivered or accepted. "balance on delivery" is not arrears — it implies a deposit was paid upfront. */
+export const AFTER_DELIVERY_TERMS = /\b(net\s*\d{1,3}|(?<!balance\s)(?:on|upon|after) (?:delivery|completion|acceptance|receipt of (?:the )?(?:goods|work|deliverable))|in arrears|due on receipt)\b/i;
 
 export type PaymentTiming = 'PREPAID' | 'ARREARS' | 'UNKNOWN';
 
@@ -90,9 +90,10 @@ export function timingOfText(text: string | null | undefined, basis: string, awa
   const after = AFTER_DELIVERY_TERMS.exec(t);
   const awarded = award ? COMPETITIVE_AWARD.exec(t) : null;
   const before = PREPAID_TERMS.exec(t) ?? PART_BEFORE_DELIVERY.exec(t);
-  // A text naming an award is paid on the award's completion whatever else it says. Otherwise any money stated
-  // before delivery — in full, or a deposit with the balance on delivery — shows these buyers pay ahead of the work.
+  // A text naming an award is paid on the award's completion whatever else it says.
   if (awarded) return { timing: 'ARREARS', basis: `${basis} names a competitive award ("${awarded[0]}"): paid after it is won and the work delivered` };
+  // Where evidence says both, ARREARS holds: a conflicting term is never read in the plan's favour.
+  if (before && after) return { timing: 'ARREARS', basis: `${basis} states payment after delivery ("${after[0]}") despite mentioning before-delivery terms` };
   if (before) return { timing: 'PREPAID', basis: `${basis} states payment before delivery ("${before[0]}")`, share: statedPrepaidShare(t) };
   if (after) return { timing: 'ARREARS', basis: `${basis} states payment after delivery ("${after[0]}")` };
   return UNKNOWN_READING;
