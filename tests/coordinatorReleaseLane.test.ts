@@ -14,7 +14,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
-import { assessReleaseLane, type SuiteRun } from '../server/services/coordinator/coordinator.ts';
+import { assessReleaseLane, sessionsOf, type SuiteRun } from '../server/services/coordinator/coordinator.ts';
 
 const run = (id: number, sha: string, conclusion: string | null, minute: number, message: string, author = 'someone', status = 'completed'): SuiteRun => ({
   id, headSha: sha, status, conclusion, createdAt: new Date(Date.parse('2026-12-02T10:00:00Z') + minute * 60_000).toISOString(), message, author,
@@ -181,6 +181,15 @@ describe('assessing the canonical Postgres suite (pure)', () => {
   });
 });
 
+describe('the authoring session of a merge (R2-DIRECT-SESSION-AUTHOR-UNROUTED)', () => {
+  it('is read from the Claude-Session trailer, in either the URL or the provider form, and a login is never one', () => {
+    expect(sessionsOf('coordinator: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01AbC')).toEqual(['session_01AbC']);
+    expect(sessionsOf('fix\n\nClaude-Session: cse_01AbC')).toEqual(['session_01AbC']);
+    expect(sessionsOf('Merge pull request #1518 from Peyday007/coordinator-x')).toEqual([]);
+    expect(sessionsOf('mentions Claude-Session: https://claude.ai/code/session_x inline')).toEqual([]);
+  });
+});
+
 // ------------------------------------------------------------------------------------------------- journey
 
 type Reply = { status: number; body: unknown };
@@ -337,5 +346,99 @@ describe('the coordinator reads the canonical suite and routes a red one (SYNTHE
     svc.resetCoordinatorForTests();
     await svc.coordinatorPass(Date.now() + 300_000);
     expect(await getDb().all(`SELECT id FROM factory_events WHERE campaign_id = ? AND kind = 'CANONICAL_SUITE_BROKEN'`, [campaign.id])).toHaveLength(1);
+  }, 120_000);
+
+  it('R2: a breaking merge by a direct session (no Factory campaign) is delivered to that session, read from its commits\' trailers — and a session that worked a campaign is delivered to that campaign', async () => {
+    const { createUser } = await import('../server/repos/identity.ts');
+    const { ensureChangeRequest, approveChangeRequest, ensureCampaign } = await import('../server/repos/factory.ts');
+    const { recordFactoryEvent } = await import('../server/repos/factoryFleet.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    // A campaign whose pull request Brain never recorded (no pr_ref), worked by session cse_01FactorySess.
+    const approver = await createUser({ email: `approver-${Math.random().toString(36).slice(2)}@example.test`, displayName: 'An approver', password: 'a-long-enough-password', isBrainAdmin: true, createdByType: 'SYSTEM', createdById: 't' });
+    const { changeRequest } = await ensureChangeRequest({
+      projectId: fixture.project.id, submissionKey: `release-lane-session-${Math.random()}`, objective: 'x', expectedOutcome: 'x', nonGoals: [],
+      acceptanceConditions: [{ id: 'A01', statement: 'x', verification: 'npm test', mandatory: true }], repository: 'https://github.com/Peyday007/V5', repositoryRoot: '',
+      baseBranch: 'production', baseSha: 'b'.repeat(40), environment: 'LOCAL', riskClass: 'LOW', mutationScope: ['**'], deploymentPolicy: 'NONE', rollbackRequirement: 'revert', verificationCommands: ['npm test'],
+    });
+    await approveChangeRequest({ changeRequestId: changeRequest.id, via: 'PERSON', userId: approver.id, authorityId: null });
+    const { campaign } = await ensureCampaign({ changeRequestId: changeRequest.id, projectId: fixture.project.id, baseSha: 'b'.repeat(40), laneTarget: 1, laneTargetReason: 'test', executionMode: 'REMOTE' });
+    await recordFactoryEvent({ campaignId: campaign.id, sessionId: 'cse_01FactorySess', kind: 'UNIT_SUBMITTED' });
+
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    svc.resetCoordinatorForTests();
+    // 2026-12-02 shape: PR #1718 (a direct session) and PR #1719 (a session that worked a campaign) both land after
+    // green, and the one completed red run cannot separate them, so both authors are told.
+    const runs = [
+      ghRun(301, '4444444aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'success', 50, 1717, 'session-a'),
+      { ...ghRun(302, '5555555bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cancelled', 40, 1718, 'Peyday007') },
+      ghRun(303, '6666666ccccccccccccccccccccccccccccccccc', 'failure', 30, 1719, 'Peyday007'),
+    ];
+    const jobs: Record<string, unknown[]> = { '303': [shardJob(5303, 1, 'failure')] };
+    const annotations: Record<string, unknown[]> = { '5303': [testAnnotation('tests/release-lane-session.test.ts', 'tests/release-lane-session.test.ts > breaks'), exitAnnotation] };
+    const pulls = [
+      { number: 1718, user: { login: 'Peyday007' }, title: 'direct: x', merge_commit_sha: '5555555bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', head: { ref: 'claude/direct-x' }, base: { ref: 'production' } },
+      { number: 1719, user: { login: 'Peyday007' }, title: 'factory session: y', merge_commit_sha: '6666666ccccccccccccccccccccccccccccccccc', head: { ref: 'claude/factory-y' }, base: { ref: 'production' } },
+    ];
+    const commits: Record<string, unknown[]> = {
+      '1718': [{ sha: 'c1', commit: { message: 'direct: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01DirectSess' } }],
+      '1719': [{ sha: 'c2', commit: { message: 'y\n\nClaude-Session: https://claude.ai/code/session_01FactorySess' } }],
+    };
+    vi.stubGlobal('fetch', forge((p) => {
+      if (p.startsWith('/repos/Peyday007/V5/actions/runs?')) return { status: 200, body: { total_count: runs.length, workflow_runs: p.includes('page=1') ? runs : [] } };
+      const m = /^\/repos\/Peyday007\/V5\/actions\/runs\/(\d+)\/jobs/.exec(p);
+      if (m) return { status: 200, body: { jobs: jobs[m[1]!] ?? [] } };
+      const a = /^\/repos\/Peyday007\/V5\/check-runs\/(\d+)\/annotations/.exec(p);
+      if (a) return { status: 200, body: annotations[a[1]!] ?? [] };
+      const c = /^\/repos\/Peyday007\/V5\/pulls\/(\d+)\/commits/.exec(p);
+      if (c) return { status: 200, body: commits[c[1]!] ?? [] };
+      if (p.startsWith('/repos/Peyday007/V5/pulls?')) return { status: 200, body: pulls };
+      return null;
+    }));
+    const pass = (await svc.coordinatorPass(Date.now() + 360_000))!;
+    const f = pass.view.findings.find((x) => x.subject.includes('CANONICAL_SUITE_RED') && x.subject.includes('6666666'));
+    expect(f, `findings: ${pass.view.findings.map((x) => x.subject).join(', ')}; missing: ${pass.partial.join('; ')}`).toBeDefined();
+    expect(pass.routed).toContain(f!.key);
+    expect(f!.evidence.some((e) => e.startsWith('author_unresolved'))).toBe(false);
+
+    // The direct session: investigated with the session itself as the work reference.
+    const direct = await getDb().all<{ project_id: string | null }>(`SELECT project_id FROM failure_events WHERE kind = 'INVESTIGATION' AND work_ref = ?`, ['session:session_01DirectSess']);
+    expect(direct.length).toBe(1);
+    // The session that worked a campaign Brain never tied to the PR: delivered to that campaign's own ledger.
+    const ledger = await getDb().all<{ detail: string }>(`SELECT detail FROM factory_events WHERE campaign_id = ? AND kind = 'CANONICAL_SUITE_BROKEN'`, [campaign.id]);
+    expect(ledger).toHaveLength(1);
+    expect((JSON.parse(ledger[0]!.detail) as { authorSessions: string[] }).authorSessions).toEqual(['cse_01FactorySess']);
+    const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE event_type = 'COORDINATION_FINDING' AND entity_id = ?`, [`coord-finding.${f!.key}`]);
+    const deliveredTo = (JSON.parse(row!.payload) as { deliveredTo: { kind: string; sessionRef: string | null; campaignId: string | null }[] }).deliveredTo;
+    expect(deliveredTo).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'SESSION', sessionRef: 'session_01DirectSess' }),
+      expect.objectContaining({ kind: 'FACTORY_CAMPAIGN', campaignId: campaign.id, sessionRef: 'session_01FactorySess' }),
+    ]));
+
+    // Routed once.
+    svc.resetCoordinatorForTests();
+    await svc.coordinatorPass(Date.now() + 420_000);
+    expect(await getDb().all(`SELECT id FROM failure_events WHERE kind = 'INVESTIGATION' AND work_ref = ?`, ['session:session_01DirectSess'])).toHaveLength(1);
+  }, 120_000);
+
+  it('a merge with neither a Brain record nor a session trailer is still said to be unresolved, never guessed from its login', async () => {
+    const svc = await import('../server/services/coordinator/coordinator.ts');
+    svc.resetCoordinatorForTests();
+    const runs = [
+      ghRun(401, '7777777aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'success', 50, 1817, 'session-a'),
+      ghRun(402, '8888888bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'failure', 40, 1818, 'Peyday007'),
+    ];
+    vi.stubGlobal('fetch', forge((p) => {
+      if (p.startsWith('/repos/Peyday007/V5/actions/runs?')) return { status: 200, body: { total_count: runs.length, workflow_runs: p.includes('page=1') ? runs : [] } };
+      if (/\/actions\/runs\/402\/jobs/.test(p)) return { status: 200, body: { jobs: [shardJob(5402, 1, 'failure')] } };
+      if (/\/check-runs\/5402\/annotations/.test(p)) return { status: 200, body: [testAnnotation('tests/release-lane-anon.test.ts', 'x'), exitAnnotation] };
+      if (/\/pulls\/1818\/commits/.test(p)) return { status: 200, body: [{ sha: 'c', commit: { message: 'no trailer here' } }] };
+      if (p.startsWith('/repos/Peyday007/V5/pulls?')) return { status: 200, body: [] };
+      return null;
+    }));
+    const pass = (await svc.coordinatorPass(Date.now() + 480_000))!;
+    const f = pass.view.findings.find((x) => x.subject.includes('CANONICAL_SUITE_RED') && x.subject.includes('8888888'));
+    expect(f).toBeDefined();
+    expect(f!.evidence.some((e) => e.startsWith('author_unresolved'))).toBe(true);
+    expect(f!.evidence.some((e) => e.startsWith('author_program'))).toBe(false);
   }, 120_000);
 });

@@ -440,11 +440,13 @@ export const RELEASE_LANE = {
    * it lists, so its list never excludes a test.
    */
   annotationCap: 10,
+  /** Pull requests whose commits are read for their authoring sessions, per pass. */
+  maxCommitReads: 8,
   budgetMs: 20_000,
 } as const;
 
 export interface SuiteRun { id: number; headSha: string; status: string; conclusion: string | null; createdAt: string; message: string | null; author: string | null }
-export interface SuiteMerge { sha: string; runId: number; pr: number | null; author: string | null; title: string | null; headRef?: string | null }
+export interface SuiteMerge { sha: string; runId: number; pr: number | null; author: string | null; title: string | null; headRef?: string | null; sessions?: string[] }
 export interface SuiteBreakage {
   tests: string[];
   firstFailedRunId: number;
@@ -468,6 +470,17 @@ export interface ReleaseLaneVerdict {
 }
 
 const RED_CONCLUSIONS = new Set(['failure', 'timed_out']);
+
+/**
+ * The sessions that authored a commit, from its `Claude-Session:` trailers (every session working this repository
+ * ends its commits with one). A GitHub login is no identity — every session pushes as the same account — but the
+ * trailer names the session itself: `https://claude.ai/code/session_<id>`, whose provider id is `cse_<id>`.
+ */
+export function sessionsOf(message: string | null | undefined): string[] {
+  const out = new Set<string>();
+  for (const m of (message ?? '').matchAll(/^Claude-Session:\s*\S*?\b(?:session|cse)_([A-Za-z0-9]+)\s*$/gim)) out.add(`session_${m[1]}`);
+  return [...out];
+}
 const prOf = (message: string | null): number | null => {
   const m = /Merge pull request #(\d+)/.exec(message ?? '') ?? /\(#(\d+)\)\s*$/m.exec((message ?? '').split('\n')[0] ?? '');
   return m ? Number(m[1]) : null;
@@ -497,7 +510,7 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
   const merge = (c: SuiteRun): SuiteMerge => {
     const byNumber = prOf(c.message);
     const pr = (byNumber !== null ? pulls.get(byNumber) : undefined) ?? (input.pulls ?? []).find((p) => p.mergeSha === c.headSha);
-    return { sha: c.headSha, runId: c.id, pr: pr?.number ?? byNumber, author: pr?.author ?? c.author, title: pr?.title ?? (c.message ?? '').split('\n')[0]!.slice(0, 120), headRef: pr?.headRef ?? null };
+    return { sha: c.headSha, runId: c.id, pr: pr?.number ?? byNumber, author: pr?.author ?? c.author, title: pr?.title ?? (c.message ?? '').split('\n')[0]!.slice(0, 120), headRef: pr?.headRef ?? null, sessions: sessionsOf(c.message) };
   };
   // A shard is no identity: vitest slices files into `--shard=N/8` blocks by hashed position, so adding or removing any
   // test file moves others between shards. An entry that is not a test file (a red job that named no test) therefore
@@ -555,6 +568,8 @@ export function assessReleaseLane(input: { runs: SuiteRun[]; failures: Record<nu
  * that names no test (a job timeout, a setup failure) is named by its job, and says so.
  */
 const failedJobsRead = new Map<number, { failed: string[]; complete: boolean }>();
+/** A merged pull request's commits never change either: the sessions their trailers name, read once per process. */
+const pullSessionsRead = new Map<number, string[]>();
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/;
 
 /** A test file as the repository names it: the runner may report it absolute, under the checkout. */
@@ -640,7 +655,19 @@ async function observeReleaseLane(anchor: string, nowMs: number): Promise<void> 
     const read = runs.filter((r) => failedJobsRead.has(r.id));
     const failures = Object.fromEntries(read.map((r) => [r.id, failedJobsRead.get(r.id)!.failed]));
     const incomplete = read.filter((r) => !failedJobsRead.get(r.id)!.complete).map((r) => r.id);
-    await recordReleaseLane(anchor, assessReleaseLane({ runs, failures, incomplete, pulls }), nowMs);
+    const verdict = assessReleaseLane({ runs, failures, incomplete, pulls });
+    // A merge commit carries no trailers of its own: its pull request's commits do. Read them (once per PR per
+    // process) for every merge a breakage names, so the authoring session is known, not guessed from a login.
+    const named = verdict.breakages.flatMap((b) => (b.breaking ? [b.breaking] : b.candidates));
+    for (const m of named.filter((x) => x.pr !== null).slice(0, RELEASE_LANE.maxCommitReads)) {
+      if (!pullSessionsRead.has(m.pr!)) {
+        const reply = await forge.listPullRequestCommits(repository, m.pr!);
+        if (!reply.ok || !reply.body) continue;
+        pullSessionsRead.set(m.pr!, [...new Set((reply.body as { commit?: { message?: string } }[]).flatMap((c) => sessionsOf(c.commit?.message)))]);
+      }
+      m.sessions = [...new Set([...(m.sessions ?? []), ...pullSessionsRead.get(m.pr!)!])];
+    }
+    await recordReleaseLane(anchor, verdict, nowMs);
   })());
 }
 
@@ -648,12 +675,19 @@ const shortSha = (s: string | null): string => (s ?? '').slice(0, 7);
 const mergeName = (m: SuiteMerge): string => `${m.pr !== null ? `PR #${m.pr}` : 'merge'} ${shortSha(m.sha)}${m.author ? ` by ${m.author}` : ''}`;
 
 /**
- * The program that authored a merge, from Brain's own records: the Factory campaign whose pull request it was (its
- * `pr_ref`/`pr_url`, or the branch it merged from). A GitHub login is not a program — every session pushes as the same
- * account — so a merge Brain holds no record of is said to be unresolved, never guessed.
+ * Who authored a merge, from Brain's own records and the merge's own commits — never from a GitHub login, which every
+ * session shares. In order: the Factory campaign whose pull request or branch it was; the campaign a session named in
+ * its commit trailers worked (`factory_events.session_id`); the bin a Brain worker session held (`worker_sessions`);
+ * and otherwise the authoring session itself, which is an address even when Brain holds no other record of it.
+ * A merge with none of these is unresolved, and says so.
  */
-export interface MergeAuthorProgram { kind: 'FACTORY_CAMPAIGN'; campaignId: string; changeRequestId: string; projectId: string }
-export async function resolveMergeAuthor(m: SuiteMerge): Promise<MergeAuthorProgram | null> {
+export type MergeAuthorProgram =
+  | { kind: 'FACTORY_CAMPAIGN'; campaignId: string; changeRequestId: string; projectId: string; sessionRef: string | null }
+  | { kind: 'WORKER_BIN'; binId: string; projectId: string; sessionRef: string }
+  | { kind: 'SESSION'; sessionRef: string };
+/** The forms one session is recorded under: its trailer (`session_<id>`) and its provider id (`cse_<id>`). */
+const sessionForms = (s: string): string[] => { const id = s.replace(/^(session|cse)_/, ''); return [`session_${id}`, `cse_${id}`, s]; };
+export async function resolveMergeAuthor(m: SuiteMerge): Promise<MergeAuthorProgram[]> {
   const db = getDb();
   const byPr = m.pr !== null
     ? await db.get<{ id: string; change_request_id: string; project_id: string }>(
@@ -667,10 +701,25 @@ export async function resolveMergeAuthor(m: SuiteMerge): Promise<MergeAuthorProg
       [m.headRef, m.headRef],
     )
     : undefined);
-  return row ? { kind: 'FACTORY_CAMPAIGN', campaignId: row.id, changeRequestId: row.change_request_id, projectId: row.project_id } : null;
+  if (row) return [{ kind: 'FACTORY_CAMPAIGN', campaignId: row.id, changeRequestId: row.change_request_id, projectId: row.project_id, sessionRef: null }];
+  const out: MergeAuthorProgram[] = [];
+  for (const session of m.sessions ?? []) {
+    const forms = sessionForms(session);
+    const marks = forms.map(() => '?').join(', ');
+    const campaign = await db.get<{ id: string; change_request_id: string; project_id: string }>(
+      `SELECT c.id, c.change_request_id, c.project_id FROM factory_events e JOIN factory_campaigns c ON c.id = e.campaign_id WHERE e.session_id IN (${marks}) ORDER BY e.at DESC LIMIT 1`, forms,
+    );
+    if (campaign) { out.push({ kind: 'FACTORY_CAMPAIGN', campaignId: campaign.id, changeRequestId: campaign.change_request_id, projectId: campaign.project_id, sessionRef: session }); continue; }
+    const worker = await db.get<{ bin_id: string; project_id: string }>(
+      `SELECT w.bin_id, b.project_id FROM worker_sessions w JOIN bins b ON b.id = w.bin_id WHERE w.session_ref IN (${marks}) ORDER BY w.observed_at DESC LIMIT 1`, forms,
+    );
+    out.push(worker ? { kind: 'WORKER_BIN', binId: worker.bin_id, projectId: worker.project_id, sessionRef: session } : { kind: 'SESSION', sessionRef: session });
+  }
+  return out;
 }
 const AUTHOR_PROGRAM_EVIDENCE = 'author_program';
-const authorProgramRef = (p: MergeAuthorProgram, m: SuiteMerge): string => `factory_campaign:${p.campaignId} ${mergeName(m)}`;
+const authorProgramRef = (p: MergeAuthorProgram, m: SuiteMerge): string =>
+  `${p.kind === 'FACTORY_CAMPAIGN' ? `factory_campaign:${p.campaignId}` : p.kind === 'WORKER_BIN' ? `worker_bin:${p.binId}` : `session:${p.sessionRef}`} ${mergeName(m)}${p.kind !== 'FACTORY_CAMPAIGN' || p.sessionRef ? ` session ${p.sessionRef}` : ''}`;
 
 /** Record the lane as COORDINATOR team statuses: one FAILED subject per breakage, DONE for one that no longer fails. */
 async function recordReleaseLane(anchor: string, v: ReleaseLaneVerdict, nowMs: number): Promise<void> {
@@ -693,18 +742,18 @@ async function recordReleaseLane(anchor: string, v: ReleaseLaneVerdict, nowMs: n
     const culprit = b.breaking
       ? `Breaking merge: ${mergeName(b.breaking)}.`
       : `The completed runs cannot separate the merges${b.lastPassedSha ? ` since green ${shortSha(b.lastPassedSha)}` : ' (no green run in the window)'}: ${b.candidates.map(mergeName).join(', ')}.`;
-    const authored = await Promise.all((b.breaking ? [b.breaking] : b.candidates).map(async (m) => ({ m, program: await resolveMergeAuthor(m).catch(() => null) })));
+    const authored = await Promise.all((b.breaking ? [b.breaking] : b.candidates).map(async (m) => ({ m, programs: await resolveMergeAuthor(m).catch(() => [] as MergeAuthorProgram[]) })));
     const detail = `The canonical Postgres suite is red on ${shortSha(v.latestSha)} (run ${v.latestRunId}). Failing: ${b.tests.join(', ')} — since ${shortSha(b.firstFailedSha)} (run ${b.firstFailedRunId}), ${b.classification} over ${b.failedRuns.length} consecutive completed canonical run(s)${b.classification === 'DETERMINISTIC' ? '; not a flake, so it is not re-run as one' : ''}. ${culprit}`;
     await postTeamStatus({
       ...base, eventId: `${RELEASE_LANE.eventPrefix}.${v.latestRunId}.${shortSha(b.firstFailedSha)}`, subject: { kind: 'ARTIFACT', ref }, status: 'FAILED',
       // A merge Brain's Factory produced belongs to the repair team; its campaign is where the finding is delivered.
-      responsibleOwner: authored.some((a) => a.program) ? 'IMPROVEMENT' : null,
+      responsibleOwner: authored.some((a) => a.programs.length) ? 'IMPROVEMENT' : null,
       evidence: [
         { kind: 'postgres_suite_run', ref: `${b.failedRuns.join(', ')} (${RELEASE_LANE.branch})` },
         ...(b.lastPassedRunId !== null ? [{ kind: 'last_green_run', ref: `${b.lastPassedRunId} ${shortSha(b.lastPassedSha)}` }] : []),
-        ...authored.map(({ m, program }) => program
-          ? { kind: AUTHOR_PROGRAM_EVIDENCE, ref: authorProgramRef(program, m) }
-          : { kind: 'author_unresolved', ref: `${mergeName(m)}${m.headRef ? ` from ${m.headRef}` : ''}: no Brain record of the program that produced it` }),
+        ...authored.flatMap(({ m, programs }) => programs.length
+          ? programs.map((program) => ({ kind: AUTHOR_PROGRAM_EVIDENCE, ref: authorProgramRef(program, m) }))
+          : [{ kind: 'author_unresolved', ref: `${mergeName(m)}${m.headRef ? ` from ${m.headRef}` : ''}: no Brain record and no Claude-Session trailer names who produced it` }]),
         ...b.tests.map((t) => ({ kind: 'failed', ref: t })),
         ...(b.breaking ? [b.breaking] : b.candidates).map((m) => ({ kind: 'merge', ref: mergeName(m) })),
       ],
@@ -737,7 +786,7 @@ async function routeFinding(anchor: string, f: Finding, routed: Record<string, s
     { cycle: f.route.cycle === 'SHARED' ? (f.objectiveClass === 'RESEARCH_SYSTEM' ? 'RESEARCH' : 'PLANNING') : f.route.cycle, entryPoint: 'MONITORING', goalId: f.goalId, operation: `coordinator:${f.code}`, message: f.detail, failureCode: f.code, classification: f.route.classification, workRef: f.key },
     { mechanismId: f.route.mechanismId, projectId: anchor },
   );
-  const deliveredTo = await deliverToAuthors(f);
+  const deliveredTo = await deliverToAuthors(anchor, f);
   await recordEvent({
     projectId: anchor,
     entityType: 'PROJECT',
@@ -749,33 +798,57 @@ async function routeFinding(anchor: string, f: Finding, routed: Record<string, s
 }
 
 /**
- * Deliver a finding to the program that authored the change it names (A03): a red canonical suite whose breaking
- * merge (or candidate merges) Brain's Factory produced is appended to that campaign's own ledger (`factory_events`,
- * kind CANONICAL_SUITE_BROKEN, with the sessions that worked it) and investigated on that campaign's project, so the
- * author reads it where it reads its own work — not as a name in prose. Returns where it went.
+ * Deliver a finding to whoever authored the change it names (A03), where that author reads its own work — not as a
+ * name in prose:
+ * - a Factory campaign: appended to its ledger (`factory_events`, kind CANONICAL_SUITE_BROKEN, naming the sessions
+ *   that worked it) and investigated on its project;
+ * - a Brain worker session's bin: investigated on that bin's project, with the bin and session as its work reference;
+ * - any other session (a direct session Brain holds no record of): investigated on the anchor project with the session
+ *   itself as the work reference, so a reading of failure memory by that session finds it.
+ * Returns where it went.
  */
-async function deliverToAuthors(f: Finding): Promise<{ campaignId: string; projectId: string; sessions: string[]; factoryEventId: string }[]> {
-  const prefix = `${AUTHOR_PROGRAM_EVIDENCE} factory_campaign:`;
-  const campaigns = [...new Set(f.evidence.filter((e) => e.startsWith(prefix)).map((e) => e.slice(prefix.length).split(' ')[0]!).filter(Boolean))];
-  if (!campaigns.length) return [];
+export interface AuthorDelivery { kind: MergeAuthorProgram['kind']; campaignId: string | null; binId: string | null; sessionRef: string | null; projectId: string; sessions: string[]; factoryEventId: string | null }
+async function deliverToAuthors(anchor: string, f: Finding): Promise<AuthorDelivery[]> {
+  const prefix = `${AUTHOR_PROGRAM_EVIDENCE} `;
+  const refs = [...new Set(f.evidence.filter((e) => e.startsWith(prefix)).map((e) => e.slice(prefix.length)))];
+  if (!refs.length) return [];
   const { recordFactoryEvent } = await import('../../repos/factoryFleet.ts');
   const { reportFailure } = await import('../failureMemory/guard.ts');
-  const out: { campaignId: string; projectId: string; sessions: string[]; factoryEventId: string }[] = [];
-  for (const campaignId of campaigns) {
-    const row = await getDb().get<{ project_id: string }>('SELECT project_id FROM factory_campaigns WHERE id = ?', [campaignId]);
-    if (!row) continue;
-    const sessions = (await getDb().all<{ session_id: string }>(
-      `SELECT DISTINCT session_id FROM factory_events WHERE campaign_id = ? AND session_id IS NOT NULL ORDER BY session_id LIMIT 10`, [campaignId],
-    )).map((s) => s.session_id);
-    const ev = await recordFactoryEvent({
-      campaignId, kind: 'CANONICAL_SUITE_BROKEN', evidenceClass: 'MEASURED',
-      detail: { findingKey: f.key, subject: f.subject, detail: f.detail, evidence: f.evidence, nextAction: f.nextAction, resolutionCondition: f.resolutionCondition, authorSessions: sessions },
-    });
-    await reportFailure(
-      { cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: `coordinator:${f.code}:${campaignId}`, message: f.detail, failureCode: f.code, classification: f.route?.classification ?? 'BROKEN_SOFTWARE_OR_HANDOFF', workRef: campaignId },
-      { mechanismId: f.route?.mechanismId ?? null, projectId: row.project_id },
-    );
-    out.push({ campaignId, projectId: row.project_id, sessions, factoryEventId: ev.id });
+  const out: AuthorDelivery[] = [];
+  const seen = new Set<string>();
+  const investigate = (workRef: string, projectId: string) => reportFailure(
+    { cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: `coordinator:${f.code}:${workRef}`, message: f.detail, failureCode: f.code, classification: f.route?.classification ?? 'BROKEN_SOFTWARE_OR_HANDOFF', workRef },
+    { mechanismId: f.route?.mechanismId ?? null, projectId },
+  );
+  for (const ref of refs) {
+    const target = ref.split(' ')[0]!;
+    const session = / session (\S+)/.exec(ref)?.[1] ?? null;
+    if (seen.has(target)) continue;
+    seen.add(target);
+    if (target.startsWith('factory_campaign:')) {
+      const campaignId = target.slice('factory_campaign:'.length);
+      const row = await getDb().get<{ project_id: string }>('SELECT project_id FROM factory_campaigns WHERE id = ?', [campaignId]);
+      if (!row) continue;
+      const sessions = (await getDb().all<{ session_id: string }>(
+        `SELECT DISTINCT session_id FROM factory_events WHERE campaign_id = ? AND session_id IS NOT NULL ORDER BY session_id LIMIT 10`, [campaignId],
+      )).map((x) => x.session_id);
+      const ev = await recordFactoryEvent({
+        campaignId, kind: 'CANONICAL_SUITE_BROKEN', evidenceClass: 'MEASURED',
+        detail: { findingKey: f.key, subject: f.subject, detail: f.detail, evidence: f.evidence, nextAction: f.nextAction, resolutionCondition: f.resolutionCondition, authorSessions: sessions },
+      });
+      await investigate(campaignId, row.project_id);
+      out.push({ kind: 'FACTORY_CAMPAIGN', campaignId, binId: null, sessionRef: session, projectId: row.project_id, sessions, factoryEventId: ev.id });
+    } else if (target.startsWith('worker_bin:')) {
+      const binId = target.slice('worker_bin:'.length);
+      const row = await getDb().get<{ project_id: string }>('SELECT project_id FROM bins WHERE id = ?', [binId]);
+      if (!row) continue;
+      await investigate(`bin:${binId}${session ? ` ${session}` : ''}`, row.project_id);
+      out.push({ kind: 'WORKER_BIN', campaignId: null, binId, sessionRef: session, projectId: row.project_id, sessions: session ? [session] : [], factoryEventId: null });
+    } else if (target.startsWith('session:')) {
+      const sessionRef = target.slice('session:'.length);
+      await investigate(`session:${sessionRef}`, anchor);
+      out.push({ kind: 'SESSION', campaignId: null, binId: null, sessionRef, projectId: anchor, sessions: [sessionRef], factoryEventId: null });
+    }
   }
   return out;
 }
@@ -906,6 +979,7 @@ export function resetCoordinatorForTests(): void {
   state.lastStartMs = 0;
   state.lastFailureMs = 0;
   failedJobsRead.clear();
+  pullSessionsRead.clear();
 }
 
 /**
