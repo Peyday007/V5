@@ -28,3 +28,8 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
 - 09:18Z: two collectors started (A: sessions 10-08..11-10, B: 11-10..12-02). Evaluator brief fixed before any packet.
 - 09:21Z: scorer (`score.mjs`) and independent reviewer brief (`REVIEWER-BRIEF.md`) fixed before any verdict exists.
   Collectors still running (A01, B01 written). Carrier trigger had not fired at 09:20Z (scheduler minute lag).
+- 09:25Z: defect found (not fixed, verifier config is owner-staged): `.claude/hooks/finish-job.mjs` `hookPreTool`
+  re-arms a WAITING ledger on *any* tool call carrying this session's id, including background subagents' calls
+  (they share the parent session id). While collectors run, every stop is refused even after `check` says WAITING
+  (verified: `check` deletes the Ralph state file; it reappears before the stop). Effect: the loop spins turns doing
+  nothing. Proposed fix for owner review: skip re-arm when the hook input carries `agent_id` (subagent call).
