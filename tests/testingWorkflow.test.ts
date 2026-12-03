@@ -123,7 +123,7 @@ describe('ordinary development has a focused runner', () => {
       execFileSync('git', ['worktree', 'add', '--detach', dir, 'HEAD'], { cwd: ROOT, stdio: 'ignore' });
       // The selector under test is this checkout's; it resolves files from its own location, so it runs in the copy.
       fs.copyFileSync(path.join(ROOT, 'scripts/test-impacted.mjs'), path.join(dir, 'scripts/test-impacted.mjs'));
-      execFileSync('git', ['commit', '-qam', 'selector under test', '--no-verify'], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+      execFileSync('git', ['commit', '-qam', 'selector under test', '--no-verify', '--allow-empty'], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
       fs.appendFileSync(path.join(dir, 'server/services/factory/release/plan.ts'), '\n// touched\n');
       const out = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
       expect(out).toContain('tests/instructionReferee.test.ts');
