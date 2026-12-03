@@ -31,6 +31,9 @@ on:
   # zero, and the cheap lane's own schedule (the first second clock) ran once in 24 hours. The Postgres suite runs on
   # every push to production (seven times in the five hours before 00:05 on 2026-12-03), so its completion is the
   # clock; the concurrency group below keeps at most one tick running and one waiting, so extra wake-ups cost nothing.
+  # Neither clock above runs without GitHub's goodwill or somebody's push, so the third clock is the watch itself:
+  # its `next-tick` job dispatches the next tick three hours after this one started (scripts/watch-clock.ts). A
+  # GITHUB_TOKEN may raise workflow_dispatch, and dispatches are not shed like schedules. The two above stay as restarts.
   workflow_run:
     workflows: ['Postgres suite']
     types: [completed]
@@ -142,3 +145,34 @@ jobs:
           set -o pipefail
           npx tsx bench/engineering/ablation.ts --concurrency 2 --commission 2 | tee ablation.txt
           grep '^ENGINEERING-ABLATION-SUMMARY' ablation.txt | sed 's/^/::notice title=safeguard ablation::/' | cut -c1-3000
+
+  # The third clock (see `on:`). Runs beside the tick from the start, waits until the newest watch run is three hours
+  # old, then dispatches the next one — unless a run is already queued, which then carries the clock. The dispatched run
+  # waits in this workflow's concurrency group, so a tick never overlaps a tick, and at most one chain exists.
+  # Cancelling this run or disabling the workflow stops it; the cron and workflow_run above start it again.
+  next-tick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Dispatch the next tick when this one is three hours old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          npx tsx scripts/watch-clock.ts
+          code=$?
+          set -e
+          if [ "$code" = 3 ]; then exit 0; fi
+          if [ "$code" != 0 ]; then exit "$code"; fi
+          gh workflow run engineering-watch.yml -R "$GITHUB_REPOSITORY" --ref production
