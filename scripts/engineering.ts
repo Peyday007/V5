@@ -299,6 +299,8 @@ async function main(): Promise<void> {
       });
       out({
         recorded: result.recorded,
+        failuresReported: result.failuresReported,
+        failuresCleared: result.failuresCleared,
         change: result.change,
         ...summarizeCycle(result.reading),
         ...(has(argv, 'cycles') ? { cycles: result.reading.cycles } : {}),

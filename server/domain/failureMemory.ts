@@ -924,6 +924,8 @@ export interface ExecutionInvestigation {
   resumedAt: string | null;
   /** The last VERIFIED or REPAIRED for the operation, if any. */
   closedAt: string | null;
+  /** The last VERIFIED alone: a REPAIRED finding is still open until a transition that held verifies it. */
+  verifiedAt: string | null;
   episodesClosed: number;
 }
 
@@ -938,6 +940,11 @@ const EXECUTION_SCOPE: Record<string, string[]> = {
   dispatch_tick_failed: ['server/services/dispatch/**', 'server/repos/bins.ts', 'tests/dispatch*.test.ts'],
   dispatch_idle_with_executable_work: ['server/services/dispatch/**', 'server/services/engineering/watchdog.ts', 'server/repos/bins.ts', 'tests/brainUtilization.test.ts'],
   supervision_stale: ['server/services/engineering/watchdog.ts', 'server/services/russell/loop.ts', 'server/services/planning/**', 'tests/executionLifecycle*.test.ts'],
+  // A failed release of the canonical branch (Release 03: engineering failures were outside failure memory). The
+  // engineering cycle's reading records each one and closes it when a later run of the same workflow succeeds, so one
+  // red run that the next green one cleared raises nothing, and one left red, or red again and again, is work.
+  'release:deploy': ['.github/workflows/deploy.yml', 'Dockerfile', 'fly.toml', 'tests/deploymentOwnership.test.ts'],
+  'release:full_gate': ['.github/workflows/postgres-suite.yml', 'scripts/test-postgres.sh', 'tests/testingWorkflow.test.ts'],
 };
 
 /**

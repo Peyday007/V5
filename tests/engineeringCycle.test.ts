@@ -11,6 +11,7 @@ import {
   LIMITING_SHARE_THRESHOLD,
   bottleneckChange,
   measureThroughput,
+  releaseFailures,
   type CycleSources,
   type CycleStage,
   type ForgeJob,
@@ -169,6 +170,117 @@ describe('feeding the existing loop', () => {
     expect(after.value).toBeCloseTo(115 / 60, 2);
     const { compare } = await import('../server/domain/improvement.ts');
     expect(compare(before, after).verdict).toBe('REGRESSED');
+  });
+});
+
+describe('a failed release reaches the failure memory (Release 03: engineering failures were outside it)', () => {
+  beforeEach(async () => {
+    await freshProject();
+  });
+
+  it('reports each failed Deploy or full gate on the canonical branch once, through reportFailure; a cancelled or off-branch run is not a failure', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 6, testBound, { failEvery: 2 });
+    const base = Math.floor(T0 / 1000) + 500;
+    sources.runs.push(
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'g', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 40 * MIN) },
+      { id: base + 2, name: 'Postgres suite', status: 'completed', conclusion: 'cancelled', head_branch: 'production', head_sha: 'h', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 41 * MIN) },
+      { id: base + 3, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'claude/x', head_sha: 'i', created_at: iso(T0 + 30 * MIN), updated_at: iso(T0 + 42 * MIN) },
+    );
+    expect(releaseFailures(sources, null, window(T0, 6).to).map((f) => f.workflow)).toEqual(['Deploy', 'Postgres suite', 'Deploy', 'Deploy']);
+
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(4);
+    const rows = await getDb().all<{ operation: string; failure_code: string; occurrences: number; cycle: string; entry_point: string }>(
+      `SELECT operation, failure_code, occurrences, cycle, entry_point FROM failure_events WHERE kind = 'INVESTIGATION' ORDER BY operation`,
+    );
+    expect(rows.map((r) => [r.operation, r.cycle, r.entry_point])).toEqual([
+      ['release:deploy', 'ENGINEERING', 'MONITORING'],
+      ['release:full_gate', 'ENGINEERING', 'MONITORING'],
+    ]);
+    // Three Deploy failures are one recurring failure, counted three times: the repeat is visible, not three strangers.
+    expect(rows.find((r) => r.operation === 'release:deploy')!.occurrences).toBe(3);
+
+    // A later green Deploy closed the Deploy failures; nothing green followed the full gate's, so it stays open.
+    expect(first.failuresCleared).toBe(1);
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionDefectWeaknesses } = await import('../server/domain/failureMemory.ts');
+    const open = await executionInvestigations(iso(T0 - 60 * MIN));
+    const weaknesses = executionDefectWeaknesses(open, iso(Date.now() + 2 * 60 * MIN));
+    // The improvement loop is handed the release left red, not the one the next release cleared.
+    expect(weaknesses.map((w) => [w.key, w.severity])).toEqual([['EXECUTION:release:full_gate', 'HIGH']]);
+    expect(weaknesses[0]!.mutationScope).toContain('.github/workflows/postgres-suite.yml');
+
+    // The next reading overlaps the last one: what it already reported is not reported again.
+    const again = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(again.failuresReported).toBe(0);
+    expect(again.failuresCleared).toBe(0);
+    // Reading without recording reports nothing.
+    expect((await measureAndRecord(sources, window(T0, 6), { record: false })).failuresReported).toBe(0);
+  });
+});
+
+describe('a failed release is one finding, and a repair of it is verified by the next green run (review of #1578)', () => {
+  beforeEach(async () => {
+    await freshProject();
+  });
+
+  it('a Deploy failed by its commit\'s red full gate is the gate\'s failure; a REPAIRED finding is still verified by a later green run', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const { recordFailureEvent } = await import('../server/repos/failureMemory.ts');
+    const sources = synthetic(T0, 6, testBound);
+    const base = Math.floor(T0 / 1000) + 700;
+    sources.runs.push(
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'z', created_at: iso(T0 + 20 * MIN), updated_at: iso(T0 + 30 * MIN) },
+      { id: base + 2, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'z', created_at: iso(T0 + 20 * MIN), updated_at: iso(T0 + 35 * MIN) },
+    );
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(1);
+    const rows = await getDb().all<{ operation: string }>(`SELECT operation FROM failure_events WHERE kind = 'INVESTIGATION'`);
+    expect(rows.map((r) => r.operation)).toEqual(['release:full_gate']);
+
+    // The improvement loop's repair was delivered: REPAIRED is recorded, and only a green run can say it held.
+    await recordFailureEvent({ kind: 'REPAIRED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: 'release:full_gate', failureCode: 'EXECUTION:release:full_gate', workRef: 'cand_1' });
+    const later = { from: iso(T0 + 16 * 60 * MIN), to: iso(T0 + 20 * 60 * MIN) };
+    sources.runs.push({ id: base + 3, name: 'Postgres suite', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'y', created_at: iso(T0 + 17 * 60 * MIN), updated_at: iso(T0 + 18 * 60 * MIN) });
+    const second = await measureAndRecord(sources, later, { record: true });
+    expect(second.failuresReported).toBe(0);
+    expect(second.failuresCleared).toBe(1);
+    const verified = await getDb().all<{ work_ref: string | null }>(`SELECT work_ref FROM failure_events WHERE kind = 'VERIFIED' AND operation = 'release:full_gate'`);
+    expect(verified).toEqual([{ work_ref: null }]);
+  });
+
+  it('a run whose report was not recorded is reported by the next reading; a re-run attempt is its own report; a Deploy that failed after its gate went green is the Deploy\'s', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 6, testBound);
+    const base = Math.floor(T0 / 1000) + 900;
+    sources.runs.push(
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', created_at: iso(T0 + 20 * MIN), updated_at: iso(T0 + 30 * MIN) },
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'w', run_attempt: 2, created_at: iso(T0 + 40 * MIN), updated_at: iso(T0 + 50 * MIN) },
+      { id: base + 2, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', created_at: iso(T0 + 55 * MIN), updated_at: iso(T0 + 60 * MIN) },
+    );
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(2);
+    expect((await getDb().all<{ operation: string }>(`SELECT DISTINCT operation FROM failure_events WHERE kind = 'INVESTIGATION' ORDER BY operation`)).map((r) => r.operation))
+      .toEqual(['release:deploy', 'release:full_gate']);
+
+    // A reading cut short after reporting the gate's failure but before recording it: the next reading redoes it, once.
+    await getDb().run(`DELETE FROM failure_events WHERE kind = 'OBSERVED' AND operation = 'release:full_gate'`);
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(1);
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(0);
+
+    // The same run failing again on a re-run attempt is a second occurrence, not one already reported.
+    sources.runs.push({ id: base + 2, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', run_attempt: 2, created_at: iso(T0 + 65 * MIN), updated_at: iso(T0 + 70 * MIN) });
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(1);
+  });
+
+  it('a reading recorded by hand for a past window does not rewind the window and report a failure twice', async () => {
+    const sources = synthetic(T0, 6, testBound);
+    const base = Math.floor(T0 / 1000) + 800;
+    sources.runs.push({ id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'q', created_at: iso(T0 + 20 * MIN), updated_at: iso(T0 + 30 * MIN) });
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(1);
+    expect((await measureAndRecord(sources, { from: iso(T0 - 60 * MIN), to: iso(T0 + 10 * MIN) }, { record: true })).failuresReported).toBe(0);
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(0);
   });
 });
 

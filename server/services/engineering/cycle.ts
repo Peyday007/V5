@@ -25,6 +25,8 @@ import { join } from 'node:path';
 import {
   bottleneckChange,
   measureThroughput,
+  releaseFailures,
+  releaseRecoveries,
   type BottleneckChange,
   type CycleReading,
   type CycleSources,
@@ -33,6 +35,7 @@ import {
   type ForgePull,
   type ForgeRun,
   type ImprovementMark,
+  type ReleaseFailure,
 } from '../../domain/engineeringCycle.ts';
 import { evidenceMetadata, recordEvidence } from '../../repos/engineering.ts';
 import {
@@ -190,11 +193,13 @@ export async function measureAndRecord(
   sources: CycleSources,
   window: { from: string; to: string },
   options: { record: boolean; recordedById?: string; recordedByType?: 'OPERATOR' | 'BRAIN' },
-): Promise<{ reading: CycleReading; change: BottleneckChange; recorded: string | null }> {
+): Promise<{ reading: CycleReading; change: BottleneckChange; recorded: string | null; failuresReported: number; failuresCleared: number }> {
   const reading = measureThroughput(sources, window, await verifiedImprovements());
   const previous = (await storedCycles({ repository: sources.repository, limit: 1 }))[0]?.reading ?? null;
   const change = bottleneckChange(previous, reading);
   let recorded: string | null = null;
+  let failuresReported = 0;
+  let failuresCleared = 0;
   if (options.record) {
     recorded = await recordEvidence({
       repository: sources.repository,
@@ -206,6 +211,53 @@ export async function measureAndRecord(
       recordedById: options.recordedById ?? 'shell',
       metadata: { reading, change },
     });
+    // Each failed release this reading fetched enters the failure memory through its one reactive door, so a repeated
+    // engineering failure is seen as a repeat (`priorSameInput`) and routed like any other (Release 03). Each run is
+    // recorded once, by an OBSERVED event naming the run and attempt, written only after its report was: a reading cut
+    // short, or a report that could not be written, is redone by the next reading, and an overlapping one skips it.
+    const { reportFailure } = await import('../failureMemory/guard.ts');
+    const { executionInvestigations, recordFailureEvent, hasFailureEventFor } = await import('../../repos/failureMemory.ts');
+    const releaseOp = (w: ReleaseFailure['workflow']) => (w === 'Deploy' ? 'release:deploy' : 'release:full_gate');
+    const releaseCode = (w: ReleaseFailure['workflow']) => (w === 'Deploy' ? 'RELEASE_DEPLOY_FAILED' : 'RELEASE_GATE_FAILED');
+    const failures = releaseFailures(sources, null, window.to);
+    for (const f of failures) {
+      const runRef = `run:${f.runId}:${f.attempt}`;
+      if (await hasFailureEventFor('OBSERVED', releaseOp(f.workflow), runRef)) continue;
+      const inv = await reportFailure({
+        cycle: 'ENGINEERING',
+        entryPoint: 'MONITORING',
+        goalId: null,
+        operation: f.workflow === 'Deploy' ? 'release:deploy' : 'release:full_gate',
+        failureCode: f.workflow === 'Deploy' ? 'RELEASE_DEPLOY_FAILED' : 'RELEASE_GATE_FAILED',
+        message: `${f.workflow} failed on ${sources.canonicalBranch} at ${f.headSha.slice(0, 12)} (attempt ${f.attempt}): https://github.com/${sources.repository}/actions/runs/${f.runId}`,
+        resource: `${sources.repository}@${f.headSha}`,
+        workRef: runRef,
+      });
+      if (!inv) continue;
+      await recordFailureEvent({ kind: 'OBSERVED', cycle: 'ENGINEERING', entryPoint: 'MONITORING', goalId: null, operation: releaseOp(f.workflow), failureCode: releaseCode(f.workflow), workRef: runRef, evidenceRef: `https://github.com/${sources.repository}/actions/runs/${f.runId}` });
+      failuresReported += 1;
+    }
+    // A later success of the same workflow closes its open failure (VERIFIED, as an execution monitor records a
+    // transition that held), so the improvement loop raises only a release left red or red again and again.
+    for (const ok of releaseRecoveries(sources, null, window.to)) {
+      const operation = releaseOp(ok.workflow);
+      const open = (await executionInvestigations('1970-01-01T00:00:00.000Z', [operation]))[0];
+      // Compared run to run: an investigation is dated when this reading recorded it, after the runs it describes.
+      const lastFailure = failures.filter((f) => f.workflow === ok.workflow).map((f) => f.at).sort().at(-1) ?? null;
+      // Only a VERIFIED closes it: a REPAIRED finding waits for exactly this green run to verify the repair held.
+      if (!open || (open.verifiedAt && open.verifiedAt >= open.lastAt) || (lastFailure && ok.at <= lastFailure)) continue;
+      await recordFailureEvent({
+        kind: 'VERIFIED',
+        cycle: 'ENGINEERING',
+        entryPoint: 'MONITORING',
+        goalId: null,
+        operation,
+        failureCode: ok.workflow === 'Deploy' ? 'RELEASE_DEPLOY_FAILED' : 'RELEASE_GATE_FAILED',
+        evidenceRef: `https://github.com/${sources.repository}/actions/runs/${ok.runId}`,
+        detail: `${ok.workflow} succeeded on ${sources.canonicalBranch} at ${ok.headSha.slice(0, 12)} after the failure last seen ${open.lastAt}`,
+      });
+      failuresCleared += 1;
+    }
   }
-  return { reading, change, recorded };
+  return { reading, change, recorded, failuresReported, failuresCleared };
 }

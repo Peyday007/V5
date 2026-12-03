@@ -69,6 +69,12 @@ export async function recordFailureEvent(e: FailureEventInput): Promise<string> 
   return id;
 }
 
+/** Whether an event of this kind already names this work for this operation: a per-run record that makes a report safe to repeat. */
+export async function hasFailureEventFor(kind: FailureEventInput['kind'], operation: string, workRef: string): Promise<boolean> {
+  const row = await getDb().get<{ id: string }>(`SELECT id FROM failure_events WHERE kind = ? AND operation = ? AND work_ref = ?`, [kind, operation, workRef]);
+  return !!row;
+}
+
 /** One event counted into its key's row for this hour (a recurring investigation, a resumption per goal and hour). */
 export async function recordCoalesced(key: string, e: FailureEventInput, at = nowIso()): Promise<string> {
   const id = keyId(`${key}|${hourOf(at)}`);
@@ -194,6 +200,7 @@ export async function executionInvestigations(sinceIso: string, operations: read
       lastAt: r.last_at,
       resumedAt: of('RESUMED')?.last_at ?? null,
       closedAt,
+      verifiedAt: of('VERIFIED')?.last_at ?? null,
       episodesClosed: Number(of('VERIFIED')?.n ?? 0) || 0,
     };
   });
