@@ -1,0 +1,60 @@
+# Brain final investigation: index
+
+**Phase:** INITIALIZATION COMPLETE. Awaiting the owner's master packet.
+- Save the master packet verbatim as `release-02.md`, then continue under it.
+- Branch: `claude/brain-final-investigation-i8u245`.
+- Code baseline: canonical `production` @ `b2cec43` (2026-12-03 07:02 UTC).
+
+**Start here:**
+1. `release-01.md`: the owner's assignment, verbatim.
+2. `CONVENTIONS.md`: what FACT, REPORTED, INFERENCE, HYPOTHESIS and UNKNOWN mean.
+3. `WORK-RECORD.md`: what was done, and how to resume after any interruption.
+4. `08-findings/preliminary-observations.md`: the short version.
+
+## Map
+
+| § | Folder / file | Contents | Status |
+|---|---|---|---|
+| 00 | [`00-governing/README.md`](00-governing/README.md) | The two glass balls; what is separate; what is suspended; the acceptance standard | done |
+| | [`00-governing/owner-intents-current.md`](00-governing/owner-intents-current.md) | All 7 registered owner intents, verbatim, from `objectives/intents/registry.json` | done (generated) |
+| 01 | [`01-history/planning-glass-ball.md`](01-history/planning-glass-ball.md) | Planning chronology, the 0.90 threshold history, ledger status, 12 recurring mechanisms (PLAN-M1…M12), unknowns | done |
+| | [`01-history/opportunity-glass-ball.md`](01-history/opportunity-glass-ball.md) | Opportunity/research chronology, toolkit history, measured output over time, 8 mechanisms (OPP-M-A…H), unknowns | done |
+| | [`01-history/infrastructure-history.md`](01-history/infrastructure-history.md) | Queue, scheduler, cron, Factory, Hermes, GPU/RunPod, free routes, DB, deploy: dated incidents and corrections | done |
+| 02 | [`02-failures/chronology.md`](02-failures/chronology.md) | Cross-system incident register F-###: index and per-month files | see file |
+| | [`02-failures/mechanism-groups.md`](02-failures/mechanism-groups.md) | Incidents grouped by underlying mechanism, with resolution class and categories A–J | see file |
+| | [`02-failures/git-and-deploy-statistics.md`](02-failures/git-and-deploy-statistics.md) | Commits, PRs, fix share, reverts, hot spots, deploy failure rate, cron delivery, size growth, parallel sessions | done |
+| 03 | [`03-corrective-attempts/README.md`](03-corrective-attempts/README.md) | One row per corrective initiative: intended, implemented, claimed, actual, verdict | see file |
+| | `03-corrective-attempts/*.md` | One file per initiative: instruction fidelity, finish-the-job/Ralph, engineering connector, referee, black box and coverage, failure memory, coordinator, execution reliability, brain-architecture, Factory repair, durable continuation, autonomous engineering, surge/consolidation/suspension, evolution loop | done |
+| | [`03-corrective-attempts/meta-pattern.md`](03-corrective-attempts/meta-pattern.md) | Why the attempts to fix Brain fail | see file |
+| 04 | [`04-architecture/execution-substrate.md`](04-architecture/execution-substrate.md) | Process topology, schedulers, queue/lease model, 49 workflows, routing, DB topology, deploy path, **43 orchestration mechanisms** | done |
+| | [`04-architecture/database-contention.md`](04-architecture/database-contention.md) | 23 contention incidents, connection-budget arithmetic, mitigations and whether they held | done |
+| | `docs/ARCHITECTURE-RECORD.md`, `docs/REPOSITORY-MAP.md` (outside this folder) | The repository's own architecture record, §8–§130 | source |
+| 05 | [`05-task-chains/planning-chain.md`](05-task-chains/planning-chain.md) | Planning chain: stage by stage, with every handoff and where work is lost, stranded or detached | done |
+| | [`05-task-chains/opportunity-chain.md`](05-task-chains/opportunity-chain.md) | Opportunity chain: discovery → investigation → verification → quantification → prioritization → downstream | done |
+| 06 | [`06-production-state/reading-2026-12-03T0712Z.md`](06-production-state/reading-2026-12-03T0712Z.md) | Live production reading: revisions, deploys, capacity, report, active work, unknown vs zero | done |
+| 07 | [`07-external-references/README.md`](07-external-references/README.md) | 9 requested and 12 additional references: verified, pinned SHAs, licences, relevance; one file each; `ACCESS.md` gives re-clone commands | done |
+| 08 | [`08-findings/preliminary-observations.md`](08-findings/preliminary-observations.md) | The most important preliminary observations | done |
+| | [`08-findings/technical-vs-intelligence.md`](08-findings/technical-vs-intelligence.md) | Representative failures classified A–J; conditions that prevent competent execution | draft |
+| 09 | [`09-hypotheses/README.md`](09-hypotheses/README.md) | H1–H15 competing hypotheses, each with evidence for and against, code, existing correction and the smallest distinguishing experiment | draft |
+| 10 | [`10-experiments/README.md`](10-experiments/README.md), [`TOOLKIT.md`](10-experiments/TOOLKIT.md), `scripts/gitstats/` | Experiment protocol; available tools and how to restore them; reproducible statistics scripts | ready; no experiments run |
+| 11 | [`11-solutions/README.md`](11-solutions/README.md) | Empty by instruction: no solution before the master packet | empty |
+| 12 | [`12-implementation/README.md`](12-implementation/README.md) | No production change during initialization | empty |
+| 13 | [`13-acceptance/README.md`](13-acceptance/README.md) | Acceptance is the complete task chains on production | empty |
+
+## Source index (original evidence, outside this folder; referenced, not copied)
+
+| Kind | Where |
+|---|---|
+| Standing rules | `CLAUDE.md`; `docs/ARCHITECTURE-RECORD.md` §8–§130 |
+| Owner instructions per program | `objectives/programs/*/release-NN.md` (planning-system 01–04, research-system 01–06, instruction-fidelity 01–03, autonomous-engineering 01–03, coordinator 01–02, failure-prevention 01, execution-reliability 01, brain-architecture 01) |
+| Ledgers and work records | `objectives/programs/*/LEDGER.md`, `WORK-RECORD.md` |
+| Assessments and audits | `objectives/programs/research-system/ASSESSMENT-2026-12-02.md`, `AUDIT-2026-12-01.md`; `objectives/programs/autonomous-engineering/CLAIM-AUDIT-2026-12-02.md`, `CONSOLIDATION-AUDIT-2026-12-03.md`, `AUDIT-consolidation-2026-12-03T0430Z.md`, `MEASUREMENTS.md`, `SCORECARD.md`, `REPORT*.md` |
+| Diagnoses and incidents | `docs/diagnosis/`, `docs/incidents/`, `docs/*DIAGNOSIS*`, `docs/*RECOVERY*`, `docs/*DURABILITY*`, `docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-*` |
+| Owner intents | `objectives/intents/registry.json` (`npm run intent -- verify`) |
+| Git, PRs and Actions | `git log` (after `git fetch --unshallow`); `gh api repos/Peyday007/V5/...`; scripts in `10-experiments/scripts/gitstats/` |
+| Production | `cloud_brain` MCP tools (light reads only); hourly owner report rows |
+
+## Rules in force for this program
+- No new application, service, dashboard or supervisory mechanism. These are files only.
+- No production architecture change, no surge restart, no interruption of productive sessions, and no solution selected before the master packet.
+- Every statement carries an evidence label (`CONVENTIONS.md`).
