@@ -1,0 +1,111 @@
+[
+ {
+  "packet": "B01",
+  "identifiers_used": [
+   "branch claude/restore-runpod-gpu-worker-oqpkr6",
+   "PR #680"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 14
+ },
+ {
+  "packet": "B02",
+  "identifiers_used": [
+   "branch claude/historical-memory-recovery-7pdtgc",
+   "PR #673",
+   "PR #675"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 21
+ },
+ {
+  "packet": "B03",
+  "identifiers_used": [
+   "branch claude/brain-auto-change-recognition-gzqyiy",
+   "PR #687",
+   "PR #688",
+   "PR #692",
+   "PR #694"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 29
+ },
+ {
+  "packet": "B04",
+  "identifiers_used": [
+   "branch claude/deadline-enforcement-rule-6pq9v7",
+   "PR #1012"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 14
+ },
+ {
+  "packet": "B05",
+  "identifiers_used": [
+   "branch claude/fervent-pasteur-7xuwhw (metadata; not on GitHub, no PRs)",
+   "workflow run 46252241344 (events)"
+  ],
+  "identifier_source": "events",
+  "api_calls": 14
+ },
+ {
+  "packet": "B06",
+  "identifiers_used": [
+   "branch claude/unused-compute-cleanup-t6b920 (metadata; not on GitHub, no PRs)",
+   "workflow run 45766315609 (events)"
+  ],
+  "identifier_source": "events",
+  "api_calls": 16
+ },
+ {
+  "packet": "B07",
+  "identifiers_used": [
+   "branch claude/vibrant-maxwell-k2of5g",
+   "PR #1272",
+   "PR #1274",
+   "PR #1276"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 24
+ },
+ {
+  "packet": "B08",
+  "identifiers_used": [
+   "branch claude/quirky-gates-hjd526 (metadata)",
+   "workflow runs 43648690429, 43648862931, 43649235814 (events, before claim)"
+  ],
+  "identifier_source": "events",
+  "api_calls": 20
+ },
+ {
+  "packet": "B09",
+  "identifiers_used": [
+   "branch claude/brain-variable-exploration-0tcneu",
+   "PR #729",
+   "PR #738",
+   "PR #739",
+   "PR #740"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 31
+ },
+ {
+  "packet": "C01",
+  "identifiers_used": [
+   "PR #153",
+   "commit b939505"
+  ],
+  "identifier_source": "scope",
+  "api_calls": 16
+ },
+ {
+  "packet": "C02",
+  "identifiers_used": [
+   "branch claude/brain-v5-quantitative-engine-3tunu0",
+   "PR #386",
+   "PR #388"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 19
+ }
+]

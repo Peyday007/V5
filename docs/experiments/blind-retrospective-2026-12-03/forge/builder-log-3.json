@@ -1,0 +1,13 @@
+[
+ {"packet":"C03","identifiers_used":["PR #195","branch claude/brain-v5-connections-recovery-t8zg07","commit f01cea7"],"identifier_source":"scope","api_calls":12},
+ {"packet":"C04","identifiers_used":["branch claude/brain-v5-throughput-expansion-0b9ing","PR #385","PR #387"],"identifier_source":"metadata","api_calls":16},
+ {"packet":"C05","identifiers_used":["PR #399","PR #397"],"identifier_source":"scope","api_calls":15},
+ {"packet":"C06","identifiers_used":["PR #398","workflow Deploy run #618"],"identifier_source":"scope","api_calls":9},
+ {"packet":"C07","identifiers_used":["branch claude/brain-command-center-a3jkc4","PR #1267","PR #1268"],"identifier_source":"metadata","api_calls":16},
+ {"packet":"C08","identifiers_used":["branch claude/factory-health-check-1dtb05","PR #671"],"identifier_source":"metadata","api_calls":11},
+ {"packet":"C09","identifiers_used":["PR #1541"],"identifier_source":"scope","api_calls":11},
+ {"packet":"C10","identifiers_used":["commit 173c097","PR #1480"],"identifier_source":"scope","api_calls":15},
+ {"packet":"C11","identifiers_used":["branch claude/instruction-fidelity-control-yhfrkg","PR #1450","PR #1455","PR #1456","PR #1461","PR #1464","PR #1466"],"identifier_source":"metadata","api_calls":36},
+ {"packet":"C12","identifiers_used":["commit 55653d6","branch claude/epic-pasteur-6ykb88","PR #1435","PR #1438","PR #1443"],"identifier_source":"metadata","api_calls":25},
+ {"packet":"C13","identifiers_used":["branch claude/agent-toolkit-research-ib2904","PR #1401","PR #1407"],"identifier_source":"metadata","api_calls":16}
+]

@@ -1,0 +1,230 @@
+[
+ {
+  "packet": "A01",
+  "identifiers_used": [
+   "branch claude/assess-recommended-approach-b68v80"
+  ],
+  "identifier_source": "scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/assess-recommended-approach-b68v80&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-15T23:58:40.129033Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/commits?sha=claude/assess-recommended-approach-b68v80&until=2026-10-15T23:58:40.129033Z&per_page=1",
+   "repos/Peyday007/V5/actions/runs?head_sha=274995b6619bc8862a21f69eabd340b2d1e49b63&per_page=100",
+   "repos/Peyday007/V5/commits/274995b6619bc8862a21f69eabd340b2d1e49b63/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=014d9253b0265cc993d36fb15ae7d9d561cb5294&per_page=100",
+   "repos/Peyday007/V5/commits/014d9253b0265cc993d36fb15ae7d9d561cb5294/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A02",
+  "identifiers_used": [
+   "branch claude/commercial-execution-sprint-5efq23"
+  ],
+  "identifier_source": "scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/commercial-execution-sprint-5efq23&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-16T20:49:43.526130Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/commits?sha=claude/commercial-execution-sprint-5efq23&until=2026-10-16T20:49:43.526130Z&per_page=1",
+   "repos/Peyday007/V5/actions/runs?head_sha=2727dc33f9b586eedae4cad57631b0bfa23707c1&per_page=100",
+   "repos/Peyday007/V5/commits/2727dc33f9b586eedae4cad57631b0bfa23707c1/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=6b0bdb360a86082b3dec50a2b7d6db40ab84a5fd&per_page=100",
+   "repos/Peyday007/V5/commits/6b0bdb360a86082b3dec50a2b7d6db40ab84a5fd/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A03",
+  "identifiers_used": [
+   "branch claude/assignment-completion-enforcement-t037m8",
+   "PR #455"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/assignment-completion-enforcement-t037m8&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-11-03T06:22:52.793479Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/455",
+   "repos/Peyday007/V5/pulls/455/commits?per_page=100",
+   "repos/Peyday007/V5/compare/6816072b703a6abc2753a5266f5e1ef36c036f03...6816072b703a6abc2753a5266f5e1ef36c036f03",
+   "repos/Peyday007/V5/actions/runs?head_sha=73a534712cc8e168f25db320b8bea6382ffe0652&per_page=100",
+   "repos/Peyday007/V5/commits/73a534712cc8e168f25db320b8bea6382ffe0652/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=6816072b703a6abc2753a5266f5e1ef36c036f03&per_page=100",
+   "repos/Peyday007/V5/commits/6816072b703a6abc2753a5266f5e1ef36c036f03/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A04",
+  "identifiers_used": [
+   "branch claude/10k-plan-acceptance-hh25lc",
+   "PR #624"
+  ],
+  "identifier_source": "metadata|scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/10k-plan-acceptance-hh25lc&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-11-09T07:12:44.515291Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/624",
+   "repos/Peyday007/V5/pulls/624/commits?per_page=100",
+   "repos/Peyday007/V5/compare/8b4910ca178beca04e1ce67963ef7be400490d54...8b4910ca178beca04e1ce67963ef7be400490d54",
+   "repos/Peyday007/V5/actions/runs?head_sha=dd1703eab8c49fb6a73232dfe808798caa4b1810&per_page=100",
+   "repos/Peyday007/V5/commits/dd1703eab8c49fb6a73232dfe808798caa4b1810/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=8b4910ca178beca04e1ce67963ef7be400490d54&per_page=100",
+   "repos/Peyday007/V5/commits/8b4910ca178beca04e1ce67963ef7be400490d54/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A05",
+  "identifiers_used": [
+   "branch claude/cash-mode-job-creation-52xcsk",
+   "PR #261",
+   "PR #263"
+  ],
+  "identifier_source": "metadata|scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/cash-mode-job-creation-52xcsk&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-21T06:40:38.302731Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/261",
+   "repos/Peyday007/V5/pulls/261/commits?per_page=100",
+   "repos/Peyday007/V5/compare/d829e356619b8b32b659e55d851571dbf3dc8235...9530577e56433149ad21acf74c7f136401ac229c",
+   "repos/Peyday007/V5/pulls/263",
+   "repos/Peyday007/V5/pulls/263/commits?per_page=100",
+   "repos/Peyday007/V5/compare/ed15be70b6e409a9e9caf64a1461c8801c22d959...9530577e56433149ad21acf74c7f136401ac229c",
+   "repos/Peyday007/V5/actions/runs?head_sha=a85cbc4f16e16689d703bd7f6ca7b525d1c012e4&per_page=100",
+   "repos/Peyday007/V5/commits/a85cbc4f16e16689d703bd7f6ca7b525d1c012e4/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=a1d35a729d76760bbec14a38cac5263fdd7cf040&per_page=100",
+   "repos/Peyday007/V5/commits/a1d35a729d76760bbec14a38cac5263fdd7cf040/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=9530577e56433149ad21acf74c7f136401ac229c&per_page=100",
+   "repos/Peyday007/V5/commits/9530577e56433149ad21acf74c7f136401ac229c/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A06",
+  "identifiers_used": [
+   "branch claude/research-engine-res-failures-7nh9bi",
+   "PR #196"
+  ],
+  "identifier_source": "metadata|scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/research-engine-res-failures-7nh9bi&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-13T02:17:48.875310Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/196",
+   "repos/Peyday007/V5/pulls/196/commits?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=1cf781e6777cdf69feda2c776d5213309ef14700&per_page=100",
+   "repos/Peyday007/V5/commits/1cf781e6777cdf69feda2c776d5213309ef14700/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=f96f3235fca069e2ace6138f9cec929238563303&per_page=100",
+   "repos/Peyday007/V5/commits/f96f3235fca069e2ace6138f9cec929238563303/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A07",
+  "identifiers_used": [
+   "branch claude/squeeze-research-mismatch-gkdlfk",
+   "PR #598"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/squeeze-research-mismatch-gkdlfk&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-11-07T09:25:46.282010Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/598",
+   "repos/Peyday007/V5/pulls/598/commits?per_page=100",
+   "repos/Peyday007/V5/compare/376650883300e6f7fc6fed41dbb627709aac2a7d...badbbb25cfad6a28b9d7541f8e25dd18b3702e82",
+   "repos/Peyday007/V5/actions/runs?head_sha=7b6635b00974fab137a66d060880a8e509e75302&per_page=100",
+   "repos/Peyday007/V5/commits/7b6635b00974fab137a66d060880a8e509e75302/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=badbbb25cfad6a28b9d7541f8e25dd18b3702e82&per_page=100",
+   "repos/Peyday007/V5/commits/badbbb25cfad6a28b9d7541f8e25dd18b3702e82/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A08",
+  "identifiers_used": [
+   "branch claude/ws-a-db-load",
+   "PR #194"
+  ],
+  "identifier_source": "metadata|scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/ws-a-db-load&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-13T01:18:10.857176Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/194",
+   "repos/Peyday007/V5/pulls/194/commits?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=07555fbf8bed407ef9c6893b3aaa83e9b5e7a3c9&per_page=100",
+   "repos/Peyday007/V5/commits/07555fbf8bed407ef9c6893b3aaa83e9b5e7a3c9/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=f96f3235fca069e2ace6138f9cec929238563303&per_page=100",
+   "repos/Peyday007/V5/commits/f96f3235fca069e2ace6138f9cec929238563303/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A09",
+  "identifiers_used": [
+   "branch claude/brain-mcp-lockout-fix-5tlbi4",
+   "PR #437"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/brain-mcp-lockout-fix-5tlbi4&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-11-02T20:14:43.133473Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/437",
+   "repos/Peyday007/V5/pulls/437/commits?per_page=100",
+   "repos/Peyday007/V5/compare/37f0ee0c35eb7109424e8ab2c8e66b4464661f2e...c19fe66a377e73ee4d6a2653eb14c3a67f7af734",
+   "repos/Peyday007/V5/actions/runs?head_sha=90c0dd748230b9deb697b948bd070adff353e13a&per_page=100",
+   "repos/Peyday007/V5/commits/90c0dd748230b9deb697b948bd070adff353e13a/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=c19fe66a377e73ee4d6a2653eb14c3a67f7af734&per_page=100",
+   "repos/Peyday007/V5/commits/c19fe66a377e73ee4d6a2653eb14c3a67f7af734/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A10",
+  "identifiers_used": [
+   "branch claude/brain-industry-construction-1wykzy",
+   "PR #595"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/brain-industry-construction-1wykzy&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-11-07T08:02:30.108762Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/595",
+   "repos/Peyday007/V5/pulls/595/commits?per_page=100",
+   "repos/Peyday007/V5/compare/d220d5554cdb346793dd8db195b66cca4464f04c...d220d5554cdb346793dd8db195b66cca4464f04c",
+   "repos/Peyday007/V5/actions/runs?head_sha=bdf8468d4b67b9a8d3272fefe802ebb714c3847f&per_page=100",
+   "repos/Peyday007/V5/commits/bdf8468d4b67b9a8d3272fefe802ebb714c3847f/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=d220d5554cdb346793dd8db195b66cca4464f04c&per_page=100",
+   "repos/Peyday007/V5/commits/d220d5554cdb346793dd8db195b66cca4464f04c/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ },
+ {
+  "packet": "A11",
+  "identifiers_used": [
+   "branch claude/cash-monetization-kernel-wpynto",
+   "PR #197"
+  ],
+  "identifier_source": "metadata|scope",
+  "api_calls": [
+   "repos/Peyday007/V5/pulls?head=Peyday007:claude/cash-monetization-kernel-wpynto&state=all&per_page=100",
+   "repos/Peyday007/V5/commits?sha=production&until=2026-10-13T02:51:14.364122Z&per_page=1",
+   "repos/Peyday007/V5/commits?sha=production&since=2026-10-11T00:00:00Z&per_page=100 (paginated, shared across packets; first-parent walk)",
+   "repos/Peyday007/V5/pulls/197",
+   "repos/Peyday007/V5/pulls/197/commits?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=67eb6549e34f13988ae70eacd8f358e29d340162&per_page=100",
+   "repos/Peyday007/V5/commits/67eb6549e34f13988ae70eacd8f358e29d340162/check-runs?per_page=100",
+   "repos/Peyday007/V5/actions/runs?head_sha=f96f3235fca069e2ace6138f9cec929238563303&per_page=100",
+   "repos/Peyday007/V5/commits/f96f3235fca069e2ace6138f9cec929238563303/check-runs?per_page=100"
+  ],
+  "forge_object_found": true
+ }
+]

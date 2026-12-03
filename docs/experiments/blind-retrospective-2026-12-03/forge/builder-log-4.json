@@ -1,0 +1,92 @@
+[
+ {
+  "packet": "C14",
+  "identifiers_used": [
+   "#1402",
+   "branch claude/intelligent-gauss-p6ramh"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 42
+ },
+ {
+  "packet": "C15",
+  "identifiers_used": [
+   "#1395",
+   "#1396",
+   "branch claude/brain-starter-operating-plan-09ojdt"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 32
+ },
+ {
+  "packet": "C16",
+  "identifiers_used": [
+   "branch claude/brain-research-plan-rehearsal-qbf9ta"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 42
+ },
+ {
+  "packet": "C17",
+  "identifiers_used": [
+   "branch claude/model-reasoning-evaluation-7soc7c"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 27
+ },
+ {
+  "packet": "D01",
+  "identifiers_used": [
+   "#1334",
+   "#1336",
+   "#1338",
+   "branch claude/brain-intelligence-integration-p0vvyo",
+   "sha 442a657"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 37
+ },
+ {
+  "packet": "D02",
+  "identifiers_used": [
+   "branch claude/autonomous-commercial-knowledge-is7ngf",
+   "Deploy run 45384987155"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 30
+ },
+ {
+  "packet": "D03",
+  "identifiers_used": [
+   "#899",
+   "branch claude/hopeful-davinci-uyko8t"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 27
+ },
+ {
+  "packet": "D04",
+  "identifiers_used": [
+   "branch claude/neighbor-card-outreach-scale-f04hqd"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 52
+ },
+ {
+  "packet": "D05",
+  "identifiers_used": [
+   "#757",
+   "branch claude/launch-mailer-etsy-fourthwall-mz9v2i"
+  ],
+  "identifier_source": "scope+metadata",
+  "api_calls": 42
+ },
+ {
+  "packet": "D06",
+  "identifiers_used": [
+   "branch claude/local-mailer-sales-setup-qbnbv1"
+  ],
+  "identifier_source": "metadata",
+  "api_calls": 37
+ }
+]
