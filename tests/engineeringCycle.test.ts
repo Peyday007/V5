@@ -250,6 +250,30 @@ describe('a failed release is one finding, and a repair of it is verified by the
     expect(verified).toEqual([{ work_ref: null }]);
   });
 
+  it('a run whose report was not recorded is reported by the next reading; a re-run attempt is its own report; a Deploy that failed after its gate went green is the Deploy\'s', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 6, testBound);
+    const base = Math.floor(T0 / 1000) + 900;
+    sources.runs.push(
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', created_at: iso(T0 + 20 * MIN), updated_at: iso(T0 + 30 * MIN) },
+      { id: base + 1, name: 'Postgres suite', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'w', run_attempt: 2, created_at: iso(T0 + 40 * MIN), updated_at: iso(T0 + 50 * MIN) },
+      { id: base + 2, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', created_at: iso(T0 + 55 * MIN), updated_at: iso(T0 + 60 * MIN) },
+    );
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(first.failuresReported).toBe(2);
+    expect((await getDb().all<{ operation: string }>(`SELECT DISTINCT operation FROM failure_events WHERE kind = 'INVESTIGATION' ORDER BY operation`)).map((r) => r.operation))
+      .toEqual(['release:deploy', 'release:full_gate']);
+
+    // A reading cut short after reporting the gate's failure but before recording it: the next reading redoes it, once.
+    await getDb().run(`DELETE FROM failure_events WHERE kind = 'OBSERVED' AND operation = 'release:full_gate'`);
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(1);
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(0);
+
+    // The same run failing again on a re-run attempt is a second occurrence, not one already reported.
+    sources.runs.push({ id: base + 2, name: 'Deploy', status: 'completed', conclusion: 'failure', head_branch: 'production', head_sha: 'w', run_attempt: 2, created_at: iso(T0 + 65 * MIN), updated_at: iso(T0 + 70 * MIN) });
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(1);
+  });
+
   it('a reading recorded by hand for a past window does not rewind the window and report a failure twice', async () => {
     const sources = synthetic(T0, 6, testBound);
     const base = Math.floor(T0 / 1000) + 800;

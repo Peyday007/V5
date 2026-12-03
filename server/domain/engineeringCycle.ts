@@ -388,21 +388,25 @@ export interface ReleaseFailure {
 /**
  * The canonical branch's failed releases that completed after `since` and by `to` (Release 03: an engineering failure
  * must reach the failure memory). Only `failure` and `timed_out` count: a cancelled run was superseded by a newer
- * commit, which is the release lane working, not failing. `since` is the previous reading's end, so a run read by two
- * overlapping windows is reported once.
+ * commit, which is the release lane working, not failing. A run read by two overlapping readings is reported once by
+ * the caller's per-run record, not by this window.
  */
 export function releaseFailures(sources: CycleSources, since: string | null, to: string): ReleaseFailure[] {
   const after = since ? ms(since)! : -Infinity;
   const until = ms(to)!;
   // Deploy's postgres-evidence job fails a Deploy whose commit failed the full gate: that is one failure, the gate's,
-  // and its repair scope is the gate's, never deploy.yml.
-  const gateFailed = new Set(
-    sources.runs
-      .filter((r) => r.name === 'Postgres suite' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && (r.conclusion === 'failure' || r.conclusion === 'timed_out'))
-      .map((r) => r.head_sha),
-  );
+  // and its repair scope is the gate's, never deploy.yml. Only while the gate's newest verdict on that commit, before
+  // the Deploy finished, is red: a Deploy that fails after the gate went green on a re-run failed for its own reason.
+  const gateRedAt = (sha: string, at: string): boolean => {
+    const last = sources.runs
+      .filter((r) => r.name === 'Postgres suite' && r.head_branch === sources.canonicalBranch && r.status === 'completed' && r.head_sha === sha && r.updated_at <= at)
+      .filter((r) => r.conclusion === 'success' || r.conclusion === 'failure' || r.conclusion === 'timed_out')
+      .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+      .at(-1);
+    return !!last && last.conclusion !== 'success';
+  };
   return sources.runs
-    .filter((r) => !(r.name === 'Deploy' && gateFailed.has(r.head_sha)))
+    .filter((r) => !(r.name === 'Deploy' && gateRedAt(r.head_sha, r.updated_at)))
     .filter((r) => (r.name === 'Deploy' || r.name === 'Postgres suite') && r.head_branch === sources.canonicalBranch && r.status === 'completed')
     .filter((r) => r.conclusion === 'failure' || r.conclusion === 'timed_out')
     .filter((r) => {
