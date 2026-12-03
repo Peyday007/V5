@@ -299,9 +299,15 @@ export async function verifyRepairs(): Promise<{ verified: string[]; reopened: s
     );
     for (const r of repairs) {
       if (!r.failure_code) continue;
-      const after = await getDb().all<{ kind: string; n: number }>(
-        `SELECT kind, SUM(occurrences) AS n FROM failure_events WHERE check_id = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'} AND kind IN ('ALLOWED', 'DETECTED', 'PREVENTED') GROUP BY kind`,
-        r.goal_id ? [r.failure_code, r.last_at, r.goal_id] : [r.failure_code, r.last_at],
+      // The checks that judge the repair: the one whose id is the failure code (a check's own DETECTED), and the checks
+      // the repair's mechanism declares. A failure reported reactively carries a signature code (ACCEPTED_NOT_CONSUMED)
+      // while its mechanism's check at the consumer records under its own id (ACCEPTED_EVIDENCE_CONSUMED); reading only
+      // `check_id = failure_code` never consulted that check, so such a repair could be neither verified nor reopened
+      // whatever the consumer saw (tests/failureMemoryRepairReachesConsumer.test.ts).
+      const checkIds = [...new Set([r.failure_code, ...((r.mechanism_id ? mechanism(r.mechanism_id)?.checks : undefined) ?? []).map((c) => c.id)])];
+      const after = await getDb().all<{ check_id: string; kind: string; n: number }>(
+        `SELECT check_id, kind, SUM(occurrences) AS n FROM failure_events WHERE check_id IN (${checkIds.map(() => '?').join(', ')}) AND ${r.mechanism_id ? '(check_id = ? OR mechanism_id = ?)' : 'check_id = ?'} AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'} AND kind IN ('ALLOWED', 'DETECTED', 'PREVENTED') GROUP BY check_id, kind`,
+        [...checkIds, r.failure_code, ...(r.mechanism_id ? [r.mechanism_id] : []), r.last_at, ...(r.goal_id ? [r.goal_id] : [])],
       );
       // A failure also recurs through the reactive door (`reportFailure`: an INVESTIGATION with this failure code and no
       // check id) — the way a FREE_LANE_FAILURE, PACKET_STALL or CAPABILITY_BROKEN comes back. Reading only the check
@@ -314,23 +320,27 @@ export async function verifyRepairs(): Promise<{ verified: string[]; reopened: s
            FROM failure_events WHERE kind = 'INVESTIGATION' AND failure_code = ? AND last_at > ? AND ${r.goal_id ? 'goal_id = ?' : 'goal_id IS NULL'}`,
         r.goal_id ? [r.last_at, r.last_at, r.failure_code, r.last_at, r.goal_id] : [r.last_at, r.last_at, r.failure_code, r.last_at],
       );
-      const detected = after.filter((a) => a.kind === 'DETECTED').reduce((s, a) => s + (Number(a.n) || 0), 0);
-      const byCheck = after.filter((a) => a.kind !== 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
-      // A check's DETECTED is investigated by `applyChecks` through `reportFailure` (one INVESTIGATION occurrence each):
-      // that occurrence is the same recurrence, already counted by the check, so only the excess came by the other door.
+      // A check's DETECTED is investigated by `applyChecks` through `reportFailure` (one INVESTIGATION occurrence each,
+      // under the check's id as its failure code): when that id is this failure code, that occurrence is the same
+      // recurrence, already counted by the check, so only the excess came by the other door. A mechanism check under
+      // another id is investigated under that id, never under this code, so it is not subtracted.
+      const detected = after.filter((a) => a.kind === 'DETECTED' && a.check_id === r.failure_code).reduce((s, a) => s + (Number(a.n) || 0), 0);
+      const recurredBy = after.filter((a) => a.kind !== 'ALLOWED');
+      const byCheck = recurredBy.reduce((s, a) => s + (Number(a.n) || 0), 0);
+      const checkNames = (rows: typeof after) => [...new Set(rows.map((a) => a.check_id))].join(', ');
       const byReport = Math.max(0, (Number(reactive?.n ?? 0) || 0) - detected);
       const atLeast = (Number(reactive?.straddling ?? 0) || 0) > 0 && byReport > 0;
       const again = byCheck + byReport;
       const passed = after.filter((a) => a.kind === 'ALLOWED').reduce((s, a) => s + (Number(a.n) || 0), 0);
       if (again > 0) {
         const doors = [
-          byCheck > 0 ? `the check ${r.failure_code} detected it ${byCheck} time(s)` : null,
+          byCheck > 0 ? `the check ${checkNames(recurredBy)} detected it ${byCheck} time(s)` : null,
           byReport > 0 ? `it was reported again through reportFailure ${atLeast ? 'at least ' : ''}${byReport} time(s)` : null,
         ].filter(Boolean).join('; ');
         await recordFailureEvent({ kind: 'REOPENED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `${r.failure_code} recurred after the repair: ${doors}` });
         out.reopened.push(r.work_ref ?? r.id);
       } else if (passed > 0) {
-        await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `the check ${r.failure_code} passed ${passed} time(s) on the goal after the repair` });
+        await recordFailureEvent({ kind: 'VERIFIED', cycle: 'SHARED', entryPoint: 'RECOVERY', goalId: r.goal_id, mechanismId: r.mechanism_id, failureCode: r.failure_code, workRef: r.work_ref, detail: `the check ${checkNames(after.filter((a) => a.kind === 'ALLOWED'))} passed ${passed} time(s) on the goal after the repair` });
         out.verified.push(r.work_ref ?? r.id);
       }
     }
