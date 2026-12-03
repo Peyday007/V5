@@ -1072,15 +1072,33 @@ export function economicsState(one: ModelledOpportunity, target: Pick<TargetRead
   if (cost.value !== null && price !== null && cost.value >= price) {
     return { ok: false, basis: `each deal loses money: a cost of ${cost.value} against a price of ${price}` };
   }
-  if (cost.value !== null && capital.value !== null) return { ok: evidenced(cost), basis: `cost ${cost.value}, tied up ${capital.value}` };
+  /*
+   * A stated money-tied-up figure must rest on something (OPERATOR:CAPABILITY_BELOW_TARGET:2ed92bc1a87b1c5b): a source,
+   * or at least the established direct cost it is read from (answers.ts proposes exactly that). A bare column or an
+   * assumption below the established cost — "nothing goes out before the buyer pays" — established this link on a
+   * number nobody had shown, and the conservative reading then held the plan to the ceiling with it.
+   */
+  const capitalGrounded = (establishedCost: number | null) => capital.value !== null && (evidenced(capital) || (establishedCost !== null && capital.value >= establishedCost - 1e-9));
+  const ungrounded = (establishedCost: number | null) => `money tied up ${capital.value} is ${capital.provenance.toLowerCase()} and ${establishedCost !== null ? `below the established cost of ${Math.round(establishedCost * 100) / 100}` : 'no established cost stands behind it'}: it is not established`;
+  /*
+   * A stated, established figure over the owner's before-proof limit is not missing evidence, so it does not fail this
+   * link (review R2-F1). The limit is a constraint on the strategy: it needs one step that can start inside it ("no step
+   * can start with … tied up"), and the rest waits for that proof. Failing ECONOMICS here turned a staged plan
+   * NEEDS_EVIDENCE on a link no evidence could clear, and pointed research at it.
+   */
+  if (cost.value !== null && capital.value !== null) {
+    if (evidenced(cost) && !capitalGrounded(cost.value)) return { ok: false, basis: ungrounded(cost.value) };
+    return { ok: evidenced(cost), basis: `cost ${cost.value}, tied up ${capital.value}` };
+  }
   const costEv = inputEvidence(cost, 'directCost');
   const capitalEv = inputEvidence(capital, 'capital');
   const costHigh = cost.value ?? (costEv.establishes ? cost.inferred?.p90 ?? null : null);
   const capitalHigh = capital.value ?? (capitalEv.establishes ? capital.inferred?.p90 ?? null : null);
   const limit = target.capitalBeforeProofCents !== null ? target.capitalBeforeProofCents / 100 : null;
   const costOk = costHigh !== null && (cost.value !== null ? evidenced(cost) : price !== null && costHigh < price);
-  const capitalOk = capitalHigh !== null && (capital.value !== null || limit === null || capitalHigh <= limit);
+  const capitalOk = capitalHigh !== null && (capital.value !== null ? capitalGrounded(costOk ? costHigh : null) : limit === null || capitalHigh <= limit);
   if (costOk && capitalOk) return { ok: true, basis: `cost ${cost.value ?? `≤ ${Math.round(costHigh!)} at p90 (transferred)`}, tied up ${capital.value ?? `≤ ${Math.round(capitalHigh!)} at p90 (transferred)`}` };
+  if (costOk && capital.value !== null && !capitalOk) return { ok: false, basis: ungrounded(costHigh) };
   return { ok: false, basis: costHigh === null || capitalHigh === null ? 'costs or money tied up are not established' : `the cautious cost (${Math.round(costHigh)}) or money tied up (${Math.round(capitalHigh)}) breaks the price or the limit` };
 }
 
