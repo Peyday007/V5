@@ -17,5 +17,11 @@
 
 ## Held-out planning set (§66)
 - Fixed before any result was read: `heldout-planning-set.json`, sha256 `17c27feaf7e5489b441080673c5d3936f77f7b7e52abb55e78c32c9fc4083b9f`, committed before the evaluation was dispatched.
-- Five unfamiliar objectives that differ materially in kind: local customer acquisition (pottery), technical cost reduction with no revenue (saascost), cross-border arbitrage (ptde), legal/compliance operations with no revenue (ontbooks), and media subscription (waternew). None is the mailer and none is the $10K goal.
+- Five unfamiliar objectives that differ materially in kind: local customer acquisition (pottery), technical cost reduction with no revenue (saascost), cross-border arbitrage (ptde), legal/compliance operations with no revenue (ontbooks), and media subscription (waternews). None is the mailer and none is the $10K goal.
 - They run through Brain's own production path: `planning-eval.yml` `create`, run id `fi1203`, with `read` near the 6-hour point.
+
+## Actions on production during the operation
+- 07:5x UTC: `engineering-watch.yml` and `engineering-incubation.yml` were **disabled** through the GitHub API (`PUT /actions/workflows/{id}/disable`).
+  - **Why.** At `b2cec43` the owner's suspension of the autonomous engineering incubation was not enforced in code. The watch kept ticking: one run in progress since 07:03, another pending. Each tick uses the shared GPU pod that research needs, and commissions branches and PRs.
+  - **What was left alone.** The tick already in flight was not cancelled. `engineering-cycle.yml` is a read-only measurement and was not touched.
+  - **Reversible:** `gh api -X PUT repos/Peyday007/V5/actions/workflows/<file>/enable`.
