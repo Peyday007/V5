@@ -100,7 +100,18 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
   const pf = reading.portfolio;
   const best = pf?.best ?? null;
   const demand = new Map((pf?.demand ?? []).map((d) => [d.opportunityId, d]));
-  const members = (best?.members ?? []).map((m) => {
+  /*
+   * The members judged are the accepted plan's openings, never whichever combination the portfolio
+   * ranked best: §95 also accepts the chosen strategy on Brain's record of finished plans
+   * (MEASURED_RECORD), whose openings need not be `best`'s, and reading `best` judged that plan on
+   * another combination's unestablished inputs on every reading (OPERATOR:CAPABILITY_BELOW_TARGET:
+   * c8d28bf24aa7992c). An accepted opening with no estimate in the reading stays unestablished.
+   */
+  const bestTitles = new Map((best?.members ?? []).map((m) => [m.opportunityId, m.title]));
+  const judged = accepted && accepted.opportunityIds.length > 0
+    ? accepted.opportunityIds.map((id) => ({ opportunityId: id, title: demand.get(id)?.title ?? bestTitles.get(id) ?? id }))
+    : (best?.members ?? []);
+  const members = judged.map((m) => {
     const d = demand.get(m.opportunityId);
     return {
       opportunityId: m.opportunityId,
