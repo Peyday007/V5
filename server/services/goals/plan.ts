@@ -1064,7 +1064,7 @@ const fmtRate = (x: number | undefined) => (x === undefined ? '?' : `${Math.roun
  * because only the cost's evidence was read. A stated cost at or over the
  * price is a negative unit margin, and the link fails on it.
  */
-export function economicsState(one: ModelledOpportunity, target: Pick<TargetReading, 'capitalBeforeProofCents'>): { ok: boolean; basis: string } {
+export function economicsState(one: ModelledOpportunity, target: Pick<TargetReading, 'capitalBeforeProofCents'> & Partial<Pick<TargetReading, 'proven'>>): { ok: boolean; basis: string } {
   const evidenced = (input: ModelInput) => input.provenance === 'EVIDENCE' || input.provenance === 'HISTORICAL';
   const cost = one.directCost;
   const capital = one.capital;
@@ -1080,8 +1080,17 @@ export function economicsState(one: ModelledOpportunity, target: Pick<TargetRead
    */
   const capitalGrounded = (establishedCost: number | null) => capital.value !== null && (evidenced(capital) || (establishedCost !== null && capital.value >= establishedCost - 1e-9));
   const ungrounded = (establishedCost: number | null) => `money tied up ${capital.value} is ${capital.provenance.toLowerCase()} and ${establishedCost !== null ? `below the established cost of ${Math.round(establishedCost * 100) / 100}` : 'no established cost stands behind it'}: it is not established`;
+  /*
+   * A stated figure is judged against the owner's before-proof limit exactly as an inferred one is (repair-F2): only the
+   * inferred branch read the limit, so a stated 900 tied up passed this link under a 300 limit while a transferred p90
+   * of 900 failed it. The limit binds until money has come in, as everywhere else it is read.
+   */
+  const statedLimit = target.capitalBeforeProofCents !== null && target.proven !== true ? target.capitalBeforeProofCents / 100 : null;
+  const overLimit = capital.value !== null && statedLimit !== null && capital.value > statedLimit + 1e-9;
+  const overLimitBasis = () => `money tied up ${capital.value} is over the ${statedLimit} the owner allows before money comes in`;
   if (cost.value !== null && capital.value !== null) {
     if (evidenced(cost) && !capitalGrounded(cost.value)) return { ok: false, basis: ungrounded(cost.value) };
+    if (overLimit) return { ok: false, basis: overLimitBasis() };
     return { ok: evidenced(cost), basis: `cost ${cost.value}, tied up ${capital.value}` };
   }
   const costEv = inputEvidence(cost, 'directCost');
@@ -1091,6 +1100,7 @@ export function economicsState(one: ModelledOpportunity, target: Pick<TargetRead
   const limit = target.capitalBeforeProofCents !== null ? target.capitalBeforeProofCents / 100 : null;
   const costOk = costHigh !== null && (cost.value !== null ? evidenced(cost) : price !== null && costHigh < price);
   const capitalOk = capitalHigh !== null && (capital.value !== null ? capitalGrounded(costOk ? costHigh : null) : limit === null || capitalHigh <= limit);
+  if (costOk && capitalOk && overLimit) return { ok: false, basis: overLimitBasis() };
   if (costOk && capitalOk) return { ok: true, basis: `cost ${cost.value ?? `≤ ${Math.round(costHigh!)} at p90 (transferred)`}, tied up ${capital.value ?? `≤ ${Math.round(capitalHigh!)} at p90 (transferred)`}` };
   if (costOk && capital.value !== null && !capitalOk) return { ok: false, basis: ungrounded(costHigh) };
   return { ok: false, basis: costHigh === null || capitalHigh === null ? 'costs or money tied up are not established' : `the cautious cost (${Math.round(costHigh)}) or money tied up (${Math.round(capitalHigh)}) breaks the price or the limit` };
