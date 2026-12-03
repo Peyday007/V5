@@ -133,10 +133,61 @@ describe('ordinary development has a focused runner', () => {
     }
   }, 60_000);
 
+  it('narrows the selection to the tests that reach the database, for the Postgres pass', () => {
+    // Postgres suite run 47028727206, shard 8 (2026-12-03): a change to freeLane/capacity.ts passed test:impacted on
+    // SQLite and failed the canonical branch on Postgres: freeLaneCapacity.test.ts reads the measured database pool,
+    // which only Postgres has. The selection now names what must also run on Postgres, and the PR check runs it.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'impacted-pg-'));
+    try {
+      execFileSync('git', ['worktree', 'add', '--detach', dir, 'HEAD'], { cwd: ROOT, stdio: 'ignore' });
+      fs.copyFileSync(path.join(ROOT, 'scripts/test-impacted.mjs'), path.join(dir, 'scripts/test-impacted.mjs'));
+      execFileSync('git', ['commit', '-qam', 'selector under test', '--no-verify', '--allow-empty'], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+      fs.appendFileSync(path.join(dir, 'server/services/freeLane/capacity.ts'), '\n// touched\n');
+      const all = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+      expect(all).toContain('tests/freeLaneCapacity.test.ts  (postgres)');
+      const pg = execFileSync(process.execPath, ['scripts/test-impacted.mjs', '--list', '--postgres', '--base', 'HEAD'], { cwd: dir, encoding: 'utf8' });
+      const listed = pg.split('\n').filter((line) => line.endsWith('  (postgres)')).map((line) => line.replace(/ {2}\(postgres\)$/, ''));
+      expect(listed).toContain('tests/freeLaneCapacity.test.ts');
+      // Narrowed, not the whole selection again: a guard that only reads files never opens a database.
+      expect(all).toContain('tests/testingWorkflow.test.ts  (guard)');
+      expect(listed).not.toContain('tests/testingWorkflow.test.ts');
+      expect(listed).not.toContain('tests/deploymentOwnership.test.ts');
+    } finally {
+      execFileSync('git', ['worktree', 'remove', '--force', dir], { cwd: ROOT, stdio: 'ignore' });
+    }
+  }, 60_000);
+
   it('does not count a type-only import as covering a file', () => {
     // `import type` is erased before a test runs; counting it pulls most of the
     // suite in on any edit to domain/types.ts, which is the cost being removed.
     expect(read('scripts/test-impacted.mjs')).toMatch(/if \(!match\[2\]\) add\(match\[3\]\)/);
+  });
+});
+
+describe('the Postgres half of the developer gate runs on the pull request, not the full suite', () => {
+  const workflow = read('.github/workflows/postgres-impacted.yml');
+  const code = workflow.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+
+  it('triggers on a pull request into the canonical branch, and never on a push', () => {
+    const canonical = read('.github/CANONICAL_BRANCH').trim();
+    expect(code).toContain(`  pull_request:\n    branches:\n      - '${canonical}'\n`);
+    expect(code).not.toMatch(/^ {2}push:/m);
+  });
+
+  it('runs only the database-reaching impacted selection, never the suite', () => {
+    expect(code).toContain('node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"');
+    expect(code).toContain('fetch-depth: 0');
+    expect(code).not.toMatch(/\bvitest\b|\bnpm (run )?test\b|--shard|--transitive/);
+    expect(code).not.toMatch(/secrets\./);
+  });
+
+  it('is what release-wait refuses a merge on, and Deploy never reads it', () => {
+    const wait = read('scripts/release-wait.ts');
+    expect(wait).toContain("PR_POSTGRES_WORKFLOW = 'postgres-impacted.yml'");
+    expect(wait).toMatch(/if \(check === 'red'\) process\.exit\(4\)/);
+    expect(read('.github/workflows/deploy.yml')).not.toContain('postgres-impacted');
+    const pkg = JSON.parse(read('package.json')) as { scripts: Record<string, string> };
+    expect(pkg.scripts['test:pg']).toBe('node scripts/test-impacted.mjs --postgres');
   });
 });
 

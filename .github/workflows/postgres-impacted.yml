@@ -1,0 +1,66 @@
+# The Postgres half of the developer gate, on a pull request into the canonical
+# branch.
+#
+# ---------------------------------------------------------------------------
+# Why this exists
+# ---------------------------------------------------------------------------
+#
+# `npm run test:impacted` runs on SQLite, and SQLite and Postgres are one
+# repository layer over two databases: a test can pass on one and fail on the
+# other. Twice on 2026-12-03 the canonical branch went red after merge on the
+# full Postgres suite for exactly that — tests/freeLaneCapacity.test.ts expected
+# 8 and read 3 because only Postgres has a measured pool (Postgres suite run
+# 47028727206, shard 8) — and each red cost a whole Deploy cycle on the stage
+# that is most of the engineering critical path.
+#
+# So the database-reaching part of the impacted selection
+# (`scripts/test-impacted.mjs --postgres`) runs here, against the PR's base,
+# before the merge rather than after it. `npm run release-wait` reads this
+# workflow's run on the PR head and refuses the merge while it is red.
+#
+# ---------------------------------------------------------------------------
+# Why this is not the full suite on a feature branch
+# ---------------------------------------------------------------------------
+#
+# The full suite is paid once, on the integrated SHA (postgres-suite.yml on a
+# push to the canonical branch, and Deploy). This runs the selection the change
+# reaches and nothing else — a handful of files, not eight shards — and it has
+# no push trigger at all: `tests/testingWorkflow.test.ts` holds both.
+name: Postgres (impacted)
+
+on:
+  pull_request:
+    branches:
+      - 'production'
+
+# The newest commit of a PR is the one worth the time.
+concurrency:
+  group: postgres-impacted-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  impacted:
+    name: The impacted tests that reach the database, against Postgres
+    # The OS the full suite pins, for its OCR reason.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The selection is a diff against the merge base with the PR's base.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: What the change reaches
+        run: node scripts/test-impacted.mjs --postgres --list --base "origin/$GITHUB_BASE_REF"
+      # A throwaway loopback cluster from the binaries already on the runner, by
+      # the same reviewed script a developer uses (`npm run test:pg`): no sudo,
+      # no service container, no credential in this file.
+      - name: The selection, against Postgres
+        run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
