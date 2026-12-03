@@ -1,7 +1,8 @@
 # Engineering claim trial: the unattended carrier
 
 A scheduled task starts a fresh cloud session on this repository every few hours. That session does the trial's
-pending work and records it on the `engineering-trial-records` branch through the GitHub API. It is the trial's
+pending work and records it on the `engineering-trial-records` branch with a `git push` (`gitStore`; GitHub's write
+APIs are refused through the session proxy). It is the trial's
 carrier. It works when no conversation is open, and it is not the session whose claims it judges.
 
 The owner authorized the trial on 2026-12-03 at 12:54Z (owner item 1). Writing records to the data branch is part of
