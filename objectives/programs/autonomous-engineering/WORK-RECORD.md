@@ -142,3 +142,14 @@ Measured so far (incubation runs 46965664335, 46966435518):
 - GPU lane: the first run never reached the model (stale pod URL, HTTP 404). The survey now finds the live pod.
 - Brain's records: unreadable in both runs. Run 1 was the quoting fault. Run 2 read the records empty, cause not yet established; the survey now names any part it cannot read. Discovery is weaker without them.
 - Dispatch gate: 4 Factory assignments that named no correction were refused at dispatch (run 2).
+
+### 2026-12-03 ~01:25 UTC — first delegated correction reached production
+
+- **What reached production:** candidate `imp_b46bf6a31c724ce49d58` went through the full delegation path with no person involved.
+  - **Commissioned** by the release-02 survey: "Failure memory and correction: known failure mechanisms continue to recur without prevention".
+  - **Built** by a Factory routine worker (Claude Code surface).
+  - **Merged** as PR #1550 by Factory after its gate.
+  - **Deployed** in Deploy 47004772287, with "Deploy to Fly" successful.
+  - **Changed:** `server/services/failureMemory/guard.ts` and `server/services/improvement/loop.ts`, plus `tests/failureMemoryRecurrencePrevention.test.ts`.
+- **State:** Factory reports the change LIVE and verified live. Brain's improvement loop has not yet measured the metric, so the candidate is `DELIVERED_UNMEASURED`. It is not yet a verified correction.
+- **Concurrency:** 8 other engineering campaigns are in progress at the same time, 6 of them building with workers.
