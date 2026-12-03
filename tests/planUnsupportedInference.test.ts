@@ -153,17 +153,26 @@ describe('ECONOMICS rests only on established figures', () => {
   });
 });
 
-describe('ECONOMICS judges a stated money-tied-up figure against the before-proof limit (repair-F2)', () => {
-  it('fails a stated, evidenced capital over the limit, as it fails an inferred one', () => {
+/*
+ * Review R2-F1 on e9d5a1e: a repair (0b8f4ff) made a stated, evidenced money-tied-up figure over the before-proof limit
+ * fail ECONOMICS. That limit is a constraint on the strategy — it needs one step that starts inside it, and the rest
+ * waits for that proof ("no step can start with … tied up", plan.ts; tests/goalPlan.test.ts 'refuses a plan where no step
+ * can start inside the test budget'). As a link failure it turned a staged plan NEEDS_EVIDENCE and named ECONOMICS
+ * missing, which no evidence can clear. The evidence bar is unchanged: an ungrounded figure still fails, whatever the limit.
+ */
+describe('the before-proof limit is a strategy constraint, not missing ECONOMICS evidence (review R2-F1)', () => {
+  it('an established figure over the limit establishes the link, as it does with no limit, before and after proof', () => {
     const over = opening({ capital: fixed(900), directCost: fixed(500) });
-    const state = economicsState(over, { capitalBeforeProofCents: 30_000 });
-    expect(state.ok).toBe(false);
-    expect(state.basis).toMatch(/over the 300 the owner allows/);
+    expect(economicsState(over, { capitalBeforeProofCents: 30_000 })).toEqual({ ok: true, basis: 'cost 500, tied up 900' });
+    expect(economicsState(over, { capitalBeforeProofCents: 30_000, proven: true } as Parameters<typeof economicsState>[1])).toEqual({ ok: true, basis: 'cost 500, tied up 900' });
+    expect(economicsState(over, { capitalBeforeProofCents: null })).toEqual({ ok: true, basis: 'cost 500, tied up 900' });
+    expect(economicsState(opening({ capital: fixed(300) }), { capitalBeforeProofCents: 30_000 }).ok).toBe(true);
   });
 
-  it('passes a stated capital at or inside the limit, and lets the limit go once money has come in', () => {
-    expect(economicsState(opening({ capital: fixed(300) }), { capitalBeforeProofCents: 30_000 }).ok).toBe(true);
-    expect(economicsState(opening({ capital: fixed(900) }), { capitalBeforeProofCents: 30_000, proven: true }).ok).toBe(true);
-    expect(economicsState(opening({ capital: fixed(900) }), { capitalBeforeProofCents: null }).ok).toBe(true);
+  it('the limit never lets an unsupported figure through: ungrounded capital still fails, inside or over it', () => {
+    const below = economicsState(opening({ directCost: fixed(600), capital: fixed(100, 'ASSUMPTION') }), { capitalBeforeProofCents: 30_000 });
+    expect(below.ok).toBe(false);
+    expect(below.basis).toMatch(/below the established cost of 600/);
+    expect(economicsState(opening({ directCost: fixed(500, 'ASSUMPTION'), capital: fixed(900) }), { capitalBeforeProofCents: 30_000 }).ok).toBe(false);
   });
 });
