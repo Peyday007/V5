@@ -224,64 +224,106 @@ describe('F. integration points share the one gate', () => {
 });
 
 describe('what a requirement asks for decides its evidence, not an isolated word (owner ruling 2026-12-03T20:16Z)', () => {
-  // Every sentence is the owner's own, from this assignment's ledger or a program's release file.
-  const cases: [string, RequirementAsk][] = [
-    // Refused by the keyword rule whatever their evidence: an instruction NOT to act, report content, a report heading.
+  // Exempt: refused by the keyword rule whatever their evidence. Each is the owner's own sentence.
+  const exempt: [string, RequirementAsk][] = [
     ['7. Defer documentation-only production merges until\nthey can be included without unnecessary deployment\nactivity.', 'CONSTRAINT'],
     ['When the owner returns, provide: Distinguish production functionality, staged\nimplementation and unverified claims.', 'REPORT'],
     ['- What was independently demonstrated.', 'REPORT'],
-    ['- Whether existing fixes reached production.', 'REPORT'],
     ['5. Which corrections were independently demonstrated?', 'REPORT'],
-    ['Do not deliberately disrupt production.', 'CONSTRAINT'],
     ['Avoid excessive production queries.', 'CONSTRAINT'],
-    // Still demands of the strict kind.
+    ['Do not integrate them into production yet.', 'CONSTRAINT'],
+    ['### 21.8 Production acceptance demonstrations', 'NONE'],
+    ['Use typecheck and the impacted tests while developing.', 'NONE'],
+  ];
+  // Strict: a production probe, as before. Owner sentences, and the phrasings the independent review (2026-12-03) showed
+  // the first version of this correction exempting.
+  const strict: [string, RequirementAsk][] = [
     ['Reviewers must actively identify: Preserve existing production functionality and both glass-ball objectives.', 'PRODUCTION'],
     ['Verify production serves the release.', 'PRODUCTION'],
     ['Reviewers must actively identify: Verify that the work can resume after an\ninterruption using an authorized execution carrier\nthat survives the current session.', 'OPERATIONAL'],
     ['- Demonstrated continuation across independent sessions.', 'OPERATIONAL'],
     ['Demonstrate the actual intended engineering outcome.', 'OPERATIONAL'],
-    // A forbidding sentence whose condition, or a following clause, demands the outcome.
     ['Do not stop until production serves the release.', 'PRODUCTION'],
+    ['Do not declare it done without production evidence.', 'PRODUCTION'],
+    ['Never claim success without verifying production.', 'PRODUCTION'],
+    ['Do not declare it done if production does not serve the release.', 'PRODUCTION'],
+    ['Stop only when it is live.', 'PRODUCTION'],
+    ['Do not rely on tests alone, verify on production.', 'PRODUCTION'],
+    ['Do not rely on tests alone: verify on production.', 'PRODUCTION'],
+    ['Do not merely merge — the fix must be live in production.', 'PRODUCTION'],
+    ["Don't stop at a PR, get it live in production.", 'PRODUCTION'],
+    ['Avoid regressions: production must keep serving every goal.', 'PRODUCTION'],
+    ['Never leave production broken.', 'PRODUCTION'],
+    ['Never let production stop serving the planner.', 'PRODUCTION'],
+    ['Do not deliberately disrupt production.', 'PRODUCTION'],
+    ['Do not conduct destructive production experiments.', 'PRODUCTION'],
+    ['Provide a production deployment that serves the new planner.', 'PRODUCTION'],
+    ['Include the fix in production.', 'PRODUCTION'],
+    ['Show me the planner working in production.', 'PRODUCTION'],
+    ['State, with production evidence, that the planner works.', 'PRODUCTION'],
+    ['List every route that production serves, and verify each one returns 200.', 'PRODUCTION'],
+    ['Explain and then verify that production serves the release.', 'PRODUCTION'],
+    ['1. Report sample sizes and verify on production that the gate runs.', 'PRODUCTION'],
+    ['Report when production serves the release.', 'PRODUCTION'],
+    ['Tell me once production serves the release.', 'PRODUCTION'],
+    ['- Which production routes work.', 'PRODUCTION'],
+    ['- Whether existing fixes reached production.', 'PRODUCTION'],
+    ['- Record existing implementation and whether it is verified on current production.', 'PRODUCTION'],
+    ['Verify correct handling of busy workers. Use safe checks; do not disrupt production merely to demonstrate a failure.', 'PRODUCTION'],
     ['Do not credit Brain with a delivery capability merely because it can discuss it; demonstrate capability with appropriate real-world or production evidence.', 'PRODUCTION'],
     ['Do not depend on conversational memory or an acknowledgment that you “understand.” Demonstrate coverage through implementation and evidence.', 'OPERATIONAL'],
-    // A question word that opens a subordinate clause is not a report heading; a lead-in names the kind of demand.
     ['Where production authority requires explicit approval, demonstrate readiness and request only the necessary authorization.', 'PRODUCTION'],
     ['Production acceptance: On a user-selected sample goal, Brain independently creates a meaningfully diversified set of candidate plans.', 'PRODUCTION'],
+    ['Production acceptance: A deferred integration later requires it, and the system demonstrates that the blocked work actually resumes.', 'PRODUCTION'],
     ['Acceptance demonstration: Given an unfamiliar proposed venture, Brain derives and costs its real institutional prerequisites.', 'OPERATIONAL'],
-    ['Additional verification: - For a mature market, derive estimates; distinguish the transferable evidence. - For a proposed 90% cash outcome, reproduce the calculation and demonstrate the effect of correlated failures.', 'OPERATIONAL'],
-    ['### 21.8 Production acceptance demonstrations', 'NONE'],
-    ['Use typecheck and the impacted tests while developing.', 'NONE'],
+    // Only "do not / never / avoid / defer / refrain from" forbid; only "what / which / whether" open a report heading.
+    ['Ensure the fix is live.', 'PRODUCTION'],
+    ['Ensure the carrier resumes the work.', 'OPERATIONAL'],
+    ['- How the carrier resumes work after an interruption.', 'OPERATIONAL'],
+    ['- Where the planner is demonstrated.', 'OPERATIONAL'],
   ];
-  it.each(cases)('%s → %s', (text, ask) => expect(requirementAsk(text)).toBe(ask));
+  it.each([...exempt, ...strict])('%s → %s', (text, ask) => expect(requirementAsk(text)).toBe(ask));
 
-  it('keeps the strict reading for every sentence it cannot settle, across every program release file', () => {
-    // No sentence that names production outside a forbidding, reporting or heading shape loses its production demand.
-    const files = fs.readdirSync('objectives/programs').flatMap((d) => (fs.statSync(`objectives/programs/${d}`).isDirectory() ? fs.readdirSync(`objectives/programs/${d}`).filter((f) => /^release-.*\.md$/.test(f)).map((f) => `objectives/programs/${d}/${f}`) : []));
-    expect(files.length).toBeGreaterThan(5);
-    let strict = 0;
-    for (const f of files) for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
-      const t = line.trim();
-      if (!/\bproduction\b/i.test(t) || /^#/.test(t)) continue;
-      const ask = requirementAsk(t);
-      if (ask === 'PRODUCTION') strict++;
-      else expect([ask, t]).toEqual([expect.stringMatching(/^(?:REPORT|CONSTRAINT)$/), t]);
+  it('exempts exactly the pinned sentences of every program release file, so an exemption cannot widen silently', () => {
+    // Regenerate only with an independent review: tests/fixtures/intent-exempt.json is the whole of what the correction
+    // stopped demanding production evidence for, across every release the owner wrote.
+    const LIVE = /\bproduction\b|\blive\b|\bdemonstrat|\bresume\b|\bserves\b/i;
+    const found: Record<string, string> = {};
+    let strictLines = 0;
+    for (const d of fs.readdirSync('objectives/programs').sort()) {
+      const dir = `objectives/programs/${d}`;
+      if (!fs.statSync(dir).isDirectory()) continue;
+      for (const f of fs.readdirSync(dir).filter((x) => /^release-.*\.md$/.test(x)).sort())
+        for (const line of fs.readFileSync(`${dir}/${f}`, 'utf8').split('\n')) {
+          const t = line.trim();
+          if (!t || /^#/.test(t) || !LIVE.test(t)) continue;
+          const a = requirementAsk(t);
+          if (a === 'PRODUCTION' || a === 'OPERATIONAL') strictLines++;
+          else found[t] = a;
+        }
     }
-    expect(strict).toBeGreaterThan(100);
+    expect(found).toEqual(JSON.parse(fs.readFileSync('tests/fixtures/intent-exempt.json', 'utf8')));
+    expect(Object.keys(found).length).toBeLessThan(40);
+    expect(strictLines).toBeGreaterThan(300);
   });
 
-  it('the finish gate takes the evidence each kind of ask needs', () => {
-    const gate = (text: string, evidence: { kind: string; run?: string }[]) => finishGate({ requirements: [{ id: 'R1', text, evidence }, { id: 'R2', text: 'Verify production serves the release.', evidence: [{ kind: 'http' }] }] }, intents, []);
+  it('the finish gate exempts plain constraints and report items, and adds no kind of evidence', () => {
+    // Only the evidence refusals: a sentence that binds to a registered intent also asks the referee, which is tested above.
+    const gate = (reqs: { text: string; evidence: { kind: string; run?: string }[] }[]) => {
+      const g = finishGate({ requirements: reqs.map((r, i) => ({ id: `R${i + 1}`, ...r })) }, intents, []);
+      return { refusals: g.refusals.filter((x) => !x.startsWith('REFEREE')) };
+    };
     const tests = [{ kind: 'cmd', run: 'npx vitest run tests/x.test.ts' }];
-    const records = [{ kind: 'cmd', run: 'git fetch -q origin engineering-trial-records && git ls-tree -r FETCH_HEAD | grep -q verdict.json' }];
-    // A constraint and a report item are no longer refused for naming production.
-    expect(gate('7. Defer documentation-only production merges until they can be included without unnecessary deployment activity.', tests).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
-    expect(gate('- What was independently demonstrated.', [{ kind: 'file' }]).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
-    // A production demand still needs production; a record of operation does not stand in for it.
-    expect(gate('Verify production serves the release.', records).refusals.join(' ')).toMatch(/R1: asks for a production\/live outcome/);
-    // An operational demand needs production or a record a separate session wrote; a local test is neither.
-    expect(gate('- Demonstrated continuation across independent sessions.', tests).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
-    expect(gate('- Demonstrated continuation across independent sessions.', records).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
-    expect(gate('- Demonstrated continuation across independent sessions.', [{ kind: 'http' }]).refusals.filter((r) => r.startsWith('R1'))).toEqual([]);
+    const records = [{ kind: 'cmd', run: 'git fetch -q origin engineering-trial-records' }];
+    const probe = { text: 'Verify production serves the release.', evidence: [{ kind: 'http' }] };
+    expect(gate([{ text: '7. Defer documentation-only production merges until they can be included without unnecessary deployment activity.', evidence: tests }, probe]).refusals).toEqual([]);
+    expect(gate([{ text: '- What was independently demonstrated.', evidence: [{ kind: 'file' }] }, probe]).refusals).toEqual([]);
+    // A demonstration still needs production: neither a local test nor a read of the trial's records branch is one.
+    expect(gate([{ text: '- Demonstrated continuation across independent sessions.', evidence: tests }, probe]).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
+    expect(gate([{ text: '- Demonstrated continuation across independent sessions.', evidence: records }, probe]).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
+    expect(gate([{ text: 'Verify production serves the release.', evidence: records }]).refusals.join(' ')).toMatch(/R1: asks for a production\/live outcome/);
+    // A ledger whose only demand is a demonstration still needs production evidence somewhere.
+    expect(gate([{ text: 'Demonstrate the actual intended engineering outcome.', evidence: [] }]).refusals).toContain('the assignment asks for a production outcome and no requirement carries production evidence');
   });
 });
 

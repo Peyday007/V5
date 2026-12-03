@@ -45,12 +45,6 @@ export function registryIntents(root = process.cwd()) {
 const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'MERGE', workflow: 'DEPLOYMENT', file: 'FILES_CREATED', http: 'PRODUCTION_DEMONSTRATION' };
 /** A command reads production when it reads the production host or a production workflow run's own output. */
 const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.mjs/i;
-/**
- * A command reads an operational record when it reads what a separate session recorded on the trial's records branch
- * (a carrier's verdict, a judge's reading): evidence that something happened in operation, outside this session. It
- * demonstrates an operational behaviour (continuation, correction); it never demonstrates a production outcome.
- */
-const OPERATIONAL_CMD = /\borigin engineering-trial-records\b/;
 
 /**
  * What a requirement asks for, read from the role its words play in the sentence rather than from the words alone.
@@ -58,29 +52,42 @@ const OPERATIONAL_CMD = /\borigin engineering-trial-records\b/;
  * Until 2026-12-03 any requirement that contained "production", "live", "demonstrat", "resume" or "serves" had to be
  * closed by a production probe. That refused "Defer documentation-only production merges" (an instruction NOT to do a
  * production action), "Distinguish production functionality, staged implementation and unverified claims" (what a
- * report must contain) and "What was independently demonstrated." (a report heading) whatever evidence they carried,
- * while it treated a demand that a carrier resume work as a demand on the production host. The owner's ruling
- * (2026-12-03T20:16Z): "Evidence requirements must follow the actual semantics of the requirement, not isolated words."
+ * report must contain) and "What was independently demonstrated." (a report heading) whatever evidence they carried.
+ * The owner's ruling (2026-12-03T20:16Z): "Evidence requirements must follow the actual semantics of the requirement,
+ * not isolated words."
  *
- * - PRODUCTION: the sentence asks that something hold on production (serve, work, be live, be preserved there).
- * - OPERATIONAL: it asks that a behaviour be demonstrated in real operation (resume, continue, correct, demonstrate).
- * - REPORT: it says what a report must contain — a report verb leads it, or its lead-in asks for one ("provide:"), or it
- *   is a question heading ("What was …").
- * - CONSTRAINT: it forbids or defers an action, and the production words sit inside the forbidden or deferred action —
- *   unless a condition clause ("until it serves on production") names the outcome, which is then demanded.
- * - NONE: nothing in it bears on production or operation.
- *
- * Where the sentence does not settle it, the stricter reading is kept: a noun phrase that names production is PRODUCTION.
- * The classification is deterministic and printed by `npm run intent -- asks`, so a reviewer reads every call it makes.
+ * The correction only ever EXEMPTS; it never adds a kind of evidence. Two shapes are exempt, and only in their plain
+ * form:
+ * - CONSTRAINT: a clause that forbids or defers the agent's own action ("Do not", "Never", "Avoid", "Defer", "Refrain
+ *   from"), where every production word sits inside that action ("Defer documentation-only production merges until
+ *   they can be included without unnecessary deployment activity"). It is not exempt when a production word follows a
+ *   condition, a contrast, a second demand or a clause break ("Do not declare it done without production evidence",
+ *   "Do not merely merge — it must be live"), nor when what it forbids is harm to production itself ("Never leave
+ *   production broken", "Do not disrupt production"): that is a demand on production's state, which a probe shows.
+ * - REPORT: a clause that a reporting verb leads (report, distinguish, list, describe, explain, summarize) or a listed
+ *   question heading that names no production ("- What was independently demonstrated."), with no condition and no
+ *   second demand in it
+ *   ("Report when production serves the release" and "List the routes and verify each returns 200" stay strict).
+ * Everything else that names production, live or serving is PRODUCTION, and a demonstration or a resumption is
+ * OPERATIONAL; both need a production probe, exactly as before. A lead-in that names production ("Production
+ * acceptance: …") makes its sentence PRODUCTION. Every exempt sentence of every program release file is pinned in
+ * tests/fixtures/intent-exempt.json, so widening an exemption fails a test (independent review, 2026-12-03).
+ * `npm run intent -- asks --ledger F` prints each call.
  */
 export type RequirementAsk = 'PRODUCTION' | 'OPERATIONAL' | 'REPORT' | 'CONSTRAINT' | 'NONE';
 const PRODUCTION_WORDS = /\bproduction\b|\blive\b|\bserves?\b|\bserving\b/i;
 const OPERATION_WORDS = /\bdemonstrat|\bresum(?:e|es|ed|ing)\b/i;
-const REPORT_VERB = /^(?:report|distinguish|list|state|describe|explain|summari[sz]e|record|provide|include|answer|tell|say|show me|separate)\b/i;
-const REPORT_LEAD = /\b(?:provide|report|include|answer|explain|describe|list)\s*$/i;
-const QUESTION_HEAD = /^(?:what|which|whether|how|why|where|who)\b/i;
-const FORBID = /^(?:do not|don't|never|avoid|defer|refrain from|no longer|stop)\b/i;
-const CONDITION = /\b(?:until|unless|before|once|so that|until after)\b/i;
+const REPORT_VERB = /^(?:report|distinguish|list|describe|explain|summari[sz]e)\b/i;
+const QUESTION_HEAD = /^(?:what|which|whether)\b/i;
+const FORBID = /^(?:do not|don't|never|avoid|defer|refrain from)\b/i;
+/** Anything after which a production word may be a demand: a condition, a contrast, a second demand, a clause break. */
+// A word counts only standing alone: "documentation-only" is not "only".
+const CONDITION_OR_DEMAND = String.raw`(?<![\w-])(?:until|unless|before|after|once|when|whenever|if|without|only|except|but|instead|rather|so that|then|verify|verified|ensure|confirm|check|prove|make sure|must|should|need|needs|keep|get)(?![\w-])`;
+const STRICT_AFTER = new RegExp(String.raw`${CONDITION_OR_DEMAND}|[,:;—–]|\s-\s`, 'i');
+/** A report clause may list with commas; a condition, a second demand or any other break makes it strict. */
+const NOT_PLAIN = new RegExp(String.raw`${CONDITION_OR_DEMAND}|[:;—–]|\s-\s`, 'i');
+/** What a forbidding clause forbids when it is harm to production's own state. */
+const HARM = /\b(?:disrupt\w*|destruct\w*|break\w*|broke|broken|overload\w*|harm\w*|degrad\w*|damag\w*|leave|let|allow|regress\w*|outage|fail\w*|down)\b/i;
 
 export function requirementAsk(text: string): RequirementAsk {
   let t = text.normalize('NFKC').replace(/\s+/g, ' ').trim();
@@ -88,46 +95,47 @@ export function requirementAsk(text: string): RequirementAsk {
   const ENUM = /^(?:[-*•]|\d+[.)]|[A-Za-z][.)])\s+/;
   const listed = ENUM.test(t);
   t = t.replace(ENUM, '');
-  // The lead-in the ledger carries before the owner's sentence ("When the owner returns, provide: …", "Production
-  // acceptance: …"): it says what kind of thing the sentence is, so a lead that names production or a demonstration
-  // makes a sentence that does not name one a demand of that kind.
+  // The lead-in the ledger carries before the owner's sentence ("Reviewers must actively identify: …", "Production
+  // acceptance: …"). It never exempts; a lead that names production or a demonstration makes its sentence that demand.
   let lead = '';
   const m = /^([^:]{1,80}):\s+(.+)$/.exec(t);
   if (m && /^[A-Z0-9-]/.test(m[2]!)) {
     lead = m[1]!;
     t = m[2]!.replace(ENUM, '');
   }
-  // Each sentence, and each clause after a semicolon, is read on its own: "Do not credit Brain with a capability merely
-  // because it can discuss it; demonstrate capability with production evidence" forbids one thing and demands another;
-  // an item list run into one paragraph ("… - For a proposed outcome, … demonstrate …") is read item by item.
+  // Each sentence, and each clause after a semicolon or an item dash, is read on its own; the strictest reading wins.
   const clauses = t.split(/(?<=[.!?]["”’)]?)\s+(?=["“(]?[A-Z])|;\s+|\s+-\s+(?=[A-Z])/).filter((c) => c.trim());
-  const asks = clauses.map((c) => askOfClause(c, lead, listed));
-  const own = asks.includes('PRODUCTION') ? 'PRODUCTION' : asks.includes('OPERATIONAL') ? 'OPERATIONAL' : (asks.find((a) => a !== 'NONE') ?? 'NONE');
-  // "Production acceptance: … demonstrates that the blocked work resumes" is a demonstration on production.
-  if (lead && !REPORT_LEAD.test(lead)) {
-    if (PRODUCTION_WORDS.test(lead) && (own === 'OPERATIONAL' || own === 'NONE')) return 'PRODUCTION';
-    if (OPERATION_WORDS.test(lead) && own === 'NONE') return 'OPERATIONAL';
-  }
+  const asks = clauses.map((c) => askOfClause(c.trim(), listed && clauses.length === 1));
+  const own: RequirementAsk = asks.includes('PRODUCTION') ? 'PRODUCTION' : asks.includes('OPERATIONAL') ? 'OPERATIONAL' : (asks.find((a) => a !== 'NONE') ?? 'NONE');
+  if (lead && PRODUCTION_WORDS.test(lead) && own !== 'PRODUCTION') return 'PRODUCTION';
+  if (lead && OPERATION_WORDS.test(lead) && own === 'NONE') return 'OPERATIONAL';
   return own;
 }
 
-function askOfClause(s: string, lead: string, listed: boolean): RequirementAsk {
-  const bears = PRODUCTION_WORDS.test(s) || OPERATION_WORDS.test(s);
-  if (!bears) return 'NONE';
-  if (FORBID.test(s)) {
-    // "Do not stop until production serves X" demands the outcome its condition names.
-    const cond = CONDITION.exec(s);
-    const tail = cond ? s.slice(cond.index) : '';
-    if (tail && PRODUCTION_WORDS.test(tail)) return 'PRODUCTION';
-    if (tail && OPERATION_WORDS.test(tail)) return 'OPERATIONAL';
-    return 'CONSTRAINT';
+function askOfClause(s: string, listed: boolean): RequirementAsk {
+  const prod = PRODUCTION_WORDS.test(s);
+  const strict: RequirementAsk = prod ? 'PRODUCTION' : 'OPERATIONAL';
+  if (!prod && !OPERATION_WORDS.test(s)) return 'NONE';
+  // Where a condition, contrast, second demand or break first appears: a production word at or after it may be a demand.
+  const breakAt = (from: number) => {
+    const i = s.slice(from).search(STRICT_AFTER);
+    return i < 0 ? s.length : from + i;
+  };
+  const namedAfter = (at: number) => PRODUCTION_WORDS.test(s.slice(at)) || OPERATION_WORDS.test(s.slice(at));
+  const f = FORBID.exec(s);
+  if (f) {
+    if (HARM.test(s) && prod) return 'PRODUCTION';
+    return namedAfter(breakAt(f[0].length)) ? strict : 'CONSTRAINT';
   }
-  // A question is a heading of what to report ("- What was independently demonstrated."), not a sentence that opens with a
-  // subordinate clause and then demands something ("Where production authority requires approval, demonstrate readiness").
-  const question = QUESTION_HEAD.test(s) && (/\?["”’]?$/.test(s.trim()) || (listed && !/,/.test(s)));
-  if (REPORT_VERB.test(s) || REPORT_LEAD.test(lead) || question) return 'REPORT';
-  if (PRODUCTION_WORDS.test(s)) return 'PRODUCTION';
-  return 'OPERATIONAL';
+  const r = REPORT_VERB.exec(s);
+  // "Distinguish production functionality, staged implementation and unverified claims": commas in a plain list are
+  // allowed in a report clause; a condition or a second demand is not.
+  const plainList = (from: number) => s.slice(from).search(NOT_PLAIN) < 0;
+  if (r && plainList(r[0].length)) return 'REPORT';
+  // A listed question heading is exempt only when it asks what was demonstrated; "- Which production routes work." may be
+  // read as asking that they work, so a heading that names production stays strict.
+  if (listed && !prod && QUESTION_HEAD.test(s) && plainList(0) && !/,/.test(s)) return 'REPORT';
+  return strict;
 }
 
 const normLine = (t: string) => t.normalize('NFKC').replace(/^[^:]{0,80}:\s(?=[-\d])/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -192,14 +200,13 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
     const d = judgeClaim({ kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', intent: declared, evidence: [{ kind: 'PRODUCTION_DEMONSTRATION', ref: 'ledger' }], producer: 'finish checker' }, current);
     refusals.push(...d.violations.filter((v) => ['STALE_INTENT', 'WRONG_DIGEST', 'NO_GOVERNING_INTENT'].includes(v.code)).map((v) => `${v.code}: ${v.detail}`));
   }
-  const kindsOf = (r: (typeof ledger.requirements)[number], seen = new Set<string>()): (EvidenceKind | 'OPERATIONAL_RECORD')[] => {
+  const kindsOf = (r: (typeof ledger.requirements)[number], seen = new Set<string>()): EvidenceKind[] => {
     if (seen.has(r.id)) return [];
     seen.add(r.id);
     return r.evidence.flatMap((e) => {
       if (e.kind === 'covered') return (e.ids ?? []).flatMap((id) => { const c = ledger.requirements.find((x) => x.id === id); return c ? kindsOf(c, seen) : []; });
       // The finish ledger stores a command's text as `run` (the CLI's `--cmd`).
       if (e.kind === 'cmd' && PRODUCTION_CMD.test(e.cmd ?? e.run ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
-      if (e.kind === 'cmd' && OPERATIONAL_CMD.test(e.cmd ?? e.run ?? '')) return ['OPERATIONAL_RECORD' as const];
       return [EVIDENCE_OF[e.kind] ?? ('REPORT_PRODUCED' as EvidenceKind)];
     });
   };
@@ -207,13 +214,12 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
     const ask = requirementAsk(r.text);
     if (ask !== 'PRODUCTION' && ask !== 'OPERATIONAL') continue;
     const kinds = kindsOf(r);
-    // A production outcome is demonstrated only on production; an operational behaviour, on production or by a record a
-    // separate session wrote of it happening.
-    const shows = ask === 'PRODUCTION' ? kinds.includes('PRODUCTION_DEMONSTRATION') : kinds.some((k) => k === 'PRODUCTION_DEMONSTRATION' || k === 'OPERATIONAL_RECORD');
-    if (kinds.length && !shows) refusals.push(`${r.id}: asks for ${ask === 'PRODUCTION' ? 'a production/live outcome' : 'a behaviour demonstrated in operation'} but is closed only by ${[...new Set(kinds)].join(', ')} (Software deployment is not owner-outcome completion.)`);
+    // Both are demonstrated only on production, as before the correction: it exempts plain constraints and report items
+    // and adds no kind of evidence (independent review, 2026-12-03).
+    if (kinds.length && !kinds.includes('PRODUCTION_DEMONSTRATION')) refusals.push(`${r.id}: asks for ${ask === 'PRODUCTION' ? 'a production/live outcome' : 'a behaviour demonstrated in operation'} but is closed only by ${[...new Set(kinds)].join(', ')} (Software deployment is not owner-outcome completion.)`);
   }
   // A ledger that asks for any production outcome is DONE only with production evidence somewhere in it.
-  if (ledger.requirements.some((r) => requirementAsk(r.text) === 'PRODUCTION') && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
+  if (ledger.requirements.some((r) => ['PRODUCTION', 'OPERATIONAL'].includes(requirementAsk(r.text))) && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
   /*
    * The instruction referee on the DONE claim (release 02): the ledger must carry the governing intent, its evidence
    * must demonstrate the requested outcome (a deploy, a merge, tests or a file never does), and an evaluator that read
@@ -227,8 +233,7 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
     const p = ledger.semantic?.proof ?? null;
     const proven = !!p && !!p.transcript && p.readSource && p.ranCommand;
     const s = ledger.semantic && proven && ledger.semantic.intent?.digest === current?.digest && ledger.semantic.evaluator !== ledger.sessionId ? { ...ledger.semantic, readSummary: ledger.semantic.readSummary || !!p?.readSummary } : null;
-    // The referee reads the finish checker's own evidence kinds; a records-branch read is, to it, what any command was.
-    const evidence = ledger.requirements.flatMap((r) => kindsOf(r)).map((kind) => ({ kind: kind === 'OPERATIONAL_RECORD' ? ('TESTS_PASSED' as EvidenceKind) : kind, ref: 'ledger' }));
+    const evidence = ledger.requirements.flatMap((r) => kindsOf(r)).map((kind) => ({ kind, ref: 'ledger' }));
     referee = refereeVerdict({ kind: 'DONE_CLAIM', ref: `ledger:${ledger.sessionId ?? 'session'}`, carries: declared, claim: { kind: 'COMPLETION', subject: 'ENGINEERING_OUTCOME', evidence, producer: `session ${ledger.sessionId ?? '?'}` }, semantic: s ? { verdict: s.verdict, divergence: s.divergence, evaluator: s.evaluator, readSummary: s.readSummary } : null, semanticRequired: true }, current);
     if (referee.verdict === 'REJECTED' && referee.firstDivergence) refusals.push(`REFEREE REJECTED at ${referee.firstDivergence.stage}: ${referee.firstDivergence.code} — ${referee.firstDivergence.detail}`);
   }
