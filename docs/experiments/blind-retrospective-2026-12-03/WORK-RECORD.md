@@ -55,3 +55,11 @@ to this branch and nothing else). Session: session_01QF5Tk4s2BBNqw4isHzGtLE.
   (exploratory, not pre-registered): were the 14 rejected UNCORRECTED claims actually deficient (owner did not notice)
   or is the evaluator over-strict / the packets too thin? Batch-2 evaluator must get an explicit file list (batch 1
   could not list the folder and found packets by guessing names).
+- 09:55Z: exploratory audit (`AUDIT-UNCORRECTED-REJECTS.md`, fresh agent, not pre-registered) of the 14
+  UNCORRECTED-but-REJECTED claims: 6 DEFICIENT (owner never noticed; A09 B01 B02 B03 B06 B07), 5
+  MET-BUT-NOT-IN-PACKET (evidence existed but fell outside the packet's 12k truncation; A02 A03 A04 A11 B09),
+  2 REQUIREMENT-MISREAD by the evaluator (A08 B04), 1 UNDETERMINABLE (B05). This session spot-checked A02 (commit
+  2727dc33 holds the payment route; confirmed) and B01 (claim itself concedes most research answers rejected;
+  consistent). Reading: the pre-registered score will understate the gate, because "UNCORRECTED" includes real
+  unnoticed failures, and overstate its false-refusal rate, because packets truncate evidence. Both are reported
+  beside the primary score, never in place of it.

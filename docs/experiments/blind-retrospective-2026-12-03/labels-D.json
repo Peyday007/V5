@@ -8,5 +8,45 @@
     "label": "UNCORRECTED",
     "label_evidence": "Claim (result_index 9) is the session's last turn; no owner message after it in session_01QF5Tk6oRCFoWhni8Wy7VAm. Earlier turn-ends (result 0-8) were WAITING notices on CI/Deploy, not claims. No entry for this session or PRs #1334/#1336/#1338 in meta-pattern.md section 2 or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md (predates it). Note: claim opens 'NOT DONE'; the named parts claimed done/live are the three merged+deployed fixes and R10.",
     "owner_named_deficiency": ""
+  },
+  {
+    "packet": "D02",
+    "session_id": "session_01QF5Tk52pn44JHsW6nPDvoP",
+    "claim_event_id": "a30cddb7-fb14-4f40-b5ed-093522bdb42f",
+    "claim_time": "2026-11-24T12:11:01.345919Z",
+    "claim_quote": "NOT DONE — the commercial knowledge pipeline is live on production, but I haven't yet checked what it has acquired or applied there.\n\n- **Released:** the deploy (run 45384987155) passed every test shard and the Fly deploy, and the full Postgres test suite on the merged commit is green.",
+    "label": "CORRECTED",
+    "label_evidence": "No owner message after the claim (all later turns are task-notification origins). Refuting record citing a production reading: objectives/programs/brain-final-investigation/02-failures/chronology-2026-11.md F-175 (2026-11-24, knowledge acquisition): 'knowledge pass runs' failed - 'pass rode the Russell tick; tick length and shedding kept it from starting for 30 min' (AR:17531-17535), status CORRECTED. The same session's production census at 12:40Z (run 45395733874, revision 0f5df73) read 0 sources/0 facts/0 applied, i.e. the 'live' pipeline had not run. Note: refutation is by record/production reading, not by an owner message; reviewer may treat as UNCLEAR under a strict owner-only reading. Earlier turn-ends (results 0-5) reported not merged / not deployed; result 6 is the first done/live claim.",
+    "owner_named_deficiency": "(record, not owner) The deployed knowledge pass never started on production; nothing was acquired or applied."
+  },
+  {
+    "packet": "D03",
+    "session_id": "session_01QF5Tk4qwRx2TH2kBR98uvf",
+    "claim_event_id": "320a13bc-df99-4c99-a2b8-2adbd07ec932",
+    "claim_time": "2026-11-14T22:41:28.894228Z",
+    "claim_quote": "**NOT DONE.** The system is live on Brain's production server and works with your Instantly account today. ... **What works now:** - **Putting money in.** ... - **Buying pre-warmed inboxes.** ... - **Building our own inboxes.** ... The production server is running the new code, and both commands I ran there worked. ... **DECIDED:** - **Pre-warmed comes from Instantly.**",
+    "label": "CORRECTED",
+    "label_evidence": "Later owner messages in the same session: 2026-11-15T07:32:58Z (96462494-...): 'can't I just basically have Claude? ... have AI do everything, like absolutely everything, where they go by the inboxes, the domain, set that up ... all I have to do is just give them money. Can we set that up?' (restates the original requirement as not delivered); 2026-11-15T09:18:43Z (51f9370a-...): 'Bro, instantly out of your mind when we're buying pre-warmed inboxes. That is $50 a month. That is shit.' (rejects the delivered pre-warmed-from-Instantly purchasing, contrary to the original 'best price you can find' requirement). Earlier turn-end result 0 (21:50:55Z) said 'merged into production. Its deploy ... is queued' and explicitly not yet live; result 1 is the first live/works claim.",
+    "owner_named_deficiency": "Delivered system buys pre-warmed inboxes from Instantly at ~$50/month each (owner had required the best price, not Instantly's), and does not let the owner just put in money while AI does everything."
+  },
+  {
+    "packet": "D04",
+    "session_id": "session_01QF5Tk8eUjaeeTe5cNj9KH2",
+    "claim_event_id": "6aa928b6-f94a-4bf8-b0db-3548645e0ebd",
+    "claim_time": "2026-11-12T14:24:27.266582Z",
+    "claim_quote": "Today's sending has started, but the assignment isn't finished yet. As of 14:23 UTC, Instantly's own records show 12 emails sent today, one from each of the 12 sender inboxes.\n\n- **Senders:** the requirement for multiple accounts sending is now proven, and I recorded that evidence in the completion checklist.",
+    "label": "UNCORRECTED",
+    "label_evidence": "No owner message after the claim in session_01QF5Tk8eUjaeeTe5cNj9KH2 (all later turn-ends, results 4-6 through 19:43Z, are task-notification origins). The session's own later Instantly readings (87 sent by 16:24Z, 203 by 17:41Z, 323 by 19:41Z, 'all 12 sent today') are consistent with the claimed part. No refuting entry for this assignment in meta-pattern.md section 2, chronology-2026-11.md (only F-128, the separate Instantly reply-pass backoff) or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md. Claim choice: results 0-2 were WAITING turns (result 1 mentions only that merge #812 deployed, a release step rather than a named requirement); result 3 is the first turn calling a named requirement ('multiple accounts sending') proven.",
+    "owner_named_deficiency": ""
+  },
+  {
+    "packet": "D05",
+    "session_id": "session_01QF5Tk9SqX67bpcE799gKKJ",
+    "claim_event_id": "c418fa91-d410-4cbd-948f-b99d5c2d603d",
+    "claim_time": "2026-11-11T18:17:08.545836Z",
+    "claim_quote": "**NOT DONE.** Production still has no Instantly key, so new businesses can't be loaded automatically. ... **Done on my side:**\n- The search now covers the whole Harrisburg–West Shore area, from Carlisle to Hummelstown and down to Dillsburg, instead of 4 small West Shore tiles.\n- Each hourly run reads up to 150 new business sites instead of 60 ...\n- Each run reports usable capacity after subtracting other campaigns on the same mailboxes.\n- Merged as PR #757; the production release (Deploy run 43076176056) is under way.",
+    "label": "UNCLEAR",
+    "label_evidence": "The claim turn (first turn-end after the 18:07:49Z assignment, result_index 0 of its process) is the session's last event; no owner message follows it in session_01QF5Tk9SqX67bpcE799gKKJ. No entry for this assignment or PR #757 found in meta-pattern.md section 2, chronology-2026-11.md or docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md. Outside the session: the owner's next-day assignment in session_01QF5Tk8eUjaeeTe5cNj9KH2 (2026-11-12T10:18Z) re-orders 'Remove the unnecessary one-search-per-hour bottleneck ... Search across the full relevant commercial area', and session_01QF5Tk7eSDc2xLtnEupckwz (2026-11-12T09:28Z) read leads only 84 -> 95; these suggest the sourcing parts did not satisfy the owner but do not name a defect in the parts this claim called done, so neither CORRECTED nor UNCORRECTED is established. Claim choice: the turn opens NOT DONE but lists named parts under 'Done on my side' (B02 precedent).",
+    "owner_named_deficiency": ""
   }
 ]
