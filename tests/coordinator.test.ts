@@ -70,6 +70,17 @@ describe('claims the coordinator does not count', () => {
     expect(view.findings.find((f) => f.code === 'REFEREE_REJECTED')!.owner).toBe('REFEREE');
   });
 
+  it('a subject the referee judges, reported DONE with no verdict at all, is refused like a rejected one (§128, release 03)', () => {
+    const done = ev({ eventId: 'u', subject: { kind: 'ARTIFACT', ref: 'campaign:fcp_x' }, status: 'DONE' });
+    const unjudged = deriveView(readings({ statusEvents: [done] }));
+    expect(unjudged.refusedClaims[0]!.reason).toMatch(/has not judged campaign:fcp_x/);
+    expect(unjudged.findings.find((f) => f.code === 'DONE_UNREFEREED')!.owner).toBe('REFEREE');
+    const accepted = deriveView(readings({ statusEvents: [done], verdicts: [{ subjectKind: 'RELEASE', subjectRef: 'campaign:fcp_x', verdict: 'ACCEPTED', intentId: 'INT-PLANNING-SYSTEM', firstDivergence: null, at: iso(T0) }] }));
+    expect(accepted.refusedClaims).toEqual([]);
+    // A subject outside the referee's convention is not held to a verdict it is never given.
+    expect(deriveView(readings({ statusEvents: [ev({ eventId: 'g', status: 'DONE' })] })).refusedClaims).toEqual([]);
+  });
+
   it('one example offered as the glass ball\'s completion is refused', () => {
     const view = deriveView(readings({ statusEvents: [ev({ eventId: 's', subject: { kind: 'SYSTEM', ref: 'PLANNING_SYSTEM' }, status: 'DONE', evidence: [{ kind: 'GOAL', ref: 'wst_mailer' }] })] }));
     expect(view.findings.map((f) => f.code)).toContain('EXAMPLE_AS_SYSTEM_COMPLETION');

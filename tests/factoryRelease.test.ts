@@ -613,13 +613,37 @@ describe('the status a person reads', () => {
     const refused = { state: 'FAILED', headSha: HEAD, attempt: 2, mergeSha: null, failureStage: 'GATE', failureDetail: 'the release gate refused: the whole suite against Postgres failed on the merged tree' } as ReleaseRun;
     const deployed = { state: 'MERGED', mergeSha: 'm'.repeat(40), deployed: true, revision: 'r'.repeat(40), via: null } as const;
     expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refused, origin: null }).status).toBe('BLOCKED');
-    expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refused, origin: null, delivery: deployed }).status).toBe('LIVE');
+    const accepted = { verdict: 'ACCEPTED', firstDivergence: null } as const;
+    expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refused, origin: null, delivery: deployed, referee: accepted }).status).toBe('LIVE');
     expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refused, origin: null, delivery: { ...deployed, deployed: false } }).status).toBe('BLOCKED');
     // A release still in its hands, or one that merged itself, is not overridden by the forge.
     const retrying = { ...refused, attempt: 1 } as ReleaseRun;
     expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: retrying, origin: null, delivery: deployed }).status).toBe('RELEASING');
     const failedAfterMerge = { ...refused, mergeSha: 'm'.repeat(40), failureStage: 'VERIFY' } as ReleaseRun;
     expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: failedAfterMerge, origin: null, delivery: deployed }).status).toBe('BLOCKED');
+  });
+
+  it('a hand merge after a release that ended unmerged is LIVE only on an ACCEPTED referee verdict (§128, release 03)', () => {
+    const complete = { ...campaign, state: 'COMPLETE', prUrl: `${REMOTE}/pull/77` } as FactoryCampaign;
+    const grantRow = { revokedAt: null, pagePath: '/build' } as ReleaseGrant;
+    const deployed = { state: 'MERGED', mergeSha: 'm'.repeat(40), deployed: true, revision: 'r'.repeat(40), via: null } as const;
+    const refusedRun = { state: 'REFUSED', headSha: HEAD, attempt: 1, mergeSha: null, refusal: ['The instruction referee REJECTED this campaign'] } as unknown as ReleaseRun;
+    const rejected = { verdict: 'REJECTED', firstDivergence: { code: 'SEMANTIC_DIVERGENCE', detail: 'optimizes the deploy, not the outcome' } } as const;
+    // REJECTED: the gate refused it, and a person's merge does not make it LIVE.
+    const held = deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refusedRun, origin: null, delivery: deployed, referee: rejected });
+    expect(held.status).toBe('BLOCKED');
+    expect(held.blocker).toMatch(/REJECTED this campaign \(SEMANTIC_DIVERGENCE/);
+    // Missing: the gate ran and requires a verdict, so a hand merge is not LIVE unjudged either.
+    expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refusedRun, origin: null, delivery: deployed, referee: null }).blocker).toMatch(/no ACCEPTED verdict/);
+    expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refusedRun, origin: null, delivery: deployed }).status).toBe('BLOCKED');
+    expect(deriveOutcome({ campaign: complete, grant: grantRow, latestRun: refusedRun, origin: null, delivery: deployed, referee: { verdict: 'ACCEPTED', firstDivergence: null } }).status).toBe('LIVE');
+    // Retired and carried by another merged request: a REJECTED verdict holds that path too.
+    const retired = { ...complete, state: 'CANCELLED' } as FactoryCampaign;
+    const carried = { ...deployed, via: 500 } as const;
+    expect(deriveOutcome({ campaign: retired, grant: grantRow, latestRun: refusedRun, origin: null, delivery: carried, referee: rejected }).status).toBe('BLOCKED');
+    expect(deriveOutcome({ campaign: retired, grant: grantRow, latestRun: refusedRun, origin: null, delivery: carried, referee: null }).status).toBe('BLOCKED');
+    expect(deriveOutcome({ campaign: retired, grant: null, latestRun: null, origin: null, delivery: carried, referee: rejected }).status).toBe('BLOCKED');
+    expect(deriveOutcome({ campaign: retired, grant: grantRow, latestRun: refusedRun, origin: null, delivery: carried, referee: { verdict: 'ACCEPTED', firstDivergence: null } }).status).toBe('LIVE');
   });
 });
 
@@ -646,6 +670,34 @@ describe('the last moment a merge can be stopped', () => {
     expect(outcome.blocker).toMatch(/person’s decision/);
     expect((await latestRun(campaign.id))?.failureDetail).toMatch(/withdrew/);
     expect((await planRelease({ releasableRepository: 'Peyday007/V5', workflowRunId: 'wf2' })).action).toBeNull();
+  });
+
+  it('COMPLETE asks the referee: held on REJECTED, re-asked when a newer review arrives, released on ACCEPTED (§128, release 03)', async () => {
+    const { refereeHoldsCompletion, REFEREE_HOLD_STAGE } = await import('../server/services/factory/release/plan.ts');
+    const changeRequest = await approved();
+    const { campaign } = await ensureCampaign({ changeRequestId: changeRequest.id, projectId: fixture.project.id, baseSha: changeRequest.baseSha, laneTarget: 1, laneTargetReason: 'initial' });
+    // No independent review: no semantic judgment, so the referee REJECTS and COMPLETE is held.
+    const held = await refereeHoldsCompletion(campaign, changeRequest.objective, null);
+    expect(held).toMatchObject({ held: true, rejected: true });
+    expect(held.held && held.detail).toMatch(/REJECTED this campaign: SEMANTIC_AUDIT_MISSING/);
+    const review = { id: 'rv1', reviewerSessionId: 's-review', verdict: 'PASS', summary: 'read it', independence: 'SESSION_SEPARATED', createdAt: new Date(Date.now() + 1000).toISOString() } as unknown as Parameters<typeof refereeHoldsCompletion>[2];
+    const parked = { ...campaign, state: 'BLOCKED', stageDetail: REFEREE_HOLD_STAGE } as FactoryCampaign;
+    expect(await refereeHoldsCompletion(parked, changeRequest.objective, review)).toEqual({ held: false });
+  });
+
+  it('refuses the merge when the referee REJECTED the campaign while the gate ran (§128, release 03)', async () => {
+    const changeRequest = await approved();
+    const campaign = await completeCampaign(changeRequest);
+    await grant(changeRequest.id);
+    stubForge(['client/src/russell/Build.tsx']);
+    const runId = (await planRelease({ releasableRepository: 'Peyday007/V5', workflowRunId: 'wf1' })).action?.runId ?? '';
+    expect(await mayMerge(runId)).toEqual({ ok: true, reasons: [] });
+    const { insertVerdict } = await import('../server/repos/intents.ts');
+    const { refereeRef } = await import('../server/services/intent/gate.ts');
+    await insertVerdict({ subjectKind: 'RELEASE', subjectRef: refereeRef.campaign(campaign.id), stage: 'COMPLETION', evaluatorKind: 'REFEREE', evaluator: 'instruction-fidelity referee', intent: null, verdict: 'REJECTED', firstDivergence: { stage: 'COMPLETION', code: 'SEMANTIC_DIVERGENCE', detail: 'answers a proxy', routeTo: 'factory' }, divergences: [] });
+    const answer = await mayMerge(runId);
+    expect(answer.ok).toBe(false);
+    expect(answer.reasons.join(' ')).toMatch(/REJECTED this campaign after it was gated: SEMANTIC_DIVERGENCE/);
   });
 
   it('refuses the merge when the campaign moved to another head after the gate', async () => {
@@ -1023,6 +1075,23 @@ describe('a finished campaign is delivered only when the forge says so', () => {
     await observeDeliveries([retired], { forge: live.port, revision: REV });
     expect(live.calls.contains).toBe(1);
     expect((await objectiveOutcome(retired)).status).toBe('LIVE');
+  });
+
+  it('a carried campaign the referee REJECTED is not LIVE, read from the stored verdict (§128, release 03)', async () => {
+    const campaign = await completeCampaign(await approved());
+    await getDb().run("UPDATE factory_campaigns SET state = 'CANCELLED' WHERE id = ?", [campaign.id]);
+    const retired = (await getCampaign(campaign.id))!;
+    const { insertVerdict } = await import('../server/repos/intents.ts');
+    const { refereeRef } = await import('../server/services/intent/gate.ts');
+    await insertVerdict({ subjectKind: 'RELEASE', subjectRef: refereeRef.campaign(campaign.id), stage: 'COMPLETION', evaluatorKind: 'REFEREE', evaluator: 'instruction-fidelity referee', intent: null, verdict: 'REJECTED', firstDivergence: { stage: 'COMPLETION', code: 'SEMANTIC_DIVERGENCE', detail: 'answers a proxy', routeTo: 'factory' }, divergences: [] });
+    const merged = forgePort({ state: 'closed', merged: true, mergeCommitSha: MERGE }).port;
+    await recordDeliveredBy({ remote: REMOTE, landing: 600, closes: [], campaigns: [campaign.id], forge: merged });
+    resetDeliveryThrottle();
+    await observeDeliveries([retired], { forge: forgePort({ state: 'closed', merged: true, mergeCommitSha: MERGE }, true).port, revision: REV });
+    const outcome = await objectiveOutcome(retired);
+    expect(outcome.status).toBe('BLOCKED');
+    expect(outcome.blocker).toMatch(/REJECTED this campaign/);
+    expect(await noteObjectiveOutcome(retired)).not.toMatchObject({ status: 'LIVE' });
   });
 
   it('the finished sweep observes retired campaigns too, so a carried one can read LIVE', async () => {

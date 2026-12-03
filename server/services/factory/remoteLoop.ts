@@ -2617,6 +2617,21 @@ async function runRemoteTick(
   // 5. Reviewed, integrated and readable. That is a finished campaign.
   if (latest?.verdict === 'PASS' && gating.length === 0 && fresh.prUrl !== null) {
     if (fresh.state !== 'COMPLETE') {
+      // Finished is the referee's to say too (§128, release 03): a REJECTED verdict holds the campaign here.
+      const { REFEREE_HOLD_STAGE, refereeHoldsCompletion } = await import('./release/plan.ts');
+      const hold = await refereeHoldsCompletion(fresh, changeRequest.objective, latest);
+      if (hold.held) {
+        if (hold.rejected && (fresh.state !== 'BLOCKED' || fresh.blockerDetail !== hold.detail)) {
+          await patchCampaign(fresh.id, { state: 'BLOCKED', blockerKind: 'CONTRADICTORY_CONTRACT', blockerDetail: hold.detail, stageDetail: REFEREE_HOLD_STAGE });
+          await recordFactoryEvent({ campaignId: fresh.id, kind: FACTORY_EVENT_KINDS.campaignState, evidenceClass: 'DERIVED', detail: { from: fresh.state, to: 'BLOCKED', blockerKind: 'CONTRADICTORY_CONTRACT', detail: hold.detail } });
+        }
+        report.notes.push(hold.detail);
+        if (hold.rejected) {
+          report.state = 'BLOCKED';
+          report.stage = REFEREE_HOLD_STAGE;
+        }
+        return report;
+      }
       await patchCampaign(fresh.id, {
         state: 'COMPLETE',
         stageDetail: 'reviewed and confirmed by the forge',

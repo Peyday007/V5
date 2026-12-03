@@ -31,7 +31,7 @@ import {
   plusMs,
   getCampaign,
 } from '../server/repos/factory.ts';
-import { getSession, openSession } from '../server/repos/factoryFleet.ts';
+import { getSession, openSession, recordReview } from '../server/repos/factoryFleet.ts';
 import { getDb } from '../server/db/database.ts';
 import { listEventsByEntity } from '../server/repos/events.ts';
 import { tickCampaign } from '../server/services/factory/loop.ts';
@@ -108,6 +108,10 @@ afterEach(async () => {
   fs.rmSync(repoRoot, { recursive: true, force: true });
 });
 
+async function independentReview(campaignId: string, headSha: string): Promise<void> {
+  await recordReview({ campaignId, round: 1, scope: 'CAMPAIGN', unitId: null, reviewerSessionId: 's-review', reviewedSha: headSha, verdict: 'PASS', summary: 'read it', independence: 'SESSION_SEPARATED', findings: [] });
+}
+
 describe('driving a campaign to COMPLETE through the loop', () => {
   it('writes back exactly one FACTORY_CAMPAIGN project event', async () => {
     const headSha = await gitOrThrow(repoRoot, ['rev-parse', 'HEAD']);
@@ -154,6 +158,8 @@ describe('driving a campaign to COMPLETE through the loop', () => {
     // the campaign at ASSEMBLING still drives it through the loop's own
     // COMPLETE transition, which is the mechanism this test pins.
     await patchCampaign(campaign.id, { state: 'ASSEMBLING', stageDetail: 'assembling for the test' });
+    // COMPLETE asks the instruction referee (§128, release 03), whose semantic judgment is the independent review.
+    await independentReview(campaign.id, headSha);
 
     const report = await tickCampaign(campaign.id, { repoRoot });
 
@@ -168,6 +174,39 @@ describe('driving a campaign to COMPLETE through the loop', () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.eventType).toBe('FACTORY_CAMPAIGN_COMPLETED');
     expect(events[0]?.projectId).toBe(fixture.project.id);
+  });
+
+  it('is held out of COMPLETE when the instruction referee REJECTS the campaign (§128, release 03)', async () => {
+    const headSha = await gitOrThrow(repoRoot, ['rev-parse', 'HEAD']);
+    const { changeRequest } = await ensureChangeRequest({
+      projectId: fixture.project.id,
+      submissionKey: 'wiring-referee-hold',
+      objective: 'Prove the loop does not finish a campaign the referee rejected.',
+      expectedOutcome: 'The campaign is BLOCKED, not COMPLETE.',
+      nonGoals: [],
+      acceptanceConditions: [{ id: 'A01', statement: 'it is held', verification: 'read the row', mandatory: true }],
+      repository: repoRoot,
+      baseBranch: 'main',
+      baseSha: headSha,
+      environment: 'LOCAL',
+      riskClass: 'LOW',
+      mutationScope: ['src.txt'],
+      deploymentPolicy: 'NONE',
+      rollbackRequirement: 'discard the branch',
+      verificationCommands: [],
+    });
+    expect(await approveChangeRequest({ changeRequestId: changeRequest.id, via: 'PERSON', userId: null, authorityId: null })).toBe(true);
+    const { campaign } = await ensureCampaign({ changeRequestId: changeRequest.id, projectId: fixture.project.id, baseSha: headSha, laneTarget: 1, laneTargetReason: 'initial' });
+    await patchCampaign(campaign.id, { state: 'ASSEMBLING', stageDetail: 'assembling for the test' });
+    // No independent review: the referee has no semantic judgment, so it REJECTS (SEMANTIC_AUDIT_MISSING).
+
+    const report = await tickCampaign(campaign.id, { repoRoot });
+
+    expect(report.state).toBe('BLOCKED');
+    const held = await getCampaign(campaign.id);
+    expect(held).toMatchObject({ state: 'BLOCKED', blockerKind: 'CONTRADICTORY_CONTRACT', finishedAt: null });
+    expect(held?.blockerDetail).toMatch(/instruction referee REJECTED this campaign: SEMANTIC_AUDIT_MISSING/);
+    expect(await listEventsByEntity('FACTORY_CAMPAIGN', campaign.id)).toHaveLength(0);
   });
 });
 
