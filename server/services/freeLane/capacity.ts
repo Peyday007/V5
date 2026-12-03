@@ -474,7 +474,13 @@ export function databaseSaturation(input: {
   const costly = Math.max(input.longestWorkloadWaitMs, input.longestControlWaitMs) >= SATURATION_WAIT_MS;
   return {
     db: input.failures > 0 || (queued && costly) || input.longestWorkloadWaitMs >= SATURATION_WAIT_MS * 5,
-    dbContended: input.peakWaiting > 0 || input.peakControlWaiting > 0,
+    /*
+     * Contention, like saturation, is a measured wait, never a count of waiters. `peakWaiting > 0`
+     * read one caller queued for 0 ms as contention, and contention holds the target: with
+     * saturation halving and contention holding, the lane could only shrink or stand still
+     * while 5,500 items waited. A quarter of the saturation wait is the line.
+     */
+    dbContended: Math.max(input.longestWorkloadWaitMs, input.longestControlWaitMs) >= SATURATION_WAIT_MS / 4,
   };
 }
 
@@ -627,6 +633,8 @@ export interface PoolOptions {
   stageReading?: () => Promise<RecordedStageCapacity | null>;
   /** Test seam: the research allocation's grants, instead of the newest recorded decision. */
   grants?: () => Promise<CapacityGrant[]>;
+  /** Test seam: when the pool started, for the startup hold (a pool given `pressure` otherwise starts outside it). */
+  startedAt?: number;
 }
 let poolOptions: PoolOptions = {};
 
@@ -670,8 +678,9 @@ async function slot(pool: ModelPool, k: number, config: LaneConfig): Promise<voi
   }
 }
 
-function fill(pool: ModelPool, config: LaneConfig): void {
-  for (let k = pool.running; k < pool.target; k += 1) void slot(pool, k, config);
+/** Open slots up to the target, or up to `open` while the startup hold caps them (the target itself is unchanged). */
+function fill(pool: ModelPool, config: LaneConfig, open: number = pool.target): void {
+  for (let k = pool.running; k < Math.min(pool.target, open); k += 1) void slot(pool, k, config);
 }
 
 export interface ControlReading {
@@ -802,10 +811,17 @@ export async function controlStep(): Promise<ControlReading | null> {
     const grant = offered && !(await grantAlreadyApplied(pool.worker.model, offered.fingerprint)) ? offered : null;
     const granted = applyGrant({ target: pool.target, stableHigh: pool.stableHigh, decision, grant, ...(gpu ? { ceiling: gpuCeiling(process.env, servedSequences(pool.worker.model)) } : {}) });
     decision = granted.decision;
-    // Just after a restart the database is busiest (boot passes, a deploy's verification):
-    // the lane stays at its starting size until it has been up BOOT_GRACE_MS.
-    if (Date.now() - poolStartedAt < BOOT_GRACE_MS && decision.target > START_TARGET) {
-      decision = { ...decision, target: START_TARGET, reason: 'starting up: held at its starting size for the first minutes', stable: false };
+    /*
+     * Just after a restart the database is busiest (boot passes, a deploy's verification), so
+     * for BOOT_GRACE_MS the lane opens at most START_TARGET slots (`fill` below). The hold caps
+     * the slots, never what the lane learned: it used to write START_TARGET into the target and
+     * its saved row, so the next restart resumed at max(2, 2/2) = 2 and a lane restarted by
+     * ~76 deploys a day spent its life climbing from 2. The target, its `since` and the saved
+     * row are left exactly as they were; the step's decision applies once the hold ends.
+     */
+    const holding = Date.now() - poolStartedAt < BOOT_GRACE_MS;
+    if (holding) {
+      decision = { ...decision, target: pool.target, reason: `starting up: ${START_TARGET} slot(s) open for the first minutes; the learned target of ${pool.target} is kept`, stable: false };
     }
     /*
      * Restore first, then scale only the measured constraint (S-0171). Growth
@@ -836,8 +852,9 @@ export async function controlStep(): Promise<ControlReading | null> {
     pool.peakBusy = pool.busy;
     // An applied verdict is consumed once, whatever the caps below left of it; one the
     // controller's own measurements refused (a shrink, nothing waiting) is offered again next step.
-    if (grant && granted.applied) appliedGrants.set(pool.worker.model, grant.fingerprint);
-    if (granted.applied && decision.target === pool.target) {
+    // Under the startup hold a grant is not consumed (nor recorded as held): it is offered again once the hold ends.
+    if (grant && granted.applied && !holding) appliedGrants.set(pool.worker.model, grant.fingerprint);
+    if (granted.applied && !holding && decision.target === pool.target) {
       await recordBinEvent({
         eventType: 'FREE_LANE_CAPACITY',
         workloadClass: pool.worker.model,
@@ -859,8 +876,8 @@ export async function controlStep(): Promise<ControlReading | null> {
     }
     if (decision.target !== pool.target) pool.since = Date.now();
     pool.target = decision.target;
-    await writeCapacity(pool.worker.model, pool.target, pool.stableHigh, decision.reason);
-    fill(pool, config);
+    if (!holding) await writeCapacity(pool.worker.model, pool.target, pool.stableHigh, decision.reason);
+    fill(pool, config, holding ? START_TARGET : pool.target);
     reading.models.push({
       model: pool.worker.model,
       route: routeLabel(config, pool.worker.model),
@@ -940,7 +957,7 @@ export function startAdaptivePool(options: PoolOptions = {}, intervalMs = CONTRO
   if (controlTimer) return;
   poolOptions = options;
   stopped = false;
-  poolStartedAt = options.pressure ? 0 : Date.now();
+  poolStartedAt = options.startedAt ?? (options.pressure ? 0 : Date.now());
   // Every sent search is a row naming the provider that answered or refused it
   // (§88, DISCOVERY.SEARCH): a refusal is not a silence, and production can
   // measure the keyed provider against DuckDuckGo.

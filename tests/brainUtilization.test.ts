@@ -144,6 +144,58 @@ describe('every pool is read, and idle capacity beside waiting work is acted on'
     expect(slots.because).toMatch(/at-once ceiling/);
   });
 
+  it('does not read free grant slots as idle while the free lane, which runs the missions, is backed up', async () => {
+    await createGoal({
+      projectId,
+      ownerUserId: userId,
+      createdByUserId: userId,
+      name: 'lane-backlog',
+      allowedWork: ['RESEARCH'],
+      maxMissions: 5,
+      maxFragments: 5,
+      maxConcurrent: 3,
+      maxProbes: 1,
+    });
+    await launchableIdea('Texas licensing');
+    process.env['BRAIN_CHEAP_LLM_URL'] = 'http://lane.test/v1';
+    process.env['BRAIN_CHEAP_LLM_MODELS'] = 'brain-a';
+    try {
+      await getDb().run('DELETE FROM free_lane_capacity', []);
+      await getDb().run("DELETE FROM bin_events WHERE event_type = 'FREE_LANE_ITEM'", []);
+      // A lane with room (19 proven slots, nothing waiting or busy): the free grant slot is idle capacity.
+      await getDb().run("INSERT INTO free_lane_capacity (model, target, stable_high, updated_at, reason) VALUES ('brain-a', 19, 19, '2026-12-01T00:00:00Z', 't')", []);
+      const { freeLaneSpareSurfaces, waitingNow } = await import('../server/services/freeLane/capacity.ts');
+      expect(await freeLaneSpareSurfaces()).toBeGreaterThan(0);
+      expect((await brainUtilization()).find((one) => one.pool === 'RESEARCH_SLOTS')!.idle).toBe(true);
+      // The lane full: two proven slots and research already waiting on it.
+      await getDb().run("UPDATE free_lane_capacity SET target = 2, stable_high = 2 WHERE model = 'brain-a'", []);
+      const bin = await createBin({
+        projectId,
+        kind: 'RESEARCH_PACKET',
+        title: 'lane backlog',
+        objective: 'Establish something.',
+        manifest: { objective: 'o', why: 'w', lineage: { projectId, layerId: null, goal: null, orchestrationId: null }, units: [], acceptableSources: [], excludedSources: [], evidence: [], outputs: [], authorizedActions: [], prohibitedActions: [], budgetUnits: 1, retry: { maxAttempts: 2, backoffSeconds: 30 } } as unknown as BinManifest,
+        completionContract: 'DETERMINISTIC_UNITS_V1',
+        createdByType: 'SYSTEM',
+        createdById: 'test',
+        ready: true,
+      });
+      await getDb().run("UPDATE bins SET purpose = 'PLAY_RESEARCH' WHERE id = ?", [bin.id]);
+      const { enqueueWork } = await import('../server/repos/workQueue.ts');
+      for (let i = 0; i < 5; i += 1) {
+        await enqueueWork({ projectId, workType: 'RESEARCH_FRAGMENT', payload: {}, binId: bin.id, createdByType: 'SYSTEM', requiredScopes: [] });
+      }
+      expect(await waitingNow()).toBeGreaterThan(0);
+      expect(await freeLaneSpareSurfaces()).toBe(0);
+      const slots = (await brainUtilization()).find((one) => one.pool === 'RESEARCH_SLOTS')!;
+      expect(slots.idle).toBe(false);
+      expect(slots.because).toMatch(/held: the free lane's queue is backing up \(\d+ waiting\)/);
+    } finally {
+      delete process.env['BRAIN_CHEAP_LLM_URL'];
+      delete process.env['BRAIN_CHEAP_LLM_MODELS'];
+    }
+  });
+
   it('says nothing is idle when nothing is waiting', async () => {
     const slots = (await brainUtilization()).find((one) => one.pool === 'RESEARCH_SLOTS')!;
     if (slots.waiting === 0) expect(slots.idle).toBe(false);
@@ -304,9 +356,28 @@ describe('the execution lifecycle is read from rows, with every deferral named (
     expect(after.queueWork.succeeded24h['SYNTHETIC_ECHO']).toBeUndefined();
     expect(after.queueWork.probes24h).toBe(1);
     // A ready item that has waited is visible as waiting, whatever the completed-item medians say.
+    // A worker holds a membership in this project, so the claim scan can hand its ready work out.
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { grantMembership } = await import('../server/repos/identity.ts');
+    const worker = await createWorker({ name: `lifecycle-${Math.random().toString(36).slice(2, 8)}`, createdByType: 'SYSTEM', createdById: 'test' });
+    await grantMembership({ projectId, principalType: 'WORKER', principalId: worker.id, role: 'MEMBER', scopes: [], grantedByType: 'SYSTEM', grantedById: 'test' });
     const waiting = await enqueueWork({ projectId, workType: 'SYNTHETIC_ECHO', payload: { value: 'z' }, createdByType: 'SYSTEM', requiredScopes: [] });
     await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', [new Date(Date.now() - 90 * 60_000).toISOString(), waiting.id]);
     expect((await executionLifecycle(new Date(), 0)).queueWork.oldestReadyAgeMin).toBeGreaterThanOrEqual(89);
+    // An older orphan no worker can be handed (its project has no worker member) does not set the backlog's age:
+    // it is counted apart, under its own label.
+    const { createProject } = await import('../server/repos/projects.ts');
+    const orphanProject = (await createProject({ name: `Orphan ${Math.random().toString(36).slice(2, 8)}` })).id;
+    const orphan = await enqueueWork({ projectId: orphanProject, workType: 'SYNTHETIC_ECHO', payload: { value: 'o' }, createdByType: 'SYSTEM', requiredScopes: [] });
+    await getDb().run('UPDATE work_items SET available_at = ? WHERE id = ?', [new Date(Date.now() - 500 * 60_000).toISOString(), orphan.id]);
+    // And one at its attempt ceiling in the member project: the claim scan would not hand it out either.
+    const spent = await enqueueWork({ projectId, workType: 'SYNTHETIC_ECHO', payload: { value: 's' }, createdByType: 'SYSTEM', requiredScopes: [] });
+    await getDb().run('UPDATE work_items SET available_at = ?, attempt_count = max_attempts WHERE id = ?', [new Date(Date.now() - 400 * 60_000).toISOString(), spent.id]);
+    const aged = (await executionLifecycle(new Date(), 0)).queueWork;
+    expect(aged.oldestReadyAgeMin).toBeGreaterThanOrEqual(89);
+    expect(aged.oldestReadyAgeMin).toBeLessThan(150);
+    expect(aged.unclaimableReady).toBeGreaterThanOrEqual(2);
+    expect(aged.oldestUnclaimableAgeMin).toBeGreaterThanOrEqual(499);
     // What the report does not measure is named, never shown as zero; an unread count is null, not 0.
     expect(after.unmeasured.length).toBeGreaterThan(0);
     expect((await executionLifecycle(new Date())).routineWork.ready).toBeNull();
