@@ -945,6 +945,12 @@ const EXECUTION_SCOPE: Record<string, string[]> = {
   // red run that the next green one cleared raises nothing, and one left red, or red again and again, is work.
   'release:deploy': ['.github/workflows/deploy.yml', 'Dockerfile', 'fly.toml', 'tests/deploymentOwnership.test.ts'],
   'release:full_gate': ['.github/workflows/postgres-suite.yml', 'scripts/test-postgres.sh', 'tests/testingWorkflow.test.ts'],
+  // The rest of the engineering execution failures the owner's 2026-12-03 assignment lists, read from the claim trial's
+  // records and the canonical branch's merges by the same cycle reading (engineeringCycle.ts `executionFailures`).
+  'claim:incomplete': ['.claude/hooks/finish-job.mjs', '.claude/skills/finish-the-job/SKILL.md', 'tests/finishJob.test.ts'],
+  'claim:stopped_without_recovery': ['.claude/hooks/finish-job.mjs', '.claude/hooks/engineering-guard.mjs', 'tests/finishJob.test.ts'],
+  'claim:false_accept': ['server/domain/engineeringTrial.ts', 'scripts/engineering-trial.ts', 'tests/engineeringTrial.test.ts'],
+  'canonical:revert': ['scripts/test-impacted.mjs', '.github/workflows/postgres-suite.yml', 'tests/testingWorkflow.test.ts'],
 };
 
 /**

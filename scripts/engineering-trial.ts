@@ -8,7 +8,7 @@
  *                                                     the adjudicator sees no reading and no verdict)
  *   verdict <id> --findings F.json --context NAME     form the gate's verdict from a judge's findings (once per claim)
  *   label <id> --findings F.json --adjudicator NAME   record the adjudicated outcome label (≥ 24 h after the claim)
- *   score                                             agreement between verdicts and labels (no pass mark applied)
+ *   score                                             agreement between verdicts and labels, and the owner's acceptance conditions
  *
  * Records live on the data branch `engineering-trial-records` of the canonical repository, written through the
  * GitHub contents API, so they outlive the container and no workflow runs on them. ENGINEERING_TRIAL_STORE=<dir>
@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial,
+  ADJUDICATION_DELAY_MS, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance,
   type ClaimRecord, type Finding, type LabelFinding, type OutcomeLabel, type Reading, type TrialVerdict,
 } from '../server/domain/engineeringTrial.ts';
 
@@ -354,7 +354,11 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));
-    return { code: 0, out: JSON.stringify(scoreTrial(rows), null, 2) };
+    // The owner's acceptance conditions (2026-12-03T20:16Z) are applied beside the raw agreement, with sample sizes and
+    // intervals; they were fixed before any label existed (docs/engineering-trial/ACCEPTANCE.md).
+    const acceptance = trialAcceptance(rows.map((r) => ({ ...r, claim: read<ClaimRecord>(s, `claims/${r.claimId}/claim.json`) })));
+    // A measurement, not a gate: it exits 0 whatever the conditions say.
+    return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
   return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score (see scripts/engineering-trial.ts)' };
 }

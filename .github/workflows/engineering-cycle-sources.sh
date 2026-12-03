@@ -41,7 +41,7 @@ done
 for page in $(seq 1 10); do
   gh api "repos/$repo/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$page" > "$work/page.json"
   jq -c --arg from "$from" --arg to "$to" '.[] | select(.merged_at != null and .merged_at >= $from and .merged_at <= $to)
-    | {number, created_at, merged_at, base: {ref: .base.ref}}' "$work/page.json" >> "$work/pulls.jsonl"
+    | {number, title, created_at, merged_at, base: {ref: .base.ref}}' "$work/page.json" >> "$work/pulls.jsonl"
   # Sorted by update: once a page is entirely older than the window, nothing later is in it.
   if [ "$(jq length "$work/page.json")" -lt 100 ] || jq -e --arg from "$from" 'all(.[]; (.updated_at // "") < $from)' "$work/page.json" >/dev/null; then break; fi
 done
@@ -55,8 +55,30 @@ for n in $(jq -r '.number' "$work/pulls.jsonl"); do
   fi
 done
 
+# The engineering claim trial's records (data-only branch): each claim's word, its verdict and its label, as the failure
+# memory reads them (engineeringCycle.ts `executionFailures`). No branch yet, or no claims: an empty list.
+: > "$work/trial.jsonl"
+if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" > "$work/tree.json" 2>/dev/null; then
+  jq -r '.tree[].path' "$work/tree.json" > "$work/tree.txt"
+  if [ "$(jq -r '.truncated' "$work/tree.json")" = true ]; then echo "::warning::the trial records tree is truncated; some claims are not read" >&2; fi
+  ids=$(grep -E '^claims/[^/]+/claim\.json$' "$work/tree.txt" | cut -d/ -f2)
+  if [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 500 ]; then echo "::warning::more than 500 trial claims; only 500 are read" >&2; fi
+  for id in $(printf '%s\n' "$ids" | head -500); do
+    printf '%s' "$id" | grep -Eq '^[A-Za-z0-9._-]+$' || continue
+    # The raw media type, so a claim over the contents API's 1 MB inline limit is still read.
+    get() { grep -Fqx "claims/$id/$1" "$work/tree.txt" && gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/claims/$id/$1?ref=engineering-trial-records" 2>/dev/null || echo null; }
+    get claim.json > "$work/claim.json"; get verdict.json > "$work/verdict.json"; get label.json > "$work/label.json"
+    jq -c -n --slurpfile c "$work/claim.json" --slurpfile v "$work/verdict.json" --slurpfile l "$work/label.json" '
+      ($c[0]) as $c | ($v[0]) as $v | ($l[0]) as $l
+      | select($c != null)
+      | {claimId: $c.id, sessionId: $c.sessionId, claimedAt: $c.claimedAt, claimWord: $c.word,
+         verdict: (if $v == null then null else {word: $v.word, at: $v.at, illegitimateBlocks: ([($v.blockers // [])[] | select(.legitimate == false)] | length)} end),
+         label: (if $l == null then null else {label: $l.label, at: $l.at} end)}' >> "$work/trial.jsonl" 2>/dev/null || true
+  done
+fi
+
 jq -n -c --arg repo "$repo" --arg b "$canonical" \
   --slurpfile runs "$work/runs.jsonl" --slurpfile pulls "$work/pulls.jsonl" \
-  --slurpfile jobs "$work/jobs.json" --slurpfile commits "$work/commits.json" \
-  '{repository: $repo, canonicalBranch: $b, runs: ($runs | unique_by(.id)), jobs: $jobs[0], pulls: ($pulls | unique_by(.number)), commits: $commits[0]}'
-echo "collected $(wc -l < "$work/runs.jsonl") run(s), $(jq length "$work/jobs.json") Deploy run(s) with jobs, $(wc -l < "$work/pulls.jsonl") merged pull request(s)" >&2
+  --slurpfile jobs "$work/jobs.json" --slurpfile commits "$work/commits.json" --slurpfile trial "$work/trial.jsonl" \
+  '{repository: $repo, canonicalBranch: $b, runs: ($runs | unique_by(.id)), jobs: $jobs[0], pulls: ($pulls | unique_by(.number)), commits: $commits[0], trial: $trial}'
+echo "collected $(wc -l < "$work/runs.jsonl") run(s), $(jq length "$work/jobs.json") Deploy run(s) with jobs, $(wc -l < "$work/pulls.jsonl") merged pull request(s), $(wc -l < "$work/trial.jsonl") trial claim(s)" >&2

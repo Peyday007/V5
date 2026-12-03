@@ -1,0 +1,213 @@
+{
+ "_comment": [
+  "Requirements the finish gate does NOT hold to a production probe although they name production, live, serving, a demonstration or a resumption.",
+  "Owner ruling 2026-12-03T20:16Z: evidence requirements follow the semantics of the requirement, not isolated words. The semantics are judged here, sentence by sentence, by an independent reviewer, never by a word rule: two word-rule versions were rejected by independent review (2026-12-03) because owner-plausible production demands slipped through.",
+  "Every other sentence stays strict. A sentence matches only as written (list marker, spacing, case and final punctuation aside; a lead-in is part of it). The file's SHA-256 is pinned in scripts/intent.ts (EXEMPTIONS_SHA256): if it differs, the gate uses no exemptions and refuses, so an edit is visible in a reviewed code change. Under CODEOWNERS once docs/engineering-trial/admin/CODEOWNERS is applied."
+ ],
+ "exemptions": [
+  {
+   "text": "7. Defer documentation-only production merges until they can be included without unnecessary deployment activity.",
+   "ask": "CONSTRAINT",
+   "why": "owner 2026-12-03T12:54Z item 7: an instruction not to perform production merges yet; judged a non-demand by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "engineering-process-diagnosis ledger"
+  },
+  {
+   "text": "When the owner returns, provide: Distinguish production functionality, staged implementation and unverified claims.",
+   "ask": "REPORT",
+   "why": "owner 2026-12-03T09:04Z: what the report must separate; judged a non-demand by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "engineering-process-diagnosis ledger"
+  },
+  {
+   "text": "- What was independently demonstrated.",
+   "ask": "REPORT",
+   "why": "owner 2026-12-03T09:04Z: a heading of the report; judged a non-demand by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "engineering-process-diagnosis ledger"
+  },
+  {
+   "text": "- What evidence demonstrates resolution.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What engineering capabilities have been demonstrated?",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not simply demonstrate that it can fix several small bugs and then declare that it can maintain everything.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Whether it has been demonstrated directly.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Whether related capabilities have been demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Whether the demonstrated capability reasonably transfers.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not introduce uncontrolled production modifications.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "11. Whether the project currently demonstrates credible long-term potential.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not spend hours repeating controlled coding exercises that merely reproduce already demonstrated competence.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Whether those capabilities have been demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What remains outside its demonstrated capabilities?",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What responsibilities have never been adequately demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What has been directly demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not restart the incubation clock or erase previously demonstrated progress.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What capabilities have been demonstrated?",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Brain may investigate whether a dormant capability is feasible, identify the simplest existing provider or open-source tool, and preserve a tested interface sketch or source inventory when doing so is cheap and useful. Do not treat preparation as evidence of a production integration. Do not build a costly browser automation system simply to keep an option warm. When the benefit becomes material, Brain can hand an exact requirement to the existing Factory and verify its effect on the originating goal. If external credentials, contracts, spending or permissions are needed, prepare all internally authorized work without crossing those gates.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md. The paragraph also carries positive obligations; only its constraint sentence ('Do not treat preparation as evidence of a production integration') names production, so no production demand is exempted.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What was claimed to have been demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Avoid excessive production queries.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not integrate them into production yet.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not modify production architecture during",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not consume substantial production capacity.",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Whether complete task chains can be demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "E. Whether Brain can demonstrate its intended outcomes",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- What outcomes were demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not delay a demonstrated minimal correction",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Do not delay a small demonstrated correction",
+   "ask": "CONSTRAINT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "5. Which corrections were independently demonstrated?",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Which outcomes were not demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Which outcomes are independently demonstrated.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "- Which conclusions are demonstrated and which remain unverified.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  },
+  {
+   "text": "Distinguish engineering activity, deployed changes and demonstrated improvements in research capability.",
+   "ask": "REPORT",
+   "why": "Judged individually as a constraint on the agent's own action or as report content by the third independent review (2026-12-03), docs/engineering-trial/REVIEW-6.md.",
+   "source": "objectives/programs release files"
+  }
+ ]
+}

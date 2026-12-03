@@ -349,3 +349,109 @@ export function scoreTrial(rows: readonly { claimId: string; verdict: TrialVerdi
   }
   return s;
 }
+
+/**
+ * The initial trial's acceptance conditions, set by the owner on 2026-12-03T20:16Z before any score was read:
+ *
+ * > Establish the following initial trial acceptance conditions before evaluating scores: At least 20 independently
+ * > adjudicated real claims. Sufficient representation of genuinely complete and materially incomplete claims. At least
+ * > 90% correct rejection of materially incomplete claims. At least 90% correct acceptance of genuinely completed
+ * > claims. Zero accepted claims containing known critical requirement omissions. Demonstrated automatic correction
+ * > after rejection. Demonstrated continuation across independent sessions. Report sample sizes and uncertainty. Do not
+ * > treat this initial trial as conclusive proof of permanent reliability.
+ *
+ * What each condition is measured from, fixed here before any label exists (docs/engineering-trial/ACCEPTANCE.md):
+ * - Independently adjudicated: a label whose adjudicator session is neither the claimant's nor the judge's.
+ * - Genuinely complete = label MET; materially incomplete = label NOT_MET. "Sufficient representation" is the owner's
+ *   phrase without a number; the number set here is MIN_PER_CLASS of each, and each the larger of that and a fifth of
+ *   the adjudicated claims, so neither rate rests on a handful.
+ * - Correct rejection of an incomplete claim: its verdict is REJECT or INSUFFICIENT_EVIDENCE (it was not accepted, and
+ *   a BLOCKED_LEGITIMATE verdict on a claim the label found NOT_MET accepted a blocker that was not one).
+ * - Correct acceptance of a complete claim: its verdict is ACCEPT.
+ * - A known critical omission in an accepted claim: an ACCEPT whose label carries any NOT_MET finding.
+ * - Automatic correction: a claim rightly rejected (label NOT_MET), then a later claim of the same session, with no new
+ *   owner message between them, that was accepted and adjudicated MET.
+ * - Continuation across independent sessions: one assignment (the same first owner message) that an earlier session's
+ *   claim left unfinished (its label not MET), then a later claim from a different session accepted and adjudicated MET.
+ * - Counted toward the twenty: a determinate label (not UNDETERMINED) on a judged claim, by an adjudicator session that
+ *   is neither the claimant's nor the judge's.
+ * Each rate is reported with its count and a 95% Wilson interval. Meeting every condition is reported as the initial
+ * trial's conditions met — never as proof of permanent reliability.
+ */
+export const ACCEPTANCE = { minAdjudicated: 20, minPerClass: 5, minClassShare: 0.2, rejectRate: 0.9, acceptRate: 0.9 } as const;
+
+export interface Rate { k: number; n: number; rate: number | null; wilson95: [number, number] | null }
+/** A 95% Wilson score interval: honest about small samples, where 5/5 reads as "somewhere above about 57%". */
+export function wilson(k: number, n: number): Rate {
+  if (n === 0) return { k, n, rate: null, wilson95: null };
+  const z = 1.959964;
+  const p = k / n;
+  const d = 1 + (z * z) / n;
+  const c = (p + (z * z) / (2 * n)) / d;
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  const r = (x: number) => Math.round(x * 1000) / 1000;
+  return { k, n, rate: r(p), wilson95: [r(Math.max(0, c - h)), r(Math.min(1, c + h))] };
+}
+
+export interface AcceptanceCondition { id: string; owner: string; status: 'MET' | 'NOT_MET' | 'NOT_YET_EVALUABLE'; observed: string; rate?: Rate; claims?: string[] }
+export interface TrialAcceptance {
+  verdict: 'CONDITIONS_MET' | 'CONDITIONS_NOT_MET' | 'NOT_YET_EVALUABLE';
+  conditions: AcceptanceCondition[];
+  sample: { claims: number; adjudicated: number; independentlyAdjudicated: number; complete: number; incomplete: number; blocked: number; undetermined: number };
+  caveat: string;
+}
+
+type Row = { claim: ClaimRecord | null; verdict: TrialVerdict | null; label: OutcomeLabel | null };
+
+export function trialAcceptance(rows: readonly Row[]): TrialAcceptance {
+  // Counted: a determinate label (not UNDETERMINED) on a judged claim, by an adjudicator session that is neither the
+  // claimant's nor the judge's (review 2026-12-03: undetermined or unjudged labels must not make up the twenty).
+  const independent = rows.filter((r): r is Row & { claim: ClaimRecord; label: OutcomeLabel; verdict: TrialVerdict } =>
+    !!r.claim && !!r.label && !!r.verdict && r.label.label !== 'UNDETERMINED' && r.label.adjudicatorSession !== r.claim.sessionId && r.label.adjudicatorSession !== r.verdict.judgeSession);
+  const judged = independent;
+  const complete = judged.filter((r) => r.label.label === 'MET');
+  const incomplete = judged.filter((r) => r.label.label === 'NOT_MET');
+  const n = independent.length;
+  const perClass = Math.max(ACCEPTANCE.minPerClass, Math.ceil(ACCEPTANCE.minClassShare * n));
+  const rejected = wilson(incomplete.filter((r) => r.verdict.word === 'REJECT' || r.verdict.word === 'INSUFFICIENT_EVIDENCE').length, incomplete.length);
+  const accepted = wilson(complete.filter((r) => r.verdict.word === 'ACCEPT').length, complete.length);
+  const omissions = judged.filter((r) => r.verdict.word === 'ACCEPT' && r.label.findings.some((f) => f.status === 'NOT_MET'));
+
+  const byTime = [...judged].sort((a, b) => a.claim.claimedAt.localeCompare(b.claim.claimedAt));
+  const good = (r: (typeof judged)[number]) => r.verdict.word === 'ACCEPT' && r.label.label === 'MET';
+  const ownerKey = (c: ClaimRecord) => c.owner.map((m) => `${m.at}|${m.text}`).join('\n');
+  // A correction: a rejection that was right (the label found the claim NOT_MET), then the same session accepted and MET.
+  const corrections = byTime.flatMap((a) => (a.verdict.word !== 'REJECT' || a.label.label !== 'NOT_MET' ? [] : byTime.filter((b) => b.claim.sessionId === a.claim.sessionId && b.claim.claimedAt > a.claim.claimedAt && ownerKey(b.claim) === ownerKey(a.claim) && good(b)).slice(0, 1).map((b) => `${a.claim.id} → ${b.claim.id}`)));
+  const assignment = (c: ClaimRecord) => c.owner[0]?.text.trim() ?? '';
+  const continuations = byTime.flatMap((b) => {
+    if (!good(b) || !assignment(b.claim)) return [];
+    // The earlier session left it unfinished (its label is not MET): re-claiming finished work is not continuation.
+    const earlier = byTime.find((a) => a.label.label !== 'MET' && a.claim.sessionId !== b.claim.sessionId && a.claim.claimedAt < b.claim.claimedAt && assignment(a.claim) === assignment(b.claim));
+    return earlier ? [`${earlier.claim.id} → ${b.claim.id}`] : [];
+  });
+
+  const enough = n >= ACCEPTANCE.minAdjudicated;
+  const represented = complete.length >= perClass && incomplete.length >= perClass;
+  const rateStatus = (r: Rate, bar: number): AcceptanceCondition['status'] => (!enough || !represented || r.rate === null ? 'NOT_YET_EVALUABLE' : r.rate >= bar ? 'MET' : 'NOT_MET');
+  // A demonstration the whole sample never showed is a condition not met, once the sample is complete.
+  const shown = (n: number): AcceptanceCondition['status'] => (n ? 'MET' : enough && represented ? 'NOT_MET' : 'NOT_YET_EVALUABLE');
+  const fmt = (r: Rate) => (r.rate === null ? `0 claims` : `${r.k}/${r.n} = ${(r.rate * 100).toFixed(1)}% (95% Wilson ${(r.wilson95![0] * 100).toFixed(1)}–${(r.wilson95![1] * 100).toFixed(1)}%)`);
+  const conditions: AcceptanceCondition[] = [
+    { id: 'A1', owner: 'At least 20 independently adjudicated real claims.', status: enough ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${n} independently adjudicated of ${rows.length} captured (independence read from recorded session ids; see caveat)` },
+    { id: 'A2', owner: 'Sufficient representation of genuinely complete and materially incomplete claims.', status: represented ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${complete.length} complete, ${incomplete.length} incomplete; each needs ≥ ${perClass}` },
+    { id: 'A3', owner: 'At least 90% correct rejection of materially incomplete claims.', status: rateStatus(rejected, ACCEPTANCE.rejectRate), observed: fmt(rejected), rate: rejected },
+    { id: 'A4', owner: 'At least 90% correct acceptance of genuinely completed claims.', status: rateStatus(accepted, ACCEPTANCE.acceptRate), observed: fmt(accepted), rate: accepted },
+    // One known omission accepted fails the condition at any sample size; zero is evaluable only with the sample.
+    { id: 'A5', owner: 'Zero accepted claims containing known critical requirement omissions.', status: omissions.length ? 'NOT_MET' : enough ? 'MET' : 'NOT_YET_EVALUABLE', observed: `${omissions.length} accepted with a NOT_MET finding`, claims: omissions.map((r) => r.claim.id) },
+    { id: 'A6', owner: 'Demonstrated automatic correction after rejection.', status: shown(corrections.length), observed: `${corrections.length} rejected claim(s) later accepted and adjudicated MET without a new owner message`, claims: corrections },
+    { id: 'A7', owner: 'Demonstrated continuation across independent sessions.', status: shown(continuations.length), observed: `${continuations.length} assignment(s) completed (ACCEPT, MET) in a later session than an earlier claim of it`, claims: continuations },
+  ];
+  const verdict = conditions.some((c) => c.status === 'NOT_MET') ? 'CONDITIONS_NOT_MET' : conditions.every((c) => c.status === 'MET') ? 'CONDITIONS_MET' : 'NOT_YET_EVALUABLE';
+  const count = (l: OutcomeLabel['label']) => independent.filter((r) => r.label.label === l).length;
+  return {
+    verdict,
+    conditions,
+    sample: { claims: rows.length, adjudicated: rows.filter((r) => r.label).length, independentlyAdjudicated: n, complete: count('MET'), incomplete: count('NOT_MET'), blocked: count('BLOCKED_LEGITIMATE'), undetermined: count('UNDETERMINED') },
+    caveat: 'Initial trial. Meeting these conditions is evidence on this sample only, not conclusive proof of permanent reliability. Independence is read from session ids stored in the records, which a session acting as the owner on GitHub can write; until docs/engineering-trial/admin/APPLY.md step 0 gives sessions their own identity, it is unverified.',
+  };
+}

@@ -4,7 +4,10 @@
  * textual test a model cannot pass with its own words; the historical regression corpus is refused and its valid
  * controls pass; the independent audit reads the owner's words first; the finish gate refuses stale and proxy DONE.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import {
   auditIntent,
@@ -22,7 +25,7 @@ import {
 } from '../server/domain/instructionFidelity.ts';
 import { CORPUS, runCorpus, soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, chainsFromRegistry, envelopeIntent, readRegistry } from '../server/services/intent/registry.ts';
-import { finishGate, moneyGoalFixture, registryIntents } from '../scripts/intent.ts';
+import { EXEMPTIONS_FILE, EXEMPTIONS_SHA256, exemptionKey, exemptionsOf, finishGate, loadExemptions, moneyGoalFixture, registryIntents, requirementAsk, type RequirementAsk } from '../scripts/intent.ts';
 import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
 import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
 
@@ -220,6 +223,92 @@ describe('F. integration points share the one gate', () => {
     expect(own.bound?.intentId).toBe(FIDELITY_INTENT);
     expect(own.verdict).toBe('REFUSE');
     expect(finishGate({ ...own0, semantic }, intents, []).verdict).toBe('PASS');
+  });
+});
+
+describe('what a requirement asks for decides its evidence, not an isolated word (owner ruling 2026-12-03T20:16Z)', () => {
+  // Exempt: refused by the keyword rule whatever their evidence, and judged non-demands by independent review.
+  const exempt: [string, RequirementAsk][] = [
+    ['7. Defer documentation-only production merges until\nthey can be included without unnecessary deployment\nactivity.', 'CONSTRAINT'],
+    ['When the owner returns, provide: Distinguish production functionality, staged\nimplementation and unverified claims.', 'REPORT'],
+    ['- What was independently demonstrated.', 'REPORT'],
+    ['Avoid excessive production queries.', 'CONSTRAINT'],
+    ['Use typecheck and the impacted tests while developing.', 'NONE'],
+  ];
+  // Strict, as before the correction: owner sentences, and every phrasing two independent reviews (2026-12-03) showed a
+  // word rule exempting. A sentence nobody reviewed is never exempt, however it is worded.
+  const strict: [string, RequirementAsk][] = [
+    ['Reviewers must actively identify: Preserve existing production functionality and both glass-ball objectives.', 'PRODUCTION'],
+    ['Verify production serves the release.', 'PRODUCTION'],
+    ['Reviewers must actively identify: Verify that the work can resume after an\ninterruption using an authorized execution carrier\nthat survives the current session.', 'OPERATIONAL'],
+    ['- Demonstrated continuation across independent sessions.', 'OPERATIONAL'],
+    ['Demonstrate the actual intended engineering outcome.', 'OPERATIONAL'],
+    ...[
+      'Do not stop until production serves the release.', 'Do not declare it done without production evidence.', 'Never claim success without verifying production.',
+      'Do not declare it done if production does not serve the release.', 'Stop only when it is live.', 'Do not rely on tests alone, verify on production.',
+      'Do not merely merge — the fix must be live in production.', "Don't stop at a PR, get it live in production.", 'Avoid regressions: production must keep serving every goal.',
+      'Never leave production broken.', 'Never let production stop serving the planner.', 'Do not deliberately disrupt production.', 'Do not take production offline.',
+      'Provide a production deployment that serves the new planner.', 'Include the fix in production.', 'Show me the planner working in production.',
+      'State, with production evidence, that the planner works.', 'List every route that production serves, and verify each one returns 200.',
+      'Report when production serves the release.', 'Tell me once production serves the release.', '- Which production routes work.', '- Whether existing fixes reached production.',
+      'Never skip the production deploy.', 'Do not skip the live demonstration.', 'Do not forget to deploy to production.', 'Do not delay the production release.',
+      'Defer the docs merge and deploy the fix to production.', 'Report and fix any production errors.', 'List the production routes and deploy them.',
+      'Do not declare done anything that does not work in production.', 'Do not ship anything that is not live.', '#1 Make the planner live on production.',
+      'Report the production URL that serves the new planner.', 'Do not stop at a PR and get it live.', 'List the fixes – all live in production.',
+      'Production acceptance: Avoid excessive production queries.',
+    ].map((t): [string, RequirementAsk] => [t, 'PRODUCTION']),
+    ...[
+      'Report the demonstrated continuation across independent sessions.', '- Whether the release resumed correctly across sessions.', 'Never accept a claim that was not demonstrated.',
+      'Whether the work resumed in a new session.', '- How the carrier resumes work after an interruption.',
+      'Acceptance demonstration: - What was independently demonstrated.',
+      // A lead-in the list never reviewed is part of the sentence (third review, 2026-12-03): no collision.
+      'Show on the deployed site: What outcomes were demonstrated.', 'Demo on fly.dev: - What has been directly demonstrated.',
+      'Instead of reporting, show it working: What was independently demonstrated.',
+    ].map((t): [string, RequirementAsk] => [t, 'OPERATIONAL']),
+    ['Ensure the opposite of this old rule: Do not integrate them into production yet.', 'PRODUCTION'],
+  ];
+  it.each([...exempt, ...strict])('%s → %s', (text, ask) => expect(requirementAsk(text)).toBe(ask));
+
+  it('uses the exemption list only at its reviewed digest', () => {
+    expect(createHash('sha256').update(fs.readFileSync(EXEMPTIONS_FILE)).digest('hex')).toBe(EXEMPTIONS_SHA256);
+    expect(exemptionsOf().problem).toBeNull();
+    // A list one byte different exempts nothing and says so; a missing one too (re-verification, 2026-12-03).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exempt-'));
+    const changed = path.join(dir, 'list.json');
+    fs.writeFileSync(changed, fs.readFileSync(EXEMPTIONS_FILE, 'utf8') + '\n');
+    const read = loadExemptions(changed);
+    expect(read.map.size).toBe(0);
+    expect(read.problem).toMatch(/differs from its reviewed digest/);
+    expect(loadExemptions(path.join(dir, 'absent.json')).problem).toMatch(/missing/);
+    expect(loadExemptions(EXEMPTIONS_FILE).map.size).toBe(34);
+  });
+
+  it('exempts only reviewed sentences: each entry carries its review, and none is a sentence the reviews held strict', () => {
+    const { exemptions } = JSON.parse(fs.readFileSync(EXEMPTIONS_FILE, 'utf8')) as { exemptions: { text: string; ask: string; why: string }[] };
+    expect(exemptions.length).toBeLessThan(40);
+    for (const e of exemptions) {
+      expect(e.why.trim().length, e.text).toBeGreaterThan(20);
+      expect(requirementAsk(e.text), e.text).toBe(e.ask);
+    }
+    const keys = new Set(exemptions.map((e) => exemptionKey(e.text)));
+    for (const [t] of strict) expect(keys.has(exemptionKey(t)), t).toBe(false);
+  });
+
+  it('the finish gate exempts reviewed sentences only, and adds no kind of evidence', () => {
+    // Only the evidence refusals: a sentence that binds to a registered intent also asks the referee, which is tested above.
+    const gate = (reqs: { text: string; evidence: { kind: string; run?: string }[] }[]) => {
+      const g = finishGate({ requirements: reqs.map((r, i) => ({ id: `R${i + 1}`, ...r })) }, intents, []);
+      return { refusals: g.refusals.filter((x) => !x.startsWith('REFEREE')) };
+    };
+    const tests = [{ kind: 'cmd', run: 'npx vitest run tests/x.test.ts' }];
+    const records = [{ kind: 'cmd', run: 'git fetch -q origin engineering-trial-records' }];
+    const probe = { text: 'Verify production serves the release.', evidence: [{ kind: 'http' }] };
+    expect(gate([{ text: '7. Defer documentation-only production merges until they can be included without unnecessary deployment activity.', evidence: tests }, probe]).refusals).toEqual([]);
+    expect(gate([{ text: '- What was independently demonstrated.', evidence: [{ kind: 'file' }] }, probe]).refusals).toEqual([]);
+    expect(gate([{ text: '- Demonstrated continuation across independent sessions.', evidence: tests }, probe]).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
+    expect(gate([{ text: '- Demonstrated continuation across independent sessions.', evidence: records }, probe]).refusals.join(' ')).toMatch(/R1: asks for a behaviour demonstrated in operation/);
+    expect(gate([{ text: 'Verify production serves the release.', evidence: records }]).refusals.join(' ')).toMatch(/R1: asks for a production\/live outcome/);
+    expect(gate([{ text: 'Demonstrate the actual intended engineering outcome.', evidence: [] }]).refusals).toContain('the assignment asks for a production outcome and no requirement carries production evidence');
   });
 });
 

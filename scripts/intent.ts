@@ -20,6 +20,9 @@
  * the same digests (admin `intent show`, `brain_intent_status`).
  */
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { auditIntent, currentVersion, headerOf, judgeClaim, nextIntentVersion, refereeVerdict, type Claim, type EvidenceKind, type IntentHeader, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
 import { runCorpus } from '../server/domain/instructionFidelityCorpus.ts';
 import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from '../server/services/intent/registry.ts';
@@ -43,9 +46,66 @@ export function registryIntents(root = process.cwd()) {
 
 /** The finish checker's evidence kinds, mapped to the gate's: only a production probe demonstrates a live outcome. */
 const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'MERGE', workflow: 'DEPLOYMENT', file: 'FILES_CREATED', http: 'PRODUCTION_DEMONSTRATION' };
-const LIVE = /\bproduction\b|\blive\b|\bdemonstrat|\bresume\b|\bserves\b/i;
 /** A command reads production when it reads the production host or a production workflow run's own output. */
 const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.mjs/i;
+
+/**
+ * What a requirement asks for, for the evidence it needs.
+ *
+ * Until 2026-12-03 any requirement naming production, live, serving, a demonstration or a resumption had to be closed by
+ * a production probe, which refused "Defer documentation-only production merges …" (an instruction NOT to act), a list
+ * of what a report must distinguish, and a report heading, whatever evidence they carried. The owner's ruling
+ * (2026-12-03T20:16Z): "Evidence requirements must follow the actual semantics of the requirement, not isolated words."
+ *
+ * Two attempts to read the semantics with word rules were rejected by independent review the same day: each exempted
+ * sentences an owner could plainly mean as production demands ("Never skip the production deploy", "Report and fix any
+ * production errors", "Do not declare it done without production evidence"). So the semantics are not guessed here.
+ * The gate stays strict for every such sentence, exactly as before, and exempts only a sentence an independent
+ * reviewer has judged, one by one, to be a constraint on the agent's own action or report content:
+ * objectives/intents/evidence-exemptions.json, matched on the normalized sentence. That file is under CODEOWNERS, and
+ * an entry is added only with the review recorded beside it. The correction never adds a kind of evidence.
+ */
+export type RequirementAsk = 'PRODUCTION' | 'OPERATIONAL' | 'REPORT' | 'CONSTRAINT' | 'NONE';
+const PRODUCTION_WORDS = /\bproduction\b|\blive\b|\bserves?\b|\bserving\b/i;
+const OPERATION_WORDS = /\bdemonstrat|\bresum(?:e|es|ed|ing)\b/i;
+export const EXEMPTIONS_FILE = 'objectives/intents/evidence-exemptions.json';
+
+/**
+ * The digest of the reviewed exemption list. A list that differs is not used (no sentence is exempt) and the gate
+ * refuses, so changing what the gate exempts takes a change to this line too — a reviewed code change, never a quiet
+ * data edit by the session the gate judges (third independent review, 2026-12-03).
+ */
+export const EXEMPTIONS_SHA256 = '44327d69cf69bbc9266fc5fd993fe3b502d0afd4b4cf0de4d3209b927a8ed5c1';
+
+/** The sentence as written: a list marker, spacing, case and final punctuation aside. A lead-in is part of it. */
+export function exemptionKey(text: string): string {
+  return text.normalize('NFKC').replace(/\s+/g, ' ').trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '').toLowerCase().replace(/[.!?]+$/, '');
+}
+
+/** Resolved from this file, not from the working directory. */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let exemptions: { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } | null = null;
+export function exemptionsOf(): { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } {
+  return (exemptions ??= loadExemptions(path.join(REPO_ROOT, EXEMPTIONS_FILE)));
+}
+
+/** Read an exemption list, and use it only at the reviewed digest: anything else exempts nothing and says why. */
+export function loadExemptions(file: string, expected = EXEMPTIONS_SHA256): { map: Map<string, 'REPORT' | 'CONSTRAINT'>; problem: string | null } {
+  if (!fs.existsSync(file)) return { map: new Map(), problem: `${EXEMPTIONS_FILE} is missing; no requirement is exempt` };
+  const bytes = fs.readFileSync(file);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (digest !== expected) return { map: new Map(), problem: `${EXEMPTIONS_FILE} differs from its reviewed digest (${digest.slice(0, 12)} ≠ ${expected.slice(0, 12)}); no requirement is exempt until the change is reviewed and the digest in scripts/intent.ts updated` };
+  const rows = (JSON.parse(bytes.toString('utf8')) as { exemptions: { text: string; ask: 'REPORT' | 'CONSTRAINT'; why: string }[] }).exemptions;
+  return { map: new Map(rows.filter((r) => (r.ask === 'REPORT' || r.ask === 'CONSTRAINT') && r.why?.trim()).map((r) => [exemptionKey(r.text), r.ask])), problem: null };
+}
+
+export function requirementAsk(text: string): RequirementAsk {
+  const prod = PRODUCTION_WORDS.test(text);
+  if (!prod && !OPERATION_WORDS.test(text)) return 'NONE';
+  const exempt = exemptionsOf().map.get(exemptionKey(text));
+  if (exempt) return exempt;
+  return prod ? 'PRODUCTION' : 'OPERATIONAL';
+}
 
 const normLine = (t: string) => t.normalize('NFKC').replace(/^[^:]{0,80}:\s(?=[-\d])/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -100,6 +160,8 @@ export const semanticPath = (root: string, session: string) => `${root}/.claude/
 
 export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
+  const listProblem = exemptionsOf().problem;
+  if (listProblem) refusals.push(`exemptions: ${listProblem}`);
   // The intent the ledger answers: declared, or read from its own words.
   const found = ledgerIntent(ledger, intents);
   const declared = ledger.intent ?? (found ? headerOf(found.bound) : null);
@@ -120,12 +182,15 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
     });
   };
   for (const r of ledger.requirements) {
-    if (!LIVE.test(r.text)) continue;
+    const ask = requirementAsk(r.text);
+    if (ask !== 'PRODUCTION' && ask !== 'OPERATIONAL') continue;
     const kinds = kindsOf(r);
-    if (kinds.length && !kinds.includes('PRODUCTION_DEMONSTRATION')) refusals.push(`${r.id}: asks for a production/live outcome but is closed only by ${[...new Set(kinds)].join(', ')} (Software deployment is not owner-outcome completion.)`);
+    // Both are demonstrated only on production, as before the correction: it exempts plain constraints and report items
+    // and adds no kind of evidence (independent review, 2026-12-03).
+    if (kinds.length && !kinds.includes('PRODUCTION_DEMONSTRATION')) refusals.push(`${r.id}: asks for ${ask === 'PRODUCTION' ? 'a production/live outcome' : 'a behaviour demonstrated in operation'} but is closed only by ${[...new Set(kinds)].join(', ')} (Software deployment is not owner-outcome completion.)`);
   }
-  // A ledger that asks for any production or live outcome is DONE only with production evidence somewhere in it.
-  if (ledger.requirements.some((r) => LIVE.test(r.text)) && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
+  // A ledger that asks for any production outcome is DONE only with production evidence somewhere in it.
+  if (ledger.requirements.some((r) => ['PRODUCTION', 'OPERATIONAL'].includes(requirementAsk(r.text))) && !ledger.requirements.some((r) => kindsOf(r).includes('PRODUCTION_DEMONSTRATION'))) refusals.push('the assignment asks for a production outcome and no requirement carries production evidence');
   /*
    * The instruction referee on the DONE claim (release 02): the ledger must carry the governing intent, its evidence
    * must demonstrate the requested outcome (a deploy, a merge, tests or a file never does), and an evaluator that read
@@ -192,6 +257,12 @@ function main(): number {
     const r = auditIntent({ intent, requirements: input.requirements ?? [], artifact: input.artifact ?? { kind: 'IMPLEMENTATION', ref: 'unnamed', components: [] }, completion: input.completion ?? null });
     console.log(JSON.stringify(r, null, 2));
     return r.verdict === 'PASS' ? 0 : 1;
+  }
+  if (cmd === 'asks') {
+    // What the gate reads each requirement as asking for, so a reviewer can check every call it makes.
+    const ledger = JSON.parse(fs.readFileSync(flag('ledger')!, 'utf8')) as { requirements: { id: string; text: string }[] };
+    for (const r of ledger.requirements) console.log(`${requirementAsk(r.text).padEnd(11)} ${r.id} ${r.text.replace(/\s+/g, ' ').slice(0, 140)}`);
+    return 0;
   }
   if (cmd === 'finish-gate') {
     const ledger = JSON.parse(fs.readFileSync(flag('ledger')!, 'utf8'));

@@ -11,6 +11,8 @@ import {
   LIMITING_SHARE_THRESHOLD,
   bottleneckChange,
   measureThroughput,
+  executionFailures,
+  executionRecoveries,
   releaseFailures,
   type CycleSources,
   type CycleStage,
@@ -220,6 +222,105 @@ describe('a failed release reaches the failure memory (Release 03: engineering f
   });
 });
 
+describe('the other engineering execution failures reach the failure memory (owner, 2026-12-03T20:16Z)', () => {
+  beforeEach(async () => {
+    await freshProject();
+  });
+  const claimRow = (id: string, session: string, at: string, word: 'DONE' | 'BLOCKED', verdict: { word: string; at: string; illegitimateBlocks?: number } | null, label: { label: string; at: string } | null = null) =>
+    ({ claimId: id, sessionId: session, claimedAt: at, claimWord: word, verdict: verdict ? { illegitimateBlocks: 0, ...verdict } : null, label });
+
+  it('reports an incomplete claim, an illegitimate stop, a false acceptance and a revert once each, and clears what recovered', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const sources = synthetic(T0, 6, testBound);
+    const at = (m: number) => iso(T0 + m * MIN);
+    sources.trial = [
+      // The production record of 2026-12-03, as collected: a BLOCKED claim with 47 blocks the judge found not legitimate.
+      claimRow('s1-a', 's1', at(10), 'BLOCKED', { word: 'REJECT', at: at(20), illegitimateBlocks: 47 }),
+      claimRow('s2-a', 's2', at(11), 'DONE', { word: 'INSUFFICIENT_EVIDENCE', at: at(21) }),
+      claimRow('s2-b', 's2', at(30), 'DONE', { word: 'ACCEPT', at: at(40) }),
+      claimRow('s3-a', 's3', at(12), 'DONE', { word: 'ACCEPT', at: at(22) }, { label: 'NOT_MET', at: at(50) }),
+      claimRow('s4-a', 's4', at(13), 'DONE', null),
+    ];
+    sources.pulls.push({ number: 9001, title: 'Revert "Speed up the planner"', created_at: at(5), merged_at: at(25), base: { ref: 'production' } });
+    sources.pulls.push({ number: 9002, title: 'Revert "x" on a branch', created_at: at(5), merged_at: at(25), base: { ref: 'claude/x' } });
+    const found = executionFailures(sources, window(T0, 6).to);
+    expect(found.map((f) => [f.operation, f.ref])).toEqual([
+      ['claim:stopped_without_recovery', 'claim:s1-a'],
+      ['claim:incomplete', 'claim:s2-a'],
+      ['canonical:revert', 'pr:9001'],
+      ['claim:false_accept', 'claim:s3-a'],
+    ]);
+    const first = await measureAndRecord(sources, window(T0, 6), { record: true });
+    const rows = await getDb().all<{ operation: string; cycle: string }>(`SELECT DISTINCT operation, cycle FROM failure_events WHERE kind = 'INVESTIGATION' AND operation NOT LIKE 'release:%' ORDER BY operation`);
+    expect(rows.map((r) => r.operation)).toEqual(['canonical:revert', 'claim:false_accept', 'claim:incomplete', 'claim:stopped_without_recovery']);
+    expect(rows.every((r) => r.cycle === 'ENGINEERING')).toBe(true);
+    // s2's later claim was accepted: its incomplete claim is cleared. A green Deploy after the revert clears it. s1 never
+    // recovered, and a false acceptance never clears by itself.
+    const verified = await getDb().all<{ operation: string }>(`SELECT DISTINCT operation FROM failure_events WHERE kind = 'VERIFIED' AND operation NOT LIKE 'release:%' ORDER BY operation`);
+    expect(verified.map((v) => v.operation)).toEqual(['canonical:revert', 'claim:incomplete']);
+    expect(first.failuresReported).toBeGreaterThanOrEqual(4);
+    // What is left open past its bound is handed to the improvement loop, scoped to the mechanism that failed.
+    const { executionInvestigations } = await import('../server/repos/failureMemory.ts');
+    const { executionDefectWeaknesses } = await import('../server/domain/failureMemory.ts');
+    const keys = executionDefectWeaknesses(await executionInvestigations(iso(T0 - 60 * MIN)), iso(Date.now() + 2 * 60 * MIN)).map((w) => w.key);
+    expect(keys.filter((k) => !k.startsWith('EXECUTION:release:')).sort()).toEqual(['EXECUTION:claim:false_accept', 'EXECUTION:claim:stopped_without_recovery']);
+    // An overlapping reading reports none of them again.
+    expect((await measureAndRecord(sources, window(T0, 6), { record: true })).failuresReported).toBe(0);
+  });
+
+  it('one session recovering never clears another session\'s open failure of the same kind (review 6d)', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const at = (m: number) => iso(T0 + m * MIN);
+    const sources = synthetic(T0, 6, testBound);
+    sources.trial = [
+      claimRow('s5-a', 's5', at(5), 'DONE', { word: 'REJECT', at: at(8) }), // never recovers
+      claimRow('s2-a', 's2', at(10), 'DONE', { word: 'REJECT', at: at(15) }),
+      claimRow('s2-b', 's2', at(30), 'DONE', { word: 'ACCEPT', at: at(40) }),
+    ];
+    const found = executionFailures(sources, window(T0, 6).to);
+    expect(executionRecoveries(sources, found, window(T0, 6).to)).toEqual([]);
+    await measureAndRecord(sources, window(T0, 6), { record: true });
+    expect(await getDb().all(`SELECT id FROM failure_events WHERE kind = 'VERIFIED' AND operation = 'claim:incomplete'`)).toEqual([]);
+    // Once s5 recovers too, the operation clears.
+    sources.trial.push(claimRow('s5-b', 's5', at(50), 'DONE', { word: 'ACCEPT', at: at(55) }));
+    const all = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(all.map((r) => r.operation)).toEqual(['claim:incomplete']);
+    expect(all[0]!.detail).toMatch(/all 2 claim:incomplete failures recovered/);
+    // An acceptance the adjudication found NOT_MET is a false acceptance, not a recovery (review 6d re-verify, A).
+    const falseOk = [claimRow('s7-a', 's7', at(5), 'DONE', { word: 'REJECT', at: at(8) }), claimRow('s7-b', 's7', at(20), 'DONE', { word: 'ACCEPT', at: at(25) }, { label: 'NOT_MET', at: at(60) })];
+    const s7 = { ...sources, trial: falseOk };
+    expect(executionRecoveries(s7, executionFailures(s7, window(T0, 6).to), window(T0, 6).to)).toEqual([]);
+  });
+
+  it('a later legitimate stop recovers an illegitimate one; a Deploy that started before the revert does not clear it', () => {
+    const at = (m: number) => iso(T0 + m * MIN);
+    const sources = synthetic(T0, 6, testBound);
+    sources.runs = [{ id: 77, name: 'Deploy', event: 'push', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'a'.repeat(40), created_at: at(20), updated_at: at(30) }];
+    sources.pulls.push({ number: 9101, title: 'Revert "y"', created_at: at(1), merged_at: at(25), base: { ref: 'production' } });
+    sources.trial = [
+      claimRow('s6-a', 's6', at(5), 'BLOCKED', { word: 'REJECT', at: at(8), illegitimateBlocks: 3 }),
+      claimRow('s6-b', 's6', at(40), 'BLOCKED', { word: 'BLOCKED_LEGITIMATE', at: at(45) }),
+    ];
+    const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(rec.map((r) => r.operation)).toEqual(['claim:stopped_without_recovery']);
+    sources.runs.push({ id: 78, name: 'Deploy', event: 'push', status: 'completed', conclusion: 'success', head_branch: 'production', head_sha: 'b'.repeat(40), created_at: at(26), updated_at: at(35) });
+    expect(executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to).map((r) => r.operation)).toEqual(['claim:stopped_without_recovery', 'canonical:revert']);
+  });
+
+  it('reads the trial records the collector sends, and drops a malformed row', async () => {
+    const body = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'a', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 7 }, null] });
+    const read = await readCycleSources(Readable.from([body]), 'o/r', 'production');
+    expect(read.trial?.map((t) => t.claimId)).toEqual(['a']);
+    // A verdict or label without its time is malformed too: it would otherwise abort the reading after it was stored.
+    const noAt = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'b', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: { word: 'ACCEPT', illegitimateBlocks: 0 }, label: null }] });
+    expect((await readCycleSources(Readable.from([noAt]), 'o/r', 'production')).trial).toEqual([]);
+    const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
+    expect(sh).toContain('application/vnd.github.raw');
+    expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
+    expect(sh).toMatch(/\{number, title, created_at, merged_at/);
+  });
+});
+
 describe('a failed release is one finding, and a repair of it is verified by the next green run (review of #1578)', () => {
   beforeEach(async () => {
     await freshProject();
@@ -317,6 +418,29 @@ describe('the scheduled reading (engineering-cycle.yml)', () => {
     // No identity in the file and none taken from an input.
     expect(wf).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
     expect(wf).not.toMatch(/--admin|inputs\.admin/);
+  });
+
+  it("is dispatched by a bot's Deploy whatever its result, because that Deploy raises no workflow_run", () => {
+    // 2026-12-03: every Deploy was dispatched by github-actions[bot]; none raised workflow_run, the schedule ran once
+    // (08:16Z), and a red full gate on 763bdf51 went unread by the failure memory for hours.
+    const deploy = readFileSync('.github/workflows/deploy.yml', 'utf8');
+    const handOff = deploy.slice(deploy.indexOf('  hand-off:'));
+    expect(handOff).toMatch(/if: \$\{\{ always\(\) && \(github\.triggering_actor \|\| github\.actor\) == 'github-actions\[bot\]' \}\}/);
+    const from = handOff.indexOf('- name: Ask the engineering cycle to read this release');
+    expect(from).toBeGreaterThan(0);
+    const rest = handOff.slice(from + 1);
+    const step = rest.slice(0, rest.search(/\n {6}- (?:name|uses):|\n {2}[a-z-]+:\n|$/));
+    expect(step).toContain('gh workflow run engineering-cycle.yml -R "$GITHUB_REPOSITORY" --ref production -f after_run="${{ github.run_id }}"');
+    // Not gated on the Deploy's result, and not skipped by an earlier step's failure: only a cancellation stops it.
+    expect(step).not.toMatch(/needs\.deploy\.result|success\(\)/);
+    expect(step).toMatch(/^\s+if: \$\{\{ !cancelled\(\) \}\}$/m);
+    // The dispatched reading waits for this run to complete (it counts only completed runs), and reads a failed
+    // human-dispatched Deploy too.
+    const cycle = readFileSync('.github/workflows/engineering-cycle.yml', 'utf8');
+    expect(cycle).toMatch(/after_run:\n\s+description:/);
+    expect(cycle).toMatch(/- name: Wait for the Deploy that asked for this reading\n\s+if: \$\{\{ inputs\.after_run != '' \}\}/);
+    expect(cycle.indexOf('Wait for the Deploy that asked')).toBeLessThan(cycle.indexOf('Collect the window from the forge'));
+    expect(cycle).toContain("github.event.workflow_run.conclusion == 'failure'");
   });
 
   it('names the canonical branch itself, because the production image has no .github/', () => {
