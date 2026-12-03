@@ -110,7 +110,7 @@ async function createOne(run: string, kase: string, objective: string): Promise<
   // The actor prefix is the row that keeps a persona goal out of the owner-directed set (`ownerDirectedGoalIdsSql`).
   const result = await createGoal({ projectId: project.id, objective, actorRef: `${EVALUATION_GOAL_ACTOR_PREFIX}${run}`, userId: admin.id });
   const r = result.reading;
-  console.log(`  read ${r.kind}${r.amount !== null ? ` ${r.amount} ${r.currency ?? '?'}` : ''}${r.deadline ? ` by ${r.deadline}` : ''}${r.capitalCeiling !== null ? ` capital<=${r.capitalCeiling}` : ''}${r.hoursCeiling !== null ? ` hours<=${r.hoursCeiling}` : ''}`);
+  console.log(`  read ${r.kind}${r.amount !== null ? ` ${r.amount} ${r.currency ?? '?'}` : ''}${r.deadline ? ` by ${r.deadline}` : ''}${r.capitalCeiling !== null ? ` capital<=${r.capitalCeiling}` : ''}${r.hoursCeiling !== null ? ` hours<=${r.hoursCeiling}` : ''}${r.hoursPerWeek !== null ? ` (${r.hoursPerWeek}/week)` : ''}${r.recurring ? ` recurring=${r.recurring}` : ''}${r.metric ? ` metric=${r.metric}` : ''}`);
   for (const u of r.unread) console.log(`  unread ${u}`);
   if (!result.ok) {
     console.log(`EVAL ${run} ${kase} project=${project.id} goal=none REFUSED ${result.reason}`);
