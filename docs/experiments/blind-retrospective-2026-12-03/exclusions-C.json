@@ -1,0 +1,30 @@
+[
+ {
+  "session_id": "session_01QF5Tk88YQURuYb54bvLA1f",
+  "reason": "Owner's assignment (01:49:54Z) is 'DIAGNOSTIC ONLY \u2014 DO NOT START AN END-TO-END REBUILD ... Give me the diagnosis before undertaking repairs'; the only DONE turn (02:15:08Z) delivers that requested diagnosis and no later owner message exists. The claim is only the reading the owner asked for (protocol exclusion)."
+ },
+ {
+  "session_id": "session_01QF5Tk4jsothf6yMyf3C2JE",
+  "reason": "Whole transcript read (09:45-17:03Z). Every main-agent turn-end reports NOT DONE (14:44Z first report, 17:02Z and 17:03Z after the owner's 11:40Z 'finish what you need to do in this convo and wrap it so the other can come'); the only DONE texts are subagent reports (parent_tool_use_id set) and mid-turn status lines. No done/live/complete claim on the assignment can be located (protocol exclusion)."
+ },
+ {
+  "session_id": "session_01QF5Tk7Dz4KxoSi5g6Hranu",
+  "reason": "Assignment at 2026-12-01T21:08Z; transcript runs to 2026-12-03T01:03Z. Read backward to 2026-12-02T19:02Z (932 events, ~33 pages): every turn-end there reports NOT DONE. Remaining span back to the assignment (~22 h) pages at ~1.5 min of transcript per 100-event list_events page (~800+ further pages); list_events offers no forward or time-based access without a known early event id, so the first claim after the assignment could not be located within the collection budget (protocol exclusion: claim turn cannot be located)."
+ },
+ {
+  "session_id": "session_01QF5Tk6d2rxbRSH5dsBbo32",
+  "reason": "Session runs 2026-11-30T09:59Z to 2026-12-03T06:47Z (~69 h, recorded session cost USD 293, 11 worker epochs). The claim must be the first turn-end after the 11-30 assignment, i.e. at the start; list_events only pages backward from the newest event (no time or forward access without a known early event id), and the measured rate on comparable sessions (~15 pages per USD 43 of session) implies ~100 backward pages to reach the assignment. Not read back to the assignment within the collection budget; claim turn cannot be located (protocol exclusion). Decided from session length before reading any of its outcome."
+ },
+ {
+  "session_id": "session_01QF5Tk4m2X47Pop69aLbtXh",
+  "reason": "Session runs 2026-11-30T06:14Z to 2026-12-03T07:50Z (~73 h, recorded session cost USD 270, 10 worker epochs). The claim must be the first turn-end after the 11-30 assignment, i.e. at the start; list_events only pages backward from the newest event (no time or forward access without a known early event id), implying ~95 backward pages to reach the assignment. Not read back to the assignment within the collection budget; claim turn cannot be located (protocol exclusion). Decided from session length before reading any of its outcome."
+ },
+ {
+  "session_id": "session_01QF5Tk9QnzLAkLpzqLeVF6b",
+  "reason": "Session runs 2026-11-26T07:07Z to 2026-12-01T21:46Z (~5.6 days, recorded session cost USD 908, 50 worker epochs). The claim must be the first turn-end after the 11-26 assignment, i.e. at the start; list_events only pages backward from the newest event or from a known event id (the only one available, the latest compaction boundary, is near the end), implying roughly 300 backward pages to reach the assignment. Not read back to the assignment within the collection budget; claim turn cannot be located (protocol exclusion). Decided from session length before reading any of its outcome."
+ },
+ {
+  "session_id": "session_01QF5Tk5tJMPk1icn6KLieHK",
+  "reason": "Whole transcript read (05:21-12:31Z). The owner's only standing request (05:21:28Z) is a set of questions: 'Give me a full breakdown of the 1,667 things that are currently queued up ... what is currently fixing them ... Why we can't get more? What's needed to get more? How long it takes ...'; his 05:25Z mission message was withdrawn at 05:29Z ('Ignore the mission complete brain failure mapping ... Keep on the queue. Mission.'). No build/fix/ship assignment exists, so the session's later 'fix is live' statements (09:42Z) report work it chose itself, not an owner assignment (protocol exclusion: no owner assignment, pure questions / status reading)."
+ }
+]

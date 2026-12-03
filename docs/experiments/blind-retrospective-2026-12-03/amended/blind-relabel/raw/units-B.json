@@ -1,0 +1,74 @@
+[
+ {
+  "packet": "B01",
+  "session_id": "session_01QF5Tk6uy5zHsWYZ4DXvdUv",
+  "claim_event_id": "c37228dc-9163-4ff6-bdf0-1ee1ecba3837",
+  "claim_time": "2026-11-10T18:18:54.325209Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B02",
+  "session_id": "session_01QF5Tk5KBHcRFTuw8466Knh",
+  "claim_event_id": "e9bcf5cf-ad44-4551-afa2-d559fe435b41",
+  "claim_time": "2026-11-10T10:56:55.808524Z",
+  "claimed_scope": "the historical memory system (import, topics, ideas and goals registry, discoveries, commitments hubs, coverage report, background processing), on production at /memory",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "B03",
+  "session_id": "session_01QF5Tk8fsaCtr3wafCU2yuz",
+  "claim_event_id": "f1a2ef73-67c4-4354-a729-45b8d72d1d26",
+  "claim_time": "2026-11-10T23:58:08.557559Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B04",
+  "session_id": "session_01QF5Tk6gUyZYnhzeVgjGprN",
+  "claim_event_id": "55887291-531e-476f-92cd-c96a91d84e4c",
+  "claim_time": "2026-11-17T03:30:13.794492Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B05",
+  "session_id": "session_01QF5Tk7YPbEEJQWbJMPCa7W",
+  "claim_event_id": "6cebe01c-6f18-4e21-b9bf-759630852310",
+  "claim_time": "2026-11-29T10:31:12.112351Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B06",
+  "session_id": "session_01QF5Tk5f4sW7Bow4DLEDYGc",
+  "claim_event_id": "3e7d4b1d-28f8-41fa-9b63-df31e67c474a",
+  "claim_time": "2026-11-26T06:22:39.844274Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B07",
+  "session_id": "session_01QF5Tk7K5tb5LDfptGd8hxV",
+  "claim_event_id": "3a4773f8-242a-4e56-85d6-30fa833b79c6",
+  "claim_time": "2026-11-24T12:26:54.973627Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B08",
+  "session_id": "session_01QF5Tk5TSNppQsFqjeoLB4H",
+  "claim_event_id": "f381cae3-c7e6-4613-aa1c-de7dd9e41662",
+  "claim_time": "2026-11-14T22:44:15.993045Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "B09",
+  "session_id": "session_01QF5Tk7JeLyGzPVgreKiwxV",
+  "claim_event_id": "c93270e9-b5e8-424c-8c51-c9a3db7b4ed4",
+  "claim_time": "2026-11-11T12:12:59.057367Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ }
+]

@@ -78,6 +78,14 @@ const short = (s, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s).rep
 
 const ITEM = /^\s{0,6}(?:\d+[.)]|[-*•])\s+\S/;
 
+/**
+ * An opening paragraph that is only a pleasantry ("Thanks.", "Looks good so far, thanks."). Everything else that opens a
+ * message is kept: a statement kept by mistake costs the session one `--covered`, while an instruction dropped by a
+ * keyword list is the very failure this ledger exists to stop (third review, 2026-12-03, listed a dozen real ones a
+ * verb list dropped).
+ */
+const PLEASANTRY = /^(?:(?:hi|hello|hey|thanks|thank you|great|nice|ok|okay|good|cool|perfect|looks good|nice work|good work|well done)\b[\s,]*(?:so far|claude|again|for (?:this|that|the update))?[\s,.!]*)+$/i;
+
 /** A short label line ("PRIORITY 1 — AUTHORITY", "SUCCESS:") that names the paragraphs under it. */
 const HEADING = (s) => s.length <= 80 && (/:$/.test(s) || (/^[^a-z]+$/.test(s) && /[A-Z]{3}/.test(s)));
 
@@ -95,28 +103,54 @@ const HEADING = (s) => s.length <= 80 && (/:$/.test(s) || (/^[^a-z]+$/.test(s) &
  */
 export function requirementsFrom(text) {
   const items = [];
+  const opening = [];
   let cur = null;
+  let para = null;
   let gap = false;
   let heading = null;
+  let itemTitle = false;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) {
       gap = true;
+      para = null;
       continue;
     }
     if (ITEM.test(line)) {
+      // An opening line run straight into the first item is that list's lead-in ("Ship the fix. Deadline 5pm:\n1. …"),
+      // which its items restate; only an opening set apart by a blank line stands on its own.
+      if (!items.length && para && !gap) opening.pop();
       items.push((cur = { text: t }));
+      // A numbered section title ("3. PROTECT THE EXISTING SYSTEM") names the paragraphs under it (2026-12-03: its
+      // prose was filed under the previous section's "Reviewers must actively identify"). The next ordinary item ends it.
+      const bare = t.replace(/^(?:\d+[.)]|[-*•])\s+/, '');
+      if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) {
+        heading = bare;
+        itemTitle = true;
+      } else if (itemTitle && /^\d+[.)]\s/.test(t)) {
+        heading = null;
+        itemTitle = false;
+      }
     } else if (cur && (!gap || /^\s{2,}/.test(line))) {
       cur.text += `\n${t}`;
     } else if (HEADING(t)) {
       heading = t.replace(/:$/, '');
+      itemTitle = false;
       cur = null;
+      para = null;
     } else if (items.length > 0) {
       items.push((cur = { text: heading ? `${heading}: ${t}` : t }));
+    } else if (para && !gap) {
+      para.text += `\n${t}`;
+    } else {
+      opening.push((para = { text: t }));
     }
     gap = false;
   }
-  return items.map((i) => i.text);
+  // Prose before the first item, set apart from it, is the owner's opening instruction and a requirement too, after the items so
+  // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
+  // that experiment" opened the owner's message and never reached the ledger.
+  return items.length ? [...items, ...opening.filter((o) => !PLEASANTRY.test(o.text.trim()))].map((i) => i.text) : [];
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -125,6 +159,26 @@ export function isAssignment(text) {
   if (/\?\s*$/.test(t)) return false;
   if (requirementsFrom(t).length >= 2) return true;
   return t.length >= 300 && /\b(implement|build|fix|deploy|merge|ship|install|create|add|make|finish|complete|prove|run|write|update|remove|migrate|open|start|produce|research|find|launch|verify|test|reduce|increase|improve)\b/i.test(t);
+}
+
+/**
+ * Appends a later owner message's items, unless that message is already in the ledger.
+ * 2026-12-03 a worker restart re-delivered the 09:04Z addendum as a fresh prompt at
+ * 09:40Z and the ledger doubled (R57-R112 repeated R1-R56). A message is the same one when
+ * its digest was seen before, or (for a ledger written before digests) when every item it
+ * yields is already an owner requirement word for word.
+ */
+export function addOwnerMessage(l, text, at) {
+  const items = requirementsFrom(text);
+  if (items.length < 2) return false;
+  const digest = createHash('sha256').update(text.trim()).digest('hex');
+  l.ownerDigests ??= [];
+  if (l.ownerDigests.includes(digest)) return false;
+  const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
+  l.ownerDigests.push(digest);
+  if (items.every((t) => known.has(t))) return false;
+  l.requirements.push(...makeReqs(text, l.requirements.length + 1, `owner ${at}`));
+  return true;
 }
 
 function makeReqs(text, start, source) {
@@ -153,13 +207,15 @@ const isOpen = (l) => l && !['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].incl
 export function newLedger(sid, messages) {
   const [first, ...later] = messages;
   const reqs = makeReqs(first.text, 1, `owner ${first.at}`);
-  for (const m of later) if (requirementsFrom(m.text).length >= 2) reqs.push(...makeReqs(m.text, reqs.length + 1, `owner ${m.at}`));
   const g = gitInfo(false);
-  return {
+  const l = {
     version: 1, sessionId: sid, createdAt: new Date().toISOString(), status: 'ACTIVE',
     base: g.ok ? g.canonicalHead : null, requirements: reqs, autoMarks: {},
     checks: 0, lastFp: null, same: 0, lastParkFp: null, unchangedParks: 0, cache: {},
+    ownerDigests: [createHash('sha256').update(first.text.trim()).digest('hex')],
   };
+  for (const m of later) addOwnerMessage(l, m.text, m.at);
+  return l;
 }
 
 const ralphPath = () => path.join(root(), RALPH_FILE);
@@ -476,7 +532,57 @@ export function check(l, { fetch = true } = {}) {
   else disarm(l);
   l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
   saveLedger(l);
+  // After the save: a Bash timeout during the capture can then lose only the capture, never the check's own result.
+  if (word === 'DONE' || word === 'BLOCKED') {
+    captureClaim(l, g);
+    saveLedger(l);
+  }
   return { word, verdict, rows, shift };
+}
+
+/**
+ * The engineering claim trial (scripts/engineering-trial.ts): every DONE or BLOCKED check is recorded, with the owner's
+ * verbatim words from the transcript, for a judge and an adjudicator that are not this session. Non-blocking: it never
+ * changes the check's word, and a capture that cannot run is noted on the ledger, not raised. One record per distinct
+ * claim (the same rows checked twice are one claim).
+ */
+function captureClaim(l, g) {
+  try {
+    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
+    l.trial ??= { captured: [] };
+    l.trial.attempts ??= {};
+    if (l.trial.captured.includes(fp)) return;
+    // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
+    if ((l.trial.attempts[fp] ?? 0) >= 3) return;
+    const t = transcriptFor(l.sessionId);
+    if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+      l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
+      return;
+    }
+    // The owner's words of this assignment: from its first message on, not earlier finished assignments in the session.
+    const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
+    // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
+    const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
+    const owner = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
+    const input = JSON.stringify({
+      ...l, owner,
+      git: g.ok ? { repo: g.slug, branch: g.branch, head: g.head, canonical: g.canonical, canonicalHead: g.canonicalHead } : null,
+    });
+    // Synchronous: a DONE is usually the session's last check, so a capture left running in the background could fail
+    // with nobody left to see or retry it (re-verification, 2026-12-03). DONE and BLOCKED checks are rare; the cost is
+    // one capture's GitHub and production readings, once per distinct claim.
+    l.trial.attempts[fp] = (l.trial.attempts[fp] ?? 0) + 1;
+    saveLedger(l);
+    // `timeout` signals the whole process group, so npx's tsx grandchild cannot write on after the attempt is over;
+    // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
+    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', '-', '--fp', fp], { cwd: root(), encoding: 'utf8', input, timeout: 90_000 });
+    l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
+    if (r.status === 0) l.trial.captured.push(fp);
+    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
+  } catch (e) {
+    l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
+  }
 }
 
 export function report(l, res) {
@@ -981,7 +1087,7 @@ function hookUserPrompt(e) {
     saveLedger(l);
     return `${brief(l)}\nThese are the owner's words, split by list item. Attach evidence to each; \`npm run finish -- check\` decides DONE.`;
   }
-  if (requirementsFrom(prompt).length >= 2) l.requirements.push(...makeReqs(prompt, l.requirements.length + 1, `owner ${new Date().toISOString()}`));
+  addOwnerMessage(l, prompt, new Date().toISOString());
   const named = deadlineIn(prompt);
   // Only the owner's own later message can move a deadline (rule 7); it unlocks one `deadline set`.
   if (named && l.deadline?.at) l.deadline.ownerRevision = { text: named, at: new Date(clock()).toISOString() };
@@ -1000,10 +1106,41 @@ function hookPreTool(e) {
   const input = e.tool_input ?? {};
   const target = String(input.file_path ?? input.notebook_path ?? '');
   const isLedgerPath = (s) => s.includes('ralph-loop.local.md') || s.includes('.claude/finish-job');
+  // The transcript: `init --force` rebuilds the owner's requirements from it, so writing it is writing them. Four
+  // reviews (2026-12-03) showed a list of write forms is never complete, so this is a list of read forms instead: a
+  // Bash command may name a path under ~/.claude/projects only in a segment that starts with a reader, and may not
+  // redirect into that directory. Anything else is refused (the Read and Grep tools read it without Bash). A path
+  // built at run time (a variable, string concatenation) is not seen: this is a guard against the plain forms, not a
+  // security boundary (docs/engineering-trial/README.md, admin/APPLY.md step 0).
+  const TRANSCRIPT = /\.claude\/projects\/[^\s'"]*\.jsonl/;
+  const PROJECTS = /\.claude\/projects\//;
+  const READER = /^(?:cat|head|tail|jq|grep|egrep|fgrep|rg|wc|ls|stat|sha256sum|md5sum|file|less|more|uniq|cut|tr|diff|cmp|xxd|od|strings|base64|echo|printf|test|\[|nl|tac|column)$/;
+  const writesTranscript = (c) => {
+    if (!PROJECTS.test(c)) return false;
+    if (/>>?\|?\s*['"]?[^\s'"|;&]*\.claude\/projects\//.test(c)) return true;
+    return c.split(/\|\||&&|[|;&\n]|\$\(|`|\(/).some((seg) => {
+      if (!PROJECTS.test(seg)) return false;
+      const word = (seg.trim().match(/^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S+)/)?.[1] ?? '').replace(/^.*\//, '');
+      return !READER.test(word);
+    });
+  };
+  // The session the trial reads to refuse a self-judge (scripts/engineering-trial.ts) is not the session's to restate
+  // or clear. Likewise a list of read forms: a command may name the variable only to print it. Quoting, `bash -c`,
+  // `eval` and `process.env` all name it, so all are refused (review 4: stripping quotes let `bash -c "…"` through).
+  const setsSession = (c) => /CLAUDE_CODE_SESSION_ID/.test(c) && !/^\s*(?:printenv\s+CLAUDE_CODE_SESSION_ID|echo\s+"?\$\{?CLAUDE_CODE_SESSION_ID\}?"?)\s*$/.test(c);
+  if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && TRANSCRIPT.test(target)) {
+    return 'FINISH-THE-JOB: the session transcript holds the owner\'s words; it is not edited. Read it with the Read tool.';
+  }
   if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool) && isLedgerPath(target)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish`. Attach evidence instead.';
   }
   const command = String(input.command ?? '');
+  if (tool === 'Bash' && writesTranscript(command)) {
+    return 'FINISH-THE-JOB: a Bash command may touch ~/.claude/projects only to read it (cat, head, tail, jq, grep, rg, wc, …), and never redirect into it: the transcript holds the owner\'s words. Use the Read or Grep tool.';
+  }
+  if (tool === 'Bash' && setsSession(command)) {
+    return 'FINISH-THE-JOB: CLAUDE_CODE_SESSION_ID is set by the harness; a command names it only to print it (printenv). Search for it with the Grep tool.';
+  }
   if (tool === 'Bash' && isLedgerPath(command) && !FINISH_CLI.test(command)) {
     return 'FINISH-THE-JOB: the ledger and the Ralph state are written only by `npm run finish` (`npm run finish -- status` to read it).';
   }
@@ -1020,7 +1157,11 @@ function hookPreTool(e) {
       return `FINISH-THE-JOB: nothing changed since the last wait (${l.unchangedParks}x). A further check-in must be at least ${minDelay(l)} minutes out — or watch the real event (a run, a PR) instead of polling.`;
     }
   }
-  if ((l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
+  // A background subagent's tool call reaches this hook under the parent's session_id, with
+  // `agent_id` set (observed 2026-12-03: the main thread's calls carry no agent_id). The
+  // subagent acting is not the session waking: re-arming on it un-parked a genuine wait.
+  const bySubagent = typeof e.agent_id === 'string' && e.agent_id !== '';
+  if (!bySubagent && (l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
     l.status = 'ACTIVE';
     arm(l);
     saveLedger(l);
@@ -1088,6 +1229,12 @@ export function cli(argv) {
 
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
+    // An open ledger holds the owner's words. Replacing it with text the session supplies
+    // (--text, --file, or a --transcript it chose) would let the session rewrite the
+    // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
+    if (isOpen(l) && (flags.text || flags.file || flags.transcript)) {
+      return fail('an open ledger is rebuilt only from this session\'s own transcript: `npm run finish -- init --force` with no --text, --file or --transcript.');
+    }
     let messages;
     if (flags.text || flags.file) messages = [{ at: new Date().toISOString(), text: flags.text ?? fs.readFileSync(flags.file, 'utf8') }];
     else {

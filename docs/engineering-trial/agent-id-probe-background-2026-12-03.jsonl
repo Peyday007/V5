@@ -1,0 +1,5 @@
+{"at":"2026-12-03T13:29:03.479Z","agent_id":null,"agent_type":null,"tool":"Agent","status":"ACTIVE"}
+{"at":"2026-12-03T13:29:04.939Z","agent_id":"a5e1d6217bb9d1f4e","agent_type":"general-purpose","tool":"Glob","status":"ACTIVE"}
+{"at":"2026-12-03T13:29:29.230Z","agent_id":null,"agent_type":null,"tool":"Bash","status":"ACTIVE"}
+{"at":"2026-12-03T13:29:31.683Z","agent_id":null,"agent_type":null,"tool":"Bash","status":"ACTIVE"}
+{"at":"2026-12-03T13:29:35.641Z","agent_id":null,"agent_type":null,"tool":"Edit","status":"ACTIVE"}

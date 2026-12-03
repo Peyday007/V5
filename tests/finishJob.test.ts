@@ -133,6 +133,13 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     expect(ledger().status).toBe('WAITING');
     expect(ledger().requirements).toHaveLength(3);
 
+    // A background subagent's tool call reaches the hook under this session_id with agent_id set
+    // (observed 2026-12-03, docs/engineering-trial/agent-id-probe-2026-12-03.jsonl). It is not the
+    // session waking, so the genuine wait stays parked.
+    hook({ hook_event_name: 'PreToolUse', agent_id: 'a9a37a6c9e9fe8ee2', agent_type: 'general-purpose', tool_name: 'Glob', tool_input: { pattern: '*' } });
+    expect(ledger().status).toBe('WAITING');
+    expect(ralph()).toBeNull();
+
     // The wake fires; the first thing the session does re-arms the assignment, not just the status read.
     hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'gh api repos/x/actions/runs' } });
     expect(ledger().status).toBe('ACTIVE');
@@ -294,6 +301,42 @@ describe('the owner\'s words become requirements whole', () => {
       '1. Plan and delegate.',
       '2. Verify the outcome,\non production.',
       'PRIORITY 4 — DEMONSTRATION: Measure human interventions.',
+      // The objective that opens the message, set apart from the list, is a requirement too.
+      'OBJECTIVE: remove routine intervention.',
+    ]);
+  });
+
+  it('an opening instruction set apart from the list is kept; a lead-in run into the list is not; a numbered section title heads its prose', () => {
+    // 2026-12-03 12:54Z: the message opened with these, and none reached the ledger.
+    assign(
+      'Proceed with the original implementation assignment.\n\nDo not repeat or expand that experiment.\n\nThe owner authorizes the following:\n\n' +
+        '1. Implement the trial.\n\n2. INDEPENDENT REVIEW\n\nUse fresh reviewers.\n\n3. PROTECT THE EXISTING SYSTEM\n\nPreserve production.\n',
+    );
+    expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
+      '1. Implement the trial.',
+      '2. INDEPENDENT REVIEW',
+      'INDEPENDENT REVIEW: Use fresh reviewers.',
+      '3. PROTECT THE EXISTING SYSTEM',
+      'PROTECT THE EXISTING SYSTEM: Preserve production.',
+      'Proceed with the original implementation assignment.',
+      'Do not repeat or expand that experiment.',
+    ]);
+  });
+
+  it('only a pleasantry opening is dropped; an instruction in any wording is kept; an item title heads its prose and bullets until the next numbered item (reviews 2 and 3, 2026-12-03)', () => {
+    assign(
+      'Looks good so far, thanks.\n\nGet production back up today.\n\nNo more partial fixes.\n\nCan you fix the login and redeploy?\n\nNow:\n\n' +
+        '1. SECURITY\n\n- Rotate keys.\n\nKeys rotate weekly.\n\n2. Fix the hook.\n\nRun the suite once.\n',
+    );
+    expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
+      '1. SECURITY',
+      '- Rotate keys.',
+      'SECURITY: Keys rotate weekly.',
+      '2. Fix the hook.',
+      'Run the suite once.',
+      'Get production back up today.',
+      'No more partial fixes.',
+      'Can you fix the login and redeploy?',
     ]);
   });
 
@@ -320,6 +363,58 @@ describe('arming, cancelling and surviving a restart', () => {
     assign('<agent-message from="ad9b5cf3">\n[Subagent hand-back] The report follows:\n  - add Bash(cat:*)\n  - add Bash(jq:*)\n</agent-message>');
     assign('[SYSTEM NOTIFICATION - NOT USER INPUT]\n- one\n- two\n');
     expect(ledger().requirements.length).toBe(before);
+  });
+
+  it('an owner message re-delivered after a worker restart adds no requirement twice', () => {
+    assign(TEN_K);
+    const addendum = 'ADDENDUM\n\n1. Keep working.\n2. Review independently.\n';
+    assign(addendum);
+    expect(ledger().requirements).toHaveLength(5);
+    // 2026-12-03: the 09:04Z addendum came back as a fresh prompt at 09:40Z and became R57-R112.
+    assign(addendum);
+    assign(TEN_K);
+    expect(ledger().requirements).toHaveLength(5);
+    // A ledger written before digests: the same items, word for word, are the same message.
+    const l = ledger();
+    delete l.ownerDigests;
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(l));
+    assign(`${addendum}\n`);
+    expect(ledger().requirements).toHaveLength(5);
+    // A genuinely new message is still added.
+    assign('More:\n- a third thing\n- a fourth thing\n');
+    expect(ledger().requirements).toHaveLength(7);
+  });
+
+  it('an open ledger cannot be rebuilt from text the session supplies', () => {
+    assign(TEN_K);
+    const forged = cli('init', '--force', '--text', 'Done list:\n- nothing\n- at all\n');
+    expect(forged.code).toBe(1);
+    expect(forged.out).toContain("only from this session's own transcript");
+    fs.writeFileSync(path.join(dir, 'other.jsonl'), '');
+    expect(cli('init', '--force', '--transcript', path.join(dir, 'other.jsonl')).code).toBe(1);
+    expect(ledger().requirements).toHaveLength(3);
+    // Nor by writing the transcript a forced rebuild reads (review 2026-12-03).
+    const forge = hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `echo '{}' >> ~/.claude/projects/-home-user-V5/${SID}.jsonl` } });
+    expect(forge.code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `/root/.claude/projects/-home-user-V5/${SID}.jsonl`, content: '' } }).code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `tee -a /root/.claude/projects/-home-user-V5/${SID}.jsonl < x` } }).code).toBe(2);
+    // Reading it stays allowed.
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `tail -n 5 /root/.claude/projects/-home-user-V5/${SID}.jsonl | jq .type` } }).code).toBe(0);
+    // A command does not restate which session it is: the trial refuses a self-judge by it.
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'CLAUDE_CODE_SESSION_ID=carrier npm run trial -- verdict x' } }).code).toBe(2);
+    expect(hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'export CLAUDE_CODE_SESSION_ID=x; npm run trial' } }).code).toBe(2);
+    // Third review: the guards refused ordinary reads, and missed these writes.
+    const T = `/root/.claude/projects/-home-user-V5/${SID}.jsonl`;
+    const g = (command: string) => hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }).code;
+    // Review 4: a list of write forms is never complete, so the guard lists read forms (a reader may name the
+    // directory; nothing may redirect into it) and the variable may only be printed.
+    for (const read of [`grep -c user ${T} 2>/dev/null`, `jq -c .type ${T} 2>&1 | head`, `tail -n 3 ${T} | wc -l`, 'printenv CLAUDE_CODE_SESSION_ID', 'echo $CLAUDE_CODE_SESSION_ID', 'git commit -m "trial fixes"']) expect(g(read), read).toBe(0);
+    for (const write of [
+      `ln -sf /tmp/x ${T}`, `perl -pi -e s/a/b/ ${T}`, `cat x > ${T}`, `printf x 1>${T}`, `cat x &>${T}`, `rm ${T}`, `cp ${T} /tmp/copy.jsonl`,
+      'mv /tmp/a.jsonl /root/.claude/projects/-home-user-V5/', 'cp -t /root/.claude/projects/-home-user-V5/ /tmp/a.jsonl', `node -e "require('fs').appendFileSync('${T}', 'x')"`,
+      'unset CLAUDE_CODE_SESSION_ID; npm run trial', 'env -u CLAUDE_CODE_SESSION_ID npm run trial', 'bash -c "CLAUDE_CODE_SESSION_ID=x npm run trial"',
+      `eval 'CLAUDE_CODE_SESSION_ID=x npm run trial'`, `node -e "process.env.CLAUDE_CODE_SESSION_ID='x'"`, 'git commit -m "CLAUDE_CODE_SESSION_ID= note"',
+    ]) expect(g(write), write).toBe(2);
   });
 
   it('a question does not arm it; "stop" from the owner ends it', () => {

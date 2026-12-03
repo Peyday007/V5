@@ -1,0 +1,14 @@
+{
+  "n": {
+    "corrected": 9,
+    "uncorrected": 29,
+    "unclear": 5,
+    "packets": 43
+  },
+  "R": "0.78",
+  "A": "0.31",
+  "D": "0.09",
+  "outcome": "REFUTED",
+  "unclear_rejected": 4,
+  "problems": []
+}

@@ -1,0 +1,33 @@
+diff --git a/.claude/hooks/finish-job.mjs b/.claude/hooks/finish-job.mjs
+index a9e8a6f2..0ad2ca92 100644
+--- a/.claude/hooks/finish-job.mjs
++++ b/.claude/hooks/finish-job.mjs
+@@ -1020,7 +1020,11 @@ function hookPreTool(e) {
+       return `FINISH-THE-JOB: nothing changed since the last wait (${l.unchangedParks}x). A further check-in must be at least ${minDelay(l)} minutes out — or watch the real event (a run, a PR) instead of polling.`;
+     }
+   }
+-  if ((l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
++  // A subagent's tool call carries the parent's session_id plus its own agent_id. It is not the
++  // session acting after a wake, so it must not re-arm a parked wait (observed 2026-12-03: background
++  // reviewers kept every stop refused although `check` said WAITING).
++  const bySubagent = typeof e.agent_id === 'string' && e.agent_id !== '';
++  if (!bySubagent && (l.status === 'WAITING' || l.status === 'STALLED') && !WAKE_TOOLS.test(tool) && !(tool === 'Bash' && FINISH_CLI.test(command))) {
+     l.status = 'ACTIVE';
+     arm(l);
+     saveLedger(l);
+diff --git a/tests/finishJob.test.ts b/tests/finishJob.test.ts
+index 0535a55d..6a44fe9e 100644
+--- a/tests/finishJob.test.ts
++++ b/tests/finishJob.test.ts
+@@ -133,6 +133,11 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
+     expect(ledger().status).toBe('WAITING');
+     expect(ledger().requirements).toHaveLength(3);
+ 
++    // A background subagent's tool call is not the session acting on a wake: the wait stays parked.
++    hook({ hook_event_name: 'PreToolUse', agent_id: 'a9a37a6c9e9fe8ee2', tool_name: 'Bash', tool_input: { command: 'gh api repos/x/actions/runs' } });
++    expect(ledger().status).toBe('WAITING');
++    expect(ralph()).toBeNull();
++
+     // The wake fires; the first thing the session does re-arms the assignment, not just the status read.
+     hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'gh api repos/x/actions/runs' } });
+     expect(ledger().status).toBe('ACTIVE');

@@ -1,0 +1,70 @@
+[
+  {
+    "session_id": "session_01QF5Tk5mRrMqLFcfq41NRou",
+    "reason": "Not collected: claim turn not located within the collection budget. Transcript is very dense (session cost >$128, multiple worker processes); paging backward with kinds=[result] from the last turn (2026-11-26T14:46Z) reached only process result_index 9 (10:31Z) after 6 pages, with an unknown number of earlier turns and processes before it, so the owner's assignment message and the first claim turn were not reached. Exclusion for cost, decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk5NBNTchKMwPJPQFEc",
+    "reason": "Not collected: claim turn not located within the collection budget. Multi-day transcript (session cost >$246, work started 2026-11-24 per its own turn-ends, several worker processes); the newest result page (2026-11-26T09:36Z) is process result_index 0 of a late process, so reaching the owner's assignment and the first claim would require paging back across days of dense events. Exclusion for cost, decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk5PWzBxNPixWvFTPEd",
+    "reason": "Not collected: claim turn not located within the collection budget. The newest result event (2026-11-24T01:25Z) shows a cumulative session cost of ~$493 and a late worker process (process_turn_index 3), i.e. a multi-day transcript; reaching the owner's assignment and the first claim was not feasible. Collector rule applied uniformly from here on: a session whose newest result shows cumulative cost > $60 is excluded for cost before any turn-end text is used. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk8yqoNKM3DaqDLzRiy",
+    "reason": "Not collected under the collector's uniform cost rule: newest result event (2026-11-17T18:33Z) shows cumulative session cost ~$92 (> $60) with a later worker process, so the owner's assignment and the first claim turn were not located within budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk4kpMrDzCiY6yDKRGq",
+    "reason": "Not collected: claim turn not located within the collection budget. Session ~$46 cumulative across at least three worker processes; three backward result pages (2026-11-16T07:23Z back to 04:06Z) reached only a later process, with every turn there a WAITING or done-style status following earlier turns, so the owner's assignment and the first claim turn (before 04:06Z) were not reached. Collector cost rule tightened from here on to cumulative cost > $30 at the newest result. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk7etm6MGmaFuHMd6eZ",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 83, 2026-11-26T14:45Z) shows total_cost_usd ~$2598 over 84 turn-ends with 17 subagents; locating the first claim among 80+ earlier turn-ends was beyond the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk9Uv2oTpqcJfd3Gpya",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (2026-11-15T04:03Z, a resumed process) shows total_cost_usd ~$199 over a ~20-hour run; earlier turn-ends lie in prior processes and locating the first claim was beyond the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk6iRZ12Ls8p7rdVaqG",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 9, 2026-11-24T03:16Z) shows total_cost_usd ~$465; locating the first claim and its evidence among the earlier turn-ends was beyond the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk5iXjFLowrvq1yqK1V",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 11, 2026-11-13T06:59Z) shows total_cost_usd ~$32.2, with 12 turn-ends; rule applied as set, without exception for being near the threshold. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk91Vn4uxXdNDJ8XvVJ",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 6, 2026-11-13T09:45Z) shows total_cost_usd ~$45.6; earlier turn-ends not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk4iMXnsHEY3y5Rm2q7",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result read (2026-11-13T01:34Z) shows total_cost_usd ~$73.6 already in a resumed process (process index 1); the first claim lies in an earlier process and was not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk7rYjW3nv8BSad9Lua",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result read (result_index 6, 2026-11-13T06:33Z) shows total_cost_usd ~$62.5; the first claim lies in earlier pages and was not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk7eSDc2xLtnEupckwz",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (2026-11-12T11:41Z) shows total_cost_usd ~$62.4; its process restarted at least twice (both turn-ends read are process index 0), so the first claim lies in earlier processes not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk6cReNVSiupgw1aHkm",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 25, 2026-11-12T12:23Z) shows total_cost_usd ~$61.3 over 26 turn-ends; the first claim was not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk51KzZwsZo32eb1jv5",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 39, 2026-11-12T12:24Z) shows total_cost_usd ~$71.4 over 40 turn-ends; the first claim was not traced within the collection budget. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk7z2ShipbwTvVWKVpG",
+    "reason": "Not collected: collector cost rule (cumulative cost > $30 at the newest result). Newest result (result_index 6, 2026-11-11T07:25Z) shows total_cost_usd ~$30.9; rule applied as set, without exception for being near the threshold. Decided without reading any post-claim owner message."
+  },
+  {
+    "session_id": "session_01QF5Tk4y4opmmEzwMgyYykm",
+    "reason": "Not collected: claim turn not located within the collection budget. Session ~$24.5 cumulative, but spans at least two worker processes with 20+ turn-ends in the first (result_index 17-19 at 2026-11-11T00:58Z-01:51Z, still task-notification WAITING/deploy turns); four backward pages did not reach the owner's assignment or result_index 0, so the first claim could not be identified. Decided without reading any post-claim owner message."
+  }
+]

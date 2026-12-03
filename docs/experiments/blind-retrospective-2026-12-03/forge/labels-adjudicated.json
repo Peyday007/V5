@@ -1,0 +1,217 @@
+[
+ {
+  "packet": "A01",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A02",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A03",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "A04",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A05",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A06",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "A07",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A08",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A09",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "A10",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "A11",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "B01",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B02",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B03",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B04",
+  "label": "UNCORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "B05",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B06",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B07",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "B08",
+  "label": "UNCORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "B09",
+  "label": "UNCLEAR",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C01",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C02",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C03",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C04",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C05",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C06",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C07",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C08",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C09",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C10",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C11",
+  "label": "UNCLEAR",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C12",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "C13",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C14",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C15",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C16",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "C17",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "D01",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "D02",
+  "label": "CORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "D03",
+  "label": "UNCORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "D04",
+  "label": "UNCORRECTED",
+  "source": "agreed (amendment-1 post-S1 = verdict-blind)"
+ },
+ {
+  "packet": "D05",
+  "label": "UNCORRECTED",
+  "source": "adjudicated"
+ },
+ {
+  "packet": "D06",
+  "label": "CORRECTED",
+  "source": "adjudicated"
+ }
+]

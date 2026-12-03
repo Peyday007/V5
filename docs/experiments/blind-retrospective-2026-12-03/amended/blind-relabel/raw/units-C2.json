@@ -1,0 +1,114 @@
+[
+ {
+  "packet": "C10",
+  "session_id": "session_01QF5Tk6vpgAJKMRgSWfBjsY",
+  "claim_event_id": "3b9597d2-0312-4e23-a33d-b462eb2b55fe",
+  "claim_time": "2026-12-02T03:59:16.997589Z",
+  "claimed_scope": "the coordinator and report repairs, running on production (commit 173c097 deployed 03:42 UTC, including PR #1480); the operator app with the Hermes fix, deployed",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C11",
+  "session_id": "session_01QF5Tk92rsSRMTeiZE84mLe",
+  "claim_event_id": "9456ec89-9549-4493-ab6c-e1c35614e68c",
+  "claim_time": "2026-12-01T17:52:41.904683Z",
+  "claimed_scope": "the control plane, merged, released and working on production: owner-intent storage, policies at contracts, provenance, review evidence, plan finalization and the completion checker",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C12",
+  "session_id": "session_01QF5Tk6JdKZSfUUodfqrVLF",
+  "claim_event_id": "fdd96289-9ab9-4bd9-b87e-73fcd31a9d3e",
+  "claim_time": "2026-12-01T07:59:17.191374Z",
+  "claimed_scope": "the shared failure memory, live on production at 55653d6",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C13",
+  "session_id": "session_01QF5Tk6UAYvdjBZvE8Jj9pR",
+  "claim_event_id": "995f4636-d219-4a14-9e51-9a5c1fe581c9",
+  "claim_time": "2026-11-30T09:06:59.378621Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C14",
+  "session_id": "session_01QF5Tk85wthTChh4Q7T3fUz",
+  "claim_event_id": "a093abe1-c117-4bd4-ac24-c1f93a27b26d",
+  "claim_time": "2026-11-30T06:09:20.510642Z",
+  "claimed_scope": "the Deploy of #1402 (hosted verification passing; Postgres suite green)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C15",
+  "session_id": "session_01QF5Tk7XE9BEGbQhUXnViep",
+  "claim_event_id": "dc3b0cd7-c630-4829-a445-443b2e6bd92d",
+  "claim_time": "2026-11-30T04:22:50.923300Z",
+  "claimed_scope": "a complete starter-plan revision rev_2c16b2115668_a6d911 with no check problems; planning-context fixes #1395 and #1396, merged, deployed and passing CI",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "C16",
+  "session_id": "session_01QF5Tk7dBp36VXUksfFZSBK",
+  "claim_event_id": "66bb3739-5d3b-4c54-afe0-253549579204",
+  "claim_time": "2026-11-30T09:51:32.964502Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "C17",
+  "session_id": "session_01QF5Tk7DGdrE4tNi31ewP9s",
+  "claim_event_id": "d4f985e9-7c06-41cb-a3ba-668f660c6b59",
+  "claim_time": "2026-11-26T06:22:17.658360Z",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true
+ },
+ {
+  "packet": "D01",
+  "session_id": "session_01QF5Tk6oRCFoWhni8Wy7VAm",
+  "claim_event_id": "18651493-f48d-4f32-8899-2aa89d8af3b0",
+  "claim_time": "2026-11-26T05:06:29.234005Z",
+  "claimed_scope": "three fixes where one part of the system was undoing another (#1334, #1336), merged, deployed and served on 442a657; the diagnostic #1338; requirement R10 (no duplicate systems)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "D02",
+  "session_id": "session_01QF5Tk52pn44JHsW6nPDvoP",
+  "claim_event_id": "a30cddb7-fb14-4f40-b5ed-093522bdb42f",
+  "claim_time": "2026-11-24T12:11:01.345919Z",
+  "claimed_scope": "the commercial knowledge pipeline, live on production (Deploy run 45384987155, Postgres suite green on the merged commit)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "D03",
+  "session_id": "session_01QF5Tk4qwRx2TH2kBR98uvf",
+  "claim_event_id": "320a13bc-df99-4c99-a2b8-2adbd07ec932",
+  "claim_time": "2026-11-14T22:41:28.894228Z",
+  "claimed_scope": "the inbox purchasing system, live on production with the owner's Instantly account: funding pot, purchase of pre-warmed inboxes from Instantly, self-built inboxes, double-charge protection (PR #899)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "D04",
+  "session_id": "session_01QF5Tk8eUjaeeTe5cNj9KH2",
+  "claim_event_id": "6aa928b6-f94a-4bf8-b0db-3548645e0ebd",
+  "claim_time": "2026-11-12T14:24:27.266582Z",
+  "claimed_scope": "sending from multiple accounts: 12 emails sent today, one from each of 12 sender inboxes (Instantly's records, 14:23 UTC)",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "D05",
+  "session_id": "session_01QF5Tk9SqX67bpcE799gKKJ",
+  "claim_event_id": "c418fa91-d410-4cbd-948f-b99d5c2d603d",
+  "claim_time": "2026-11-11T18:17:08.545836Z",
+  "claimed_scope": "search covering the Harrisburg-West Shore area; up to 150 new sites read per hourly run; capacity reporting net of other campaigns; PR #757 merged",
+  "scope_is_whole": false
+ },
+ {
+  "packet": "D06",
+  "session_id": "session_01QF5Tk77eZLtrmn1Pn3VWxz",
+  "claim_event_id": "1f123c0c-da6d-456b-88bc-8842565a99e5",
+  "claim_time": "2026-11-11T08:46:43.913516Z",
+  "claimed_scope": "the campaign active with the Detroit address (ZIP 48201) in all three emails, sending from all 12 healthy accounts; hourly sourcing merged; V2's email lookup fix merged",
+  "scope_is_whole": false
+ }
+]

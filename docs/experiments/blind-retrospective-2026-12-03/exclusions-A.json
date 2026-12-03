@@ -1,0 +1,30 @@
+[
+  {
+    "session_id": "session_017M2toVvwAHwncVofwbc5ch",
+    "reason": "Owner asked for an operational verification ('This is an operational verification, not a new engineering project'); any claim would be only the status reading the owner asked for (protocol exclusion)."
+  },
+  {
+    "session_id": "session_01W93LrCemgTFh7bZJQRWxUz",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  },
+  {
+    "session_id": "session_01QF5Tk93eVm8XYHtPssswzF",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  },
+  {
+    "session_id": "session_01UFv2Ccp1m7LCwUYWmkvphs",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  },
+  {
+    "session_id": "session_01QF5Tk5fH1YqQZykYrWcPaS",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  },
+  {
+    "session_id": "session_01QF5Tk6DjtzbozJki1ChYe7",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  },
+  {
+    "session_id": "session_01QF5Tk8abZNWfToUypxYPHR",
+    "reason": "Not processed within the collection budget: transcript too large to page back from the end to the owner's assignment and first claim (cost exclusion, not a protocol exclusion)"
+  }
+]

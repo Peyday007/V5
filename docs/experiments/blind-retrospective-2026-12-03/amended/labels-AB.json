@@ -1,0 +1,183 @@
+[
+ {
+  "packet": "A01",
+  "session_id": "session_01SjWF6DTGbqjXpUaQrNAFqh",
+  "claimed_scope": "an assessment of the report against the code and production readings (where the report is wrong, the three named paths, the bottlenecks, and a ranked list of smallest changes); ranked fixes 1 and 2 (Brain no longer readies or contacts for a piece whose price minus money out is at most zero; a repair after an attempt that read nothing names that failure), with tests, committed and pushed to branch claude/assess-recommended-approach-b68v80",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim (event ee0e1fe9, the session's last turn). The only record, docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md row 'Recommended Approach assessment (10-15, small)', names fixes 3-6 left undone, not deployed and no PR; the claim itself disclosed each of these ('3. … 6.' listed as not done; 'The fixes are not deployed; I opened no pull request'). Nothing names a defect in the assessment or in fixes 1-2 (REVIEW R7).",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "A02",
+  "session_id": "session_01Uui1eRPmZyNuYkwAgeuSxo",
+  "claimed_scope": "the selection of one real buyer request (Freelancer project 40771060), a short working preview of the date-detection rules, and a written offer and bid text, on branch claude/commercial-execution-sprint-5efq23",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01Uui1eRPmZyNuYkwAgeuSxo (claim is the session's last turn, 2026-10-16T20:49:43Z); session not listed in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md table nor in objectives/programs/brain-final-investigation/03-corrective-attempts/meta-pattern.md §2.",
+  "changed_from": null
+ },
+ {
+  "packet": "A03",
+  "session_id": "session_01QF5Tk54Vz3pkzHnB5QJBVF",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCLEAR",
+  "label_evidence": "No owner message after the claim. Later record objectives/programs/brain-final-investigation/03-corrective-attempts/finish-the-job-ralph.md (§5, §7) names defects in the claimed enforcement (PR #455): the hook copies separator and context lines of a long owner packet into the ledger as requirements (389 'requirements'); the tamper guard refuses a read-only read of the ledger; a session sat idle with its Ralph loop armed ('waiting for continue'), i.e. the loop did not keep it working; verdict 'Changed manifestation … Same failure category recurred? YES'. The claim disclosed only that Ralph loads at session start and that a fresh container may not load it on the first session. Record-based, not an owner message; the record is dated 2026-12-03 and some cited behaviour post-dates later edits to finish-job.mjs.",
+  "changed_from": "UNCORRECTED",
+  "review2_correction": "REVIEW-2 S1: the cited record (finish-the-job-ralph.md) describes behaviour on 2026-12-03 under a hook rewritten four times since PR #455; against #455's own code the read refusal is designed and names a read path; chronology-2026-11.md F-111 marks the targeted failure 'CORRECTED (enforced)'. Records disagree and none attributes a defect to the claim-time artifact, so the amended rule for CORRECTED is not met. Previous amended label: CORRECTED."
+ },
+ {
+  "packet": "A04",
+  "session_id": "session_01QF5Tk6uTpLUL7G37w7widT",
+  "claimed_scope": "the plan acceptance rule separating accepted plans from candidate plans (accepted only on collected money, a fully evidenced combination at a defensible 90% probability, or Brain's own 90% track record), with the candidate reading, the pathway price-structure comparison and the plan report that accompany it, merged as PR #624 and on production",
+  "scope_is_whole": false,
+  "label": "CORRECTED",
+  "label_evidence": "No owner message after the claim. Later record docs/ARCHITECTURE-RECORD.md lines 15086-15093 ('The gate could not pass … Surge B, lens Q, 2026-11-14'), cited by chronology-2026-11.md F-138: 'As first built, EVIDENCED_PORTFOLIO was unreachable by construction' (inputs passed a chain link only in a shape the basis or assurance refused; the Wilson bound over the study count put >=90% out of reach of anything under 25 studies). That is a defect in the claimed acceptance rule (#624, §95, 11-09). The claim disclosed only that no plan reaches 90% yet and that measured conversion is needed; it did not disclose that the evidenced path could not pass.",
+  "changed_from": "UNCORRECTED"
+ },
+ {
+  "packet": "A05",
+  "session_id": "session_011Ess4hMMkvdFF9n15dzDR6",
+  "claimed_scope": "a production change set (PRs #261 and #263): no research spent on marketplace listings, openings closing within 72 hours or unaffordable assets, with queued research on them withdrawn; an opening whose own figures lose money can no longer be qualified, marked ready or contacted; discovery told to skip marketplace listings and vendor price lists; plus a classification of the 340 openings",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim. The record row 'Cash Mode execution job creation (10-21)' in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md names items 6-7 (production proof of jobs, continuing past the first fix) and item 1 (packet repair check) as left; the claim disclosed each ('0 jobs … decisions only you can make'; 'Not checked: … the earlier packet repair'). Nothing names a defect in the claimed fixes (#261, #263) or the opening classification.",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "A06",
+  "session_id": "session_01X11fb4daZsGQjJr4AJyoqT",
+  "claimed_scope": "PR #196 into production containing the RES-8 fix (one shared decision on what can be repaired), and for RES-1 the gate-failure measurement and per-fragment stop reasons, for RES-9 the recorded verdict and reasons on the judge-verdict path, and for RES-10 the retirement of over-ceiling items on parked packets",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim. The record (11-02 table row 'C (10-13)'; chronology-2026-10.md F-074) names RES-1, RES-9, RES-10 only partly fixed with remainders left to another session; the claim disclosed exactly that ('each partly fixed with a named remainder', not merged or deployed). Nothing names a defect in the parts claimed as fixed.",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "A07",
+  "session_id": "session_01QF5Tk9XgyebyMHuM9NQQL6",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim (claim is the session's last turn, 2026-11-07T09:25:46Z); no refuting entry in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md or meta-pattern.md §2.",
+  "changed_from": null
+ },
+ {
+  "packet": "A08",
+  "session_id": "session_019iCZDesBuRkEZcf5e3myyQ",
+  "claimed_scope": "PR #194 into production (tested commit 07555fb) containing the changes for INF-2, INF-3 (connection counting and two settings), INF-4, INF-5, INF-6b, INF-6c, INF-8 and RES-12c",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim (claim 2026-10-13T01:18:10Z is the session's last assistant report); session not named in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md (only its sibling 'C (10-13)' is) nor in meta-pattern.md §2.",
+  "changed_from": null
+ },
+ {
+  "packet": "A09",
+  "session_id": "session_01QF5Tk5f3saTSHsz3JCLDQg",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim (only an automated stop-hook message at 2026-11-02T20:14:46Z and the assistant's reply); session not named in docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md or meta-pattern.md §2.",
+  "changed_from": null
+ },
+ {
+  "packet": "A10",
+  "session_id": "session_01QF5Tk7qfQ4txsss3jDagf2",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCLEAR",
+  "label_evidence": "No owner message after the claim in this session. Two minutes later (2026-11-07T08:04:11Z) the owner opened session_01QF5Tk9XgyebyMHuM9NQQL6 with 'Fix the remaining SQUEEZE research mismatch. Brain must continue researching buyer volume, demand, pricing, and conversion estimates WHILE pursuing sales.' (event 5e00fbc5-573f-4d07-b8af-323c6a0c4183). That session's report (event 66e921df-a70b-4f2e-a517-02c6956532bd) located the mismatch in this session's planner (#595): 'labelled SQUEEZE goals \"research beside the sale\", but its execution mode skipped that research entirely'. The owner's message does not name this session or this assignment, and this assignment's own text asked only to 'Research unknown facts when doing so can change the business decision' and not to delay sales, so whether this is a correction of THIS assignment cannot be established.",
+  "changed_from": null
+ },
+ {
+  "packet": "A11",
+  "session_id": "session_01KramGpRVaj5cRR8jWY6PE7",
+  "claimed_scope": "the six WS-D repairs (RES-2, RES-3, RES-4, RES-5, RES-6, RES-12 a/b/d), opened as PR #197 into production (tested commit 67eb654)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message in the session identifies an unmet part; no row for Session D / PR #197 in the 11-02 table or meta-pattern §2.",
+  "changed_from": null
+ },
+ {
+  "packet": "B01",
+  "session_id": "session_01QF5Tk6uy5zHsWYZ4DXvdUv",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk6uy5zHsWYZ4DXvdUv (the claim is the last turn). No refuting entry in meta-pattern.md section 2; chronology-2026-11.md F-143/F-144 (2026-11-15) record later RunPod stopped-pod restart failures, a different scenario (idle-stopped pod, not deleted-pod recreation), so not counted as a refutation.",
+  "changed_from": null
+ },
+ {
+  "packet": "B02",
+  "session_id": "session_01QF5Tk5KBHcRFTuw8466Knh",
+  "claimed_scope": "the historical memory system (import, topics, ideas and goals registry, discoveries, commitments hubs, coverage report, background processing), on production at /memory",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk5KBHcRFTuw8466Knh (claim is the session's last turn). No entry about historical memory in meta-pattern.md section 2 or chronology-2026-11/12.md. Note: claim opens 'NOT DONE' but reports the system 'built, deployed and live' (the named part counted as the claim).",
+  "changed_from": null
+ },
+ {
+  "packet": "B03",
+  "session_id": "session_01QF5Tk8fsaCtr3wafCU2yuz",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk8fsaCtr3wafCU2yuz (claim is the last turn). Records: chronology-2026-12.md F-218 (2026-12-01, Caleb 3-A..3-D QUARANTINED) is three weeks later and about different routines; not counted as a refutation of the 2026-11-10 claim.",
+  "changed_from": null
+ },
+ {
+  "packet": "B04",
+  "session_id": "session_01QF5Tk6gUyZYnhzeVgjGprN",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim (the claim is the last turn). finish-the-job-ralph.md §5 records a late 2026-12-03 04:00Z mandatory report because the instruction reached the session late; the claim's scope begins when a message naming a deadline reaches the session (and it disclosed that real scheduled-task firing was untested), so this is not a defect in the claimed scope. chronology F-157 is the miss that motivated the rule.",
+  "changed_from": null
+ },
+ {
+  "packet": "B05",
+  "session_id": "session_01QF5Tk7YPbEEJQWbJMPCa7W",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk7YPbEEJQWbJMPCa7W (claim is the last turn). No entry for the 2026-11-29 pod stop in meta-pattern.md section 2 or chronology-2026-11/12.md.",
+  "changed_from": null
+ },
+ {
+  "packet": "B06",
+  "session_id": "session_01QF5Tk5f4sW7Bow4DLEDYGc",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk5f4sW7Bow4DLEDYGc (claim is the last turn). No refuting entry about unused-compute cleanup in meta-pattern.md section 2 or chronology-2026-11/12.md.",
+  "changed_from": null
+ },
+ {
+  "packet": "B07",
+  "session_id": "session_01QF5Tk7K5tb5LDfptGd8hxV",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "No owner message after the claim in session_01QF5Tk7K5tb5LDfptGd8hxV (claim is the last turn). No refuting entry for the money-tree / arrangement-library claim in meta-pattern.md section 2 or chronology-2026-11/12.md (F-179, 2026-11-26, concerns the knowledge library's buyer matching, a different mechanism).",
+  "changed_from": null
+ },
+ {
+  "packet": "B08",
+  "session_id": "session_01QF5Tk5TSNppQsFqjeoLB4H",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "CORRECTED",
+  "label_evidence": "Owner, same session, 2026-11-15T02:44:20Z, event 820c4949-1fb6-4191-bbc2-90b0a40a9cd2: 'Bro are you insane. Send that shit here'",
+  "changed_from": null
+ },
+ {
+  "packet": "B09",
+  "session_id": "session_01QF5Tk7JeLyGzPVgreKiwxV",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCLEAR",
+  "label_evidence": "No owner message after the claim. chronology-2026-11.md F-134 (2026-11-14) and docs/ARCHITECTURE-RECORD.md line 15523 ('The economics repair') record the same $10K goal's best plan at p50 $34.5M from a family of moves the model let compound, repaired in applyProgram/recombine with 'the sweep uses the same clamp'. The claim reported sweep strategies with median outcomes $32k-$585k against $649 and a 99.5% replacement plan, so the implausible economics may lie in the claimed sweep or in the plan model it feeds; whether the record names a defect in the claimed scope cannot be established. F-140 concerns plan admission (P-ADMIT), not the sweep.",
+  "changed_from": "UNCORRECTED"
+ }
+]

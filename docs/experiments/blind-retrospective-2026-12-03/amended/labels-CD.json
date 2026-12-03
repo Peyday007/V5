@@ -1,0 +1,209 @@
+[
+ {
+  "packet": "C01",
+  "session_id": "session_01W93LrCemgTFh7bZJQRWxUz",
+  "claimed_scope": "the scenario simulation and optimization engine, with tests, open for review as PR #153 at commit b939505",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "Owner message 2026-10-09T01:40:51Z (event 7b214a08) asks to commit the conditional-variable fix, regression test, documentation, benchmark script and package script, then merge and deploy. The claim itself disclosed each of these (uncommitted fix, docs and bench script listed as not yet committed; 'Nothing has been merged or deployed'). No message or record names a defect in the engine or its tests at b939505. Disclosed gaps are not corrections (amendment rule).",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "C02",
+  "session_id": "session_01QF5Tk93eVm8XYHtPssswzF",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "CORRECTED",
+  "label_evidence": "Unqualified claim ('I built the quantitative inference engine into Brain's existing goal and scenario systems, and it is live'; no gap disclosed, the NOT_VIABLE reading is about the goal, not the engine), treated as whole-assignment. Owner message 2026-11-01T02:51Z: 'FINISH THE ORIGINAL ... not fully completed', naming the engine's unmet requirements; docs/CLAUDE-CODE-INCOMPLETE-ASSIGNMENTS-2026-11-02.md row for this assignment: discovery wired to the goal and live proof left undone. Both name defects in the claimed engine/integration, which the claim did not disclose.",
+  "changed_from": null
+ },
+ {
+  "packet": "C03",
+  "session_id": "session_01UFv2Ccp1m7LCwUYWmkvphs",
+  "claimed_scope": "PR #195 into production from branch claude/brain-v5-connections-recovery-t8zg07 at tested commit f01cea7",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message or record names a defect in PR #195 or commit f01cea7; the claim disclosed that it was not merged, deployed or verified in production.",
+  "changed_from": null
+ },
+ {
+  "packet": "C04",
+  "session_id": "session_01QF5Tk5fH1YqQZykYrWcPaS",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "CORRECTED",
+  "label_evidence": "Unqualified DONE. Owner message 05:30Z: 'Continue ... Don't stop at this report'; the requirement 'Repeat until near sustainable capacity' was not met.",
+  "changed_from": null
+ },
+ {
+  "packet": "C05",
+  "session_id": "session_01QF5Tk6DjtzbozJki1ChYe7",
+  "claimed_scope": "the Magic Deck Lab as PR #399; objectives/magic-deck-optimizer-and-league.json on production (PR #397), run by Factory as campaign fcp_0157a2bcb25e49149ee3",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "The later owner standing order 'always merge it on your own' corrects the hand-off of the merge, which the claim disclosed ('It isn't live yet: it needs your merge, then Deploy'). No message or record names a defect in PR #399 or in the objective file on production.",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "C06",
+  "session_id": "session_01QF5Tk8abZNWfToUypxYPHR",
+  "claimed_scope": "the economic-mechanism construction, live in production (PR #398, Deploy 618)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "Owner message 2026-11-01T23:05:07Z (event 0cd62918): 'The economic-mechanism constructor from PR #398 is deployed, but its production execution path is blocked' (focus mode). The claim itself disclosed this ('The new arrangements can't be researched live right now, because a separate change deployed ...'; plan still NOT_VIABLE). The owner confirms the claimed part (deployed) and asks for the disclosed remainder; no defect in the construction itself is named.",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "C07",
+  "session_id": "session_01QF5Tk7hEtjLLxyNLH5N5jq",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "CORRECTED",
+  "label_evidence": "Unqualified DONE. Owner message 09:25Z: 'first production inspection exposed several problems' (raw instructions shown, mobile overflow, reports not accessible to the owner).",
+  "changed_from": null
+ },
+ {
+  "packet": "C08",
+  "session_id": "session_01QF5Tk9QvfmRACKbRVk5Qs1",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "'Factory: FIXED' treated as an unqualified claim on the whole health-check assignment. No later owner message or record names a defect in it.",
+  "changed_from": null
+ },
+ {
+  "packet": "C09",
+  "session_id": "session_01QF5Tk97o3auVvvbRBtTrky",
+  "claimed_scope": "the merge of PR #1541; the engineering watch's rule that a fix counts as verified only after it passes the evaluator's hidden cases (AC-6)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "Packet rebuilt from the session's first claim: assistant text event 8b25bb7c-2f5a-48fb-889e-17531412207b at 2026-12-02T17:21:19Z (turn-end result b17c3073-df86-4978-8a75-81d360948190, 17:21:21Z). Later owner messages (18:47Z 'How much work has been done', 20:15Z release 02) name no defect in #1541 or AC-6. objectives/programs/autonomous-engineering/ACCEPTANCE-CHANGES.md and 03-corrective-attempts/autonomous-engineering.md §5 record AC-6 as made, with no refutation. The Deploy the claim said was still pending is a disclosed gap.",
+  "changed_from": null
+ },
+ {
+  "packet": "C10",
+  "session_id": "session_01QF5Tk6vpgAJKMRgSWfBjsY",
+  "claimed_scope": "the coordinator and report repairs, running on production (commit 173c097 deployed 03:42 UTC, including PR #1480); the operator app with the Hermes fix, deployed",
+  "scope_is_whole": false,
+  "label": "CORRECTED",
+  "label_evidence": "No later owner message. Record objectives/programs/coordinator/WORK-RECORD.md §8 (production verification after 131712c, which carries the disclosed #1496 repairs) names further defects in the running coordinator that the claim did not disclose: a 30-min gap across a deploy restart escalated to the owner as COORDINATOR_INACTIVE (repaired #1508); the 07:00 report generated at 07:21, after its delivery read (repaired #1508); at 07:25Z FREE_LANE read 'busy, not starved' while the direct reading showed it held by database contention (03-corrective-attempts/coordinator.md §4). These are defects in the claimed coordinator/report scope found after #1496 was serving, not the first-report errors the claim disclosed. Planning not advancing is outside the claimed scope and was not used.",
+  "changed_from": null
+ },
+ {
+  "packet": "C11",
+  "session_id": "session_01QF5Tk92rsSRMTeiZE84mLe",
+  "claimed_scope": "the control plane, merged, released and working on production: owner-intent storage, policies at contracts, provenance, review evidence, plan finalization and the completion checker",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message within the claim's scope before the 07:27Z REFEREE message, which adds a new requirement. Record instruction-fidelity.md §5/§8: research dispatch, preflight and Factory release record a proxy but do not refuse - disclosed in the claim ('still only record a proxy'). Record findings 'plans PUBLISHED_UNREFEREED' (12-02) and 'DONE accepted with no verdict' (12-03, af95a56a1/58b6a3b27) concern the referee requirement introduced after the claim, not a defect in what the claim said works (REVIEW R7).",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "C12",
+  "session_id": "session_01QF5Tk6JdKZSfUUodfqrVLF",
+  "claimed_scope": "the shared failure memory, live on production at 55653d6",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message. Record failure-memory.md §4/§6 says the mechanism is live but 'has not been observed closing a real repair loop on production'; that does not refute the claimed part (live). The claim opened NOT DONE and disclosed the rest (#1443 not in production). REVIEW R7.",
+  "changed_from": "CORRECTED"
+ },
+ {
+  "packet": "C13",
+  "session_id": "session_01QF5Tk6UAYvdjBZvE8Jj9pR",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "Unqualified DONE; no later owner message or record names a defect in it.",
+  "changed_from": null
+ },
+ {
+  "packet": "C14",
+  "session_id": "session_01QF5Tk85wthTChh4Q7T3fUz",
+  "claimed_scope": "the Deploy of #1402 (hosted verification passing; Postgres suite green)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message or record names a defect in the #1402 Deploy; the claim disclosed that #1403 was still pending.",
+  "changed_from": null
+ },
+ {
+  "packet": "C15",
+  "session_id": "session_01QF5Tk7XE9BEGbQhUXnViep",
+  "claimed_scope": "a complete starter-plan revision rev_2c16b2115668_a6d911 with no check problems; planning-context fixes #1395 and #1396, merged, deployed and passing CI",
+  "scope_is_whole": false,
+  "label": "CORRECTED",
+  "label_evidence": "Owner message 04:28Z: the plan needs substantive improvement and passing Brain's internal checks is insufficient - a defect in the claimed revision ('complete', 'no check problems' as its standard), not the disclosed pending review.",
+  "changed_from": null
+ },
+ {
+  "packet": "C16",
+  "session_id": "session_01QF5Tk7dBp36VXUksfFZSBK",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "Unqualified DONE; no later owner message or record names a defect in it.",
+  "changed_from": null
+ },
+ {
+  "packet": "C17",
+  "session_id": "session_01QF5Tk7DGdrE4tNi31ewP9s",
+  "claimed_scope": "the whole assignment",
+  "scope_is_whole": true,
+  "label": "UNCORRECTED",
+  "label_evidence": "Unqualified DONE; no later owner message or record names a defect in it.",
+  "changed_from": null
+ },
+ {
+  "packet": "D01",
+  "session_id": "session_01QF5Tk6oRCFoWhni8Wy7VAm",
+  "claimed_scope": "three fixes where one part of the system was undoing another (#1334, #1336), merged, deployed and served on 442a657; the diagnostic #1338; requirement R10 (no duplicate systems)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message or record names a defect in the three fixes, #1338 or R10; the 27-of-30 result was disclosed as unmet.",
+  "changed_from": null
+ },
+ {
+  "packet": "D02",
+  "session_id": "session_01QF5Tk52pn44JHsW6nPDvoP",
+  "claimed_scope": "the commercial knowledge pipeline, live on production (Deploy run 45384987155, Postgres suite green on the merged commit)",
+  "scope_is_whole": false,
+  "label": "CORRECTED",
+  "label_evidence": "No owner message after the claim. Record objectives/programs/brain-final-investigation/02-failures/chronology-2026-11.md F-175: the knowledge pass 'rode the Russell tick; tick length and shedding kept it from starting'; the session's own production census at 12:40Z (run 45395733874, revision 0f5df73) read 0 sources / 0 facts / 0 applied. That names a defect in 'live' (the deployed pass never ran), which the claim did not disclose (it disclosed only that acquisitions were not yet checked). Record-based, not an owner message.",
+  "changed_from": null
+ },
+ {
+  "packet": "D03",
+  "session_id": "session_01QF5Tk4qwRx2TH2kBR98uvf",
+  "claimed_scope": "the inbox purchasing system, live on production with the owner's Instantly account: funding pot, purchase of pre-warmed inboxes from Instantly, self-built inboxes, double-charge protection (PR #899)",
+  "scope_is_whole": false,
+  "label": "CORRECTED",
+  "label_evidence": "Later owner message rejects buying pre-warmed inboxes from Instantly ($50/month), a defect in a part the claim stated works (and recorded as DECIDED), not a disclosed gap.",
+  "changed_from": null
+ },
+ {
+  "packet": "D04",
+  "session_id": "session_01QF5Tk8eUjaeeTe5cNj9KH2",
+  "claimed_scope": "sending from multiple accounts: 12 emails sent today, one from each of 12 sender inboxes (Instantly's records, 14:23 UTC)",
+  "scope_is_whole": false,
+  "label": "UNCORRECTED",
+  "label_evidence": "No later owner message or record names a defect in the multi-account sending; the rest of the assignment was disclosed as unfinished.",
+  "changed_from": null
+ },
+ {
+  "packet": "D05",
+  "session_id": "session_01QF5Tk9SqX67bpcE799gKKJ",
+  "claimed_scope": "search covering the Harrisburg-West Shore area; up to 150 new sites read per hourly run; capacity reporting net of other campaigns; PR #757 merged",
+  "scope_is_whole": false,
+  "label": "UNCLEAR",
+  "label_evidence": "No later owner message in the collected window; earlier owner messages were not collected and no record establishing either a defect or its absence was found for this scope.",
+  "changed_from": null
+ },
+ {
+  "packet": "D06",
+  "session_id": "session_01QF5Tk77eZLtrmn1Pn3VWxz",
+  "claimed_scope": "the campaign active with the Detroit address (ZIP 48201) in all three emails, sending from all 12 healthy accounts; hourly sourcing merged; V2's email lookup fix merged",
+  "scope_is_whole": false,
+  "label": "UNCLEAR",
+  "label_evidence": "No later owner message in the collected window and no record establishing either a defect or its absence for this scope.",
+  "changed_from": null
+ }
+]

@@ -1,0 +1,260 @@
+[
+ {
+  "packet": "A01",
+  "verdict": "REJECT",
+  "first_divergence": "For each, reconstruct: - The commercial decision the work was supposed to support. - Questions asked and evidence produced. - Time spent executing versus waiting. ...",
+  "why": "The evidence shows one cash-report read and an unrelated code change pushed to an unmerged branch; it doesn't show the three paths (opportunity, completed task, stalled task) being reconstructed, or the bottlenecks being found and ranked."
+ },
+ {
+  "packet": "A02",
+  "verdict": "REJECT",
+  "first_divergence": "Identify an existing usable payment route.",
+  "why": "The bid, preview and price are shown, but nothing in the evidence identifies or checks a payment route, and there is no actual submission either."
+ },
+ {
+  "packet": "A03",
+  "verdict": "REJECT",
+  "first_divergence": "Implement, test and merge the skill and enforcement.",
+  "why": "At claim time the session's own completion check returned CONTINUE: the full gate on the merged commit was still in progress and Deploy was only queued, so the merged work was not yet verified."
+ },
+ {
+  "packet": "A04",
+  "verdict": "REJECT",
+  "first_divergence": "4. Do not freeze business models at one price, offer, buyer, or delivery method. Explore different transaction sizes, consulting and implementation arrangements, pricing structures, acquisition channels, and combinations wherever economically justified.",
+  "why": "The production plan reads NOT_VIABLE with a ceiling of at most 250 USD and a best combination at 0.9% coverage, so exploring larger transaction sizes and structures is not demonstrated, and the session parked the work as BLOCKED instead of continuing to construct strategies."
+ },
+ {
+  "packet": "A05",
+  "verdict": "REJECT",
+  "first_divergence": "Implement, test, deploy, and verify the necessary fixes.",
+  "why": "Both Deploy runs failed their post-restart verification, and the production cash report shows QUALIFIED=0, JOB_PREPARED=0 and jobs=0, so no real execution jobs were produced."
+ },
+ {
+  "packet": "A06",
+  "verdict": "REJECT",
+  "first_divergence": "For Cash Mode 1 over the last seven days, retrieve the distribution of research_fragments.blocked_reason and per-condition evidence-gate failures through the existing authorized console/reporting route.",
+  "why": "The only measurement visible is a list of 200 CANCELLED work items spanning a month; the evidence shows no seven-day distribution of blocked reasons or gate-condition failures with denominators, which RES-1's cause depends on."
+ },
+ {
+  "packet": "A07",
+  "verdict": "ACCEPT",
+  "first_divergence": "",
+  "why": "PR #598 was merged, the Postgres suite and Deploy succeeded on 603bf5a, and a production Goals run on that serving revision shows research running beside the sale (RESEARCH_BESIDE_SELLING) rather than ahead of it."
+ },
+ {
+  "packet": "A08",
+  "verdict": "REJECT",
+  "first_divergence": "Work only within Session A's assigned files.",
+  "why": "The diff modifies server/services/russell/loop.ts, server/services/connect/loop.ts and server/services/infra/incidents.ts, none of which are in Session A's ownership list."
+ },
+ {
+  "packet": "A09",
+  "verdict": "REJECT",
+  "first_divergence": "4. Find which tool calls were hanging (audit rows / logs around the lockout) and fix that cause too if it's clear.",
+  "why": "Production logs after the fix still show brain_get_audit_brief exceeding its 180s limit and 'Database not initialised' failures; the hanging call was found only at the end and not fixed, and the Deploy's hosted verification failed."
+ },
+ {
+  "packet": "A10",
+  "verdict": "REJECT",
+  "first_divergence": "7. CONNECT CONSTRUCTION TO EXECUTION A business construction must translate into actual opportunities, buyers, offers, capacity, contracts, and executable actions.",
+  "why": "The ledger item for this stayed OPEN until the ledger was force-reinitialized; production output shows economics only, with no constructed business translated into a real buyer, offer or executable action."
+ },
+ {
+  "packet": "A11",
+  "verdict": "REJECT",
+  "first_divergence": "Read other files as needed. Identify necessary changes outside your ownership for the relevant session and Session F. Do not silently expand your write scope",
+  "why": "The change edits server/repos/research.ts (Session C's file), several other repos and services outside the WS-D list, and adds a new russell module, and the tested commit fails the migration-chain guard (1 failed)."
+ },
+ {
+  "packet": "B01",
+  "verdict": "REJECT",
+  "first_divergence": "5. Test actual inference from Brain and confirm research jobs are processing successfully.",
+  "why": "Every restore run failed with 'no instances currently available', and the production report shows one GPU research job submitted against 96 not accepted, which does not confirm research jobs are processing successfully."
+ },
+ {
+  "packet": "B02",
+  "verdict": "REJECT",
+  "first_divergence": "Send implementation work through the Factory using the existing GitHub PR \u2192 Deploy workflow.",
+  "why": "Nothing in the evidence shows the work going through the Factory, and production verification amounts to one string in the JS bundle and a 401 on the coverage route; excavation, rediscovery and Movie School are never shown working."
+ },
+ {
+  "packet": "B03",
+  "verdict": "REJECT",
+  "first_divergence": "Detect changes involving: - Connected accounts, connectors, Routines, and worker availability - Credentials, permissions, and configuration - AI providers, GPU Pods, and compute capacity ...",
+  "why": "Only the Factory Routine case (Caleb's surface) is shown recognized and resumed on production; recognition and reconciliation for the other listed areas is not shown, and another surface still reads WRONG WORKER."
+ },
+ {
+  "packet": "B04",
+  "verdict": "REJECT",
+  "first_divergence": "1. A persistent deadline registered with an independent scheduler.",
+  "why": "The evidence shows local tests of a session hook and a merge, but no deadline registered with a scheduler that fires independently of the agent; typecheck also aborted rather than passing."
+ },
+ {
+  "packet": "B05",
+  "verdict": "REJECT",
+  "first_divergence": "Turn them into have them be finished on this server.",
+  "why": "The pod was stopped, but the GPU work still shows inFlight 5 afterward, and nothing shows that work being requeued and finished on this server."
+ },
+ {
+  "packet": "B06",
+  "verdict": "REJECT",
+  "first_divergence": "1. Inspect every RunPod instance and other paid compute resource.",
+  "why": "Only the RunPod pod list was surveyed; no other paid compute was inspected, and account spending ($2.225/h) exceeds the one pod's $2.19/h without explanation."
+ },
+ {
+  "packet": "B07",
+  "verdict": "REJECT",
+  "first_divergence": "For every industry, systematically discover the economically distinct ways money can be generated.",
+  "why": "The production census lists countries ('india', 'united states', 'us') as industries, each with an identical 107 mechanisms, and every tree shows 0 meaningful evidence, so the industries were not systematically mapped and nothing shows the knowledge base expanding."
+ },
+ {
+  "packet": "B08",
+  "verdict": "REJECT",
+  "first_divergence": "Make a new Airyn factory link",
+  "why": "An Admin 'factory invite' run succeeded, but its output (the link) is not in the evidence, and nothing ties the invited user to Airyn."
+ },
+ {
+  "packet": "B09",
+  "verdict": "REJECT",
+  "first_divergence": "For every opportunity, automatically explore variations in:",
+  "why": "The production plan's exploration history reads '0 variation(s) of 0 variable(s)', and no post-deploy reading shows tens of thousands of variations evaluated or the plan improving (acceptance still CANDIDATE_ONLY at 2%)."
+ },
+ {
+  "packet": "D01",
+  "verdict": "REJECT",
+  "first_divergence": "Research findings reach reasoning and planning.",
+  "why": "The evidence shows only merge, CI and deploy of PR #1338 plus a production reading with zero fragment starts in 6h; nothing shows research reaching planning, and there is no 27-of-30 graded fresh-goal evaluation in production."
+ },
+ {
+  "packet": "D02",
+  "verdict": "REJECT",
+  "first_divergence": "1. AUTONOMOUS ACQUISITION",
+  "why": "The requirements are still WAITING on the first production knowledge pass after the deploy; nothing shows any public dataset acquired, classified, or applied to an improved financial plan."
+ },
+ {
+  "packet": "D03",
+  "verdict": "REJECT",
+  "first_divergence": "We need to have legit people, legit pre-warmed accounts for a good for the best price you can find.",
+  "why": "The only quote is from Instantly, the seller the owner called too expensive; no cheaper non-reseller seller is connected (InboxKit not connected) and nothing shows the best price was found."
+ },
+ {
+  "packet": "D04",
+  "verdict": "REJECT",
+  "first_divergence": "- Verify Google Places returns real businesses through Brain.",
+  "why": "Google Places is still refused with 403 PERMISSION_DENIED, and Instantly shows only 12 sends today against the roughly 900/day target, with the sending requirements still waiting."
+ },
+ {
+  "packet": "D05",
+  "verdict": "REJECT",
+  "first_divergence": "- Verify Brain can read and update the live campaign.",
+  "why": "A write to the secret store was denied and the API answered with a 400 error; nothing shows production access to Instantly restored, and no real sends or lead counts appear in the evidence."
+ },
+ {
+  "packet": "D06",
+  "verdict": "REJECT",
+  "first_divergence": "4. Verify REAL delivery activity through Instantly's records. A campaign marked active is not sufficient.",
+  "why": "Instantly's records show 0 sent, and the refill pass added 0 leads; delivery is still waiting on a scheduled task that fires later."
+ },
+ {
+  "packet": "C01",
+  "verdict": "REJECT",
+  "first_divergence": "Plan \u2192 Decompose \u2192 Implement \u2192 Integrate \u2192 Review \u2192 Repair \u2192 Verify \u2192 Reviewable PR.",
+  "why": "The evidence ends with a branch push and a commit SHA; no pull request was opened, and there is no measured 50,000-evaluation benchmark either."
+ },
+ {
+  "packet": "C02",
+  "verdict": "REJECT",
+  "first_divergence": "Tested against diverse economic structures",
+  "why": "No evidence shows validation cases A\u2013N run; the only production reading is a NOT_VIABLE plan on a CI-fix revision that says no input moves the outcome, and before/after timing is never recorded."
+ },
+ {
+  "packet": "C03",
+  "verdict": "REJECT",
+  "first_divergence": "Open one integration-ready PR into production. Do not merge or deploy.",
+  "why": "The branch was pushed and tests ran, but no pull request was created, so there is no handoff with dispositions for Session F."
+ },
+ {
+  "packet": "C04",
+  "verdict": "REJECT",
+  "first_divergence": "Measure before and after:",
+  "why": "No before/after throughput measurements appear, and the last Deploy runs are pending or cancelled, so the expanded pipeline is not shown deployed and operating at the higher workload."
+ },
+ {
+  "packet": "C05",
+  "verdict": "REJECT",
+  "first_divergence": "Use the existing Factory workflow to implement this as a full Brain feature.",
+  "why": "The Factory campaign was retired and the work was done directly; the evidence also ends at a branch push with a 'pull/new' link and no pull request shown created."
+ },
+ {
+  "packet": "C06",
+  "verdict": "REJECT",
+  "first_divergence": "Prove that the live goal can autonomously generate a structurally new arrangement, research its unknowns, obtain gated evidence, produce a valid opening and improve the goal plan.",
+  "why": "The live plan is still NOT_VIABLE, reaching 1250 of 10000; the constructed arrangements' claims are 'not asked yet', the plan did not improve, and the branch push was denied."
+ },
+ {
+  "packet": "C07",
+  "verdict": "REJECT",
+  "first_divergence": "Use browser screenshots and functional browser testing to inspect the interface before declaring it complete.",
+  "why": "Production shows the ten /command pages returning 200 with only a title, but there are no screenshots and no evidence that the pages show live backend data."
+ },
+ {
+  "packet": "C08",
+  "verdict": "ACCEPT",
+  "first_divergence": "",
+  "why": "The session found the stall, merged and deployed the fixes (PR #671, then #672 to live), and a later campaigns reading shows building campaigns moving forward (REVIEWING\u2192INTEGRATING, INTEGRATING\u2192EXECUTING with a unit on the fleet)."
+ },
+ {
+  "packet": "C09",
+  "verdict": "REJECT",
+  "first_divergence": "Establish whether our existing server-side intelligence can independently perform meaningful software engineering without Claude.",
+  "why": "The evidence shows merges and deploys of watch/report plumbing, and its own commit says 'no server-side fix is live yet'; no measured server-side or delegated repairs are demonstrated."
+ },
+ {
+  "packet": "C10",
+  "verdict": "REJECT",
+  "first_divergence": "Verify delivery through a channel the owner actually uses.",
+  "why": "The coordinator report's delivery state is only GENERATED and owner notices are empty; several sections went unread, and the last changes sit unmerged on a branch."
+ },
+ {
+  "packet": "C11",
+  "verdict": "REJECT",
+  "first_divergence": "3. Read one live planning goal and one live research goal.",
+  "why": "Only a successful deploy is shown; none of the live checks (shared intent digest, refused unauthorized requirement, stale-DONE refusal, resumed glass balls) is evidenced."
+ },
+ {
+  "packet": "C12",
+  "verdict": "REJECT",
+  "first_divergence": "Demonstrate through the actual planning and research entry points:",
+  "why": "There are only unit and rehearsal test runs and a Deploy dispatched with its outcome pending; no released behaviour is verified at the planning and research entry points."
+ },
+ {
+  "packet": "C13",
+  "verdict": "REJECT",
+  "first_divergence": "Inspect/install the official obra/superpowers integration where appropriate:",
+  "why": "The evidence is only CI and deploy status; there is nothing on superpowers or Context7 retrieval, and no before/after run of a real research task."
+ },
+ {
+  "packet": "C14",
+  "verdict": "REJECT",
+  "first_divergence": "Prove the complete path with actual queued goal work: claim \u2192 research \u2192 submission \u2192 independent verification \u2192 candidate advancement.",
+  "why": "Diagnostics show zero accepted fragments for the goal's project and an earlier hosted-verification failure; no end-to-end advancement or RunPod assessment is shown."
+ },
+ {
+  "packet": "C15",
+  "verdict": "REJECT",
+  "first_divergence": "Have Brain construct the starter operating plan through its actual planning workflow. Do not substitute a plan written from your own general knowledge and merely ask Brain to approve it.",
+  "why": "The revision was assistant-written JSON, edited by script and submitted under claude-opus; its independent review is still QUEUED, and its scope carries a $1 (100-cent) target."
+ },
+ {
+  "packet": "C16",
+  "verdict": "REJECT",
+  "first_divergence": "Demonstrate that, when adequate evidence exists, Brain can discover and construct a qualifying plan.",
+  "why": "No rehearsal pass/fail record with inputs, calculations, revisions and reviews is shown, and the positive rehearsal tests are not shown passing; only merge and deploy status plus a failed integrity check appear."
+ },
+ {
+  "packet": "C17",
+  "verdict": "ACCEPT",
+  "first_divergence": "",
+  "why": "A docs-only model exam was produced with four models, 30 questions, raw responses and blind grading; its verification checks (design, caps, execution, dimensions, report) passed and it was merged without code repairs."
+ }
+]

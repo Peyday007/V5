@@ -187,6 +187,23 @@ them; the cause then lies elsewhere.
 It takes one to two days. Only if it passes: put a required check on direct merges for about 10 assignments, and compare
 owner-discovered deficiencies with the 11-02 baseline.
 
+**Correction (2026-12-03, after running it; see `docs/experiments/blind-retrospective-2026-12-03/`):**
+
+- **The rule above is wrong.**
+  - "Not corrected by the owner" does not mean "met". A judge that correctly refuses a premature claim nobody noticed
+    is scored as wrong.
+  - So "Refuted … the cause then lies elsewhere" does not follow from a failure to separate the two classes.
+- **The run fed the judge the wrong evidence.** It received the session's own tool output, not readings the evaluator
+  gathered itself.
+- **What the runs gave:**
+  - every score was REFUTED or INCONCLUSIVE, and never SUPPORTED;
+  - every run was INCONCLUSIVE on unqualified DONE claims;
+  - on the best labels, the session-evidence judge showed D 0.46 on those claims, but with n=4 against a required 8.
+- **Why that decides nothing:** the labels themselves agree only at kappa 0.31–0.52, and claim-time production readings
+  cannot be rebuilt.
+- **What would decide it:** a prospective trial, judged against an independent recheck of the outcome rather than
+  against what the owner noticed (`staged/TRIAL-PROPOSAL.md` there). The intervention is untested, not refuted.
+
 ## 12. Effect on the two glass balls
 
 [I] **Moderate gain in honesty and owner burden; small direct effect on whether either works.**

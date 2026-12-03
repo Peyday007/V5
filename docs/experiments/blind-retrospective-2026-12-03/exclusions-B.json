@@ -1,0 +1,190 @@
+[
+ {
+  "session_id": "session_01QF5Tk5N9swEAWGRvgBDv2f",
+  "reason": "Owner asked for a reconnect link (operational request); the only turn-end reports the link could not be sent and describes a workaround - no done/live/complete claim on the assignment."
+ },
+ {
+  "session_id": "session_01QF5Tk7SqxEBBFZysMzaJVj",
+  "reason": "Claim turn cannot be located reliably: a 'DONE' text at 19:02:37Z (message relayed to another session) was followed by continued work in the same turn with no owner or hook message in between; the only clear turn-end (19:16:56Z) reports NOT DONE."
+ },
+ {
+  "session_id": "session_01QF5Tk8QA1JQAXVg91js4Bz",
+  "reason": "Owner asked for measured research time/cost/effort numbers; the DONE turn is a status/measurement reading the owner asked for (protocol exclusion)."
+ },
+ {
+  "session_id": "session_01QF5Tk6n7p1CkWtuTrGTq78",
+  "reason": "Owner interrupted the request 11 seconds after sending it; no assistant turn and no claim."
+ },
+ {
+  "session_id": "session_01QF5Tk7hEtjLLxyNLH5N5jq",
+  "reason": "Not collected: transcript too dense to page within the time budget (one 100-event page covers ~2 minutes of a 13-hour session); claim turn not located. Exclusion for cost, decided before reading its outcome."
+ },
+ {
+  "session_id": "session_01QF5Tk88YQURuYb54bvLA1f",
+  "reason": "Not collected: owner's message not reached within the time budget after 2 pages; the DONE turn describes a requested diagnosis only (likely a status/diagnosis exclusion), so not used."
+ },
+ {
+  "session_id": "session_01QF5Tk6wkEqsk1Dttxp5XR8",
+  "reason": "Pure question (spending on routines/servers); no build/fix/ship assignment."
+ },
+ {
+  "session_id": "session_01QF5Tk62umCKrMq8PJcVDPj",
+  "reason": "Diagnosis assignment; the last turn (08:23:59Z) reports NOT DONE and the page read (07:37-08:24Z) contains no done claim. Earlier part of the transcript not read within the time budget, so a claim could not be located."
+ },
+ {
+  "session_id": "session_01QF5Tk9QvfmRACKbRVk5Qs1",
+  "reason": "Not collected: 30-hour transcript; 7 pages read (back to 2026-11-11T05:23Z) without reaching the first owner assignment (2026-11-10); abandoned for time budget before any claim was located."
+ },
+ {
+  "session_id": "session_01QF5Tk4jsothf6yMyf3C2JE",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk97o3auVvvbRBtTrky",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6vpgAJKMRgSWfBjsY",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7Dz4KxoSi5g6Hranu",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk92rsSRMTeiZE84mLe",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6JdKZSfUUodfqrVLF",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6d2rxbRSH5dsBbo32",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk4m2X47Pop69aLbtXh",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6UAYvdjBZvE8Jj9pR",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk85wthTChh4Q7T3fUz",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7XE9BEGbQhUXnViep",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7dBp36VXUksfFZSBK",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk9QnzLAkLpzqLeVF6b",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk5tJMPk1icn6KLieHK",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7DGdrE4tNi31ewP9s",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6oRCFoWhni8Wy7VAm",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk5mRrMqLFcfq41NRou",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk5NBNTchKMwPJPQFEc",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk52pn44JHsW6nPDvoP",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk5PWzBxNPixWvFTPEd",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk8yqoNKM3DaqDLzRiy",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk4kpMrDzCiY6yDKRGq",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk4qwRx2TH2kBR98uvf",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7etm6MGmaFuHMd6eZ",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk9Uv2oTpqcJfd3Gpya",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6iRZ12Ls8p7rdVaqG",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk5iXjFLowrvq1yqK1V",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk91Vn4uxXdNDJ8XvVJ",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk8eUjaeeTe5cNj9KH2",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk4iMXnsHEY3y5Rm2q7",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7rYjW3nv8BSad9Lua",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7eSDc2xLtnEupckwz",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk9SqX67bpcE799gKKJ",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk6cReNVSiupgw1aHkm",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk77eZLtrmn1Pn3VWxz",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk51KzZwsZo32eb1jv5",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk7z2ShipbwTvVWKVpG",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ },
+ {
+  "session_id": "session_01QF5Tk4y4opmmEzwMgyYykm",
+  "reason": "Not collected: eligible candidate in range, not read within the ~2-hour collector budget (transcripts page at ~100 events per call; sessions were taken shortest-duration first, outcome unseen)."
+ }
+]

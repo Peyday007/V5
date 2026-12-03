@@ -65,7 +65,8 @@
     "loop": "tsx scripts/loop.ts",
     "rehearsal": "node scripts/rehearsal-record.mjs",
     "toolkit:check": "node scripts/toolkit-check.mjs",
-    "intent": "tsx scripts/intent.ts"
+    "intent": "tsx scripts/intent.ts",
+    "trial": "tsx scripts/engineering-trial.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
