@@ -10,6 +10,7 @@
 2. `CONVENTIONS.md`: what FACT, REPORTED, INFERENCE, HYPOTHESIS and UNKNOWN mean.
 3. `WORK-RECORD.md`: what was done, and how to resume after any interruption.
 4. `08-findings/preliminary-observations.md`: the short version.
+5. `INITIALIZATION-REPORT.md`: the owner §14 readiness report.
 
 ## Map
 
@@ -40,6 +41,28 @@
 | 11 | [`11-solutions/README.md`](11-solutions/README.md) | Empty by instruction: no solution before the master packet | empty |
 | 12 | [`12-implementation/README.md`](12-implementation/README.md) | No production change during initialization | empty |
 | 13 | [`13-acceptance/README.md`](13-acceptance/README.md) | Acceptance is the complete task chains on production | empty |
+
+## Owner's §3 subsystems → where each history is
+
+| Subsystem | Files |
+|---|---|
+| Planning glass ball | `01-history/planning-glass-ball.md`, `05-task-chains/planning-chain.md` |
+| Opportunity glass ball | `01-history/opportunity-glass-ball.md`, `05-task-chains/opportunity-chain.md` |
+| Instruction fidelity | `03-corrective-attempts/instruction-fidelity.md` |
+| Referee | `03-corrective-attempts/referee-and-judging.md` |
+| Black box | `03-corrective-attempts/black-box-and-coverage.md` |
+| Failure memory | `03-corrective-attempts/failure-memory.md` |
+| Research toolkit | `01-history/opportunity-glass-ball.md` §3 |
+| Scheduler | `01-history/infrastructure-history.md` §D, §J; `04-architecture/execution-substrate.md` |
+| Coordinator | `03-corrective-attempts/coordinator.md` |
+| Factory | `01-history/infrastructure-history.md` §H; `03-corrective-attempts/factory-repair-path.md` |
+| Hermes | `01-history/infrastructure-history.md` §I |
+| GPU infrastructure | `01-history/infrastructure-history.md` §F |
+| Free model routes | `01-history/infrastructure-history.md` §E |
+| Autonomous engineering | `03-corrective-attempts/autonomous-engineering.md`, `black-box-and-coverage.md` |
+| Infrastructure resilience | `01-history/infrastructure-history.md`; `04-architecture/database-contention.md` |
+| Engineering surge, session consolidation, strategic suspension | `03-corrective-attempts/surge-consolidation-suspension.md`; `00-governing/README.md` |
+| Cross-system failures | `02-failures/chronology.md`, `02-failures/mechanism-groups.md` |
 
 ## Source index (original evidence, outside this folder; referenced, not copied)
 

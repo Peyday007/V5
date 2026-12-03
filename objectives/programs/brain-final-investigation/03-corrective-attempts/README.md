@@ -47,3 +47,24 @@ audits) is analysed across rows 4, 5, 8, 9 in [referee-and-judging.md](referee-a
 - Counts of `engineering_interventions`, improvement candidates KEPT / ADOPT, failure-memory VERIFIED / REOPENED on
   production.
 - Per-requirement status of the 175 brain-architecture requirements.
+
+## Owner's §5 list → where each corrective attempt is analysed
+
+| Owner's item | File(s) |
+|---|---|
+| Instruction enforcement | `instruction-fidelity.md`, `finish-the-job-ralph.md`, `engineering-connector.md` |
+| Independent refereeing | `referee-and-judging.md`, `instruction-fidelity.md` |
+| Failure memory | `failure-memory.md` |
+| Automatic corrective assignments | `factory-repair-path.md`, `evolution-loop.md`, `coordinator.md` |
+| Research tooling | `../01-history/opportunity-glass-ball.md` §3 "Research toolkit history" (the toolkit was built by the research-system program, not as a corrective program) |
+| Scheduling improvements | `execution-reliability.md`, `../01-history/infrastructure-history.md` §D, §J |
+| Coordinator improvements | `coordinator.md` |
+| Durable continuation attempts | `durable-continuation.md` |
+| Autonomous engineering | `autonomous-engineering.md` |
+| Mechanical enforcement | `finish-the-job-ralph.md` (Ralph Loop, ledger), `engineering-connector.md` (engineering-guard hook), `black-box-and-coverage.md` |
+| Coverage-by-construction | `black-box-and-coverage.md` |
+| Adversarial verification | `black-box-and-coverage.md`, `referee-and-judging.md` |
+| Infrastructure resilience | `surge-consolidation-suspension.md`, `../01-history/infrastructure-history.md` |
+| Engineering surge | `surge-consolidation-suspension.md` |
+
+Each row in the table above records the problem it was intended to solve, why it was selected, what was implemented, paths affected and not affected, tests, claims, production outcome, unmet responsibilities, recurrence, and added complexity.

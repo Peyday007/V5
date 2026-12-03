@@ -61,3 +61,26 @@ Antithesis (DST), Google SRE book ch. 22 "Addressing Cascading Failures".
    (superpowers) and heuristic stop hooks (andon); Brain's `finish-job.mjs` (runs evidence itself) is already stricter
    than either, so the external value there is in andon's documented *bypass classes* and its defect-ledger control
    status, not in replacing Brain's hook.
+
+## Capability matrix: owner's §9 topics → where each is addressed (INFERENCE from the notes files; nothing adopted)
+
+| Topic | References that address it |
+|---|---|
+| Durable execution | DBOS, Temporal, Inngest / Trigger.dev / Restate (`additional.md`) |
+| Persistent workflows | DBOS (Postgres-checkpointed workflows), Temporal (event-sourced history) |
+| Transactional handoffs | DBOS (step output committed with workflow state), graphile-worker and pg-boss (job enqueued in the same Postgres transaction as the write that produces it) |
+| Idempotency | DBOS (workflow id as idempotency key), Temporal (workflow id reuse policy), Brain's own §20 |
+| Distributed state management | Temporal, Jepsen / Maelstrom (consistency checking) |
+| Workflow recovery | DBOS (recovery of PENDING workflows on restart), Temporal (replay) |
+| Resource isolation | PgBouncer / Supavisor (pool per workload), Google SRE ch. 22 |
+| Backpressure | Google SRE ch. 22 (load shedding, queue limits), DBOS queues (concurrency / rate limits) |
+| Circuit breaking | cockatiel (circuit breaker, bulkhead, timeout, retry policies for TS) |
+| Endpoint discovery | none of the references is specific; Temporal task queues and DBOS queues route work to whichever worker polls — the nearest analogue to Brain's `NO_SURFACE_SERVES_THIS_PROJECT` routing failure. GAP: no dedicated reference prepared |
+| Infrastructure lifecycle management | Chaos Mesh / Chaos Monkey (termination and recovery as a tested lifecycle), Temporal worker versioning |
+| Dependency management | dependency-cruiser (module dependency rules); graphile-worker / pg-boss job dependencies |
+| Reliable scheduling | DBOS scheduled workflows with backfill, Temporal schedules, pg-boss cron — all replace GitHub cron (3–43 % delivery) |
+| Mutation testing | StrykerJS (vitest runner) |
+| Integration verification | testing-distributed-systems index, Jepsen / Maelstrom, Antithesis (DST); Brain's own §125 rehearsal |
+| Controlled failure injection | Chaos Mesh, Chaos Monkey, Antithesis |
+| Architectural enforcement | dependency-cruiser; OpenAI harness engineering (mechanical invariant enforcement); Andon (stop-hook bound to evidence) |
+| Systematic root-cause investigation | Superpowers `systematic-debugging`; Andon defect ledger |

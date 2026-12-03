@@ -162,3 +162,23 @@ Initial reading (INFERENCE, to be tested by H11's experiment):
 - Technical and handoff failures (A, B, D, E) are **pervasive and sufficient on their own** to stop both chains today.
 - A model-capability gap (G) is **also documented** on the autonomous route.
 - On the commercial side, whether the world offers enough (H) **cannot yet be read**, because selection and handoff defects stand in front of it (H12).
+
+## Owner's §11 candidate areas → hypotheses
+
+| Area | Hypothesis | Note |
+|---|---|---|
+| Unreliable task ownership | H7, H3 | The claim/lease core is a single-statement CAS (`../04-architecture/execution-substrate.md` §3); ownership failures observed are lease expiry with lost results (H7) and work owned by no consumer (H3) |
+| Non-durable execution | H7, H4 | |
+| Incomplete state transitions | H2, H7 | Parked rounds never re-driven; results lost on lease expiry |
+| Excessive shared infrastructure | H1, H14 | |
+| Missing transactional guarantees | H7 | |
+| Incomplete handoff semantics | H2 | |
+| Excessive custom orchestration | H6 | |
+| Inadequate verification | H5 | |
+| Incorrect architectural boundaries | H14 | |
+| Uncontrolled resource contention | H1 | |
+| Incorrect dependency management | H2, H9 | No separate hypothesis: the evidence found concerns *task* dependencies (producer→consumer, MG-05) and the release pipeline's test/deploy dependencies, not package dependencies. UNKNOWN whether package/toolchain dependencies contribute; no incident in `../02-failures/` points to it |
+| Missing enforcement at execution boundaries | H15 | |
+| Session-dependent continuation | H4 | |
+| Conflicting engineering ownership | H8 | |
+| Incorrect implementation process | H13 | |
