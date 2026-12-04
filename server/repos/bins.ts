@@ -2035,9 +2035,12 @@ export async function listDispatchableBinHeads(
    * research, grunt work) never earned an intent, were never routed and never fired, while the ROUTINES pool read
    * "58 executable, 9 eligible, 0 active: capacity is unexplainedly idle". The order among the bins without an intent
    * is unchanged; `idx_bin_dispatch_intent` (bin_id, lease_generation) answers the exclusion.
+   *
+   * A SUPERSEDED intent is not one: `ensureDispatchIntent` puts it back when its bin is dispatchable again at the same
+   * generation, so such a bin stays on the page rather than reading as executable work nothing will ever fire.
    */
   const withoutIntent = options.onlyWithoutIntent
-    ? ' AND NOT EXISTS (SELECT 1 FROM bin_dispatch held WHERE held.bin_id = bins.id AND held.lease_generation = bins.lease_generation)'
+    ? " AND NOT EXISTS (SELECT 1 FROM bin_dispatch held WHERE held.bin_id = bins.id AND held.lease_generation = bins.lease_generation AND held.state <> 'SUPERSEDED')"
     : '';
   const rows = await getDb().all<BinRow>(
     `SELECT ${BIN_HEAD_COLUMNS} FROM bins
@@ -3266,7 +3269,27 @@ export async function listBinUnitResults(binId: string): Promise<BinUnitResult[]
  * lease expires the generation advances and the bin legitimately earns a fresh
  * intent — recovery expressed by the same key rather than by a special path.
  *
- * Returns true when this call created the intent.
+ * **A superseded intent is not an intent, and the key must not say it is.**
+ * `supersedeStaleIntents` retires a PENDING intent the moment its bin stops
+ * being dispatchable — but several things make a bin undispatchable *without
+ * advancing its generation*: brain-only mode admitting only BRAIN_IMPROVEMENT
+ * (`purposeAdmitsSql`), an owner-directed goal not yet reaching the bin, the
+ * attempt budget running out before `regrantBinAttempts` or
+ * `creditBinAttempt` gives some back, a goal hold. When that passes the bin is
+ * READY, admitted and fireable at the same generation, and the insert above
+ * collided with the SUPERSEDED row and wrote nothing, for ever: the assigner
+ * would hand the bin out, the watchdog counted it as ROUTINES executable work,
+ * and the tick had nothing to fire — "B-1: ROUTINES pool idle with 42 waiting
+ * items, 0 running, capacity 12"; "bin assignment and dispatch tick missing"
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:cb2275f23a4f3ba9). `releaseGoalHold`
+ * answered one of those causes by hand; this answers all of them at the one
+ * place every intent is made. The supersede is put back to PENDING, due now,
+ * guarded in the statement on the bin being dispatchable at that generation,
+ * its attempt history untouched — so a bin that flaps is bounded by the
+ * intent's own ceiling, and an ABANDONED intent (which gave up for its own
+ * reason, owned by `rearmStrandedIntents`) is never touched here.
+ *
+ * Returns true when this call created the intent or put a superseded one back.
  */
 export async function ensureDispatchIntent(
   bin: Pick<Bin, 'id' | 'projectId' | 'leaseGeneration'>,
@@ -3279,16 +3302,30 @@ export async function ensureDispatchIntent(
      ON CONFLICT (bin_id, lease_generation) DO NOTHING`,
     [newId('bdp'), bin.id, bin.leaseGeneration, 5, at, at, at],
   );
-  if (result.changes === 1) {
+  let revived = false;
+  if (result.changes !== 1) {
+    const put = await getDb().run(
+      `UPDATE bin_dispatch SET state = 'PENDING', next_attempt_at = ?, updated_at = ?
+        WHERE bin_id = ? AND lease_generation = ? AND state = 'SUPERSEDED'
+          AND EXISTS (SELECT 1 FROM bins WHERE bins.id = bin_dispatch.bin_id
+                        AND bins.lease_generation = bin_dispatch.lease_generation AND ${DISPATCHABLE_SQL})`,
+      [at, at, bin.id, bin.leaseGeneration, at],
+    );
+    revived = put.changes === 1;
+  }
+  if (result.changes === 1 || revived) {
     await recordBinEvent({
       eventType: 'DISPATCH_INTENT',
       binId: bin.id,
       projectId: bin.projectId,
       leaseGeneration: bin.leaseGeneration,
       outcome: 'PENDING',
+      ...(revived
+        ? { reason: 'The intent superseded while this bin was not dispatchable is put back: the bin is dispatchable again at the same generation.' }
+        : {}),
     });
   }
-  return result.changes === 1;
+  return result.changes === 1 || revived;
 }
 
 /**
