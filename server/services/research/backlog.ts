@@ -106,7 +106,7 @@ export const OBSOLETE_TEXT: Readonly<Record<ObsoleteReason | HeldReason, string>
   MARKET_LEVEL_OPENING: 'Its "opening" is a market-level statistic with no buyer, supplier or price',
   ROUND_CLOSED: 'Its discovery round already closed (harvested or abandoned)',
   GOAL_ENDED: 'The goal it served was cancelled or archived',
-  DUPLICATE: 'An older queued idea in the same project asks exactly the same thing (the same question, the same opening, or — for an idea that is neither — the same title)',
+  DUPLICATE: 'An idea linked to no question, opening or round, whose title a live linked idea or an older unlinked one in the same project already carries',
   GOAL_PAUSED: 'The goal it serves is paused (kept: resuming the goal resumes it)',
   GOAL_DEADLINE_PASSED: "The goal's deadline has passed (kept: the deadline can be moved)",
 });
@@ -211,19 +211,6 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
    * newer lens's idea before the launch pass could see it (production 2026-12-04: goal rounds ABANDONED as
    * IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER while their grants had free slots).
    */
-  /*
-   * And an idea that answers a question is that question's, so two of them are the same work only when they answer the
-   * same question (its request key: opening and field). Path research raises one question per field of an opening,
-   * every one titled "The path to money for \"<opening>\"", so a title match kept the oldest field's idea and retired
-   * every other field's before it launched — about 595 a day on production 2026-12-04, each leaving its question OPEN
-   * behind an idea that would never run. Any other idea is still identified by its title.
-   */
-  const identityOf = (idea: IdeaRow): string => {
-    const need = needByIdea.get(idea.id);
-    if (need?.request_key) return `${idea.project_id}\u0000need\u0000${need.request_key}`;
-    return `${idea.project_id}\u0000${normalTitle(idea.title)}`;
-  };
-
   const classified = ideas.map((idea): ClassifiedIdea => {
     const round = roundByIdea.get(idea.id);
     const need = needByIdea.get(idea.id);
@@ -272,20 +259,26 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
   });
 
   /*
-   * Only an idea that is still live can be the one a later twin duplicates. A re-asked question's earlier occurrence is
-   * WITHDRAWN and its idea, launched or not, stays QUEUED until this sweep retires it as QUESTION_WITHDRAWN; ranked as
-   * the oldest holder of the key, it also took the re-ask's own idea down as a DUPLICATE, and path research counted that
-   * unlaunched retirement as one of the question's askings (review of #1599).
+   * A title says nothing about which work an idea is. An idea linked to its record — a question (cash_needs), an
+   * opening's dive (cash_opportunities.candidate_id) or a round — is that record's, and only the record's own state
+   * retires it (the reasons above): path research titles every field's question of one opening "The path to money for
+   * \"<opening>\"", so a title match retired every field's idea but the oldest before it launched (~595 a day on
+   * production 2026-12-04), and a re-asked question's idea fell to its withdrawn predecessor's. An idea linked to
+   * nothing is the duplicate: of a live linked idea with its title (an idea a producer created and then lost the race
+   * to attach, or an earlier dive round's, whose opening now points at the next round's), or of an older unlinked one.
    */
-  const oldestByIdentity = new Map<string, string>();
+  const linked = (idea: IdeaRow) => roundByIdea.has(idea.id) || needByIdea.has(idea.id) || diveByIdea.has(idea.id);
+  const titleKey = (idea: IdeaRow) => `${idea.project_id}\u0000${normalTitle(idea.title)}`;
+  const owner = new Map<string, string>();
+  for (const [i, idea] of ideas.entries()) if (!classified[i]!.obsolete && linked(idea)) owner.set(titleKey(idea), idea.id);
   for (const [i, idea] of [...ideas.entries()].sort(([, a], [, b]) => a.created_at.localeCompare(b.created_at))) {
-    if (roundByIdea.has(idea.id) || classified[i]!.obsolete) continue;
-    const key = identityOf(idea);
-    if (!oldestByIdentity.has(key)) oldestByIdentity.set(key, idea.id);
-  }
-  for (const [i, idea] of ideas.entries()) {
     const one = classified[i]!;
-    if (one.obsolete || roundByIdea.has(idea.id) || oldestByIdentity.get(identityOf(idea)) === idea.id) continue;
+    if (one.obsolete || linked(idea)) continue;
+    const key = titleKey(idea);
+    if (!owner.has(key)) {
+      owner.set(key, idea.id);
+      continue;
+    }
     one.obsolete = 'DUPLICATE';
     one.held = null;
   }

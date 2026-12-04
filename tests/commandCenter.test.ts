@@ -295,6 +295,44 @@ describe('the research backlog', () => {
     expect(retired.has(again)).toBe(false);
   });
 
+  it("retires the idea that lost the race to attach to a question, and keeps the question's own", async () => {
+    // Re-review of #1599: two passes both create an idea for one question and one attaches; the other, linked to nothing,
+    // must still be retired, or the same question is researched twice.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Pressure Washing ${tag}"`;
+    const attached = await queued(title);
+    const lost = await queued(title);
+    await need(tag, 1, attached, title, 'payer', 'OPEN', 1);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.has(attached)).toBe(false);
+    expect(retired.get(lost)).toBe('DUPLICATE');
+  });
+
+  it("keeps an opening's next dive idea and retires the earlier round's, which the opening no longer points at", async () => {
+    // Re-review of #1599: every dive of an opening is titled "Qualify: <opening>", the opening points at the newest, and
+    // a launched idea stays QUEUED — so the oldest-by-title rule kept the orphan and retired the dive that should run.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `Qualify: Gutter Cleaning ${tag}`;
+    const earlier = await queued(title);
+    const next = await queued(title);
+    const at = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO cash_modes (id, project_id, owner_user_id, objective, horizon_days, envelope_id, state, activated_at, created_by_user_id, created_at, updated_at)
+       VALUES (?, ?, 'u', 'cash', 30, 'env', 'ACTIVE', ?, 'u', ?, ?)`,
+      [`cm_${tag}`, projectId, at, at, at],
+    );
+    await getDb().run(
+      `INSERT INTO cash_opportunities (id, project_id, cash_mode_id, owner_user_id, title, mechanism, currency, required_capabilities, state, candidate_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'u', ?, 'SERVICE', 'USD', '[]', 'DISCOVERED', ?, ?, ?)`,
+      [`cop_${tag}`, projectId, `cm_${tag}`, `Gutter Cleaning ${tag}`, next, at, at],
+    );
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.has(next)).toBe(false);
+    expect(retired.get(earlier)).toBe('DUPLICATE');
+  });
+
   it('classifies a withdrawn question and a duplicate as obsolete, retires them, and keeps their rows', async () => {
     const tag = Math.random().toString(36).slice(2, 8);
     const moot = await queued(`Causal unknown: reply rate ${tag}`);
