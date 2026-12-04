@@ -46,6 +46,8 @@ import { pathToFileURL } from 'node:url';
 import { humanMessages } from './restore-objective.mjs';
 // The one deadline arithmetic (§113), shared with the server: plain node strips its types.
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
+// CODEOWNERS semantics, the same ones the merge judge applies.
+import { protectedFiles } from '../../scripts/merge-judge.mjs';
 
 export const RALPH_FILE = '.claude/ralph-loop.local.md';
 export const LEDGER_DIR = '.claude/finish-job';
@@ -161,6 +163,12 @@ export function isAssignment(text) {
   return t.length >= 300 && /\b(implement|build|fix|deploy|merge|ship|install|create|add|make|finish|complete|prove|run|write|update|remove|migrate|open|start|produce|research|find|launch|verify|test|reduce|increase|improve)\b/i.test(t);
 }
 
+/** The next free requirement number: a continuation ledger keeps a claim's ids, which need not be contiguous. */
+const nextReqNumber = (l) => Math.max(0, ...l.requirements.map((r) => Number(/^R(\d+)$/.exec(String(r.id))?.[1] ?? 0))) + 1;
+
+/** A ledger the hook opened from the scheduled continuation prompt, not from an owner's assignment. */
+export const isScheduledLedger = (l) => !!l && (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(l.requirements[0]?.text ?? '')) && l.requirements.some((r) => String(r.text).includes('CONTINUATION.md'));
+
 /**
  * Appends a later owner message's items, unless that message is already in the ledger.
  * 2026-12-03 a worker restart re-delivered the 09:04Z addendum as a fresh prompt at
@@ -177,7 +185,7 @@ export function addOwnerMessage(l, text, at) {
   const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
   l.ownerDigests.push(digest);
   if (items.every((t) => known.has(t))) return false;
-  l.requirements.push(...makeReqs(text, l.requirements.length + 1, `owner ${at}`));
+  l.requirements.push(...makeReqs(text, nextReqNumber(l), `owner ${at}`));
   return true;
 }
 
@@ -413,6 +421,146 @@ function waitLive(w, g) {
   return !runInfo || runInfo.status !== 'completed';
 }
 
+// ---------------------------------------------------------------- the owner is not a debugging operator
+
+/** Files a run can execute: a changed one of these is validated by running it, not by reading it. */
+export const EXECUTABLE = /\.(ya?ml|[cm]?[jt]sx?|sh|py)$/;
+/** A workflow that can reach production's credentials is not an isolated test of anything. */
+const NOT_ISOLATED = /environment:\s*['"]?production\b|secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/;
+const PR_REF = /(?:#|\bPR\s*#?)(\d{1,6})\b/gi;
+
+function ghAll(apiPath, key = null) {
+  const out = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const sep = apiPath.includes('?') ? '&' : '?';
+    const body = gh(`${apiPath}${sep}per_page=100&page=${page}`);
+    const items = key ? body?.[key] : body;
+    if (!Array.isArray(items)) return page === 1 ? null : out;
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}
+
+/**
+ * The owner-request gate (owner's order, 2026-12-04: "the owner should not be your debugging operator"). A protected
+ * production change may be put to the owner — a MISSING_AUTHORITY block, or a wait on the pull request — only when the
+ * forge itself shows four things; the session's own word counts for none of them:
+ *
+ *   1. VALIDATED   every executable owner-only file in the pull request was executed, with exactly the pull request's
+ *                  content (the same blob), by a successful isolated run on the session's branch: a workflow that holds
+ *                  no production environment and no secret, whose own file or a file it runs names the changed file;
+ *   2. EXHAUSTED   no isolated alternative is left untried: every such file has that run, and the latest isolated run
+ *                  of that exact content passed. What only production's credentials can exercise is listed, as the
+ *                  remainder that is ruled out of isolated testing, not excused from it;
+ *   3. NECESSARY   `.github/CODEOWNERS` on the canonical branch makes at least one changed path the owner's alone, so
+ *                  no other reviewer (the merge judge) and not the session can land it;
+ *   4. CONSOLIDATED the owner is asked about one open pull request, not several.
+ *
+ * Unmet, the requirement is returned for correction (open, with the reason), the check answers CONTINUE and the stop
+ * stays refused. With no open pull request into the canonical branch, nothing here applies: an owner-only login,
+ * payment or secret is still a legitimate block. The gate decides only whether the owner may be asked, never what the
+ * owner may approve: owner-only paths stay owner-only.
+ */
+export function ownerRequestGate(l, g) {
+  if (!g.ok || !g.slug || g.branch === g.canonical || g.branch === 'HEAD') return null;
+  const owner = g.slug.split('/')[0];
+  const open = gh(`repos/${g.slug}/pulls?head=${owner}:${encodeURIComponent(g.branch)}&state=open&per_page=10`);
+  const pr = Array.isArray(open) ? open.find((p) => p.base?.ref === g.canonical) : null;
+  if (!pr) return null;
+  // The forge's view of the pull request lags a push by seconds: judging that stale head would pass content nobody
+  // ran. The pull request must be this checkout's HEAD.
+  if (g.head && pr.head?.sha !== g.head) {
+    return { pr: pr.number, ok: false, detail: `RETURNED FOR CORRECTION — PR #${pr.number} is at ${String(pr.head?.sha).slice(0, 7)} on GitHub, not this branch's HEAD ${g.head.slice(0, 7)}: push it, or check again once GitHub has it` };
+  }
+  const failures = [];
+  const notes = [];
+  const files = (ghAll(`repos/${g.slug}/pulls/${pr.number}/files`) ?? []).map((f) => f.filename);
+  if (!files.length) return { pr: pr.number, ok: false, detail: `PR #${pr.number}: its changed files could not be read from GitHub` };
+
+  // 3. NECESSARY — from the canonical branch's CODEOWNERS, never the pull request's own.
+  const codeowners = git('show', `origin/${g.canonical}:.github/CODEOWNERS`).out;
+  const ownerOnly = codeowners ? protectedFiles(codeowners, files) : [];
+  if (!ownerOnly.length) {
+    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge approves it and this session merges it — do not ask the owner (ask for the judgment: gh workflow run merge-judge.yml --ref production -f pr=${pr.number}; then release-wait and merge)`);
+  }
+
+  // 1 + 2. VALIDATED and EXHAUSTED — runs on this branch, read from the forge.
+  const blobs = new Map();
+  const blobAt = (file, ref) => {
+    const k = `${file}@${ref}`;
+    if (!blobs.has(k)) blobs.set(k, gh(`repos/${g.slug}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)?.sha ?? null);
+    return blobs.get(k);
+  };
+  const texts = new Map();
+  const textAt = (file, ref) => {
+    const k = `${file}@${ref}`;
+    if (!texts.has(k)) {
+      const c = gh(`repos/${g.slug}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`);
+      texts.set(k, c?.content ? Buffer.from(c.content, 'base64').toString('utf8') : null);
+    }
+    return texts.get(k);
+  };
+  /** What a run executed: its workflow file and every script or test file that file names, at the run's commit. */
+  const corpus = new Map();
+  const runCorpus = (r) => {
+    if (!corpus.has(r.id)) {
+      const wf = textAt(r.path, r.head_sha) ?? '';
+      const named = [...new Set(wf.match(/(?:\.?[\w-]+\/)*[\w.-]+\.(?:sh|[cm]?[jt]sx?|py)\b/g) ?? [])];
+      // A test file that names a workflow only reads it as text; it executes code it imports. So a workflow counts as
+      // run only when the run's own workflow or a script it runs names it, and code also through a test file it runs.
+      const isTest = (f) => /(^|\/)tests?\/|\.test\.[cm]?[jt]sx?$/.test(f);
+      // A comment runs nothing: only code may name what a run executed.
+      const code = (t) => t.replace(/^\s*(#|\/\/|\/?\*).*$/gm, '');
+      const read = named.map((f) => ({ f, text: code(textAt(f, r.head_sha) ?? '') }));
+      corpus.set(r.id, {
+        isolated: !!wf && !NOT_ISOLATED.test(wf),
+        text: [code(wf), ...read.map((x) => x.text)].join('\n'),
+        scripts: [code(wf), ...read.filter((x) => !isTest(x.f)).map((x) => x.text)].join('\n'),
+      });
+    }
+    return corpus.get(r.id);
+  };
+  const runs = (ghAll(`repos/${g.slug}/actions/runs?branch=${encodeURIComponent(pr.head.ref)}`, 'workflow_runs') ?? [])
+    .filter((r) => r.status === 'completed' && r.head_branch === pr.head.ref && r.path)
+    .sort((a, b) => Date.parse(b.created_at ?? 0) - Date.parse(a.created_at ?? 0));
+  for (const file of ownerOnly) {
+    if (!EXECUTABLE.test(file)) {
+      notes.push(`${file}: not executable`);
+      continue;
+    }
+    const want = blobAt(file, pr.head.sha);
+    if (!want) {
+      notes.push(`${file}: removed by the pull request`);
+      continue;
+    }
+    const base = path.basename(file);
+    const workflow = /\.ya?ml$/.test(file);
+    // A run of the workflow itself executed it, though a workflow never names its own file. Another workflow runs it
+    // only by its path in the repository: `actions/workflows/<name>/dispatches` asks the canonical branch's copy to run.
+    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && (r.path === file || (workflow ? runCorpus(r).scripts.includes(file) : runCorpus(r).text.includes(base))));
+    const latest = covering[0];
+    if (!latest) failures.push(`VALIDATED: no isolated run on ${pr.head.ref} executed ${file} at the pull request's content (blob ${want.slice(0, 7)})`);
+    else if (latest.conclusion !== 'success') failures.push(`EXHAUSTED: the latest isolated run of ${file} at this content, run ${latest.id}, ended ${latest.conclusion}`);
+    else {
+      const needs = [...new Set((workflow ? textAt(file, pr.head.sha) ?? '' : '').match(/secrets\.([A-Z0-9_]+)/g) ?? [])].map((s) => s.slice(8)).filter((s) => s !== 'GITHUB_TOKEN');
+      notes.push(`${file}: run ${latest.id}${needs.length ? `; only production can exercise ${needs.join(', ')}` : ''}`);
+    }
+  }
+
+  // 4. CONSOLIDATED — every owner ask on this ledger names this pull request or one that is no longer open.
+  const asks = [...l.requirements, ...Object.values(l.autoMarks ?? {})]
+    .flatMap((m) => [m?.block?.code === 'MISSING_AUTHORITY' ? m.block.detail : '', m?.wait?.wake ?? '', m?.wait?.on ?? ''])
+    .join('\n');
+  const others = [...new Set([...asks.matchAll(PR_REF)].map((m) => Number(m[1])))].filter((n) => n !== pr.number);
+  const stillOpen = others.filter((n) => gh(`repos/${g.slug}/pulls/${n}`)?.state === 'open');
+  if (stillOpen.length) failures.push(`CONSOLIDATED: the owner is asked about PR #${pr.number} and also #${stillOpen.join(', #')} — fold them into one`);
+
+  return failures.length
+    ? { pr: pr.number, ok: false, detail: `RETURNED FOR CORRECTION — the owner may not be asked to land PR #${pr.number} yet: ${failures.join(' | ')}` }
+    : { pr: pr.number, ok: true, detail: `owner request verified for PR #${pr.number}: owner-only ${ownerOnly.join(', ')}; ${notes.join('; ')}` };
+}
+
 // ---------------------------------------------------------------- instruction fidelity
 
 /**
@@ -448,13 +596,21 @@ export function check(l, { fetch = true } = {}) {
   l.checks += 1;
   const rows = [];
   const done = new Set();
+  // Asked at most once a check, and only when something would put a question to the owner.
+  let gate;
+  const ownerGate = () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate);
+  const asksOwner = (mark) =>
+    mark?.block?.code === 'MISSING_AUTHORITY' || (mark?.wait && /^pr[:\s]+#?\d+/i.test(mark.wait.wake) && Number(mark.wait.wake.match(/\d+/)[0]) === ownerGate()?.pr);
   const judge = (id, text, results, mark) => {
     const ok = results.length > 0 && results.every((r) => r.ok);
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
-    if (!ok && mark?.block) {
+    const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
+    if (held) {
+      detail = ownerGate().detail;
+    } else if (!ok && mark?.block) {
       status = 'blocked';
-      detail = `${mark.block.code}: ${mark.block.detail}`;
+      detail = `${mark.block.code}: ${mark.block.detail}${mark.block.code === 'MISSING_AUTHORITY' && ownerGate()?.ok ? ` [${ownerGate().detail}]` : ''}`;
     } else if (!ok && mark?.wait) {
       if (waitLive(mark.wait, g)) {
         status = 'waiting';
@@ -493,6 +649,11 @@ export function check(l, { fetch = true } = {}) {
     const gate = deadlineState(l, clock(), done)?.gate;
     const registered = !['UNSET', 'UNREGISTERED'].includes(dl.phase);
     rows.push({ id: 'DEADLINE', text: `Deadline ${l.deadline.at ?? '(not set)'} is registered with the independent scheduler and on track`, status: registered && !gate ? 'done' : 'open', detail: dl.detail, results: [] });
+  }
+  // The scheduled continuation prompt is not an assignment. Its ledger ends only by `dismiss` (nothing to continue)
+  // or by being replaced through `trial continue`; evidence on it never makes it DONE or BLOCKED.
+  if (isScheduledLedger(l) && !l.continuation) {
+    rows.push({ id: 'CONTINUATION', text: 'The scheduled continuation run takes an assignment (`npm run -s trial -- continue`) or, with nothing to continue, is dismissed', status: 'open', detail: 'this ledger is the scheduler\'s prompt, not an owner\'s assignment', results: [] });
   }
   const by = (s) => rows.filter((r) => r.status === s);
   const verdict = { open: by('open'), waiting: by('waiting'), blocked: by('blocked'), done: by('done') };
@@ -552,6 +713,12 @@ function captureClaim(l, g) {
     l.trial ??= { captured: [] };
     l.trial.attempts ??= {};
     if (l.trial.captured.includes(fp)) return;
+    // The scheduled continuation prompt is not an owner's assignment: a claim on it would put the scheduler's words in
+    // the trial as the owner's. `init --continuation` replaces it with the assignment's own requirements.
+    if (isScheduledLedger(l) && !l.continuation) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'a ledger of the scheduled continuation prompt is not an assignment; no claim recorded' };
+      return;
+    }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
     const t = transcriptFor(l.sessionId);
@@ -563,7 +730,17 @@ function captureClaim(l, g) {
     const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
     // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
     const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
-    const owner = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
+    // scheduled prompt that started this session is not the owner's.
+    const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    const since = Date.parse(l.createdAt) - 10 * 60_000;
+    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
+    // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
+    // nobody's assignment: no claim, so it can never become one the next session continues.
+    if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'no owner words but the scheduler\'s; no claim recorded' };
+      return;
+    }
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -1227,8 +1404,53 @@ export function cli(argv) {
   let l = loadLedger(sid);
   const fail = (m) => ({ code: 1, out: `FINISH-JOB: ${m}` });
 
+  if (cmd === 'init' && flags.continuation) {
+    // A continuation (docs/engineering-trial/CONTINUATION.md). The requirements are the ones recorded on the newest claim
+    // of the assignment whose continuation lease this session holds — the same claim `trial continue` hands over, with
+    // the same ids the judge's findings cite — read from the data branch on origin, never from text the session
+    // supplies. It replaces only the ledger the hook opened from the scheduled prompt, while that ledger is untouched.
+    // Trust boundary, said plainly: a session that can push to the data branch can write a lease and a claim there;
+    // what this refuses is a session replacing an owner's own assignment, or choosing an older claim.
+    const rec = continuationRecords(sid);
+    if (rec.stale) return fail('could not fetch engineering-trial-records from origin; a continuation is not built from a stale copy.');
+    if (rec.mines.length > 1) return fail(`this session holds ${rec.mines.length} continuation leases; a session continues one assignment.`);
+    const { mine, ref, readRec, list } = rec;
+    if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
+    // The same claims `trial continue` groups under the assignment: the origin's own, and a lease session's that say
+    // they continued it.
+    const sessions = new Set(mine.leases.map((x) => x.session));
+    const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
+      .filter((c) => c && (c.sessionId === mine.origin || (sessions.has(c.sessionId) && c.continuation?.origin === mine.origin)) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
+      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
+    if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
+    if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
+    if (isOpen(l)) {
+      const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
+      if (!isScheduledLedger(l)) return fail('the open ledger holds an owner\'s assignment, not the scheduled continuation prompt; it is not replaced.');
+      if (!untouched) return fail('the open ledger already carries work; a continuation ledger replaces only an untouched one.');
+    }
+    const reqs = claim.requirements.filter((r) => r && typeof r.id === 'string' && typeof r.text === 'string' && String(r.source).startsWith('owner '));
+    const owner = (Array.isArray(claim.owner) ? claim.owner : []).filter((m) => m && typeof m.text === 'string' && typeof m.at === 'string');
+    if (!reqs.length || !owner.length) return fail(`claim ${claim.id} carries no owner requirement.`);
+    if (l) fs.renameSync(ledgerPath(sid), ledgerPath(`${sid}.${l.createdAt.replace(/\W/g, '')}`));
+    l = newLedger(sid, [owner[0]]);
+    l.requirements = reqs.map((r) => ({ id: r.id, text: r.text, source: r.source, evidence: [], wait: null, block: null }));
+    l.ownerDigests = owner.map((m) => createHash('sha256').update(m.text.trim()).digest('hex'));
+    l.continuation = { origin: mine.origin, claimId: claim.id, owner };
+    arm(l);
+    saveLedger(l);
+    return { code: 0, out: brief(l) };
+  }
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
+    // A continuing session's requirements are its assignment's, from the record: never text or a file it supplies.
+    if (l?.continuation) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
+    {
+      const rec = continuationRecords(sid);
+      // Unknown is not "no lease" where there is no owner ledger of the session's own to protect.
+      const supplied = flags.text || flags.file || flags.transcript;
+      if (rec.mine || (rec.stale && supplied && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from origin; a scheduled session does not build a ledger of its own while they are unknown.');
+    }
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the
     // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
@@ -1257,21 +1479,40 @@ export function cli(argv) {
     const res = check(l);
     return { code: res.word === 'DONE' ? 0 : 1, out: report(l, res) };
   }
+  if (cmd === 'owner-gate') {
+    // Read-only: whether the owner may be asked to land this branch's open pull request now (§131). Exit 0 only when
+    // the forge shows all four conditions; 1 when it is returned for correction; 2 when no pull request awaits.
+    const gate = ownerRequestGate(l, gitInfo());
+    if (!gate) return { code: 2, out: 'FINISH-JOB owner-gate: no open pull request from this branch into the canonical branch.' };
+    return { code: gate.ok ? 0 : 1, out: `FINISH-JOB owner-gate ${gate.ok ? 'PASS' : 'RETURNED'}: ${gate.detail}` };
+  }
   if (cmd === 'add') {
     const text = pos.slice(1).join(' ') || flags.text;
     if (!text) return fail('add needs the requirement text.');
-    l.requirements.push({ id: `R${l.requirements.length + 1}`, text, source: 'session', evidence: [], wait: null, block: null });
+    l.requirements.push({ id: `R${nextReqNumber(l)}`, text, source: 'session', evidence: [], wait: null, block: null });
     l.status = 'ACTIVE';
     arm(l);
     saveLedger(l);
     return { code: 0, out: brief(l) };
   }
   if (cmd === 'dismiss') {
+    // The scheduled prompt's ledger is replaced by `init --continuation`, and a continuation ledger is the owner's
+    // assignment: dismissing either would let the session follow it with words of its own.
+    if (l?.continuation) return fail('a continuation is not dismissed.');
+    if (isScheduledLedger(l)) {
+      // "nothing to continue" ends here; a session holding a lease (or that cannot tell) replaces it instead.
+      // After this, `trial continue` refuses this session: a lease goes only to a session still holding the
+      // scheduled prompt's untouched ledger.
+      const rec = continuationRecords(sid);
+      if (rec.mine || rec.stale) return fail(rec.mine ? 'this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.' : 'could not read the continuation records from origin; not dismissed while a lease is unknown.');
+    }
     const young = Date.now() - Date.parse(l.createdAt) < 15 * 60_000;
     const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
     const g = gitInfo(false);
     const noCommits = !g.ok || !l.base || git('rev-list', '--count', `${l.base}..HEAD`).out === '0';
-    if (!(young && untouched && noCommits) || typeof flags.reason !== 'string') {
+    // The scheduled prompt's ledger is no owner's assignment and can never end DONE, so with no lease held it may be
+    // dismissed whatever was attached to it; the window and the untouched test protect an owner's words, not it.
+    if (!(isScheduledLedger(l) || (young && untouched && noCommits)) || typeof flags.reason !== 'string') {
       return fail('dismiss is only for a message that was not an assignment: within 15 minutes, before any evidence or commit, with --reason.');
     }
     l.status = 'DISMISSED';
@@ -1329,6 +1570,27 @@ export function cli(argv) {
   } else return fail(`unknown command ${cmd}.`);
   saveLedger(l);
   return { code: 0, out: `FINISH-JOB: ${cmd} recorded on ${id}. Run \`npm run finish -- check\`.` };
+}
+
+/** The trial's data branch as origin has it: the live continuation lease this session holds, if any. */
+function continuationRecords(sid) {
+  // The same ref the trial's store writes and reads (scripts/engineering-trial.ts gitStore), fetched with an explicit
+  // refspec so a single-branch clone sees it too: one copy of the records, not two that can disagree.
+  const RECORDS = 'engineering-trial-records';
+  const ref = `refs/trial/${RECORDS}`;
+  const fetched = git('fetch', '-q', '--no-tags', 'origin', `+refs/heads/${RECORDS}:${ref}`);
+  if (!fetched.ok) {
+    // Absent on origin (ls-remote exit 2) is no records, so no lease. Anything else is unknown: stale.
+    const remote = run('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${RECORDS}`], { timeout: 30_000 });
+    if (remote.status === 2) return { mines: [], mine: null, stale: false };
+  }
+  const stale = !fetched.ok;
+  if (!git('rev-parse', '-q', '--verify', ref).ok) return { mines: [], mine: null, stale };
+  const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
+  const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
+  const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
+  const mines = conts.filter((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); });
+  return { mines, mine: mines[0] ?? null, ref, readRec, list, stale };
 }
 
 function main() {

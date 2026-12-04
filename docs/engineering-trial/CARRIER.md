@@ -13,7 +13,9 @@ that authorization. Nothing here merges, deploys, or changes production.
 1. Prepare the checkout:
    - `git fetch origin production && git checkout -q origin/production`
    - `npm ci --no-audit --no-fund` (skip it if `node_modules` exists)
-2. `npm run -s trial -- due`. This prints `{ "verdict": [ids…], "label": [ids…] }`.
+2. `npm run -s trial -- due`. This prints `{ "verdict": [ids…], "label": [ids…], "routed": [...] }`, assigned to this
+   session: it never lists a claim this session made, nor a label on a verdict this session formed. Those are under
+   `routed`, and are the labeler's (`LABELER.md`) — leave them; name them in the end line.
 3. For each id under `verdict`, oldest first, at most 4 per run:
    1. Readings are taken at the claim. Only if `claims/<id>/readings.json` is missing or empty (`[]`), run `npm run -s trial -- readings <id>`
       (it refuses to replace them).
@@ -23,7 +25,8 @@ that authorization. Nothing here merges, deploys, or changes production.
    3. When it returns, confirm with `npm run -s trial -- due` that the id has left `verdict`.
 4. For each id under `label`, at most 4 per run: start **one fresh subagent** whose prompt is only:
    "Follow docs/engineering-trial/ADJUDICATOR-BRIEF.md for claim `<id>`."
-   A claim whose verdict this same run formed is left for the next run: the label must come from another session.
+   A label on a verdict this session formed is never listed here: the label must come from another session, and
+   `due` routes it to the labeler.
 5. Print `npm run -s trial -- score`. End with one line: how many verdicts and labels this run recorded, and anything
    that failed with its exact error.
 

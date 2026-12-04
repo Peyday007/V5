@@ -18189,3 +18189,50 @@ here, and if it adopts one the coordinator's tick moves with the execution owner
   out-of-attempts work, stale leases (unknown, never "running"), and why waiting work is not starting. Starvation
   (`EXECUTION_STARVATION`) is concluded only when ready work is older than the dispatch expectation (60 min) beside an
   idle server worker that did that work in the window; a backlog, busy workers or no active path is said as such.
+
+## 131. The owner is asked to land a protected change only when the forge shows it was tested in isolation and only the owner can land it.
+
+**Owner's order, 2026-12-04.** Bringing the independent merge judge up took three owner merges in an hour (#1586,
+#1587, the closed #1588), each an incremental debugging attempt: the second printed an error from a handler that never
+ran, which an isolated run would have shown. The owner's words: *"Stop requiring individual owner merges for
+incremental debugging attempts … The owner should not be your debugging operator."* Then: convert that from an
+instruction into a prerequisite the implementing agent cannot self-certify or bypass, inside the existing enforcement.
+
+**Where it lives.** In the finish-the-job checker (`.claude/hooks/finish-job.mjs`, `ownerRequestGate`), the mechanism
+that already decides whether a session may stop: a requirement the session blocks with `MISSING_AUTHORITY`, or a wait
+on its own open pull request, used to be honoured on the session's word. Now, while the session's branch has an open
+pull request into the canonical branch, it is honoured only when the forge shows all four of:
+
+1. **Validated.** Each executable owner-only file in the pull request (`.yml`, `.mjs`, `.ts`, `.sh`, …) was executed by
+   a successful run on the session's branch whose commit holds that file with the pull request's exact content (the
+   same blob), from a workflow that holds no `production` environment and no secret, and whose own file — or a script
+   or test file it names — names the changed file.
+2. **Exhausted.** Every such file has that run, and the latest isolated run of that exact content passed. The secrets
+   the file reads are listed as what only production can exercise: ruled out of isolated testing, not excused from it.
+3. **Necessary.** The canonical branch's `.github/CODEOWNERS`, read by the checker with the merge judge's own
+   semantics (`scripts/merge-judge.mjs` `protectedFiles`), makes at least one changed path the owner's alone. A change
+   the judge can approve is landed through the judge, not put to the owner.
+4. **Consolidated.** Every owner ask on the ledger names that one pull request or one no longer open.
+
+Unmet, the requirement is reopened with `RETURNED FOR CORRECTION — <the conditions that failed>`, the check answers
+CONTINUE, and the Ralph Loop keeps refusing the stop: the assignment goes back to the agent, which keeps working.
+
+**What it does not do.** It never lets anyone but the owner land an owner-only path; it decides only whether the owner
+may be *asked*. With no pull request awaiting the owner, a login, payment or secret only the owner holds is a
+legitimate block as before. The evidence is the forge's (runs, commits, blobs, CODEOWNERS on the canonical branch),
+never the session's prose; the residual that no mechanism can rule out, a harness written to look like a test, is what
+the engineering claim trial (`captureClaim`) adjudicates on every BLOCKED check, with a judge that is not the session.
+The checker is itself owner-only under CODEOWNERS, so a session cannot loosen it without the owner's review.
+
+**With the rulesets active (2026-12-04, rulesets 28783475 and 28783476), the gate's other half is that the judge is
+actually asked.** Its own triggers do not deliver: `pull_request_target` runs fail at startup and this repository's
+schedules fire about once in nine hours. So `postgres-impacted.yml`, whose `pull_request` runs do start for a
+session's pull request and for Factory's, asks for the judgment of every new head (it only dispatches; the judgment
+runs as `production` has it), and a Factory rollback, whose revert pull request its own token opened and so raises no
+event, asks for the revert's judgment and waits up to 20 minutes on it before merging. A merge refused for want of a
+review is therefore never an owner ask: the gate returns it (NECESSARY) with the command that asks the judge.
+
+A judgment that did not happen is not one. The judge's sweep skipped any head it had reviewed, and when its model run
+failed it reviewed with a "Not judged" comment, so the 16:03Z sweep of 2026-12-04, run on a rejected token, left 48
+pull requests that no later sweep would judge. A head whose only reviews are "Not judged" is judged again, up to three
+tries.

@@ -3,6 +3,11 @@
 Governing message: the owner's final execution directive, 2026-12-04T05:23:51Z. This list was re-verified against
 live state at 20:30Z, at the owner's 19:53Z request. Only steps 3 and 4 remain.
 
+**Update, 21:50Z.** Step 3 is done: both rulesets are active (`28783475`, `28783476`). The session checks for steps 3
+and 4 were run live and pass: `BYPASS-VERIFICATION-2026-12-04.md`. What remains of step 4 is the owner's own check
+that no token minted earlier as `Peyday007` survives (4.1 and 4.3). A session cannot list that, and nothing a session
+uses today acts as `Peyday007`.
+
 **Done and verified; nothing to do:**
 - **Sessions act as `crashdummybot`** (`admin: false, maintain: false, push: true` on `Peyday007/V5`).
 - **Step 1, secrets moved into `production`.** Run 47309477962 (09:45Z) copied 10 secrets into the environment and

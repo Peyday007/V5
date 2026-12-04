@@ -189,7 +189,9 @@ export async function readCycleSources(stream: AsyncIterable<Buffer | string>, r
     trial: (Array.isArray(body.trial) ? body.trial : []).filter((t): t is TrialRecordSummary =>
       !!t && typeof t.claimId === 'string' && typeof t.sessionId === 'string' && typeof t.claimedAt === 'string' && (t.claimWord === 'DONE' || t.claimWord === 'BLOCKED') &&
       (t.verdict === null || (!!t.verdict && typeof t.verdict.word === 'string' && typeof t.verdict.at === 'string' && typeof t.verdict.illegitimateBlocks === 'number')) &&
-      (t.label === null || (!!t.label && typeof t.label.label === 'string' && typeof t.label.at === 'string'))),
+      (t.label === null || (!!t.label && typeof t.label.label === 'string' && typeof t.label.at === 'string')) &&
+      (t.ownerAt === undefined || t.ownerAt === null || (Array.isArray(t.ownerAt) && t.ownerAt.every((a: unknown) => typeof a === 'string'))))
+      .map((t) => (t.ownerAt === null ? (({ ownerAt: _o, ...rest }) => rest)(t) : t)),
   };
 }
 
