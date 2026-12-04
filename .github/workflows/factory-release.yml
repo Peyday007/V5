@@ -71,6 +71,7 @@ on:
   workflow_run:
     workflows: [Deploy]
     types: [completed]
+    branches: [production]
   # A backstop only. Measured on this repository on 2026-10-08: a workflow
   # scheduled hourly ran about every four to seven hours, so a timer alone left
   # a finished objective waiting for hours with nothing anywhere saying why.
@@ -529,7 +530,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
 

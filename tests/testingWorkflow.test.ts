@@ -245,7 +245,7 @@ describe('the CI bench is developmental evidence on public cases, and nothing el
 // that reads a secret must run in that environment, and no secret-reading workflow may start from a push to a branch.
 describe('every job that reads a secret runs in the protected production environment', () => {
   const dir = '.github/workflows';
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.yml'));
+  const files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
   it('declares environment: production on each secret-reading job', () => {
     const missing: string[] = [];
     for (const f of files) {
@@ -269,6 +269,23 @@ describe('every job that reads a secret runs in the protected production environ
       if (!push) return false;
       return !/branches:\s*\n\s*-\s*['"]?production['"]?\s*\n(?!\s*-)/.test(push[1] ?? '') && !/branches:\s*\[\s*['"]?production['"]?\s*\]/.test(push[1] ?? '');
     });
+    expect(offenders).toEqual([]);
+  });
+  it('pastes no workflow input into a shell script: inputs reach `run:` through env and are checked there', () => {
+    const offenders: string[] = [];
+    for (const f of files) {
+      const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        const m = /^(\s*)(?:- )?run:\s*[|>]-?\s*$/.exec(l);
+        if (!m) return;
+        const indent = m[1]!.length;
+        for (let k = i + 1; k < lines.length; k++) {
+          const t = lines[k]!;
+          if (t.trim() && t.length - t.trimStart().length <= indent) break;
+          if (/\$\{\{[^}]*\b(inputs\.|github\.event\.inputs\.)/.test(t)) offenders.push(`${f}:${k + 1}`);
+        }
+      });
+    }
     expect(offenders).toEqual([]);
   });
 });

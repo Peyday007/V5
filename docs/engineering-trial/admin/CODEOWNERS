@@ -19,3 +19,13 @@
 /CLAUDE.md                               @Peyday007
 /tests/finishJob.test.ts                 @Peyday007
 /tests/engineeringTrial.test.ts          @Peyday007
+/tests/testingWorkflow.test.ts           @Peyday007
+/scripts/test-impacted.mjs               @Peyday007
+/server/domain/instructionFidelityCorpus.ts@Peyday007
+/server/domain/deadlinePlan.ts           @Peyday007
+/scripts/engineering.ts                  @Peyday007
+/server/domain/engineering.ts            @Peyday007
+/scripts/factory-release.ts              @Peyday007
+/scripts/release-scan.ts                 @Peyday007
+/scripts/intent-live-proof.mjs           @Peyday007
+/scripts/diagnose-readings.ts            @Peyday007
