@@ -40,6 +40,7 @@ on:
   workflow_run:
     workflows: [Deploy]
     types: [completed]
+    branches: [production]
   # Every 30 minutes, off the hour and off the other workflows' minutes.
   schedule:
     - cron: '13,43 * * * *'
@@ -70,6 +71,7 @@ permissions:
 
 jobs:
   evaluate:
+    environment: production
     name: Evaluate pending experiments
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest

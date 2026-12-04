@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   browser:
+    environment: production
     name: Research browser
     runs-on: ubuntu-latest
     steps:

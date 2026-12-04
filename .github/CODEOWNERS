@@ -1,0 +1,42 @@
+# Every pull request into production needs a code owner's approval (ruleset-production.json):
+# - the first line makes the merge judge (or the owner) the reviewer of every path;
+# - the lines after it, which override it (last match wins), make the owner alone the reviewer of the paths that
+#   decide whether work counts as done (governing requirements, verification mechanisms, verdicts), of what holds or
+#   changes credentials, and of this file. The merge judge never approves those.
+# If the judge account is not named brain-merge-judge, change it on the first line (OWNER-STEPS.md step 2).
+*                                            @brain-merge-judge @Peyday007
+/.github/                                    @Peyday007
+/CLAUDE.md                                   @Peyday007
+/package.json                                @Peyday007
+/package-lock.json                           @Peyday007
+/fly.toml                                    @Peyday007
+/Dockerfile                                  @Peyday007
+/objectives/intents/                         @Peyday007
+/docs/engineering-trial/                     @Peyday007
+/scripts/intent.ts                           @Peyday007
+/scripts/intent-live-proof.mjs               @Peyday007
+/scripts/engineering-trial.ts                @Peyday007
+/scripts/engineering.ts                      @Peyday007
+/scripts/test-impacted.mjs                   @Peyday007
+/scripts/factory-release.ts                  @Peyday007
+/scripts/release-scan.ts                     @Peyday007
+/scripts/diagnose-readings.ts                @Peyday007
+/scripts/admin.ts                            @Peyday007
+/scripts/admin.sh                            @Peyday007
+/scripts/fleet.ts                            @Peyday007
+/scripts/fleet.sh                            @Peyday007
+/server/domain/instructionFidelity.ts        @Peyday007
+/server/domain/instructionFidelityCorpus.ts  @Peyday007
+/server/domain/engineeringTrial.ts           @Peyday007
+/server/domain/engineering.ts                @Peyday007
+/server/domain/deadlinePlan.ts               @Peyday007
+/server/services/intent/                     @Peyday007
+/tests/finishJob.test.ts                     @Peyday007
+/tests/engineeringTrial.test.ts              @Peyday007
+/tests/testingWorkflow.test.ts               @Peyday007
+/scripts/merge-judge.mjs                     @Peyday007
+/objectives/                                 @Peyday007
+/.claude/                                    @Peyday007
+/.npmrc                                      @Peyday007
+/.mcp.json                                   @Peyday007
+/tests/mergeJudge.test.ts                    @Peyday007

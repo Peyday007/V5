@@ -43,6 +43,7 @@ concurrency:
 
 jobs:
   evaluate:
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

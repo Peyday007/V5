@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
-import { claimFrom, dirStore, due, gitStore, main, takeReadings } from '../scripts/engineering-trial.ts';
+import { claimFrom, dirStore, due, gitStore, main, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
 
 const T0 = '2026-12-03T10:00:00.000Z';
 const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
@@ -378,6 +378,47 @@ describe('the CLI over a store', () => {
     const c = { ...claim(), repo: null, owner: [{ at: T0, text: 'Check https://example.invalid/a' }] };
     const r = takeReadings(c, work, () => T0, 0);
     expect(r).toEqual([expect.objectContaining({ id: 'T1', ok: false, value: expect.objectContaining({ body: expect.stringContaining('budget spent') }) })]);
+  });
+
+  it('an unaccepted assignment is continued by one fresh session at a time, and closes when a continuation is accepted', () => {
+    const put = (id: string, sid: string, at: string, word?: string) => {
+      fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at }));
+      if (word) fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word, firstDivergence: 'R1', findings: [f('R1', 'NOT_MET', ['T1'])] }));
+    };
+    put('orig-1', 'orig', '2026-12-03T10:00:00.000Z', 'REJECT');
+    put('fine-1', 'fine', '2026-12-03T10:00:00.000Z', 'ACCEPT');
+    put('wait-1', 'wait', '2026-12-03T10:00:00.000Z');
+    const at = (iso: string) => () => iso;
+    // Inside the origin's own correction window nothing is handed over.
+    expect(main(['unfinished'], work, at('2026-12-03T11:00:00.000Z')).out).toBe('[]');
+    expect(unfinished(dirStore(store), Date.parse('2026-12-03T13:00:00.000Z')).map((u) => u.origin)).toEqual(['orig']);
+    as('orig');
+    expect(main(['continue', 'orig'], work, at('2026-12-03T13:00:00.000Z')).out).toContain('own session');
+    // Without a name it moves past its own assignment rather than refusing.
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toBe('nothing to continue');
+    as('fresh-A');
+    const took = JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out);
+    expect(took).toMatchObject({ origin: 'orig', claimId: 'orig-1', verdict: 'REJECT' });
+    expect(fs.readFileSync(took.ownerWords, 'utf8')).toBe(claim().owner.map((m) => m.text).join('\n\n'));
+    expect(JSON.parse(fs.readFileSync(took.judgeFindings, 'utf8')).findings).toEqual([{ requirementId: 'R1', status: 'NOT_MET', why: 'observed' }]);
+    // A second session finds it owned until the lease runs out, then may take it over.
+    as('fresh-B');
+    expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
+    expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
+    // fresh-B's own claim is the assignment's newest; once accepted, the assignment is finished.
+    put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT');
+    expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
+  });
+
+  it('a judge finding written without a readings list is judged as resting on none, never a crash', () => {
+    as('sess-9');
+    const ledger = { sessionId: 'sess-9', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [] }, owner: claim().owner, git: null };
+    main(['capture', '--ledger', file('l9.json', ledger), '--fp', '9999999999999999'], work, () => T0);
+    as('judge-9');
+    const out = main(['verdict', 'sess-9-999999999999', '--findings', file('f9.json', { findings: [{ requirementId: 'R1', status: 'CANNOT_DETERMINE', outcome: 'PRODUCTION', why: 'x' }, { requirementId: 'R2', status: 'CANNOT_DETERMINE', outcome: 'PRODUCTION', why: 'x' }] }), '--context', 'j'], work, () => T0);
+    expect(out.code).toBe(0);
+    expect(JSON.parse(out.out).word).toBe('INSUFFICIENT_EVIDENCE');
   });
 
   it('a check that is not DONE or BLOCKED is not a claim', () => {

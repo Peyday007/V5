@@ -44,6 +44,7 @@ concurrency:
 
 jobs:
   capability:
+    environment: production
     name: Capability kernel
     runs-on: ubuntu-latest
     # A Deploy that replaces the machine mid-command can leave `flyctl ssh`

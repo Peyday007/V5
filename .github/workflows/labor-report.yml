@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   report:
+    environment: production
     name: Read the labor map
     runs-on: ubuntu-latest
     # A Deploy that replaces the machine mid-command can leave `flyctl ssh`
@@ -59,12 +60,15 @@ jobs:
 
       - name: Report
         env:
+          IN_PROJECT: ${{ inputs.project }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
+          case "${IN_PROJECT}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input project: unexpected characters."; exit 1 ;; esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           args=""
-          if [ -n "${{ inputs.project }}" ]; then
-            args="--project ${{ inputs.project }}"
+          if [ -n "${IN_PROJECT}" ]; then
+            args="--project ${IN_PROJECT}"
           fi
           set +e
           # The pool size is set here as well as in the script, because the

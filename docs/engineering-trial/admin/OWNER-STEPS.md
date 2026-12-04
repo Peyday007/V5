@@ -1,118 +1,135 @@
-# What only the owner can do — exact steps (2026-12-03)
+# Everything that needs the owner's administrative authority — one list (2026-12-04)
 
-Owner authorization, 2026-12-03T20:16Z, items 1–2:
+Governing message: the owner's final execution directive, 2026-12-04T05:23:51Z.
 
-> Prepare the exact steps for granting the scheduled carrier the minimum necessary repository access.
-> Prepare the separate GitHub Write-role identity and protected repository enforcement configuration.
+**Already done and checked; no action needed:**
+- **Sessions act as `crashdummybot`.** From a session, `gh api user` returns `crashdummybot`, and its permissions on
+  `Peyday007/V5` are `admin: false, maintain: false, push: true`.
+- **Environment V1 has the repository.** The 06:23Z carrier run cloned `Peyday007/V5` in V1.
 
-All of these facts were observed today, not assumed:
-- `Peyday007/V5` is a **public** repository owned by a **user account**, not an organization.
-- Sessions act on GitHub as `Peyday007`, with `permissions.admin: true`.
-- The repository has **0 rulesets**.
-- The environments are `Default` (`env_01LcuTCFv1duNXdPi2qun6BD`) and `V1` (`env_01UpEZ7tNouciRZB7PTwo4XS`).
-
----
-
-## 1. Give the scheduled carrier access to the repository (about 2 minutes)
-
-**What fails now.**
-- The scheduled task *Engineering claim trial carrier* (`trig_015jNHgXM6xVTVUNVzML1vTA`, every 3 h at :23) runs in environment **V1**.
-- Its 21:23Z run read the claim and formed its verdict. It then could not record the verdict:
-
-  > denied by the git proxy: Peyday007/V5 is not in this session's authorized repository set … To fix, add the repository to the session's sources.
-
-- The session cannot widen its own access, by design. You can.
-
-**Minimum access.**
-- Add **only `Peyday007/V5`** to environment **V1**'s Repositories list.
-- Change nothing else:
-  - no network hosts;
-  - no variables;
-  - no setup script;
-  - no other repositories.
-- The carrier's prompt and `docs/engineering-trial/CARRIER.md` already limit what it does with that access. It pushes only to the data-only `engineering-trial-records` branch, through `npm run trial`. It opens no PRs and commits no code.
-
-**Steps.**
-1. Open any Claude Code session on the web or in the app. In the session's title bar, open the **cloud environment** menu.
-2. Next to **V1**, choose **Edit**.
-3. Under **Repositories**, add `Peyday007/V5`, then save.
-4. If GitHub asks you to approve the Claude GitHub App for this repository, approve it for `Peyday007/V5` only.
-
-**How it is verified (no action from you).**
-- The carrier's next run, at 00:23Z, 03:23Z or later, pushes a `verdict.json` for a claim other than `1357a350` to `engineering-trial-records`.
-- The check is `scratchpad/sched_verdict.sh` in the claiming session, which is ledger requirements R36/R117.
-- If you would rather not run it every 3 h, disable the task under scheduled tasks instead. The trial then has no unattended judge, and its A7 condition (continuation across sessions) cannot be met.
-
-**Blast radius.** Every future session that runs in V1 can read and push to `Peyday007/V5`. Today, sessions you start on this repository already can.
+Do the steps in this order. Steps 1–3 take about 20 minutes together. After each step, the session checks the
+result itself, so you have nothing to verify.
 
 ---
 
-## 2. A separate Write-role identity for sessions (about 10 minutes)
+## Step 1 — Move every Actions secret into the `production` environment
 
-**Why.**
-- While sessions act as you, a code-owner review by `@Peyday007` is not independent. GitHub also refuses an author's approval of their own PR.
-- An admin bypass would let every session bypass too.
-- So every protection in §3 needs this step first.
+Until you do this, a session can read every secret by pushing a workflow on its own branch.
 
-1. **Create a second GitHub account**, for example `peyday-claude`, with its own email address. GitHub requires an email you control; any address works.
-2. **Invite it to the repository.** Signed in as `Peyday007`:
-   - open https://github.com/Peyday007/V5/settings/access;
-   - choose **Add people** and enter the new account.
+1. Create a one-time token at https://github.com/settings/personal-access-tokens/new:
+   - **Fine-grained token.**
+   - **Repository access:** Only select repositories → `Peyday007/V5`.
+   - **Repository permissions:** Secrets → *Read and write*; Environments → *Read and write*.
+   - **Expiration:** 7 days.
+2. Store it in the **`production` environment**, not at repository level. At repository level, a session's
+   workflow could read it. Either:
+   - on https://github.com/Peyday007/V5/settings/environments → `production` → **Add environment secret**, named
+     `SECRETS_ADMIN_TOKEN`; or
+   - on your computer: `gh secret set SECRETS_ADMIN_TOKEN --env production --repo Peyday007/V5` (paste the token when
+     asked).
+3. Straight away, open https://github.com/Peyday007/V5/actions/workflows/secrets-to-environment.yml and choose **Run workflow**.
+   Keep the branch `production` and "delete the repository-level copies" ticked.
+   - The run copies every secret's value into the environment.
+   - It checks that each one arrived, and deletes nothing if any did not.
+   - It then deletes the repository-level copies, and then `SECRETS_ADMIN_TOKEN`.
+   - No value is printed.
+   - If it warns about secrets that no workflow uses, it cannot read them, but a session's workflow could. Delete them
+     on https://github.com/Peyday007/V5/settings/secrets/actions. Nothing outside Actions uses an Actions secret.
+4. Revoke the token at https://github.com/settings/personal-access-tokens.
+5. Do **not** change the environment's **Deployment branches and tags** rule. It must stay a *selected-branch* rule
+   naming only `production`, which is how the session found it.
+   - "Protected branches only" would let the session-writable `engineering-trial-records` branch into the
+     environment once step 3 protects that branch.
 
-   A collaborator on a user-owned repository receives **write** access. GitHub offers no admin role there. This is the Write role the plan calls for.
-3. **Accept the invitation.** Signed in as the new account, open the invitation email, or https://github.com/Peyday007/V5/invitations, and accept.
-4. **Switch Claude's GitHub connection to the new account.**
-   - In the browser, sign out of GitHub as `Peyday007` and sign in as the new account.
-   - Open https://claude.ai/connect-github and connect.
-   - If the Claude GitHub App is not yet installed for the new account's access to `Peyday007/V5`, install it on that repository only.
+**Session checks afterwards:**
+- `gh api repos/Peyday007/V5/actions/secrets --jq .total_count` returns `0`.
+- Deploy still releases.
 
-   **Effect:** every Claude Code session you start from then on acts as the new account.
-5. **Confirm.** Start a session and ask it to run:
-   ```bash
-   gh api user --jq .login                                   # the new account, not Peyday007
-   gh api repos/Peyday007/V5 --jq .permissions.admin         # false
-   ```
-   If either still shows `Peyday007` or `true`, step 4 did not take. Repeat it in a private browser window.
+## Step 2 — Create the merge judge's account
 
-**Not affected.** Factory, whose PRs come from `calebjbaker0919` and are merged by `github-actions[bot]`. The Deploy workflow, which uses its own `GITHUB_TOKEN`.
+Every merge into `production` will need one approving review from someone other than the author. Sessions cannot
+approve their own pull requests. `.github/workflows/merge-judge.yml` judges each pull request in a fresh model
+context and approves or requests changes **as this account**. Its token lives only in the `production` environment,
+so no session can use it.
+
+1. Sign out of GitHub, or use a private window. Create an account at https://github.com/signup named
+   **`brain-merge-judge`**, with an email address you control.
+   - If that name is taken, pick another and change `@brain-merge-judge` on the first rule line of
+     `.github/CODEOWNERS` to it. Do this in the GitHub web editor, on `production`, before step 3.
+2. As `Peyday007`, open https://github.com/Peyday007/V5/settings/access → **Add people** → add the new account.
+3. As the new account, accept at https://github.com/Peyday007/V5/invitations.
+4. Still as the new account, create a **classic** token at https://github.com/settings/tokens/new:
+   - **Scope:** `public_repo` only.
+   - **Expiration:** 1 year. When it expires, nothing can merge until you replace it. Make the replacement the same
+     way and store it under the same name.
+   - A fine-grained token cannot reach a repository owned by another user, which is why this one is classic.
+   - `public_repo` is enough while the repository is public. If you ever make it private, the token needs `repo`.
+5. As `Peyday007`, store the token **in the environment, not the repository**. Either:
+   - on https://github.com/Peyday007/V5/settings/environments → `production` → **Add environment secret**, named
+     `MERGE_JUDGE_TOKEN`; or
+   - `gh secret set MERGE_JUDGE_TOKEN --env production --repo Peyday007/V5`.
+
+6. Open https://github.com/Peyday007/V5/settings/actions → **Workflow permissions**. Make sure **"Allow GitHub
+   Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
+   revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
+
+**Session check afterwards:** the next pull request receives a review from the new account.
+
+## Step 3 — Turn on the two rulesets
+
+Do this after the session reports step 2's first judge review. If you turn them on earlier, nothing can merge.
+
+Run these on your computer, signed in to `gh` as `Peyday007`, from a checkout of `production`:
+
+```bash
+gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json
+gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-records.json
+gh api repos/Peyday007/V5/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'   # two active rulesets
+```
+
+What the `production` ruleset enforces:
+- Changes arrive only by pull request.
+- Every pull request needs **one approval from someone other than the last pusher**: the merge judge.
+- On the code-owned paths in `.github/CODEOWNERS`, the approval must be **yours**. The judge never approves those
+  paths, so a session cannot weaken the judge, the rules or the verdicts.
+  - Owned paths: the hooks, workflows, the trial, the intent registry, the verification scripts, the credential
+    commands, and the dependency and deploy files.
+- Every other path needs the approval of the merge judge (or you): `.github/CODEOWNERS` names the judge as code
+  owner of every path. A session's own approval, or one from `github-actions[bot]`, does not count.
+- An approval is dismissed when new commits are pushed.
+- No force-push and no deletion.
+- **One bypass:** a repository admin (you) may merge a pull request past the rules. You cannot approve your own pull
+  request, so without this an owner-authored change to an owned path could never merge, and there would be no
+  emergency path when production is broken. The bypass covers pull requests only: no one pushes to `production`
+  directly. Step 4 keeps sessions from holding admin credentials.
+
+What the records ruleset enforces on `engineering-trial-records`:
+- No deletion and no force-push.
+- It does not stop an ordinary new commit, so a session can still write a false trial verdict.
+- The verdicts that decide merges are the merge judge's GitHub reviews. Only the judge's account can post those, and
+  sessions cannot hold its token. The trial's records only measure.
+
+**Session check afterwards:**
+- A direct push to `production` is refused.
+- A docs-only pull request merges after the judge approves it.
+- A pull request that touches `.claude/hooks/` waits for you.
+
+## Step 4 — Make sure no session keeps your administrator access
+
+1. Open https://github.com/settings/apps/authorizations. Under **Claude**, choose **Revoke**.
+   - Any token a session obtained as `Peyday007` before you switched the connection stops working.
+   - Sessions you start from now on use `crashdummybot`.
+2. Open https://github.com/settings/installations → **Claude** → **Configure**, and read the permissions it shows.
+   - This is a check only; you cannot change an app's permissions here.
+   - If they include *Administration* or *Secrets*, tell a session. Leave the repository access as it is.
+3. Under **Personal access tokens** (classic and fine-grained), revoke any token you made for a Claude session.
+   GitHub must never hold an admin token where a session can use it.
+
+**Session check afterwards:** sessions already run as `crashdummybot` (`admin: false`). What the revocation removes,
+a token minted earlier as you, cannot be listed from a session. So the check is the one that matters: with the
+rulesets on, a session's direct push to `production`, and its merge without the judge, are refused.
 
 ---
 
-## 3. Protected enforcement (after step 2; about 5 minutes, once a session has prepared the PR)
-
-The configuration is staged in this folder. The order matters.
-
-1. **CODEOWNERS.**
-   - A session opens a PR that copies `admin/CODEOWNERS` to `.github/CODEOWNERS`.
-   - **You** review and merge it as `Peyday007`.
-   - It owns only the paths that decide whether work counts as done:
-     - the hooks and `settings.json`;
-     - the workflows;
-     - `CANONICAL_BRANCH`;
-     - `scripts/intent.ts`;
-     - `objectives/intents/` (which holds the gate's exemption list);
-     - the trial;
-     - CODEOWNERS itself.
-2. **The ruleset.** On your own computer, signed in to `gh` as `Peyday007` (`gh auth login`), from a checkout of the repository:
-   ```bash
-   gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json
-   gh api repos/Peyday007/V5/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'   # one active ruleset
-   ```
-   It sets the following on `production`:
-   - no deletion;
-   - no force-push;
-   - changes by PR only;
-   - code-owner approval required on owned paths;
-   - the PR's Postgres impacted-tests check required;
-   - no bypass actors.
-
-   A public repository on a user account supports rulesets without a paid plan.
-3. **Protect the records branch from rewriting** (APPLY.md step 3b). Add `refs/heads/engineering-trial-records` to the ruleset's `include`, with `deletion` and `non_fast_forward` only.
-4. **The check that it bites.** A session runs APPLY.md step 3:
-   - a docs-only PR merges;
-   - a PR touching `.claude/hooks/finish-job.mjs` waits for your approval;
-   - a direct push to `production` is refused.
-
-   If the second one merges without you, set `required_approving_review_count` to 1.
-
-**What stays possible after all three.** A session can still write a forged record to `engineering-trial-records`, because writing records is its job. The trial's caveat says so. Only a separate judge identity would close that, and it is not proposed now.
+**After step 4, nothing more is needed from you** to keep this enforcement running. The one exception: approving a
+pull request that changes a code-owned path. The merge judge refuses those by design.

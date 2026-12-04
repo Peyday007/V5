@@ -31,6 +31,7 @@ concurrency:
 
 jobs:
   verify:
+    environment: production
     name: Judge the packet
     runs-on: ubuntu-latest
     steps:
@@ -51,8 +52,11 @@ jobs:
 
       - name: Verify
         env:
+          IN_ORCHESTRATION: ${{ inputs.orchestration }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
+          case "${IN_ORCHESTRATION}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input orchestration: unexpected characters."; exit 1 ;; esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           # The script exits non-zero when a clause fails, and `tee` would
           # otherwise hide that behind its own success. pipefail keeps the
@@ -60,6 +64,6 @@ jobs:
           # all (a crashed container, a lost session) must not read as a pass.
           set -o pipefail
           flyctl ssh console --app "$app" \
-            -C "sh /app/scripts/verify-capability.sh --orchestration ${{ inputs.orchestration }}" \
+            -C "sh /app/scripts/verify-capability.sh --orchestration ${IN_ORCHESTRATION}" \
             2>&1 | tee capability.txt
           grep -q 'clauses passed' capability.txt

@@ -57,6 +57,7 @@ concurrency:
 
 jobs:
   routing:
+    environment: production
     name: Worker routing
     runs-on: ubuntu-latest
     steps:

@@ -42,10 +42,9 @@ name: Logs
 # The namespace is the scoping: nothing else in this repository uses it, so no
 # ordinary push can start a capture. A run started that way takes the defaults
 # below, because a push carries no inputs.
+# No longer started by a push to logs/**: its jobs read secrets in the `production` environment, which admits the
+# canonical branch only (owner 2026-12-04). Dispatch it on `production`.
 on:
-  push:
-    branches:
-      - 'logs/**'
   workflow_dispatch:
     inputs:
       seconds:
@@ -66,6 +65,7 @@ concurrency:
 
 jobs:
   logs:
+    environment: production
     name: Read the production log
     runs-on: ubuntu-latest
     steps:

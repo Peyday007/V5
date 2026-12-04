@@ -238,3 +238,62 @@ describe('the CI bench is developmental evidence on public cases, and nothing el
     expect(bench).toMatch(/key: bench-.*needs\.resolve\.outputs\.base.*needs\.resolve\.outputs\.harness/);
   });
 });
+
+// Engineering enforcement (owner, 2026-12-04): a session holds push, so a workflow it edits on its own branch runs from
+// that branch. The only control the branch cannot edit is the `production` environment's deployment branch policy
+// (it admits the canonical branch only — refused for a session branch on 2026-12-04, run 47273866344). So every job
+// that reads a secret must run in that environment, and no secret-reading workflow may start from a push to a branch.
+describe('every job that reads a secret runs in the protected production environment', () => {
+  const dir = '.github/workflows';
+  const files = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f));
+  it('declares environment: production on each secret-reading job', () => {
+    const missing: string[] = [];
+    for (const f of files) {
+      const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+      const jobsAt = lines.findIndex((l) => /^jobs:\s*(#.*)?$/.test(l));
+      if (jobsAt < 0) continue;
+      // A secret in a workflow-level env reaches every job, environment or not.
+      if (/\bsecrets(\.|\[)/.test(lines.slice(0, jobsAt).filter((l) => !/^\s*#/.test(l)).join('\n'))) missing.push(`${f}: workflow-level env`);
+      const starts = lines.map((l, i) => (i > jobsAt && /^ {2}[A-Za-z0-9_-]+:\s*(#.*)?$/.test(l) ? i : -1)).filter((i) => i >= 0);
+      starts.forEach((s, k) => {
+        const block = lines.slice(s, starts[k + 1] ?? lines.length).join('\n');
+        if (/\bsecrets(\.|\[|\)|\s*:\s*inherit)/.test(block) && !/^ {4}environment: production\s*(#.*)?$/m.test(block)) missing.push(`${f}:${lines[s]!.trim()}`);
+      });
+    }
+    expect(missing).toEqual([]);
+  });
+  it('starts no secret-reading workflow from a push to a non-canonical branch', () => {
+    const offenders = files.filter((f) => {
+      const text = fs.readFileSync(path.join(dir, f), 'utf8');
+      if (!/secrets\./.test(text)) return false;
+      const on = text.slice(text.search(/^on:/m), text.search(/^(jobs|concurrency|permissions|env):/m));
+      const push = /^ {2}push:\s*\n((?: {4}.*\n|\s*\n)*)/m.exec(on);
+      if (!push) return false;
+      return !/branches:\s*\n\s*-\s*['"]?production['"]?\s*\n(?!\s*-)/.test(push[1] ?? '') && !/branches:\s*\[\s*['"]?production['"]?\s*\]/.test(push[1] ?? '');
+    });
+    expect(offenders).toEqual([]);
+  });
+  it('pastes nothing a dispatcher or a branch controls into a script: such values reach `run:` and `script:` through env', () => {
+    // A branch name, an input or an event field can carry `$(…)`; pasted into a script it runs. Through env it is data.
+    const untrusted = /\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)/;
+    const offenders: string[] = [];
+    for (const f of files) {
+      const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+      lines.forEach((l, i) => {
+        const m = /^(\s*)(?:- )?(run|script):(.*)$/.exec(l);
+        if (!m) return;
+        if (!/^\s*[|>][-+]?\s*(#.*)?$/.test(m[3]!)) {
+          if (untrusted.test(m[3]!)) offenders.push(`${f}:${i + 1}`);
+          return;
+        }
+        const indent = m[1]!.length;
+        for (let k = i + 1; k < lines.length; k++) {
+          const t = lines[k]!;
+          if (t.trim() && t.length - t.trimStart().length <= indent) break;
+          if (untrusted.test(t)) offenders.push(`${f}:${k + 1}`);
+        }
+      });
+    }
+    expect(offenders).toEqual([]);
+  });
+});

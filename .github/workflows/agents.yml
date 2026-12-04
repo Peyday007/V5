@@ -59,6 +59,7 @@ concurrency:
 
 jobs:
   agents:
+    environment: production
     name: Open-source agents
     runs-on: ubuntu-latest
     timeout-minutes: 75

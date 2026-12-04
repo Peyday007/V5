@@ -9,6 +9,8 @@
  *   verdict <id> --findings F.json --context NAME     form the gate's verdict from a judge's findings (once per claim)
  *   label <id> --findings F.json --adjudicator NAME   record the adjudicated outcome label (≥ 24 h after the claim)
  *   score                                             agreement between verdicts and labels, and the owner's acceptance conditions
+ *   unfinished                                        assignments whose newest judged claim was not accepted
+ *   continue [<origin>]                               lease the oldest unowned one; write out its owner words and judge findings
  *
  * Records live on the data branch `engineering-trial-records` of the canonical repository, written through the
  * GitHub contents API, so they outlive the container and no workflow runs on them. ENGINEERING_TRIAL_STORE=<dir>
@@ -30,6 +32,11 @@ export const DATA_BRANCH = 'engineering-trial-records';
 export interface Store {
   get(p: string): string | null;
   put(p: string, text: string, message: string): void;
+  /**
+   * Write what `next` makes of the text at `p` on the head the write lands on, or nothing if it returns null (a lease
+   * is taken this way: two sessions cannot both find it free).
+   */
+  update(p: string, message: string, next: (current: string | null) => string | null): boolean;
   list(dir: string): string[];
 }
 
@@ -39,6 +46,14 @@ export function dirStore(base: string): Store {
     put: (p, text) => {
       fs.mkdirSync(path.dirname(path.join(base, p)), { recursive: true });
       fs.writeFileSync(path.join(base, p), text);
+    },
+    update: (p, _m, next) => {
+      const f = path.join(base, p);
+      const text = next(fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
+      if (text === null) return false;
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, text);
+      return true;
     },
     list: (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []),
   };
@@ -84,9 +99,23 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH):
       const r = g(['show', `${h}:${p}`]);
       return r.ok ? r.out + '\n' : null;
     },
-    put: (p, text, message) => {
+    put: (p, text, message) => { write(p, message, () => text); },
+    update: (p, message, next) => write(p, message, next),
+    list: (dir) => {
+      const h = at();
+      if (!h) return [];
+      const r = g(['ls-tree', '--name-only', `${h}:${dir}`]);
+      return r.ok ? r.out.split('\n').filter(Boolean) : [];
+    },
+  };
+  // Every attempt re-reads `p` on the head it builds on, and the push is fast-forward only, so what `next` saw is what
+  // was there when the write landed.
+  function write(p: string, message: string, next: (current: string | null) => string | null): boolean {
       for (let i = 0; i < 5; i++) {
         head = fetch();
+        const cur = head ? g(['show', `${head}:${p}`]) : null;
+        const text = next(cur?.ok ? cur.out + '\n' : null);
+        if (text === null) return false;
         const parent = head ?? root0();
         const idx = path.join(os.tmpdir(), `trial-index-${process.pid}-${Date.now()}`);
         const env = { GIT_INDEX_FILE: idx };
@@ -100,21 +129,15 @@ export function gitStore(root: string, remote = 'origin', branch = DATA_BRANCH):
           if (pushed.ok) {
             head = commit;
             g(['update-ref', ref, commit]);
-            return;
+            return true;
           }
           if (i === 4) throw new Error(`write ${p} failed: ${pushed.err.slice(0, 300)}`);
         } finally {
           fs.rmSync(idx, { force: true });
         }
       }
-    },
-    list: (dir) => {
-      const h = at();
-      if (!h) return [];
-      const r = g(['ls-tree', '--name-only', `${h}:${dir}`]);
-      return r.ok ? r.out.split('\n').filter(Boolean) : [];
-    },
-  };
+      return false;
+  }
 }
 
 function repoOf(root: string): string | null {
@@ -252,6 +275,64 @@ export function due(s: Store, nowMs = Date.now()) {
   return { verdict, label };
 }
 
+// ------------------------------------------------------------------------------------------------ continuation
+
+/** How long a continuing session owns an unfinished assignment before another may take it over. */
+export const CONTINUATION_LEASE_MS = 6 * 3_600_000;
+/** After a rejection, the claim's own session has this long to correct it itself before a fresh session takes over. */
+export const CONTINUE_AFTER_MS = 2 * 3_600_000;
+const RESOLVED = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
+
+export interface Continuation {
+  origin: string;
+  leases: { session: string; at: string; until: string }[];
+}
+const contPath = (origin: string) => `continuations/${origin}.json`;
+
+export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null }
+
+/**
+ * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
+ * continued it; its state is its newest claim. A claim still awaiting its verdict is not yet unfinished, and the origin
+ * session is left CONTINUE_AFTER_MS to correct a rejection itself.
+ */
+export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
+  const claims = s.list('claims')
+    .map((id) => ({ c: read<ClaimRecord>(s, claimPath(id)), v: read<TrialVerdict>(s, `claims/${id}/verdict.json`) }))
+    .filter((x): x is { c: ClaimRecord; v: TrialVerdict | null } => !!x.c);
+  const conts = s.list('continuations').map((f) => read<Continuation>(s, `continuations/${f}`)).filter((x): x is Continuation => !!x);
+  const originOf = new Map<string, string>();
+  for (const k of conts) for (const l of k.leases) originOf.set(l.session, k.origin);
+  const groups = new Map<string, typeof claims>();
+  for (const x of claims) {
+    const o = originOf.get(x.c.sessionId) ?? x.c.sessionId;
+    groups.set(o, [...(groups.get(o) ?? []), x]);
+  }
+  const out: Unfinished[] = [];
+  for (const [origin, xs] of groups) {
+    const newest = [...xs].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0]!;
+    if (!newest.v || RESOLVED.has(newest.v.word)) continue;
+    if (nowMs - Date.parse(newest.c.claimedAt) < CONTINUE_AFTER_MS) continue;
+    const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
+    const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
+    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null });
+  }
+  return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
+}
+
+/** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string): Continuation | null {
+  let taken: Continuation | null = null;
+  s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
+    const k = cur ? (JSON.parse(cur) as Continuation) : { origin, leases: [] };
+    const last = k.leases.at(-1);
+    if (last && Date.parse(last.until) > nowMs && last.session !== session) return null;
+    taken = { origin, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
+    return `${JSON.stringify(taken, null, 2)}\n`;
+  });
+  return taken;
+}
+
 function flag(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(`--${name}`);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -328,7 +409,9 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const refused = notClaimant(c);
     if (refused) return { code: 1, out: refused };
     const context = flag(argv, 'context') ?? 'judge';
-    const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: Finding[]; readings?: Reading[] };
+    const raw = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: Finding[]; readings?: Reading[] };
+    // A finding written without a readings list rests on none; it is judged as such rather than crashing the verdict.
+    const input = { ...raw, findings: (raw.findings ?? []).map((f) => ({ ...f, readings: Array.isArray(f.readings) ? f.readings : [] })) };
     const stored = read<Reading[]>(s, `claims/${c.id}/readings.json`) ?? [];
     // Readings the judge took itself are numbered apart from the trial's (J…), so neither can stand in for the other.
     const own = input.readings ?? [];
@@ -346,11 +429,38 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const adjudicator = flag(argv, 'adjudicator') ?? 'adjudicator';
     const v = read<TrialVerdict>(s, `claims/${c.id}/verdict.json`);
     if (v && v.judgeSession === runnerSession()) return { code: 1, out: 'refused: this session formed the verdict; the label comes from a separate session' };
-    const input = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: LabelFinding[]; readings: Reading[] };
+    const raw = JSON.parse(fs.readFileSync(flag(argv, 'findings')!, 'utf8')) as { findings: LabelFinding[]; readings: Reading[] };
+    const input = { ...raw, findings: (raw.findings ?? []).map((f) => ({ ...f, readings: Array.isArray(f.readings) ? f.readings : [] })) };
     if ((input.readings ?? []).some((r) => !/^A\d+$/.test(r.id))) return { code: 1, out: 'an adjudicator reading is its own, numbered A1, A2, …' };
     const label = outcomeLabel(c, input.findings, input.readings ?? [], adjudicator, now(), v?.at ?? null, runnerSession());
     put(s, `claims/${c.id}/label.json`, label, `engineering trial: label ${label.label} for ${c.id}`);
     return { code: 0, out: JSON.stringify({ label: label.label }, null, 2) };
+  }
+  if (cmd === 'unfinished') return { code: 0, out: JSON.stringify(unfinished(s, Date.parse(now())), null, 2) };
+  if (cmd === 'continue') {
+    // Own the oldest unfinished assignment nobody holds (or the one named), and write out what the continuing session
+    // works from: the owner's words verbatim, and what the independent judge found missing.
+    const me = runnerSession();
+    if (!me) return { code: 1, out: 'refused: the session must be identifiable; a lease names the session that holds it' };
+    const nowMs = Date.parse(now());
+    if (id === me) return { code: 1, out: 'refused: this is the assignment\'s own session; it continues its work without a lease' };
+    const open = unfinished(s, nowMs).filter((x) => x.origin !== me && (!id || x.origin === id));
+    const u = open.find((x) => !x.leasedBy || x.leasedBy === me);
+    if (!u) {
+      const held = open[0];
+      return { code: 0, out: held ? `nothing to continue: ${held.origin} is leased by ${held.leasedBy} until ${held.leasedUntil}` : 'nothing to continue' };
+    }
+    let lease: Continuation | null;
+    try { lease = takeLease(s, u.origin, me, nowMs, now()); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
+    const c = need(u.claimId);
+    const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
+    const owner = path.join(dir, 'owner-words.md');
+    fs.writeFileSync(owner, c.owner.map((m) => m.text).join('\n\n'));
+    const findings = (v?.findings ?? []).filter((f) => f.status !== 'MET').map((f) => ({ requirementId: f.requirementId, status: f.status, why: f.why }));
+    fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
+    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo }, null, 2) };
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));
@@ -360,7 +470,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A measurement, not a gate: it exits 0 whatever the conditions say.
     return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
-  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score (see scripts/engineering-trial.ts)' };
+  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score|unfinished|continue (see scripts/engineering-trial.ts)' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -47,6 +47,7 @@ concurrency:
 
 jobs:
   inboxes:
+    environment: production
     name: Inboxes
     runs-on: ubuntu-latest
     steps:

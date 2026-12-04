@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   goal:
+    environment: production
     name: Fast Cash goal
     runs-on: ubuntu-latest
     steps:

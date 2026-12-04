@@ -88,6 +88,7 @@ concurrency:
 
 jobs:
   fleet:
+    environment: production
     name: Fleet operator
     runs-on: ubuntu-latest
     steps:
@@ -124,8 +125,22 @@ jobs:
           FLEET_CAPABILITIES: ${{ inputs.capabilities }}
           FLEET_EXTRA: ${{ inputs.extra }}
           FLEET_DRY_RUN: ${{ inputs.dry_run }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ACTOR: ${{ github.actor }}
         run: |
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
+
+          # Setting a secret or binding a worker's credential is the owner's (engineering enforcement, 2026-12-04):
+          # sessions dispatch as crashdummybot and must not change what credentials Brain holds.
+          case "$FLEET_COMMAND" in
+            set-secret|reconcile-secrets|bind-worker|repoint-worker|register-account)
+              # Both: a re-run by the owner of a run a session dispatched carries the session's inputs.
+              if [ "$TRIGGERING_ACTOR" != "Peyday007" ] || [ "$RUN_ACTOR" != "Peyday007" ]; then
+                echo "::error::'$FLEET_COMMAND' changes credentials; only the owner may dispatch it (actor: $TRIGGERING_ACTOR)."
+                exit 1
+              fi
+              ;;
+          esac
 
           # Values are letters, digits, dot, colon, dash and underscore. A
           # Routine name with a space is written with an underscore; the command

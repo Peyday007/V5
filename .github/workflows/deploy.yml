@@ -136,10 +136,12 @@ jobs:
 
       - name: This ref must be the canonical branch
         id: guard
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set +e
           .github/workflows/canonical-guard.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" "before the test gate"
+            "$REF_NAME" "$GITHUB_SHA" "before the test gate"
           code=$?
           if [ "$code" = 3 ]; then echo "superseded=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           exit "$code"
@@ -173,10 +175,12 @@ jobs:
       # can wait in its concurrency group long after the first asking.
       - name: Still the canonical tip at the start of the tests
         id: fresh
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set +e
           .github/workflows/canonical-guard.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" "at the start of the test job"
+            "$REF_NAME" "$GITHUB_SHA" "at the start of the test job"
           code=$?
           if [ "$code" = 3 ]; then echo "superseded=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           exit "$code"
@@ -488,9 +492,11 @@ jobs:
       # would drift in the direction nobody sees: the early one fails loudly on
       # every wrong branch, and this one fires only in a race.
       - name: The ref must still be the canonical tip, now
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           .github/workflows/canonical-guard.sh \
-            "${{ github.ref_name }}" "${{ github.sha }}" "immediately before flyctl deploy"
+            "$REF_NAME" "$GITHUB_SHA" "immediately before flyctl deploy"
 
       - name: Deploy
         id: release

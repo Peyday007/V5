@@ -515,6 +515,30 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     dailyCeiling: null,
     ownerAction: 'Nothing while deploys succeed.',
   },
+  {
+    id: 'merge-judge',
+    name: 'Merge judge (GitHub reviewer account)',
+    purpose: 'The independent reviewer whose approval every merge into production needs; it reviews as its own account, whose token only production-branch workflows can read.',
+    heldBy: 'BRAIN',
+    credentials: [actions('MERGE_JUDGE_TOKEN', { required: false })],
+    consumers: [{ component: 'Merge judge', path: '.github/workflows/merge-judge.yml' }],
+    capabilities: ['DEPLOY'],
+    probe: null,
+    dailyCeiling: null,
+    ownerAction: 'docs/engineering-trial/admin/OWNER-STEPS.md step 2: create the judge account and store its token as the production environment secret MERGE_JUDGE_TOKEN.',
+  },
+  {
+    id: 'secrets-admin',
+    name: 'One-time secrets move',
+    purpose: 'Moves repository-level Actions secrets into the production environment once; the owner revokes it after the run.',
+    heldBy: 'BRAIN',
+    credentials: [actions('SECRETS_ADMIN_TOKEN', { required: false })],
+    consumers: [{ component: 'Secrets to environment', path: '.github/workflows/secrets-to-environment.yml' }],
+    capabilities: ['DEPLOY'],
+    probe: null,
+    dailyCeiling: null,
+    ownerAction: 'docs/engineering-trial/admin/OWNER-STEPS.md step 1.',
+  },
 ];
 
 export function integration(id: string): IntegrationDefinition {

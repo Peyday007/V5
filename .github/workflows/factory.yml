@@ -78,6 +78,7 @@ concurrency:
 
 jobs:
   factory:
+    environment: production
     name: Factory operator
     runs-on: ubuntu-latest
     steps:
