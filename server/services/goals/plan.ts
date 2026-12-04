@@ -1828,7 +1828,6 @@ export function judgeAcceptance(input: {
           : null;
   const candidate = withoutUntransactableReach(withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null), input.considered);
   const bestLegs = judge(bestIds);
-  const bestUnsupported = !!bestLegs?.some((l) => !l.supported);
   // An alternative's construction is not the best combination's: the engine's assurance and interval are the best one's.
   // The priced combination's construction is its own when the portfolio carries its assurance.
   const constructionPortfolio = judgePriced

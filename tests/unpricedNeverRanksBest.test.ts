@@ -58,6 +58,27 @@ describe('the priced combination a plan holds is judged on its own assurance', (
     expect(p.pricedBasis).toBeDefined();
   });
 
+  it('the priced combination is challenged as it would be alone: an unpriced combination ranked above it never lowers its review', () => {
+    const held = evaluateGoalPortfolio({ ...LIMITS, openings: [priced, unpriced], worlds: 600, seed: 7 });
+    const alone = evaluateGoalPortfolio({ ...LIMITS, openings: [priced], worlds: 600, seed: 7 });
+    type Challenged = { challenge?: { action: { decisionImpact: number }; scrutiny?: unknown } };
+    const heldChallenge = (held.pricedAssurance as Challenged | null | undefined)?.challenge;
+    const aloneChallenge = (alone.assurance as Challenged | null | undefined)?.challenge;
+    expect(heldChallenge).toBeTruthy();
+    expect(heldChallenge!.action.decisionImpact).toBeCloseTo(aloneChallenge!.action.decisionImpact, 6);
+    expect(heldChallenge!.action.decisionImpact).toBeGreaterThan(0);
+    expect(heldChallenge!.scrutiny).toEqual(aloneChallenge!.scrutiny);
+  });
+
+  it('on the greedy path (more openings than the exhaustive limit) the priced assurance is still read on pricedBest', () => {
+    const many = Array.from({ length: 14 }, (_, i) => opening(`cop_p${i}`, i + 1, { price: fixed(200 + i * 25) }));
+    const p = evaluateGoalPortfolio({ ...LIMITS, openings: [...many, opening('cop_unpriced', 99, { price: swept(20_000, 90_000) })], worlds: 300, seed: 11 });
+    const ids = (c: { members: { opportunityId: string }[] } | null | undefined) => (c?.members ?? []).map((m) => m.opportunityId);
+    if (!ids(p.best).includes('cop_unpriced')) return expect(p.pricedAssurance).toBeUndefined();
+    expect(ids(p.pricedBest)).not.toContain('cop_unpriced');
+    expect(p.pricedAssurance!.coverage).toBeCloseTo(p.pricedBest!.reach, 6);
+  });
+
   it('carries none when the best combination is already priced', () => {
     const p = evaluateGoalPortfolio({ ...LIMITS, openings: [priced], worlds: 600, seed: 7 });
     expect(p.pricedAssurance).toBeUndefined();
@@ -125,6 +146,16 @@ describe('the priced combination a plan holds is judged on its own assurance', (
     expect(input.claims.portfolioBasis).toBe('PROBABILITY');
     const quant = reviewRole('QUANT', input);
     expect(quant.defects.filter((d) => d.fact === 'probability')).toEqual([]);
+  });
+
+  it('a REVISE from the priced combination\'s own model challenge reaches the committee, named as its source', () => {
+    const revised = { ...strong, challenge: { modelChallenge: { required: true, verdict: 'REVISE', due: false } } };
+    const p = portfolio(revised);
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: p, measuredChance: null, considered });
+    const input = committeeInputOf({ goalId: 'wst_t', target: { metricLabel: 'revenue', remainingCents: 1_000_000, daysLeft: 30, capitalCeilingCents: null, currency: 'USD' }, acceptance: a, portfolio: p, pathways: null, objective: null } as unknown as Parameters<typeof committeeInputOf>[0]);
+    expect(input.claims.modelChallenge?.verdict).toBe('REVISE');
+    const skeptic = reviewRole('SKEPTIC', input);
+    expect(skeptic.defects.some((d) => d.evidenceRef === 'portfolio.pricedAssurance.challenge.modelChallenge')).toBe(true);
   });
 
   it('an unjustified held member leaves the priced candidate at coverage, named as the held combination', () => {
