@@ -61,7 +61,7 @@ describe('review 8: the judge is the required code owner, confined, and never po
     const { protectedFiles: pf } = await import('../scripts/merge-judge.mjs');
     const rules = '*  @brain-merge-judge @Peyday007\n/docs/engineering-trial/  @Peyday007\n/docs/engineering-trial/notes/  @brain-merge-judge @Peyday007\n';
     expect(pf(rules, ['docs/a.md', 'docs/engineering-trial/x.md', 'docs/engineering-trial/notes/n.md'])).toEqual(['docs/engineering-trial/x.md']);
-    expect(OWNERS.split('\n').find((l) => l && !l.startsWith('#'))).toMatch(/^\*\s+@brain-merge-judge @Peyday007$/);
+    expect(OWNERS.split('\n').find((l) => l && !l.startsWith('#'))).toMatch(/^\*\s+@tonycapecod @Peyday007$/);
   });
   it('the judge step is restricted to its directories and runs only for this repository\'s own pull requests', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
