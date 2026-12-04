@@ -52,6 +52,7 @@ concurrency:
 
 jobs:
   packets:
+    environment: production
     name: Packet integrity
     runs-on: ubuntu-latest
     steps:

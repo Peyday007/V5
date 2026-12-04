@@ -40,6 +40,7 @@ concurrency:
 
 jobs:
   manufacturing:
+    environment: production
     name: Manufacturing programme
     runs-on: ubuntu-latest
     # A Deploy that replaces the machine mid-command can leave `flyctl ssh`

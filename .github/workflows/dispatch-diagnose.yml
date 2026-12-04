@@ -45,6 +45,7 @@ concurrency:
 
 jobs:
   diagnose:
+    environment: production
     name: Read the dispatcher
     runs-on: ubuntu-latest
     steps:

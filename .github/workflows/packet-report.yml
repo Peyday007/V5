@@ -29,6 +29,7 @@ concurrency:
 
 jobs:
   report:
+    environment: production
     name: Read the packet
     runs-on: ubuntu-latest
     steps:

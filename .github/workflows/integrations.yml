@@ -43,6 +43,7 @@ permissions:
 
 jobs:
   integrations:
+    environment: production
     name: Generate, sync, unseal, check
     runs-on: ubuntu-latest
     timeout-minutes: 80

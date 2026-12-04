@@ -31,6 +31,7 @@ concurrency:
 
 jobs:
   verify:
+    environment: production
     name: Judge the packet
     runs-on: ubuntu-latest
     steps:

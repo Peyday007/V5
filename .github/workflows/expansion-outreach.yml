@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   pass:
+    environment: production
     name: Read campaigns and replies
     runs-on: ubuntu-latest
     timeout-minutes: 20

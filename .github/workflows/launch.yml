@@ -54,6 +54,7 @@ permissions:
 
 jobs:
   launch:
+    environment: production
     name: Finish the launch
     runs-on: ubuntu-latest
     timeout-minutes: 30

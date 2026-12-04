@@ -107,6 +107,7 @@ permissions:
 
 jobs:
   plan:
+    environment: production
     name: Ask Brain what to release
     if: >-
       github.event_name != 'pull_request_target' || (
@@ -496,6 +497,7 @@ jobs:
           if [ -n "$failure" ]; then echo "::error::$failure"; exit 1; fi
 
   release:
+    environment: production
     name: Merge, deploy, verify
     needs: [plan, gate]
     # `!cancelled()`, never `always()`: it must still run when the gate failed or

@@ -68,6 +68,7 @@ env:
 
 jobs:
   diagnose:
+    environment: production
     name: Diagnose failed executions
     runs-on: ubuntu-latest
     timeout-minutes: 150

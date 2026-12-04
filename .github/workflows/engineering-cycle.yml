@@ -49,6 +49,7 @@ permissions:
 
 jobs:
   cycle:
+    environment: production
     name: Measure and record the cycle
     # After a Deploy of the canonical branch that released or failed (a cancelled
     # one is neither): a success is a new cycle end, a failure a release failure.

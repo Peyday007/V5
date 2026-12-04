@@ -238,3 +238,37 @@ describe('the CI bench is developmental evidence on public cases, and nothing el
     expect(bench).toMatch(/key: bench-.*needs\.resolve\.outputs\.base.*needs\.resolve\.outputs\.harness/);
   });
 });
+
+// Engineering enforcement (owner, 2026-12-04): a session holds push, so a workflow it edits on its own branch runs from
+// that branch. The only control the branch cannot edit is the `production` environment's deployment branch policy
+// (it admits the canonical branch only — refused for a session branch on 2026-12-04, run 47273866344). So every job
+// that reads a secret must run in that environment, and no secret-reading workflow may start from a push to a branch.
+describe('every job that reads a secret runs in the protected production environment', () => {
+  const dir = '.github/workflows';
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.yml'));
+  it('declares environment: production on each secret-reading job', () => {
+    const missing: string[] = [];
+    for (const f of files) {
+      const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+      const jobsAt = lines.indexOf('jobs:');
+      if (jobsAt < 0) continue;
+      const starts = lines.map((l, i) => (i > jobsAt && /^ {2}[A-Za-z0-9_-]+:\s*(#.*)?$/.test(l) ? i : -1)).filter((i) => i >= 0);
+      starts.forEach((s, k) => {
+        const block = lines.slice(s, starts[k + 1] ?? lines.length).join('\n');
+        if (/secrets\./.test(block) && !/^ {4}environment: production\s*$/m.test(block)) missing.push(`${f}:${lines[s]!.trim()}`);
+      });
+    }
+    expect(missing).toEqual([]);
+  });
+  it('starts no secret-reading workflow from a push to a non-canonical branch', () => {
+    const offenders = files.filter((f) => {
+      const text = fs.readFileSync(path.join(dir, f), 'utf8');
+      if (!/secrets\./.test(text)) return false;
+      const on = text.slice(text.search(/^on:/m), text.search(/^(jobs|concurrency|permissions|env):/m));
+      const push = /^ {2}push:\s*\n((?: {4}.*\n|\s*\n)*)/m.exec(on);
+      if (!push) return false;
+      return !/branches:\s*\n\s*-\s*['"]?production['"]?\s*\n(?!\s*-)/.test(push[1] ?? '') && !/branches:\s*\[\s*['"]?production['"]?\s*\]/.test(push[1] ?? '');
+    });
+    expect(offenders).toEqual([]);
+  });
+});

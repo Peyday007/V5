@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   report:
+    environment: production
     name: Read the labor map
     runs-on: ubuntu-latest
     # A Deploy that replaces the machine mid-command can leave `flyctl ssh`

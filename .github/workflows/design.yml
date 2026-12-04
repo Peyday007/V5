@@ -69,6 +69,7 @@ concurrency:
 
 jobs:
   design:
+    environment: production
     name: Design kernel
     runs-on: ubuntu-latest
     # A Deploy that replaces the machine mid-command can leave `flyctl ssh`

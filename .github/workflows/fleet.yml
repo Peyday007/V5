@@ -88,6 +88,7 @@ concurrency:
 
 jobs:
   fleet:
+    environment: production
     name: Fleet operator
     runs-on: ubuntu-latest
     steps:

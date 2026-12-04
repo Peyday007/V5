@@ -63,6 +63,7 @@ concurrency:
 
 jobs:
   admin:
+    environment: production
     name: Brain administration
     runs-on: ubuntu-latest
     steps:

@@ -15,17 +15,14 @@
 #   * No new spend: the GPU pod runs under the owner's standing authorization
 #     whether or not this uses it, and the switchboard is free providers only.
 #
-# What runs is bench/engineering/RUN (lanes, group or cases, attempts), so a
-# push that changes it is the dispatch; workflow_dispatch overrides it.
+# What runs is bench/engineering/RUN (lanes, group or cases, attempts) on `production`; workflow_dispatch's inputs
+# override it.
 name: Engineering incubation
 
+# A push to a session branch no longer starts it: every job that reads a secret runs in the `production` environment,
+# whose deployment branch policy admits the canonical branch only, so a session cannot run a workflow it edited with
+# the deployment secrets (engineering enforcement, owner 2026-12-04). Dispatch it on `production` with its inputs.
 on:
-  push:
-    branches:
-      - 'claude/**'
-    paths:
-      - 'bench/engineering/RUN'
-      - '.github/workflows/engineering-incubation.yml'
   workflow_dispatch:
     inputs:
       lanes:
@@ -70,6 +67,7 @@ jobs:
           printf 'group=%s\ncases=%s\nattempts=%s\nparallel=%s\nmode=%s\n' "${group:-dev}" "$cases" "${attempts:-3}" "${parallel:-2}" "${mode:-engineer}" >> "$GITHUB_OUTPUT"
 
   engineer:
+    environment: production
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 150

@@ -70,6 +70,7 @@ permissions:
 
 jobs:
   evaluate:
+    environment: production
     name: Evaluate pending experiments
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
