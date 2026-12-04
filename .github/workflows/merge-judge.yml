@@ -6,6 +6,11 @@
 # docs/engineering-trial/MERGE-JUDGE-BRIEF.md and approves or requests changes as the judge account, whose token
 # (`MERGE_JUDGE_TOKEN`) lives only in the `production` environment.
 #
+# Three ways in, one judgment: `pull_request_target` on each push, and, because this repository's
+# `pull_request_target` runs have failed at startup since 2026-12-02 (Factory release's, with an unchanged file), a
+# schedule and a dispatch that judge every open pull request whose current head the judge has not yet reviewed. A
+# session may dispatch it (`gh workflow run merge-judge.yml -f pr=<n>`); dispatching only asks for a judgment.
+#
 # Why a session cannot forge or bypass it:
 # - `pull_request_target` runs this file and the brief as they are on `production`, never as the pull request has
 #   them; both are code-owned, so changing them takes the owner's own review.
@@ -22,8 +27,17 @@ name: Merge judge
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    # Not `edited`: a body edit changes no code, and re-running on it would let anyone cancel a judgment.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [production]
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'A pull request number to judge now (empty: every open one not yet judged at its head)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -32,14 +46,58 @@ permissions:
   actions: write
 
 concurrency:
-  group: merge-judge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: merge-judge-${{ github.event.pull_request.number || inputs.pr || 'sweep' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
+  plan:
+    environment: production
+    name: Which pull requests need a judgment
+    runs-on: ubuntu-latest
+    outputs:
+      prs: ${{ steps.plan.outputs.prs }}
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JUDGE_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          INPUT_PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          case "$INPUT_PR" in ''|*[!0-9]*) INPUT_PR='' ;; esac
+          judge=''
+          if [ -n "$JUDGE_TOKEN" ]; then judge=$(GH_TOKEN="$JUDGE_TOKEN" gh api user --jq .login); fi
+          if [ -n "$EVENT_PR" ]; then numbers="$EVENT_PR"
+          elif [ -n "$INPUT_PR" ]; then numbers="$INPUT_PR"
+          else numbers=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=production&per_page=100" --jq '.[].number'); fi
+          out='[]'
+          for n in $numbers; do
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n")
+            # This repository's own, ready pull requests into production only: a fork's text never reaches a job that
+            # holds the production environment, and a fork's pull request gets no approval, so it cannot merge.
+            ok=$(jq -r --arg repo "$GITHUB_REPOSITORY" '(.state == "open") and (.draft | not) and (.base.ref == "production") and (.head.repo.full_name == $repo)' <<<"$pr")
+            [ "$ok" = true ] || continue
+            sha=$(jq -r .head.sha <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
+            if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ -n "$judge" ]; then
+              done=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" \
+                --jq "[.[] | select(.user.login == \"$judge\" and .commit_id == \"$sha\")] | length")
+              [ "$done" = 0 ] || continue
+            fi
+            out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")
+          done
+          echo "to judge: $out"
+          echo "prs=$out" >> "$GITHUB_OUTPUT"
+
   judge:
-    # Pull requests from this repository only: a fork's text never reaches a job that holds the production environment.
-    # A fork's pull request gets no approval, so it cannot merge.
-    if: github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository
+    needs: plan
+    if: needs.plan.outputs.prs != '[]' && needs.plan.outputs.prs != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pr: ${{ fromJSON(needs.plan.outputs.prs) }}
     environment: production
     name: Judge the change
     runs-on: ubuntu-latest
@@ -55,18 +113,21 @@ jobs:
       - name: The pull request's head, as files only
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ matrix.pr.sha }}
           path: head
           persist-credentials: false
 
       - name: The case
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
+          PR: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.sha }}
         run: |
           set -euo pipefail
           mkdir -p case
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/pr.json
+          # Everything below is read live; if the head moved since the plan, this run would judge a mixture. Stop.
+          if [ "$(jq -r .head.sha case/pr.json)" != "$HEAD_SHA" ]; then echo "head moved; not judged" > case/stale; exit 0; fi
           # A diff the API will not serve (too large) is recorded as missing, and the brief makes that blocking.
           gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/diff.patch 2>/dev/null \
             || echo "DIFF UNAVAILABLE: the forge did not serve this pull request's diff." > case/diff.patch
@@ -87,6 +148,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
+          [ ! -f case/stale ] || exit 0
           if [ -s case/protected.txt ]; then
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
@@ -104,24 +166,29 @@ jobs:
           cat verdict.json
 
       - name: Review as the judge
-        if: always() && steps.judge.outcome != 'cancelled'
+        # Never on cancellation: a cancelled run (a newer push) must never post its review.
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
           # Read only to refuse posting a review that carries either credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ matrix.pr.number }}
+          HEAD_SHA: ${{ matrix.pr.sha }}
           JUDGE_OUTCOME: ${{ steps.judge.outcome }}
         run: |
           set -euo pipefail
+          [ ! -f case/stale ] || { echo "the head moved before judging; the next run judges the new head"; exit 0; }
           [ -n "$GH_TOKEN" ] || { echo "::error::MERGE_JUDGE_TOKEN is not in the production environment (docs/engineering-trial/admin/OWNER-STEPS.md)."; exit 1; }
           [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
           node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
+          # The review is for the head that was judged, and only while it is still the head.
+          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          [ "$now" = "$HEAD_SHA" ] || { echo "the head moved to $now after judging; nothing posted"; exit 0; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD_SHA" \
             -f event="$(jq -r .event review.json)" -f body="$(jq -r .body review.json)" --jq '.state'
 
       - name: Start Factory's release pass for an approved Factory pull request
-        if: always() && steps.judge.outcome == 'success' && startsWith(github.event.pull_request.head.ref, 'factory/campaign/')
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && startsWith(matrix.pr.ref, 'factory/campaign/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

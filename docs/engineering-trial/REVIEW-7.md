@@ -37,3 +37,18 @@ infrastructure build, and the owner's directive limits infrastructure to what di
 
 Consequence: a session could forge an ACCEPT to drop its own assignment from continuation. It could not forge its way
 into production.
+
+## 7c (head b4a40250): APPROVE WITH CHANGES
+
+The re-verification found every 7a and 7b disposition FIXED, except 7b.4, which stays open as decided above. It
+tested `--restricted` with symlinks and with `/proc/self/environ`, and all three escapes were refused. New findings:
+
+| # | finding | disposition |
+|---|---|---|
+| N1 | a cancelled run's review step (`always()`) could post an approval for a head already replaced by a new push; the case was read live, so it could mix commits | the review step runs only if the run was not cancelled; immediately before posting, the review re-reads the head and posts nothing if it moved; the case step stops if the head moved after the plan |
+| N2 | `edited` with cancel-in-progress lets anyone cancel judgments | `edited` removed |
+| N3 | file list capped at 3000 | already blocking through `truncated.txt`; GitHub still enforces code owners |
+
+Also added from the session's own production reading: this repository's `pull_request_target` runs fail at startup
+(Factory release, 75 runs since 2026-12-02 22:51, with an unchanged file). The judge therefore also runs on a
+15-minute schedule, and on dispatch, judging every open pull request whose head it has not reviewed.

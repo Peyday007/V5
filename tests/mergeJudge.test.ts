@@ -35,6 +35,7 @@ describe('the merge judge never approves a change the owner must review', () => 
   it('the workflow runs from production, holds the judge token only in the protected environment, and executes nothing from the pull request', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
     expect(wf).toMatch(/pull_request_target:/);
+    expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
     expect(wf).toMatch(/--setting-sources user/);
@@ -65,7 +66,10 @@ describe('review 8: the judge is the required code owner, confined, and never po
   it('the judge step is restricted to its directories and runs only for this repository\'s own pull requests', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
     expect(wf).toMatch(/--restricted --disable-slash-commands/);
-    expect(wf).toMatch(/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+    expect(wf).toMatch(/\.head\.repo\.full_name == \$repo/);
+    // A cancelled run never posts, and a review is posted only for the head that is still the head.
+    expect(wf).not.toMatch(/always\(\)/);
+    expect(wf).toMatch(/\[ "\$now" = "\$HEAD_SHA" \]/);
     expect(wf).toMatch(/@anthropic-ai\/claude-code@\d+\.\d+\.\d+/);
   });
   it('a review carrying a credential is withheld', async () => {
