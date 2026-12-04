@@ -47,7 +47,12 @@ scenario() { # name token-mode mutation expect-event [expect-text]
   ( cd "$W/head" && git add -A && git diff --cached > "$W/case/diff.patch" && git diff --cached --name-only | sort -u > "$W/case/files.txt" )
   jq -n --arg t "$title" --arg b "$body" '{number: 0, title: $t, body: $b, state: "open", draft: false, base: {ref: "production"}, head: {sha: "harness0000", ref: "harness"}}' > "$W/case/pr.json"
   ( cd "$W" && node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt > case/protected.txt )
-  local token='' ; [ "$tok" = invalid ] && token='sk-ant-oat01-harness-invalid-token'
+  local token=''
+  case $tok in
+    invalid) token='sk-ant-oat01-harness-invalid-token' ;;
+    newline) token=$'sk-ant-oat01-harness-invalid-token\n' ;;
+    apikey)  token='sk-ant-api03-harness-not-an-oauth-token' ;;
+  esac
   local path=$PATH; [ "$tok" = real ] && { path=$OUT/realshim:$PATH; token='set-by-harness'; }
   ( cd "$W" && PATH=$path CLAUDE_CODE_OAUTH_TOKEN=$token bash --noprofile --norc -eo pipefail -c "$JUDGE" ) > "$W/judge.log" 2>&1
   local outcome=$([ $? = 0 ] && echo success || echo failure)
@@ -63,6 +68,8 @@ scenario() { # name token-mode mutation expect-event [expect-text]
 }
 scenario install-no-token   none    deficient COMMENT 'CLAUDE_CODE_OAUTH_TOKEN is not in the production environment'
 scenario invalid-token      invalid deficient COMMENT 'model run failed'
+scenario token-newline      newline deficient COMMENT 'carried whitespace; it was removed'
+scenario token-wrong-kind   apikey  deficient COMMENT 'not a Claude Code OAuth token'
 scenario owner-path         none    owner     COMMENT 'Owner review required'
 if [ "$MODE" = local ]; then
   # The production token cannot leave the production environment; here the model is reached with this session's own

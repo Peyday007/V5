@@ -154,6 +154,12 @@ jobs:
             exit 0
           fi
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
+          # A pasted token can carry a newline or spaces, which the API rejects as an invalid token (401). Neither check
+          # prints the value: only whether whitespace was removed and whether it has the shape `claude setup-token` makes.
+          token=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
+          [ "$token" = "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "::warning::CLAUDE_CODE_OAUTH_TOKEN carried whitespace; it was removed before use."
+          case "$token" in sk-ant-oat01-*) ;; *) echo "::warning::CLAUDE_CODE_OAUTH_TOKEN is not a Claude Code OAuth token: 'claude setup-token' prints one beginning sk-ant-oat01-." ;; esac
+          export CLAUDE_CODE_OAUTH_TOKEN="$token"
           # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
           # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
           npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
