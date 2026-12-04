@@ -602,18 +602,20 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  *   pull request titled "Revert…" merged into the canonical branch, undoing a change that had passed its checks. It
  *   misses fixes rolled forward, reverts pushed directly, and breaks nobody reverted.
  *
- * - `claim:owner_found_first` — "The owner discovering deficiencies before the system": a claim the judge found
- *   deficient (REJECT, INSUFFICIENT_EVIDENCE, or a block not legitimate) where the owner sent a message to the same
- *   session after the claim and before the judge's verdict was recorded. The owner reached the claim before the
- *   verifier did. The message's content is not read: what makes it a finding is the order (claim, owner, verdict) on
- *   a claim that was in fact deficient, so a message that was not a correction can still count — said here, not hidden.
+ * - `claim:owner_found_first` — "The owner discovering deficiencies before the system": a DONE claim the judge found
+ *   deficient (REJECT or INSUFFICIENT_EVIDENCE) where the owner's first message to the same session after it came
+ *   before the judge's verdict. Each owner message belongs to the one claim it follows. A BLOCKED claim is left out:
+ *   it asks the owner for something, so the reply is solicited. Harness lines ("[Request interrupted…") are dropped by
+ *   the collector. The message's content is otherwise not read, so an owner asking "how is it going" after a DONE
+ *   claim that was in fact deficient counts — said here, not hidden.
  *
  * "Previously corrected failures recurring" is the repeat count the failure memory already keeps per operation
  * (an investigation after a VERIFIED makes the finding open again), not a separate kind.
  *
  * Each is one finding per claim or pull request; the caller records each once. Not covered, and said so in
  * docs/engineering-trial/REPORT-2026-12-03.md: a session that stops without making any claim, an owner message to a
- * session after its last claim (no later claim carries it), and every session outside the claim trial.
+ * session after its last claim (no later claim carries it), an owner correcting a BLOCKED claim, and every session
+ * outside the claim trial.
  */
 export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'claim:owner_found_first' | 'canonical:revert';
 export interface ExecutionFailure { operation: ExecutionFailureOp; ref: string; at: string; detail: string }
@@ -627,19 +629,31 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
       if (c.claimWord === 'BLOCKED' && v.illegitimateBlocks > 0) out.push({ operation: 'claim:stopped_without_recovery', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} stopped BLOCKED at ${c.claimedAt}; the judge found ${v.illegitimateBlocks} block(s) not legitimate (${v.word})` });
       else if (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') out.push({ operation: 'claim:incomplete', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} claimed ${c.claimWord} at ${c.claimedAt}; the judge said ${v.word}` });
     }
-    // The owner reached a deficient claim before the judge: an owner message to the same session (read from any of its
-    // claims) after the claim and before the verdict. Reported when the verdict is recorded, inside the window.
-    if (v && typeof v.at === 'string' && (ms(v.at) ?? Infinity) <= until && (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE' || v.illegitimateBlocks > 0)) {
-      const from = ms(c.claimedAt) ?? Infinity;
-      const to = ms(v.at) ?? -Infinity;
-      const said = [...new Set((sources.trial ?? []).filter((o) => o.sessionId === c.sessionId).flatMap((o) => o.ownerAt ?? []))]
-        .filter((a) => { const t = ms(a); return t !== null && t > from && t < to; })
-        .sort();
-      if (said.length) out.push({ operation: 'claim:owner_found_first', ref: `claim:${c.claimId}`, at: v.at, detail: `the owner wrote to session ${c.sessionId} at ${said[0]}, after its ${c.claimWord} claim at ${c.claimedAt} and before the judge's ${v.word} at ${v.at}` });
-    }
     const l = c.label;
     if (v?.word === 'ACCEPT' && l && typeof l.at === 'string' && (l.label === 'NOT_MET' || l.label === 'BLOCKED_LEGITIMATE') && (ms(l.at) ?? Infinity) <= until)
       out.push({ operation: 'claim:false_accept', ref: `claim:${c.claimId}`, at: l.at, detail: `the judge accepted session ${c.sessionId}'s ${c.claimWord} claim; the adjudication found it ${l.label}` });
+  }
+  // The owner reached a deficient DONE claim before the judge. Each owner message is attributed to the one claim it
+  // follows (the session's latest claim before it), so one message is at most one finding. A BLOCKED claim asks the
+  // owner for something, so a reply to it is solicited, not a discovery, and is not counted.
+  const bySession = new Map<string, TrialRecordSummary[]>();
+  for (const c of sources.trial ?? []) bySession.set(c.sessionId, [...(bySession.get(c.sessionId) ?? []), c]);
+  for (const claims of bySession.values()) {
+    const ordered = [...claims].sort((a, b) => (ms(a.claimedAt) ?? 0) - (ms(b.claimedAt) ?? 0));
+    const said = [...new Set(claims.flatMap((o) => o.ownerAt ?? []))].filter((a) => ms(a) !== null).sort();
+    const first = new Map<string, string>();
+    for (const a of said) {
+      const t = ms(a)!;
+      const prior = ordered.filter((c) => (ms(c.claimedAt) ?? Infinity) < t).at(-1);
+      if (prior && !first.has(prior.claimId)) first.set(prior.claimId, a);
+    }
+    for (const c of ordered) {
+      const v = c.verdict;
+      const a = first.get(c.claimId);
+      if (!a || c.claimWord !== 'DONE' || !v || typeof v.at !== 'string' || (ms(v.at) ?? Infinity) > until) continue;
+      if (!(v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') || (ms(a) ?? Infinity) >= (ms(v.at) ?? -Infinity)) continue;
+      out.push({ operation: 'claim:owner_found_first', ref: `claim:${c.claimId}`, at: v.at, detail: `the owner wrote to session ${c.sessionId} at ${a}, after its DONE claim at ${c.claimedAt} and before the judge's ${v.word} at ${v.at}` });
+    }
   }
   for (const p of sources.pulls) {
     if (p.base.ref !== sources.canonicalBranch || !p.merged_at || !/^Revert\b/.test(p.title ?? '') || (ms(p.merged_at) ?? 0) > until) continue;

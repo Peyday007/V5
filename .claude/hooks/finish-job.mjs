@@ -1227,6 +1227,42 @@ export function cli(argv) {
   let l = loadLedger(sid);
   const fail = (m) => ({ code: 1, out: `FINISH-JOB: ${m}` });
 
+  if (cmd === 'init' && typeof flags.claim === 'string') {
+    // A continuation (docs/engineering-trial/CONTINUATION.md): the owner's words come from the claim record on the
+    // trial's data branch, never from text the session supplies, and only for an assignment whose continuation lease
+    // this session holds. It may replace the ledger the hook opened from the scheduled prompt while that ledger is
+    // untouched (no evidence, wait, block or commit), however long `npm ci` took.
+    const id = flags.claim;
+    if (!/^[A-Za-z0-9._-]+$/.test(id)) return fail('init --claim needs a claim id.');
+    const ref = process.env.FINISH_JOB_RECORDS_REF ?? 'origin/engineering-trial-records';
+    if (ref.startsWith('origin/')) git('fetch', '-q', 'origin', ref.slice('origin/'.length));
+    let claim;
+    let lease;
+    try {
+      claim = JSON.parse(git('show', `${ref}:claims/${id}/claim.json`).out);
+      lease = JSON.parse(git('show', `${ref}:continuations/${claim.sessionId}.json`).out);
+    } catch {
+      return fail(`no claim ${id} with a continuation record on ${ref}.`);
+    }
+    const holder = Array.isArray(lease?.leases) ? lease.leases.at(-1) : null;
+    if (!holder || holder.session !== sid || !(Date.parse(holder.until) > clock())) {
+      return fail(`this session does not hold the continuation lease of ${claim.sessionId} (\`npm run trial -- continue\` takes it).`);
+    }
+    if (isOpen(l)) {
+      const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
+      const g = gitInfo(false);
+      const noCommits = !g.ok || !l.base || git('rev-list', '--count', `${l.base}..HEAD`).out === '0';
+      if (!(untouched && noCommits)) return fail('the open ledger already carries work; a continuation ledger replaces only an untouched one.');
+    }
+    const messages = (Array.isArray(claim.owner) ? claim.owner : []).filter((m) => m && typeof m.text === 'string' && m.text.trim()).map((m) => ({ at: typeof m.at === 'string' ? m.at : new Date(clock()).toISOString(), text: m.text }));
+    if (!messages.length) return fail(`claim ${id} carries no owner message.`);
+    if (l) fs.renameSync(ledgerPath(sid), ledgerPath(`${sid}.${l.createdAt.replace(/\W/g, '')}`));
+    l = newLedger(sid, messages);
+    l.continuation = { claimId: id, origin: claim.sessionId };
+    arm(l);
+    saveLedger(l);
+    return { code: 0, out: brief(l) };
+  }
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
     // An open ledger holds the owner's words. Replacing it with text the session supplies
