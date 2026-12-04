@@ -964,7 +964,7 @@ function readObjectiveDetail(input: string, now: Date): ObjectiveDetail {
  * that does not negate it is UNSTATED, never ALLOWED (invariant 39).
  */
 export function readOwnerPhysicalWork(text: string): 'FORBIDDEN' | 'UNSTATED' {
-  const forbidden = /\b(?:no\s+(?:owner\s+|personal\s+)?physical\s+(?:work|labou?r|delivery)|(?:owner|I|we)\s+(?:does|do|will|would|can|shall)\s+(?:no|not\s+do\s+(?:any\s+)?)\s*physical\s+(?:work|labou?r)|without\s+(?:any\s+)?(?:owner\s+|my\s+|our\s+)?physical\s+(?:work|labou?r)|(?:won't|will not|can't|cannot|don't|do not)\s+(?:do\s+)?(?:any\s+)?physical\s+(?:work|labou?r)|physical\s+(?:work|labou?r)\s+(?:by\s+(?:the\s+)?owner\s+)?(?:is\s+)?(?:forbidden|not allowed|excluded|ruled out))\b/i;
+  const forbidden = /\b(?:no\s+(?:owner\s+|personal\s+)?physical\s+(?:work|labou?r|delivery|handling)|(?:owner|I|we)\s+(?:does|do|will|would|can|shall)\s+(?:no|not\s+do\s+(?:any\s+)?)\s*physical\s+(?:work|labou?r|handling)|without\s+(?:any\s+)?(?:owner\s+|my\s+|our\s+)?physical\s+(?:work|labou?r)|(?:won't|will not|can't|cannot|don't|do not)\s+(?:do\s+)?(?:any\s+)?physical\s+(?:work|labou?r)|physical\s+(?:work|labou?r)\s+(?:by\s+(?:the\s+)?owner\s+)?(?:is\s+)?(?:forbidden|not allowed|excluded|ruled out))\b/i;
   return forbidden.test(text) ? 'FORBIDDEN' : 'UNSTATED';
 }
 
@@ -1108,7 +1108,7 @@ export function interpretIntent(text: string, overrides: IntentOverrides = {}): 
     if (!/\b(dollars|money|capital|budget)\b/i.test(a)) assets.push(a);
   }
 
-  const statedNoPhysicalWork = has(t, /\bwithout (?:me )?personally\b|\bnot (?:personally|myself)\b|\bI (?:don'?t|do not|won'?t|will not) (?:want to )?(?:drive|deliver|do (?:the )?(?:physical|deliveries|work))|\bno physical work\b|\bwithout (?:making|doing) (?:the )?deliveries\b/i);
+  const statedNoPhysicalWork = has(t, /\bwithout (?:me )?personally\b|\bnot (?:personally|myself)\b|\bI (?:don'?t|do not|won'?t|will not) (?:want to )?(?:drive|deliver|do (?:the )?(?:physical|deliveries|work))|\bno physical (?:work|handling|labou?r)\b|\bwithout (?:making|doing) (?:the )?deliveries\b|\b(?:never|not|no)\s+physically\s+handl(?:e|es|ing)\b|\b(?:never|not|no)\s+handl(?:e|es|ing)\s+(?:the\s+|any\s+)?(?:goods|equipment|inventory|items|products|stock|shipments|freight)\b/i);
 
   // The requirements, each with its kind.
   if (capital) {
