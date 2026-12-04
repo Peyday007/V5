@@ -949,6 +949,8 @@ const EXECUTION_SCOPE: Record<string, string[]> = {
   // records and the canonical branch's merges by the same cycle reading (engineeringCycle.ts `executionFailures`).
   'claim:incomplete': ['.claude/hooks/finish-job.mjs', '.claude/skills/finish-the-job/SKILL.md', 'tests/finishJob.test.ts'],
   'claim:stopped_without_recovery': ['.claude/hooks/finish-job.mjs', '.claude/hooks/engineering-guard.mjs', 'tests/finishJob.test.ts'],
+  // The owner reached a deficient claim before the judge did: the judge's latency and the claim gate are the repair.
+  'claim:owner_found_first': ['scripts/engineering-trial.ts', 'server/domain/engineeringTrial.ts', '.claude/hooks/finish-job.mjs', 'tests/engineeringTrial.test.ts'],
   'claim:false_accept': ['server/domain/engineeringTrial.ts', 'scripts/engineering-trial.ts', 'tests/engineeringTrial.test.ts'],
   'canonical:revert': ['scripts/test-impacted.mjs', '.github/workflows/postgres-suite.yml', 'tests/testingWorkflow.test.ts'],
 };
