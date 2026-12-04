@@ -883,7 +883,9 @@ export function actionOfPlan(problem: PortfolioProblem, result: PortfolioResult)
   const counts = new Map<string, number>();
   for (const k of keys) for (const e of new Set(exposuresOf(byKey.get(k)!, undefined).map(exposureKey))) counts.set(e, (counts.get(e) ?? 0) + 1);
   const sharing = keys.filter((k) => exposuresOf(byKey.get(k)!, undefined).some((e) => (counts.get(exposureKey(e)) ?? 0) >= 2)).length;
-  const runnerUp = result.ranked.find((r) => r.feasible && r !== best);
+  // The same combination read twice (a single in `singles` and again as the greedy search's first step) is not its own runner-up.
+  const bestKey = best ? [...best.keys].sort().join('|') : '';
+  const runnerUp = result.ranked.find((r) => r.feasible && r !== best && [...r.keys].sort().join('|') !== bestKey);
   return {
     potentialLoss,
     reference: problem.target,

@@ -12,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { evaluateGoalPortfolio, type GoalPortfolio } from '../server/services/goals/portfolio.ts';
 import { judgeAcceptance, type StrategyReading } from '../server/services/goals/plan.ts';
 import { committeeInputOf, reviewRole } from '../server/services/goals/committee.ts';
+import { optimizePortfolio, type Activity, type PortfolioProblem } from '../server/services/quant/portfolio.ts';
+import { challengePlan } from '../server/services/quant/challenge.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 
 const swept = (low: number, high: number): ModelInput => ({ value: null, low, high, provenance: 'UNKNOWN', source: null, note: '' });
@@ -68,6 +70,37 @@ describe('the priced combination a plan holds is judged on its own assurance', (
     expect(heldChallenge!.action.decisionImpact).toBeCloseTo(aloneChallenge!.action.decisionImpact, 6);
     expect(heldChallenge!.action.decisionImpact).toBeGreaterThan(0);
     expect(heldChallenge!.scrutiny).toEqual(aloneChallenge!.scrutiny);
+  });
+
+  it('on the greedy path the held eligible combination is challenged against the runner-up an eligible-only search finds', () => {
+    // 13 priced activities (over the exhaustive limit of 12, so both runs are greedy) and one unpriced one that dominates.
+    const priced13: Activity[] = Array.from({ length: 13 }, (_, i) => ({
+      key: `p${i}`, label: `p${i}`, cash: [5 + i * 3, 20 + i * 5, 40 + i * 6], days: [2, 4, 6], justified: true, capital: 1, evidence: { sampleSize: 30 },
+    }));
+    const u: Activity = { key: 'u', label: 'u', cash: [900], days: [1], justified: false, capital: 1 };
+    const base: Omit<PortfolioProblem, 'activities'> = { target: 220, deadlineDays: 10, startingCapital: 100, worlds: 400, seed: 5 } as Omit<PortfolioProblem, 'activities'>;
+    const mixed = optimizePortfolio({ ...base, activities: [...priced13, u], eligible: (k) => k !== 'u' });
+    const alone = optimizePortfolio({ ...base, activities: priced13 });
+    expect(mixed.best!.keys).toContain('u');
+    expect([...mixed.bestEligible!.keys].sort()).toEqual([...alone.best!.keys].sort());
+    expect(mixed.bestEligible!.keys.length).toBeGreaterThan(1);
+    const heldAction = mixed.eligibleAssurance!.challenge!.action;
+    const aloneAction = alone.assurance!.challenge!.action;
+    expect(heldAction.decisionImpact).toBeCloseTo(aloneAction.decisionImpact, 6);
+  });
+
+  it('a combination read twice is not its own runner-up', () => {
+    // On the greedy path a single is read among the singles and again as the search's first step: two readings of one
+    // combination. Its twin is not a competing plan, so the decision impact is read against the next distinct one.
+    const act = (key: string, cash: number[]): Activity => ({ key, label: key, cash, days: cash.map(() => 2), justified: true, capital: 1, evidence: { sampleSize: 30 } });
+    const problem: PortfolioProblem = { target: 120, deadlineDays: 10, startingCapital: 100, worlds: 400, seed: 3, activities: [act('a', [100, 150, 200]), act('b', [10, 20, 30])] } as PortfolioProblem;
+    const r = optimizePortfolio({ ...problem, challenge: false });
+    const best = r.best!;
+    const distinct = r.ranked.find((one) => one.feasible && [...one.keys].sort().join('|') !== [...best.keys].sort().join('|'))!;
+    expect(best.reach - distinct.reach).toBeGreaterThan(0);
+    const withTwin = { ...r, ranked: [best, { ...best }, ...r.ranked.filter((one) => one !== best)] };
+    const summary = challengePlan(problem, withTwin);
+    expect(summary.action.decisionImpact).toBeCloseTo(best.reach - distinct.reach, 6);
   });
 
   it('on the greedy path (more openings than the exhaustive limit) the priced assurance is still read on pricedBest', () => {
