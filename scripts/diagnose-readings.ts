@@ -1247,6 +1247,46 @@ async function grantHolds(): Promise<void> {
   console.log(`  discovery rounds opened in 7 days: ${rounds.map((r) => `${r.state} ${r.n}`).join(', ') || 'none'}`);
 }
 
+async function abandonedCauses(): Promise<void> {
+  /*
+   * Why goal research rounds close ABANDONED (glass ball 2, 2026-12-04: 27 abandoned rounds across two goals in 7 days,
+   * dfx_146d361256f7 and dfx_ef2113b08964, "cause: null"). Reads the causes the stop events already recorded and sorts
+   * them with the same classifier the operator uses (`abandonedFailureClass`). Read-only.
+   */
+  const { abandonedFailureClass } = await import('../server/services/cash/discovery.ts');
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const rows = await getDb().all<{ detail: string | null; created_at: string }>(
+    `SELECT detail, created_at FROM cash_events WHERE kind = 'CASH_DISCOVERY_ROUND_STOPPED' AND created_at >= ? ORDER BY created_at DESC`,
+    [since],
+  );
+  const byClass = new Map<string, number>();
+  const byCause = new Map<string, { n: number; goal: Set<string>; last: string }>();
+  for (const r of rows) {
+    let d: Record<string, unknown> = {};
+    try { d = typeof r.detail === 'string' ? (JSON.parse(r.detail) as Record<string, unknown>) : ((r.detail ?? {}) as Record<string, unknown>); } catch { /* unreadable detail */ }
+    if (d.to !== undefined && d.to !== 'ABANDONED') continue;
+    const cause = typeof d.cause === 'string' && d.cause ? d.cause : '(no cause recorded)';
+    const cls = abandonedFailureClass(cause);
+    byClass.set(cls, (byClass.get(cls) ?? 0) + 1);
+    const key = cause.slice(0, 160);
+    const e = byCause.get(key) ?? { n: 0, goal: new Set<string>(), last: r.created_at };
+    e.n += 1;
+    const bucket = typeof d.bucketId === 'string' ? d.bucketId : '';
+    const goal = /goal-(wst_[0-9a-f]+)/.exec(bucket)?.[1];
+    if (goal) e.goal.add(goal);
+    byCause.set(key, e);
+  }
+  console.log(`DIAGNOSE: abandoned-causes since ${since}: ${rows.length} stop event(s)`);
+  console.log(`  by class: ${[...byClass].sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(', ') || 'none'}`);
+  for (const [cause, e] of [...byCause].sort((a, b) => b[1].n - a[1].n).slice(0, 25)) {
+    console.log(`  ${String(e.n).padStart(4)}  ${cause}${e.goal.size ? `  [goals ${[...e.goal].join(', ')}]` : ''}  last ${e.last}`);
+  }
+  const latest = await getDb().get<{ summary: string; created_at: string }>(
+    `SELECT summary, created_at FROM cash_events WHERE kind = 'CASH_DISCOVERY_ABANDONED_DIAGNOSIS' ORDER BY created_at DESC LIMIT 1`,
+  );
+  if (latest) console.log(`  latest diagnosis event ${latest.created_at}: ${latest.summary}`);
+}
+
 async function engineeringFailures(): Promise<void> {
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const rows = await getDb().all<{ operation: string | null; kind: string; n: number | string; last: string }>(
@@ -1288,6 +1328,7 @@ async function main(): Promise<void> {
     else if (command === 'engineering-failures') await engineeringFailures();
     else if (command === 'grant-holds') await grantHolds();
     else if (command === 'unpriced-openings') await unpricedOpenings();
+    else if (command === 'abandoned-causes') await abandonedCauses();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();

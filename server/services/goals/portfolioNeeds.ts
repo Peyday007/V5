@@ -132,7 +132,13 @@ export async function sendPortfolioNeeds(
    * history. Keyed by the opening and the input, never the figures, so a
    * re-read raises nothing new.
    */
-  for (const one of (portfolio.assurance?.limitingInputs ?? []).slice(0, 3)) {
+  // The priced combination's limiting inputs too, when the plan holds it: they stand between that plan and acceptance.
+  const limiting = [...(portfolio.assurance?.limitingInputs ?? []).slice(0, 3), ...(portfolio.pricedAssurance?.limitingInputs ?? []).slice(0, 3)];
+  const asked = new Set<string>();
+  for (const one of limiting) {
+    const askKey = `${one.opportunityIds[0] ?? ''}|${one.input}`;
+    if (asked.has(askKey)) continue;
+    asked.add(askKey);
     const opportunityId = one.opportunityIds[0];
     if (!opportunityId) continue;
     const delivered = await send({

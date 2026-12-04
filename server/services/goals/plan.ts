@@ -1790,6 +1790,12 @@ export function judgeAcceptance(input: {
     !!input.chosen?.chainComplete && input.chosen.verdict !== 'NOT_VIABLE' && input.chosen.opportunityIds.length > 0 && brokenIn(ids).some((id) => !input.chosen!.opportunityIds.includes(id));
   const held = pricedHeld && qualifiedOver([...new Set(pricedHeld.members.map((m) => m.opportunityId))]) ? null : pricedHeld;
   const heldIds = held ? [...new Set(held.members.map((m) => m.opportunityId))] : [];
+  /*
+   * Whether the plan holds exactly the priced combination the portfolio carries its own assurance for: identity, not
+   * a match of member ids, so an assurance is never read for a combination it was not computed on.
+   */
+  const judgePriced = unpriced.length > 0 && !!held && heldIds.length > 0 && held === input.portfolio?.pricedBest && !!input.portfolio.pricedAssurance && !!input.portfolio.pricedBasis;
+  const heldBasis = judgePriced ? input.portfolio!.pricedBasis! : input.portfolio?.basis;
   const pathwayRows = input.pathways?.pathways;
   const judge = (ids: readonly string[]) => legsOf(ids, pathwayRows, input.portfolio);
   const titles = new Map<string, string>([...(input.portfolio?.demand ?? []).map((d) => [d.opportunityId, d.title] as const), ...(pathwayRows ?? []).filter((p) => !!p.title).map((p) => [p.opportunityId, p.title] as const)]);
@@ -1797,7 +1803,7 @@ export function judgeAcceptance(input: {
   const leadingRun = input.pathways?.portfolio.leading ? simulatedCombination(input.pathways.portfolio.leading.members, input.portfolio ?? null) : null;
   const proposed: PlanAcceptance['candidate'] =
     held && heldIds.length > 0
-      ? { label: held.members.map((m) => m.title.slice(0, 60)).join(' + '), opportunityIds: heldIds, source: 'QUANT_PORTFOLIO', settledP50: held.settledP50, reach: held.reach, reachBasis: input.portfolio!.basis }
+      ? { label: held.members.map((m) => m.title.slice(0, 60)).join(' + '), opportunityIds: heldIds, source: 'QUANT_PORTFOLIO', settledP50: held.settledP50, reach: held.reach, reachBasis: heldBasis! }
       : input.chosen && input.chosen.verdict !== 'NOT_VIABLE'
         ? { label: input.chosen.label, opportunityIds: input.chosen.opportunityIds, source: 'STRATEGY', settledP50: input.chosen.conservativeSettled ?? input.chosen.sweep.settledP50, reach: input.chosen.sweep.goalMetShare, reachBasis: input.chosen.sweep.goalMetShare === null ? null : input.chosen.sweep.probabilistic ? 'PROBABILITY' : 'COVERAGE' }
         : input.pathways?.portfolio.leading
@@ -1824,7 +1830,12 @@ export function judgeAcceptance(input: {
   const bestLegs = judge(bestIds);
   const bestUnsupported = !!bestLegs?.some((l) => !l.supported);
   // An alternative's construction is not the best combination's: the engine's assurance and interval are the best one's.
-  const constructionPortfolio = pricedAlternative || !held ? null : (input.portfolio ?? null);
+  // The priced combination's construction is its own when the portfolio carries its assurance.
+  const constructionPortfolio = judgePriced
+    ? { ...input.portfolio!, basis: input.portfolio!.pricedBasis!, assurance: input.portfolio!.pricedAssurance! }
+    : pricedAlternative || !held
+      ? null
+      : (input.portfolio ?? null);
   if (input.achieved) {
     return {
       status: 'ACCEPTED',
@@ -1847,15 +1858,13 @@ export function judgeAcceptance(input: {
    * counted any unpriced member could be judged on nothing but that price, every reading, while its priced candidate
    * was never judged (four production goals stuck at NEEDS_EVIDENCE on one shortfall).
    */
-  const judgePriced = unpriced.length > 0 && !!held && heldIds.length > 0 && !!input.portfolio?.pricedAssurance;
   const judged = judgePriced ? held : best;
   const judgedIds = judgePriced ? heldIds : bestIds;
   const judgedLegs = judgePriced ? judge(heldIds) : bestLegs;
   const judgedUnsupported = !!judgedLegs?.some((l) => !l.supported);
   const judgedUnpriced = judgePriced ? [] : unpriced;
-  const judgedBasis = judgePriced
-    ? heldIds.every((id) => (input.portfolio?.demand ?? []).find((d) => d.opportunityId === id)?.justified === true) ? 'PROBABILITY' : 'COVERAGE'
-    : input.portfolio?.basis;
+  const judgedBasis = judgePriced ? heldBasis : input.portfolio?.basis;
+  const judgedName = judgePriced ? 'the priced combination the plan holds' : 'the best combination';
   // 2. The evidenced portfolio.
   if (judged && input.portfolio) {
     const worlds = Math.max(1, input.portfolio.worlds);
@@ -1877,7 +1886,7 @@ export function judgeAcceptance(input: {
       shortfalls.push(`the best combination counts money from ${judgedUnpriced.slice(0, 4).join(', ')}, whose price nobody has established; an unknown price is not evidence of reach`);
     } else if (judgedBasis !== 'PROBABILITY') {
       shortfalls.push(
-        `the best combination reaches the target in ${pct(judged.reach)} of worlds, which is coverage of assumed inputs, not a probability: ${(judgePriced ? (input.portfolio.demand ?? []).filter((d) => judgedIds.includes(d.opportunityId) && !d.justified).map((d) => `${d.title.slice(0, 60)}: ${d.unestablished.join(', ')} not established`) : input.portfolio.missing.filter((one) => !/of worlds; more openings/.test(one))).slice(0, 4).join('; ') || 'inputs are not established'}`,
+        `${judgedName} reaches the target in ${pct(judged.reach)} of worlds, which is coverage of assumed inputs, not a probability: ${(judgePriced ? (input.portfolio.demand ?? []).filter((d) => judgedIds.includes(d.opportunityId) && !d.justified).map((d) => `${d.title.slice(0, 60)}: ${d.unestablished.join(', ')} not established`) : input.portfolio.missing.filter((one) => !/of worlds; more openings/.test(one))).slice(0, 4).join('; ') || 'inputs are not established'}`,
       );
     } else if (missingLinks.length > 0) {
       shortfalls.push(`the evidenced combination's chain is incomplete: ${missingLinks.slice(0, 4).join('; ')}`);

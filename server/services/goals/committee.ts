@@ -845,7 +845,14 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
   // The outcome a person reads as the plan's (`planOutcomeOf`): the supported one whenever the full one is assumption-only.
   // The full combination's outcome: the estimator the pathway portfolio's low end is read against (both over every counted leg).
   const outcome = reading.objective?.outcome ?? null;
-  const mc = (reading.portfolio?.assurance as { challenge?: { modelChallenge?: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } } } | null | undefined)?.challenge?.modelChallenge ?? null;
+  /*
+   * The combination the acceptance judged (glass ball 1, 2026-12-04): when the plan holds the priced combination and
+   * the portfolio carries its own assurance, its basis and challenge are that combination's, never `best`'s — reading
+   * `best`'s coverage refused every priced acceptance as a probability over assumptions it does not count.
+   */
+  const pricedIds = [...new Set(reading.portfolio?.pricedBest?.members?.map((m) => m.opportunityId) ?? [])].sort().join('|');
+  const pricedJudged = !!reading.portfolio?.pricedAssurance && !!reading.portfolio.pricedBasis && pricedIds !== '' && [...counted].sort().join('|') === pricedIds;
+  const mc = ((pricedJudged ? reading.portfolio?.pricedAssurance : reading.portfolio?.assurance) as { challenge?: { modelChallenge?: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } } } | null | undefined)?.challenge?.modelChallenge ?? null;
   const legs = [...counted.map((id) => legOf(id, 'COUNTED')), ...presented.map((id) => legOf(id, 'PRESENTED'))];
   const capitalCommitted = legs.filter((l) => l.scope === 'COUNTED').reduce((s, l) => s + (l.demand?.capitalAtStart ?? 0), 0);
   return {
@@ -862,7 +869,7 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
       reach: a?.candidate?.reach ?? null,
       reachBasis: a?.candidate?.reachBasis ?? null,
       probability: a?.probability ? { value: a.probability.value, lowerBound: a.probability.lowerBound, basis: a.probability.basis } : null,
-      portfolioBasis: reading.portfolio?.basis ?? null,
+      portfolioBasis: (pricedJudged ? reading.portfolio?.pricedBasis : reading.portfolio?.basis) ?? null,
       settledP50: a?.candidate?.settledP50 ?? best?.settledP50 ?? null,
       presentedHigh: Math.max(best?.settledP90 ?? 0, leading?.net?.p90 ?? 0) || null,
       adverse: typeof outcome?.adverse === 'number' ? outcome.adverse : null,

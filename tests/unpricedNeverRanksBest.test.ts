@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { evaluateGoalPortfolio, type GoalPortfolio } from '../server/services/goals/portfolio.ts';
 import { judgeAcceptance, type StrategyReading } from '../server/services/goals/plan.ts';
+import { committeeInputOf, reviewRole } from '../server/services/goals/committee.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 
 const swept = (low: number, high: number): ModelInput => ({ value: null, low, high, provenance: 'UNKNOWN', source: null, note: '' });
@@ -52,6 +53,9 @@ describe('the priced combination a plan holds is judged on its own assurance', (
     expect(ids(p.best)).toContain('cop_unpriced');
     expect(ids(p.pricedBest)).toEqual(['cop_priced']);
     expect(p.pricedAssurance).toBeTruthy();
+    // Read on the very combination `pricedBest` names, on the same worlds: its coverage is that combination's reach.
+    expect(p.pricedAssurance!.coverage).toBeCloseTo(p.pricedBest!.reach, 6);
+    expect(p.pricedBasis).toBeDefined();
   });
 
   it('carries none when the best combination is already priced', () => {
@@ -64,22 +68,32 @@ describe('the priced combination a plan holds is judged on its own assurance', (
     sweep: { goalMetShare: 0.2, settledP50: 3000, settledP90: 6000, infeasibleShare: 0, probabilistic: false },
     conservativeSettled: 3000, chainComplete: false, nextTest: null,
   };
-  const portfolio = (pricedAssurance: unknown): GoalPortfolio =>
+  const portfolio = (
+    pricedAssurance: unknown,
+    over: { pricedBasis?: 'PROBABILITY' | 'COVERAGE'; assurance?: unknown; pricedJustified?: boolean; pricedBest?: 'absent' } = {},
+  ): GoalPortfolio =>
     ({
       basis: 'COVERAGE',
       worlds: 400,
+      ...(over.assurance ? { assurance: over.assurance } : {}),
       best: { members: [{ opportunityId: 'cop_priced', title: 'Priced', share: 1 }, { opportunityId: 'cop_unpriced', title: 'Unpriced', share: 1 }], reach: 1, settledP10: 6000, settledP50: 12_000, settledP90: 15_000, capitalShort: 0, overSpend: 0 },
-      pricedBest: { members: [{ opportunityId: 'cop_priced', title: 'Priced', share: 1 }], reach: 0.95, settledP10: 9000, settledP50: 11_000, settledP90: 13_000, capitalShort: 0, overSpend: 0 },
-      ...(pricedAssurance ? { pricedAssurance } : {}),
-      alternatives: [],
+      ...(over.pricedBest === 'absent' ? {} : { pricedBest: PRICED_BEST }),
+      ...(pricedAssurance ? { pricedAssurance, pricedBasis: over.pricedBasis ?? 'PROBABILITY' } : {}),
+      alternatives: over.pricedBest === 'absent' ? [PRICED_BEST] : [],
       demand: [
-        { opportunityId: 'cop_priced', title: 'Priced', unestablished: [], justified: true },
-        { opportunityId: 'cop_unpriced', title: 'Unpriced', unestablished: ['price'], justified: false },
+        {
+          opportunityId: 'cop_priced', title: 'Priced', unestablished: over.pricedJustified === false ? ['close rate'] : [], justified: over.pricedJustified !== false,
+          deals: { p10: 25, p50: 30, p90: 40 }, price: { value: 400, low: 400, high: 400, provenance: 'EVIDENCE' }, capitalAtStart: 0,
+        },
+        { opportunityId: 'cop_unpriced', title: 'Unpriced', unestablished: ['price'], justified: false, deals: { p10: 1, p50: 2, p90: 3 }, price: { value: null, low: 2000, high: 9000, provenance: 'UNKNOWN' }, capitalAtStart: 0 },
       ],
       limits: { target: 10_000, deadlineDays: 30, startingCapital: 0, perArrangement: null, spendCeiling: null, contactsPerDay: { value: 60, low: 60, high: 60, source: 'measured' }, correlation: 0.5 },
       missing: [],
       searched: 3,
     }) as unknown as GoalPortfolio;
+  const PRICED_BEST = { members: [{ opportunityId: 'cop_priced', title: 'Priced', share: 1 }], reach: 0.95, settledP10: 9000, settledP50: 11_000, settledP90: 13_000, capitalShort: 0, overSpend: 0 };
+  const strong = { status: 'CALIBRATED', claimsAtLeast90: true, reason: 'priced search', coverage: 0.95, range: { low: 0.92, high: 0.99 }, researchNeeds: [], sample: { events: 200 } };
+  const weak = { status: 'RANGE', claimsAtLeast90: false, reason: 'priced search', coverage: 0.95, range: { low: 0.8, high: 0.99 }, researchNeeds: [], parameterInterval: { low: 0.8, high: 0.99, p50: 0.95, basis: 'EVIDENCE', draws: 50 } };
   const considered = [
     { opportunityId: 'cop_priced', missing: [] },
     { opportunityId: 'cop_unpriced', missing: [] },
@@ -92,11 +106,50 @@ describe('the priced combination a plan holds is judged on its own assurance', (
   });
 
   it('with it, the priced candidate is judged on its own evidence and the unknown price no longer blocks it', () => {
-    const assurance = { status: 'RANGE', claimsAtLeast90: false, reason: 'priced search', range: { low: 0.8, high: 0.99 }, researchNeeds: [], parameterInterval: { low: 0.8, high: 0.99, p50: 0.95, basis: 'EVIDENCE', draws: 50 } };
-    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(assurance), measuredChance: null, considered });
+    // `best`'s own assurance claims 90%: the priced candidate is never judged on it.
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(weak, { assurance: strong }), measuredChance: null, considered });
+    expect(a.status).not.toBe('ACCEPTED');
     expect(a.candidate?.opportunityIds).toEqual(['cop_priced']);
     expect(a.shortfalls.join(' ')).not.toMatch(/whose price nobody has established/);
     // What now stands between it and acceptance is its own evidence: the priced search's interval, not a price nobody set.
     expect(a.shortfalls.join(' ')).toMatch(/5th–95th percentile of 80%–99%/);
+  });
+
+  it('a priced candidate whose own assurance claims 90% is accepted, and the committee reads its basis, not best\'s coverage', () => {
+    const p = portfolio(strong);
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: p, measuredChance: null, considered });
+    expect(a.status).toBe('ACCEPTED');
+    expect(a.accepted?.opportunityIds).toEqual(['cop_priced']);
+    expect(a.candidate?.reachBasis).toBe('PROBABILITY');
+    const input = committeeInputOf({ goalId: 'wst_t', target: { metricLabel: 'revenue', remainingCents: 1_000_000, daysLeft: 30, capitalCeilingCents: null, currency: 'USD' }, acceptance: a, portfolio: p, pathways: null, objective: null } as unknown as Parameters<typeof committeeInputOf>[0]);
+    expect(input.claims.portfolioBasis).toBe('PROBABILITY');
+    const quant = reviewRole('QUANT', input);
+    expect(quant.defects.filter((d) => d.fact === 'probability')).toEqual([]);
+  });
+
+  it('an unjustified held member leaves the priced candidate at coverage, named as the held combination', () => {
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(strong, { pricedBasis: 'COVERAGE', pricedJustified: false }), measuredChance: null, considered });
+    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.shortfalls.join(' ')).toMatch(/the priced combination the plan holds reaches the target in 95% of worlds, which is coverage/);
+    expect(a.shortfalls.join(' ')).toMatch(/close rate not established/);
+  });
+
+  it('a missing link on the held combination blocks acceptance', () => {
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(strong), measuredChance: null, considered: [{ opportunityId: 'cop_priced', missing: ['REACHABLE_BUYER'] }, { opportunityId: 'cop_unpriced', missing: [] }] });
+    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.shortfalls.join(' ')).toMatch(/chain is incomplete: cop_priced/);
+  });
+
+  it('an unsupported leg on the held combination blocks acceptance', () => {
+    const pathways = { portfolio: { leading: null }, pathways: [] } as unknown as Parameters<typeof judgeAcceptance>[0]['pathways'];
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(strong), measuredChance: null, considered, pathways });
+    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.shortfalls.join(' ')).toMatch(/legs that cannot be executed yet/);
+  });
+
+  it('an assurance is never read for a combination it was not computed on (a portfolio without pricedBest)', () => {
+    const a = judgeAcceptance({ achieved: false, chosen: strategy, portfolio: portfolio(strong, { pricedBest: 'absent' }), measuredChance: null, considered });
+    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.shortfalls.join(' ')).toMatch(/whose price nobody has established/);
   });
 });
