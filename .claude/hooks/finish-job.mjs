@@ -589,6 +589,116 @@ export function intentGate(l) {
   }
 }
 
+// ---------------------------------------------------------------- premature stopping
+
+/*
+ * The stop is released by WAITING, BLOCKED or STALLED. Each was reachable while authorized work remained (engineering
+ * claim trial, engineering-trial-records, 2026-12-03/04): MISSING_AUTHORITY on a merge the session may make itself
+ * (ac1ba316a087 R8-R11, ae8b7c6b8206 R8-R11), on a Settings change (1708d3cc54ee R35/R36/R117), on a superseded
+ * instruction (1357a350b7f1 R58-R112), on a duplicate of such a block (R91/R92) and on a report (R11 "Give me the exact
+ * activation commands"); a wait accepted on any `trigger:`/`task:`/`monitor:` text, on a PR or run that does not exist,
+ * and on a background task that had already finished; STALLED reached by re-running `check` with nothing attempted
+ * between. These refuse each at the check, so the stop stays refused and the requirement is returned as actionable.
+ */
+
+/** What only the owner holds (rule 11, MISSING_AUTHORITY): a secret, a credential, a login, an account, a payment, a signature. */
+const OWNER_ONLY = /\b(?:secrets?|credentials?|tokens?|api[ -]?keys?|passwords?|passphrases?|log ?ins?|logins?|sign(?:ed|ing)?[ -]?(?:in|up|on)|signups?|accounts?|oauth|2fa|mfa|otp|one[- ]time codes?|verification codes?|payments?|pay|cards?|billing|bank\w*|purchases?|kyc|identity|passports?|signatures?|contracts?)\b/i;
+/** A block that asks the owner to land a change. */
+const MERGE_ASK = /\bmerg(?:e|es|ed|ing)\b|\bpull requests?\b|\bPR\s*#?\d+|#\d+/i;
+/** A requirement whose instruction is a report: answering it needs no authority. */
+const REPORT_ASK = /^(?:(?:give|tell|send|show) me\b|(?:report|explain|describe|summari[sz]e|answer)\b)/i;
+/** Wakes the forge can confirm exist. */
+const FORGE_WAKE = /^(run|workflow|pr)[:\s]+#?(\d+)/i;
+
+const activityPath = (sid) => path.join(root(), LEDGER_DIR, `${sid}.activity.jsonl`);
+/** What the hook saw this session do: `act` (a tool call), `wake` (a call that arms a wake), `check`, `ended` (a task finished). Null before the hook saw anything. */
+export function activity(sid) {
+  let text;
+  try {
+    text = fs.readFileSync(activityPath(sid), 'utf8');
+  } catch {
+    return null;
+  }
+  return text.split('\n').flatMap((line) => {
+    try {
+      return line ? [JSON.parse(line)] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+function noteActivity(sid, entry) {
+  try {
+    fs.mkdirSync(path.dirname(activityPath(sid)), { recursive: true });
+    fs.appendFileSync(activityPath(sid), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  } catch { /* a hook never fails the session */ }
+}
+/** A harness notice that a background task finished: a wait on it can no longer be woken by it. */
+function noteEndedTasks(sid, prompt) {
+  for (const n of prompt.split(/<\/task-notification>/)) {
+    const task = n.match(/<task-id>\s*([^<\s]+)\s*<\/task-id>/)?.[1];
+    if (task && /<status>\s*(completed|failed|killed|stopped|cancell?ed|error)\s*<\/status>/i.test(n)) noteActivity(sid, { kind: 'ended', task });
+  }
+}
+
+/**
+ * Why a MISSING_AUTHORITY block does not release the stop, or null when it may. A merge is the session's own unless the
+ * owner-request gate passed for exactly the pull request named (§131); a report needs no authority; a dependency holds
+ * only while what it depends on is itself legitimately blocked; anything else must name what only the owner holds.
+ */
+export function blockFault(l, id, mark, ownerGate = () => null, done = new Set(), seen = new Set()) {
+  const b = mark?.block;
+  if (!b || b.code !== 'MISSING_AUTHORITY') return null;
+  const detail = String(b.detail ?? '');
+  const req = l.requirements.find((r) => r.id === id);
+  const instruction = String(req?.text ?? '').replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/^[^:\n]{1,80}:\s+/, '');
+  if (req && REPORT_ASK.test(instruction)) {
+    return `${id} asks for a report, and a report needs no authority: write it now — what is known, what is not and why — and attach its proof`;
+  }
+  if (MERGE_ASK.test(detail)) {
+    const gate = ownerGate();
+    const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
+    const stray = gate?.ok ? named.filter((n) => n !== gate.pr) : named;
+    if (gate?.ok && !stray.length) return null;
+    return `a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${stray.length ? `, and #${stray.join(', #')} is not one it passed` : ', and none has'} — merge it yourself, or check out its branch and run \`npm run finish -- owner-gate\``;
+  }
+  if (OWNER_ONLY.test(detail)) return null;
+  const refs = [...new Set([...detail.matchAll(/\bR(\d+)\b/g)].map((m) => `R${m[1]}`))].filter((r) => r !== id && l.requirements.some((x) => x.id === r));
+  if (refs.length) {
+    for (const r of refs) {
+      const dep = l.requirements.find((x) => x.id === r);
+      if (done.has(r)) return `${id} is blocked on ${r}, which is done: ${id} is actionable`;
+      if (seen.has(r)) return `${id}'s block and ${r}'s depend on each other: neither names what only the owner holds`;
+      if (!dep.block) return `${id} is blocked on ${r}, which is not blocked${dep.wait ? ` (it waits on ${dep.wait.wake}: wait on that instead)` : ''} — work on ${r}`;
+      const f = blockFault(l, r, dep, ownerGate, done, new Set([...seen, id]));
+      if (f) return `${id} rests on ${r}'s block, which does not hold: ${f}`;
+    }
+    return null;
+  }
+  return `MISSING_AUTHORITY must name what only the owner holds — a secret, credential, token, login, account, payment or signature (rule 11); "${short(detail, 140)}" names none. A Settings change, an approval, an earlier instruction, a merge or a wait is not one: do the work, or put the change to the owner through a tool that asks him directly`;
+}
+
+/** Why a wait cannot wake the session for this item, or null when it can. */
+export function waitFault(w, g, l) {
+  const m = String(w.wake).match(FORGE_WAKE);
+  if (m) {
+    if (!g?.slug) return null;
+    const pr = m[1].toLowerCase() === 'pr';
+    if (gh(pr ? `repos/${g.slug}/pulls/${m[2]}` : `repos/${g.slug}/actions/runs/${m[2]}`)) return null;
+    // Unreadable is not absent: only when the repository itself reads does a missing item mean "no such".
+    return gh(`repos/${g.slug}`) ? `${w.wake} names no ${pr ? 'pull request' : 'run'} in ${g.slug}: a wake that does not exist never fires` : null;
+  }
+  const seen = activity(l.sessionId) ?? [];
+  const task = String(w.wake).match(/^task[:\s]+(\S+)/i)?.[1];
+  if (task && seen.some((a) => a.kind === 'ended' && a.task === task)) {
+    return `task ${task} has already finished, so it will not wake this session again — act on its result`;
+  }
+  if (!seen.some((a) => a.kind === 'wake' && String(a.at) <= String(w.at ?? ''))) {
+    return `no wake was armed in this session before this wait was recorded (send_later, a scheduled task, a Monitor, a background task or a PR subscription), so ${w.wake} cannot fire — arm it first, then wait on it`;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- check
 
 export function check(l, { fetch = true } = {}) {
@@ -606,8 +716,13 @@ export function check(l, { fetch = true } = {}) {
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
     const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
+    let fault = null;
     if (held) {
       detail = ownerGate().detail;
+    } else if (!ok && mark?.block && (fault = blockFault(l, id, mark, ownerGate, done))) {
+      detail = `BLOCK REFUSED — ${fault}. ${detail}`;
+    } else if (!ok && mark?.wait && !mark?.block && (fault = waitFault(mark.wait, g, l))) {
+      detail = `WAIT REFUSED — ${fault}. ${detail}`;
     } else if (!ok && mark?.block) {
       status = 'blocked';
       detail = `${mark.block.code}: ${mark.block.detail}${mark.block.code === 'MISSING_AUTHORITY' && ownerGate()?.ok ? ` [${ownerGate().detail}]` : ''}`;
@@ -662,6 +777,8 @@ export function check(l, { fetch = true } = {}) {
   const due = dl?.phase === 'DUE' && word !== 'DONE';
   if (due) word = 'DELIVER';
   const fp = sha(JSON.stringify([g.head, sha(g.dirty ?? ''), rows.map((r) => [r.id, r.status, r.detail.replace(/ \(cached for this tree\)/g, '')])]));
+  // Tool calls the hook saw since the session began; null where it saw none (the CLI run outside a session).
+  const attempts = activity(l.sessionId)?.filter((a) => a.kind === 'act' || a.kind === 'wake').length ?? null;
   // Progress (a requirement newly verified) renews the loop's budget: the
   // iteration limit bounds unproductive stops, never a long objective that keeps
   // moving, and an objective that moved earns its strategy changes back.
@@ -671,6 +788,11 @@ export function check(l, { fetch = true } = {}) {
   let shift = false;
   if (word === 'CONTINUE' || word === 'DELIVER') {
     l.same = fp === l.lastFp ? l.same + 1 : 0;
+    // STALLED counts failed attempts, not checks: a re-check with no tool call since the last one attempted nothing.
+    if (fp === l.lastFp && attempts !== null && attempts === l.lastAttempts) {
+      l.same -= 1;
+      l.unattemptedChecks = (l.unattemptedChecks ?? 0) + 1;
+    } else l.unattemptedChecks = 0;
     if (l.same >= STALL_LIMIT - 1) {
       // A repeated identical failure is first a demand for a different approach,
       // and only after that has also failed a reason to release the stop.
@@ -682,6 +804,7 @@ export function check(l, { fetch = true } = {}) {
     }
   } else l.same = 0;
   l.lastFp = fp;
+  l.lastAttempts = attempts;
   if (word === 'WAITING') {
     l.unchangedParks = fp === l.lastParkFp ? l.unchangedParks + 1 : 0;
     l.lastParkFp = fp;
@@ -774,6 +897,7 @@ export function report(l, res) {
     DELIVER: 'The deadline has passed. Deliver now: `npm run finish -- deadline deliver`, and send its report as the final message. No extension, no further engineering.',
   }[res.word];
   const lines = [`FINISH-JOB ${res.word} — ${say}`];
+  if (res.word === 'CONTINUE' && l.unattemptedChecks) lines.push(`  Nothing was attempted since the last check (${l.unattemptedChecks}x): a re-check is not an attempt and does not count toward STALLED. Work an open item.`);
   for (const r of res.rows) lines.push(`  [${r.status.toUpperCase().padEnd(7)}] ${r.id}: ${short(r.text, 70)} — ${short(r.detail, 200)}`);
   const { cache, ...portable } = l;
   lines.push(`FINISH-JOB-LEDGER ${Buffer.from(JSON.stringify(portable)).toString('base64')}`);
@@ -1246,6 +1370,7 @@ function hookUserPrompt(e) {
   // A harness notice (a finished background task or subagent, a reminder) arrives as a
   // prompt but is not the owner's words: 2026-11-04 a subagent's report became R8-R72,
   // and 2026-11-11 a subagent hand-back (`<agent-message …>`) became R18-R33.
+  if (HARNESS_NOTICE.test(prompt)) noteEndedTasks(sid, prompt);
   if (HARNESS_NOTICE.test(prompt)) return isOpen(loadLedger(sid)) ? brief(loadLedger(sid)) : '';
   let l = loadLedger(sid);
   if (isOpen(l) && /^\s*(stop|cancel|abort|abandon)\b/i.test(prompt) && prompt.length < 120) {
@@ -1334,6 +1459,8 @@ function hookPreTool(e) {
       return `FINISH-THE-JOB: nothing changed since the last wait (${l.unchangedParks}x). A further check-in must be at least ${minDelay(l)} minutes out — or watch the real event (a run, a PR) instead of polling.`;
     }
   }
+  // What the session did, for the wait and stall checks: arming a wake, checking, or anything else (an attempt).
+  noteActivity(sid, { kind: WAKE_TOOLS.test(tool) || input.run_in_background === true ? 'wake' : tool === 'Bash' && FINISH_CLI.test(command) ? 'check' : 'act', tool });
   // A background subagent's tool call reaches this hook under the parent's session_id, with
   // `agent_id` set (observed 2026-12-03: the main thread's calls carry no agent_id). The
   // subagent acting is not the session waking: re-arming on it un-parked a genuine wait.

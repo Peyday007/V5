@@ -63,6 +63,11 @@ scheduled check are not the objective. Here:
   PR, or `send_later` only for what nothing can watch.
 - While **anything** else is actionable the verdict is `CONTINUE`: keep working.
 - A wait on a run or PR that has already ended stops counting — act on its result.
+  So does (`WAIT REFUSED — …`) a wait on a PR or run that does not exist, on a
+  background task the harness already reported finished, and on any other wake
+  when the hook saw no wake armed in this session before the wait was recorded.
+- `STALLED` counts failed attempts, not checks: a re-check with no tool call
+  since the last one does not advance it.
 - When everything open is waiting, `check` says `WAITING` and releases the stop.
   The ledger stays open. Your first tool call after the wake re-arms the loop, so
   the assignment resumes, not just the status read.
@@ -94,6 +99,11 @@ Only the rule-11 reasons (`SPEND_OVER_CEILING`, `IRREVERSIBLE_PRODUCTION_LOSS`,
 `LEGAL_RISK`, `SECRET_EXPOSED`, `MAJOR_NEWS`, `MISSING_AUTHORITY`):
 `npm run finish -- block R9 --code MISSING_AUTHORITY --detail "needs the Square login"`.
 A merge, a deploy or a routine decision is never a blocker — it is yours.
+The check refuses (`BLOCK REFUSED — …`, the item stays actionable) a `MISSING_AUTHORITY` whose detail names no
+secret, credential, token, login, account, payment or signature (a Settings change, an approval, an earlier
+instruction or a wait is not one); one that asks for a merge the gate below did not pass for that PR; one on a
+requirement that asks for a report; and one resting on another requirement (`needs R3`) that is not itself
+legitimately blocked.
 
 **Asking the owner to land a protected change is gated (§131).** While your branch has an open PR into the
 canonical branch, a `MISSING_AUTHORITY` block (or a wait on that PR) counts only if the forge shows: every executable
