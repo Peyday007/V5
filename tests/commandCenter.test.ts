@@ -309,6 +309,19 @@ describe('the research backlog', () => {
     expect(retired.get(lost)).toBe('DUPLICATE');
   });
 
+  it('keeps the orphan a duplicate once its question is withdrawn, rather than letting it research a settled question', async () => {
+    // Third review of #1599: counting only live linked ideas as owners freed the orphan the moment the question closed.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Window Washing ${tag}"`;
+    const attached = await queued(title);
+    const lost = await queued(title);
+    await need(tag, 1, attached, title, 'payer', 'WITHDRAWN', 1);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.get(attached)).toBe('QUESTION_WITHDRAWN');
+    expect(retired.get(lost)).toBe('DUPLICATE');
+  });
+
   it("keeps an opening's next dive idea and retires the earlier round's, which the opening no longer points at", async () => {
     // Re-review of #1599: every dive of an opening is titled "Qualify: <opening>", the opening points at the newest, and
     // a launched idea stays QUEUED — so the oldest-by-title rule kept the orphan and retired the dive that should run.
