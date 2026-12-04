@@ -404,6 +404,25 @@ describe('a move follows the pod it moved (production 2026-11-16: a stale move s
   });
 });
 
+describe('the MIGRATED rows are read once per window, not on every supervisor call (production 2026-12-04, pool-holders)', () => {
+  it('shares one read between callers inside the window, and reads the rows again after it', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { recordBinEvent } = await import('../server/repos/bins.ts');
+    const { loadMovedPod, MOVED_POD_READ_MS } = await import('../server/services/cheap/runpodPod.ts');
+    await freshProject();
+    resetPodSupervisor();
+    const env = { BRAIN_RUNPOD_URL: 'https://aaaaaaaaaaaaaa-8000.proxy.runpod.net/v1' } as NodeJS.ProcessEnv;
+    const t0 = 1_000_000_000;
+    expect(await loadMovedPod(env, t0)).toBeNull();
+    const moved = 'https://bbbbbbbbbbbbbb-8000.proxy.runpod.net/v1';
+    await recordBinEvent({ eventType: 'RUNPOD_POD', outcome: 'MIGRATED', measures: { from: 'aaaaaaaaaaaaaa', podId: 'bbbbbbbbbbbbbb', url: moved } });
+    // Inside the window the held read answers: the scan is not repeated for each call.
+    expect(await loadMovedPod(env, t0 + MOVED_POD_READ_MS - 1)).toBeNull();
+    // After it, the rows are read again and the move is followed.
+    expect(await loadMovedPod(env, t0 + MOVED_POD_READ_MS)).toBe(moved);
+  });
+});
+
 describe('a pod is stopped even when RunPod REST is unreachable (production 2026-11-16 23:36Z: "fetch failed")', () => {
   it('falls back to GraphQL podStop when the REST request throws, and reads status the same way', async () => {
     const { stopOrStartForTest, readPod } = await import('../server/services/cheap/runpodPod.ts').then((m) => ({ stopOrStartForTest: m.viaGraphql, readPod: m.readPod }));

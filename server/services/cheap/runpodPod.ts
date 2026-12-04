@@ -652,8 +652,30 @@ export function movedPodUrl(configuredPodId: string | null, rows: readonly { fro
   return url;
 }
 
+/*
+ * How often the `MIGRATED` rows are read again. The supervisor read them on every call, before its own once-a-minute
+ * bound, and the capacity controller calls it without waiting: on production (2026-12-04, pool-holders) the scan held a
+ * connection 10-22 s at a time, several at once, while the pool had 27 callers waiting. A migration this process makes
+ * points the lane itself (`setRunpodUrlOverride`); the rows are what a restart reads, so once a process and every ten
+ * minutes after is enough, and concurrent callers share one read.
+ */
+export const MOVED_POD_READ_MS = 10 * 60_000;
+let movedPodRead: { at: number; done: Promise<string | null> } | null = null;
+
+/** Tests only: forget the held `MIGRATED` read. */
+export function forgetMovedPodRead(): void {
+  movedPodRead = null;
+}
+
 /** Point the lane at the pod the `MIGRATED` rows moved the configured pod to. Survives restarts because it is rows. */
-export async function loadMovedPod(env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
+export async function loadMovedPod(env: NodeJS.ProcessEnv = process.env, now = Date.now()): Promise<string | null> {
+  if (movedPodRead && now - movedPodRead.at < MOVED_POD_READ_MS) return movedPodRead.done;
+  const done = readMovedPod(env);
+  movedPodRead = { at: now, done };
+  return done;
+}
+
+async function readMovedPod(env: NodeJS.ProcessEnv): Promise<string | null> {
   try {
     const rows = await getDb().all<{ measures: unknown }>(
       `SELECT measures FROM bin_events WHERE event_type = 'RUNPOD_POD' AND outcome = 'MIGRATED' ORDER BY at ASC`,
@@ -775,6 +797,7 @@ export function resetPodSupervisor(): void {
   state.idleSince = null;
   state.lastActionAt = 0;
   state.lastRun = 0;
+  movedPodRead = null;
   state.lastSample = 0;
   state.running = false;
   state.budgetMark = undefined;

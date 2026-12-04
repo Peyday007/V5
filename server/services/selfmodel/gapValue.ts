@@ -316,6 +316,20 @@ function figure(value: number | null, n: number, prior: number, what: string): M
   return value === null ? { value: prior, basis: `PRIOR ${prior}h: no ${what} on record` } : { value: round(value, 2), basis: `MEASURED median of ${n} ${what}` };
 }
 
+/*
+ * The Factory worker-hours of the loop's campaigns, held ten minutes for the same campaign set. The statement sums every
+ * bin event of every campaign, and the improvement loop asks it once per candidate it values: on production
+ * (2026-12-04, pool-holders) it held a connection over 80 s at a time while the pool had 27 callers waiting and goal
+ * plan reads fell to the throttled rate. A worker-hours median does not move inside ten minutes.
+ */
+export const CAMPAIGN_HOURS_MS = 10 * 60_000;
+let campaignHours: { key: string; at: number; rows: Array<{ campaign: string; ms: number | string | null }> } | null = null;
+
+/** Tests only: forget the held campaign worker-hours. */
+export function forgetCampaignHours(): void {
+  campaignHours = null;
+}
+
 /** Read what the loop's routes have cost and yielded from its own rows. */
 export async function readRouteHistory(): Promise<RouteHistory> {
   const db = getDb();
@@ -346,14 +360,20 @@ export async function readRouteHistory(): Promise<RouteHistory> {
   let factoryWorker: number | null = null;
   let timedCampaigns = 0;
   if (campaigns.length > 0) {
-    const rows = await db.all<{ campaign: string; ms: number | string | null }>(
-      `SELECT b.factory_campaign_id AS campaign, SUM(e.duration_ms) AS ms FROM bins b
-         JOIN bin_events e ON e.bin_id = b.id
-        WHERE b.factory_campaign_id IN (${campaigns.map(() => '?').join(', ')})
-          AND e.event_type IN ('BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED') AND e.duration_ms IS NOT NULL
-        GROUP BY b.factory_campaign_id`,
-      campaigns,
-    );
+    const key = [...campaigns].sort().join(',');
+    const now = Date.now();
+    let rows = campaignHours && campaignHours.key === key && now - campaignHours.at < CAMPAIGN_HOURS_MS ? campaignHours.rows : null;
+    if (!rows) {
+      rows = await db.all<{ campaign: string; ms: number | string | null }>(
+        `SELECT b.factory_campaign_id AS campaign, SUM(e.duration_ms) AS ms FROM bins b
+           JOIN bin_events e ON e.bin_id = b.id
+          WHERE b.factory_campaign_id IN (${campaigns.map(() => '?').join(', ')})
+            AND e.event_type IN ('BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED') AND e.duration_ms IS NOT NULL
+          GROUP BY b.factory_campaign_id`,
+        campaigns,
+      );
+      campaignHours = { key, at: now, rows };
+    }
     const perCampaign = rows.map((r) => Number(r.ms ?? 0) / 3_600_000).filter((v) => v > 0);
     timedCampaigns = perCampaign.length;
     factoryWorker = median(perCampaign);
