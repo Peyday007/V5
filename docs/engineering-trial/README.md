@@ -1,7 +1,8 @@
 # Engineering claim trial
 
-Authorized by the owner on 2026-12-03 at 12:54Z (item 1). It is a **non-blocking** judge of coding sessions' DONE and
-BLOCKED claims, built on the existing claim judge (`judgeClaim`, §128). It blocks no merge, stop or deploy.
+Authorized by the owner on 2026-12-03 at 12:54Z (item 1). It judges coding sessions' DONE and
+BLOCKED claims, built on the existing claim judge (`judgeClaim`, §128). Since 2026-12-04 its verdict is **mandatory for a DONE**: the finish check says DONE only on an ACCEPT verdict, and
+the verdict is formed and written where no implementing session can reach (`admin/APPLY.md`).
 
 | part | where | independent of the claiming session because |
 |---|---|---|
@@ -19,23 +20,7 @@ not legitimate is a REJECT.
 
 **Requirements the ledger's split missed** can be judged: a finding `X1`, … must quote the owner verbatim.
 
-**Known limits (not hidden).**
+| **2026-12-04** | the claim goes to the `engineering-trial-claims` inbox only; `.github/workflows/trial-judge.yml` on `production` ingests it, takes the readings, runs the judge and adjudicator as fresh Claude Code sessions with no write credential, and records the result through the owner's verifier App, the only writer `engineering-trial-records` accepts. The `carrier` row above is superseded. |
 
-- Judge and adjudicator are the same model family. Their independence is procedural: separate contexts, separate
-  readings, and the adjudicator is not shown the verdict. They are not independent minds.
-- The claim record and its readings are written from the claiming session's container. The hook lets a Bash command
-  touch `~/.claude/projects` only to read it and lets it name the session variable only to print it. `capture` gets
-  the ledger over stdin, refuses a claim for another session, and rewrites the claim and readings whole every time.
-  **None of this is a security boundary.** A path or variable name built at run time, or a script the session writes
-  itself, is not seen, so a determined session can still forge (four reviews, REVIEW-1 to REVIEW-4). Only an identity
-  that cannot write these records closes that (`admin/APPLY.md` step 0).
-- Capture runs synchronously at each distinct DONE or BLOCKED check (at most 75 s; readings within 45 s, a probe past
-  that recorded as not taken), up to three attempts per claim; a claim that fails all three is noted in the ledger
-  (`trial.failed`) and not recorded.
-- The ledger keeps every opening paragraph of an owner message except a pleasantry, so a plain statement can become
-  a requirement; the session closes it with `--covered`. Dropping an instruction is the worse error (REVIEW-3).
-- Records sit on an unprotected branch that any session acting as the owner can push to. The CLI refuses
-  a judge or adjudicator in the claiming session, but a direct API write bypasses the CLI (`admin/APPLY.md` step 0).
-- The `judgeClaim` step adds little beyond the findings: the intent it checks is built from the claim itself, so its
-  intent checks always pass, and its proxy rule duplicates the per-requirement production check.
-- Until the admin steps in `admin/APPLY.md` are applied, a session acting as the owner on GitHub could change this code.
+**Known limits.** See `admin/APPLY.md`, "Residual risk". Records on `engineering-trial-records` without `ingestedAt`
+were written by sessions before the branch was protected; they are kept as history and never judged.

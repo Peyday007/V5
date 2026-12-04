@@ -41,6 +41,8 @@ export interface ClaimRecord {
   canonicalHead: string | null;
   /** The session's own evidence rows. Kept for the record; excluded from every judge input. */
   sessionEvidence?: { id: string; status: string; detail: string }[];
+  /** When the verifier's workflow copied the claim into the records and took its readings (absent on older records). */
+  ingestedAt?: string;
 }
 
 /** One observation the trial (or the judge, in its own context) made of GitHub or production. */

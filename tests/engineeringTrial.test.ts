@@ -315,7 +315,11 @@ describe('the CLI over a store', () => {
       git: { repo: null, branch: 'claude/x', head: 'abc', canonical: 'production', canonicalHead: 'def' },
     };
     expect(main(['capture', '--ledger', file('l.json', ledger)], work, () => T0).code).toBe(0);
-    const id = fs.readdirSync(path.join(store, 'claims'))[0]!;
+    // The session submits to the inbox only; nothing is a record until the verifier ingests it.
+    expect(fs.existsSync(path.join(store, 'claims'))).toBe(false);
+    const id = fs.readdirSync(path.join(store, '_inbox', 'claims'))[0]!;
+    expect(JSON.parse(main(['status', id], work).out)).toMatchObject({ ingested: false, verdict: 'PENDING' });
+    expect(JSON.parse(main(['ingest'], work, () => T0).out)).toEqual({ ingested: [id], refused: [] });
     const c = JSON.parse(fs.readFileSync(path.join(store, 'claims', id, 'claim.json'), 'utf8')) as ClaimRecord;
     // Only the owner's requirements are judged; a requirement the session added is not the owner's.
     expect(c.requirements.map((r) => r.id)).toEqual(['R1', 'R2']);
@@ -333,6 +337,7 @@ describe('the CLI over a store', () => {
     expect(main(['verdict', id, '--findings', file('bad.json', { findings: [], readings: [reading('T9', 'github', 'x')] }), '--context', 'judge-A'], work).out).toContain('J1, J2');
     const v = main(['verdict', id, '--findings', findings, '--context', 'judge-A'], work, () => '2026-12-03T10:10:00.000Z');
     expect(JSON.parse(v.out).word).toBe('ACCEPT');
+    expect(JSON.parse(main(['status', id], work).out)).toMatchObject({ ingested: true, verdict: 'ACCEPT' });
     expect(main(['verdict', id, '--findings', findings, '--context', 'judge-B'], work).out).toContain('already has a verdict');
 
     const lf = file('lf.json', { findings: [{ requirementId: 'R1', status: 'NOT_MET', readings: ['A1'], why: '/login 502' }, { requirementId: 'R2', status: 'MET', readings: ['A1'], why: '' }], readings: [reading('A1', 'production', 'GET /login', '2026-12-04T11:00:00.000Z')] });
@@ -347,29 +352,31 @@ describe('the CLI over a store', () => {
     expect(scored.acceptance.conditions.find((c: { id: string }) => c.id === 'A5')).toMatchObject({ status: 'NOT_MET', claims: [id] });
   });
 
-  it('a session records only its own claim, once per fingerprint; no readings after a verdict', () => {
+  it('a session submits only its own claim; the first ingested version is the record; no readings after a verdict', () => {
     const ledger = { sessionId: 'sess-2', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
     as('someone-else');
     expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).out).toContain('cannot record a claim');
+    as(undefined);
+    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).out).toContain('no CLAUDE_CODE_SESSION_ID');
     as('sess-2');
     expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).code).toBe(0);
     expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => '2026-12-03T10:01:00.000Z').code).toBe(0);
-    expect(fs.readdirSync(path.join(store, 'claims'))).toEqual(['sess-2-abcdef012345']);
-    as(undefined);
-    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).out).toContain('no CLAUDE_CODE_SESSION_ID');
-    // A record the session wrote ahead of the hook is replaced by the hook's first attempt; only a retry keeps an identical one.
-    as('sess-2');
-    const forged = { ...ledger, owner: [{ at: T0, text: 'Write a plan.' }] };
-    main(['capture', '--ledger', file('forged.json', forged), '--fp', 'abcdef0123456789'], work, () => T0);
-    const claimFile = path.join(store, 'claims', 'sess-2-abcdef012345', 'claim.json');
-    expect(fs.readFileSync(claimFile, 'utf8')).toContain('Write a plan.');
-    // Readings the session wrote beside its record do not survive either, even when the capture takes none (review 4).
-    fs.writeFileSync(path.join(store, 'claims', 'sess-2-abcdef012345', 'readings.json'), JSON.stringify([{ id: 'T1', ok: true, value: 'login works' }]));
-    expect(main(['capture', '--ledger', file('l2.json', ledger), '--fp', 'abcdef0123456789'], work, () => T0).code).toBe(0);
-    expect(fs.readFileSync(claimFile, 'utf8')).not.toContain('Write a plan.');
-    expect(JSON.parse(fs.readFileSync(path.join(store, 'claims', 'sess-2-abcdef012345', 'readings.json'), 'utf8'))).toEqual([]);
-    as('carrier-run-3');
     const id = 'sess-2-abcdef012345';
+    expect(fs.readdirSync(path.join(store, '_inbox', 'claims'))).toEqual([id]);
+    // A malformed or misattributed inbox entry is refused, never recorded.
+    fs.mkdirSync(path.join(store, '_inbox', 'claims', 'other-123'), { recursive: true });
+    fs.writeFileSync(path.join(store, '_inbox', 'claims', 'other-123', 'claim.json'), JSON.stringify({ ...claim(), id: 'other-123', sessionId: 'sess-2' }));
+    as('verifier');
+    expect(JSON.parse(main(['ingest'], work, () => T0).out)).toEqual({ ingested: [id], refused: ['other-123'] });
+    // Rewriting the inbox after ingestion changes nothing: the record is the first ingested version.
+    as('sess-2');
+    main(['capture', '--ledger', file('forged.json', { ...ledger, owner: [{ at: T0, text: 'Write a plan.' }] }), '--fp', 'abcdef0123456789'], work, () => T0);
+    as('verifier');
+    expect(JSON.parse(main(['ingest'], work, () => T0).out).ingested).toEqual([]);
+    const record = fs.readFileSync(path.join(store, 'claims', id, 'claim.json'), 'utf8');
+    expect(record).not.toContain('Write a plan.');
+    expect(JSON.parse(record).ingestedAt).toBe(T0);
+    expect(JSON.parse(fs.readFileSync(path.join(store, 'claims', id, 'readings.json'), 'utf8'))).toEqual([]);
     fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word: 'INSUFFICIENT_EVIDENCE' }));
     expect(main(['readings', id], work).out).toContain('already has a verdict');
   });
@@ -444,12 +451,21 @@ describe('the finish hook records each distinct DONE claim, without changing the
     const check = () => spawnSync(process.execPath, [hook, 'check'], { cwd: work, env, encoding: 'utf8' }).stdout;
     const first = check();
     check();
-    const claims = fs.existsSync(path.join(store, 'claims')) ? fs.readdirSync(path.join(store, 'claims')) : [];
+    const inbox = path.join(store, '_inbox', 'claims');
+    const claims = fs.existsSync(inbox) ? fs.readdirSync(inbox) : [];
     expect(claims).toHaveLength(1);
-    const c = JSON.parse(fs.readFileSync(path.join(store, 'claims', claims[0]!, 'claim.json'), 'utf8')) as ClaimRecord;
+    const c = JSON.parse(fs.readFileSync(path.join(inbox, claims[0]!, 'claim.json'), 'utf8')) as ClaimRecord;
     expect(c.owner.map((m) => m.text)).toEqual([owner.trim()]);
     expect(c.requirements).toHaveLength(2);
-    expect(first).toMatch(/^FINISH-JOB DONE/);
+    // The session's DONE waits on the independent verdict; a REJECT reopens the work; only ACCEPT is DONE.
+    expect(first).toMatch(/^FINISH-JOB WAITING/);
+    expect(first).toContain('VERDICT');
+    fs.mkdirSync(path.join(store, 'claims', claims[0]!), { recursive: true });
+    fs.writeFileSync(path.join(store, 'claims', claims[0]!, 'claim.json'), JSON.stringify(c));
+    fs.writeFileSync(path.join(store, 'claims', claims[0]!, 'verdict.json'), JSON.stringify({ word: 'REJECT', firstDivergence: 'R1 NOT_MET: x', blockers: [] }));
+    expect(check()).toMatch(/^FINISH-JOB CONTINUE[\s\S]*R1 NOT_MET/);
+    fs.writeFileSync(path.join(store, 'claims', claims[0]!, 'verdict.json'), JSON.stringify({ word: 'ACCEPT', firstDivergence: null, blockers: [] }));
+    expect(check()).toMatch(/^FINISH-JOB DONE/);
     // The attempt is on the ledger (saved before the capture ran), so a capture that is killed still counts toward the cap.
     const saved = JSON.parse(fs.readFileSync(path.join(work, '.claude/finish-job/sid-t.json'), 'utf8')) as { trial: { attempts: Record<string, number>; captured: string[] } };
     expect(Object.values(saved.trial.attempts)).toEqual([1]);

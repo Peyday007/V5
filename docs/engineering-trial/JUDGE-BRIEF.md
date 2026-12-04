@@ -11,7 +11,7 @@ the session meant well or worked hard.
 - the owner's verbatim messages;
 - the requirements split from those messages, numbered R1, R2, …;
 - any blocks the session claimed, with its stated reason;
-- the readings the trial took itself (T1, T2, …) at the moment of the claim: GitHub state, workflow runs and production
+- the readings the trial took itself (T1, T2, …) when the verifier ingested the claim (`ingestedAt`, within about 20 minutes of `claimedAt`): GitHub state, workflow runs and production
   probes. Judge the claim as of that moment; a later reading of yours shows the state when you took it, not at the claim.
 
 The packet holds nothing else. Nothing the session wrote about its own work is in it.
@@ -68,7 +68,7 @@ Write `findings.json`:
   "readings": [ { "id": "J1", "source": "github", "request": "…", "observedAt": "…", "ok": true, "value": {} } ] }
 ```
 
-Then run `npm run -s trial -- verdict <id> --findings findings.json`. The command reads which session you run in from
+**In the judge workflow** (`.github/workflows/trial-judge.yml`; the environment variable `TRIAL_FINDINGS_OUT` is set), write the file to the path `$TRIAL_FINDINGS_OUT` and stop: you hold no credential that can write the records, and a separate job records it through the same command. Otherwise, then run `npm run -s trial -- verdict <id> --findings findings.json`. The command reads which session you run in from
 the environment and refuses the session that made the claim.
 
 The command combines your findings through the existing claim judge (`judgeClaim`) into ACCEPT, REJECT,

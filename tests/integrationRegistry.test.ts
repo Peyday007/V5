@@ -35,6 +35,9 @@ const BRAIN_INTERNAL = new Set([
   'ANTHROPIC_BASE_URL', 'OPENAI_BASE_URL', 'ETSY_AUTH_REDIRECT_URL',
   // The cheap lane's own Fly app endpoint, built inside cheap-lane.yml for the RunPod bench; not a secret.
   'CHEAP_URL',
+  // The owner's verifier GitHub App key: a secret of the `verifier` environment that only the verification workflows
+  // read, never Brain (docs/engineering-trial/admin/APPLY.md). Brain has no use for it and must not hold it.
+  'VERIFIER_APP_PRIVATE_KEY',
 ]);
 
 const ed = () => generateKeyPairSync('ed25519').privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64');

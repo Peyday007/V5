@@ -59,6 +59,9 @@ concurrency:
 
 jobs:
   agents:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Open-source agents
     runs-on: ubuntu-latest
     timeout-minutes: 75

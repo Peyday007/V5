@@ -537,7 +537,36 @@ export function check(l, { fetch = true } = {}) {
     captureClaim(l, g);
     saveLedger(l);
   }
+  // A DONE is the session's claim, not the outcome. It stands only on the independent verdict, formed outside this
+  // session and written where no session can write (docs/engineering-trial/admin/APPLY.md): until that verdict is
+  // ACCEPT the check says WAITING, and a verdict that is not ACCEPT reopens the work.
+  if (word === 'DONE' && l.trial) {
+    const v = independentVerdict(l);
+    if (v.word !== 'ACCEPT') {
+      word = v.word === 'PENDING' ? 'WAITING' : 'CONTINUE';
+      const row = { id: 'VERDICT', text: 'The independent judge accepted this DONE claim (engineering-trial-records)', status: word === 'WAITING' ? 'waiting' : 'open', detail: v.detail, results: [] };
+      rows.push(row);
+      verdict[row.status === 'waiting' ? 'waiting' : 'open'].push(row);
+      l.status = word === 'CONTINUE' ? 'ACTIVE' : word;
+      if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, false));
+      l.lastCheck = { ...l.lastCheck, word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
+      saveLedger(l);
+    }
+  }
   return { word, verdict, rows, shift };
+}
+
+/** The verdict on this session's newest captured claim, read from the records branch (`npm run trial -- status`). */
+function independentVerdict(l) {
+  const fp = l.trial.captured?.[l.trial.captured.length - 1];
+  if (!fp) return { word: 'PENDING', detail: `the claim was not submitted (${l.trial.failed?.why ?? l.trial.skipped?.why ?? 'no capture yet'}); fix that, then check again` };
+  const id = `${l.sessionId}-${fp.slice(0, 12)}`;
+  const r = spawnSync('timeout', ['-k', '5', '60', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'status', id], { cwd: root(), encoding: 'utf8', timeout: 70_000 });
+  let s = null;
+  try { s = JSON.parse((r.stdout ?? '').trim().split('\n').pop()); } catch { s = null; }
+  if (!s) return { word: 'PENDING', detail: `claim ${id}: verdict unreadable (${short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 160)})` };
+  if (s.verdict === 'PENDING') return { word: 'PENDING', detail: `claim ${id} ${s.ingested ? 'ingested' : 'in the inbox'}; the judge workflow (trial-judge.yml, every 20 min) has not ruled. Arm a wake ≥ 30 min out, then check again` };
+  return { word: s.verdict, detail: `claim ${id}: ${s.verdict}${s.firstDivergence ? ` — ${s.firstDivergence}` : ''}` };
 }
 
 /**

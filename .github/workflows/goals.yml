@@ -74,6 +74,9 @@ concurrency:
 
 jobs:
   goals:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Goals
     # A Deploy that did not release on the canonical branch released nothing to check.
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'production') }}

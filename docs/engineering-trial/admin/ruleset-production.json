@@ -1,5 +1,5 @@
 {
-  "name": "production: owner-reviewed verifier",
+  "name": "production: owner-reviewed, independently verified",
   "target": "branch",
   "enforcement": "active",
   "conditions": { "ref_name": { "include": ["refs/heads/production"], "exclude": [] } },
@@ -22,7 +22,8 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
-          { "context": "The impacted tests that reach the database, against Postgres", "integration_id": 15368 }
+          { "context": "The impacted tests that reach the database, against Postgres", "integration_id": 15368 },
+          { "context": "Independent verification", "integration_id": 0 }
         ]
       }
     }

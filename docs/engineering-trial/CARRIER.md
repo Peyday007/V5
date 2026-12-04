@@ -1,3 +1,5 @@
+> **Superseded on 2026-12-04** by `.github/workflows/trial-judge.yml`. Once the records branch is protected, a cloud session can no longer write it. Disable the scheduled carrier then.
+
 # Engineering claim trial: the unattended carrier
 
 A scheduled task starts a fresh cloud session on this repository every few hours. That session does the trial's

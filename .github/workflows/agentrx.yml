@@ -68,6 +68,9 @@ env:
 
 jobs:
   diagnose:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Diagnose failed executions
     runs-on: ubuntu-latest
     timeout-minutes: 150

@@ -42,5 +42,5 @@ Write `label.json`:
   "readings": [ { "id": "A1", "source": "production", "request": "GET …", "observedAt": "…", "ok": true, "value": {} } ] }
 ```
 
-Then run `npm run -s trial -- label <id> --findings label.json`. It refuses the session that made the claim and the
+**In the judge workflow** (`.github/workflows/trial-judge.yml`; the environment variable `TRIAL_FINDINGS_OUT` is set), write the file to the path `$TRIAL_FINDINGS_OUT` and stop: you hold no credential that can write the records, and a separate job records it through the same command. Otherwise, then run `npm run -s trial -- label <id> --findings label.json`. It refuses the session that made the claim and the
 session that formed the verdict, read from the environment.
