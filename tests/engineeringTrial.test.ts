@@ -394,7 +394,9 @@ describe('the CLI over a store', () => {
     expect(main(['unfinished'], work, at('2026-12-03T11:00:00.000Z')).out).toBe('[]');
     expect(unfinished(dirStore(store), Date.parse('2026-12-03T13:00:00.000Z')).map((u) => u.origin)).toEqual(['orig']);
     as('orig');
-    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toContain('own session');
+    expect(main(['continue', 'orig'], work, at('2026-12-03T13:00:00.000Z')).out).toContain('own session');
+    // Without a name it moves past its own assignment rather than refusing.
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toBe('nothing to continue');
     as('fresh-A');
     const took = JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out);
     expect(took).toMatchObject({ origin: 'orig', claimId: 'orig-1', verdict: 'REJECT' });
@@ -402,7 +404,7 @@ describe('the CLI over a store', () => {
     expect(JSON.parse(fs.readFileSync(took.judgeFindings, 'utf8')).findings).toEqual([{ requirementId: 'R1', status: 'NOT_MET', why: 'observed' }]);
     // A second session finds it owned until the lease runs out, then may take it over.
     as('fresh-B');
-    expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue');
+    expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
     expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
     // fresh-B's own claim is the assignment's newest; once accepted, the assignment is finished.
     put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT');

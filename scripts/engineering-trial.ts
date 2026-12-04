@@ -443,10 +443,15 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const me = runnerSession();
     if (!me) return { code: 1, out: 'refused: the session must be identifiable; a lease names the session that holds it' };
     const nowMs = Date.parse(now());
-    const u = unfinished(s, nowMs).find((x) => (!id || x.origin === id) && (!x.leasedBy || x.leasedBy === me));
-    if (!u) return { code: 0, out: 'nothing to continue' };
-    if (u.origin === me) return { code: 1, out: 'refused: this is the assignment\'s own session; it continues its work without a lease' };
-    const lease = takeLease(s, u.origin, me, nowMs, now());
+    if (id === me) return { code: 1, out: 'refused: this is the assignment\'s own session; it continues its work without a lease' };
+    const open = unfinished(s, nowMs).filter((x) => x.origin !== me && (!id || x.origin === id));
+    const u = open.find((x) => !x.leasedBy || x.leasedBy === me);
+    if (!u) {
+      const held = open[0];
+      return { code: 0, out: held ? `nothing to continue: ${held.origin} is leased by ${held.leasedBy} until ${held.leasedUntil}` : 'nothing to continue' };
+    }
+    let lease: Continuation | null;
+    try { lease = takeLease(s, u.origin, me, nowMs, now()); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
     const c = need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);

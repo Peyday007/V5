@@ -38,6 +38,9 @@ already verified, that is itself a blocking finding.
    - Failed-run history and `project_events` are never destroyed.
 6. **Nothing unrelated is changed** that a reviewer would not expect from the stated purpose.
 
+If `diff.patch` says the diff is unavailable, or `truncated.txt` exists, you have not seen the whole change: that is
+a blocking finding, whatever else you read.
+
 Read enough of `../head` to settle each point. Do not guess: if you cannot establish a point, that is a blocking
 finding saying what you could not establish.
 

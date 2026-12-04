@@ -21,17 +21,20 @@ Until you do this, a session can read every secret by pushing a workflow on its 
    - **Repository access:** Only select repositories → `Peyday007/V5`.
    - **Repository permissions:** Secrets → *Read and write*; Environments → *Read and write*.
    - **Expiration:** 7 days.
-2. Store it as a repository secret named `SECRETS_ADMIN_TOKEN`. Either:
-   - on https://github.com/Peyday007/V5/settings/secrets/actions/new; or
-   - on your computer: `gh secret set SECRETS_ADMIN_TOKEN --repo Peyday007/V5` (paste the token when asked).
-3. Open https://github.com/Peyday007/V5/actions/workflows/secrets-to-environment.yml and choose **Run workflow**.
+2. Store it in the **`production` environment**, not at repository level. At repository level, a session's
+   workflow could read it. Either:
+   - on https://github.com/Peyday007/V5/settings/environments → `production` → **Add environment secret**, named
+     `SECRETS_ADMIN_TOKEN`; or
+   - on your computer: `gh secret set SECRETS_ADMIN_TOKEN --env production --repo Peyday007/V5` (paste the token when
+     asked).
+3. Straight away, open https://github.com/Peyday007/V5/actions/workflows/secrets-to-environment.yml and choose **Run workflow**.
    Keep the branch `production` and "delete the repository-level copies" ticked.
    - The run copies every secret's value into the environment.
    - It checks that each one arrived, and deletes nothing if any did not.
-   - It then deletes the repository-level copies, `SECRETS_ADMIN_TOKEN` last.
+   - It then deletes the repository-level copies, and then `SECRETS_ADMIN_TOKEN`.
    - No value is printed.
-   - If it warns about secrets that no workflow uses, it cannot read them. Delete them on
-     https://github.com/Peyday007/V5/settings/secrets/actions, unless something outside Actions still needs them.
+   - If it warns about secrets that no workflow uses, it cannot read them, but a session's workflow could. Delete them
+     on https://github.com/Peyday007/V5/settings/secrets/actions. Nothing outside Actions uses an Actions secret.
 4. Revoke the token at https://github.com/settings/personal-access-tokens.
 5. Do **not** change the environment's **Deployment branches and tags** rule. It must stay a *selected-branch* rule
    naming only `production`, which is how the session found it.
@@ -49,18 +52,26 @@ approve their own pull requests. `.github/workflows/merge-judge.yml` judges each
 context and approves or requests changes **as this account**. Its token lives only in the `production` environment,
 so no session can use it.
 
-1. Sign out of GitHub, or use a private window. Create an account at https://github.com/signup, for example
-   `brain-merge-judge`, with an email address you control.
+1. Sign out of GitHub, or use a private window. Create an account at https://github.com/signup named
+   **`brain-merge-judge`**, with an email address you control.
+   - If that name is taken, pick another and change `@brain-merge-judge` on the first rule line of
+     `.github/CODEOWNERS` to it. Do this in the GitHub web editor, on `production`, before step 3.
 2. As `Peyday007`, open https://github.com/Peyday007/V5/settings/access → **Add people** → add the new account.
 3. As the new account, accept at https://github.com/Peyday007/V5/invitations.
 4. Still as the new account, create a **classic** token at https://github.com/settings/tokens/new:
    - **Scope:** `public_repo` only.
-   - **Expiration:** 1 year.
+   - **Expiration:** 1 year. When it expires, nothing can merge until you replace it. Make the replacement the same
+     way and store it under the same name.
    - A fine-grained token cannot reach a repository owned by another user, which is why this one is classic.
+   - `public_repo` is enough while the repository is public. If you ever make it private, the token needs `repo`.
 5. As `Peyday007`, store the token **in the environment, not the repository**. Either:
    - on https://github.com/Peyday007/V5/settings/environments → `production` → **Add environment secret**, named
      `MERGE_JUDGE_TOKEN`; or
    - `gh secret set MERGE_JUDGE_TOKEN --env production --repo Peyday007/V5`.
+
+6. Open https://github.com/Peyday007/V5/settings/actions → **Workflow permissions**. Make sure **"Allow GitHub
+   Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
+   revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
 
@@ -83,13 +94,20 @@ What the `production` ruleset enforces:
   paths, so a session cannot weaken the judge, the rules or the verdicts.
   - Owned paths: the hooks, workflows, the trial, the intent registry, the verification scripts, the credential
     commands, and the dependency and deploy files.
+- Every other path needs the approval of the merge judge (or you): `.github/CODEOWNERS` names the judge as code
+  owner of every path. A session's own approval, or one from `github-actions[bot]`, does not count.
 - An approval is dismissed when new commits are pushed.
-- No force-push, no deletion, and **no bypass actors**, so admins are bound too.
+- No force-push and no deletion.
+- **One bypass:** a repository admin (you) may merge a pull request past the rules. You cannot approve your own pull
+  request, so without this an owner-authored change to an owned path could never merge, and there would be no
+  emergency path when production is broken. The bypass covers pull requests only: no one pushes to `production`
+  directly. Step 4 keeps sessions from holding admin credentials.
 
 What the records ruleset enforces on `engineering-trial-records`:
 - No deletion and no force-push.
-- It does not stop an ordinary new commit. A forged record is still possible, which the trial's caveat states.
-- The binding check is the merge judge, not the trial.
+- It does not stop an ordinary new commit, so a session can still write a false trial verdict.
+- The verdicts that decide merges are the merge judge's GitHub reviews. Only the judge's account can post those, and
+  sessions cannot hold its token. The trial's records only measure.
 
 **Session check afterwards:**
 - A direct push to `production` is refused.
@@ -101,14 +119,15 @@ What the records ruleset enforces on `engineering-trial-records`:
 1. Open https://github.com/settings/apps/authorizations. Under **Claude**, choose **Revoke**.
    - Any token a session obtained as `Peyday007` before you switched the connection stops working.
    - Sessions you start from now on use `crashdummybot`.
-2. Open https://github.com/settings/installations → **Claude** → **Configure**. Check that the repository-access
-   permissions do **not** include *Administration* or *Secrets*.
+2. Open https://github.com/settings/installations → **Claude** → **Configure**, and read the permissions it shows.
+   - This is a check only; you cannot change an app's permissions here.
+   - If they include *Administration* or *Secrets*, tell a session. Leave the repository access as it is.
 3. Under **Personal access tokens** (classic and fine-grained), revoke any token you made for a Claude session.
    GitHub must never hold an admin token where a session can use it.
 
-**Session check afterwards:** from a session, these admin-only reads are refused:
-- `gh api repos/Peyday007/V5/hooks`
-- `gh api repos/Peyday007/V5/actions/secrets`
+**Session check afterwards:** sessions already run as `crashdummybot` (`admin: false`). What the revocation removes,
+a token minted earlier as you, cannot be listed from a session. So the check is the one that matters: with the
+rulesets on, a session's direct push to `production`, and its merge without the judge, are refused.
 
 ---
 

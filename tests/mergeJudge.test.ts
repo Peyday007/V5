@@ -45,11 +45,38 @@ describe('the merge judge never approves a change the owner must review', () => 
 });
 
 describe('the production ruleset requires the judge on every merge', () => {
-  it('one approval from someone other than the last pusher, code owners on owned paths, no bypass', () => {
+  it('one approval from someone other than the last pusher, code owners on owned paths; only an admin, by pull request, bypasses', () => {
     const r = JSON.parse(fs.readFileSync('docs/engineering-trial/admin/ruleset-production.json', 'utf8'));
     const pr = r.rules.find((x: { type: string }) => x.type === 'pull_request').parameters;
     expect(pr).toMatchObject({ required_approving_review_count: 1, require_code_owner_review: true, require_last_push_approval: true, dismiss_stale_reviews_on_push: true });
-    expect(r.bypass_actors).toEqual([]);
+    expect(r.bypass_actors).toEqual([{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'pull_request' }]);
     expect(r.conditions.ref_name.include).toEqual(['refs/heads/production']);
+  });
+});
+
+describe('review 8: the judge is the required code owner, confined, and never posts a credential', () => {
+  it('a catch-all names the judge; owner-only lines override it, last match wins', async () => {
+    // @ts-expect-error plain JavaScript module
+    const { protectedFiles: pf } = await import('../scripts/merge-judge.mjs');
+    const rules = '*  @brain-merge-judge @Peyday007\n/docs/engineering-trial/  @Peyday007\n/docs/engineering-trial/notes/  @brain-merge-judge @Peyday007\n';
+    expect(pf(rules, ['docs/a.md', 'docs/engineering-trial/x.md', 'docs/engineering-trial/notes/n.md'])).toEqual(['docs/engineering-trial/x.md']);
+    expect(OWNERS.split('\n').find((l) => l && !l.startsWith('#'))).toMatch(/^\*\s+@brain-merge-judge @Peyday007$/);
+  });
+  it('the judge step is restricted to its directories and runs only for this repository\'s own pull requests', () => {
+    const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
+    expect(wf).toMatch(/--restricted --disable-slash-commands/);
+    expect(wf).toMatch(/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+    expect(wf).toMatch(/@anthropic-ai\/claude-code@\d+\.\d+\.\d+/);
+  });
+  it('a review carrying a credential is withheld', async () => {
+    // @ts-expect-error plain JavaScript module
+    const { carriesSecret } = await import('../scripts/merge-judge.mjs');
+    expect(carriesSecret('summary sk-ant-oat01-abcdefgh', ['sk-ant-oat01-abcdefgh'])).toBe(true);
+    expect(carriesSecret('summary', ['sk-ant-oat01-abcdefgh', undefined, ''])).toBe(false);
+  });
+  it('the secrets move holds its admin token in the environment, never at repository level', () => {
+    const wf = fs.readFileSync('.github/workflows/secrets-to-environment.yml', 'utf8');
+    expect(wf).toMatch(/'secret', 'delete', 'SECRETS_ADMIN_TOKEN', '--env', 'production'/);
+    expect(fs.readFileSync('docs/engineering-trial/admin/OWNER-STEPS.md', 'utf8')).toMatch(/gh secret set SECRETS_ADMIN_TOKEN --env production/);
   });
 });

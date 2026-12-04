@@ -30,18 +30,31 @@ export function patternToRegExp(pattern) {
   return new RegExp(`${anchored ? '^' : '(^|/)'}${re}${dir ? '/' : '(/|$)'}`);
 }
 
-export function ownedPatterns(codeowners) {
+/** CODEOWNERS rules in file order: a pattern and its owners. A line with no owner is not a rule (GitHub ignores it). */
+export function ownerRules(codeowners) {
   return codeowners.split('\n')
     .map((l) => l.replace(/#.*/, '').trim())
     .filter(Boolean)
     .map((l) => l.split(/\s+/))
-    .filter((parts) => parts.length >= 2 && parts.slice(1).every((o) => o.startsWith('@') || o.includes('@')))
-    .map((parts) => patternToRegExp(parts[0]));
+    .filter((parts) => parts.length >= 2)
+    .map((parts) => ({ re: patternToRegExp(parts[0]), owners: parts.slice(1) }));
 }
 
+/** The owner GitHub requires for these paths alone (the owner's own review): a change the judge must not approve. */
+export const OWNER = '@Peyday007';
+
+/**
+ * The changed files whose last matching CODEOWNERS rule names only the owner (GitHub: the last match wins). Every
+ * other file is the judge's to approve.
+ */
 export function protectedFiles(codeowners, files) {
-  const pats = ownedPatterns(codeowners);
-  return files.filter((f) => f && pats.some((re) => re.test(f)));
+  const rules = ownerRules(codeowners);
+  return files.filter((f) => {
+    if (!f) return false;
+    let last = null;
+    for (const r of rules) if (r.re.test(f)) last = r;
+    return !!last && last.owners.every((o) => o.toLowerCase() === OWNER.toLowerCase());
+  });
 }
 
 export const SCHEMA = {
@@ -74,7 +87,12 @@ export function extractVerdict(result) {
   return { verdict: out.verdict, summary: out.summary, findings: out.findings.filter((f) => f && typeof f.problem === 'string') };
 }
 
-const MARK = '<!-- merge-judge -->';
+export const MARK = '<!-- merge-judge -->';
+
+/** True when the text carries any of these secret values (a review is public; Actions masking does not reach the API). */
+export function carriesSecret(text, secrets) {
+  return secrets.filter((x) => typeof x === 'string' && x.length >= 8).some((x) => text.includes(x));
+}
 
 export function reviewFor(v, protectedList, judgeOutcome) {
   const blocking = (v.findings ?? []).filter((f) => f.severity !== 'non-blocking');
@@ -107,7 +125,12 @@ function main(argv) {
     let v;
     try { v = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { v = { verdict: 'ERROR', summary: 'no verdict file', findings: [] }; }
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
-    return JSON.stringify(reviewFor(v, prot, c));
+    const review = reviewFor(v, prot, c);
+    // Never post a credential: the judge read files a prompt could have pointed it at.
+    if (carriesSecret(JSON.stringify(review), [process.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
+      return JSON.stringify({ event: 'COMMENT', body: `${MARK}\n**Not judged**: the judge's answer was withheld because it carried a credential. No approval.` });
+    }
+    return JSON.stringify(review);
   }
   throw new Error('usage: merge-judge.mjs protected|schema|verdict|review');
 }

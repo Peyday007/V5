@@ -1,11 +1,11 @@
 # Copy of .github/CODEOWNERS, kept beside the rulesets it works with.
-# Owner review on the paths that decide whether work counts as done (governing requirements, verification
-# mechanisms, verdicts), on what holds or changes credentials, and on this file. The merge judge
-# (.github/workflows/merge-judge.yml) never approves a pull request touching any of them, so only the owner can.
-# Every other path is merged on the merge judge's independent approval.
-/.claude/hooks/                              @Peyday007
-/.claude/settings.json                       @Peyday007
-/.claude/skills/finish-the-job/              @Peyday007
+# Every pull request into production needs a code owner's approval (ruleset-production.json):
+# - the first line makes the merge judge (or the owner) the reviewer of every path;
+# - the lines after it, which override it (last match wins), make the owner alone the reviewer of the paths that
+#   decide whether work counts as done (governing requirements, verification mechanisms, verdicts), of what holds or
+#   changes credentials, and of this file. The merge judge never approves those.
+# If the judge account is not named brain-merge-judge, change it on the first line (OWNER-STEPS.md step 2).
+*                                            @brain-merge-judge @Peyday007
 /.github/                                    @Peyday007
 /CLAUDE.md                                   @Peyday007
 /package.json                                @Peyday007
@@ -36,3 +36,8 @@
 /tests/engineeringTrial.test.ts              @Peyday007
 /tests/testingWorkflow.test.ts               @Peyday007
 /scripts/merge-judge.mjs                     @Peyday007
+/objectives/                                 @Peyday007
+/.claude/                                    @Peyday007
+/.npmrc                                      @Peyday007
+/.mcp.json                                   @Peyday007
+/tests/mergeJudge.test.ts                    @Peyday007
