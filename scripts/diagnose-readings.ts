@@ -1346,6 +1346,24 @@ async function planFreshness(): Promise<void> {
    */
   const now = new Date().toISOString();
   console.log(`DIAGNOSE: plan-freshness at ${now}`);
+  /*
+   * A read whose conclusion equals the stored one writes no row, and a run on a newly saved model is linked to no
+   * reading, so "no new row" does not show the tick stopped reading (2026-12-04, after #1593). What the pass did in the
+   * last hour, whatever it concluded: scenario runs on any model, degraded events by stage, and the cycle's last error.
+   */
+  const hour = new Date(Date.now() - 3_600_000).toISOString();
+  const allRuns = await getDb().all<{ state: string; n: number | string; last: string }>(
+    `SELECT state, COUNT(*) AS n, MAX(started_at) AS last FROM scenario_runs WHERE started_at > ? GROUP BY state`, [hour],
+  );
+  console.log(`  last hour: scenario runs ${allRuns.map((r) => `${r.state} ${r.n} (last ${r.last})`).join('; ') || 'none'}`);
+  const degraded = await getDb().all<{ entity_id: string | null; payload: string; created_at: string }>(
+    `SELECT entity_id, payload, created_at FROM project_events WHERE event_type = 'GOAL_PLAN_DEGRADED' AND created_at > ? ORDER BY created_at DESC LIMIT 20`, [hour],
+  );
+  for (const d of degraded) console.log(`  degraded ${d.created_at} ${d.entity_id ?? '-'} ${d.payload.slice(0, 220)}`);
+  const cycle = await getDb().get<{ last_ran_at: string | null; last_error: string | null }>(
+    `SELECT last_ran_at, last_error FROM russell_cycle LIMIT 1`,
+  );
+  console.log(`  russell cycle last ran ${cycle?.last_ran_at ?? '-'}: ${cycle?.last_error?.slice(0, 600) ?? 'no error'}`);
   const goals = await getDb().all<{ id: string; title: string; paused_at: string | null }>(
     `SELECT w.id AS id, w.title AS title, w.paused_at AS paused_at FROM workstreams w
       WHERE w.cancelled_at IS NULL AND w.archived_at IS NULL AND EXISTS (SELECT 1 FROM goal_plan_readings g WHERE g.workstream_id = w.id)
