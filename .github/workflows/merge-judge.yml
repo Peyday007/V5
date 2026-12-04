@@ -165,10 +165,13 @@ jobs:
             --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
             --add-dir ../head ../trusted \
             --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
-            || { echo "::error::the judge's model run failed: $(jq -r '[.subtype // .type // "no output", (.is_error | tostring)] | join(" ")' result.json 2>/dev/null || echo 'no output')"; exit 1; }
-          # An error result (is_error) is the API's refusal, e.g. a rejected token or a usage limit: say what it was.
-          if [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
-            echo "::error::the judge's model run returned an error: $(jq -r '[(.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json)"; exit 1
+            || code=$?
+          # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
+          # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
+          # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
+          if [ "${code:-0}" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
+            echo "::error::the judge's model run failed (exit ${code:-0}): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
+            exit 1
           fi
           node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
           cat verdict.json
