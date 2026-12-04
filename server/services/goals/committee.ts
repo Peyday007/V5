@@ -263,7 +263,7 @@ export interface CommitteeInput {
     adverse: number | null;
     pathwayP10: number | null;
     keptP50: number | null;
-    modelChallenge: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } | null;
+    modelChallenge: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean; from?: string } | null;
   };
   /** FULL for a final commercial plan or a material commitment (`committeeTier`). */
   tier: 'ROUTINE' | 'FULL';
@@ -472,7 +472,7 @@ function skeptic(input: CommitteeInput): Bench {
   }
   // The existing independent model challenge is this role's specialist layer.
   const mc = input.claims.modelChallenge;
-  if (mc?.verdict === 'REVISE') b.fail({ claim: 'the plan as the optimizer holds it', evidenceRef: 'portfolio.assurance.challenge.modelChallenge', why: 'the independent model challenge answered REVISE', critical: false, opportunityId: null, fact: 'mechanism' });
+  if (mc?.verdict === 'REVISE') b.fail({ claim: 'the plan as the optimizer holds it', evidenceRef: mc.from ?? 'portfolio.assurance.challenge.modelChallenge', why: 'the independent model challenge answered REVISE', critical: false, opportunityId: null, fact: 'mechanism' });
   // A due challenge holds a plan that rests on the simulation; an acceptance on this Brain's measured record of real outcomes already has its independent check.
   else if (mc?.required && mc.due && input.tier === 'FULL' && input.claims.probability?.basis === 'MEASURED_RECORD') b.cite('the independent model challenge has not answered; the acceptance rests on the measured record of real outcomes');
   else if (mc?.required && mc.due && input.tier === 'FULL') b.ask({ opportunityId: null, fact: 'mechanism', subject: 'SKEPTIC: the independent model challenge', question: 'The plan earns a deep review and the independent model challenge has not answered.' });
@@ -845,7 +845,14 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
   // The outcome a person reads as the plan's (`planOutcomeOf`): the supported one whenever the full one is assumption-only.
   // The full combination's outcome: the estimator the pathway portfolio's low end is read against (both over every counted leg).
   const outcome = reading.objective?.outcome ?? null;
-  const mc = (reading.portfolio?.assurance as { challenge?: { modelChallenge?: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } } } | null | undefined)?.challenge?.modelChallenge ?? null;
+  /*
+   * The combination the acceptance judged (glass ball 1, 2026-12-04): when the plan holds the priced combination and
+   * the portfolio carries its own assurance, its basis and challenge are that combination's, never `best`'s — reading
+   * `best`'s coverage refused every priced acceptance as a probability over assumptions it does not count.
+   */
+  const pricedIds = [...new Set(reading.portfolio?.pricedBest?.members?.map((m) => m.opportunityId) ?? [])].sort().join('|');
+  const pricedJudged = !!reading.portfolio?.pricedAssurance && !!reading.portfolio.pricedBasis && pricedIds !== '' && [...counted].sort().join('|') === pricedIds;
+  const mc = ((pricedJudged ? reading.portfolio?.pricedAssurance : reading.portfolio?.assurance) as { challenge?: { modelChallenge?: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } } } | null | undefined)?.challenge?.modelChallenge ?? null;
   const legs = [...counted.map((id) => legOf(id, 'COUNTED')), ...presented.map((id) => legOf(id, 'PRESENTED'))];
   const capitalCommitted = legs.filter((l) => l.scope === 'COUNTED').reduce((s, l) => s + (l.demand?.capitalAtStart ?? 0), 0);
   return {
@@ -862,13 +869,13 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
       reach: a?.candidate?.reach ?? null,
       reachBasis: a?.candidate?.reachBasis ?? null,
       probability: a?.probability ? { value: a.probability.value, lowerBound: a.probability.lowerBound, basis: a.probability.basis } : null,
-      portfolioBasis: reading.portfolio?.basis ?? null,
+      portfolioBasis: (pricedJudged ? reading.portfolio?.pricedBasis : reading.portfolio?.basis) ?? null,
       settledP50: a?.candidate?.settledP50 ?? best?.settledP50 ?? null,
-      presentedHigh: Math.max(best?.settledP90 ?? 0, leading?.net?.p90 ?? 0) || null,
+      presentedHigh: Math.max((pricedJudged ? reading.portfolio?.pricedBest?.settledP90 : best?.settledP90) ?? 0, leading?.net?.p90 ?? 0) || null,
       adverse: typeof outcome?.adverse === 'number' ? outcome.adverse : null,
       pathwayP10: leading?.net ? leading.net.p10 : null,
-      keptP50: best?.keptP50 ?? null,
-      modelChallenge: mc ? { required: !!mc.required, verdict: mc.verdict ?? null, due: !!mc.due } : null,
+      keptP50: (pricedJudged ? reading.portfolio?.pricedBest?.keptP50 : best?.keptP50) ?? null,
+      modelChallenge: mc ? { required: !!mc.required, verdict: mc.verdict ?? null, due: !!mc.due, from: pricedJudged ? 'portfolio.pricedAssurance.challenge.modelChallenge' : 'portfolio.assurance.challenge.modelChallenge' } : null,
     },
     tier: committeeTier({ accepted: a?.status === 'ACCEPTED', targetMet: a?.probability?.basis === 'TARGET_MET', capitalCommitted, remaining }),
   };

@@ -73,6 +73,12 @@ so no session can use it.
    Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
+7. Give the judge a model to think with. On 2026-12-04 the `Integrations` run reported
+   `HAS_CLAUDE_CODE_OAUTH_TOKEN: false`, so this secret does not exist and the judge cannot judge. On your computer:
+   - `claude setup-token` (sign in as the Claude account whose plan should pay for judging; it prints a token
+     beginning `sk-ant-oat01-`).
+   - `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env production --repo Peyday007/V5` and paste it.
+
 **Session check afterwards:** the next pull request receives a review from the new account.
 
 ## Step 3 — Turn on the two rulesets

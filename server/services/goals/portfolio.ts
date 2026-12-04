@@ -252,6 +252,14 @@ export interface GoalPortfolio {
    * one; null when none runs). Absent on a portfolio read before it existed.
    */
   pricedBest?: PortfolioCombination | null;
+  /**
+   * The assurance of `pricedBest` itself, from the same search run over priced members alone (challenge included).
+   * Present only when `best` counts a member whose price nobody established and the priced search found exactly
+   * `pricedBest`: the plan judges the priced combination it holds on this, never on `best`'s assurance.
+   */
+  pricedAssurance?: Assurance | null;
+  /** `pricedBest`'s own basis, read as `basis` is for `best`; present beside `pricedAssurance`. */
+  pricedBasis?: 'PROBABILITY' | 'COVERAGE';
   alternatives: PortfolioCombination[];
   demand: DemandEstimate[];
   limits: {
@@ -1833,6 +1841,15 @@ export function evaluateGoalPortfolio(input: {
   const best = result.best ? combination(result.best) : null;
   // The strongest combination of priced members only, searched as `best` is: the one a plan holds when `best` counts an unpriced member.
   const pricedBest = !result.best || result.best.keys.every(priced) ? best : result.bestEligible ? combination(result.bestEligible) : null;
+  /*
+   * The priced combination's own assurance (invariant 39; glass ball 1, 2026-12-04). When the strongest combination
+   * counts a member whose price nobody established, the optimizer's assurance and challenge were read on that
+   * combination only, so the plan could judge nothing but its unknown price: four production goals repeated "the best
+   * combination counts money from …, whose price nobody has established" on every reading while the priced
+   * combination they held as their candidate was never judged. The optimizer now reads `bestEligible` itself, on the
+   * same worlds, challenge bound; `best` and every reader of it are unchanged.
+   */
+  const pricedAssurance = pricedBest && pricedBest !== best ? (result.eligibleAssurance ?? null) : null;
   const seen = new Set<string>();
   const alternatives = result.ranked
     .filter((one) => one.feasible && one !== result.best)
@@ -1847,6 +1864,9 @@ export function evaluateGoalPortfolio(input: {
   const memberIds = new Set(best?.members.map((one) => one.opportunityId) ?? []);
   const members = demand.filter((one) => memberIds.has(one.opportunityId));
   const basis: GoalPortfolio['basis'] = members.length > 0 && members.every((one) => one.justified) ? 'PROBABILITY' : 'COVERAGE';
+  const pricedIds = new Set(pricedBest?.members.map((one) => one.opportunityId) ?? []);
+  const pricedMembers = demand.filter((one) => pricedIds.has(one.opportunityId));
+  const pricedBasis: GoalPortfolio['basis'] = pricedMembers.length > 0 && pricedMembers.every((one) => one.justified) ? 'PROBABILITY' : 'COVERAGE';
   const missing: string[] = [];
   for (const one of members) if (!one.justified) missing.push(`${one.title.slice(0, 60)}: ${one.unestablished.join(', ')} not established`);
   // Whether the plan may claim 90% is the engine's one judgment, read over the evidence behind it — never the point reading.
@@ -1865,7 +1885,7 @@ export function evaluateGoalPortfolio(input: {
       : null;
   }
   // Historical data the best combination still lacks is targeted research, named, never assumed.
-  for (const need of assurance?.researchNeeds ?? []) missing.push(`research: ${need}`);
+  for (const need of new Set([...(assurance?.researchNeeds ?? []), ...(pricedAssurance?.researchNeeds ?? [])])) missing.push(`research: ${need}`);
   const causal = input.causal === false ? null : causalOf(
     input.openings.filter((one) => (memberIds.size > 0 ? memberIds.has(one.opportunity.id) : demand.some((d) => d.opportunityId === one.opportunity.id && !d.refused))),
     demand,
@@ -1878,6 +1898,7 @@ export function evaluateGoalPortfolio(input: {
     worlds,
     best,
     pricedBest,
+    ...(pricedAssurance ? { pricedAssurance, pricedBasis } : {}),
     alternatives,
     demand,
     limits: {

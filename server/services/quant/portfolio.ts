@@ -297,6 +297,12 @@ export interface PortfolioResult {
   adoption?: ChallengeAdoption;
   /** The strongest feasible combination of only `problem.eligible` activities; present only when `eligible` was given. */
   bestEligible?: PortfolioReading | null;
+  /**
+   * `bestEligible`'s own assurance, challenge bound, read on the same worlds as `best`'s (invariant 39; glass ball 1,
+   * 2026-12-04). Present only when `bestEligible` is a different combination from `best`: a caller that holds the
+   * eligible combination judges it on this, never on `best`'s assurance. No repair is adopted on it.
+   */
+  eligibleAssurance?: Assurance | null;
 }
 
 export interface ChallengeAdoption {
@@ -1179,6 +1185,8 @@ export function optimizePortfolio(problem: PortfolioProblem): PortfolioResult {
   const ranked = [...readings].sort(better);
   const best = ranked.find((one) => one.feasible) ?? null;
   const result: PortfolioResult = { best, ranked: ranked.slice(0, 8), singles, refused, searched: readings.length, assurance: assess(problem, best, best && problem.parameterReach ? problem.parameterReach(best.keys) : null) };
+  // The eligible-only search's own readings (greedy path), so the held combination's runner-up is an eligible one.
+  const eligibleOwn: PortfolioReading[] = [];
   if (problem.eligible) {
     const eligible = problem.eligible;
     const allEligible = (one: PortfolioReading) => one.feasible && one.keys.every((k) => eligible(k));
@@ -1187,9 +1195,14 @@ export function optimizePortfolio(problem: PortfolioProblem): PortfolioResult {
     else {
       // The greedy path above was steered by ineligible members: search the eligible ones on their own, on the same worlds.
       const pool = all.filter((i) => eligible(problem.activities[i]!.key));
-      const own: PortfolioReading[] = [];
-      if (pool.length > 0) greedy(pool, (reading) => (own.push(reading), reading));
-      result.bestEligible = [...readings.filter(allEligible), ...own.filter(allEligible)].sort(better)[0] ?? null;
+      if (pool.length > 0 && pool.length <= EXHAUSTIVE_LIMIT) {
+        // A pool small enough to search whole is searched whole, as a run over eligible activities alone would be.
+        for (let mask = 1; mask < 1 << pool.length; mask++) {
+          const members = pool.filter((_, j) => mask & (1 << j));
+          if (members.length > 1) eligibleOwn.push(evaluate(problem, members, picks, worlds));
+        }
+      } else if (pool.length > 0) greedy(pool, (reading) => (eligibleOwn.push(reading), reading));
+      result.bestEligible = [...readings.filter(allEligible), ...eligibleOwn.filter(allEligible)].sort(better)[0] ?? null;
     }
   }
   const effectsOf = (one: PortfolioReading): SafeguardEffect[] | undefined => {
@@ -1220,7 +1233,48 @@ export function optimizePortfolio(problem: PortfolioProblem): PortfolioResult {
     };
     bindChallenge(problem, result, problem.challenge || {}, readKeys, effectsOf);
   }
+  const held = result.bestEligible;
+  if (held && held !== result.best && (!result.best || held.keys.join('|') !== result.best.keys.join('|'))) {
+    const assurance = assess(problem, held, problem.parameterReach ? problem.parameterReach(held.keys) : null);
+    if (assurance && problem.challenge !== false) {
+      // Challenged as `best` is, on a view of the result whose best is the held combination; nothing is adopted.
+      const { adoption: _adoption, safeguardEffects: _effects, ...rest } = result;
+      const effects = effectsOf(held);
+      /*
+       * The view's ranking holds eligible combinations only: the challenge reads the runner-up from `ranked`, and an
+       * ineligible `best` ranked above the held one would read its decision impact as 0 and lower its review depth —
+       * the unknown making acceptance easier (invariant 39). The runner-up is the one an eligible-only search finds.
+       */
+      const eligible = problem.eligible!;
+      const seenKeys = new Set<string>();
+      const eligibleRanked = [...readings, ...eligibleOwn]
+        .filter((one) => one.feasible && one.keys.every((k) => eligible(k)))
+        .sort(better)
+        .filter((one) => {
+          const key = [...one.keys].sort().join('|');
+          if (seenKeys.has(key)) return false;
+          seenKeys.add(key);
+          return true;
+        })
+        .slice(0, 8);
+      const view: PortfolioResult = { ...rest, best: held, ranked: eligibleRanked, assurance, ...(effects ? { safeguardEffects: effects } : {}) };
+      applyChallengeToAssurance(assurance, challengeSummaryOf(problem, view, problem.challenge || {}));
+    }
+    result.eligibleAssurance = assurance;
+  }
   return result;
+}
+
+/**
+ * The challenge of `result.best`, with a deep plan's required model challenge asked through Brain's existing
+ * challenger (`modelChallenge.ts`, CHAL-33 F3) unless the caller supplied the answer itself; its verdict enters as an
+ * INDEPENDENT_MODEL check. An answer not yet given leaves the challenge due, which holds the claim.
+ */
+function challengeSummaryOf(problem: PortfolioProblem, result: PortfolioResult, options: PlanChallengeOptions): ChallengeSummary {
+  const plain = challengePlan(problem, result, options);
+  if (options.modelChallenge !== undefined || !plain.modelChallenge.due) return plain;
+  const answer = modelChallengeFor(problem, result, plain);
+  return answer ? challengePlan(problem, result, { ...options, modelChallenge: answer }) : plain;
 }
 
 /**
@@ -1258,18 +1312,7 @@ function bindChallenge(
   readKeys: (keys: string[]) => PortfolioReading | null,
   effectsOf: (one: PortfolioReading) => SafeguardEffect[] | undefined,
 ): void {
-  /*
-   * A deep plan's required model challenge is asked through Brain's existing
-   * challenger (`modelChallenge.ts`, CHAL-33 F3) unless the caller supplied
-   * the answer itself; its verdict enters as an INDEPENDENT_MODEL check. An
-   * answer not yet given leaves the challenge due, which holds the claim.
-   */
-  const challenged = (): ChallengeSummary => {
-    const plain = challengePlan(problem, result, options);
-    if (options.modelChallenge !== undefined || !plain.modelChallenge.due) return plain;
-    const answer = modelChallengeFor(problem, result, plain);
-    return answer ? challengePlan(problem, result, { ...options, modelChallenge: answer }) : plain;
-  };
+  const challenged = (): ChallengeSummary => challengeSummaryOf(problem, result, options);
   const first = challenged();
   const adopted = adoptionFrom(first, result.best!, readKeys);
   if (adopted) {
