@@ -22,21 +22,23 @@ A scheduled task starts a fresh session in environment V1 every six hours.
    - `git fetch origin production && git checkout -q origin/production`
    - `npm ci --no-audit --no-fund`
 2. Run `npm run -s trial -- continue`.
-   - If it prints `nothing to continue`, say so in one line and stop.
+   - If it prints `nothing to continue`, run `npm run finish -- dismiss --reason "nothing to continue"`, say so in
+     one line and stop.
    - Otherwise it prints the claim, the lease, and two files:
      - `ownerWords`: the owner's messages, verbatim;
      - `judgeFindings`: what the judge found unmet, and why.
-3. Build the ledger from the owner's words, and from nothing else:
-   `npm run finish -- init --continuation`
-   - It takes the requirements recorded on the assignment's newest claim on `engineering-trial-records` (the claim
-     `trial continue` printed), with the ids the judge's findings cite. It reads them from the data branch, not from
-     a file, and only for the assignment whose live continuation lease this session holds.
-   - It replaces only the ledger the `UserPromptSubmit` hook opened from the scheduled prompt, and only while that
-     ledger is untouched (no evidence, wait or block), so run it before any other work. It runs once per session.
+3. The ledger is built from the owner's words, and from nothing else, by `trial continue` itself, in the same step as
+   the lease (its output's `ledger` says `built`):
+   - A lease goes only to a session still holding the ledger the `UserPromptSubmit` hook opened from the scheduled
+     prompt, untouched (no evidence, wait or block). Do nothing before step 2.
+   - The ledger is the requirements recorded on the assignment's newest claim on `engineering-trial-records`, with
+     the ids the judge's findings cite. A session continues one assignment at a time.
+   - If `ledger` says `refused: …`, run `npm run finish -- init --continuation` once the cause is fixed.
+   - The scheduled prompt's ledger never ends DONE or BLOCKED. With nothing to continue, end the run with
+     `npm run finish -- dismiss --reason "nothing to continue"`.
    - Claims this session makes carry the assignment's owner words and name the assignment they continue; a claim
-     that does not name it (or one made on the scheduled prompt's ledger, which records none) is not the assignment's.
-   - With nothing to continue, `npm run finish -- dismiss --reason "nothing to continue"` ends the run.
-   - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` that ledger or build one
+     that does not name it is not the assignment's.
+   - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` its ledger or build one
      with `init --text`, `--file` or `--force`.
    - Trust boundary: a session that can push to `engineering-trial-records` can write a lease and a claim there.
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:

@@ -397,13 +397,26 @@ describe('the CLI over a store', () => {
     expect(main(['continue', 'orig'], work, at('2026-12-03T13:00:00.000Z')).out).toContain('own session');
     // Without a name it moves past its own assignment rather than refusing.
     expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toBe('nothing to continue');
+    // A lease goes only to a session still holding the scheduled prompt's untouched ledger.
+    const scheduled = (sid: string, extra: object = {}) => {
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({ status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [], wait: null, block: null }], ...extra }));
+    };
     as('fresh-A');
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toMatch(/^refused: a continuation starts from the scheduled prompt/);
+    scheduled('fresh-A', { status: 'DISMISSED' });
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).code).toBe(1);
+    scheduled('fresh-A', { requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [{ cmd: 'true' }] }] });
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).code).toBe(1);
+    scheduled('fresh-A');
     const took = JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out);
+    expect(took.ledger).toBe('no finish hook in this checkout');
     expect(took).toMatchObject({ origin: 'orig', claimId: 'orig-1', verdict: 'REJECT' });
     expect(fs.readFileSync(took.ownerWords, 'utf8')).toBe(claim().owner.map((m) => m.text).join('\n\n'));
     expect(JSON.parse(fs.readFileSync(took.judgeFindings, 'utf8')).findings).toEqual([{ requirementId: 'R1', status: 'NOT_MET', why: 'observed' }]);
     // A second session finds it owned until the lease runs out, then may take it over.
     as('fresh-B');
+    scheduled('fresh-B');
     expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
     expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
     // A claim of fresh-B that does not say it continued orig is its own: it neither finishes nor replaces orig's.

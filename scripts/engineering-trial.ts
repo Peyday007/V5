@@ -351,6 +351,27 @@ function flag(argv: string[], name: string): string | undefined {
  */
 const runnerSession = () => process.env['CLAUDE_CODE_SESSION_ID'] ?? '';
 
+interface SessionLedger {
+  status?: string;
+  ownerDigests?: string[];
+  continuation?: { origin?: string } | null;
+  requirements?: { text?: string; evidence?: unknown[]; wait?: unknown; block?: unknown }[];
+}
+function readLedger(root: string, sid: string): SessionLedger | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, '.claude/finish-job', `${sid}.json`), 'utf8')) as SessionLedger;
+  } catch {
+    return null;
+  }
+}
+/** The ledger the finish hook opened from the scheduled continuation prompt, open and untouched (finish-job.mjs `isScheduledLedger`). */
+export function freshScheduledLedger(l: SessionLedger | null): boolean {
+  if (!l || ['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].includes(l.status ?? '') || l.continuation) return false;
+  const reqs = l.requirements ?? [];
+  const scheduled = (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(reqs[0]?.text ?? '')) && reqs.some((r) => String(r.text).includes('CONTINUATION.md'));
+  return scheduled && reqs.every((r) => !(r.evidence ?? []).length && !r.wait && !r.block);
+}
+
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
   const s = storeFor(root);
@@ -452,22 +473,39 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const nowMs = Date.parse(now());
     if (id === me) return { code: 1, out: 'refused: this is the assignment\'s own session; it continues its work without a lease' };
     const open = unfinished(s, nowMs).filter((x) => x.origin !== me && (!id || x.origin === id));
-    const u = open.find((x) => !x.leasedBy || x.leasedBy === me);
+    // One assignment at a time: a session holding a live lease only renews it.
+    const holding = open.find((x) => x.leasedBy === me);
+    const u = holding ?? open.find((x) => !x.leasedBy);
     if (!u) {
       const held = open[0];
       return { code: 0, out: held ? `nothing to continue: ${held.origin} is leased by ${held.leasedBy} until ${held.leasedUntil}` : 'nothing to continue' };
+    }
+    // A lease goes only to a session whose requirement ledger the assignment's own words can still become: the
+    // scheduled prompt's untouched ledger, or (renewing) the continuation ledger of this same assignment. A session
+    // that dismissed it, or wrote its own, does not get one (review of de5f8ae: dismiss first, lease after).
+    const ledger = readLedger(root, me);
+    const renewing = ledger?.continuation?.origin === u.origin;
+    if (!renewing && !freshScheduledLedger(ledger)) {
+      return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }
     let lease: Continuation | null;
     try { lease = takeLease(s, u.origin, me, nowMs, now()); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
     const c = need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
+    // The ledger is built in the same step as the lease: the session never holds an assignment without its words.
+    let built = renewing ? 'kept (renewal)' : 'not built';
+    if (!renewing) {
+      const hook = path.join(root, '.claude/hooks/finish-job.mjs');
+      const r = fs.existsSync(hook) ? spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: root, encoding: 'utf8', env: { ...process.env, FINISH_JOB_ROOT: root }, timeout: 60_000 }) : null;
+      built = !r ? 'no finish hook in this checkout' : r.status === 0 ? 'built' : `refused: ${(r.stdout || r.stderr || '').trim().slice(0, 300)}`;
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
     const owner = path.join(dir, 'owner-words.md');
     fs.writeFileSync(owner, c.owner.map((m) => m.text).join('\n\n'));
     const findings = (v?.findings ?? []).filter((f) => f.status !== 'MET').map((f) => ({ requirementId: f.requirementId, status: f.status, why: f.why }));
     fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
-    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo }, null, 2) };
+    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));

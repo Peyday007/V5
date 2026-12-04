@@ -703,10 +703,14 @@ describe('a continuation ledger is built from the claim record, not from text th
     expect(texts().at(-1)).toBe('R118 A session note.');
   });
 
-  it('with nothing to continue the scheduled prompt\'s ledger is dismissed, and no claim is ever recorded from it', () => {
+  it('the scheduled prompt\'s ledger never ends DONE on evidence; with nothing to continue it is dismissed', () => {
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
     assign(SCHEDULED);
+    cli('evidence', 'R1', '--cmd', 'test -d .git');
+    const out = cli('check').out;
+    expect(out).toMatch(/FINISH-JOB CONTINUE/);
+    expect(out).toMatch(/\[OPEN\s*\] CONTINUATION/);
     expect(cli('dismiss', '--reason', 'nothing to continue').out).toContain('DISMISSED');
   });
 
