@@ -187,7 +187,7 @@ async function inChunks<T>(ids: string[], sql: (marks: string) => string): Promi
 export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOString()): Promise<ClassifiedIdea[]> {
   const ids = ideas.map((one) => one.id);
   const rounds = await inChunks<RoundRow>(ids, (m) => `SELECT id, candidate_id, bucket_id, state FROM cash_discovery_rounds WHERE candidate_id IN (${m})`);
-  const needs = await inChunks<NeedRow>(ids, (m) => `SELECT id, candidate_id, opportunity_id, state, request_key, blocked_action FROM cash_needs WHERE candidate_id IN (${m})`);
+  const needs = await inChunks<NeedRow>(ids, (m) => `SELECT id, candidate_id, opportunity_id, state, request_key, blocked_action FROM cash_needs WHERE candidate_id IN (${m}) ORDER BY created_at, id`);
   const oppCols = 'id, candidate_id, title, state, expires_at, duplicate_of_id, discovery_round_id, payer, price_cents, buying_signal';
   const diveOpps = await inChunks<OppRow>(ids, (m) => `SELECT ${oppCols} FROM cash_opportunities WHERE candidate_id IN (${m})`);
   const needOppIds = [...new Set(needs.map((n) => n.opportunity_id).filter((x): x is string => !!x))];
@@ -212,26 +212,19 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
    * IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER while their grants had free slots).
    */
   /*
-   * And an idea that answers a question or researches an opening is that record's, so two of them are the same work
-   * only when they answer the same question (its request key: opening and field) or research the same opening. Path
-   * research raises one question per field of an opening, every one titled "The path to money for \"<opening>\"", so a
-   * title match kept the oldest field's idea and retired every other field's before it launched — about 595 a day on
-   * production 2026-12-04, each leaving its question OPEN behind an idea that would never run.
+   * And an idea that answers a question is that question's, so two of them are the same work only when they answer the
+   * same question (its request key: opening and field). Path research raises one question per field of an opening,
+   * every one titled "The path to money for \"<opening>\"", so a title match kept the oldest field's idea and retired
+   * every other field's before it launched — about 595 a day on production 2026-12-04, each leaving its question OPEN
+   * behind an idea that would never run. Any other idea is still identified by its title.
    */
   const identityOf = (idea: IdeaRow): string => {
     const need = needByIdea.get(idea.id);
     if (need?.request_key) return `${idea.project_id}\u0000need\u0000${need.request_key}`;
-    const dive = diveByIdea.get(idea.id);
-    if (dive) return `${idea.project_id}\u0000dive\u0000${dive.id}`;
     return `${idea.project_id}\u0000${normalTitle(idea.title)}`;
   };
-  const oldestByIdentity = new Map<string, string>();
-  for (const idea of [...ideas].filter((one) => !roundByIdea.has(one.id)).sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    const key = identityOf(idea);
-    if (!oldestByIdentity.has(key)) oldestByIdentity.set(key, idea.id);
-  }
 
-  return ideas.map((idea) => {
+  const classified = ideas.map((idea): ClassifiedIdea => {
     const round = roundByIdea.get(idea.id);
     const need = needByIdea.get(idea.id);
     const dive = diveByIdea.get(idea.id);
@@ -259,7 +252,6 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
     else if (opp && (isMarketLevelFigure(opp.title) || isMarketLevelFigure(opp.buying_signal)) && !opp.payer && opp.price_cents === null) obsolete = 'MARKET_LEVEL_OPENING';
     else if (round && round.state !== 'OPEN') obsolete = 'ROUND_CLOSED';
     else if (goal && (goal.cancelled_at || goal.archived_at)) obsolete = 'GOAL_ENDED';
-    else if (!round && oldestByIdentity.get(identityOf(idea)) !== idea.id) obsolete = 'DUPLICATE';
 
     let held: HeldReason | null = null;
     if (!obsolete && goal?.paused_at) held = 'GOAL_PAUSED';
@@ -278,6 +270,26 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
       held,
     };
   });
+
+  /*
+   * Only an idea that is still live can be the one a later twin duplicates. A re-asked question's earlier occurrence is
+   * WITHDRAWN and its idea, launched or not, stays QUEUED until this sweep retires it as QUESTION_WITHDRAWN; ranked as
+   * the oldest holder of the key, it also took the re-ask's own idea down as a DUPLICATE, and path research counted that
+   * unlaunched retirement as one of the question's askings (review of #1599).
+   */
+  const oldestByIdentity = new Map<string, string>();
+  for (const [i, idea] of [...ideas.entries()].sort(([, a], [, b]) => a.created_at.localeCompare(b.created_at))) {
+    if (roundByIdea.has(idea.id) || classified[i]!.obsolete) continue;
+    const key = identityOf(idea);
+    if (!oldestByIdentity.has(key)) oldestByIdentity.set(key, idea.id);
+  }
+  for (const [i, idea] of ideas.entries()) {
+    const one = classified[i]!;
+    if (one.obsolete || roundByIdea.has(idea.id) || oldestByIdentity.get(identityOf(idea)) === idea.id) continue;
+    one.obsolete = 'DUPLICATE';
+    one.held = null;
+  }
+  return classified;
 }
 
 async function queuedIdeas(): Promise<IdeaRow[]> {

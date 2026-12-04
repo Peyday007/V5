@@ -256,6 +256,15 @@ describe('the research backlog', () => {
     for (const id of lenses) expect(retired.has(id), id).toBe(false);
   });
 
+  async function need(tag: string, n: number, candidateId: string, title: string, key: string, state: 'OPEN' | 'WITHDRAWN', occurrence: number): Promise<void> {
+    const at = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO cash_needs (id, project_id, opportunity_id, blocked_action, why_it_matters, recommended_path, setup_effort, next_step, state, created_at, updated_at, candidate_id, request_key, occurrence)
+       VALUES (?, ?, NULL, ?, 'x', 'x', 'x', 'x', ?, ?, ?, ?, ?, ?)`,
+      [`need_${tag}_${n}`, projectId, title, state, at, at, candidateId, `question:cop_${tag}:${key}`, occurrence],
+    );
+  }
+
   it("never retires one field's question as a duplicate of another field's on the same opening: the question owns its idea", async () => {
     // Production 2026-12-04: path research titles every field's question "The path to money for \"<opening>\"", so the
     // sweep kept the oldest field's idea and retired the rest (~595 a day), each leaving its question OPEN and unlaunched.
@@ -263,21 +272,27 @@ describe('the research backlog', () => {
     const title = `The path to money for "Weekend Junk Haul ${tag}"`;
     const price = await queued(title);
     const payer = await queued(title);
-    const priceAgain = await queued(title);
-    const at = new Date().toISOString();
-    for (const [i, [id, key]] of ([[price, 'price'], [payer, 'payer'], [priceAgain, 'price']] as const).entries()) {
-      await getDb().run(
-        `INSERT INTO cash_needs (id, project_id, opportunity_id, blocked_action, why_it_matters, recommended_path, setup_effort, next_step, state, created_at, updated_at, candidate_id, request_key, occurrence)
-         VALUES (?, ?, NULL, ?, 'x', 'x', 'x', 'x', 'OPEN', ?, ?, ?, ?, ?)`,
-        [`need_${tag}_${i}`, projectId, title, at, at, id, `question:cop_${tag}:${key}`, i + 1],
-      );
-    }
+    await need(tag, 1, price, title, 'price', 'OPEN', 1);
+    await need(tag, 2, payer, title, 'payer', 'OPEN', 1);
     const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
-    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    const retired = new Set(out.retired.map((r) => r.id));
     expect(retired.has(price)).toBe(false);
     expect(retired.has(payer)).toBe(false);
-    // The same question asked twice is still one question.
-    expect(retired.get(priceAgain)).toBe('DUPLICATE');
+  });
+
+  it("keeps a re-asked question's new idea: its withdrawn predecessor's idea is retired as withdrawn, never as the one it duplicates", async () => {
+    // Review of #1599: the earlier occurrence is WITHDRAWN while its idea is still QUEUED; ranked as the oldest holder of
+    // the key it took the re-ask's idea down as a DUPLICATE, and path research counted that as an asking never run.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Mobile Detailing ${tag}"`;
+    const first = await queued(title);
+    const again = await queued(title);
+    await need(tag, 1, first, title, 'payer', 'WITHDRAWN', 1);
+    await need(tag, 2, again, title, 'payer', 'OPEN', 2);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.get(first)).toBe('QUESTION_WITHDRAWN');
+    expect(retired.has(again)).toBe(false);
   });
 
   it('classifies a withdrawn question and a duplicate as obsolete, retires them, and keeps their rows', async () => {
