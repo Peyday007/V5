@@ -1,0 +1,20 @@
+# Owner review on the paths that decide whether a session's work counts as done, and on this file
+# (docs/engineering-trial/admin/APPLY.md step 1). Every other path stays mergeable by a session.
+/.claude/hooks/                          @Peyday007
+/.claude/settings.json                   @Peyday007
+/.github/workflows/                      @Peyday007
+/.github/CODEOWNERS                      @Peyday007
+/.github/CANONICAL_BRANCH                @Peyday007
+/scripts/intent.ts                       @Peyday007
+/scripts/engineering-trial.ts            @Peyday007
+/server/domain/instructionFidelity.ts    @Peyday007
+/server/domain/engineeringTrial.ts       @Peyday007
+/server/services/intent/                 @Peyday007
+/objectives/intents/                     @Peyday007
+/docs/engineering-trial/                 @Peyday007
+/package.json                            @Peyday007
+/.claude/skills/finish-the-job/          @Peyday007
+/.github/actions/                        @Peyday007
+/CLAUDE.md                               @Peyday007
+/tests/finishJob.test.ts                 @Peyday007
+/tests/engineeringTrial.test.ts          @Peyday007
