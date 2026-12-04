@@ -67,8 +67,8 @@ jobs:
             *) echo "::error::A bin id is bin_ followed by hex."; exit 1 ;;
           esac
           case "$DIAG_READING" in
-            ''|query-times|restarts|liveness|gpu-answers|heap-sources|heap-profile|row-bytes|lane-capacity|routing-why|accepted-by-producer|idle-why|execution-check|stale-ready|engineering-failures|grant-holds|unpriced-openings|abandoned-causes|archive-rejections|plan-freshness|backlog-retirements) ;;
-            *) echo "::error::A reading is one of: query-times restarts liveness gpu-answers heap-sources heap-profile row-bytes lane-capacity routing-why accepted-by-producer idle-why execution-check stale-ready engineering-failures grant-holds unpriced-openings abandoned-causes archive-rejections plan-freshness backlog-retirements."; exit 1 ;;
+            ''|query-times|restarts|liveness|gpu-answers|heap-sources|heap-profile|row-bytes|lane-capacity|routing-why|accepted-by-producer|idle-why|execution-check|stale-ready|engineering-failures|grant-holds|unpriced-openings|abandoned-causes|archive-rejections|plan-freshness|backlog-retirements|pool-holders) ;;
+            *) echo "::error::A reading is one of: query-times restarts liveness gpu-answers heap-sources heap-profile row-bytes lane-capacity routing-why accepted-by-producer idle-why execution-check stale-ready engineering-failures grant-holds unpriced-openings abandoned-causes archive-rejections plan-freshness backlog-retirements pool-holders."; exit 1 ;;
           esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           # Compressed: one argument may not exceed 128 KiB (MAX_ARG_STRLEN), and the plain encoding passed it on 2026-12-04.
