@@ -1421,7 +1421,10 @@ async function backlogRetirements(): Promise<void> {
   console.log(`DIAGNOSE: backlog-retirements since ${since}: ${events.length} sweep event(s), ${retired.length} retired idea(s)`);
   const groups = new Map<string, number>();
   const samples: string[] = [];
-  for (const one of retired) {
+  const plain: string[] = [];
+  // When each goal round's DUPLICATE retirement happened, by hour: a fix is verified by the hours after its deploy.
+  const byHour = new Map<string, number>();
+  for (const one of [...retired].reverse()) {
     const idea = await getDb().get<{ project_id: string; title: string; created_at: string }>(
       `SELECT project_id, title, created_at FROM russell_candidates WHERE id = ?`, [one.id],
     );
@@ -1431,6 +1434,8 @@ async function backlogRetirements(): Promise<void> {
     const kind = !round ? 'no round' : round.bucket_id.startsWith('goal-') ? 'goal round' : 'discovery round';
     const key = `${one.reason} · ${kind}`;
     groups.set(key, (groups.get(key) ?? 0) + 1);
+    if (one.reason === 'DUPLICATE' && kind === 'goal round') byHour.set(one.at.slice(0, 13), (byHour.get(one.at.slice(0, 13)) ?? 0) + 1);
+    if (one.reason === 'DUPLICATE' && !round && idea && plain.length < 8) plain.push(`  ${one.at} ${one.id} "${idea.title.slice(0, 90)}" asked ${idea.created_at}`);
     if (one.reason === 'DUPLICATE' && round && idea && samples.length < 8) {
       const kept = await getDb().get<{ id: string; created_at: string; missions: number; bucket_id: string | null }>(
         `SELECT c.id, c.created_at,
@@ -1442,11 +1447,16 @@ async function backlogRetirements(): Promise<void> {
         [idea.project_id, idea.title, one.id, idea.created_at],
       );
       const ageMin = Math.round((Date.parse(one.at) - Date.parse(idea.created_at)) / 60_000);
-      samples.push(`  ${one.id} "${idea.title.slice(0, 70)}" bucket ${round.bucket_id} round ${round.state}, retired ${ageMin} min after it was asked; kept ${kept ? `${kept.id} (bucket ${kept.bucket_id ?? '-'}, ${kept.missions} mission(s))` : 'none found'}`);
+      samples.push(`  ${one.at} ${one.id} "${idea.title.slice(0, 70)}" bucket ${round.bucket_id} round ${round.state}, retired ${ageMin} min after it was asked; kept ${kept ? `${kept.id} (bucket ${kept.bucket_id ?? '-'}, ${kept.missions} mission(s))` : 'none found'}`);
     }
   }
   for (const [k, n] of [...groups].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${k}`);
+  console.log('  goal-round DUPLICATE retirements by hour (UTC):');
+  for (const [h, n] of [...byHour].sort()) console.log(`    ${h}:00  ${n}`);
+  console.log('  goal-round DUPLICATE samples, newest first:');
   for (const line of samples) console.log(line);
+  console.log('  no-round DUPLICATE samples, newest first:');
+  for (const line of plain) console.log(line);
 }
 
 async function main(): Promise<void> {
