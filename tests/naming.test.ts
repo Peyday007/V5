@@ -33,7 +33,7 @@ describe('sanitizeFilename', () => {
     expect(sanitizeFilename('World/Model: v1?')).toBe('World Model v1');
   });
 
-  it.skip('never returns an empty or reserved name', () => {
+  it('never returns an empty or reserved name', () => {
     expect(sanitizeFilename('   ')).toBe('untitled');
     expect(sanitizeFilename('con')).toBe('_con');
   });

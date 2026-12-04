@@ -27,7 +27,7 @@ export function sanitizeFilename(input: string): string {
   const safe = cleaned.length > 0 ? cleaned : 'untitled';
   // Windows treats CON.txt as the device, so the rule applies to the part before the first dot.
   const stem = (safe.split('.')[0] ?? '').trim();
-  return safe;
+  return RESERVED_WINDOWS_NAMES.test(stem) ? `_${safe}` : safe;
 }
 
 export function buildCanonicalName(
