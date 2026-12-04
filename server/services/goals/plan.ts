@@ -1840,8 +1840,24 @@ export function judgeAcceptance(input: {
   }
   const construction = constructionOf(candidate, constructionPortfolio, heldIds);
   const shortfalls: string[] = [];
+  /*
+   * The combination the acceptance is judged on (invariant 39; glass ball 1, 2026-12-04): the best one, or — when it
+   * counts a member whose price nobody established and the portfolio carries the priced search's own assurance for
+   * the priced combination the plan holds — that priced combination, on its own assurance. Before, a goal whose best
+   * counted any unpriced member could be judged on nothing but that price, every reading, while its priced candidate
+   * was never judged (four production goals stuck at NEEDS_EVIDENCE on one shortfall).
+   */
+  const judgePriced = unpriced.length > 0 && !!held && heldIds.length > 0 && !!input.portfolio?.pricedAssurance;
+  const judged = judgePriced ? held : best;
+  const judgedIds = judgePriced ? heldIds : bestIds;
+  const judgedLegs = judgePriced ? judge(heldIds) : bestLegs;
+  const judgedUnsupported = !!judgedLegs?.some((l) => !l.supported);
+  const judgedUnpriced = judgePriced ? [] : unpriced;
+  const judgedBasis = judgePriced
+    ? heldIds.every((id) => (input.portfolio?.demand ?? []).find((d) => d.opportunityId === id)?.justified === true) ? 'PROBABILITY' : 'COVERAGE'
+    : input.portfolio?.basis;
   // 2. The evidenced portfolio.
-  if (best && input.portfolio) {
+  if (judged && input.portfolio) {
     const worlds = Math.max(1, input.portfolio.worlds);
     /*
      * The number of simulated worlds is not evidence: 2,000 worlds drawn from
@@ -1849,19 +1865,19 @@ export function judgeAcceptance(input: {
      * assurance reads the bound over the smallest real sample behind any
      * member, and nothing else may claim 90%.
      */
-    const assurance = input.portfolio.assurance ?? null;
+    const assurance = (judgePriced ? input.portfolio.pricedAssurance : input.portfolio.assurance) ?? null;
     const sample = assuranceSample(assurance);
     const bounds = { low: assurance?.range?.low ?? 0 };
     const interval = assurance?.parameterInterval ?? null;
-    const missingLinks = bestIds.flatMap((id) => {
+    const missingLinks = judgedIds.flatMap((id) => {
       const c = input.considered.find((one) => one.opportunityId === id);
       return c ? c.missing.map((link) => `${id}: ${CHAIN_LABEL[link]}`) : [`${id}: not judged on its chain`];
     });
-    if (unpriced.length > 0) {
-      shortfalls.push(`the best combination counts money from ${unpriced.slice(0, 4).join(', ')}, whose price nobody has established; an unknown price is not evidence of reach`);
-    } else if (input.portfolio.basis !== 'PROBABILITY') {
+    if (judgedUnpriced.length > 0) {
+      shortfalls.push(`the best combination counts money from ${judgedUnpriced.slice(0, 4).join(', ')}, whose price nobody has established; an unknown price is not evidence of reach`);
+    } else if (judgedBasis !== 'PROBABILITY') {
       shortfalls.push(
-        `the best combination reaches the target in ${pct(best.reach)} of worlds, which is coverage of assumed inputs, not a probability: ${input.portfolio.missing.filter((one) => !/of worlds; more openings/.test(one)).slice(0, 4).join('; ') || 'inputs are not established'}`,
+        `the best combination reaches the target in ${pct(judged.reach)} of worlds, which is coverage of assumed inputs, not a probability: ${(judgePriced ? (input.portfolio.demand ?? []).filter((d) => judgedIds.includes(d.opportunityId) && !d.justified).map((d) => `${d.title.slice(0, 60)}: ${d.unestablished.join(', ')} not established`) : input.portfolio.missing.filter((one) => !/of worlds; more openings/.test(one))).slice(0, 4).join('; ') || 'inputs are not established'}`,
       );
     } else if (missingLinks.length > 0) {
       shortfalls.push(`the evidenced combination's chain is incomplete: ${missingLinks.slice(0, 4).join('; ')}`);
@@ -1870,23 +1886,23 @@ export function judgeAcceptance(input: {
         interval && interval.basis === 'EVIDENCE' && assurance?.status === 'RANGE'
           ? `the evidenced combination reaches the target with a 5th–95th percentile of ${pct(interval.low)}–${pct(interval.high)} under the uncertainty of its evidenced inputs; the 5th percentile is under ${need}` +
               (assurance.limitingInputs?.[0] ? `, limited most by ${assurance.limitingInputs[0].input}` : '')
-          : `the evidenced combination reaches the target in ${pct(best.reach)} of ${worlds} simulated worlds, but simulated worlds are not evidence: ` +
+          : `the evidenced combination reaches the target in ${pct(judged.reach)} of ${worlds} simulated worlds, but simulated worlds are not evidence: ` +
               (assurance
                 ? `the engine's assurance does not claim ${required === null ? 'a defensible range' : pct(required)} (${assurance.reason ?? assurance.status})`
                 : 'the engine stated no assurance over the samples behind its inputs'),
       );
     } else if (required !== null && bounds.low < required) {
       shortfalls.push(`the evidenced combination's defensible lower bound is ${pct(bounds.low)} over its smallest sample${sample ? ` (${sample})` : ''}, under the required ${pct(required)}`);
-    } else if (bestUnsupported) {
+    } else if (judgedUnsupported) {
       // Complete feasibility before acceptance: a counted leg nobody can reach, offer, fulfil or collect from is not executable, however its inputs were measured.
-      shortfalls.push(`the evidenced combination counts money from legs that cannot be executed yet: ${lacksSentence(bestLegs!, titles)}`);
+      shortfalls.push(`the evidenced combination counts money from legs that cannot be executed yet: ${lacksSentence(judgedLegs!, titles)}`);
     } else {
-      const blocker = permissionBlocker(bestLegs);
+      const blocker = permissionBlocker(judgedLegs);
       return {
         status: 'ACCEPTED',
         required,
         probability: {
-          value: best.reach,
+          value: judged.reach,
           lowerBound: bounds.low,
           basis: 'EVIDENCED_PORTFOLIO',
           sample,
@@ -1894,10 +1910,10 @@ export function judgeAcceptance(input: {
             ? `the lower bound is the 5th percentile of reach over ${interval.draws} draws of the evidenced inputs' parameters (weakest ${sample} events), not the share of ${worlds} simulated worlds; openings sharing outreach fail together at correlation ${input.portfolio.limits.correlation}, and openings drawing one estimate share its draw`
             : `the lower bound is read over the smallest evidence sample behind any member (${sample}), not over the ${worlds} simulated worlds; openings sharing outreach fail together at correlation ${input.portfolio.limits.correlation}`,
         },
-        accepted: { label: candidate!.label, opportunityIds: bestIds },
+        accepted: { label: candidate!.label, opportunityIds: judgedIds },
         candidate,
         shortfalls: [],
-        ...(bestLegs ? { legs: bestLegs, blocker } : {}),
+        ...(judgedLegs ? { legs: judgedLegs, blocker } : {}),
         sentence: `Accepted: the evidenced combination collects the target before the deadline with a defensible lower bound of ${pct(bounds.low)}${required === null ? ' (reported; the goal requires no likelihood, so it is accepted on evidence at every input, link and leg)' : ` ≥ ${pct(required)}`} ${interval ? `(5th percentile under parameter uncertainty, weakest input ${sample} events)` : `over its smallest evidence sample (${sample})`}.${blocker ? ` Its one blocker: ${blocker}.` : ''}`,
         verdict: 'CONFIDENCE_VERIFIED',
         construction,
@@ -1941,9 +1957,9 @@ export function judgeAcceptance(input: {
    * is stated as an interval under parameter uncertainty. Anything else names
    * what to improve: the inputs, the links, or — with no candidate — openings.
    */
-  const missingAny = bestIds.some((id) => (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
+  const missingAny = judgedIds.some((id) => (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
   const evidencedInterval = !!construction?.interval && construction.interval.basis === 'EVIDENCE';
-  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && input.portfolio?.basis === 'PROBABILITY' && !missingAny && evidencedInterval && !bestUnsupported;
+  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported;
   const out: PlanAcceptance = {
     status: candidate ? 'CANDIDATE_ONLY' : 'NO_CANDIDATE',
     required,
