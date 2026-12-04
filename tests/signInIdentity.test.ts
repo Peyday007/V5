@@ -642,8 +642,13 @@ it('writes down what happened and never what was typed', async () => {
 
   it('never puts a PIN, a verifier or a token anywhere a reader can see one', async () => {
     const rows = await call('GET', '/api/people', { cookie: ownerCookie });
+    /*
+     * A minted id is random hex and can hold a PIN's digits by chance (Postgres suite 2026-12-04: "usr_d4cbf312424246…"
+     * held "242424" and failed this test with no PIN anywhere). Ids are blanked first, as the identity trail's check does.
+     */
+    const withoutMintedIds = rows.text.replace(/\b[a-z]{2,6}_[0-9a-f]{12,}\b/g, '<id>').replace(/-[0-9a-f]{6}\b/g, '-<hex>');
     for (const secret of ['202020', '212121', '232323', '242424', OWNER_PIN, OWNER_PASSWORD]) {
-      expect(rows.text).not.toContain(secret);
+      expect(withoutMintedIds, 'a secret reached the people list').not.toContain(secret);
     }
     expect(rows.text).not.toMatch(/scrypt\$/);
     expect(rows.text).not.toMatch(/pin_verifier|pinVerifier/);
