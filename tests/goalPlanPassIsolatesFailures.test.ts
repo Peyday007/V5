@@ -59,9 +59,13 @@ describe('the goal-plan pass reads every goal when one goal\'s read fails', () =
     );
     expect(degraded.map((e) => e.entity_id)).toContain(first);
 
-    // The failing goal yields its turn: the next pass does not read it again within the refresh interval.
+    // Held back a refresh interval: not re-read past the two-minute evidence floor (where new inputs alone would
+    // re-read a goal), and not after a restart either, which forgets every in-process clock.
     asked.length = 0;
-    await advanceGoalPlans(new Date(now.getTime() + 60_000), { readPlan }).catch(() => undefined);
+    await advanceGoalPlans(new Date(now.getTime() + 3 * 60_000), { readPlan }).catch(() => undefined);
+    expect(asked).not.toContain(first);
+    forgetGoalReadings();
+    await advanceGoalPlans(new Date(now.getTime() + 6 * 60_000), { readPlan }).catch(() => undefined);
     expect(asked).not.toContain(first);
   });
 
@@ -79,15 +83,38 @@ describe('the goal-plan pass reads every goal when one goal\'s read fails', () =
     expect(asked).not.toContain(second);
   });
 
-  it('counts a failed read against a throttled pass\'s read cap', async () => {
+  it('counts a failed read against a throttled pass\'s read cap, and gives the next throttled pass to another goal', async () => {
     const first = await goal('Fails under pressure');
-    await goal('Waits for the next pass');
+    const second = await goal('Waits for the next pass');
     const asked: string[] = [];
     const readPlan = (async (input: { goalId: string }) => {
       asked.push(input.goalId);
-      throw new Error('a defect in the read');
+      if (input.goalId === first) throw new Error('a defect in the read');
+      return null;
     }) as unknown as NonNullable<Parameters<typeof advanceGoalPlans>[1]>['readPlan'];
     await expect(advanceGoalPlans(now, { maxReads: 1, readPlan })).rejects.toThrow(/1 goal\(s\)/);
     expect(asked).toEqual([first]);
+    // Under pressure a pass reads one goal every twenty minutes; the failing goal must not take that read again,
+    // in this process or after a restart.
+    asked.length = 0;
+    await advanceGoalPlans(new Date(now.getTime() + 20 * 60_000), { maxReads: 1, readPlan });
+    expect(asked).toEqual([second]);
+    forgetGoalReadings();
+    asked.length = 0;
+    await advanceGoalPlans(new Date(now.getTime() + 22 * 60_000), { maxReads: 1, readPlan }).catch(() => undefined);
+    expect(asked).not.toContain(first);
+  });
+
+  it('ends the pass when the pool has no connection to give: that is every goal\'s condition, not one goal\'s', async () => {
+    const first = await goal('Pool exhausted');
+    const second = await goal('Not queued behind it');
+    const asked: string[] = [];
+    const readPlan = (async (input: { goalId: string }) => {
+      asked.push(input.goalId);
+      if (input.goalId === first) throw new Error('timeout exceeded when trying to connect');
+      return null;
+    }) as unknown as NonNullable<Parameters<typeof advanceGoalPlans>[1]>['readPlan'];
+    await expect(advanceGoalPlans(now, { readPlan })).rejects.toThrow(/timeout exceeded when trying to connect/);
+    expect(asked).not.toContain(second);
   });
 });

@@ -6198,6 +6198,13 @@ const lastInputs = new Map<string, string>();
  * early read, as `lastInputs` already does.
  */
 const lastReadAt = new Map<string, number>();
+/**
+ * When a goal's plan read last failed, in this process. With the durable
+ * GOAL_PLAN_DEGRADED "plan read" event, it holds a failing goal back for a
+ * refresh interval and puts it behind every goal not read since it failed, so
+ * one goal's failing read cannot take every pass's read (production 2026-12-04).
+ */
+const lastFailedAt = new Map<string, number>();
 
 /**
  * What a goal's plan is composed from, as one cheap reading: the project's
@@ -6322,6 +6329,7 @@ export function forgetGoalReadings(): void {
   lastTopUp.clear();
   lastInputs.clear();
   lastReadAt.clear();
+  lastFailedAt.clear();
   repairedGoals.clear();
   assessedAt.clear();
 }
@@ -7060,13 +7068,21 @@ export async function advanceGoalPlans(
    * Ordering by the last reading makes a pass that is cut short leave the
    * goals it just read, never the ones it has not.
    */
-  const goals = await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string }>(
-    `SELECT w.id, w.target_project_id, w.paused_at, w.due_at, w.execution_window_days, w.execution_started_at,
-            COALESCE((SELECT MAX(g.created_at) FROM goal_plan_readings g WHERE g.workstream_id = w.id), '') AS last_read_at
-       FROM workstreams w
-      WHERE w.target_metric IS NOT NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
-      ORDER BY last_read_at, w.created_at, w.id`,
-  );
+  const goals = (
+    await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string; last_failed_at: string }>(
+      `SELECT w.id, w.target_project_id, w.paused_at, w.due_at, w.execution_window_days, w.execution_started_at,
+              COALESCE((SELECT MAX(g.created_at) FROM goal_plan_readings g WHERE g.workstream_id = w.id), '') AS last_read_at,
+              COALESCE((SELECT MAX(e.created_at) FROM project_events e
+                         WHERE e.entity_type = 'workstream' AND e.entity_id = w.id AND e.event_type = 'GOAL_PLAN_DEGRADED'
+                           AND e.payload LIKE '%"stage":"plan read"%'), '') AS last_failed_at
+         FROM workstreams w
+        WHERE w.target_metric IS NOT NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
+        ORDER BY last_read_at, w.created_at, w.id`,
+    )
+  )
+    .map((row) => ({ ...row, failedAt: Math.max(Date.parse(row.last_failed_at) || 0, lastFailedAt.get(row.id) ?? 0) }))
+    // A goal whose read failed goes behind every goal not read since (stable: ties keep the order above).
+    .sort((a, b) => Math.max(Date.parse(a.last_read_at) || 0, a.failedAt) - Math.max(Date.parse(b.last_read_at) || 0, b.failedAt));
   // The planning judge sweep runs under pressure too: it only cancels moot and moves stranded review/verification
   // items, and the continuation that also runs it is skipped while the database sheds (sessionPlanning.ts).
   {
@@ -7181,6 +7197,10 @@ export async function advanceGoalPlans(
     // A goal arithmetic rules out (C-10) is not re-read on the clock alone: only a change to its terms or inputs can change that.
     const held = lastReadings.get(id);
     if (due === 'REFRESH' && held?.acceptance.status === 'NOT_SUPPORTED' && projectId && (await fingerprint()) === lastInputs.get(id)) due = null;
+    // A read that failed holds the goal back a refresh interval, whatever its inputs say and across a restart (the
+    // failure is on the record): new evidence alone re-read it two minutes later, so under pressure, one read per
+    // pass, the failing goal took every read (review of the 2026-12-04 fix). A repair clears it at once.
+    if (due !== 'REPAIRED' && row.failedAt > (Date.parse(last?.at ?? '') || 0) && now.getTime() - row.failedAt < PLAN_REFRESH_MS) due = null;
     if (!due) {
       // A protected research floor nothing serves: widen once from the reading held, whatever the top-up cadence says.
       if (floor !== undefined && held) {
@@ -7238,13 +7258,13 @@ export async function advanceGoalPlans(
        * recomputed after 10:26Z, and wst_2e937999's stored plan stood at 06:07Z while its live read concluded
        * otherwise). Rethrowing here ended the pass at the failing goal, and because the pass orders goals by their
        * last stored reading — which a failed read never moves — the same goal headed the next pass and every goal
-       * behind it starved. A database that cannot answer still ends the pass; anything else is recorded on the goal
-       * (GOAL_PLAN_DEGRADED), the goal yields its turn for a refresh interval, counts against this pass's read
+       * behind it starved. A database that cannot answer, or a pool with no connection to give, still ends the pass; anything else is recorded on the goal
+       * (GOAL_PLAN_DEGRADED), the goal is held back a refresh interval and goes behind the others, counts against this pass's read
        * cap, and the pass goes on. The failures are reported once the other goals have been read.
        */
-      if (DATABASE_DOWN.has(classifyInfraFailure(error) ?? '')) throw error;
+      if (POOL_WIDE.has(classifyInfraFailure(error) ?? '')) throw error;
       read += 1;
-      lastReadAt.set(id, now.getTime());
+      lastFailedAt.set(id, now.getTime());
       failed.push(`${id}: ${errorText(error).slice(0, 200)}`);
       if (projectId) await recordDegraded(id, projectId, [`plan read: ${errorText(error)}`]).catch(() => 0);
       continue;
@@ -7307,9 +7327,15 @@ export async function advanceGoalPlans(
     if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
   }
   // Still a pass failure on the Russell cycle row, now after every other goal was read rather than instead of it.
-  if (failed.length > 0) throw new Error(`goal plan read failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
+  if (failed.length > 0) throw new GoalReadsFailedError(`goal plan read failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
   return { read, outcomes, asked, constructed, researched, busy, onEvidence, resumed };
 }
 
-/** The infrastructure failures that mean the database itself cannot answer, so no other goal's read can either. */
-const DATABASE_DOWN = new Set<string>(['DATABASE_UNAVAILABLE', 'CONNECTION_LOST', 'POOLER_REFUSED']);
+/**
+ * The infrastructure failures that are the database's or the pool's, not one goal's: no other goal's read can
+ * succeed either, and under pool exhaustion every further read only queues more demand on it (§63).
+ */
+const POOL_WIDE = new Set<string>(['DATABASE_UNAVAILABLE', 'CONNECTION_LOST', 'POOLER_REFUSED', 'POOL_CHECKOUT_TIMEOUT', 'POOLER_CHECKOUT_TIMEOUT']);
+
+/** Some goals' plan reads failed in a pass that read every other goal: theirs, not the pass's, so planning beside it still runs. */
+export class GoalReadsFailedError extends Error {}
