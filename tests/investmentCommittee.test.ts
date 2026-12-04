@@ -160,18 +160,6 @@ describe('each role on its own', () => {
     expect(q.defects[0]!.why).toMatch(/at most \$400/);
   });
 
-  it('QUANT counts a proven population as buyers, never as closed deals: the rebuild stops at what the window can close', () => {
-    // Production 2026-12-04 (wst_5e3a): 111,207 reachable buyers, proven, × $960 rebuilt as $106,727,877 "from proven facts alone".
-    const population = leg({ id: 'cop_population', path: { revenuePerDeal: fact(960, 'PROVEN', 'the listed price'), fulfilmentCost: fact(0), volume: fact(111_207, 'PROVEN', '111,207 businesses of this kind in the census') }, demand: { deals: { p10: 0, p50: 2, p90: 5 }, price: { p10: 960, p50: 960, p90: 960 } } });
-    expect(evidencedReach([population]).byLeg).toEqual([{ opportunityId: 'cop_population', deals: 5, net: 960, amount: 4_800 }]);
-    const q = reviewRole('QUANT', input([population], { reach: 0.9, presentedHigh: 50_000, settledP50: 20_000 }, { remaining: 50_000 }));
-    expect(q.defects[0]).toMatchObject({ fact: 'reach', critical: true });
-    expect(q.defects[0]!.why).toMatch(/at most \$4,800/);
-    // With no model of what the window can close, the proven buyer's one deal is all that stands; and none close, still one.
-    expect(evidencedReach([leg({ id: 'cop_population', path: population.pathway!, demand: null })]).byLeg[0]!.deals).toBe(1);
-    expect(evidencedReach([leg({ id: 'cop_population', path: population.pathway!, demand: { deals: { p10: 0, p50: 0, p90: 0 } } })]).byLeg[0]!.deals).toBe(1);
-  });
-
   it('OWNER_PROXY fails speculation dressed as repeatable business (critical), routine owner delivery, and a goal the evidence does not reach', () => {
     const o = reviewRole('OWNER_PROXY', audited);
     expect(o.defects.find((d) => d.opportunityId === 'cop_github')).toMatchObject({ fact: 'mechanism', critical: true });

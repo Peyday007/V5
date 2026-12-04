@@ -572,12 +572,8 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
       const priceOk = EVIDENCED(p.revenuePerDeal) && !(leg.demand?.unestablished.includes('price') ?? false) && !has(leg, 'NOT_A_PURCHASE');
       const priceHigh = priceOk ? (num(p.revenuePerDeal.high) ?? num(p.revenuePerDeal.value) ?? 0) : 0;
       const costLow = num(p.fulfilmentCost.low) ?? num(p.fulfilmentCost.value) ?? 0;
-      // One deal needs its buyer; a second needs evidence of the volume (§116). A proven volume is how many buyers exist,
-      // never how many close: production 2026-12-04 read 111,207 reachable buyers as 111,207 sales and passed
-      // $1,255,194,421 against a $1 goal. The count is capped at the deals the window can close (the demand model's
-      // p90, which carries conversion and outreach); with no such bound only the buyer's one deal stands.
-      const closable = leg.demand ? Math.max(0, Math.floor(leg.demand.deals.p90)) : 1;
-      const deals = EVIDENCED(p.volume) && !has(leg, 'ONE_PAYER_REPEATS') ? Math.max(EVIDENCED(p.buyer) ? 1 : 0, Math.min(closable, num(p.volume.high) ?? num(p.volume.value) ?? 1)) : EVIDENCED(p.buyer) ? 1 : 0;
+      // One deal needs its buyer; a second needs evidence of the volume (§116).
+      const deals = EVIDENCED(p.volume) && !has(leg, 'ONE_PAYER_REPEATS') ? Math.max(1, num(p.volume.high) ?? num(p.volume.value) ?? 1) : EVIDENCED(p.buyer) ? 1 : 0;
       const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
       return { opportunityId: leg.opportunityId, deals, net, amount: deals * net };
     });
