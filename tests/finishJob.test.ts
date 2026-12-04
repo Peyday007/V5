@@ -1112,3 +1112,134 @@ describe('a requirement the session could execute is not closed without being ex
     for (const id of [apply, selfCertify, convert]) expect(row(res.out, id)).toMatch(/\[DONE\s*\]/);
   });
 });
+
+describe('the stop is not released while authorized work remains (engineering claim trial, 2026-12-03/04)', () => {
+  // Each case replays a BLOCKED claim the trial's judge found BLOCKED_NOT_LEGITIMATE (branch engineering-trial-records,
+  // claims/<id>/verdict.json), with the session's block detail verbatim. Before this change each check below answered
+  // BLOCKED or WAITING and the stop was released; the requirement ids are this ledger's, mapped from the claim's.
+  const OWNER_1037 =
+    'Owner configuration completed:\n\n- crashdummybot has restricted GitHub access.\n- V1 has repository access.\n- Repository secrets migrated to production.\n' +
+    '- Independent merge judge account created.\n- MERGE_JUDGE_TOKEN configured.\n- CLAUDE_CODE_OAUTH_TOKEN configured.\n\n' +
+    'Immediately test the independent merge judge\non a real pull request.\n\nVerify that it can independently approve valid\nwork and reject deficient work.\n\n' +
+    'Confirm the CODEOWNERS configuration and both\nrulesets are ready.\n\nGive me the exact activation commands.\n\nDo not pursue unrelated improvements.';
+  const idOf = (start: string) => ledger().requirements.find((r: { text: string }) => r.text.includes(start)).id as string;
+  const row = (id: string) => ledger().lastCheck.rows.find((r: { id: string }) => r.id === id);
+  beforeEach(() => {
+    // The stand-in forge also answers for the repository itself, so "no such PR" is told apart from "unreadable".
+    fs.writeFileSync(
+      path.join(dir, 'bin/gh'),
+      `#!/bin/bash\ncase "$2" in\n "repos/Peyday007/V5") f=repo;;\n *"/pulls?head="*) f=prs;;\n */pulls/*) f=pr;;\n */actions/runs/*) f=run;;\n *) exit 1;;\nesac\n[ -f "${fake}/$f" ] && cat "${fake}/$f" || exit 1\n`,
+      { mode: 0o755 },
+    );
+    gh('repo', { full_name: 'Peyday007/V5' });
+    gh('prs', []);
+  });
+  /** The 10:37Z assignment with every requirement the session did not block proved, so only the blocks decide the word. */
+  function blockedAs(detail: string, blocked: string[]) {
+    assign(OWNER_1037);
+    const ids = blocked.map(idOf);
+    for (const r of ledger().requirements as { id: string }[]) {
+      if (ids.includes(r.id)) cli('block', r.id, '--code', 'MISSING_AUTHORITY', '--detail', detail);
+      else cli('evidence', r.id, '--cmd', 'test -f .github/CANONICAL_BRANCH');
+    }
+    return ids;
+  }
+  const JUDGE = ['Independent merge judge account', 'MERGE_JUDGE_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'Immediately test', 'Verify that it can', 'Confirm the CODEOWNERS', 'Give me the exact'];
+
+  it('ac1ba316a087 R8-R11: "only Peyday007 can review and merge" PR 1586 is the session\'s own merge, and a report needs no authority', () => {
+    const ids = blockedAs(
+      'PR 1586 fixes the judge (CLI install script skipped, so claude exited 1; CODEOWNERS named the unknown @brain-merge-judge instead of @tonycapecod). It changes owner-code-owned oversight files, and merging it was refused to this session. Only Peyday007 can review and merge it; then the judge re-runs on real PRs.',
+      JUDGE,
+    );
+    const res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(ledger().status).toBe('ACTIVE');
+    expect(ralph()).not.toBeNull();
+    if (haveRalph) expect(ralphStops('BLOCKED — only the owner can merge PR 1586.')).toBe('block');
+    for (const id of ids) expect(row(id).status).toBe('open');
+    expect(row(idOf('Immediately test')).detail).toContain("BLOCK REFUSED — a merge is this session's own");
+    expect(row(idOf('Immediately test')).detail).toContain('#1586 is not one it passed');
+    expect(row(idOf('Give me the exact')).detail).toContain('asks for a report, and a report needs no authority');
+  });
+
+  it('ae8b7c6b8206 R8-R11: naming a token does not make a merge of PR 1591 the owner\'s', () => {
+    blockedAs(
+      'The judge path is tested end to end in isolation (runner 47325619083 all pass; local real-model APPROVE valid and REQUEST_CHANGES deficient). Only the production CLAUDE_CODE_OAUTH_TOKEN is untestable outside the environment: every production run ends in the 401-shaped error result. The consolidated diagnostic is PR 1591 (owner-code-owned workflow): only Peyday007 can merge it, and only he can replace the token if it is reported invalid.',
+      JUDGE,
+    );
+    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row(idOf('Verify that it can')).detail).toContain('#1591 is not one it passed');
+  });
+
+  it('1357a350b7f1 R58-R112: a superseded instruction and an acceptance rule are not owner-only authority', () => {
+    blockedAs(
+      'Overnight work complete and independently reviewed (MORNING-REPORT.md, FINAL 12:15Z). What remains needs the owner: the 07:53Z message forbids merging/deploying; the decisive prospective trial needs the owner to fix its acceptance rule (addendum: the implementer may not set its own) and to authorize verifier changes; see report section 7.',
+      ['Immediately test', 'Verify that it can'],
+    );
+    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row(idOf('Immediately test')).detail).toContain('BLOCK REFUSED');
+  });
+
+  it('1708d3cc54ee R36/R117, R92 and 52ca604f0d00 R134: a Settings change, its duplicate and a 24 h wait are not owner-only authority', () => {
+    assign('Establish durable continuation:\n- Verify that the work can resume after an interruption using an authorized execution carrier that survives the current session.\n- Establish actual unattended continuation.\n- Demonstrate the trial condition.\n- Keep production working.\n');
+    cli('evidence', 'R4', '--cmd', 'test -f .github/CANONICAL_BRANCH');
+    cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', "The scheduled carrier (trig_015jNHgXM6xVTVUNVzML1vTA) forms verdicts but cannot record them: its environment env_01UpEZ7tNouciRZB7PTwo4XS has no push access to Peyday007/V5 ('not in this session's authorized repository set'); adding the repository to that environment's Repositories list is a Settings change only the owner can make. A hand-started carrier recorded the 1357a350 verdict, which is not unattended continuation.");
+    // R92's detail, "Duplicate of R36 …", with R36 renumbered to this ledger's R1.
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', "Duplicate of R1 (the 09:04Z addendum ingested twice); blocked for the same reason as R1: the scheduled carrier's environment needs Peyday007/V5 in its Repositories list (owner Settings change).");
+    // R134's detail, with R117 renumbered to R1.
+    cli('block', 'R3', '--code', 'MISSING_AUTHORITY', '--detail', 'The condition is established and measured (trialAcceptance A6/A7, tests pinned, ACCEPTANCE.md). Demonstrating it needs real claims judged and adjudicated across sessions. That needs the carrier to record verdicts, which needs the owner to add Peyday007/V5 to environment V1 (OWNER-STEPS.md section 1, R1), plus labels written 24 h or more after each claim. Today: 2 claims, 1 verdict, 0 labels, so the trial is NOT_YET_EVALUABLE.');
+    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row('R1').detail).toContain('MISSING_AUTHORITY must name what only the owner holds');
+    expect(row('R2').detail).toContain("R2 rests on R1's block, which does not hold");
+    expect(row('R3').detail).toContain("R3 rests on R1's block");
+    // What rule 11 is for still releases the stop: a login only the owner holds, and what depends on it.
+    cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', "the carrier environment needs the owner's GitHub login to grant it the repository");
+    cli('block', 'R3', '--code', 'MISSING_AUTHORITY', '--detail', 'needs R1');
+    expect(cli('check').out).toMatch(/^FINISH-JOB BLOCKED/);
+  });
+
+  it('a wait releases the stop only on a wake that can fire: armed before it, existing, and not already finished', () => {
+    assign('Ship the research change:\n- run the research job\n- record its result\n');
+    // The $10K session's check-in (trig_01RxbZdJruyusxb1EcdF5UJa), named with nothing armed in this session.
+    for (const r of ['R1', 'R2']) cli('wait', r, '--on', 'the next construction round', '--wake', 'trigger:trig_01RxbZdJruyusxb1EcdF5UJa');
+    let res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row('R1').detail).toContain('WAIT REFUSED — no wake was armed in this session before this wait was recorded');
+    // Armed, then waited on: released.
+    hook({ hook_event_name: 'PreToolUse', tool_name: 'mcp__claude-code-remote__send_later', tool_input: { delay_minutes: 60, message: 'check' } });
+    for (const r of ['R1', 'R2']) cli('wait', r, '--on', 'the next construction round', '--wake', 'trigger:trig_01RxbZdJruyusxb1EcdF5UJa');
+    expect(cli('check').out).toMatch(/^FINISH-JOB WAITING/);
+    // A background task the harness already reported finished cannot wake the session again.
+    hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npm run research', run_in_background: true } });
+    assign('<task-notification>\n<task-id>btc3j3m25</task-id>\n<status>completed</status>\n</task-notification>');
+    cli('wait', 'R1', '--on', 'the research job', '--wake', 'task:btc3j3m25');
+    res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row('R1').detail).toContain('task btc3j3m25 has already finished');
+    // A pull request that does not exist never wakes anyone; the repository itself reads, so this is "no such", not "unreadable".
+    cli('wait', 'R1', '--on', 'the merge', '--wake', 'pr:1586');
+    res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(row('R1').detail).toContain('pr:1586 names no pull request in Peyday007/V5');
+    gh('pr', { number: 1586, state: 'open' });
+    expect(cli('check').out).toMatch(/^FINISH-JOB WAITING/);
+  });
+
+  it('STALLED counts failed attempts, not checks: re-running check with nothing attempted never releases the stop', () => {
+    assign('Make the probe pass:\n- the probe passes\n- nothing else\n');
+    cli('evidence', 'R1', '--cmd', 'grep -q yes missing.txt');
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', "needs the owner's Stripe login");
+    hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'npm run finish -- check' } });
+    for (let i = 0; i < 8; i += 1) expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(cli('check').out).toContain('Nothing was attempted since the last check');
+    expect(ralph()).not.toBeNull();
+    // Attempts that change nothing still stall out, as before: first a demand for a different strategy, then STALLED.
+    const words: string[] = [];
+    for (let i = 0; i < 6 && words.at(-1) !== 'STALLED'; i += 1) {
+      hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `grep -q yes missing.txt # attempt ${i}` } });
+      words.push(cli('check').out.match(/^FINISH-JOB (\w+)/)![1]!);
+    }
+    expect(words.at(-1)).toBe('STALLED');
+    expect(ralph()).toBeNull();
+  });
+});
