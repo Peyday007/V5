@@ -38,7 +38,9 @@ import { launchMission, transitionMission } from '../server/repos/russellMission
 import { roundOutcome } from '../server/services/russell/roundMissions.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import {
+  abandonedFailureClass,
   abandonedRoundCause,
+  rejectedByOfIdea,
   harvest,
   openDiscovery,
   UNLAUNCHED_GOAL_ROUND_MS,
@@ -99,12 +101,12 @@ async function stopEvents(): Promise<Map<string, Record<string, unknown>>> {
 
 describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round records one failure point', () => {
   it('the discovery pass records a distinct, verbatim cause on each ABANDONED round it closes', async () => {
-    const opened = await openDiscovery({ projectId, limit: 7 });
-    expect(opened.length).toBeGreaterThanOrEqual(7);
-    const [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, blank] = opened as [
+    const opened = await openDiscovery({ projectId, limit: 8 });
+    expect(opened.length).toBeGreaterThanOrEqual(8);
+    const [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, blank, retired] = opened as [
       (typeof opened)[number], (typeof opened)[number], (typeof opened)[number],
       (typeof opened)[number], (typeof opened)[number], (typeof opened)[number],
-      (typeof opened)[number],
+      (typeof opened)[number], (typeof opened)[number],
     ];
     await ended(timedOut.candidateId, 'FAILED', 'worker lease expired: API timeout after 20000 ms');
     await ended(parseFailed.candidateId, 'FAILED', 'submission refused: claims JSON did not parse');
@@ -113,7 +115,10 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     await ended(silent.candidateId, 'FAILED', null);
     // A worker that wrote only whitespace stated nothing: the record must say so, not record an empty cause.
     await ended(blank.candidateId, 'FAILED', '   ');
-    await getDb().run('UPDATE russell_candidates SET state = ? WHERE id = ?', ['REJECTED', rejected.candidateId]);
+    // The archive's own rejection records who decided it (`judge` via planning.ts, decidedBy ARCHIVE).
+    await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'ARCHIVE' }), rejected.candidateId]);
+    // Production 2026-12-04: an idea the compiler QUEUED and a later sweep retired unlaunched is not an archive answer.
+    await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'COMPILER' }), retired.candidateId]);
 
     await harvest({ projectId, limit: 50 });
 
@@ -136,9 +141,18 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     // An unstated reason is recorded as unstated, never as a guessed cause.
     expect(causeOf(silent)).toBe('MISSION_FAILED:UNSTATED');
     expect(causeOf(rejected)).toBe('ARCHIVE_ANSWERED');
+    expect(causeOf(retired)).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER');
     expect(causeOf(blank)).toBe('MISSION_FAILED:UNSTATED');
 
-    const causes = [timedOut, parseFailed, cancelled, needsHuman, silent, rejected].map(causeOf);
+    // The summary a person reads says the same as the cause: a retired idea is never told as an archive answer.
+    const summaries = new Map((await listCashEvents(projectId, 500))
+      .filter((e) => e.kind === 'CASH_DISCOVERY_ROUND_STOPPED')
+      .map((e) => [String((e.detail as Record<string, unknown>).roundId), e.summary]));
+    expect(summaries.get(roundOf(rejected.bucketId).id)).toContain('the archive already answered it');
+    expect(summaries.get(roundOf(retired.bucketId).id)).toContain('retired before it launched, without the archive answering it');
+    expect(summaries.get(roundOf(retired.bucketId).id)).not.toContain('archive already answered');
+
+    const causes = [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, retired].map(causeOf);
     expect(new Set(causes).size).toBe(causes.length);
 
     // The verbatim reason is in the event's own columns too, for a query that groups by it.
@@ -147,10 +161,30 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     expect(events.get(roundOf(needsHuman.bucketId).id)!.waitingOn).toBe('a login only the owner holds');
   });
 
+  it('credits a person with a rejection only when their override wrote it (review of 6a75f33b)', () => {
+    const at = '2026-12-04T10:00:00.000Z';
+    const later = '2026-12-04T16:00:00.000Z';
+    // The person moved it to REJECTED themselves: their override is the row's last change.
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: '2026-12-04T10:00:00.001Z', judgment: { decidedBy: 'COMPILER' } })).toBe('PERSON');
+    // The person re-queued it; a sweep retired it hours later: the person did not reject it.
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: later, judgment: { decidedBy: 'COMPILER' } })).toBe('COMPILER');
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: later, judgment: { decidedBy: 'ARCHIVE' } })).toBe('ARCHIVE');
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: null, overrideAt: null, updatedAt: later, judgment: {} })).toBeNull();
+    // A row that is gone says nothing about what rejected it.
+    expect(rejectedByOfIdea(undefined)).toBeUndefined();
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: rejectedByOfIdea(undefined) })).toBe('ARCHIVE_ANSWERED');
+  });
+
   it('names the unlaunched round cap distinctly from an archive answer', () => {
     expect(UNLAUNCHED_GOAL_ROUND_MS).toBe(6 * 60 * 60 * 1000);
     expect(abandonedRoundCause({ mission: null, expired: true })).toBe('ROUND_CAP_UNLAUNCHED_6H');
     expect(abandonedRoundCause({ mission: null, expired: false })).toBe('ARCHIVE_ANSWERED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'ARCHIVE' })).toBe('ARCHIVE_ANSWERED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'COMPILER' })).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: null })).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_UNSTATED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'PERSON' })).toBe('IDEA_REJECTED_BY_PERSON');
+    expect(abandonedFailureClass('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER')).toBe('ROUND_CAP_LOGIC');
+    expect(abandonedFailureClass('IDEA_REJECTED_BY_PERSON')).toBe('ROUND_SETTLEMENT');
     expect(
       abandonedRoundCause({ mission: { state: 'FAILED', terminalReason: '   ', waitingOn: null }, expired: false }),
     ).toBe('MISSION_FAILED:UNSTATED');
