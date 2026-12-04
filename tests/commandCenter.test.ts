@@ -256,6 +256,96 @@ describe('the research backlog', () => {
     for (const id of lenses) expect(retired.has(id), id).toBe(false);
   });
 
+  async function need(tag: string, n: number, candidateId: string, title: string, key: string, state: 'OPEN' | 'WITHDRAWN', occurrence: number): Promise<void> {
+    const at = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO cash_needs (id, project_id, opportunity_id, blocked_action, why_it_matters, recommended_path, setup_effort, next_step, state, created_at, updated_at, candidate_id, request_key, occurrence)
+       VALUES (?, ?, NULL, ?, 'x', 'x', 'x', 'x', ?, ?, ?, ?, ?, ?)`,
+      [`need_${tag}_${n}`, projectId, title, state, at, at, candidateId, `question:cop_${tag}:${key}`, occurrence],
+    );
+  }
+
+  it("never retires one field's question as a duplicate of another field's on the same opening: the question owns its idea", async () => {
+    // Production 2026-12-04: path research titles every field's question "The path to money for \"<opening>\"", so the
+    // sweep kept the oldest field's idea and retired the rest (~595 a day), each leaving its question OPEN and unlaunched.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Weekend Junk Haul ${tag}"`;
+    const price = await queued(title);
+    const payer = await queued(title);
+    await need(tag, 1, price, title, 'price', 'OPEN', 1);
+    await need(tag, 2, payer, title, 'payer', 'OPEN', 1);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Set(out.retired.map((r) => r.id));
+    expect(retired.has(price)).toBe(false);
+    expect(retired.has(payer)).toBe(false);
+  });
+
+  it("keeps a re-asked question's new idea: its withdrawn predecessor's idea is retired as withdrawn, never as the one it duplicates", async () => {
+    // Review of #1599: the earlier occurrence is WITHDRAWN while its idea is still QUEUED; ranked as the oldest holder of
+    // the key it took the re-ask's idea down as a DUPLICATE, and path research counted that as an asking never run.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Mobile Detailing ${tag}"`;
+    const first = await queued(title);
+    const again = await queued(title);
+    await need(tag, 1, first, title, 'payer', 'WITHDRAWN', 1);
+    await need(tag, 2, again, title, 'payer', 'OPEN', 2);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.get(first)).toBe('QUESTION_WITHDRAWN');
+    expect(retired.has(again)).toBe(false);
+  });
+
+  it("retires the idea that lost the race to attach to a question, and keeps the question's own", async () => {
+    // Re-review of #1599: two passes both create an idea for one question and one attaches; the other, linked to nothing,
+    // must still be retired, or the same question is researched twice.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Pressure Washing ${tag}"`;
+    const attached = await queued(title);
+    const lost = await queued(title);
+    await need(tag, 1, attached, title, 'payer', 'OPEN', 1);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.has(attached)).toBe(false);
+    expect(retired.get(lost)).toBe('DUPLICATE');
+  });
+
+  it('keeps the orphan a duplicate once its question is withdrawn, rather than letting it research a settled question', async () => {
+    // Third review of #1599: counting only live linked ideas as owners freed the orphan the moment the question closed.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `The path to money for "Window Washing ${tag}"`;
+    const attached = await queued(title);
+    const lost = await queued(title);
+    await need(tag, 1, attached, title, 'payer', 'WITHDRAWN', 1);
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.get(attached)).toBe('QUESTION_WITHDRAWN');
+    expect(retired.get(lost)).toBe('DUPLICATE');
+  });
+
+  it("keeps an opening's next dive idea and retires the earlier round's, which the opening no longer points at", async () => {
+    // Re-review of #1599: every dive of an opening is titled "Qualify: <opening>", the opening points at the newest, and
+    // a launched idea stays QUEUED — so the oldest-by-title rule kept the orphan and retired the dive that should run.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `Qualify: Gutter Cleaning ${tag}`;
+    const earlier = await queued(title);
+    const next = await queued(title);
+    const at = new Date().toISOString();
+    await getDb().run(
+      `INSERT INTO cash_modes (id, project_id, owner_user_id, objective, horizon_days, envelope_id, state, activated_at, created_by_user_id, created_at, updated_at)
+       VALUES (?, ?, 'u', 'cash', 30, 'env', 'ACTIVE', ?, 'u', ?, ?)`,
+      [`cm_${tag}`, projectId, at, at, at],
+    );
+    await getDb().run(
+      `INSERT INTO cash_opportunities (id, project_id, cash_mode_id, owner_user_id, title, mechanism, currency, required_capabilities, state, candidate_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'u', ?, 'SERVICE', 'USD', '[]', 'DISCOVERED', ?, ?, ?)`,
+      [`cop_${tag}`, projectId, `cm_${tag}`, `Gutter Cleaning ${tag}`, next, at, at],
+    );
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Map(out.retired.map((r) => [r.id, r.reason]));
+    expect(retired.has(next)).toBe(false);
+    expect(retired.get(earlier)).toBe('DUPLICATE');
+  });
+
   it('classifies a withdrawn question and a duplicate as obsolete, retires them, and keeps their rows', async () => {
     const tag = Math.random().toString(36).slice(2, 8);
     const moot = await queued(`Causal unknown: reply rate ${tag}`);

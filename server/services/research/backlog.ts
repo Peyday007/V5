@@ -106,7 +106,7 @@ export const OBSOLETE_TEXT: Readonly<Record<ObsoleteReason | HeldReason, string>
   MARKET_LEVEL_OPENING: 'Its "opening" is a market-level statistic with no buyer, supplier or price',
   ROUND_CLOSED: 'Its discovery round already closed (harvested or abandoned)',
   GOAL_ENDED: 'The goal it served was cancelled or archived',
-  DUPLICATE: 'An older queued idea in the same project asks exactly the same thing',
+  DUPLICATE: 'An idea linked to no question, opening or round, whose title a linked idea or an older unlinked one in the same project already carries',
   GOAL_PAUSED: 'The goal it serves is paused (kept: resuming the goal resumes it)',
   GOAL_DEADLINE_PASSED: "The goal's deadline has passed (kept: the deadline can be moved)",
 });
@@ -187,7 +187,7 @@ async function inChunks<T>(ids: string[], sql: (marks: string) => string): Promi
 export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOString()): Promise<ClassifiedIdea[]> {
   const ids = ideas.map((one) => one.id);
   const rounds = await inChunks<RoundRow>(ids, (m) => `SELECT id, candidate_id, bucket_id, state FROM cash_discovery_rounds WHERE candidate_id IN (${m})`);
-  const needs = await inChunks<NeedRow>(ids, (m) => `SELECT id, candidate_id, opportunity_id, state, request_key, blocked_action FROM cash_needs WHERE candidate_id IN (${m})`);
+  const needs = await inChunks<NeedRow>(ids, (m) => `SELECT id, candidate_id, opportunity_id, state, request_key, blocked_action FROM cash_needs WHERE candidate_id IN (${m}) ORDER BY created_at, id`);
   const oppCols = 'id, candidate_id, title, state, expires_at, duplicate_of_id, discovery_round_id, payer, price_cents, buying_signal';
   const diveOpps = await inChunks<OppRow>(ids, (m) => `SELECT ${oppCols} FROM cash_opportunities WHERE candidate_id IN (${m})`);
   const needOppIds = [...new Set(needs.map((n) => n.opportunity_id).filter((x): x is string => !!x))];
@@ -211,13 +211,7 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
    * newer lens's idea before the launch pass could see it (production 2026-12-04: goal rounds ABANDONED as
    * IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER while their grants had free slots).
    */
-  const oldestByTitle = new Map<string, string>();
-  for (const idea of [...ideas].filter((one) => !roundByIdea.has(one.id)).sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    const key = `${idea.project_id}\u0000${normalTitle(idea.title)}`;
-    if (!oldestByTitle.has(key)) oldestByTitle.set(key, idea.id);
-  }
-
-  return ideas.map((idea) => {
+  const classified = ideas.map((idea): ClassifiedIdea => {
     const round = roundByIdea.get(idea.id);
     const need = needByIdea.get(idea.id);
     const dive = diveByIdea.get(idea.id);
@@ -245,7 +239,6 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
     else if (opp && (isMarketLevelFigure(opp.title) || isMarketLevelFigure(opp.buying_signal)) && !opp.payer && opp.price_cents === null) obsolete = 'MARKET_LEVEL_OPENING';
     else if (round && round.state !== 'OPEN') obsolete = 'ROUND_CLOSED';
     else if (goal && (goal.cancelled_at || goal.archived_at)) obsolete = 'GOAL_ENDED';
-    else if (!round && oldestByTitle.get(`${idea.project_id}\u0000${normalTitle(idea.title)}`) !== idea.id) obsolete = 'DUPLICATE';
 
     let held: HeldReason | null = null;
     if (!obsolete && goal?.paused_at) held = 'GOAL_PAUSED';
@@ -264,6 +257,34 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
       held,
     };
   });
+
+  /*
+   * A title says nothing about which work an idea is. An idea linked to its record — a question (cash_needs), an
+   * opening's dive (cash_opportunities.candidate_id) or a round — is that record's, and only the record's own state
+   * retires it (the reasons above): path research titles every field's question of one opening "The path to money for
+   * \"<opening>\"", so a title match retired every field's idea but the oldest before it launched (~595 a day on
+   * production 2026-12-04), and a re-asked question's idea fell to its withdrawn predecessor's. An idea linked to
+   * nothing is the duplicate: of a linked idea with its title (an idea a producer created and then lost the race
+   * to attach, or an earlier dive round's, whose opening now points at the next round's), or of an older unlinked one.
+   */
+  const linked = (idea: IdeaRow) => roundByIdea.has(idea.id) || needByIdea.has(idea.id) || diveByIdea.has(idea.id);
+  const titleKey = (idea: IdeaRow) => `${idea.project_id}\u0000${normalTitle(idea.title)}`;
+  const owner = new Map<string, string>();
+  // Every linked idea owns its title, retired or not: an orphan that lost the race to its question stays a duplicate
+  // after that question is answered or withdrawn, rather than launching research on a settled question (third review).
+  for (const idea of ideas) if (linked(idea)) owner.set(titleKey(idea), idea.id);
+  for (const [i, idea] of [...ideas.entries()].sort(([, a], [, b]) => a.created_at.localeCompare(b.created_at))) {
+    const one = classified[i]!;
+    if (one.obsolete || linked(idea)) continue;
+    const key = titleKey(idea);
+    if (!owner.has(key)) {
+      owner.set(key, idea.id);
+      continue;
+    }
+    one.obsolete = 'DUPLICATE';
+    one.held = null;
+  }
+  return classified;
 }
 
 async function queuedIdeas(): Promise<IdeaRow[]> {
