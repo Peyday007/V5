@@ -48,4 +48,29 @@ describe('a work item lease history is the queue’s own lease record', () => {
     expect(leases.get(held.id)![0]).toMatchObject({ endedAt: null, heldMs: null, outcome: 'OPEN' });
     expect(leases.has('wki_never_leased')).toBe(false);
   });
+
+  it('ends an expired lease when it expired, not when something noticed it, and a lapsed unswept lease likewise', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { createWorker } = await import('../server/repos/identity.ts');
+    const { enqueueWork, claimWork } = await import('../server/repos/workQueue.ts');
+    const { leaseHistory } = await import('../server/services/planning/planningMeter.ts');
+    const project = await freshProject();
+    const workerId = (await createWorker({ name: `wkr-expiry-${Math.random().toString(36).slice(2, 8)}`, createdByType: 'SYSTEM', createdById: 't' })).id;
+    const scopes = [{ projectId: project.project.id, scopes: ['queue:claim' as const] }];
+    const noticed = await enqueueWork({ projectId: project.project.id, workType: 'LEASE_EXPIRY_TEST', requiredScopes: ['queue:claim'], createdByType: 'SYSTEM' });
+    const [a] = await claimWork({ workerId, scopes, workTypes: ['LEASE_EXPIRY_TEST'], limit: 1 });
+    const unswept = await enqueueWork({ projectId: project.project.id, workType: 'LEASE_EXPIRY_TEST', requiredScopes: ['queue:claim'], createdByType: 'SYSTEM' });
+    const [b] = await claimWork({ workerId, scopes, workTypes: ['LEASE_EXPIRY_TEST'], limit: 1 });
+    expect(a!.workItemId).toBe(noticed.id);
+    expect(b!.workItemId).toBe(unswept.id);
+    // The worker went silent at 10:00; its lease expired at 10:05; a takeover noticed it at 16:00.
+    await getDb().run(`UPDATE work_leases SET claimed_at = ?, expires_at = ?, ended_at = ?, outcome = 'EXPIRED' WHERE work_item_id = ?`, ['2026-12-04T10:00:00.000Z', '2026-12-04T10:05:00.000Z', '2026-12-04T16:00:00.000Z', noticed.id]);
+    // This one lapsed at 10:05 and nothing has closed it yet.
+    await getDb().run(`UPDATE work_leases SET claimed_at = ?, expires_at = ? WHERE work_item_id = ?`, ['2026-12-04T10:00:00.000Z', '2026-12-04T10:05:00.000Z', unswept.id]);
+    const leases = await leaseHistory([{ id: noticed.id }, { id: unswept.id }], new Date('2026-12-04T18:00:00.000Z'));
+    const expired = { claimedAt: '2026-12-04T10:00:00.000Z', endedAt: '2026-12-04T10:05:00.000Z', heldMs: 5 * 60_000, outcome: 'EXPIRED' };
+    expect(leases.get(noticed.id)).toEqual([expired]);
+    expect(leases.get(unswept.id)).toEqual([expired]);
+  });
 });

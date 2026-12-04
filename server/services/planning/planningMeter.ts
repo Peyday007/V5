@@ -41,7 +41,7 @@ async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]
   const items = rows
     .filter((r) => parse(r.payload)['goalId'] === goalId)
     .map((r): MeterItem => ({ id: r.id, workType: r.work_type, state: r.state, createdAt: r.created_at, leasedAt: r.leased_at, completedAt: r.completed_at, attempts: n(r.attempt_count), workerId: r.worker_id, failure: r.failure_category }));
-  // Every lease each item had, from the bin events: a claim, then the terminal, release or expiry that ended it.
+  // Every lease each item had, from the queue's lease record: its claim, and the completion, failure, release, cancel or expiry that ended it.
   const leases = await leaseHistory(items);
   return items.map((i) => (leases.has(i.id) ? { ...i, leases: leases.get(i.id)! } : i));
 }
@@ -56,24 +56,34 @@ async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]
  * production 2026-12-04, no claim was ever paired with an end, and pairing claims with bin ends held an item for the rest
  * of its bin (reviews of #1599 and #1600).
  */
-export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[]): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
+export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[], now: Date = new Date()): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
   const out = new Map<string, NonNullable<MeterItem['leases']>>();
   const ids = [...new Set(items.map((i) => i.id))];
   for (let at = 0; at < ids.length; at += 200) {
     const batch = ids.slice(at, at + 200);
     if (!batch.length) continue;
     const rows = await getDb()
-      .all<{ work_item_id: string; claimed_at: string; ended_at: string | null; outcome: string | null }>(
-        `SELECT work_item_id, claimed_at, ended_at, outcome FROM work_leases
+      .all<{ work_item_id: string; claimed_at: string; expires_at: string; ended_at: string | null; outcome: string | null }>(
+        `SELECT work_item_id, claimed_at, expires_at, ended_at, outcome FROM work_leases
           WHERE work_item_id IN (${batch.map(() => '?').join(',')})
           ORDER BY work_item_id, claimed_at, lease_generation`,
         batch,
       )
-      .catch(() => []);
+      .catch((error: unknown) => {
+        console.warn(`planning meter: lease history unread: ${String((error as Error)?.message ?? error)}`);
+        return [];
+      });
     for (const r of rows) {
-      const heldMs = r.ended_at ? Math.max(0, Date.parse(r.ended_at) - Date.parse(r.claimed_at)) : null;
-      const lease = { claimedAt: r.claimed_at, endedAt: r.ended_at, heldMs, outcome: r.ended_at ? (r.outcome ?? 'ENDED') : 'OPEN' };
-      out.set(r.work_item_id, [...(out.get(r.work_item_id) ?? []), lease]);
+      /*
+       * An expired lease is closed whenever something next notices it — the next claim's takeover, the packet tick —
+       * which can be hours after its worker went silent; until then it has no end at all. Its worker held it only
+       * until it expired (`expires_at`, moved by every heartbeat), so that is its end, never the moment it was noticed.
+       */
+      const lapsed = r.expires_at < now.toISOString() ? r.expires_at : null;
+      const endedAt = r.ended_at ? (r.outcome === 'EXPIRED' && r.expires_at < r.ended_at ? r.expires_at : r.ended_at) : lapsed;
+      const outcome = r.ended_at ? (r.outcome ?? 'ENDED') : lapsed ? 'EXPIRED' : 'OPEN';
+      const heldMs = endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(r.claimed_at)) : null;
+      out.set(r.work_item_id, [...(out.get(r.work_item_id) ?? []), { claimedAt: r.claimed_at, endedAt, heldMs, outcome }]);
     }
   }
   return out;
