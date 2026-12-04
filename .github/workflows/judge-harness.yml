@@ -1,0 +1,20 @@
+# Branch-only isolated test of the merge judge (removed before any pull request). No environment, no secrets:
+# it runs merge-judge.yml's Judge and Review steps verbatim with a stubbed forge.
+name: Judge harness (branch only)
+on:
+  push:
+    branches: [claude/dreamy-carson-x06mto]
+    paths: ['.judge-harness/**', '.github/workflows/judge-harness.yml', '.github/workflows/merge-judge.yml']
+permissions:
+  contents: read
+jobs:
+  harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Harness
+        run: |
+          node -v; npm -v; python3 -c 'import yaml' 2>/dev/null || pip install -q pyyaml
+          .judge-harness/run.sh runner
