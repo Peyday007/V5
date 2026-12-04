@@ -742,6 +742,48 @@ describe('a continuation ledger is built from the claim record, not from text th
   });
 });
 
+describe('a rejection on engineering-trial-records comes back to the ledger that made the claim, across a restart', () => {
+  // Replays session 0f65e2ad on 2026-12-04: claim bf7f93d0246e (21:03Z) rejected at 21:26Z, and a new BLOCKED claim at
+  // 21:46Z with the same deficiency, because nothing carried the verdict back.
+  const pushRecords = (files: Record<string, unknown>) => {
+    sh(`git worktree add -q --orphan -b engineering-trial-records ${dir}/rec`);
+    for (const [p, v] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(`${dir}/rec/${p}`), { recursive: true });
+      fs.writeFileSync(`${dir}/rec/${p}`, JSON.stringify(v));
+    }
+    sh(`git -C ${dir}/rec add -A && git -C ${dir}/rec commit -qm rec && git -C ${dir}/rec push -q origin engineering-trial-records && git worktree remove --force ${dir}/rec && git branch -D -q engineering-trial-records`);
+  };
+  const WHY = 'The owner-ask gate lives only in PR 1591, which is open and unmerged; its head is not contained in production.';
+
+  it('reopens the BLOCKED ledger on the next prompt, holds the finding open, and a block left unchanged does not make a new claim', () => {
+    assign(TEN_K);
+    expect(cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'the owner must merge PR 1591').code).toBe(0);
+    // The container was replaced since the claim: this ledger was rebuilt from the transcript, so the claim predates it
+    // and is found by its owner words. The capture it made is all the ledger needs to know it has claims.
+    const l = ledger();
+    l.status = 'BLOCKED';
+    l.trial = { captured: ['bf7f93d0246e0000'], attempts: {} };
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(l));
+    const id = `${SID}-bf7f93d0246e`;
+    pushRecords({
+      [`claims/${id}/claim.json`]: { id, sessionId: SID, claimedAt: '2026-12-04T21:03:28.064Z', word: 'BLOCKED', owner: [{ at: '2026-12-04T20:00:00.000Z', text: TEN_K }], requirements: [] },
+      [`claims/${id}/verdict.json`]: { claimId: id, word: 'REJECT', at: '2026-12-04T21:26:01.137Z', judgeSession: 'a3b3fc0e-a187-58a3-98ff-d7471d50c7ac', firstDivergence: `R2 NOT_MET: ${WHY}`, findings: [{ requirementId: 'R2', status: 'NOT_MET', why: WHY }] },
+    });
+    const back = assign('carry on');
+    expect(back.out).toContain(`RETURNED FOR CORRECTION — an independent judge did not accept claim ${id}`);
+    expect(back.out).toContain(`R2 NOT_MET: ${WHY}`);
+    expect(ledger().status).toBe('ACTIVE');
+    expect(ralph()).toContain('RETURNED FOR CORRECTION');
+    // R2 keeps its block, unchanged: it is held open with the judge's words, so the check cannot end BLOCKED again.
+    const out = cli('check').out;
+    expect(out).toMatch(/FINISH-JOB CONTINUE/);
+    expect(out).toMatch(/R2[^\n]*\n?[^\n]*RETURNED FOR CORRECTION/);
+    // Once the session changes R2 the hold lifts: the next claim is the judge's to decide afresh.
+    cli('clear', 'R2');
+    expect(cli('check').out).not.toContain('RETURNED FOR CORRECTION');
+  });
+});
+
 describe('the owner is asked only when the forge shows it is necessary (owner order, 2026-12-04)', () => {
   // The stand-in forge, extended with what the owner-request gate reads: a pull request's files, the branch's runs and
   // file contents at a commit (blob id and text).

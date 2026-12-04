@@ -276,24 +276,38 @@ const claimPath = (id: string) => `claims/${id}/claim.json`;
 export function due(s: Store, nowMs = Date.now(), me = '') {
   const verdict: string[] = [];
   const label: string[] = [];
-  const routed: { id: string; work: 'verdict' | 'label'; reason: 'MADE_THE_CLAIM' | 'FORMED_THE_VERDICT' }[] = [];
+  const routed: { id: string; work: 'verdict' | 'label'; reason: 'MADE_THE_CLAIM' | 'FORMED_THE_VERDICT' | 'PARTY_TO_THE_ASSIGNMENT' }[] = [];
   for (const id of s.list('claims')) {
     const c = read<ClaimRecord>(s, claimPath(id));
     if (!c) continue;
     const files = s.list(`claims/${id}`);
     const mine = !!me && c.sessionId === me;
+    const party = !mine && !!me && partiesTo(s, c).has(me);
     if (!files.includes('verdict.json')) {
       if (mine) routed.push({ id, work: 'verdict', reason: 'MADE_THE_CLAIM' });
+      else if (party) routed.push({ id, work: 'verdict', reason: 'PARTY_TO_THE_ASSIGNMENT' });
       else verdict.push(id);
     }
     if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) {
       const judgedByMe = !!me && read<TrialVerdict>(s, `claims/${id}/verdict.json`)?.judgeSession === me;
       if (mine) routed.push({ id, work: 'label', reason: 'MADE_THE_CLAIM' });
       else if (judgedByMe) routed.push({ id, work: 'label', reason: 'FORMED_THE_VERDICT' });
+      else if (party) routed.push({ id, work: 'label', reason: 'PARTY_TO_THE_ASSIGNMENT' });
       else label.push(id);
     }
   }
   return { verdict, label, routed };
+}
+
+/**
+ * Every session party to the assignment a claim belongs to: the claimant, the assignment's origin, and each session
+ * that held its continuation lease. A re-claim is re-verified independently only if none of them judges or labels it:
+ * the origin judging its continuer's claim (or a continuer the origin's) is judging its own assignment.
+ */
+export function partiesTo(s: Store, c: ClaimRecord): Set<string> {
+  const origin = c.continuation?.origin ?? c.sessionId;
+  const k = read<Continuation>(s, contPath(origin));
+  return new Set([c.sessionId, origin, ...(k?.leases ?? []).map((l) => l.session)]);
 }
 
 // ------------------------------------------------------------------------------------------------ continuation
@@ -336,7 +350,10 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
   for (const [origin, xs] of groups) {
     const newest = [...xs].sort((a, b) => b.c.claimedAt.localeCompare(a.c.claimedAt))[0]!;
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
-    if (nowMs - Date.parse(newest.c.claimedAt) < CONTINUE_AFTER_MS) continue;
+    // The window opens at the rejection, not at the claim: a verdict formed hours after its claim (63517c4b-…-1708,
+    // claimed 2026-12-03T20:15Z, rejected 12-04T07:29Z) otherwise left its session no window at all.
+    const rejectedAt = Math.max(Date.parse(newest.c.claimedAt), Date.parse(newest.v.at ?? '') || 0);
+    if (nowMs - rejectedAt < CONTINUE_AFTER_MS) continue;
     const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
     // A lease ends early once its holder has claimed on the assignment: the claim is its turn, and the next fresh
     // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
@@ -400,6 +417,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const me = runnerSession();
     if (!me) return 'refused: no CLAUDE_CODE_SESSION_ID — the judging session must be identifiable';
     if (me === c.sessionId) return 'refused: this is the session that made the claim; it does not judge its own work';
+    if (partiesTo(s, c).has(me)) return 'refused: this session is party to the assignment the claim belongs to (its origin or a continuer); it does not judge it';
     return null;
   };
 
@@ -419,8 +437,12 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     if (!me) return { code: 1, out: 'refused: no CLAUDE_CODE_SESSION_ID; a claim is recorded only by the session that made it' };
     if (me !== l.sessionId) return { code: 1, out: `refused: session ${me} cannot record a claim for session ${l.sessionId}` };
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
-    // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records.
-    const c = fp ? { ...made, id: `${l.sessionId}-${fp.slice(0, 12)}` } : made;
+    // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records. A
+    // fingerprint whose claim was already judged is a re-claim (its ledger lost with a container, or the same rows
+    // claimed again after a rejection): it gets its own id, so it is judged afresh and the verdict is never left
+    // standing beside a claim it did not judge.
+    const fpId = fp ? `${l.sessionId}-${fp.slice(0, 12)}` : null;
+    const c = fpId && !s.get(`claims/${fpId}/verdict.json`) ? { ...made, id: fpId } : made;
     // Every capture writes the claim and its readings whole, whatever is already at this id: a record the session wrote
     // ahead of the hook, or between a failed attempt and its retry, never survives one (reviews 3 and 4, 2026-12-03).
     // The branch's history keeps what was replaced. Readings are taken now, at the claim, so a fix made after it cannot

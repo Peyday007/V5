@@ -15,7 +15,8 @@ that authorization. Nothing here merges, deploys, or changes production.
    - `npm ci --no-audit --no-fund` (skip it if `node_modules` exists)
 2. `npm run -s trial -- due`. This prints `{ "verdict": [ids…], "label": [ids…], "routed": [...] }`, assigned to this
    session: it never lists a claim this session made, nor a label on a verdict this session formed. Those are under
-   `routed`, and are the labeler's (`LABELER.md`) — leave them; name them in the end line.
+   `routed`, and are the labeler's (`LABELER.md`) — leave them; name them in the end line. A claim on an assignment
+   this session is party to (its origin, or a continuation lease it held) is routed too (`PARTY_TO_THE_ASSIGNMENT`).
 3. For each id under `verdict`, oldest first, at most 4 per run:
    1. Readings are taken at the claim. Only if `claims/<id>/readings.json` is missing or empty (`[]`), run `npm run -s trial -- readings <id>`
       (it refuses to replace them).

@@ -497,6 +497,89 @@ describe('the CLI over a store', () => {
   });
 });
 
+describe('the correction loop over the real records (engineering-trial-records at 453d68e, 2026-12-04)', () => {
+  // The record states as the branch holds them: ids, sessions, times, words and judge sessions are the real ones.
+  const ORIG = '63517c4b-9a53-5f8f-81b9-796124d16858';
+  const CONT = 'bbe9ab2c-7615-5549-87e4-01e33f84cf2b';
+  const CARRIER = 'a3b3fc0e-a187-58a3-98ff-d7471d50c7ac';
+  const S0F = '0f65e2ad-642b-5d09-9637-e5715040e1f1';
+  let store: string;
+  let work: string;
+  beforeEach(() => {
+    store = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-real-'));
+    work = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-real-work-'));
+    process.env['ENGINEERING_TRIAL_STORE'] = store;
+    process.env['ENGINEERING_TRIAL_OFFLINE'] = '1';
+  });
+  const put = (id: string, sid: string, at: string, v?: { word: string; at: string; why: string; req: string; status?: string }, extra: object = {}) => {
+    fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+    fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at, word: 'BLOCKED', ...extra }));
+    if (v) fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ claimId: id, word: v.word, at: v.at, judgeSession: CARRIER, firstDivergence: `${v.req} ${v.status ?? 'NOT_MET'}: ${v.why}`, findings: [{ requirementId: v.req, status: v.status ?? 'NOT_MET', why: v.why, readings: [] }] }));
+  };
+  const lease = (origin: string, leases: { session: string; at: string; until: string }[]) => {
+    fs.mkdirSync(path.join(store, 'continuations'), { recursive: true });
+    fs.writeFileSync(path.join(store, 'continuations', `${origin}.json`), JSON.stringify({ origin, leases }));
+  };
+  const replay63517 = () => {
+    put(`${ORIG}-1357a350b7f1`, ORIG, '2026-12-03T15:42:25.392Z', { word: 'REJECT', at: '2026-12-03T20:13:31.018Z', req: 'R7', why: 'The claim stops the assignment because remaining portions need owner approval.' });
+    put(`${ORIG}-1708d3cc54ee`, ORIG, '2026-12-03T20:15:38.431Z', { word: 'REJECT', at: '2026-12-04T07:29:55.371Z', req: 'R8', why: 'At the claim the session declared all remaining work blocked, yet independent authorized work remained executable.' });
+    put(`${ORIG}-52ca604f0d00`, ORIG, '2026-12-03T23:48:42.303Z', { word: 'REJECT', at: '2026-12-04T07:33:24.911Z', req: 'R35', status: 'BLOCKED_NOT_LEGITIMATE', why: 'Durable assignment state exists in the repo; the block is the carrier\'s push access.' });
+  };
+
+  it('the origin\'s correction window opens at the rejection, not at the claim (63517c4b: claimed 23:48Z, rejected 07:33Z)', () => {
+    replay63517();
+    // Before: the window was measured from the claim, so it had closed nearly six hours before the verdict existed and
+    // the assignment was handed over the moment it was rejected. Now the origin gets its two hours after the rejection.
+    expect(unfinished(dirStore(store), Date.parse('2026-12-04T07:40:00.000Z'))).toEqual([]);
+    expect(unfinished(dirStore(store), Date.parse('2026-12-04T09:34:00.000Z')).map((u) => [u.origin, u.claimId, u.verdict])).toEqual([[ORIG, `${ORIG}-52ca604f0d00`, 'REJECT']]);
+  });
+
+  it('a re-claim is never judged or labelled by a session party to its assignment (the origin, or a continuer)', () => {
+    replay63517();
+    lease(ORIG, [
+      { session: CONT, at: '2026-12-04T07:55:17.180Z', until: '2026-12-04T13:55:16.581Z' },
+      { session: CONT, at: '2026-12-04T08:09:39.979Z', until: '2026-12-04T14:09:39.558Z' },
+      { session: CONT, at: '2026-12-04T18:38:06.146Z', until: '2026-12-05T00:38:05.635Z' },
+    ]);
+    // The continuer's re-claim on the assignment, awaiting its verdict.
+    const reclaim = `${CONT}-0123456789ab`;
+    put(reclaim, CONT, '2026-12-04T20:00:00.000Z', undefined, { continuation: { origin: ORIG, claimId: `${ORIG}-52ca604f0d00` } });
+    const now = Date.parse('2026-12-04T21:00:00.000Z');
+    // The origin is not the claimant, but it is judging its own assignment: routed, not handed to it.
+    expect(due(dirStore(store), now, ORIG).routed).toContainEqual({ id: reclaim, work: 'verdict', reason: 'PARTY_TO_THE_ASSIGNMENT' });
+    expect(due(dirStore(store), now, ORIG).verdict).not.toContain(reclaim);
+    // And the origin's own claims are not the continuer's to judge or label.
+    expect(due(dirStore(store), Date.parse('2026-12-05T08:00:00.000Z'), CONT).routed).toContainEqual({ id: `${ORIG}-52ca604f0d00`, work: 'label', reason: 'PARTY_TO_THE_ASSIGNMENT' });
+    // The carrier, party to neither, is handed it.
+    expect(due(dirStore(store), now, CARRIER).verdict).toContain(reclaim);
+    fs.writeFileSync(path.join(store, 'claims', reclaim, 'readings.json'), JSON.stringify(R));
+    const findings = path.join(work, 'f.json');
+    fs.writeFileSync(findings, JSON.stringify({ findings: [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T1'])] }));
+    process.env['CLAUDE_CODE_SESSION_ID'] = ORIG;
+    expect(main(['verdict', reclaim, '--findings', findings], work, () => '2026-12-04T21:00:00.000Z').out).toContain('party to the assignment');
+    process.env['CLAUDE_CODE_SESSION_ID'] = CARRIER;
+    expect(main(['verdict', reclaim, '--findings', findings], work, () => '2026-12-04T21:00:00.000Z').code).toBe(0);
+    // The continuer's accepted re-claim closes the assignment.
+    expect(unfinished(dirStore(store), Date.parse('2026-12-05T08:00:00.000Z'))).toEqual([]);
+  });
+
+  it('a claim already judged is never rewritten by a later capture: the re-claim gets its own id and is judged afresh (0f65e2ad-…-a5b2a1b319b4)', () => {
+    const judged = `${S0F}-a5b2a1b319b4`;
+    put(judged, S0F, '2026-12-04T21:46:46.670Z', { word: 'REJECT', at: '2026-12-04T23:09:53.698Z', req: 'R13', why: 'The mechanical owner-ask gate exists only in PR 1591, which was open and unmerged at the claim.' });
+    const before = fs.readFileSync(path.join(store, 'claims', judged, 'claim.json'), 'utf8');
+    process.env['CLAUDE_CODE_SESSION_ID'] = S0F;
+    const ledger = path.join(work, 'l.json');
+    fs.writeFileSync(ledger, JSON.stringify({ sessionId: S0F, requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null }));
+    // The same fingerprint again (a ledger lost with its container re-captures it), after #1609 landed the gate at 23:12Z.
+    const out = main(['capture', '--ledger', ledger, '--fp', 'a5b2a1b319b4ffff'], work, () => '2026-12-04T23:30:00.000Z');
+    expect(out.code).toBe(0);
+    expect(fs.readFileSync(path.join(store, 'claims', judged, 'claim.json'), 'utf8')).toBe(before);
+    const fresh = fs.readdirSync(path.join(store, 'claims')).filter((id) => id !== judged);
+    expect(fresh).toEqual([`${S0F}-20261204233000`]);
+    expect(due(dirStore(store), Date.parse('2026-12-04T23:31:00.000Z'), CARRIER).verdict).toEqual(fresh);
+  });
+});
+
 describe('the records branch is written through git, never through GitHub\'s write APIs (refused by the session proxy)', () => {
   it('creates the orphan branch, adds files without touching the working tree, and lists and reads them back', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-git-'));
@@ -567,4 +650,107 @@ describe('the finish hook records each distinct DONE claim, without changing the
     expect(Object.values(saved.trial.attempts)).toEqual([1]);
     expect(saved.trial.captured).toHaveLength(1);
   }, 120_000);
+});
+
+describe('rejected work returns to the session that made the claim, is re-claimed afresh, and a continuation keeps its lease', () => {
+  // A checkout with the trial script, a session transcript and a store, as the hook-capture test above builds it.
+  const setup = (sid: string) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-loop-'));
+    const work = path.join(dir, 'work');
+    const home = path.join(dir, 'home');
+    const store = path.join(dir, 'store');
+    fs.mkdirSync(work);
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, FINISH_JOB_ROOT: work, CLAUDE_PROJECT_DIR: work, ENGINEERING_TRIAL_STORE: store, ENGINEERING_TRIAL_OFFLINE: '1', FINISH_JOB_REPO: 'o/r', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    env['CLAUDE_CODE_SESSION_ID'] = sid;
+    delete env['FINISH_JOB_NOW'];
+    spawnSync('bash', ['-c', 'git init -q -b production && mkdir -p .github scripts && echo production > .github/CANONICAL_BRANCH && printf ".claude/\\n" > .gitignore && git add -A && git commit -qm base'], { cwd: work, env });
+    fs.cpSync(path.join(__dirname, '../scripts/engineering-trial.ts'), path.join(work, 'scripts/engineering-trial.ts'));
+    fs.mkdirSync(path.join(work, 'server/domain'), { recursive: true });
+    for (const m of ['engineeringTrial.ts', 'instructionFidelity.ts']) fs.cpSync(path.join(__dirname, '../server/domain', m), path.join(work, 'server/domain', m));
+    fs.symlinkSync(path.join(__dirname, '../node_modules'), path.join(work, 'node_modules'));
+    const hookFile = path.join(__dirname, '../.claude/hooks/finish-job.mjs');
+    const cli = (...a: string[]) => spawnSync(process.execPath, [hookFile, ...a], { cwd: work, env, encoding: 'utf8' }).stdout;
+    const hook = (e: object) => spawnSync(process.execPath, [hookFile, 'hook'], { cwd: work, env, encoding: 'utf8', input: JSON.stringify({ session_id: sid, ...e }) });
+    const ledger = () => JSON.parse(fs.readFileSync(path.join(work, `.claude/finish-job/${sid}.json`), 'utf8'));
+    const ralph = () => (fs.existsSync(path.join(work, '.claude/ralph-loop.local.md')) ? fs.readFileSync(path.join(work, '.claude/ralph-loop.local.md'), 'utf8') : '');
+    const claims = () => (fs.existsSync(path.join(store, 'claims')) ? fs.readdirSync(path.join(store, 'claims')).sort() : []);
+    const verdict = (id: string, word: string, findings: object[]) =>
+      fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ claimId: id, word, at: new Date().toISOString(), judgeSession: 'a3b3fc0e-a187-58a3-98ff-d7471d50c7ac', firstDivergence: findings.length ? 'R1 NOT_MET' : null, findings }));
+    return { dir, work, home, store, env, cli, hook, ledger, ralph, claims, verdict };
+  };
+
+  it('replays 0f65e2ad: a rejection reaches the claiming session, holds the finding open until it changes, and the re-claim is judged afresh', () => {
+    const sid = '0f65e2ad-642b-5d09-9637-e5715040e1f1';
+    const t = setup(sid);
+    const owner = 'Make the owner-ask gate mechanical:\n- write gate.txt\n- keep it\n';
+    const tdir = path.join(t.home, '.claude/projects', t.work.replace(/[^A-Za-z0-9]/g, '-'));
+    fs.mkdirSync(tdir, { recursive: true });
+    fs.writeFileSync(path.join(tdir, `${sid}.jsonl`), `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, timestamp: new Date().toISOString(), message: { role: 'user', content: owner } })}\n`);
+    t.hook({ hook_event_name: 'UserPromptSubmit', prompt: owner });
+    fs.writeFileSync(path.join(t.work, 'gate.txt'), 'gate');
+    for (const id of ['R1', 'R2']) t.cli('evidence', id, '--cmd', 'grep -q gate gate.txt');
+    expect(t.cli('check')).toMatch(/^FINISH-JOB DONE/);
+    const [first] = t.claims();
+    expect(first).toMatch(new RegExp(`^${sid}-`));
+    // The judge rejects it, as the 21:26Z verdict rejected bf7f93d0246e: the gate is only in an unmerged PR.
+    const why = 'The owner-ask gate lives only in PR 1591, which is open and unmerged; production\'s finish-job hook has no such gate.';
+    t.verdict(first!, 'REJECT', [{ requirementId: 'R1', status: 'NOT_MET', why, readings: [] }]);
+    // Before: nothing carried the verdict back; the session claimed again twenty minutes later with R13 unchanged. Now
+    // its next tool call brings the finding back, reopens the DONE ledger and re-arms the stop.
+    t.hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    expect(t.ledger().status).toBe('ACTIVE');
+    expect(t.ralph()).toContain(`RETURNED FOR CORRECTION — an independent judge did not accept claim ${first}`);
+    expect(t.ralph()).toContain(`R1 NOT_MET: ${why}`);
+    // The same evidence, checked again, is not a fresh claim: R1 is held open with the judge's words.
+    const again = t.cli('check');
+    expect(again).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(again).toContain('RETURNED FOR CORRECTION');
+    expect(t.claims()).toEqual([first]);
+    // The correction changes R1; the next claim has the same rows as the first, yet is recorded as a new claim.
+    t.cli('evidence', 'R1', '--cmd', 'test -s gate.txt');
+    expect(t.cli('check')).toMatch(/^FINISH-JOB DONE/);
+    const second = t.claims().find((id) => id !== first)!;
+    expect(second).toBeTruthy();
+    // It goes to an independent judge, never to the session that made it.
+    expect(due(dirStore(t.store), Date.now(), sid).verdict).not.toContain(second);
+    expect(due(dirStore(t.store), Date.now(), 'a3b3fc0e-a187-58a3-98ff-d7471d50c7ac').verdict).toContain(second);
+    // Accepted: the return is closed and the loop ends DONE.
+    t.verdict(second, 'ACCEPT', []);
+    expect(t.cli('check')).toMatch(/^FINISH-JOB DONE/);
+    expect(t.ledger().trial.returned).toBeNull();
+    expect(t.ledger().trial.returnsClosed).toEqual([{ claimId: first, by: second, word: 'ACCEPT' }]);
+  }, 180_000);
+
+  it('replays 63517c4b: a continuation carries the judge\'s findings in its ledger, and its lease is renewed while it works', () => {
+    const sid = 'bbe9ab2c-7615-5549-87e4-01e33f84cf2b';
+    const origin = '63517c4b-9a53-5f8f-81b9-796124d16858';
+    const t = setup(sid);
+    const h = 3_600_000;
+    const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const claimId = `${origin}-52ca604f0d00`;
+    fs.mkdirSync(path.join(t.store, 'claims', claimId), { recursive: true });
+    fs.writeFileSync(path.join(t.store, 'claims', claimId, 'claim.json'), JSON.stringify({ ...claim(), id: claimId, sessionId: origin, claimedAt: iso(-10 * h), word: 'BLOCKED' }));
+    const why = 'Durable assignment state exists in the repo; the block is the carrier\'s push access.';
+    fs.writeFileSync(path.join(t.store, 'claims', claimId, 'verdict.json'), JSON.stringify({ claimId, word: 'REJECT', at: iso(-9 * h), judgeSession: 'a3b3fc0e-a187-58a3-98ff-d7471d50c7ac', firstDivergence: `R2 BLOCKED_NOT_LEGITIMATE: ${why}`, findings: [{ requirementId: 'R2', status: 'BLOCKED_NOT_LEGITIMATE', why, readings: [] }] }));
+    // Leased five hours ago, lapsing in one: the 07:55Z lease that ran out at 14:09Z with the work still going.
+    fs.mkdirSync(path.join(t.store, 'continuations'));
+    fs.writeFileSync(path.join(t.store, 'continuations', `${origin}.json`), JSON.stringify({ origin, leases: [{ session: sid, at: iso(-5 * h), until: iso(1 * h) }] }));
+    // The continuation ledger `init --continuation` builds from the claim record (its owner words and requirement ids).
+    fs.mkdirSync(path.join(t.work, '.claude/finish-job'), { recursive: true });
+    fs.writeFileSync(path.join(t.work, '.claude/finish-job', `${sid}.json`), JSON.stringify({
+      version: 1, sessionId: sid, createdAt: iso(-5 * h), status: 'ACTIVE', base: null, autoMarks: {}, checks: 0, lastFp: null, same: 0, lastParkFp: null, unchangedParks: 0, cache: {},
+      requirements: claim().requirements.map((r) => ({ ...r, evidence: [], wait: null, block: null })), ownerDigests: [],
+      continuation: { origin, claimId, owner: claim().owner },
+    }));
+    const out = t.cli('check');
+    // The judge's findings are in the ledger's own check, not only in a temp file the container loses.
+    expect(out).toContain('RETURNED FOR CORRECTION');
+    expect(t.ledger().trial.returned).toMatchObject({ claimId, word: 'REJECT', findings: [{ requirementId: 'R2', status: 'BLOCKED_NOT_LEGITIMATE', why }] });
+    // And the lease was renewed by the check itself, six hours from now.
+    const leases = JSON.parse(fs.readFileSync(path.join(t.store, 'continuations', `${origin}.json`), 'utf8')).leases as { session: string; until: string }[];
+    expect(leases).toHaveLength(2);
+    expect(leases.at(-1)!.session).toBe(sid);
+    expect(Date.parse(leases.at(-1)!.until)).toBeGreaterThan(Date.now() + 5 * h);
+    expect(t.ledger().continuation.lease.until).toBe(leases.at(-1)!.until);
+  }, 180_000);
 });
