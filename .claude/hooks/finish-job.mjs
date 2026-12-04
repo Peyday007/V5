@@ -48,6 +48,8 @@ import { humanMessages } from './restore-objective.mjs';
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
 // CODEOWNERS semantics, the same ones the merge judge applies.
 import { protectedFiles } from '../../scripts/merge-judge.mjs';
+// What an owner ask may name (rule 11), shared with the engineering connector's blocker policy.
+import { AUTH_FAILURE, citedRuns, dependsOn, ownerAskFindings } from '../../server/domain/ownerAsk.ts';
 
 export const RALPH_FILE = '.claude/ralph-loop.local.md';
 export const LEDGER_DIR = '.claude/finish-job';
@@ -561,6 +563,61 @@ export function ownerRequestGate(l, g) {
     : { pr: pr.number, ok: true, detail: `owner request verified for PR #${pr.number}: owner-only ${ownerOnly.join(', ')}; ${notes.join('; ')}` };
 }
 
+/** Whether a run the ask cites failed, and one of its failed jobs' logs shows a credential refused. */
+function forgeShowsAuthFailure(g, text) {
+  if (!g.slug) return false;
+  for (const id of citedRuns(text)) {
+    if (gh(`repos/${g.slug}/actions/runs/${id}`)?.conclusion !== 'failure') continue;
+    const jobs = gh(`repos/${g.slug}/actions/runs/${id}/jobs`)?.jobs ?? [];
+    for (const job of jobs.filter((j) => j?.conclusion === 'failure')) {
+      if (AUTH_FAILURE.test(run('gh', ['api', `repos/${g.slug}/actions/jobs/${job.id}/logs`], { timeout: 30_000 }).out)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The owner-ask gate outside a pull request (owner's objective, 2026-12-04: "Eliminate unnecessary owner intervention,
+ * avoidable handoffs, repeated approval requests, and externalization of operational responsibility"). `ownerRequestGate`
+ * judges an ask to land this branch's open pull request; every other MISSING_AUTHORITY was honoured on its words, and the
+ * claim trial rejected all of them (claims 0f65e2ad-*, 63517c4b-*): a merge with no pull request the gate could judge, a
+ * "401-shaped" token fault the forge contradicted, a Settings change to a scheduled carrier's environment, an acceptance
+ * rule to decide. The reason it is not the owner's, or null when it is a privilege only the owner holds. A merge is left
+ * to `ownerRequestGate` while one is open; a credential fault stands only on a cited run whose log shows it; a block that
+ * defers to another requirement ("needs R1") is as good as that requirement's.
+ */
+export function ownerAskRefusal(l, detail, gate, g, seen = new Set()) {
+  const reasons = [];
+  for (const f of ownerAskFindings(detail)) {
+    if (f.kind === 'LANDING' && gate()) continue;
+    if (f.kind === 'CREDENTIAL_CLAIM' && forgeShowsAuthFailure(g, detail)) continue;
+    reasons.push(`${f.kind} ("${f.matched}"): ${f.reason}`);
+  }
+  for (const id of dependsOn(detail)) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const dep = l.requirements.find((r) => r.id === id);
+    if (dep?.block?.code !== 'MISSING_AUTHORITY') continue;
+    const why = ownerAskRefusal(l, dep.block.detail, gate, g, seen);
+    if (why) reasons.push(`it defers to ${id}, which is not the owner's either`);
+  }
+  return reasons.length ? `RETURNED FOR CORRECTION — not an authority only the owner holds (CLAUDE.md rule 11): ${[...new Set(reasons)].join(' | ')}` : null;
+}
+
+/**
+ * One request to the owner, never several (CONSOLIDATED, outside a pull request too): the distinct asks behind the
+ * blocked rows, each once with every requirement it holds. The final report's YOU DO is exactly this and nothing else.
+ */
+export function ownerRequest(rows) {
+  const asks = new Map();
+  for (const r of rows.filter((x) => x.status === 'blocked')) {
+    const ask = r.detail.replace(/ \[owner request verified[^\]]*\]$/, '');
+    asks.set(ask, [...(asks.get(ask) ?? []), r.id]);
+  }
+  if (!asks.size) return null;
+  return [`OWNER REQUEST (one message; the final report's YOU DO is exactly this — never a merge, deploy, setting, scheduled task, branch, worker or decision):`, ...[...asks].map(([ask, ids]) => `  - ${short(ask, 300)} (${ids.join(', ')})`)].join('\n');
+}
+
 // ---------------------------------------------------------------- instruction fidelity
 
 /**
@@ -601,13 +658,18 @@ export function check(l, { fetch = true } = {}) {
   const ownerGate = () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate);
   const asksOwner = (mark) =>
     mark?.block?.code === 'MISSING_AUTHORITY' || (mark?.wait && /^pr[:\s]+#?\d+/i.test(mark.wait.wake) && Number(mark.wait.wake.match(/\d+/)[0]) === ownerGate()?.pr);
+  const refusals = new Map();
+  const askRefusal = (d) => (refusals.has(d) ? refusals.get(d) : refusals.set(d, ownerAskRefusal(l, d, ownerGate, g)).get(d));
   const judge = (id, text, results, mark) => {
     const ok = results.length > 0 && results.every((r) => r.ok);
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
     const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
+    const refused = !held && !ok && mark?.block?.code === 'MISSING_AUTHORITY' ? askRefusal(mark.block.detail) : null;
     if (held) {
       detail = ownerGate().detail;
+    } else if (refused) {
+      detail = refused;
     } else if (!ok && mark?.block) {
       status = 'blocked';
       detail = `${mark.block.code}: ${mark.block.detail}${mark.block.code === 'MISSING_AUTHORITY' && ownerGate()?.ok ? ` [${ownerGate().detail}]` : ''}`;
@@ -775,6 +837,8 @@ export function report(l, res) {
   }[res.word];
   const lines = [`FINISH-JOB ${res.word} — ${say}`];
   for (const r of res.rows) lines.push(`  [${r.status.toUpperCase().padEnd(7)}] ${r.id}: ${short(r.text, 70)} — ${short(r.detail, 200)}`);
+  const ask = ownerRequest(res.rows);
+  if (ask) lines.push(ask);
   const { cache, ...portable } = l;
   lines.push(`FINISH-JOB-LEDGER ${Buffer.from(JSON.stringify(portable)).toString('base64')}`);
   return lines.join('\n');
@@ -1552,6 +1616,13 @@ export function cli(argv) {
     mark.wait = { on: flags.on, wake: flags.wake, at: new Date().toISOString() };
   } else if (cmd === 'block') {
     if (!RULE11.includes(flags.code) || typeof flags.detail !== 'string') return fail(`block needs --code one of ${RULE11.join(', ')} and --detail.`);
+    if (flags.code === 'MISSING_AUTHORITY') {
+      // Refused where it is asked, not only at the next check: the session hears at once that the work is its own.
+      const g = gitInfo(false);
+      let gate;
+      const why = ownerAskRefusal(l, flags.detail, () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate), g);
+      if (why) return fail(`${why}. Not recorded: do it, or name only the secret, login, payment or admin permission the owner alone holds.`);
+    }
     mark.block = { code: flags.code, detail: flags.detail };
   } else if (cmd === 'withdraw') {
     // A proof attached by mistake (the wrong range, the wrong file) would hold the

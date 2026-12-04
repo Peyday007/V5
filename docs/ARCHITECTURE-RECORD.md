@@ -18236,3 +18236,16 @@ A judgment that did not happen is not one. The judge's sweep skipped any head it
 failed it reviewed with a "Not judged" comment, so the 16:03Z sweep of 2026-12-04, run on a rejected token, left 48
 pull requests that no later sweep would judge. A head whose only reviews are "Not judged" is judged again, up to three
 tries.
+
+**Outside a pull request, the ask is read too (owner's objective, 2026-12-04: "Eliminate unnecessary owner
+intervention, avoidable handoffs, repeated approval requests, and externalization of operational responsibility").**
+The gate above judged only an ask to land the session's open pull request; every other `MISSING_AUTHORITY` was honoured
+on its words, and the claim trial rejected all of them (claims `0f65e2ad-*`, `63517c4b-*`): a merge with no pull request
+to judge, a "401-shaped" token fault the forge did not show, a Settings change to a scheduled carrier's environment, an
+acceptance rule to decide. `server/domain/ownerAsk.ts` names those shapes (LANDING, CHORE, DECISION, SPECULATIVE,
+CREDENTIAL_CLAIM), and both owners apply it: the engineering connector's `classifyBlocker` refuses such a
+`MISSING_AUTHORITY` in its statement or remedy, and the finish-the-job checker (`ownerAskRefusal`) refuses it at `block`
+and reopens it at `check`. A merge is still left to the gate while a pull request is open; a credential fault stands
+only on a cited run whose failed job's log shows it refused; a block that defers to another ("needs R1") is as good as
+that one. What stands — a secret, login, payment or admin permission only the owner holds — is printed once, as one
+`OWNER REQUEST` the final report's YOU DO copies, never several. Replayed in `tests/ownerDependence.test.ts`.
