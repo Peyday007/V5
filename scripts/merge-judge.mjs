@@ -90,8 +90,14 @@ export function extractVerdict(result) {
 export const MARK = '<!-- merge-judge -->';
 
 /** True when the text carries any of these secret values (a review is public; Actions masking does not reach the API). */
+// A stored secret may carry a paste's line break that the credential in use does not (the judge step strips it), and
+// a serialized review spells a line break as `\n`: so each secret is looked for as stored and with whitespace removed.
 export function carriesSecret(text, secrets) {
-  return secrets.filter((x) => typeof x === 'string' && x.length >= 8).some((x) => text.includes(x));
+  return secrets
+    .filter((x) => typeof x === 'string')
+    .flatMap((x) => [x, x.replace(/\s+/g, '')])
+    .filter((x) => x.length >= 8)
+    .some((x) => text.includes(x));
 }
 
 export function reviewFor(v, protectedList, judgeOutcome) {

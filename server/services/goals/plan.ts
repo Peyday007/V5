@@ -1,3 +1,4 @@
+import { classifyInfraFailure } from '../../db/infra.ts';
 import type { GoalContract } from '../../domain/sessionPlanning.ts';
 /**
  * Whether Brain may recommend a plan for a goal — an evidence gate, not an
@@ -6197,6 +6198,13 @@ const lastInputs = new Map<string, string>();
  * early read, as `lastInputs` already does.
  */
 const lastReadAt = new Map<string, number>();
+/**
+ * When a goal's plan read last failed, in this process. With the durable
+ * GOAL_PLAN_DEGRADED "plan read" event, it holds a failing goal back for a
+ * refresh interval and puts it behind every goal not read since it failed, so
+ * one goal's failing read cannot take every pass's read (production 2026-12-04).
+ */
+const lastFailedAt = new Map<string, number>();
 
 /**
  * What a goal's plan is composed from, as one cheap reading: the project's
@@ -6321,6 +6329,7 @@ export function forgetGoalReadings(): void {
   lastTopUp.clear();
   lastInputs.clear();
   lastReadAt.clear();
+  lastFailedAt.clear();
   repairedGoals.clear();
   assessedAt.clear();
 }
@@ -7045,7 +7054,7 @@ export async function advanceGoalPlans(
    * pressure, so planning keeps progressing one goal at a time instead of being
    * shed (pressure.ts, `throttleUnderPressure`). Outcomes are still recorded.
    */
-  options: { maxReads?: number } = {},
+  options: { maxReads?: number; /** Tests only: the plan read, in place of `readGoalPlan`. */ readPlan?: typeof readGoalPlan } = {},
 ): Promise<{ read: number; outcomes: number; asked: number; constructed: number; researched: number; busy: boolean; onEvidence: number; resumed: number }> {
   /*
    * Least recently read first, and a goal never read before all of them.
@@ -7059,13 +7068,21 @@ export async function advanceGoalPlans(
    * Ordering by the last reading makes a pass that is cut short leave the
    * goals it just read, never the ones it has not.
    */
-  const goals = await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string }>(
-    `SELECT w.id, w.target_project_id, w.paused_at, w.due_at, w.execution_window_days, w.execution_started_at,
-            COALESCE((SELECT MAX(g.created_at) FROM goal_plan_readings g WHERE g.workstream_id = w.id), '') AS last_read_at
-       FROM workstreams w
-      WHERE w.target_metric IS NOT NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
-      ORDER BY last_read_at, w.created_at, w.id`,
-  );
+  const goals = (
+    await getDb().all<{ id: string; target_project_id: string | null; paused_at: string | null; due_at: string | null; execution_window_days: number | null; execution_started_at: string | null; last_read_at: string; last_failed_at: string }>(
+      `SELECT w.id, w.target_project_id, w.paused_at, w.due_at, w.execution_window_days, w.execution_started_at,
+              COALESCE((SELECT MAX(g.created_at) FROM goal_plan_readings g WHERE g.workstream_id = w.id), '') AS last_read_at,
+              COALESCE((SELECT MAX(e.created_at) FROM project_events e
+                         WHERE e.entity_type = 'workstream' AND e.entity_id = w.id AND e.event_type = 'GOAL_PLAN_DEGRADED'
+                           AND e.payload LIKE '%"stage":"plan read"%'), '') AS last_failed_at
+         FROM workstreams w
+        WHERE w.target_metric IS NOT NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL
+        ORDER BY last_read_at, w.created_at, w.id`,
+    )
+  )
+    .map((row) => ({ ...row, failedAt: Math.max(Date.parse(row.last_failed_at) || 0, lastFailedAt.get(row.id) ?? 0) }))
+    // A goal whose read failed goes behind every goal not read since (stable: ties keep the order above).
+    .sort((a, b) => Math.max(Date.parse(a.last_read_at) || 0, a.failedAt) - Math.max(Date.parse(b.last_read_at) || 0, b.failedAt));
   // The planning judge sweep runs under pressure too: it only cancels moot and moves stranded review/verification
   // items, and the continuation that also runs it is skipped while the database sheds (sessionPlanning.ts).
   {
@@ -7076,6 +7093,16 @@ export async function advanceGoalPlans(
   // owner's objective has no other planning path, so its session continuation runs here on the same clock: it queues
   // constructing the first revision (release 04 production evaluation, 2026-12-02; owner: "For a starter-plan request
   // with no new revenue target, support that request directly"). Deferred under pressure like the rest (§63).
+  const failed: string[] = [];
+  /*
+   * One goal's failing step is that goal's (second review of the 2026-12-04 fix): the continuation, the outcome
+   * record, the since/fingerprint reads and the read itself each ran unguarded, so a statement timeout in any of them
+   * ended the pass at whichever goal headed the order. A pool-wide failure still ends the pass (§63).
+   */
+  const ownFailure = (goalId: string, error: unknown): void => {
+    if (POOL_WIDE.has(classifyInfraFailure(error) ?? '')) throw error;
+    failed.push(`${goalId}: ${errorText(error).slice(0, 200)}`);
+  };
   if (options.maxReads === undefined) {
     const starters = await getDb().all<{ id: string }>(
       `SELECT w.id FROM workstreams w
@@ -7083,7 +7110,7 @@ export async function advanceGoalPlans(
           AND EXISTS (SELECT 1 FROM workstream_events e WHERE e.workstream_id = w.id AND e.kind = 'WORKSTREAM_OPENED' AND e.summary LIKE 'Created from the objective in words%')
         ORDER BY w.created_at, w.id`,
     );
-    for (const one of starters) await continueSessionPlanning(one.id, now);
+    for (const one of starters) await continueSessionPlanning(one.id, now).catch((error: unknown) => ownFailure(one.id, error));
   }
   // The planning session's continuation, on its own clock, for every live goal before any plan read: a held search
   // resumes when its condition clears. It ran inside the read loop below, so it waited behind every earlier goal's
@@ -7095,7 +7122,7 @@ export async function advanceGoalPlans(
       if (row.paused_at) continue;
       const due = effectiveDueAtOfRow(row, now);
       if (due !== null && Date.parse(due) <= now.getTime()) continue;
-      await continueSessionPlanning(row.id, now);
+      await continueSessionPlanning(row.id, now).catch((error: unknown) => ownFailure(row.id, error));
     }
   }
   let read = 0;
@@ -7118,177 +7145,212 @@ export async function advanceGoalPlans(
     let continued = 0;
     for (const row of turn) {
       if (continued >= THROTTLED_CONTINUATIONS) break;
-      if ((await continueSessionPlanning(row.id, now)) === 'RAN') continued += 1;
+      if ((await continueSessionPlanning(row.id, now).catch((error: unknown) => (ownFailure(row.id, error), null))) === 'RAN') continued += 1;
     }
   }
   for (const row of goals) {
-    const { id, target_project_id: projectId, paused_at: pausedAt } = row;
-    // Before commercial execution starts the deadline is a full window away, never past (§119).
-    const dueAt = effectiveDueAtOfRow(row, now);
-    if (await recordGoalOutcome(id, now)) {
-      outcomes += 1;
-      // A new outcome invalidates the held reading: the next read decides by the continuation rule whether the
-      // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
-      lastReadings.delete(id);
-    }
-    // A paused goal keeps its outcome on the record and spends nothing: no
-    // re-read, no search round, no construction (an operator PAUSE must stop
-    // the planning and discovery spend, not only the queue's priority).
-    if (pausedAt) continue;
-    // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
-    // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
-    // (The planning session's continuation ran for every goal before this loop: see above.)
-    /*
-     * A goal with no route and a last route ask that yielded none is asked
-     * again on any pass, whatever this pass reads or widens. The ask was armed
-     * only from `widenGoalSearch`, which runs only after a read that wants more
-     * openings or a top-up with spare surfaces and a reading held in this
-     * process — so after a restart, under a read cap or while the scenario slot
-     * was busy, nothing armed it. Production, 2026-11-25: a goal whose ask
-     * failed at 04:07 had none recorded by 06:50, 40 minutes after a deploy.
-     * In the background and bounded by the goal's own record (`routeAskDue`).
-     */
-    {
-      const heldNow = lastReadings.get(id);
-      if (heldNow?.acceptance.status !== 'ACCEPTED' && !heldNow?.target.achieved) {
-        armRouteProposal(id, heldNow?.considered.map((one) => one.title) ?? [], now, {}, { retryOnly: true });
+    try {
+      const { id, target_project_id: projectId, paused_at: pausedAt } = row;
+      // Before commercial execution starts the deadline is a full window away, never past (§119).
+      const dueAt = effectiveDueAtOfRow(row, now);
+      if (await recordGoalOutcome(id, now)) {
+        outcomes += 1;
+        // A new outcome invalidates the held reading: the next read decides by the continuation rule whether the
+        // search continues — a missed goal stops (C-10); an achieved one with its window open keeps working (S-0199).
+        lastReadings.delete(id);
       }
-    }
-    if (options.maxReads !== undefined && read >= options.maxReads) continue;
-    const last = await getDb().get<{ at: string | null }>(
-      `SELECT MAX(created_at) AS at FROM goal_plan_readings WHERE workstream_id = ?`,
-      [id],
-    );
-    const lastRun = await getDb().get<{ at: string | null }>(
-      `SELECT MAX(r.started_at) AS at FROM scenario_runs r JOIN goal_plan_readings g ON g.scenario_model_id = r.model_id WHERE g.workstream_id = ?`,
-      [id],
-    );
-    const since = Math.max(
-      [last?.at, lastRun?.at].filter((one): one is string => !!one).reduce((max, at) => Math.max(max, Date.parse(at)), 0),
-      lastReadAt.get(id) ?? 0,
-    );
-    const fingerprint = async (): Promise<string | null> => (projectId ? planInputsFingerprint(projectId, id) : null);
-    const inputs = since && now.getTime() - since >= PLAN_EVIDENCE_FLOOR_MS && now.getTime() - since < PLAN_REFRESH_MS ? await fingerprint() : null;
-    const repaired = repairedGoals.get(id);
-    const floor = floorRequests.get(id);
-    let due = busy
-      ? null
-      : repaired !== undefined
-        ? 'REPAIRED'
-        : (planDue({ now: now.getTime(), since, inputs, lastInputs: lastInputs.get(id) }) ?? (floor !== undefined && !lastReadings.has(id) ? 'FLOOR' : null));
-    // A goal arithmetic rules out (C-10) is not re-read on the clock alone: only a change to its terms or inputs can change that.
-    const held = lastReadings.get(id);
-    if (due === 'REFRESH' && held?.acceptance.status === 'NOT_SUPPORTED' && projectId && (await fingerprint()) === lastInputs.get(id)) due = null;
-    if (!due) {
-      // A protected research floor nothing serves: widen once from the reading held, whatever the top-up cadence says.
-      if (floor !== undefined && held) {
-        floorRequests.delete(id);
-        const more = await widenGoalSearch(id, held, now, Math.max(0, await cashSpareSurfaces(held.target.projectId)));
-        asked += more.asked;
-        constructed += more.constructed;
-        researched += more.researched;
-        await recordFloorWidening(id, floor, more);
-        continue;
+      // A paused goal keeps its outcome on the record and spends nothing: no
+      // re-read, no search round, no construction (an operator PAUSE must stop
+      // the planning and discovery spend, not only the queue's priority).
+      if (pausedAt) continue;
+      // The planning session's continuation, on its own clock: a held search resumes when its condition clears. Deferred
+      // under database pressure like every other optional pass (§63), and never past the deadline (C-10).
+      // (The planning session's continuation ran for every goal before this loop: see above.)
+      /*
+       * A goal with no route and a last route ask that yielded none is asked
+       * again on any pass, whatever this pass reads or widens. The ask was armed
+       * only from `widenGoalSearch`, which runs only after a read that wants more
+       * openings or a top-up with spare surfaces and a reading held in this
+       * process — so after a restart, under a read cap or while the scenario slot
+       * was busy, nothing armed it. Production, 2026-11-25: a goal whose ask
+       * failed at 04:07 had none recorded by 06:50, 40 minutes after a deploy.
+       * In the background and bounded by the goal's own record (`routeAskDue`).
+       */
+      {
+        const heldNow = lastReadings.get(id);
+        if (heldNow?.acceptance.status !== 'ACCEPTED' && !heldNow?.target.achieved) {
+          armRouteProposal(id, heldNow?.considered.map((one) => one.title) ?? [], now, {}, { retryOnly: true });
+        }
       }
-      // Not due for a re-read; top the search up if the fleet has room for it — never past the deadline (C-10).
-      const toppedUp = lastTopUp.get(id) ?? 0;
-      const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
-      if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
-        lastTopUp.set(id, now.getTime());
-        const spare = await cashSpareSurfaces(held.target.projectId);
-        if (spare > 0) {
-          const more = await widenGoalSearch(id, held, now, spare);
+      if (options.maxReads !== undefined && read >= options.maxReads) continue;
+      const last = await getDb().get<{ at: string | null }>(
+        `SELECT MAX(created_at) AS at FROM goal_plan_readings WHERE workstream_id = ?`,
+        [id],
+      );
+      const lastRun = await getDb().get<{ at: string | null }>(
+        `SELECT MAX(r.started_at) AS at FROM scenario_runs r JOIN goal_plan_readings g ON g.scenario_model_id = r.model_id WHERE g.workstream_id = ?`,
+        [id],
+      );
+      const since = Math.max(
+        [last?.at, lastRun?.at].filter((one): one is string => !!one).reduce((max, at) => Math.max(max, Date.parse(at)), 0),
+        lastReadAt.get(id) ?? 0,
+      );
+      const fingerprint = async (): Promise<string | null> => (projectId ? planInputsFingerprint(projectId, id) : null);
+      const inputs = since && now.getTime() - since >= PLAN_EVIDENCE_FLOOR_MS && now.getTime() - since < PLAN_REFRESH_MS ? await fingerprint() : null;
+      const repaired = repairedGoals.get(id);
+      const floor = floorRequests.get(id);
+      let due = busy
+        ? null
+        : repaired !== undefined
+          ? 'REPAIRED'
+          : (planDue({ now: now.getTime(), since, inputs, lastInputs: lastInputs.get(id) }) ?? (floor !== undefined && !lastReadings.has(id) ? 'FLOOR' : null));
+      // A goal arithmetic rules out (C-10) is not re-read on the clock alone: only a change to its terms or inputs can change that.
+      const held = lastReadings.get(id);
+      if (due === 'REFRESH' && held?.acceptance.status === 'NOT_SUPPORTED' && projectId && (await fingerprint()) === lastInputs.get(id)) due = null;
+      // A read that failed holds the goal back a refresh interval, whatever its inputs say and across a restart (the
+      // failure is on the record): new evidence alone re-read it two minutes later, so under pressure, one read per
+      // pass, the failing goal took every read (review of the 2026-12-04 fix). A repair clears it at once.
+      if (due !== 'REPAIRED' && row.failedAt > (Date.parse(last?.at ?? '') || 0) && now.getTime() - row.failedAt < PLAN_REFRESH_MS) due = null;
+      if (!due) {
+        // A protected research floor nothing serves: widen once from the reading held, whatever the top-up cadence says.
+        if (floor !== undefined && held) {
+          floorRequests.delete(id);
+          const more = await widenGoalSearch(id, held, now, Math.max(0, await cashSpareSurfaces(held.target.projectId)));
           asked += more.asked;
           constructed += more.constructed;
           researched += more.researched;
+          await recordFloorWidening(id, floor, more);
+          continue;
         }
-      }
-      continue;
-    }
-    // What a new opening moves, as it stood when this read began (`inputsTakenOver`).
-    const before = inputs ?? (await fingerprint());
-    let reading: PlanReading | null;
-    try {
-      reading = await readGoalPlan({ goalId: id, now, persist: true });
-      read += 1;
-      lastReadAt.set(id, now.getTime());
-      if (due === 'EVIDENCE') onEvidence += 1;
-      if (due === 'REPAIRED') {
-        repairedGoals.delete(id);
-        resumed += 1;
-        await recordWorkstreamEvent({
-          workstreamId: id,
-          kind: 'GOAL_RESUMED_AFTER_REPAIR',
-          summary: `The capability check cleared ${repaired}; the plan was read at once (${reading?.verdict ?? 'no reading'}).`.slice(0, 400),
-          detail: { cleared: repaired, verdict: reading?.verdict ?? null, needsMoreOpenings: reading?.needsMoreOpenings ?? null },
-          actorRef: 'BRAIN',
-        });
-      }
-    } catch (error) {
-      // The process's one scenario slot is taken: this goal waits for the next
-      // pass, and every other goal still records outcomes and tops up its search.
-      if (error instanceof ScenarioBusyError) {
-        busy = true;
+        // Not due for a re-read; top the search up if the fleet has room for it — never past the deadline (C-10).
+        const toppedUp = lastTopUp.get(id) ?? 0;
+        const pastDue = dueAt !== null && Date.parse(dueAt) <= now.getTime();
+        if (held?.needsMoreOpenings && !pastDue && now.getTime() - toppedUp >= GOAL_TOP_UP_MS) {
+          lastTopUp.set(id, now.getTime());
+          const spare = await cashSpareSurfaces(held.target.projectId);
+          if (spare > 0) {
+            const more = await widenGoalSearch(id, held, now, spare);
+            asked += more.asked;
+            constructed += more.constructed;
+            researched += more.researched;
+          }
+        }
         continue;
       }
-      throw error;
-    }
-    if (reading) lastReadings.set(id, reading);
-    else lastReadings.delete(id);
-    // An accepted plan that Hermes has challenged and adopted is told to the owner now (planReady.ts).
-    if (reading?.acceptance.status === 'ACCEPTED') {
-      const { notifyPlanReady } = await import('./planReady.ts');
-      await notifyPlanReady(id, reading).catch((error: unknown) => console.warn(`plan-ready notice: ${String((error as Error)?.message ?? error)}`));
-    }
-    // What the portfolio could not establish is sent, not only listed (review F2-2):
-    // decision unknowns to research or an authorized action, missing history to research.
-    // Keyed per goal, opening and unknown, so a re-read raises nothing new.
-    // Reaching the target does not end this: the threshold is a minimum, and the continuation rule decides (S-0199).
-    // A goal with no portfolio still sends its unpriced populations' price questions (production, 2026-11-19).
-    if (reading?.needsMoreOpenings && (reading.portfolio || reading.unpriced?.length)) {
+      // What a new opening moves, as it stood when this read began (`inputsTakenOver`).
+      const before = inputs ?? (await fingerprint());
+      let reading: PlanReading | null;
       try {
-        await sendPortfolioNeeds({ goalId: id, projectId: reading.target.projectId, portfolio: reading.portfolio, unpriced: reading.unpriced ?? null });
+        reading = await (options.readPlan ?? readGoalPlan)({ goalId: id, now, persist: true });
+        read += 1;
+        lastReadAt.set(id, now.getTime());
+        if (due === 'EVIDENCE') onEvidence += 1;
+        if (due === 'REPAIRED') {
+          repairedGoals.delete(id);
+          resumed += 1;
+          await recordWorkstreamEvent({
+            workstreamId: id,
+            kind: 'GOAL_RESUMED_AFTER_REPAIR',
+            summary: `The capability check cleared ${repaired}; the plan was read at once (${reading?.verdict ?? 'no reading'}).`.slice(0, 400),
+            detail: { cleared: repaired, verdict: reading?.verdict ?? null, needsMoreOpenings: reading?.needsMoreOpenings ?? null },
+            actorRef: 'BRAIN',
+          });
+        }
       } catch (error) {
-        console.warn(`goal ${id}: sending the portfolio's needs failed: ${String((error as Error)?.message ?? error)}`);
-        await recordDegraded(id, reading.target.projectId, [`portfolio needs: ${errorText(error)}`]);
+        // The process's one scenario slot is taken: this goal waits for the next
+        // pass, and every other goal still records outcomes and tops up its search.
+        if (error instanceof ScenarioBusyError) {
+          busy = true;
+          continue;
+        }
+        /*
+         * One goal's failed read is that goal's, not every goal's (production 2026-12-04: no goal had a plan
+         * recomputed after 10:26Z, and wst_2e937999's stored plan stood at 06:07Z while its live read concluded
+         * otherwise). Rethrowing here ended the pass at the failing goal, and because the pass orders goals by their
+         * last stored reading — which a failed read never moves — the same goal headed the next pass and every goal
+         * behind it starved. A database that cannot answer, or a pool with no connection to give, still ends the pass; anything else is recorded on the goal
+         * (GOAL_PLAN_DEGRADED), the goal is held back a refresh interval and goes behind the others, counts against this pass's read
+         * cap, and the pass goes on. The failures are reported once the other goals have been read.
+         */
+        ownFailure(id, error);
+        read += 1;
+        lastFailedAt.set(id, now.getTime());
+        if (projectId) await recordDegraded(id, projectId, [`plan read: ${errorText(error)}`]).catch(() => 0);
+        continue;
       }
-    }
-    // The adopted plan's own questions (C-9): the conditions it needs and rests on, keyed per goal and condition.
-    if (reading?.needsMoreOpenings && reading.researchPriority.length > 0) {
-      try {
-        await sendPlanQuestions({ goalId: id, projectId: reading.target.projectId, priority: reading.researchPriority });
-      } catch (error) {
-        await recordDegraded(id, reading.target.projectId, [`plan questions: ${errorText(error)}`]);
+      if (reading) lastReadings.set(id, reading);
+      else lastReadings.delete(id);
+      // An accepted plan that Hermes has challenged and adopted is told to the owner now (planReady.ts).
+      if (reading?.acceptance.status === 'ACCEPTED') {
+        const { notifyPlanReady } = await import('./planReady.ts');
+        await notifyPlanReady(id, reading).catch((error: unknown) => console.warn(`plan-ready notice: ${String((error as Error)?.message ?? error)}`));
       }
-    }
-    // The investment committee's disputes and, on a final plan, its specialist questions (§117), keyed per goal and subject.
-    if (reading?.committee) {
-      try {
-        await sendCommitteeNeeds({ goalId: id, projectId: reading.target.projectId, committee: reading.committee });
-      } catch (error) {
-        await recordDegraded(id, reading.target.projectId, [`committee questions: ${errorText(error)}`]);
+      // What the portfolio could not establish is sent, not only listed (review F2-2):
+      // decision unknowns to research or an authorized action, missing history to research.
+      // Keyed per goal, opening and unknown, so a re-read raises nothing new.
+      // Reaching the target does not end this: the threshold is a minimum, and the continuation rule decides (S-0199).
+      // A goal with no portfolio still sends its unpriced populations' price questions (production, 2026-11-19).
+      if (reading?.needsMoreOpenings && (reading.portfolio || reading.unpriced?.length)) {
+        try {
+          await sendPortfolioNeeds({ goalId: id, projectId: reading.target.projectId, portfolio: reading.portfolio, unpriced: reading.unpriced ?? null });
+        } catch (error) {
+          console.warn(`goal ${id}: sending the portfolio's needs failed: ${String((error as Error)?.message ?? error)}`);
+          await recordDegraded(id, reading.target.projectId, [`portfolio needs: ${errorText(error)}`]);
+        }
       }
-    }
-    // What Brain holds cannot reach the goal however it is combined: look for
-    // more, through the same discovery every bucket uses, instead of reading
-    // the same openings again in thirty minutes.
-    if (reading && (reading.needsMoreOpenings || floor !== undefined)) {
-      const spare = await cashSpareSurfaces(reading.target.projectId);
-      const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
-      asked += more.asked;
-      constructed += more.constructed;
-      researched += more.researched;
-      if (floor !== undefined) {
-        floorRequests.delete(id);
-        await recordFloorWidening(id, floor, more);
+      // The adopted plan's own questions (C-9): the conditions it needs and rests on, keyed per goal and condition.
+      if (reading?.needsMoreOpenings && reading.researchPriority.length > 0) {
+        try {
+          await sendPlanQuestions({ goalId: id, projectId: reading.target.projectId, priority: reading.researchPriority });
+        } catch (error) {
+          await recordDegraded(id, reading.target.projectId, [`plan questions: ${errorText(error)}`]);
+        }
       }
+      // The investment committee's disputes and, on a final plan, its specialist questions (§117), keyed per goal and subject.
+      if (reading?.committee) {
+        try {
+          await sendCommitteeNeeds({ goalId: id, projectId: reading.target.projectId, committee: reading.committee });
+        } catch (error) {
+          await recordDegraded(id, reading.target.projectId, [`committee questions: ${errorText(error)}`]);
+        }
+      }
+      // What Brain holds cannot reach the goal however it is combined: look for
+      // more, through the same discovery every bucket uses, instead of reading
+      // the same openings again in thirty minutes.
+      if (reading && (reading.needsMoreOpenings || floor !== undefined)) {
+        const spare = await cashSpareSurfaces(reading.target.projectId);
+        const more = await widenGoalSearch(id, reading, now, Math.max(0, spare));
+        asked += more.asked;
+        constructed += more.constructed;
+        researched += more.researched;
+        if (floor !== undefined) {
+          floorRequests.delete(id);
+          await recordFloorWidening(id, floor, more);
+        }
+      }
+      // Taken after this pass's own writes (the research it started on openings
+      // touches their rows), so only what arrives from elsewhere reads as new —
+      // and an opening filed while the plan was being read is not folded in
+      // (`inputsTakenOver`): the reading never saw it, so the next pass reads it.
+      const after = await fingerprint();
+      if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
+    } catch (error) {
+      ownFailure(row.id, error);
+      // On the goal's own record too, not only in the pass failure (third review). The read's own failure is recorded
+      // where it happens, with its backoff; this one is a step around it, so the read is not held back for it.
+      if (row.target_project_id) await recordDegraded(row.id, row.target_project_id, [`plan pass: ${errorText(error)}`]).catch(() => 0);
     }
-    // Taken after this pass's own writes (the research it started on openings
-    // touches their rows), so only what arrives from elsewhere reads as new —
-    // and an opening filed while the plan was being read is not folded in
-    // (`inputsTakenOver`): the reading never saw it, so the next pass reads it.
-    const after = await fingerprint();
-    if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
   }
+  // Still a pass failure on the Russell cycle row, now after every other goal was read rather than instead of it.
+  if (failed.length > 0) throw new GoalReadsFailedError(`goal plan pass failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
   return { read, outcomes, asked, constructed, researched, busy, onEvidence, resumed };
 }
+
+/**
+ * The infrastructure failures that are the database's or the pool's, not one goal's: no other goal's read can
+ * succeed either, and under pool exhaustion every further read only queues more demand on it (§63).
+ */
+const POOL_WIDE = new Set<string>(['DATABASE_UNAVAILABLE', 'CONNECTION_LOST', 'POOLER_REFUSED', 'POOL_CHECKOUT_TIMEOUT', 'POOLER_CHECKOUT_TIMEOUT']);
+
+/** Some goals' plan reads failed in a pass that read every other goal: theirs, not the pass's, so planning beside it still runs. */
+export class GoalReadsFailedError extends Error {}

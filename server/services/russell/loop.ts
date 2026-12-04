@@ -196,7 +196,7 @@ import { runDesignKernel } from '../design/kernel.ts';
 import { advanceCapabilityPackets } from '../realize/advance.ts';
 import { advanceGoals, type GoalTickReport } from '../goals/tick.ts';
 import { activateGoalSprints } from './goalSprint.ts';
-import { advanceGoalPlans } from '../goals/plan.ts';
+import { advanceGoalPlans, GoalReadsFailedError } from '../goals/plan.ts';
 import { advanceObjectivePlans } from '../goals/objectivePlan.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
@@ -4178,10 +4178,19 @@ export function afterBootGrace(name: string, work: () => void, staggerMs = 0): v
 export function startGoalPlans(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   run: (options: { maxReads?: number }) => Promise<unknown> = async (options) => {
-    await advanceGoalPlans(new Date(), options);
+    // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
+    // failure is still the pass's on the cycle row. Anything else ends the pass as before.
+    const failure = await advanceGoalPlans(new Date(), options).then(
+      () => null,
+      (error: unknown) => {
+        if (error instanceof GoalReadsFailedError) return error;
+        throw error;
+      },
+    );
     // Goals with no cash target are planned beside them (planning recovery G-1), but not while the pass is
     // throttled under pressure: model calls of up to a minute each would hold the next cash read (review F9).
     if (options.maxReads === undefined) await advanceObjectivePlans();
+    if (failure) throw failure;
   },
 ): void {
   if (goalPlansFailure) {

@@ -265,7 +265,7 @@ export interface MeterItem {
   attempts: number;
   workerId: string | null;
   failure: string | null;
-  /** Every lease the item had (bin_events): claim time, end time and the held duration when recorded. */
+  /** Every lease the item had (work_leases): claim time, end time (expiry for a lapsed lease) and the held duration. */
   leases?: readonly { claimedAt: string; endedAt: string | null; heldMs: number | null; outcome: string }[];
 }
 
@@ -383,7 +383,7 @@ export function itemTiming(i: MeterItem, now: string) {
   let heldSource = '';
   if (leases.length) {
     held = sum(leases.map((l) => (l.heldMs !== null ? l.heldMs / 60_000 : minutesBetween(l.claimedAt, l.endedAt ?? end))));
-    heldSource = `bin_events: ${leases.length} lease(s), Σ held`;
+    heldSource = `work_leases: ${leases.length} lease(s), Σ held`;
   } else if (i.leasedAt) {
     // Only the last lease is on the row: an earlier attempt's time is not known, so with retries this is a floor.
     held = minutesBetween(i.leasedAt, end);
@@ -394,7 +394,8 @@ export function itemTiming(i: MeterItem, now: string) {
     workerHeld: held === null ? unknown('min', 'never leased') : (leases.length || i.attempts <= 1 ? measured(held, 'min', heldSource) : derived(held, 'min', heldSource)),
     waiting: held === null ? derived(elapsed, 'min', 'elapsed, never leased') : derived(Math.max(0, elapsed - held), 'min', 'elapsed − worker-held (queue and requeue)'),
     activeCompute: unknown('min', 'compute inside a lease is not measured; lease time includes the worker’s own waiting'),
-    attempts: measured(Math.max(i.attempts, leases.length), 'attempts', leases.length ? 'bin_events leases' : 'work_items.attempt_count'),
+    // A release gives its attempt back (releaseWork), so a released lease is not an attempt.
+    attempts: measured(Math.max(i.attempts, leases.filter((l) => l.outcome !== 'RELEASED').length), 'attempts', leases.length ? 'work_leases (released leases not counted)' : 'work_items.attempt_count'),
   };
 }
 

@@ -1346,6 +1346,42 @@ async function planFreshness(): Promise<void> {
    */
   const now = new Date().toISOString();
   console.log(`DIAGNOSE: plan-freshness at ${now}`);
+  /*
+   * A read whose conclusion equals the stored one writes no row, and a run on a newly saved model is linked to no
+   * reading, so "no new row" does not show the tick stopped reading (2026-12-04, after #1593). What the pass did in the
+   * last hour, whatever it concluded: scenario runs on any model, degraded events by stage, and the cycle's last error.
+   */
+  const hour = new Date(Date.now() - 3_600_000).toISOString();
+  const allRuns = await getDb().all<{ state: string; n: number | string; last: string }>(
+    `SELECT state, COUNT(*) AS n, MAX(started_at) AS last FROM scenario_runs WHERE started_at > ? GROUP BY state`, [hour],
+  );
+  console.log(`  last hour: scenario runs ${allRuns.map((r) => `${r.state} ${r.n} (last ${r.last})`).join('; ') || 'none'}`);
+  const degraded = await getDb().all<{ entity_id: string | null; payload: string; created_at: string }>(
+    `SELECT entity_id, payload, created_at FROM project_events WHERE event_type = 'GOAL_PLAN_DEGRADED' AND created_at > ? ORDER BY created_at DESC LIMIT 20`, [hour],
+  );
+  for (const d of degraded) console.log(`  degraded ${d.created_at} ${d.entity_id ?? '-'} ${d.payload.slice(0, 220)}`);
+  // The same, by hour over the last day: whether reading stopped at a time (10:26Z) or was never measured by rows.
+  const day = new Date(Date.now() - 86_400_000).toISOString();
+  const runHours = await getDb().all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(started_at, 1, 13) AS h, COUNT(*) AS n FROM scenario_runs WHERE started_at > ? GROUP BY SUBSTR(started_at, 1, 13) ORDER BY h`, [day],
+  );
+  const rowHours = await getDb().all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(created_at, 1, 13) AS h, COUNT(*) AS n FROM goal_plan_readings WHERE created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY h`, [day],
+  );
+  const degradedHours = await getDb().all<{ h: string; n: number | string; goals: number | string }>(
+    `SELECT SUBSTR(created_at, 1, 13) AS h, COUNT(*) AS n, COUNT(DISTINCT entity_id) AS goals FROM project_events
+      WHERE event_type = 'GOAL_PLAN_DEGRADED' AND created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY h`, [day],
+  );
+  const hours = [...new Set([...runHours, ...rowHours, ...degradedHours].map((r) => r.h))].sort();
+  console.log('  by hour (UTC): scenario runs · reading rows · degraded events (goals)');
+  for (const h of hours) {
+    const d = degradedHours.find((r) => r.h === h);
+    console.log(`    ${h}:00  ${runHours.find((r) => r.h === h)?.n ?? 0} · ${rowHours.find((r) => r.h === h)?.n ?? 0} · ${d?.n ?? 0} (${d?.goals ?? 0})`);
+  }
+  const cycle = await getDb().get<{ last_ran_at: string | null; last_error: string | null }>(
+    `SELECT last_ran_at, last_error FROM russell_cycle LIMIT 1`,
+  );
+  console.log(`  russell cycle last ran ${cycle?.last_ran_at ?? '-'}: ${cycle?.last_error?.slice(0, 600) ?? 'no error'}`);
   const goals = await getDb().all<{ id: string; title: string; paused_at: string | null }>(
     `SELECT w.id AS id, w.title AS title, w.paused_at AS paused_at FROM workstreams w
       WHERE w.cancelled_at IS NULL AND w.archived_at IS NULL AND EXISTS (SELECT 1 FROM goal_plan_readings g WHERE g.workstream_id = w.id)
@@ -1382,6 +1418,97 @@ async function engineeringFailures(): Promise<void> {
   for (const r of recent) console.log(`    ${r.last_at} ${r.kind} ${r.operation ?? '-'} ${r.failure_code ?? '-'} ${r.work_ref ?? '-'}`);
 }
 
+async function backlogRetirements(): Promise<void> {
+  /*
+   * Glass ball 2, 2026-12-04: goal discovery rounds end ABANDONED because their idea is retired unlaunched
+   * (IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER). Read-only: every RESEARCH_BACKLOG_RETIRED event of the last day, each
+   * retired idea joined to the round it was asked for, grouped by the sweep's reason and the round's kind, with the
+   * kept idea that a DUPLICATE was measured against (same project and title, older) and whether that one ever launched.
+   */
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const events = await getDb().all<{ project_id: string; payload: string; created_at: string }>(
+    `SELECT project_id, payload, created_at FROM project_events WHERE event_type = 'RESEARCH_BACKLOG_RETIRED' AND created_at >= ? ORDER BY created_at`,
+    [since],
+  );
+  const retired: { id: string; reason: string; at: string }[] = [];
+  for (const e of events) {
+    let p: { ideas?: { id: string; reason: string }[] } = {};
+    try { p = JSON.parse(e.payload) as typeof p; } catch { /* unreadable */ }
+    for (const one of p.ideas ?? []) retired.push({ id: one.id, reason: one.reason, at: e.created_at });
+  }
+  console.log(`DIAGNOSE: backlog-retirements since ${since}: ${events.length} sweep event(s), ${retired.length} retired idea(s)`);
+  const groups = new Map<string, number>();
+  const samples: string[] = [];
+  const plain: string[] = [];
+  // When each goal round's DUPLICATE retirement happened, by hour: a fix is verified by the hours after its deploy.
+  const byHour = new Map<string, number>();
+  for (const one of [...retired].reverse()) {
+    const idea = await getDb().get<{ project_id: string; title: string; created_at: string }>(
+      `SELECT project_id, title, created_at FROM russell_candidates WHERE id = ?`, [one.id],
+    );
+    const round = await getDb().get<{ bucket_id: string; state: string; opened_at: string }>(
+      `SELECT bucket_id, state, opened_at FROM cash_discovery_rounds WHERE candidate_id = ?`, [one.id],
+    );
+    const kind = !round ? 'no round' : round.bucket_id.startsWith('goal-') ? 'goal round' : 'discovery round';
+    const key = `${one.reason} · ${kind}`;
+    groups.set(key, (groups.get(key) ?? 0) + 1);
+    if (one.reason === 'DUPLICATE' && kind === 'goal round') byHour.set(one.at.slice(0, 13), (byHour.get(one.at.slice(0, 13)) ?? 0) + 1);
+    if (one.reason === 'DUPLICATE' && !round && idea && plain.length < 8) plain.push(`  ${one.at} ${one.id} "${idea.title.slice(0, 90)}" asked ${idea.created_at}`);
+    if (one.reason === 'DUPLICATE' && round && idea && samples.length < 8) {
+      const kept = await getDb().get<{ id: string; created_at: string; missions: number; bucket_id: string | null }>(
+        `SELECT c.id, c.created_at,
+                (SELECT COUNT(*) FROM russell_missions m WHERE m.candidate_id = c.id) AS missions,
+                (SELECT r.bucket_id FROM cash_discovery_rounds r WHERE r.candidate_id = c.id) AS bucket_id
+           FROM russell_candidates c
+          WHERE c.project_id = ? AND LOWER(TRIM(c.title)) = LOWER(TRIM(?)) AND c.id <> ? AND c.created_at <= ?
+          ORDER BY c.created_at LIMIT 1`,
+        [idea.project_id, idea.title, one.id, idea.created_at],
+      );
+      const ageMin = Math.round((Date.parse(one.at) - Date.parse(idea.created_at)) / 60_000);
+      samples.push(`  ${one.at} ${one.id} "${idea.title.slice(0, 70)}" bucket ${round.bucket_id} round ${round.state}, retired ${ageMin} min after it was asked; kept ${kept ? `${kept.id} (bucket ${kept.bucket_id ?? '-'}, ${kept.missions} mission(s))` : 'none found'}`);
+    }
+  }
+  for (const [k, n] of [...groups].sort((a, b) => b[1] - a[1])) console.log(`  ${String(n).padStart(4)}  ${k}`);
+  console.log('  goal-round DUPLICATE retirements by hour (UTC):');
+  for (const [h, n] of [...byHour].sort()) console.log(`    ${h}:00  ${n}`);
+  console.log('  goal-round DUPLICATE samples, newest first:');
+  for (const line of samples) console.log(line);
+  console.log('  no-round DUPLICATE samples, newest first:');
+  for (const line of plain) console.log(line);
+}
+
+async function poolHolders(): Promise<void> {
+  /*
+   * Glass ball 1, 2026-12-04: goal plan reads fell from 10-28 an hour to 2-4 from 07:00Z, the throttled rate, while the
+   * pool reported 8/8 connections in use and up to 27 callers waiting. Read-only: what holds this database's
+   * connections, sampled every 15 s for five minutes from pg_stat_activity, grouped by state, wait and statement, with
+   * the longest-held one each time. Raising the pool size is refused as a remedy (database.ts): the holder is the finding.
+   */
+  const samples = Number(process.env['DIAG_SAMPLES'] ?? '20');
+  const groups = new Map<string, { seen: number; maxSec: number }>();
+  console.log(`DIAGNOSE: pool-holders, ${samples} samples 15 s apart`);
+  for (let i = 0; i < samples; i += 1) {
+    const rows = await getDb().all<{ state: string | null; wait: string | null; app: string | null; sec: number | string | null; query: string | null }>(
+      `SELECT state, COALESCE(wait_event_type || ':' || wait_event, '') AS wait, application_name AS app,
+              EXTRACT(EPOCH FROM (now() - COALESCE(query_start, backend_start)))::int AS sec, SUBSTR(query, 1, 160) AS query
+         FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`,
+    );
+    const busy = rows.filter((r) => r.state !== 'idle');
+    const longest = [...busy].sort((a, b) => Number(b.sec ?? 0) - Number(a.sec ?? 0))[0];
+    console.log(`  ${new Date().toISOString()} connections ${rows.length}, not idle ${busy.length}${longest ? `; longest ${longest.sec}s ${longest.state} ${longest.wait} ${String(longest.query).replace(/\s+/g, ' ').slice(0, 120)}` : ''}`);
+    for (const r of rows) {
+      const key = `${r.state ?? '-'} | ${r.wait || '-'} | ${r.app || '-'} | ${String(r.query ?? '').replace(/\s+/g, ' ').slice(0, 110)}`;
+      const g = groups.get(key) ?? { seen: 0, maxSec: 0 };
+      g.seen += 1;
+      g.maxSec = Math.max(g.maxSec, Number(r.sec ?? 0));
+      groups.set(key, g);
+    }
+    if (i < samples - 1) await new Promise((resolve) => setTimeout(resolve, 15_000));
+  }
+  console.log('  connection-samples · longest s · state | wait | application | statement');
+  for (const [k, g] of [...groups].sort((a, b) => b[1].seen - a[1].seen).slice(0, 40)) console.log(`    ${String(g.seen).padStart(4)} · ${String(g.maxSec).padStart(6)} · ${k}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -1409,6 +1536,8 @@ async function main(): Promise<void> {
     else if (command === 'abandoned-causes') await abandonedCauses();
     else if (command === 'archive-rejections') await archiveRejections();
     else if (command === 'plan-freshness') await planFreshness();
+    else if (command === 'backlog-retirements') await backlogRetirements();
+    else if (command === 'pool-holders') await poolHolders();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();

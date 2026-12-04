@@ -153,13 +153,14 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
+          # `claude setup-token` prints the token wrapped to the terminal's width, and the stored secret kept the wrap (the
+          # CLI refused it: "it contains a line break at character 71", 2026-12-04). A token has no whitespace in it, so
+          # whitespace in the secret is the paste's, never the token's.
+          CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
+          # The joined value is not the stored secret, so Actions would not mask it on its own.
+          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
+          export CLAUDE_CODE_OAUTH_TOKEN
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
-          # A pasted token can carry a newline or spaces, which the API rejects as an invalid token (401). Neither check
-          # prints the value: only whether whitespace was removed and whether it has the shape `claude setup-token` makes.
-          token=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
-          [ "$token" = "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "::warning::CLAUDE_CODE_OAUTH_TOKEN carried whitespace; it was removed before use."
-          case "$token" in sk-ant-oat01-*) ;; *) echo "::warning::CLAUDE_CODE_OAUTH_TOKEN is not a Claude Code OAuth token: 'claude setup-token' prints one beginning sk-ant-oat01-." ;; esac
-          export CLAUDE_CODE_OAUTH_TOKEN="$token"
           # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
           # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
           npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
@@ -171,10 +172,13 @@ jobs:
             --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
             --add-dir ../head ../trusted \
             --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
-            || { echo "::error::the judge's model run failed: $(jq -r '[.subtype // .type // "no output", (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"; exit 1; }
-          # claude exits non-zero on an error result, so the line above reports it; this catches one that exits 0.
-          if [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
-            echo "::error::the judge's model run returned an error: $(jq -r '[(.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json)"; exit 1
+            || code=$?
+          # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
+          # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
+          # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
+          if [ "${code:-0}" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
+            echo "::error::the judge's model run failed (exit ${code:-0}): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
+            exit 1
           fi
           node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
           cat verdict.json
