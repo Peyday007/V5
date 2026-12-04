@@ -37,7 +37,9 @@ import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
 import { getObjectiveReadingByKey, insertObjectiveReading, type ObjectiveReadingRecord, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
-import { interpretIntent, readGeography } from '../industry/construction/intent.ts';
+import { interpretIntent, readGeography, readObjective } from '../industry/construction/intent.ts';
+import { EXCLUSION_CLASSES, exclusionsIn, type ExclusionClass } from '../cash/exclusions.ts';
+import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
@@ -52,15 +54,28 @@ const MAX_STEPS = 12;
 // 1. Interpretation (code)
 // ---------------------------------------------------------------------------
 
-export type ConstraintKind = 'BUDGET' | 'DEADLINE' | 'QUANTITY' | 'RATE' | 'STATED_RULE';
+/**
+ * What a constraint is. The list is not closed over what an owner may say: a
+ * restriction no kind classifies is kept verbatim as a STATED_RULE the plan
+ * must honour, never dropped.
+ *
+ *  - SPEND_BEFORE_PAYMENT: a spending limit that holds only until the first
+ *    customer pays ("≤$200 before the first customer pays") — never an
+ *    unconditional BUDGET.
+ *  - EXCLUSION: a channel or play the owner left out ("no Upwork/Fiverr"),
+ *    read by `cash/exclusions.ts`'s vocabulary.
+ */
+export type ConstraintKind = 'BUDGET' | 'SPEND_BEFORE_PAYMENT' | 'DEADLINE' | 'QUANTITY' | 'RATE' | 'EXCLUSION' | 'STATED_RULE';
 
 export interface ObjectiveConstraint {
   id: string;
   kind: ConstraintKind;
   statement: string;
-  /** BUDGET in dollars, DEADLINE in days, QUANTITY a count, RATE a percentage. */
+  /** BUDGET and SPEND_BEFORE_PAYMENT in dollars, DEADLINE in days, QUANTITY a count, RATE a percentage. */
   value: number | null;
   unit: string | null;
+  /** EXCLUSION only: the class excluded, whose `matches` code checks a strategy against. */
+  excludes?: ExclusionClass;
 }
 
 export interface ObjectiveInterpretation {
@@ -91,14 +106,59 @@ export function objectiveIndustry(text: string): string | null {
   return m ? m[1]!.toLowerCase() : null;
 }
 
-/** Pure: the goal's own words, read into an objective. Nothing is inferred that the words do not say. */
+/**
+ * The text's clauses, in order and once each: the title often repeats the
+ * intent, sometimes cut short, so a clause another one begins with is the same
+ * clause. A comma inside a figure ("$1,500") does not split one.
+ */
+function clausesOf(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/[.;,!?](?=\s|$)|\s[—–]\s/)) {
+    const clause = raw.trim();
+    if (!clause) continue;
+    const lower = clause.toLowerCase();
+    const at = out.findIndex((one) => one.toLowerCase().startsWith(lower) || lower.startsWith(one.toLowerCase()));
+    if (at < 0) out.push(clause);
+    else if (clause.length > out[at]!.length) out[at] = clause;
+  }
+  return out;
+}
+
+/** A clause in which the owner restricts what the plan may do. "no-report" is a noun, not a restriction. */
+const RESTRICTS = /(?:^|[\s(])(?:no(?![-\w'])|not|never|without|avoid\w*|exclud\w*|except|only|must|mustn't|don't|do not|does not|doesn't|cannot|can't|won't|will not|shouldn't|should not|≤|<=)/i;
+const negated = (text: string, index: number): boolean => {
+  const clause = clauseBefore(text, index);
+  return NEGATORS.test(clause) || /\b(?:no|not|exclud\w*|leave out|leaving out|skip|other than)\b/i.test(clause);
+};
+
+/** Pure: the goal's own words, read into an objective. Nothing is inferred that the words do not say, and no stated restriction is dropped. */
 export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | 'outcome' | 'dueAt'> & Partial<Pick<Workstream, 'executionWindowDays' | 'executionStartedAt'>>, now: Date = new Date()): ObjectiveInterpretation {
   const text = [goal.title, goal.intent, goal.outcome].filter((one): one is string => !!one && !!one.trim()).join('. ').replace(/\s+/g, ' ').trim();
   const constraints: ObjectiveConstraint[] = [];
   const intent = interpretIntent(text);
   // The objective reader's capital, never the bare first figure: "Collect $10,000 …" is $10,000 to make, not to spend.
   const capital = intent.capital;
-  if (capital) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most $${Math.round(capital.high).toLocaleString('en-US')}`, value: capital.high, unit: 'USD' });
+  const reading = readObjective(text, now);
+  const clauses = clausesOf(text);
+  /** Clauses a constraint below already states, so the verbatim pass does not repeat them. */
+  const covered = new Set<string>();
+  const clauseWith = (re: RegExp): string | null => clauses.find((c) => re.test(c)) ?? null;
+  const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
+  // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
+  const beforePayment = reading.beforeProof;
+  const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
+  if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
+  if (beforePayment !== null) {
+    const said = clauseWith(/\bbefore\b[^.;]*\b(?:first|any|paid|proof|a)\b/i);
+    if (said) covered.add(said);
+    constraints.push({
+      id: 'spend_before_payment',
+      kind: 'SPEND_BEFORE_PAYMENT',
+      statement: `spend at most ${usd(beforePayment)} before the first customer payment${said ? ` (the owner's words: "${said}")` : ''}`,
+      value: beforePayment,
+      unit: 'USD',
+    });
+  }
   const deadline = /\b(?:in|within|over|by|inside)\s+(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(day|week|month|year)s?\b/i.exec(text);
   if (deadline) {
     const n = count(deadline[1]!);
@@ -114,9 +174,29 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   }
   const rate = /\b(below|under|above|over|at least|at most|less than|more than)\s+(\d+(?:\.\d+)?)\s?%/i.exec(text);
   if (rate) constraints.push({ id: 'rate', kind: 'RATE', statement: rate[0], value: Number(rate[2]), unit: '%' });
-  // §92's HARD requirements beyond the budget, which is read above.
+  // §92's HARD requirements beyond the budget, which is read above — in the owner's words where they said it.
   for (const r of intent.requirements.filter((one) => one.from === 'OPERATOR' && one.kind === 'HARD' && one.id !== 'capital').slice(0, 4)) {
-    constraints.push({ id: `rule_${r.id}`.slice(0, 40), kind: 'STATED_RULE', statement: r.statement, value: null, unit: null });
+    const said = r.id === 'no_physical_work' ? clauseWith(/\bphysical|\bhandl|\bpersonally\b|\bmyself\b|\bdeliver/i) : null;
+    if (said) covered.add(said);
+    const statement = said ? `the owner does no physical work (the owner's words: "${said}"); independent operators or employees managed by a hired manager do it` : r.statement;
+    constraints.push({ id: `rule_${r.id}`.slice(0, 40), kind: 'STATED_RULE', statement, value: null, unit: null });
+  }
+  // A channel or play the owner left out ("no Upwork/Fiverr"), in the vocabulary every other planner reads.
+  for (const key of exclusionsIn(text)) {
+    const said = clauses.find((c) => EXCLUSION_CLASSES[key].triggers.test(c)) ?? null;
+    if (said) covered.add(said);
+    constraints.push({ id: `exclude_${key.toLowerCase()}`.slice(0, 40), kind: 'EXCLUSION', statement: `never through ${EXCLUSION_CLASSES[key].label}${said ? ` (the owner's words: "${said}")` : ''}`, value: null, unit: null, excludes: key });
+  }
+  // Whatever else the owner restricted, verbatim: unclassified is never a reason to drop it.
+  const stated = [deadline?.[0], quantity?.[0], rate?.[0]].filter((one): one is string => !!one);
+  let n = 0;
+  for (const clause of clauses) {
+    if (n >= 8 || covered.has(clause) || !RESTRICTS.test(clause)) continue;
+    // A clause that only states a figure already read (the budget, the deadline) is not a second rule.
+    const rest = stated.reduce((acc, one) => acc.replace(one, ' '), clause).replace(/(?:at most|no more than|only|up to|under|max(?:imum)?)\s+\$?\s?[\d,.]+\s?k?\b[^,;]*?\b(?:capital|budget|to spend|to invest)\b/i, ' ');
+    if (!RESTRICTS.test(rest)) continue;
+    n += 1;
+    constraints.push({ id: `rule_owner_${n}`, kind: 'STATED_RULE', statement: `the owner's words: "${clause}"`, value: null, unit: null });
   }
   const outcome = goal.outcome?.trim();
   const successMeasure = outcome
@@ -125,9 +205,11 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
       ? { statement: `the measured rate is ${rate[0]}`, from: 'STATED' as const }
       : quantity
         ? { statement: `${quantity[0]} done`, from: 'STATED' as const }
-        : null;
+        : reading.amount !== null
+          ? { statement: amountMeasure(reading, constraints.find((c) => c.kind === 'DEADLINE') ?? null), from: 'STATED' as const }
+          : null;
   const questions = successMeasure ? [] : ['What observable result would show this objective is achieved, and by when? (No success measure is stated; an unknown never makes a plan ready.)'];
-  const resources = [...intent.assets, ...(capital ? [`capital $${Math.round(capital.high).toLocaleString('en-US')}`] : [])];
+  const resources = [...intent.assets, ...(capital && !conditionalOnly ? [`capital ${usd(capital.high)}`] : [])];
   return {
     objective: text,
     constraints,
@@ -137,6 +219,13 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     geography: intent.geography ?? readGeography(text),
     questions,
   };
+}
+
+/** "$1,500 in 14 days": the amount the words say is to be brought in, as an observable result. */
+function amountMeasure(reading: ReturnType<typeof readObjective>, deadline: ObjectiveConstraint | null): string {
+  const figure = `${reading.currency === 'USD' || reading.currency === null ? '$' : `${reading.currency} `}${reading.amount!.toLocaleString('en-US')}`;
+  const what = reading.metric === 'CONTRIBUTION' ? 'kept after direct costs' : reading.metric === 'COLLECTED_CASH' ? 'collected from customers' : 'brought in as settled cash';
+  return `${figure}${reading.recurring === 'MONTHLY' ? ' a month' : ''} ${what}${deadline ? `, ${deadline.statement}` : ''}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +410,12 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
       out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `its lowest cost, $${Math.round(s.costUsd.low).toLocaleString('en-US')}, exceeds the stated budget (${c.statement})`, constraint: c.id, by: 'CODE' });
     if (c.kind === 'DEADLINE' && c.value !== null && s.timeDays.low > c.value)
       out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+    if (c.kind === 'EXCLUSION' && c.excludes) {
+      // A mention the strategy itself negates ("never bid on Upwork") is honouring the exclusion, not breaking it.
+      const text = [s.name, s.mechanism, s.summary, ...s.steps.map((one) => one.action), ...s.resources].join('. ');
+      const hit = [...text.matchAll(new RegExp(EXCLUSION_CLASSES[c.excludes].matches.source, 'gi'))].find((m) => !negated(text, m.index ?? 0));
+      if (hit) out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `it relies on "${hit[0]}", which the owner excluded (${c.statement})`, constraint: c.id, by: 'CODE' });
+    }
   }
   const ids = new Set(s.steps.map((one) => one.id));
   for (const step of s.steps)
@@ -373,7 +468,7 @@ const constraintFindings = (j: JudgedStrategy): CritiqueFinding[] => j.findings.
 /** Pure. The verdict is code's, on the validated strategies and findings; the model never decides it. */
 export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedStrategy[], extraQuestions: string[] = []): ObjectiveDecision {
   const survivors = judged.filter((j) => j.status === 'SURVIVED');
-  const checkable = interp.constraints.filter((c) => (c.kind === 'BUDGET' || c.kind === 'DEADLINE') && c.value !== null).length;
+  const checkable = interp.constraints.filter((c) => ((c.kind === 'BUDGET' || c.kind === 'DEADLINE') && c.value !== null) || (c.kind === 'EXCLUSION' && !!c.excludes)).length;
   const ranked = survivors
     .map((j) => ({
       j,
