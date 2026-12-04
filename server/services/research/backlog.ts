@@ -287,10 +287,15 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
   return classified;
 }
 
+/*
+ * Whether an idea is compiled is the stored readiness (§129), and its judgment is read only for a row not yet derived,
+ * exactly as the launch window asks (`LAUNCHABLE_CANDIDATES`). Reading every queued idea's judgment held a production
+ * pool connection for 110 s (2026-12-04 20:14Z, pool-holders).
+ */
 async function queuedIdeas(): Promise<IdeaRow[]> {
   return await getDb().all<IdeaRow>(
     `SELECT id, project_id, title, priority, created_at,
-            CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END AS compiled
+            COALESCE(mission_spec_ready, CASE WHEN judgment LIKE '%"missionSpec"%' THEN 1 ELSE 0 END) AS compiled
        FROM russell_candidates WHERE state = 'QUEUED' AND project_id IS NOT NULL
       ORDER BY created_at ASC LIMIT 50000`,
     [],
