@@ -496,7 +496,15 @@ export function ownerRequestGate(l, g) {
     if (!corpus.has(r.id)) {
       const wf = textAt(r.path, r.head_sha) ?? '';
       const named = [...new Set(wf.match(/(?:\.?[\w-]+\/)*[\w.-]+\.(?:sh|[cm]?[jt]sx?|py)\b/g) ?? [])];
-      corpus.set(r.id, { isolated: !!wf && !NOT_ISOLATED.test(wf), text: [wf, ...named.map((f) => textAt(f, r.head_sha) ?? '')].join('\n') });
+      // A test file that names a workflow only reads it as text; it executes code it imports. So a workflow counts as
+      // run only when the run's own workflow or a script it runs names it, and code also through a test file it runs.
+      const isTest = (f) => /(^|\/)tests?\/|\.test\.[cm]?[jt]sx?$/.test(f);
+      const read = named.map((f) => ({ f, text: textAt(f, r.head_sha) ?? '' }));
+      corpus.set(r.id, {
+        isolated: !!wf && !NOT_ISOLATED.test(wf),
+        text: [wf, ...read.map((x) => x.text)].join('\n'),
+        scripts: [wf, ...read.filter((x) => !isTest(x.f)).map((x) => x.text)].join('\n'),
+      });
     }
     return corpus.get(r.id);
   };
@@ -514,12 +522,13 @@ export function ownerRequestGate(l, g) {
       continue;
     }
     const base = path.basename(file);
-    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && runCorpus(r).text.includes(base));
+    const workflow = /\.ya?ml$/.test(file);
+    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && runCorpus(r)[workflow ? 'scripts' : 'text'].includes(base));
     const latest = covering[0];
     if (!latest) failures.push(`VALIDATED: no isolated run on ${pr.head.ref} executed ${file} at the pull request's content (blob ${want.slice(0, 7)})`);
     else if (latest.conclusion !== 'success') failures.push(`EXHAUSTED: the latest isolated run of ${file} at this content, run ${latest.id}, ended ${latest.conclusion}`);
     else {
-      const needs = [...new Set((textAt(file, pr.head.sha) ?? '').match(/secrets\.([A-Z0-9_]+)/g) ?? [])].map((s) => s.slice(8)).filter((s) => s !== 'GITHUB_TOKEN');
+      const needs = [...new Set((workflow ? textAt(file, pr.head.sha) ?? '' : '').match(/secrets\.([A-Z0-9_]+)/g) ?? [])].map((s) => s.slice(8)).filter((s) => s !== 'GITHUB_TOKEN');
       notes.push(`${file}: run ${latest.id}${needs.length ? `; only production can exercise ${needs.join(', ')}` : ''}`);
     }
   }
@@ -1388,6 +1397,13 @@ export function cli(argv) {
   if (cmd === 'check') {
     const res = check(l);
     return { code: res.word === 'DONE' ? 0 : 1, out: report(l, res) };
+  }
+  if (cmd === 'owner-gate') {
+    // Read-only: whether the owner may be asked to land this branch's open pull request now (§131). Exit 0 only when
+    // the forge shows all four conditions; 1 when it is returned for correction; 2 when no pull request awaits.
+    const gate = ownerRequestGate(l, gitInfo());
+    if (!gate) return { code: 2, out: 'FINISH-JOB owner-gate: no open pull request from this branch into the canonical branch.' };
+    return { code: gate.ok ? 0 : 1, out: `FINISH-JOB owner-gate ${gate.ok ? 'PASS' : 'RETURNED'}: ${gate.detail}` };
   }
   if (cmd === 'add') {
     const text = pos.slice(1).join(' ') || flags.text;

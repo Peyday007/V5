@@ -679,6 +679,7 @@ esac
     expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
     expect(res.out).toContain('RETURNED FOR CORRECTION');
     expect(res.out).toContain(`VALIDATED: no isolated run on feat executed ${WF}`);
+    expect(cli('owner-gate').code).toBe(1);
     cli('clear', 'R2');
     cli('wait', 'R2', '--on', 'the owner merging', '--wake', 'pr:9');
     res = cli('check');
@@ -694,6 +695,9 @@ esac
     for (const r of ['R1', 'R2']) cli('block', r, '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #9');
     const res = cli('check');
     expect(res.out).not.toContain('RETURNED FOR CORRECTION');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(0);
+    expect(gate.out).toMatch(/^FINISH-JOB owner-gate PASS: owner request verified for PR #9/);
     const rows = ledger().lastCheck.rows;
     for (const id of ['R1', 'R2']) {
       const row = rows.find((r: { id: string }) => r.id === id);
@@ -712,6 +716,11 @@ esac
     // Ran the right content, but inside the production environment: not isolated.
     gh('branchruns', { workflow_runs: [harnessRun(602, 'envd', 'success', `environment: production\nrun: ${WF}`)] });
     content('envd', WF, 'same', 'blob-pr');
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a test file it ran names the workflow: a test reads a workflow as text, it does not run it.
+    content('rd', WF, 'same', 'blob-pr');
+    content('rd', 'tests/wf.test.ts', `readFileSync('${WF}')`);
+    gh('branchruns', { workflow_runs: [harnessRun(605, 'rd', 'success', 'run: npx vitest run tests/wf.test.ts')] });
     expect(cli('check').out).toContain('VALIDATED: no isolated run');
     // Passed once, then the same content failed: not exhausted.
     content('r1', WF, 'same', 'blob-pr');
@@ -736,6 +745,7 @@ esac
 
   it('an owner-only login or secret with no pull request awaiting the owner is still a legitimate block', () => {
     gh('prs', []);
+    expect(cli('owner-gate').code).toBe(2);
     cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner holds the Stripe login');
     cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'needs R1');
     const res = cli('check');
