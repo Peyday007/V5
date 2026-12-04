@@ -166,6 +166,10 @@ jobs:
             --add-dir ../head ../trusted \
             --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
             || { echo "::error::the judge's model run failed: $(jq -r '[.subtype // .type // "no output", (.is_error | tostring)] | join(" ")' result.json 2>/dev/null || echo 'no output')"; exit 1; }
+          # An error result (is_error) is the API's refusal, e.g. a rejected token or a usage limit: say what it was.
+          if [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
+            echo "::error::the judge's model run returned an error: $(jq -r '[(.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json)"; exit 1
+          fi
           node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
           cat verdict.json
 
