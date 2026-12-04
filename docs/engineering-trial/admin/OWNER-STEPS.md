@@ -15,8 +15,8 @@ live state at 20:30Z, at the owner's 19:53Z request. Only steps 3 and 4 remain.
   - Owner-path pull requests get an "Owner review required" comment, which is the intended behaviour.
 - **Scheduled execution reaches the repository.** No access failure exists, so there is no separate access
   configuration to fix.
-  - The carrier routine (`trig_015diqNKUBNYDCSoUgfrte5V`) last ran at 18:23Z. It completed and pushed verdict
-    records (`31f7e9e`, `ceb27d9`) to `engineering-trial-records`.
+  - The carrier routine (`trig_015diqNKUBNYDCSoUgfrte5V`) last ran at 18:23Z. It completed and pushed a verdict and a
+    label (`31f7e9e`, `ceb27d9`) to `engineering-trial-records`.
   - The 6-hourly continuation routine (`trig_01CseKLxgikoPCxM66vpLsGK`) last ran at 18:37Z. It completed and renewed
     its lease.
   - The 2.6 setting ("Allow GitHub Actions to create and approve pull requests") is not a precondition. An approval
@@ -93,6 +93,9 @@ pull request that changes a code-owned path. The merge judge refuses those by de
 ---
 
 ## Record: steps 1 and 2 as they were given (both done; nothing to do)
+
+The top of this file supersedes this record: the judge account is `tonycapecod`, and setting 2.6 does not matter once
+step 3's ruleset requires a code owner's approval.
 
 ### Step 1 — Move every Actions secret into the `production` environment
 
