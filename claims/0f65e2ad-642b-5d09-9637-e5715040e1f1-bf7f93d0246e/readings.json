@@ -1,0 +1,237 @@
+[
+  {
+    "id": "T1",
+    "source": "github",
+    "request": "repos/Peyday007/V5/pulls?head=Peyday007:claude/dreamy-carson-x06mto&state=all&per_page=20",
+    "observedAt": "2026-12-04T21:03:31.747Z",
+    "ok": true,
+    "value": [
+      {
+        "number": 1591,
+        "state": "open",
+        "merged_at": null,
+        "merge_commit_sha": "75620d91f97b1bc39c86a36c27c2e0a07cbf95bb",
+        "base": "production",
+        "head_sha": "23d90c29f351113e5d0a6c2137d9399d9e7771c1",
+        "title": "Owner asks are gated on forge evidence: isolated validation, necessity, consolidation"
+      },
+      {
+        "number": 1588,
+        "state": "closed",
+        "merged_at": null,
+        "merge_commit_sha": "fb8dd4d691f8ca3d26907cab265bc8356b72e960",
+        "base": "production",
+        "head_sha": "0b2e8109b0e6bf1f70a5500a8c712e8c9753119d",
+        "title": "Merge judge: print the API's error in the handler that actually runs"
+      },
+      {
+        "number": 1587,
+        "state": "closed",
+        "merged_at": "2026-12-04T11:02:19Z",
+        "merge_commit_sha": "65840d80224bbddde9abe76d187d5d0c87c46176",
+        "base": "production",
+        "head_sha": "7d0154366333ffc5114d2ea2829d860f45a7bfc3",
+        "title": "Merge judge: print the API's error when the model run returns one"
+      },
+      {
+        "number": 1586,
+        "state": "closed",
+        "merged_at": "2026-12-04T10:51:23Z",
+        "merge_commit_sha": "81c3d3354bd046060c8990a7f4c847119603b65c",
+        "base": "production",
+        "head_sha": "03ba414c01eb8df7b40251d21f52e82be916fecd",
+        "title": "Merge judge: allow the CLI's install script; name the real judge account in CODEOWNERS"
+      }
+    ]
+  },
+  {
+    "id": "T2",
+    "source": "github",
+    "request": "repos/Peyday007/V5/branches/production",
+    "observedAt": "2026-12-04T21:03:32.096Z",
+    "ok": true,
+    "value": {
+      "sha": "4ba4fdba7c72a41829042cedbe7e8b84b23a29be"
+    }
+  },
+  {
+    "id": "T3",
+    "source": "github",
+    "request": "repos/Peyday007/V5/compare/23d90c29f351113e5d0a6c2137d9399d9e7771c1...4ba4fdba7c72a41829042cedbe7e8b84b23a29be",
+    "observedAt": "2026-12-04T21:03:32.684Z",
+    "ok": true,
+    "value": {
+      "status": "diverged",
+      "note": "ahead or identical: the session head is contained in the canonical branch"
+    }
+  },
+  {
+    "id": "T4",
+    "source": "github",
+    "request": "repos/Peyday007/V5/actions/workflows/postgres-suite.yml/runs?branch=production&per_page=10",
+    "observedAt": "2026-12-04T21:03:33.162Z",
+    "ok": true,
+    "value": [
+      {
+        "id": 47424245981,
+        "head_sha": "4ba4fdba7c72a41829042cedbe7e8b84b23a29be",
+        "status": "in_progress",
+        "conclusion": null,
+        "created_at": "2026-12-04T21:00:17Z"
+      },
+      {
+        "id": 47423912582,
+        "head_sha": "ec55eff8c58b9b7ca96b37cb8cc511f7e664eef4",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T20:58:14Z"
+      },
+      {
+        "id": 47418471228,
+        "head_sha": "9f9fbe56077f89282b6774d4ab4211d6719b4bfc",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T20:25:39Z"
+      },
+      {
+        "id": 47417883057,
+        "head_sha": "1724e6af4b74c99c01069c811c711ded023de56f",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T20:22:16Z"
+      },
+      {
+        "id": 47415640852,
+        "head_sha": "3007caca91ee49336c838f9030d2b8873c4589c0",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T20:09:13Z"
+      },
+      {
+        "id": 47414703144,
+        "head_sha": "73f25e95a4dc80a0f3596fb4d8eea3206d005dd9",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T20:03:47Z"
+      },
+      {
+        "id": 47413964116,
+        "head_sha": "88c64a6fa077cd3b9f17d6e4537f6376c3e080fa",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T19:59:31Z"
+      },
+      {
+        "id": 47407447503,
+        "head_sha": "eda6c5781bb4edd45d35f98b8cb0345caec2b74d",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T19:21:28Z"
+      },
+      {
+        "id": 47401969054,
+        "head_sha": "4ee71fd7bdbb3d70bc550b061d9fc5b79d6726ff",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T18:50:24Z"
+      },
+      {
+        "id": 47388347229,
+        "head_sha": "f08e047ced16c65ea7ceb4b0f83a92ca35f74121",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T17:33:53Z"
+      }
+    ]
+  },
+  {
+    "id": "T5",
+    "source": "github",
+    "request": "repos/Peyday007/V5/actions/workflows/deploy.yml/runs?branch=production&per_page=10",
+    "observedAt": "2026-12-04T21:03:33.776Z",
+    "ok": true,
+    "value": [
+      {
+        "id": 47424293761,
+        "head_sha": "4ba4fdba7c72a41829042cedbe7e8b84b23a29be",
+        "status": "in_progress",
+        "conclusion": null,
+        "created_at": "2026-12-04T21:00:33Z"
+      },
+      {
+        "id": 47423957595,
+        "head_sha": "ec55eff8c58b9b7ca96b37cb8cc511f7e664eef4",
+        "status": "completed",
+        "conclusion": "cancelled",
+        "created_at": "2026-12-04T20:58:31Z"
+      },
+      {
+        "id": 47418521770,
+        "head_sha": "9f9fbe56077f89282b6774d4ab4211d6719b4bfc",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T20:25:57Z"
+      },
+      {
+        "id": 47417924243,
+        "head_sha": "1724e6af4b74c99c01069c811c711ded023de56f",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T20:22:31Z"
+      },
+      {
+        "id": 47415691086,
+        "head_sha": "3007caca91ee49336c838f9030d2b8873c4589c0",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T20:09:31Z"
+      },
+      {
+        "id": 47414818678,
+        "head_sha": "73f25e95a4dc80a0f3596fb4d8eea3206d005dd9",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T20:04:29Z"
+      },
+      {
+        "id": 47414014749,
+        "head_sha": "88c64a6fa077cd3b9f17d6e4537f6376c3e080fa",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T19:59:50Z"
+      },
+      {
+        "id": 47407498735,
+        "head_sha": "eda6c5781bb4edd45d35f98b8cb0345caec2b74d",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-12-04T19:21:46Z"
+      },
+      {
+        "id": 47402026970,
+        "head_sha": "4ee71fd7bdbb3d70bc550b061d9fc5b79d6726ff",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T18:50:43Z"
+      },
+      {
+        "id": 47388405911,
+        "head_sha": "f08e047ced16c65ea7ceb4b0f83a92ca35f74121",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-12-04T17:34:12Z"
+      }
+    ]
+  },
+  {
+    "id": "T6",
+    "source": "production",
+    "request": "GET https://northline-brain.fly.dev/healthz",
+    "observedAt": "2026-12-04T21:03:34.109Z",
+    "ok": true,
+    "value": {
+      "status": 200,
+      "body": "ok"
+    }
+  }
+]
