@@ -103,6 +103,8 @@ passed; CODEOWNERS on the canonical branch makes a changed path the owner's alon
 PR. Otherwise the check returns the requirement for correction (`RETURNED FOR CORRECTION — …`) and you keep working:
 test it in isolation, fold the asks into one PR, or land it through the merge judge. Remove a branch-only harness
 before the PR; its runs stay on the forge.
+Every merge into the canonical branch needs the merge judge's approval of the head you merge (ruleset `production`): a merge refused with "Waiting on code owner review" is not a blocker. Each push to the PR asks for the judgment (`postgres-impacted.yml`); if no review by the judge account is on your head after ~10 minutes, ask yourself: `gh workflow run merge-judge.yml --ref production -f pr=<n>` (over the API: `gh api -X POST repos/<owner>/<repo>/actions/workflows/merge-judge.yml/dispatches -f ref=production -f 'inputs[pr]=<n>'`). Changes requested: fix them and push; the new head is judged again. Only a PR touching a path CODEOWNERS gives the owner alone waits for the owner, and then only through the gate above.
+
 Run `npm run release-wait` immediately before merging into the canonical branch: it holds (≤75 min, never cancels) while a Deploy of the tip is in its gate, so your merge does not supersede it, and it exits 4 while your PR's `Postgres (impacted)` check is red — fix the branch, never merge past it. Do not dispatch Deploy yourself: the merge's push does (`release-on-push.yml`). Never run the merge as a background process of this session; after release-wait says GO, merge directly so it does not depend on this container.
 
 ## Rules the checker cannot see, so you keep them

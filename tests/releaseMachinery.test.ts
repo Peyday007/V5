@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { deployReleased, deploySuperseded, readDeploy } from '../scripts/factory-release.ts';
+import { deployReleased, deploySuperseded, judgmentAt, readDeploy } from '../scripts/factory-release.ts';
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -321,5 +321,59 @@ describe('one release pass per Deploy (FAC-4)', () => {
     expect(release).toMatch(/^  workflow_run:\n    workflows: \[Deploy\]/m);
     // A repeated event is still one attempt: every pass shares one queue and asks Brain the same question.
     expect(release).toMatch(/cancel-in-progress: false/);
+  });
+});
+
+describe('every head of a pull request is put to the merge judge (ruleset production, 2026-12-04)', () => {
+  const step = () => stepBody('.github/workflows/postgres-impacted.yml', 'Dispatch the merge judge for this pull request');
+  const env = { GITHUB_REPOSITORY: 'o/r', PR: '42', HEAD_SHA: SHA };
+
+  it('asks for the judgment of the pull request against production, as merge-judge.yml has it there', () => {
+    fake('gh', `printf '%s\\n' "$@" > "${state}/args"`);
+    fs.writeFileSync(path.join(state, 'step.sh'), step());
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], env);
+    expect(out.status).toBe(0);
+    expect(fs.readFileSync(path.join(state, 'args'), 'utf8').split('\n')).toEqual(
+      ['api', '-X', 'POST', 'repos/o/r/actions/workflows/merge-judge.yml/dispatches', '-f', 'ref=production', '-f', 'inputs[pr]=42', ''],
+    );
+    expect(out.stdout).toContain(`asked the merge judge to judge #42 at ${SHA}`);
+  });
+
+  it('a refused request is a warning, never red: release-wait refuses a merge on this workflow\'s red', () => {
+    fake('gh', 'exit 1');
+    fs.writeFileSync(path.join(state, 'step.sh'), step());
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], env);
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain('::warning::the merge judge could not be dispatched for #42');
+  });
+
+  it('the asking job holds no secret, writes only Actions, and skips a fork', () => {
+    const wf = read('.github/workflows/postgres-impacted.yml');
+    const job = wf.slice(wf.indexOf('  judgment:'));
+    const code = job.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+    expect(code).toContain("if: github.event.pull_request.head.repo.full_name == github.repository");
+    expect(code).toMatch(/permissions:\n {6}actions: write\n {4}steps:/);
+    expect(code).not.toMatch(/secrets\.|actions\/checkout/);
+  });
+});
+
+describe('a rollback asks the merge judge for its revert before merging it (ruleset production, 2026-12-04)', () => {
+  it('counts only a judgment of the exact head', () => {
+    expect(judgmentAt([{ state: 'APPROVED', commit_id: OLDER }], SHA)).toBe('NONE');
+    expect(judgmentAt([{ state: 'COMMENTED', commit_id: SHA }], SHA)).toBe('NONE');
+    expect(judgmentAt([{ state: 'CHANGES_REQUESTED', commit_id: SHA }], SHA)).toBe('CHANGES_REQUESTED');
+    expect(judgmentAt([{ state: 'CHANGES_REQUESTED', commit_id: SHA }, { state: 'APPROVED', commit_id: SHA }], SHA)).toBe('APPROVED');
+    expect(judgmentAt(null, SHA)).toBe('NONE');
+  });
+
+  it('dispatches the judge for the revert and waits on its judgment before the merge', () => {
+    const src = read('scripts/factory-release.ts');
+    const revert = src.slice(src.indexOf('async function revertMerge'), src.indexOf('async function rollBack'));
+    const asked = revert.indexOf('/actions/workflows/merge-judge.yml/dispatches');
+    const waited = revert.indexOf('judgmentAt(reviews.body, revertSha)');
+    const merged = revert.indexOf('/pulls/${number}/merge');
+    expect(asked).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(waited);
+    expect(waited).toBeLessThan(merged);
   });
 });

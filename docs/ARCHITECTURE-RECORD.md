@@ -18223,3 +18223,11 @@ legitimate block as before. The evidence is the forge's (runs, commits, blobs, C
 never the session's prose; the residual that no mechanism can rule out, a harness written to look like a test, is what
 the engineering claim trial (`captureClaim`) adjudicates on every BLOCKED check, with a judge that is not the session.
 The checker is itself owner-only under CODEOWNERS, so a session cannot loosen it without the owner's review.
+
+**With the rulesets active (2026-12-04, rulesets 28783475 and 28783476), the gate's other half is that the judge is
+actually asked.** Its own triggers do not deliver: `pull_request_target` runs fail at startup and this repository's
+schedules fire about once in nine hours. So `postgres-impacted.yml`, whose `pull_request` runs do start for a
+session's pull request and for Factory's, asks for the judgment of every new head (it only dispatches; the judgment
+runs as `production` has it), and a Factory rollback, whose revert pull request its own token opened and so raises no
+event, asks for the revert's judgment and waits up to 20 minutes on it before merging. A merge refused for want of a
+review is therefore never an owner ask: the gate returns it (NECESSARY) with the command that asks the judge.

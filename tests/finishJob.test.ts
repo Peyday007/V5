@@ -707,6 +707,28 @@ esac
     }
   });
 
+  it('a run of the workflow itself executed it, though the workflow never names its own file', () => {
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    content('self', WF, 'steps: []', 'blob-pr');
+    gh('branchruns', { workflow_runs: [{ id: 701, head_sha: 'self', head_branch: 'feat', status: 'completed', conclusion: 'success', path: WF, created_at: '2026-12-04T11:00:00Z' }] });
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(0);
+    expect(gate.out).toContain(`${WF}: run 701`);
+  });
+
+  it('a change with no owner-only path is returned with the way to land it: the merge judge, then this session', () => {
+    gh('files', [{ filename: 'docs/x.md' }]);
+    gh('branchruns', { workflow_runs: [] });
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #9');
+    const res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(res.out).toContain('RETURNED FOR CORRECTION');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(1);
+    expect(gate.out).toContain('NECESSARY: no changed path');
+    expect(gate.out).toContain('gh workflow run merge-judge.yml --ref production -f pr=9');
+  });
+
   it('a run of different content, a run holding production credentials, or a failing latest run does not count', () => {
     cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
     // Ran an earlier version of the file.

@@ -476,7 +476,7 @@ export function ownerRequestGate(l, g) {
   const codeowners = git('show', `origin/${g.canonical}:.github/CODEOWNERS`).out;
   const ownerOnly = codeowners ? protectedFiles(codeowners, files) : [];
   if (!ownerOnly.length) {
-    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge (or this session) lands it — do not ask the owner`);
+    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge approves it and this session merges it — do not ask the owner (ask for the judgment: gh workflow run merge-judge.yml --ref production -f pr=${pr.number}; then release-wait and merge)`);
   }
 
   // 1 + 2. VALIDATED and EXHAUSTED — runs on this branch, read from the forge.
@@ -530,7 +530,8 @@ export function ownerRequestGate(l, g) {
     }
     const base = path.basename(file);
     const workflow = /\.ya?ml$/.test(file);
-    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && runCorpus(r)[workflow ? 'scripts' : 'text'].includes(base));
+    // A run of the workflow itself executed it, though a workflow never names its own file.
+    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && (r.path === file || runCorpus(r)[workflow ? 'scripts' : 'text'].includes(base)));
     const latest = covering[0];
     if (!latest) failures.push(`VALIDATED: no isolated run on ${pr.head.ref} executed ${file} at the pull request's content (blob ${want.slice(0, 7)})`);
     else if (latest.conclusion !== 'success') failures.push(`EXHAUSTED: the latest isolated run of ${file} at this content, run ${latest.id}, ended ${latest.conclusion}`);
