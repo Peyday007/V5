@@ -290,3 +290,32 @@ describe('the free lane drains planning verification no other worker may take (c
     expect((await getWorkItem(itemId))?.state).not.toBe('SUCCEEDED');
   }, 240_000);
 });
+
+/**
+ * The same campaign's repair loop (fcp_ff0f359f, repair-F5, attempts a6 and a7): a reviewer recorded "A02 holds on the
+ * reviewed SHA." — the PASS of an acceptance condition — as a finding, and `queueRepairs` dealt it as a repair whose
+ * assignment ("make it untrue") contradicts its own acceptance ("A02 is satisfied"). No worker can meet that, so the
+ * unit was re-dealt to idle routines without end. An affirmation is settled, never repaired; any dissent keeps it a
+ * finding, so no defect is settled by this.
+ */
+describe('a reviewer affirming an acceptance condition is not a repair', () => {
+  it('recognises the recorded affirmation and refuses anything that dissents', async () => {
+    const { isAffirmationFinding } = await import('../server/services/factory/repair.ts');
+    expect(isAffirmationFinding({ statement: 'A02 holds on the reviewed SHA.' })).toBe(true);
+    expect(isAffirmationFinding({ statement: 'Acceptance condition A01 is satisfied.' })).toBe(true);
+    expect(isAffirmationFinding({ statement: 'A3 passes' })).toBe(true);
+    for (const statement of [
+      'A02 does not hold on the reviewed SHA.',
+      "A02 doesn't hold.",
+      'A02 holds on the reviewed SHA but the migration is missing from the Postgres chain.',
+      'A02 holds only for SQLite.',
+      'A02 holds except when the lease expires.',
+      'A02 holds on the reviewed SHA. A03 fails: the test is skipped.',
+      'The free lane never claims PLAN_VERIFY, so A02 holds vacuously.',
+      'server/repos/bins.ts:120 strands PLAN_VERIFY work.',
+      '',
+    ]) {
+      expect(isAffirmationFinding({ statement }), statement).toBe(false);
+    }
+  });
+});
