@@ -126,6 +126,7 @@ jobs:
           FLEET_EXTRA: ${{ inputs.extra }}
           FLEET_DRY_RUN: ${{ inputs.dry_run }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ACTOR: ${{ github.actor }}
         run: |
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
 
@@ -133,7 +134,8 @@ jobs:
           # sessions dispatch as crashdummybot and must not change what credentials Brain holds.
           case "$FLEET_COMMAND" in
             set-secret|reconcile-secrets|bind-worker|repoint-worker|register-account)
-              if [ "$TRIGGERING_ACTOR" != "Peyday007" ]; then
+              # Both: a re-run by the owner of a run a session dispatched carries the session's inputs.
+              if [ "$TRIGGERING_ACTOR" != "Peyday007" ] || [ "$RUN_ACTOR" != "Peyday007" ]; then
                 echo "::error::'$FLEET_COMMAND' changes credentials; only the owner may dispatch it (actor: $TRIGGERING_ACTOR)."
                 exit 1
               fi

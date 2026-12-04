@@ -1,30 +1,37 @@
-# Owner review on the paths that decide whether a session's work counts as done, and on this file
-# (docs/engineering-trial/admin/APPLY.md step 1). Every other path stays mergeable by a session.
-/.claude/hooks/                          @Peyday007
-/.claude/settings.json                   @Peyday007
-/.github/workflows/                      @Peyday007
-/.github/CODEOWNERS                      @Peyday007
-/.github/CANONICAL_BRANCH                @Peyday007
-/scripts/intent.ts                       @Peyday007
-/scripts/engineering-trial.ts            @Peyday007
-/server/domain/instructionFidelity.ts    @Peyday007
-/server/domain/engineeringTrial.ts       @Peyday007
-/server/services/intent/                 @Peyday007
-/objectives/intents/                     @Peyday007
-/docs/engineering-trial/                 @Peyday007
-/package.json                            @Peyday007
-/.claude/skills/finish-the-job/          @Peyday007
-/.github/actions/                        @Peyday007
-/CLAUDE.md                               @Peyday007
-/tests/finishJob.test.ts                 @Peyday007
-/tests/engineeringTrial.test.ts          @Peyday007
-/tests/testingWorkflow.test.ts           @Peyday007
-/scripts/test-impacted.mjs               @Peyday007
-/server/domain/instructionFidelityCorpus.ts@Peyday007
-/server/domain/deadlinePlan.ts           @Peyday007
-/scripts/engineering.ts                  @Peyday007
-/server/domain/engineering.ts            @Peyday007
-/scripts/factory-release.ts              @Peyday007
-/scripts/release-scan.ts                 @Peyday007
-/scripts/intent-live-proof.mjs           @Peyday007
-/scripts/diagnose-readings.ts            @Peyday007
+# Owner review on the paths that decide whether work counts as done (governing requirements, verification
+# mechanisms, verdicts), on what holds or changes credentials, and on this file. The merge judge
+# (.github/workflows/merge-judge.yml) never approves a pull request touching any of them, so only the owner can.
+# Every other path is merged on the merge judge's independent approval.
+/.claude/hooks/                              @Peyday007
+/.claude/settings.json                       @Peyday007
+/.claude/skills/finish-the-job/              @Peyday007
+/.github/                                    @Peyday007
+/CLAUDE.md                                   @Peyday007
+/package.json                                @Peyday007
+/package-lock.json                           @Peyday007
+/fly.toml                                    @Peyday007
+/Dockerfile                                  @Peyday007
+/objectives/intents/                         @Peyday007
+/docs/engineering-trial/                     @Peyday007
+/scripts/intent.ts                           @Peyday007
+/scripts/intent-live-proof.mjs               @Peyday007
+/scripts/engineering-trial.ts                @Peyday007
+/scripts/engineering.ts                      @Peyday007
+/scripts/test-impacted.mjs                   @Peyday007
+/scripts/factory-release.ts                  @Peyday007
+/scripts/release-scan.ts                     @Peyday007
+/scripts/diagnose-readings.ts                @Peyday007
+/scripts/admin.ts                            @Peyday007
+/scripts/admin.sh                            @Peyday007
+/scripts/fleet.ts                            @Peyday007
+/scripts/fleet.sh                            @Peyday007
+/server/domain/instructionFidelity.ts        @Peyday007
+/server/domain/instructionFidelityCorpus.ts  @Peyday007
+/server/domain/engineeringTrial.ts           @Peyday007
+/server/domain/engineering.ts                @Peyday007
+/server/domain/deadlinePlan.ts               @Peyday007
+/server/services/intent/                     @Peyday007
+/tests/finishJob.test.ts                     @Peyday007
+/tests/engineeringTrial.test.ts              @Peyday007
+/tests/testingWorkflow.test.ts               @Peyday007
+/scripts/merge-judge.mjs                     @Peyday007

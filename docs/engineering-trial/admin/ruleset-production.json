@@ -1,5 +1,5 @@
 {
-  "name": "production: owner-reviewed verifier",
+  "name": "production: independent merge judge + owner review of verification",
   "target": "branch",
   "enforcement": "active",
   "conditions": {
@@ -21,10 +21,10 @@
     {
       "type": "pull_request",
       "parameters": {
-        "required_approving_review_count": 0,
+        "required_approving_review_count": 1,
         "require_code_owner_review": true,
         "dismiss_stale_reviews_on_push": true,
-        "require_last_push_approval": false,
+        "require_last_push_approval": true,
         "required_review_thread_resolution": false
       }
     }

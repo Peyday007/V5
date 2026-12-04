@@ -1,0 +1,109 @@
+# The independent merge judge (owner's final execution directive, 2026-12-04, item 1).
+#
+# The `production` ruleset (docs/engineering-trial/admin/ruleset-production.json) requires one approving review
+# from someone other than the author, on the head being merged. Sessions push as `crashdummybot` and cannot
+# approve their own pull requests. This workflow is the reviewer: a fresh model context judges the change against
+# docs/engineering-trial/MERGE-JUDGE-BRIEF.md and approves or requests changes as the judge account, whose token
+# (`MERGE_JUDGE_TOKEN`) lives only in the `production` environment.
+#
+# Why a session cannot forge or bypass it:
+# - `pull_request_target` runs this file and the brief as they are on `production`, never as the pull request has
+#   them; both are code-owned, so changing them takes the owner's own review.
+# - The judge token is an environment secret: a workflow on any other branch cannot read it, and a review by any
+#   other identity (a session, or `github-actions[bot]` from a workflow a session pushed) is not the judge's.
+# - A pull request touching a code-owned path is never approved here. It needs the owner's review, so the judge
+#   cannot be talked into approving a change to itself, the brief, the rulesets or the verification code.
+# - Nothing from the pull request is executed. Its head is checked out as files the model may read; the model runs
+#   in a directory the pull request did not write, with project settings, hooks and CLAUDE.md not loaded, and only
+#   the Read, Grep and Glob tools. The pull request's text is data, and the brief says so.
+name: Merge judge
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [production]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: merge-judge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  judge:
+    if: github.event.pull_request.draft == false
+    environment: production
+    name: Judge the change
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Trusted checkout of the canonical branch
+        uses: actions/checkout@v4
+        with:
+          ref: production
+          path: trusted
+          persist-credentials: false
+
+      - name: The pull request's head, as files only
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: The case
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          mkdir -p case
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/pr.json
+          gh api -H 'Accept: application/vnd.github.v3.diff' "repos/$GITHUB_REPOSITORY/pulls/$PR" > case/diff.patch || true
+          : > case/files.txt
+          for page in $(seq 1 30); do
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100&page=$page" --jq '.[] | .filename, (.previous_filename // empty)' > page.txt
+            [ -s page.txt ] || break
+            cat page.txt >> case/files.txt
+          done
+          sort -u -o case/files.txt case/files.txt
+          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt > case/protected.txt
+          echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
+
+      - name: Judge
+        id: judge
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -s case/protected.txt ]; then
+            echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
+            exit 0
+          fi
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
+          npm install -g @anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+          cp trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md case/BRIEF.md
+          cd case
+          claude -p "Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files." \
+            --setting-sources user --strict-mcp-config --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
+            --add-dir ../head ../trusted \
+            --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json
+          node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
+          cat verdict.json
+
+      - name: Review as the judge
+        if: always() && steps.judge.outcome != 'cancelled'
+        env:
+          GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          JUDGE_OUTCOME: ${{ steps.judge.outcome }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "::error::MERGE_JUDGE_TOKEN is not in the production environment (docs/engineering-trial/admin/OWNER-STEPS.md)."; exit 1; }
+          [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
+          node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD_SHA" \
+            -f event="$(jq -r .event review.json)" -f body="$(jq -r .body review.json)" --jq '.state'

@@ -250,12 +250,14 @@ describe('every job that reads a secret runs in the protected production environ
     const missing: string[] = [];
     for (const f of files) {
       const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
-      const jobsAt = lines.indexOf('jobs:');
+      const jobsAt = lines.findIndex((l) => /^jobs:\s*(#.*)?$/.test(l));
       if (jobsAt < 0) continue;
+      // A secret in a workflow-level env reaches every job, environment or not.
+      if (/\bsecrets(\.|\[)/.test(lines.slice(0, jobsAt).filter((l) => !/^\s*#/.test(l)).join('\n'))) missing.push(`${f}: workflow-level env`);
       const starts = lines.map((l, i) => (i > jobsAt && /^ {2}[A-Za-z0-9_-]+:\s*(#.*)?$/.test(l) ? i : -1)).filter((i) => i >= 0);
       starts.forEach((s, k) => {
         const block = lines.slice(s, starts[k + 1] ?? lines.length).join('\n');
-        if (/secrets\./.test(block) && !/^ {4}environment: production\s*$/m.test(block)) missing.push(`${f}:${lines[s]!.trim()}`);
+        if (/\bsecrets(\.|\[|\)|\s*:\s*inherit)/.test(block) && !/^ {4}environment: production\s*(#.*)?$/m.test(block)) missing.push(`${f}:${lines[s]!.trim()}`);
       });
     }
     expect(missing).toEqual([]);
@@ -271,18 +273,24 @@ describe('every job that reads a secret runs in the protected production environ
     });
     expect(offenders).toEqual([]);
   });
-  it('pastes no workflow input into a shell script: inputs reach `run:` through env and are checked there', () => {
+  it('pastes nothing a dispatcher or a branch controls into a script: such values reach `run:` and `script:` through env', () => {
+    // A branch name, an input or an event field can carry `$(…)`; pasted into a script it runs. Through env it is data.
+    const untrusted = /\$\{\{[^}]*\b(inputs\.|github\.event\.|github\.head_ref|github\.ref_name)/;
     const offenders: string[] = [];
     for (const f of files) {
       const lines = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
       lines.forEach((l, i) => {
-        const m = /^(\s*)(?:- )?run:\s*[|>]-?\s*$/.exec(l);
+        const m = /^(\s*)(?:- )?(run|script):(.*)$/.exec(l);
         if (!m) return;
+        if (!/^\s*[|>][-+]?\s*(#.*)?$/.test(m[3]!)) {
+          if (untrusted.test(m[3]!)) offenders.push(`${f}:${i + 1}`);
+          return;
+        }
         const indent = m[1]!.length;
         for (let k = i + 1; k < lines.length; k++) {
           const t = lines[k]!;
           if (t.trim() && t.length - t.trimStart().length <= indent) break;
-          if (/\$\{\{[^}]*\b(inputs\.|github\.event\.inputs\.)/.test(t)) offenders.push(`${f}:${k + 1}`);
+          if (untrusted.test(t)) offenders.push(`${f}:${k + 1}`);
         }
       });
     }

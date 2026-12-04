@@ -62,8 +62,8 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
-          case "${IN_PROJECT}" in *[!A-Za-z0-9._:/@+=,\ -]*) echo "::error::Refusing input project: unexpected characters."; exit 1 ;; esac
-          case "${IN_PUZZLE}" in *[!A-Za-z0-9._:/@+=,\ -]*) echo "::error::Refusing input puzzle: unexpected characters."; exit 1 ;; esac
+          case "${IN_PROJECT}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input project: unexpected characters."; exit 1 ;; esac
+          case "${IN_PUZZLE}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input puzzle: unexpected characters."; exit 1 ;; esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           args=""
           if [ -n "${IN_PROJECT}" ]; then

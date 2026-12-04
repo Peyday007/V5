@@ -70,10 +70,16 @@ jobs:
           IN_ROUTINE_VERSION: ${{ inputs.routine_version }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           TOKEN: ${{ secrets.BRAIN_ROUTINE_TOKEN }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ACTOR: ${{ github.actor }}
         run: |
+          # Setting a deployment secret is the owner's (engineering enforcement, 2026-12-04).
+          if [ "$TRIGGERING_ACTOR" != "Peyday007" ] || [ "$RUN_ACTOR" != "Peyday007" ]; then
+            echo "::error::Setting Fly secrets is owner-only (actor: $TRIGGERING_ACTOR / $RUN_ACTOR)."; exit 1
+          fi
           # Inputs arrive through env and are refused unless plain, never pasted into the script (owner 2026-12-04).
-          case "${IN_ROUTINE_ID}" in *[!A-Za-z0-9._:/@+=,\ -]*) echo "::error::Refusing input routine_id: unexpected characters."; exit 1 ;; esac
-          case "${IN_ROUTINE_VERSION}" in *[!A-Za-z0-9._:/@+=,\ -]*) echo "::error::Refusing input routine_version: unexpected characters."; exit 1 ;; esac
+          case "${IN_ROUTINE_ID}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input routine_id: unexpected characters."; exit 1 ;; esac
+          case "${IN_ROUTINE_VERSION}" in *[!A-Za-z0-9._:/@+=,-]*) echo "::error::Refusing input routine_version: unexpected characters."; exit 1 ;; esac
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
           # `--stage` on the first two so the machine restarts once, at the end,
           # rather than three times.

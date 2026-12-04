@@ -95,6 +95,7 @@ jobs:
           ADMIN_TEXT: ${{ inputs.text }}
           ADMIN_SEAL: ${{ inputs.seal }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          RUN_ACTOR: ${{ github.actor }}
         run: |
           app=$(grep -m1 '^app = ' fly.toml | cut -d'"' -f2)
 
@@ -115,8 +116,9 @@ jobs:
           # crashdummybot (push, no admin), and a session must not widen what sessions may do
           # (engineering enforcement, owner 2026-12-04). The actor is GitHub's, not an input.
           case "$ADMIN_COMMAND" in
-            'access grant'|'access grant-planning'|'factory invite'|'workers create'|'goals own'|'people rename'|'connectors repoint-worker')
-              if [ "$TRIGGERING_ACTOR" != "Peyday007" ]; then
+            'access grant'|'access grant-planning'|'factory invite'|'workers create'|'goals own'|'people rename'|'connectors repoint-worker'|'command verify-session'|'command verify-end')
+              # Both: a re-run by the owner of a run a session dispatched carries the session's inputs.
+              if [ "$TRIGGERING_ACTOR" != "Peyday007" ] || [ "$RUN_ACTOR" != "Peyday007" ]; then
                 echo "::error::'$ADMIN_COMMAND' changes who may do what; only the owner may dispatch it (actor: $TRIGGERING_ACTOR)."
                 exit 1
               fi

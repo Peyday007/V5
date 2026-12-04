@@ -215,8 +215,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: trusted/package-lock.json
 
       - name: Merge the reviewed head locally
         id: merge
@@ -374,8 +372,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: trusted/package-lock.json
 
       - uses: actions/download-artifact@v4
         if: needs.gate-tree.outputs.already_merged != 'true'
