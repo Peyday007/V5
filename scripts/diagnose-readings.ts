@@ -1419,10 +1419,10 @@ async function backlogRetirements(): Promise<void> {
                 (SELECT COUNT(*) FROM russell_missions m WHERE m.candidate_id = c.id) AS missions,
                 (SELECT r.bucket_id FROM cash_discovery_rounds r WHERE r.candidate_id = c.id) AS bucket_id
            FROM russell_candidates c
-          WHERE c.project_id = ? AND c.title = ? AND c.id <> ? AND c.created_at <= ?
+          WHERE c.project_id = ? AND LOWER(TRIM(c.title)) = LOWER(TRIM(?)) AND c.id <> ? AND c.created_at <= ?
           ORDER BY c.created_at LIMIT 1`,
         [idea.project_id, idea.title, one.id, idea.created_at],
-      ).catch(() => undefined);
+      );
       const ageMin = Math.round((Date.parse(one.at) - Date.parse(idea.created_at)) / 60_000);
       samples.push(`  ${one.id} "${idea.title.slice(0, 70)}" bucket ${round.bucket_id} round ${round.state}, retired ${ageMin} min after it was asked; kept ${kept ? `${kept.id} (bucket ${kept.bucket_id ?? '-'}, ${kept.missions} mission(s))` : 'none found'}`);
     }
