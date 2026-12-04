@@ -744,6 +744,10 @@ esac
     content('rd', 'tests/wf.test.ts', `readFileSync('${WF}')`);
     gh('branchruns', { workflow_runs: [harnessRun(605, 'rd', 'success', 'run: npx vitest run tests/wf.test.ts')] });
     expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a dispatch names it: that runs the canonical branch's copy, not this one.
+    content('dp', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(607, 'dp', 'success', 'run: gh api -X POST repos/o/r/actions/workflows/judge.yml/dispatches')] });
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
     // Only a comment names it: a comment runs nothing.
     content('cm', WF, 'same', 'blob-pr');
     gh('branchruns', { workflow_runs: [harnessRun(606, 'cm', 'success', `# validates ${WF}\nrun: echo ok`)] });

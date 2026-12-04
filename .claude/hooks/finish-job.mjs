@@ -530,8 +530,9 @@ export function ownerRequestGate(l, g) {
     }
     const base = path.basename(file);
     const workflow = /\.ya?ml$/.test(file);
-    // A run of the workflow itself executed it, though a workflow never names its own file.
-    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && (r.path === file || runCorpus(r)[workflow ? 'scripts' : 'text'].includes(base)));
+    // A run of the workflow itself executed it, though a workflow never names its own file. Another workflow runs it
+    // only by its path in the repository: `actions/workflows/<name>/dispatches` asks the canonical branch's copy to run.
+    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && (r.path === file || (workflow ? runCorpus(r).scripts.includes(file) : runCorpus(r).text.includes(base))));
     const latest = covering[0];
     if (!latest) failures.push(`VALIDATED: no isolated run on ${pr.head.ref} executed ${file} at the pull request's content (blob ${want.slice(0, 7)})`);
     else if (latest.conclusion !== 'success') failures.push(`EXHAUSTED: the latest isolated run of ${file} at this content, run ${latest.id}, ended ${latest.conclusion}`);
