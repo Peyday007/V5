@@ -70,6 +70,9 @@ jobs:
           printf 'group=%s\ncases=%s\nattempts=%s\nparallel=%s\nmode=%s\n' "${group:-dev}" "$cases" "${attempts:-3}" "${parallel:-2}" "${mode:-engineer}" >> "$GITHUB_OUTPUT"
 
   engineer:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 150

@@ -1,0 +1,65 @@
+# Independent verification of every pull request into the canonical branch.
+#
+# The production ruleset requires the check "Independent verification" from the owner's verifier GitHub App
+# (docs/engineering-trial/admin/APPLY.md). Only this workflow holds that App's key, and only on `production`:
+#
+#   * `workflow_run` always runs the workflow file of the default branch, never the pull request's, so a PR cannot
+#     change what verifies it;
+#   * the key is a secret of the `verifier` environment, which deploys from `production` alone, so a run of this file
+#     from any other branch is refused it;
+#   * no step runs the pull request's code: it checks out `production` and reads the PR through the API.
+#
+# What is verified is that the required test evidence is genuine (scripts/verify-pr-evidence.mjs): a GitHub Actions
+# run of postgres-impacted.yml, on the PR's own head, that the PR did not rewrite without the code owner's approval.
+name: Independent verification
+
+on:
+  workflow_run:
+    workflows: ['Postgres (impacted)']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number to verify again (after a code owner approved a gate change)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: independent-verification-${{ github.event.workflow_run.head_sha || inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify the PR's test evidence
+    if: github.ref == 'refs/heads/production' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: verifier
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          persist-credentials: false
+          sparse-checkout: scripts/verify-pr-evidence.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.VERIFIER_APP_ID }}
+          private-key: ${{ secrets.VERIFIER_APP_PRIVATE_KEY }}
+      - name: Verify and post the check
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PRS: ${{ github.event_name == 'workflow_dispatch' && inputs.pr || join(github.event.workflow_run.pull_requests.*.number, ' ') }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PRS" ]; then echo "::notice title=independent verification::no pull request on this run"; exit 0; fi
+          for pr in $PRS; do
+            case "$pr" in ''|*[!0-9]*) echo "not a PR number: $pr"; exit 1;; esac
+            node scripts/verify-pr-evidence.mjs --repo "$GITHUB_REPOSITORY" --pr "$pr"
+          done

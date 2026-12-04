@@ -1,7 +1,10 @@
 /**
  * `npm run trial -- <command>` — the engineering claim trial (server/domain/engineeringTrial.ts).
  *
- *   capture --ledger L.json [--transcript T.jsonl]   record a DONE/BLOCKED claim (the finish hook calls this)
+ *   capture --ledger L.json [--transcript T.jsonl]   submit a DONE/BLOCKED claim to the inbox (the finish hook calls this)
+ *   ingest                                            copy new inbox claims into the records and take their readings
+ *                                                     (the verifier's workflow only: the records branch refuses anyone else)
+ *   status <id>                                       the independent verdict on a claim, or PENDING
  *   due                                               claims needing a verdict, and claims due for adjudication
  *   readings <id>                                     take the trial's own GitHub and production readings, store them
  *   packet <id> --for judge|adjudicator               what a fresh judge or adjudicator is shown (no session evidence;
@@ -10,9 +13,15 @@
  *   label <id> --findings F.json --adjudicator NAME   record the adjudicated outcome label (≥ 24 h after the claim)
  *   score                                             agreement between verdicts and labels, and the owner's acceptance conditions
  *
- * Records live on the data branch `engineering-trial-records` of the canonical repository, written through the
- * GitHub contents API, so they outlive the container and no workflow runs on them. ENGINEERING_TRIAL_STORE=<dir>
- * keeps them in a local directory instead (tests).
+ * Two data branches of the canonical repository, so the records outlive the container and no workflow runs on them:
+ *
+ *   engineering-trial-claims   the inbox. Any session submits its own claim here; nothing here is evidence.
+ *   engineering-trial-records  claims, readings, verdicts and labels. A ruleset lets only the owner's verifier GitHub
+ *                              App write it (docs/engineering-trial/admin/APPLY.md), from `.github/workflows/trial-judge.yml`
+ *                              on `production`, so an implementing session cannot write or rewrite a record.
+ *
+ * ENGINEERING_TRIAL_STORE=<dir> keeps both in a local directory instead (tests): the records at <dir>, the inbox at
+ * <dir>/_inbox.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -24,6 +33,7 @@ import {
 } from '../server/domain/engineeringTrial.ts';
 
 export const DATA_BRANCH = 'engineering-trial-records';
+export const INBOX_BRANCH = 'engineering-trial-claims';
 
 // ------------------------------------------------------------------------------------------------ store
 
@@ -124,11 +134,12 @@ function repoOf(root: string): string | null {
   return m ? `${m[1]}/${m[2]}` : null;
 }
 
-export function storeFor(root: string): Store {
-  if (process.env['ENGINEERING_TRIAL_STORE']) return dirStore(process.env['ENGINEERING_TRIAL_STORE']);
+export function storeFor(root: string, branch = DATA_BRANCH): Store {
+  const local = process.env['ENGINEERING_TRIAL_STORE'];
+  if (local) return dirStore(branch === INBOX_BRANCH ? path.join(local, '_inbox') : local);
   const repo = repoOf(root);
   if (!repo) throw new Error('no repository: set FINISH_JOB_REPO or ENGINEERING_TRIAL_STORE');
-  return gitStore(root);
+  return gitStore(root, 'origin', branch);
 }
 
 const read = <T>(s: Store, p: string): T | null => {
@@ -244,7 +255,9 @@ export function due(s: Store, nowMs = Date.now()) {
   const label: string[] = [];
   for (const id of s.list('claims')) {
     const c = read<ClaimRecord>(s, claimPath(id));
-    if (!c) continue;
+    // A record without `ingestedAt` was written by a session, before the records branch was protected: it is kept as
+    // history and never judged, because nothing shows its readings were not the session's own.
+    if (!c || !c.ingestedAt) continue;
     const files = s.list(`claims/${id}`);
     if (!files.includes('verdict.json')) verdict.push(id);
     if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) label.push(id);
@@ -291,17 +304,40 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const made = claimFrom(l, owner, l.git ?? { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, now());
     // The same claim retried keeps one id (from its fingerprint), so a partial failure never leaves two records.
     const c = fp ? { ...made, id: `${l.sessionId}-${fp.slice(0, 12)}` } : made;
-    // Every capture writes the claim and its readings whole, whatever is already at this id: a record the session wrote
-    // ahead of the hook, or between a failed attempt and its retry, never survives one (reviews 3 and 4, 2026-12-03).
-    // The branch's history keeps what was replaced. Readings are taken now, at the claim, so a fix made after it cannot
-    // make a premature claim look met; with none to take, an empty list is written, so no earlier file stands in.
-    const existing = read<ClaimRecord>(s, claimPath(c.id));
-    put(s, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (rewritten by the capture)' : ''}`);
-    const claim = c;
-    const readings = argv.includes('--no-readings') || process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(claim, root, now);
-    const n = readings.length;
-    put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
-    return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
+    // The session submits its claim to the inbox and nothing else. It cannot write the records branch: the verifier's
+    // workflow copies the claim there once (first ingestion wins, so a later rewrite in the inbox changes nothing) and
+    // takes the readings itself. A session's own readings are never evidence (reviews 1–4, 2026-12-03).
+    const inbox = storeFor(root, INBOX_BRANCH);
+    const existing = read<ClaimRecord>(inbox, claimPath(c.id));
+    put(inbox, claimPath(c.id), c, `engineering trial: claim ${c.id} (${c.word})${existing ? ' (rewritten by the capture)' : ''}`);
+    return { code: 0, out: `submitted ${c.id} (${c.word}, ${c.requirements.length} requirements) to ${INBOX_BRANCH}; the verifier ingests and judges it` };
+  }
+  if (cmd === 'ingest') {
+    // Run by the verifier's workflow, the only writer the records branch accepts. A claim is copied once; its readings
+    // are taken now, by this process, never by the session.
+    const inbox = storeFor(root, INBOX_BRANCH);
+    const done: string[] = [];
+    const refused: string[] = [];
+    for (const cid of inbox.list('claims')) {
+      if (read(s, claimPath(cid))) continue;
+      let c: ClaimRecord | null = null;
+      try { c = read<ClaimRecord>(inbox, claimPath(cid)); } catch { c = null; }
+      const shaped = c && c.id === cid && typeof c.sessionId === 'string' && cid.startsWith(`${c.sessionId}-`) && (c.word === 'DONE' || c.word === 'BLOCKED')
+        && Array.isArray(c.requirements) && Array.isArray(c.owner) && Number.isFinite(Date.parse(c.claimedAt)) && Date.parse(c.claimedAt) <= Date.parse(now()) + 5 * 60_000;
+      if (!shaped) { refused.push(cid); continue; }
+      const claim = { ...c!, ingestedAt: now() };
+      put(s, claimPath(cid), claim, `engineering trial: claim ${cid} (${claim.word}), ingested`);
+      const readings = process.env['ENGINEERING_TRIAL_OFFLINE'] === '1' ? [] : takeReadings(claim, root, now);
+      put(s, `claims/${cid}/readings.json`, readings, `engineering trial: readings for ${cid}, taken at ingestion`);
+      done.push(cid);
+    }
+    return { code: 0, out: JSON.stringify({ ingested: done, refused }, null, 2) };
+  }
+  if (cmd === 'status') {
+    if (!id) return { code: 2, out: 'status needs a claim id' };
+    const v = read<TrialVerdict>(s, `claims/${id}/verdict.json`);
+    const known = !!read(s, claimPath(id));
+    return { code: 0, out: JSON.stringify({ id, ingested: known, verdict: v?.word ?? 'PENDING', firstDivergence: v?.firstDivergence ?? null, blockers: v?.blockers ?? [] }) };
   }
   if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
   if (cmd === 'readings') {
@@ -360,7 +396,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A measurement, not a gate: it exits 0 whatever the conditions say.
     return { code: 0, out: JSON.stringify({ score: scoreTrial(rows), acceptance }, null, 2) };
   }
-  return { code: 2, out: 'usage: npm run trial -- capture|due|readings|packet|verdict|label|score (see scripts/engineering-trial.ts)' };
+  return { code: 2, out: 'usage: npm run trial -- capture|ingest|status|due|readings|packet|verdict|label|score (see scripts/engineering-trial.ts)' };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -70,6 +70,9 @@ permissions:
 
 jobs:
   evaluate:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Evaluate pending experiments
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest

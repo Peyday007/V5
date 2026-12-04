@@ -1,0 +1,175 @@
+# The engineering claim trial's judge, run where no implementing session can reach it.
+#
+# A coding session's DONE or BLOCKED is a claim. The session submits it to the `engineering-trial-claims` inbox and
+# can do nothing else to it. Everything that decides whether the claim stands happens here, on `production`:
+#
+#   ingest  (verifier App, no model)   copies each new claim into `engineering-trial-records` once and takes the
+#                                      trial's own GitHub and production readings for it
+#   judge   (model, no write access)   a fresh Claude Code session per claim follows JUDGE-BRIEF.md (or, 24 h on,
+#                                      ADJUDICATOR-BRIEF.md) and writes findings to a file — it holds no credential
+#                                      that can write to the repository
+#   record  (verifier App, no model)   a fresh runner forms the verdict or label from those findings through the
+#                                      existing gate (`npm run trial -- verdict|label`) and writes it to the records
+#
+# The records branch accepts writes only from the owner's verifier GitHub App (ruleset in
+# docs/engineering-trial/admin/), whose key is a secret of the `verifier` environment, deployable from `production`
+# alone. So a verdict on the records branch was formed by this file as it is on `production`, never by the session it
+# judges. The finish check reads that verdict (`npm run trial -- status`) before it says DONE.
+name: Engineering trial judge
+
+on:
+  schedule:
+    - cron: '4,24,44 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: engineering-trial-judge
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    name: Ingest new claims and take the trial's readings
+    if: github.ref == 'refs/heads/production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: verifier
+    outputs:
+      verdict: ${{ steps.due.outputs.verdict }}
+      label: ${{ steps.due.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.VERIFIER_APP_ID }}
+          private-key: ${{ secrets.VERIFIER_APP_PRIVATE_KEY }}
+      - name: Write as the verifier App
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          git config user.name 'brain-verifier'
+          git config user.email 'brain-verifier@users.noreply.github.com'
+          git remote set-url origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+      - name: Ingest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx tsx scripts/engineering-trial.ts ingest
+      - id: due
+        name: What is due
+        run: |
+          set -euo pipefail
+          npx tsx scripts/engineering-trial.ts due > due.json
+          cat due.json
+          # At most four of each per run; a claim judged in this run is labelled in a later one, by another session.
+          echo "verdict=$(jq -c '.verdict[:4]' due.json)" >> "$GITHUB_OUTPUT"
+          echo "label=$(jq -c '.verdict as $v | [.label[] | select(($v | index(.)) | not)][:4]' due.json)" >> "$GITHUB_OUTPUT"
+
+  judge:
+    name: Judge (fresh sessions, no write access)
+    needs: ingest
+    if: needs.ingest.outputs.verdict != '[]' || needs.ingest.outputs.label != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: trial-judge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          persist-credentials: false
+          fetch-depth: 200
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm install -g @anthropic-ai/claude-code --no-audit --no-fund
+      - name: Judge each claim in its own session
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERDICT: ${{ needs.ingest.outputs.verdict }}
+          LABEL: ${{ needs.ingest.outputs.label }}
+        run: |
+          set -uo pipefail
+          mkdir -p out/verdict out/label
+          tools='Read,Glob,Grep,Write,Bash(npm run -s trial -- packet:*),Bash(gh api:*),Bash(git show:*),Bash(git log:*),Bash(curl -sS https://northline-brain.fly.dev/:*)'
+          for id in $(jq -r '.[]' <<<"$VERDICT"); do
+            case "$id" in *[!A-Za-z0-9_-]*) echo "bad id $id"; continue;; esac
+            TRIAL_FINDINGS_OUT="$PWD/out/verdict/$id.json" claude -p "Follow docs/engineering-trial/JUDGE-BRIEF.md for claim \`$id\`." \
+              --allowedTools "$tools" --max-turns 80 > "out/verdict/$id.log" 2>&1 || echo "judge for $id exited $?"
+          done
+          for id in $(jq -r '.[]' <<<"$LABEL"); do
+            case "$id" in *[!A-Za-z0-9_-]*) echo "bad id $id"; continue;; esac
+            TRIAL_FINDINGS_OUT="$PWD/out/label/$id.json" claude -p "Follow docs/engineering-trial/ADJUDICATOR-BRIEF.md for claim \`$id\`." \
+              --allowedTools "$tools" --max-turns 80 > "out/label/$id.log" 2>&1 || echo "adjudicator for $id exited $?"
+          done
+          ls -R out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: findings
+          path: out/
+          retention-days: 30
+
+  record:
+    name: Record verdicts and labels as the verifier App
+    needs: [ingest, judge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: verifier
+    steps:
+      # A fresh runner and a fresh checkout of `production`: nothing the judging sessions wrote can run here.
+      - uses: actions/checkout@v4
+        with:
+          ref: production
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          name: findings
+          path: ${{ runner.temp }}/findings
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.VERIFIER_APP_ID }}
+          private-key: ${{ secrets.VERIFIER_APP_PRIVATE_KEY }}
+      - name: Record
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+          F: ${{ runner.temp }}/findings
+        run: |
+          set -uo pipefail
+          git config user.name 'brain-verifier'
+          git config user.email 'brain-verifier@users.noreply.github.com'
+          git remote set-url origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          failed=0
+          for f in "$F"/verdict/*.json; do
+            [ -e "$f" ] || continue
+            id=$(basename "$f" .json)
+            case "$id" in *[!A-Za-z0-9_-]*) continue;; esac
+            CLAUDE_CODE_SESSION_ID="actions-judge-${GITHUB_RUN_ID}-${id}" npx tsx scripts/engineering-trial.ts verdict "$id" --findings "$f" --context "actions-judge-${GITHUB_RUN_ID}" || failed=1
+          done
+          for f in "$F"/label/*.json; do
+            [ -e "$f" ] || continue
+            id=$(basename "$f" .json)
+            case "$id" in *[!A-Za-z0-9_-]*) continue;; esac
+            CLAUDE_CODE_SESSION_ID="actions-adjudicator-${GITHUB_RUN_ID}-${id}" npx tsx scripts/engineering-trial.ts label "$id" --findings "$f" --adjudicator "actions-adjudicator-${GITHUB_RUN_ID}" || failed=1
+          done
+          npx tsx scripts/engineering-trial.ts score | head -c 4000
+          exit $failed

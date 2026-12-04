@@ -49,6 +49,9 @@ concurrency:
 
 jobs:
   tick:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     runs-on: ubuntu-latest
     # Under the 3-hour schedule: a tick that overruns its job is cancelled and reports nothing (46946329226).
     timeout-minutes: 170
@@ -87,6 +90,9 @@ jobs:
   # production evidence; grounded divergences become recorded assignments, at most two commissioned to Factory
   # per tick (Brain's rules decide what each becomes).
   survey:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -121,6 +127,9 @@ jobs:
   # engineering assignment (record-gated, commissioned once). After the survey, because both write the survey
   # memory branch and a concurrent force-push would lose one side's record.
   ablation:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     needs: survey
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest

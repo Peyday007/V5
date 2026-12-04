@@ -107,6 +107,9 @@ permissions:
 
 jobs:
   plan:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Ask Brain what to release
     if: >-
       github.event_name != 'pull_request_target' || (
@@ -496,6 +499,9 @@ jobs:
           if [ -n "$failure" ]; then echo "::error::$failure"; exit 1; fi
 
   release:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Merge, deploy, verify
     needs: [plan, gate]
     # `!cancelled()`, never `always()`: it must still run when the gate failed or

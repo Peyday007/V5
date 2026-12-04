@@ -1,0 +1,29 @@
+# Owner review is required (production ruleset, require_code_owner_review) on the paths that decide whether a
+# session's work counts as done or is allowed in, and on this file. Every other path stays mergeable by a session,
+# which the owner's standing order (CLAUDE.md, "Finishing an assignment" 3) requires.
+# Why each entry is here: docs/engineering-trial/admin/APPLY.md.
+
+# Workflows, composite actions, the canonical branch name, and this file: what runs with which secret, and where.
+/.github/                                @Peyday007
+# The session-side rules: hooks, settings, skills, and the instructions every session loads.
+/.claude/                                @Peyday007
+/CLAUDE.md                               @Peyday007
+# What the verifier's jobs install and execute while they hold the verifier App's key.
+/package.json                            @Peyday007
+/package-lock.json                       @Peyday007
+/scripts/verify-pr-evidence.mjs          @Peyday007
+/scripts/engineering-trial.ts            @Peyday007
+/server/domain/engineeringTrial.ts       @Peyday007
+/server/domain/instructionFidelity.ts    @Peyday007
+# What decides which tests the required Postgres gate runs.
+/scripts/test-impacted.mjs               @Peyday007
+/scripts/test-postgres.sh                @Peyday007
+/vitest.config.ts                        @Peyday007
+# The intent judge and the owner's recorded words.
+/scripts/intent.ts                       @Peyday007
+/server/services/intent/                 @Peyday007
+/objectives/intents/                     @Peyday007
+# The trial's briefs, its admin configuration, and the tests that hold both.
+/docs/engineering-trial/                 @Peyday007
+/tests/engineeringTrial.test.ts          @Peyday007
+/tests/finishJob.test.ts                 @Peyday007

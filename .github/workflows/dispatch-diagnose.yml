@@ -45,6 +45,9 @@ concurrency:
 
 jobs:
   diagnose:
+    # Secrets live only in the `production` environment, which deploys from `production` alone, so a
+    # run of this job from any other branch is refused them (docs/engineering-trial/admin/APPLY.md).
+    environment: production
     name: Read the dispatcher
     runs-on: ubuntu-latest
     steps:
