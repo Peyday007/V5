@@ -26,6 +26,8 @@ import { gapStateFrom, readGapLoop } from '../server/services/selfmodel/gapLoop.
 import { gapStepsDue } from '../server/services/selfmodel/gapLoopSync.ts';
 import {
   NEXT_STEP_OPTIONS,
+  campaignWorkerMs,
+  forgetCampaignHours,
   PRIOR_LATENCY_HOURS,
   evaluateNextStep,
   readRouteHistory,
@@ -228,5 +230,39 @@ describe('the improvement tick values the next step before it acquires anything 
     const measured = await readRouteHistory();
     expect(measured.factoryKept.basis).toContain('MEASURED 2/3');
     expect(measured.factoryKept.value).toBeCloseTo(3 / 5, 5);
+  });
+});
+
+/*
+ * A campaign's Factory worker time is read by its bins, then those bins' end events by bin id, and held per campaign:
+ * the one-join form held a production pool connection for up to 117 s (2026-12-04 pool-holders).
+ */
+describe('Factory worker time per campaign', () => {
+  it('sums the end events of each campaign\'s own bins, and holds each campaign ten minutes', async () => {
+    const { project } = await freshProject();
+    const tag = Math.random().toString(36).slice(2, 8);
+    const at = '2026-12-04T10:00:00.000Z';
+    const bin = (id: string, campaign: string) =>
+      getDb().run(
+        `INSERT INTO bins (id, project_id, kind, title, objective, completion_contract, state, created_by_type, created_at, updated_at, factory_campaign_id)
+         VALUES (?, ?, 'FACTORY_UNITS', ?, 'o', 'FACTORY_UNITS_V1', 'COMPLETE', 'SYSTEM', ?, ?, ?)`,
+        [id, project.id, id, at, at, campaign],
+      );
+    const [a, b, none, other] = ['a', 'b', 'none', 'other'].map((x) => `fcp_${x}_${tag}`) as [string, string, string, string];
+    await bin(`bin_a1_${tag}`, a);
+    await bin(`bin_a2_${tag}`, a);
+    await bin(`bin_b1_${tag}`, b);
+    await bin(`bin_o1_${tag}`, other);
+    await recordBinEvent({ eventType: 'BIN_TERMINAL', binId: `bin_a1_${tag}`, leaseId: 'l1', leaseGeneration: 1, durationMs: 60_000, outcome: 'COMPLETE' });
+    await recordBinEvent({ eventType: 'BIN_RELEASED', binId: `bin_a2_${tag}`, leaseId: 'l2', leaseGeneration: 1, durationMs: 30_000, outcome: 'RELEASED' });
+    await recordBinEvent({ eventType: 'BIN_LEASE_EXPIRED', binId: `bin_b1_${tag}`, leaseId: 'l3', leaseGeneration: 1, durationMs: 15_000, outcome: 'EXPIRED' });
+    await recordBinEvent({ eventType: 'BIN_TERMINAL', binId: `bin_o1_${tag}`, leaseId: 'l4', leaseGeneration: 1, durationMs: 999_000, outcome: 'COMPLETE' });
+    forgetCampaignHours();
+    expect(await campaignWorkerMs(getDb(), [a, b, none])).toEqual(new Map([[a, 90_000], [b, 15_000], [none, 0]]));
+    // Held: a new end inside ten minutes is not read again, and another set reuses what is held.
+    await recordBinEvent({ eventType: 'BIN_TERMINAL', binId: `bin_b1_${tag}`, leaseId: 'l5', leaseGeneration: 2, durationMs: 5_000, outcome: 'COMPLETE' });
+    expect((await campaignWorkerMs(getDb(), [b]))).toEqual(new Map([[b, 15_000]]));
+    forgetCampaignHours();
+    expect((await campaignWorkerMs(getDb(), [b]))).toEqual(new Map([[b, 20_000]]));
   });
 });

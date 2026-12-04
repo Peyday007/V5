@@ -317,17 +317,56 @@ function figure(value: number | null, n: number, prior: number, what: string): M
 }
 
 /*
- * The Factory worker-hours of the loop's campaigns, held ten minutes for the same campaign set. The statement sums every
- * bin event of every campaign, and the improvement loop asks it once per candidate it values: on production
- * (2026-12-04, pool-holders) it held a connection over 80 s at a time while the pool had 27 callers waiting and goal
- * plan reads fell to the throttled rate. A worker-hours median does not move inside ten minutes.
+ * The Factory worker-hours of the loop's campaigns, each held ten minutes. A worker-hours median does not move inside
+ * ten minutes.
+ *
+ * The statement summed every bin event of every campaign in one join, and on production it held a pool connection
+ * for over 80 s (2026-12-04, pool-holders, while 27 callers waited and goal plan reads fell to the throttled rate),
+ * then, once held per campaign set, for up to 117 s back to back (20:12Z), because the loop asks with a different
+ * set of campaigns from one candidate to the next. So each campaign is now held on its own, and only those not held are
+ * read: their bins by `idx_bins_factory_campaign`, then those bins' end events by bin id, which the (bin_id, at) index
+ * answers without visiting any other bin's events. bin_events gets no new index (§61).
  */
 export const CAMPAIGN_HOURS_MS = 10 * 60_000;
-let campaignHours: { key: string; at: number; rows: Array<{ campaign: string; ms: number | string | null }> } | null = null;
+const campaignHours = new Map<string, { at: number; ms: number }>();
+const BIN_CHUNK = 500;
 
 /** Tests only: forget the held campaign worker-hours. */
 export function forgetCampaignHours(): void {
-  campaignHours = null;
+  campaignHours.clear();
+}
+
+export async function campaignWorkerMs(db: ReturnType<typeof getDb>, campaigns: readonly string[]): Promise<Map<string, number>> {
+  const now = Date.now();
+  const missing = campaigns.filter((c) => {
+    const held = campaignHours.get(c);
+    return !held || now - held.at >= CAMPAIGN_HOURS_MS;
+  });
+  if (missing.length > 0) {
+    const bins = await db.all<{ id: string; campaign: string }>(
+      `SELECT id, factory_campaign_id AS campaign FROM bins WHERE factory_campaign_id IN (${missing.map(() => '?').join(', ')})`,
+      [...missing],
+    );
+    const campaignOf = new Map(bins.map((b) => [b.id, b.campaign]));
+    const ms = new Map<string, number>(missing.map((c) => [c, 0]));
+    const ids = [...campaignOf.keys()];
+    for (let i = 0; i < ids.length; i += BIN_CHUNK) {
+      const chunk = ids.slice(i, i + BIN_CHUNK);
+      const rows = await db.all<{ bin_id: string; ms: number | string | null }>(
+        `SELECT bin_id, SUM(duration_ms) AS ms FROM bin_events
+          WHERE bin_id IN (${chunk.map(() => '?').join(', ')})
+            AND event_type IN ('BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED') AND duration_ms IS NOT NULL
+          GROUP BY bin_id`,
+        chunk,
+      );
+      for (const r of rows) {
+        const campaign = campaignOf.get(r.bin_id);
+        if (campaign) ms.set(campaign, (ms.get(campaign) ?? 0) + Number(r.ms ?? 0));
+      }
+    }
+    for (const [campaign, total] of ms) campaignHours.set(campaign, { at: now, ms: total });
+  }
+  return new Map(campaigns.map((c) => [c, campaignHours.get(c)?.ms ?? 0]));
 }
 
 /** Read what the loop's routes have cost and yielded from its own rows. */
@@ -360,21 +399,7 @@ export async function readRouteHistory(): Promise<RouteHistory> {
   let factoryWorker: number | null = null;
   let timedCampaigns = 0;
   if (campaigns.length > 0) {
-    const key = [...campaigns].sort().join(',');
-    const now = Date.now();
-    let rows = campaignHours && campaignHours.key === key && now - campaignHours.at < CAMPAIGN_HOURS_MS ? campaignHours.rows : null;
-    if (!rows) {
-      rows = await db.all<{ campaign: string; ms: number | string | null }>(
-        `SELECT b.factory_campaign_id AS campaign, SUM(e.duration_ms) AS ms FROM bins b
-           JOIN bin_events e ON e.bin_id = b.id
-          WHERE b.factory_campaign_id IN (${campaigns.map(() => '?').join(', ')})
-            AND e.event_type IN ('BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED') AND e.duration_ms IS NOT NULL
-          GROUP BY b.factory_campaign_id`,
-        campaigns,
-      );
-      campaignHours = { key, at: now, rows };
-    }
-    const perCampaign = rows.map((r) => Number(r.ms ?? 0) / 3_600_000).filter((v) => v > 0);
+    const perCampaign = [...(await campaignWorkerMs(db, campaigns)).values()].map((ms) => ms / 3_600_000).filter((v) => v > 0);
     timedCampaigns = perCampaign.length;
     factoryWorker = median(perCampaign);
   }
