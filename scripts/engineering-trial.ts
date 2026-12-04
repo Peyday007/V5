@@ -168,6 +168,7 @@ interface LedgerLike {
   requirements: { id: string; text: string; source: string; block?: { code: string; detail: string } | null }[];
   autoMarks?: Record<string, { block?: { code: string; detail: string } | null }>;
   lastCheck?: { word: string; rows: { id: string; status: string; detail: string }[] } | null;
+  continuation?: { origin?: unknown; claimId?: unknown } | null;
 }
 
 /** The claim a finish check just made, as the trial records it. */
@@ -193,6 +194,9 @@ export function claimFrom(l: LedgerLike, owner: { at: string; text: string }[], 
     canonicalBranch: git.canonical,
     canonicalHead: git.canonicalHead,
     sessionEvidence: l.lastCheck?.rows ?? [],
+    ...(typeof l.continuation?.origin === 'string' && typeof l.continuation?.claimId === 'string'
+      ? { continuation: { origin: l.continuation.origin, claimId: l.continuation.claimId } }
+      : {}),
   };
 }
 
@@ -305,7 +309,10 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
   for (const k of conts) for (const l of k.leases) originOf.set(l.session, k.origin);
   const groups = new Map<string, typeof claims>();
   for (const x of claims) {
-    const o = originOf.get(x.c.sessionId) ?? x.c.sessionId;
+    // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
+    // assignment (built with `finish init --continuation`); anything else it claims is its own.
+    const leased = originOf.get(x.c.sessionId);
+    const o = leased && x.c.continuation?.origin === leased ? leased : x.c.sessionId;
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
   const out: Unfinished[] = [];

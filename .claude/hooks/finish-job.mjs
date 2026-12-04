@@ -558,6 +558,12 @@ function captureClaim(l, g) {
     l.trial ??= { captured: [] };
     l.trial.attempts ??= {};
     if (l.trial.captured.includes(fp)) return;
+    // The scheduled continuation prompt is not an owner's assignment: a claim on it would put the scheduler's words in
+    // the trial as the owner's. `init --continuation` replaces it with the assignment's own requirements.
+    if (isScheduledLedger(l) && !l.continuation) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'a ledger of the scheduled continuation prompt is not an assignment; no claim recorded' };
+      return;
+    }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
     const t = transcriptFor(l.sessionId);
@@ -1248,9 +1254,11 @@ export function cli(argv) {
     if (rec.error) return fail(rec.error);
     const { mine, ref, readRec, list } = rec;
     if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
-    const sessions = new Set([mine.origin, ...mine.leases.map((x) => x.session)]);
+    // The same claims `trial continue` groups under the assignment: the origin's own, and a lease session's that say
+    // they continued it.
+    const sessions = new Set(mine.leases.map((x) => x.session));
     const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
-      .filter((c) => c && sessions.has(c.sessionId) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
+      .filter((c) => c && (c.sessionId === mine.origin || (sessions.has(c.sessionId) && c.continuation?.origin === mine.origin)) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
       .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
     if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
     if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
@@ -1274,7 +1282,12 @@ export function cli(argv) {
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
     // A continuing session's requirements are its assignment's, from the record: never text or a file it supplies.
-    if (l?.continuation || continuationRecords(sid).mine) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
+    if (l?.continuation) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
+    {
+      const rec = continuationRecords(sid);
+      // Fail closed when the records cannot be read and the session has no owner ledger of its own to protect.
+      if (rec.mine || (rec.error && (!l || isScheduledLedger(l)))) return fail(rec.error ?? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
+    }
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the
     // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
@@ -1315,7 +1328,12 @@ export function cli(argv) {
   if (cmd === 'dismiss') {
     // The scheduled prompt's ledger is replaced by `init --continuation`, and a continuation ledger is the owner's
     // assignment: dismissing either would let the session follow it with words of its own.
-    if (l?.continuation || isScheduledLedger(l)) return fail('a continuation is not dismissed: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.');
+    if (l?.continuation) return fail('a continuation is not dismissed.');
+    if (isScheduledLedger(l)) {
+      // "nothing to continue" ends here; a session holding a lease (or that cannot tell) replaces it instead.
+      const rec = continuationRecords(sid);
+      if (rec.mine || rec.error) return fail(rec.error ?? 'this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.');
+    }
     const young = Date.now() - Date.parse(l.createdAt) < 15 * 60_000;
     const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
     const g = gitInfo(false);

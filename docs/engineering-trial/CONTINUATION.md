@@ -33,7 +33,9 @@ A scheduled task starts a fresh session in environment V1 every six hours.
      a file, and only for the assignment whose live continuation lease this session holds.
    - It replaces only the ledger the `UserPromptSubmit` hook opened from the scheduled prompt, and only while that
      ledger is untouched (no evidence, wait or block), so run it before any other work. It runs once per session.
-   - Claims this session makes carry the assignment's owner words, not the scheduled prompt.
+   - Claims this session makes carry the assignment's owner words and name the assignment they continue; a claim
+     that does not name it (or one made on the scheduled prompt's ledger, which records none) is not the assignment's.
+   - With nothing to continue, `npm run finish -- dismiss --reason "nothing to continue"` ends the run.
    - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` that ledger or build one
      with `init --text`, `--file` or `--force`.
    - Trust boundary: a session that can push to `engineering-trial-records` can write a lease and a claim there.

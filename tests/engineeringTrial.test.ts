@@ -381,9 +381,9 @@ describe('the CLI over a store', () => {
   });
 
   it('an unaccepted assignment is continued by one fresh session at a time, and closes when a continuation is accepted', () => {
-    const put = (id: string, sid: string, at: string, word?: string) => {
+    const put = (id: string, sid: string, at: string, word?: string, extra: object = {}) => {
       fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
-      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at }));
+      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at, ...extra }));
       if (word) fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word, firstDivergence: 'R1', findings: [f('R1', 'NOT_MET', ['T1'])] }));
     };
     put('orig-1', 'orig', '2026-12-03T10:00:00.000Z', 'REJECT');
@@ -406,8 +406,11 @@ describe('the CLI over a store', () => {
     as('fresh-B');
     expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
     expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
-    // fresh-B's own claim is the assignment's newest; once accepted, the assignment is finished.
-    put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT');
+    // A claim of fresh-B that does not say it continued orig is its own: it neither finishes nor replaces orig's.
+    put('freshB-0', 'fresh-B', '2026-12-03T20:00:00.000Z', 'ACCEPT');
+    expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z')).map((u) => [u.origin, u.claimId])).toEqual([['orig', 'orig-1']]);
+    // fresh-B's continuation claim is the assignment's newest; once accepted, the assignment is finished.
+    put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT', { continuation: { origin: 'orig', claimId: 'orig-1' } });
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
   });
 
@@ -423,6 +426,10 @@ describe('the CLI over a store', () => {
 
   it('a check that is not DONE or BLOCKED is not a claim', () => {
     expect(() => claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'WAITING', rows: [] } }, [], { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, T0)).toThrow(/DONE or BLOCKED/);
+    const g = { repo: null, branch: null, head: null, canonical: null, canonicalHead: null };
+    // A continuation's claim names the assignment it continued; any other claim carries no such field.
+    expect(claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'DONE', rows: [] }, continuation: { origin: 'o', claimId: 'c', owner: [] } as never }, [], g, T0).continuation).toEqual({ origin: 'o', claimId: 'c' });
+    expect(claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'DONE', rows: [] } }, [], g, T0)).not.toHaveProperty('continuation');
   });
 });
 

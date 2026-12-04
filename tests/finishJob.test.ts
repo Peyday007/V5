@@ -665,8 +665,10 @@ describe('a continuation ledger is built from the claim record, not from text th
 
   it('a claim made by an earlier continuing session counts as the assignment\'s newest', () => {
     env.FINISH_JOB_NOW = '2026-12-04T09:00:00.000Z';
-    const byContinuer = claim('cont-1', 'continuer-1', '2026-12-04T02:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Handoff two.')]);
-    setRecords([OLD, NEW, byContinuer], [{ session: 'continuer-1', until: '2026-12-04T06:00:00.000Z' }, { session: SID, until: '2026-12-04T12:00:00.000Z' }]);
+    const byContinuer = { ...claim('cont-1', 'continuer-1', '2026-12-04T02:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Handoff two.')]), continuation: { origin: 'orig', claimId: 'orig-2' } };
+    // A later claim of the same lease session that does not say it continued this assignment is its own, not this one.
+    const unrelated = claim('cont-x', 'continuer-1', '2026-12-04T03:00:00.000Z', [req('R1', 'Something easy.')]);
+    setRecords([OLD, NEW, byContinuer, unrelated], [{ session: 'continuer-1', until: '2026-12-04T06:00:00.000Z' }, { session: SID, until: '2026-12-04T12:00:00.000Z' }]);
     assign(SCHEDULED);
     expect(cli('init', '--continuation').code).toBe(0);
     expect(ledger().continuation.claimId).toBe('cont-1');
@@ -692,13 +694,20 @@ describe('a continuation ledger is built from the claim record, not from text th
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
     assign(SCHEDULED);
-    expect(cli('dismiss', '--reason', 'x').out).toContain('a continuation is not dismissed');
+    expect(cli('dismiss', '--reason', 'x').out).toContain('holds a continuation lease');
     expect(cli('init', '--continuation').code).toBe(0);
     expect(cli('dismiss', '--reason', 'x').out).toContain('a continuation is not dismissed');
     expect(cli('init', '--force').out).toContain('only from `npm run finish -- init --continuation`');
     // Ids R1, R2, R117 are kept; the next item is R118, never a second R4.
     cli('add', 'A session note.');
     expect(texts().at(-1)).toBe('R118 A session note.');
+  });
+
+  it('with nothing to continue the scheduled prompt\'s ledger is dismissed, and no claim is ever recorded from it', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('dismiss', '--reason', 'nothing to continue').out).toContain('DISMISSED');
   });
 
   it('refuses a session without a live lease', () => {
