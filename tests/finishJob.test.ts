@@ -686,7 +686,7 @@ describe('a continuation ledger is built from the claim record, not from text th
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
     assign(SCHEDULED);
-    expect(cli('evidence', 'R1', '--cmd', 'test -d .git').out).toContain('evidence recorded');
+    expect(cli('evidence', 'R1', '--cmd', 'grep -q finish-job .gitignore').out).toContain('evidence recorded');
     expect(cli('init', '--continuation').out).toContain('already carries work');
   });
 
@@ -707,7 +707,7 @@ describe('a continuation ledger is built from the claim record, not from text th
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
     assign(SCHEDULED);
-    cli('evidence', 'R1', '--cmd', 'test -d .git');
+    cli('evidence', 'R1', '--cmd', 'grep -q finish-job .gitignore');
     const out = cli('check').out;
     expect(out).toMatch(/FINISH-JOB CONTINUE/);
     expect(out).toMatch(/\[OPEN\s*\] CONTINUATION/);

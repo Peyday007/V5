@@ -46,8 +46,14 @@ export function registryIntents(root = process.cwd()) {
 
 /** The finish checker's evidence kinds, mapped to the gate's: only a production probe demonstrates a live outcome. */
 const EVIDENCE_OF: Record<string, EvidenceKind> = { cmd: 'TESTS_PASSED', pr: 'MERGE', workflow: 'DEPLOYMENT', file: 'FILES_CREATED', http: 'PRODUCTION_DEMONSTRATION' };
-/** A command reads production when it reads the production host or a production workflow run's own output. */
-const PRODUCTION_CMD = /fly\.dev|scripts\/intent-live-proof\.mjs/i;
+/**
+ * A command reads production when it requests the production host or runs the production workflow run's own proof.
+ * Naming either is not reading it: until 2026-12-04 any command containing "fly.dev" or the proof script's path counted,
+ * so `grep -q https://app.fly.dev docs/RESULT.md` or `test -f scripts/intent-live-proof.mjs` closed a production outcome.
+ */
+const PRODUCTION_CMD = /(?:^|[\s;&|(`$])(?:curl|wget|http|https)\s[^;&|]*https?:\/\/[\w.-]+\.fly\.dev\b|(?:^|[\s;&|(`$])(?:node|tsx|npx\s+tsx)\s+(?:\.\/)?scripts\/intent-live-proof\.mjs\b/i;
+/** A probe of this machine or a private network is a local test, whatever kind of evidence carries it. */
+const LOCAL_URL = /^https?:\/\/(?:localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|[^/:?#]*\.(?:local|internal|localhost)(?=[/:?#]|$))/i;
 
 /**
  * What a requirement asks for, for the evidence it needs.
@@ -158,7 +164,7 @@ export function semanticProof(root: string, session: string, intentSource: strin
 }
 export const semanticPath = (root: string, session: string) => `${root}/.claude/finish-job/${session}.semantic.json`;
 
-export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[] }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
+export function finishGate(ledger: { sessionId?: string; requirements: { id: string; text: string; evidence: { kind: string; cmd?: string; run?: string; ids?: string[]; url?: string }[] }[]; intent?: IntentHeader | null; semantic?: SemanticJudgment | null }, intents: readonly OwnerIntent[], problems: string[]) {
   const refusals: string[] = [...problems.map((p) => `registry: ${p}`)];
   const listProblem = exemptionsOf().problem;
   if (listProblem) refusals.push(`exemptions: ${listProblem}`);
@@ -178,6 +184,7 @@ export function finishGate(ledger: { sessionId?: string; requirements: { id: str
       if (e.kind === 'covered') return (e.ids ?? []).flatMap((id) => { const c = ledger.requirements.find((x) => x.id === id); return c ? kindsOf(c, seen) : []; });
       // The finish ledger stores a command's text as `run` (the CLI's `--cmd`).
       if (e.kind === 'cmd' && PRODUCTION_CMD.test(e.cmd ?? e.run ?? '')) return ['PRODUCTION_DEMONSTRATION' as EvidenceKind];
+      if (e.kind === 'http' && e.url && LOCAL_URL.test(e.url)) return ['TESTS_PASSED' as EvidenceKind];
       return [EVIDENCE_OF[e.kind] ?? ('REPORT_PRODUCED' as EvidenceKind)];
     });
   };
