@@ -43,7 +43,7 @@ import { findTool } from '../../mcp/tools.ts';
 import { MAX_LIST_ITEMS } from '../../mcp/researchTools.ts';
 import { workerIdentity } from '../identity/authenticate.ts';
 import { auditAdmission } from '../research/auditAdmission.ts';
-import { liveGoalWorkItemSql } from '../goals/goalWork.ts';
+import { liveGoalWorkItemClause } from '../goals/goalWork.ts';
 import { laneFitFailure } from '../research/gate.ts';
 import { fragmentSearchRoom, isEncyclopediaPage, readWithoutAnswerFor, rememberReadWithoutAnswer, webSearch, webSearchRefusing } from '../sources/discover.ts';
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
@@ -3080,17 +3080,18 @@ export function asksByPriority(
 /** Packets holding claimable rows of these types, best priority first, bounded. */
 async function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
   const now = queueNow();
+  const tier = await liveGoalWorkItemClause();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
   const rows = await getDb().all<{ orchestration_id: string; project_id: string; top: number | string; oldest: string; live: number | string }>(
     `SELECT orchestration_id, MIN(project_id) AS project_id, MAX(priority) AS top, MIN(available_at) AS oldest,
-            MIN(CASE WHEN ${liveGoalWorkItemSql()} THEN 0 ELSE 1 END) AS live
+            MIN(CASE WHEN ${tier.sql} THEN 0 ELSE 1 END) AS live
        FROM work_items
       WHERE ${CLAIMABLE_SQL} AND orchestration_id IS NOT NULL
         AND project_id IN (${projectIds.map(() => '?').join(', ')})
         AND work_type IN (${types.map(() => '?').join(', ')})
       GROUP BY orchestration_id
       ORDER BY MAX(priority) DESC, live, MIN(available_at), orchestration_id LIMIT 50`,
-    [now, now, ...projectIds, ...types],
+    [...tier.params, now, now, ...projectIds, ...types],
   );
   return packetsByAllocation(
     rows.map((row) => ({ id: row.orchestration_id, top: Number(row.top) - Number(row.live) / 2, shift: 0, projectId: row.project_id, oldest: row.oldest })),

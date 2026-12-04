@@ -145,6 +145,37 @@ describe('a live goal’s linked research', () => {
     expect(await servesGoalSearch(backlogPacket)).toBe(false);
   });
 
+  it('is tiered from one read of the live packets per window, not one per claim (heap-sources, 2026-12-04)', async () => {
+    const { forgetLiveGoalPackets, liveGoalWorkItemClause } = await import('../server/services/goals/goalWork.ts');
+    const before = process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS;
+    process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS = '600000';
+    try {
+      forgetLiveGoalPackets();
+      const goal = await liveGoal();
+      const early = await packet('early');
+      await link(goal, 'PACKET', early);
+      const first = await liveGoalWorkItemClause();
+      expect(first.params).toContain(early);
+      // A packet linked inside the window keeps the order it had until the window ends: an order, never eligibility.
+      const late = await packet('late');
+      await link(goal, 'PACKET', late);
+      expect((await liveGoalWorkItemClause()).params).not.toContain(late);
+      forgetLiveGoalPackets();
+      expect((await liveGoalWorkItemClause()).params).toEqual(expect.arrayContaining([early, late]));
+      // The bound clause selects exactly what the sub-select does.
+      const bound = await liveGoalWorkItemClause();
+      const backlogItem = await enqueueWork({ projectId: t.project.id, workType: 'RESEARCH_FRAGMENT', payload: {}, requiredScopes: ['queue:claim'], orchestrationId: await packet('backlog'), priority: 6, createdByType: 'SYSTEM' });
+      const goalItem = await enqueueWork({ projectId: t.project.id, workType: 'RESEARCH_FRAGMENT', payload: {}, requiredScopes: ['queue:claim'], orchestrationId: late, priority: 6, createdByType: 'SYSTEM' });
+      const live = async (id: string) => Number((await getDb().get<{ k: number }>(`SELECT CASE WHEN ${bound.sql} THEN 1 ELSE 0 END AS k FROM work_items WHERE id = ?`, [...bound.params, id]))!.k);
+      expect(await live(goalItem.id)).toBe(1);
+      expect(await live(backlogItem.id)).toBe(0);
+    } finally {
+      if (before === undefined) delete process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS;
+      else process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS = before;
+      forgetLiveGoalPackets();
+    }
+  });
+
   it('is offered as a bin ahead of older backlog bins at the same priority', async () => {
     const goal = await liveGoal();
     const backlogPacket = await packet('backlog');
