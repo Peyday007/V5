@@ -1172,6 +1172,45 @@ async function staleReady(): Promise<void> {
  * The engineering execution failures the engineering cycle reported into failure memory (failure_events, cycle
  * ENGINEERING): one line per operation and kind, then the newest 40 rows. Read-only.
  */
+async function unpricedOpenings(): Promise<void> {
+  /*
+   * Why a goal plan's best combination stays "unpriced" across readings (glass ball 1, 2026-12-04): for every opening
+   * the latest plan reading of each goal names as unpriced, what the card says about its price (the column and each
+   * price-bearing card fact with its kind) and which research needs were raised on it. Read-only.
+   */
+  const readings = await getDb().all<{ workstream_id: string; created_at: string; verdict: string; forecast: string | null; strategies: string | null }>(
+    `SELECT r.workstream_id, r.created_at, r.verdict, r.forecast, r.strategies FROM goal_plan_readings r
+      WHERE r.created_at = (SELECT MAX(x.created_at) FROM goal_plan_readings x WHERE x.workstream_id = r.workstream_id)
+        AND r.created_at > ?
+      ORDER BY r.created_at DESC`,
+    [new Date(Date.now() - 2 * 86_400_000).toISOString()],
+  );
+  const ids = new Set<string>();
+  for (const r of readings) {
+    const text = `${r.forecast ?? ''} ${r.strategies ?? ''}`;
+    const named = [...text.matchAll(/counts money from ((?:cop_[0-9a-f]+(?:, )?)+), whose price nobody has established/g)].flatMap((m) => m[1]!.split(', '));
+    console.log(`  ${r.workstream_id} ${r.created_at} ${r.verdict}: unpriced ${[...new Set(named)].join(', ') || '(none named)'}`);
+    for (const id of named) ids.add(id);
+  }
+  for (const id of ids) {
+    const o = await getDb().get<{ title: string; price_cents: number | null; currency: string; mechanism: string; payer: string | null }>(
+      'SELECT title, price_cents, currency, mechanism, payer FROM cash_opportunities WHERE id = ?',
+      [id],
+    );
+    console.log(`\n  ${id}: ${o ? `${o.title.slice(0, 90)} | price_cents ${o.price_cents ?? 'null'} ${o.currency} | ${o.mechanism} | payer ${(o.payer ?? '').slice(0, 60)}` : 'no opening row'}`);
+    const facts = await getDb().all<{ field: string; kind: string; value: string; updated_at: string | null }>(
+      'SELECT field, kind, value, updated_at FROM cash_card_facts WHERE opportunity_id = ? ORDER BY field',
+      [id],
+    );
+    for (const f of facts) console.log(`     fact ${f.field.padEnd(18)} ${f.kind.padEnd(14)} ${f.updated_at ?? ''} ${f.value.replace(/\s+/g, ' ').slice(0, 160)}`);
+    const needs = await getDb().all<{ state: string; request_key: string | null; blocked_action: string; created_at: string }>(
+      'SELECT state, request_key, blocked_action, created_at FROM cash_needs WHERE opportunity_id = ? ORDER BY created_at DESC LIMIT 12',
+      [id],
+    );
+    for (const n of needs) console.log(`     need ${n.state.padEnd(9)} ${n.created_at} ${(n.request_key ?? '').slice(0, 60)} | ${n.blocked_action.replace(/\s+/g, ' ').slice(0, 110)}`);
+  }
+}
+
 async function grantHolds(): Promise<void> {
   /*
    * What occupies each research grant's at-once slots (glass ball 2, 2026-12-04). Goal research rounds close
@@ -1248,6 +1287,7 @@ async function main(): Promise<void> {
     else if (command === 'stale-ready') await staleReady();
     else if (command === 'engineering-failures') await engineeringFailures();
     else if (command === 'grant-holds') await grantHolds();
+    else if (command === 'unpriced-openings') await unpricedOpenings();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
