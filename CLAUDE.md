@@ -316,7 +316,7 @@ There must be no workflow where the user has to remember "now go update the data
     time to revenue and whether it can be done, and a goal's constraint binds
     that goal, only while it runs.
 
-## 8–130. The architecture record
+## 8–131. The architecture record
 
 Sections 8 onward — why each subsystem is shaped as it is, and the production
 defects that shaped it — are in **`docs/ARCHITECTURE-RECORD.md`**, verbatim and
@@ -448,6 +448,7 @@ resolves. Read the section for the area you are changing before you change it
 - §128. An owner's words are a versioned record, a requirement quotes them, and no proxy stands in for the outcome they ask for.
 - §129. One execution foundation: the rows Brain already keeps, repaired where production showed them breaking.
 - §130. One coordinator derives the handoffs, routes what went missing to its owner, and tells the owner once.
+- §131. The owner is asked to land a protected change only when the forge shows it was tested in isolation and only the owner can land it.
 
 ## Conventions
 

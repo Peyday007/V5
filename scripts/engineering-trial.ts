@@ -168,6 +168,7 @@ interface LedgerLike {
   requirements: { id: string; text: string; source: string; block?: { code: string; detail: string } | null }[];
   autoMarks?: Record<string, { block?: { code: string; detail: string } | null }>;
   lastCheck?: { word: string; rows: { id: string; status: string; detail: string }[] } | null;
+  continuation?: { origin?: unknown; claimId?: unknown } | null;
 }
 
 /** The claim a finish check just made, as the trial records it. */
@@ -193,6 +194,9 @@ export function claimFrom(l: LedgerLike, owner: { at: string; text: string }[], 
     canonicalBranch: git.canonical,
     canonicalHead: git.canonicalHead,
     sessionEvidence: l.lastCheck?.rows ?? [],
+    ...(typeof l.continuation?.origin === 'string' && typeof l.continuation?.claimId === 'string'
+      ? { continuation: { origin: l.continuation.origin, claimId: l.continuation.claimId } }
+      : {}),
   };
 }
 
@@ -262,17 +266,34 @@ export function takeReadings(c: ClaimRecord, root: string, now = () => new Date(
 
 const claimPath = (id: string) => `claims/${id}/claim.json`;
 
-export function due(s: Store, nowMs = Date.now()) {
+/**
+ * The trial's pending work, as assigned to the session asking (`me`). A session is never handed work the verdict or
+ * label command would refuse it: a claim it made is neither judged nor labelled by it, and a verdict it formed is not
+ * labelled by it. Those ids are listed under `routed` instead, for a separate session (LABELER.md) to take — the
+ * carrier forms every verdict, so without this every label it was handed was one it could not record (owner,
+ * 2026-12-04: "Prevent future assignment of labeling work to sessions that are ineligible to perform it").
+ */
+export function due(s: Store, nowMs = Date.now(), me = '') {
   const verdict: string[] = [];
   const label: string[] = [];
+  const routed: { id: string; work: 'verdict' | 'label'; reason: 'MADE_THE_CLAIM' | 'FORMED_THE_VERDICT' }[] = [];
   for (const id of s.list('claims')) {
     const c = read<ClaimRecord>(s, claimPath(id));
     if (!c) continue;
     const files = s.list(`claims/${id}`);
-    if (!files.includes('verdict.json')) verdict.push(id);
-    if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) label.push(id);
+    const mine = !!me && c.sessionId === me;
+    if (!files.includes('verdict.json')) {
+      if (mine) routed.push({ id, work: 'verdict', reason: 'MADE_THE_CLAIM' });
+      else verdict.push(id);
+    }
+    if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) {
+      const judgedByMe = !!me && read<TrialVerdict>(s, `claims/${id}/verdict.json`)?.judgeSession === me;
+      if (mine) routed.push({ id, work: 'label', reason: 'MADE_THE_CLAIM' });
+      else if (judgedByMe) routed.push({ id, work: 'label', reason: 'FORMED_THE_VERDICT' });
+      else label.push(id);
+    }
   }
-  return { verdict, label };
+  return { verdict, label, routed };
 }
 
 // ------------------------------------------------------------------------------------------------ continuation
@@ -289,7 +310,7 @@ export interface Continuation {
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
 
-export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null }
+export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
 
 /**
  * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
@@ -305,7 +326,10 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
   for (const k of conts) for (const l of k.leases) originOf.set(l.session, k.origin);
   const groups = new Map<string, typeof claims>();
   for (const x of claims) {
-    const o = originOf.get(x.c.sessionId) ?? x.c.sessionId;
+    // A lease session's claim counts toward the assignment it leased only when the claim says it continued that
+    // assignment (built with `finish init --continuation`); anything else it claims is its own.
+    const leased = originOf.get(x.c.sessionId);
+    const o = leased && x.c.continuation?.origin === leased ? leased : x.c.sessionId;
     groups.set(o, [...(groups.get(o) ?? []), x]);
   }
   const out: Unfinished[] = [];
@@ -314,19 +338,23 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
     if (nowMs - Date.parse(newest.c.claimedAt) < CONTINUE_AFTER_MS) continue;
     const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
-    const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
-    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null });
+    // A lease ends early once its holder has claimed on the assignment: the claim is its turn, and the next fresh
+    // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
+    const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at);
+    const live = lease && !claimed && Date.parse(lease.until) > nowMs ? lease : null;
+    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null , ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
   }
   return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
-export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string): Continuation | null {
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string): Continuation | null {
   let taken: Continuation | null = null;
   s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
     const k = cur ? (JSON.parse(cur) as Continuation) : { origin, leases: [] };
     const last = k.leases.at(-1);
-    if (last && Date.parse(last.until) > nowMs && last.session !== session) return null;
+    // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
+    if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
     taken = { origin, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
@@ -343,6 +371,27 @@ function flag(argv: string[], name: string): string | undefined {
  * session that made the claim; a typed flag never stands in for it (review 2026-12-03, H1).
  */
 const runnerSession = () => process.env['CLAUDE_CODE_SESSION_ID'] ?? '';
+
+interface SessionLedger {
+  status?: string;
+  ownerDigests?: string[];
+  continuation?: { origin?: string } | null;
+  requirements?: { text?: string; evidence?: unknown[]; wait?: unknown; block?: unknown }[];
+}
+function readLedger(root: string, sid: string): SessionLedger | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, '.claude/finish-job', `${sid}.json`), 'utf8')) as SessionLedger;
+  } catch {
+    return null;
+  }
+}
+/** The ledger the finish hook opened from the scheduled continuation prompt, open and untouched (finish-job.mjs `isScheduledLedger`). */
+export function freshScheduledLedger(l: SessionLedger | null): boolean {
+  if (!l || ['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].includes(l.status ?? '') || l.continuation) return false;
+  const reqs = l.requirements ?? [];
+  const scheduled = (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(reqs[0]?.text ?? '')) && reqs.some((r) => String(r.text).includes('CONTINUATION.md'));
+  return scheduled && reqs.every((r) => !(r.evidence ?? []).length && !r.wait && !r.block);
+}
 
 export function main(argv: string[], root = process.cwd(), now = () => new Date().toISOString()): { code: number; out: string } {
   const [cmd, id] = argv;
@@ -384,7 +433,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
     return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
   }
-  if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
+  if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s, Date.parse(now()), runnerSession()), null, 2) };
   if (cmd === 'readings') {
     const c = need(id);
     // Only for a claim captured without them; readings a verdict cites are never replaced.
@@ -445,22 +494,47 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     const nowMs = Date.parse(now());
     if (id === me) return { code: 1, out: 'refused: this is the assignment\'s own session; it continues its work without a lease' };
     const open = unfinished(s, nowMs).filter((x) => x.origin !== me && (!id || x.origin === id));
-    const u = open.find((x) => !x.leasedBy || x.leasedBy === me);
+    // One assignment at a time: a session holding a live lease only renews it.
+    const holding = open.find((x) => x.leasedBy === me);
+    const u = holding ?? open.find((x) => !x.leasedBy);
     if (!u) {
       const held = open[0];
       return { code: 0, out: held ? `nothing to continue: ${held.origin} is leased by ${held.leasedBy} until ${held.leasedUntil}` : 'nothing to continue' };
     }
+    // A lease goes only to a session whose requirement ledger the assignment's own words can still become: the
+    // scheduled prompt's untouched ledger, or (renewing) the continuation ledger of this same assignment. A session
+    // that dismissed it, or wrote its own, does not get one (review of de5f8ae: dismiss first, lease after).
+    // One assignment per session: a live lease on another assignment (whatever origin was named) refuses this one.
+    const otherLease = s.list('continuations').map((f) => read<Continuation>(s, `continuations/${f}`))
+      .find((k) => k && k.origin !== u.origin && k.leases.at(-1)?.session === me && Date.parse(k.leases.at(-1)!.until) > nowMs);
+    if (otherLease) return { code: 1, out: `refused: this session already continues ${otherLease.origin}` };
+    const ledger = readLedger(root, me);
+    const renewing = ledger?.continuation?.origin === u.origin;
+    // A renewal keeps an assignment only for a session still working on it; a closed ledger hands it on.
+    if (renewing && ['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].includes(ledger?.status ?? '')) {
+      return { code: 1, out: `refused: this session's continuation of ${u.origin} is closed (${ledger?.status}); a fresh scheduled session takes it over` };
+    }
+    if (!renewing && !freshScheduledLedger(ledger)) {
+      return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
+    }
     let lease: Continuation | null;
-    try { lease = takeLease(s, u.origin, me, nowMs, now()); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
     const c = need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);
+    // The ledger is built in the same step as the lease: the session never holds an assignment without its words.
+    let built = renewing ? 'kept (renewal)' : 'not built';
+    if (!renewing) {
+      const hook = path.join(root, '.claude/hooks/finish-job.mjs');
+      const r = fs.existsSync(hook) ? spawnSync(process.execPath, [hook, 'init', '--continuation'], { cwd: root, encoding: 'utf8', env: { ...process.env, FINISH_JOB_ROOT: root }, timeout: 60_000 }) : null;
+      built = !r ? 'no finish hook in this checkout' : r.status === 0 ? 'built' : `refused: ${(r.stdout || r.stderr || '').trim().slice(0, 300)}`;
+    }
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'continuation-'));
     const owner = path.join(dir, 'owner-words.md');
     fs.writeFileSync(owner, c.owner.map((m) => m.text).join('\n\n'));
     const findings = (v?.findings ?? []).filter((f) => f.status !== 'MET').map((f) => ({ requirementId: f.requirementId, status: f.status, why: f.why }));
     fs.writeFileSync(path.join(dir, 'judge-findings.json'), `${JSON.stringify({ claimId: c.id, verdict: v?.word, firstDivergence: v?.firstDivergence, findings }, null, 2)}\n`);
-    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo }, null, 2) };
+    return { code: 0, out: JSON.stringify({ origin: u.origin, claimId: c.id, verdict: v?.word, leaseUntil: lease.leases.at(-1)!.until, ownerWords: owner, judgeFindings: path.join(dir, 'judge-findings.json'), branch: c.branch, repo: c.repo, ledger: built }, null, 2) };
   }
   if (cmd === 'score') {
     const rows = s.list('claims').map((cid) => ({ claimId: cid, verdict: read<TrialVerdict>(s, `claims/${cid}/verdict.json`), label: read<OutcomeLabel>(s, `claims/${cid}/label.json`) }));

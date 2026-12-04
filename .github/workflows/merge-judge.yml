@@ -81,8 +81,11 @@ jobs:
             [ "$ok" = true ] || continue
             sha=$(jq -r .head.sha <<<"$pr"); ref=$(jq -r .head.ref <<<"$pr")
             if [ -z "$EVENT_PR" ] && [ -z "$INPUT_PR" ] && [ -n "$judge" ]; then
+              # A "Not judged" comment (the model run failed) is not a judgment: the head is judged again, up to three
+              # tries. Counting it as done left 48 pull requests unjudgeable for good after the 16:03Z sweep of
+              # 2026-12-04 ran on a rejected token.
               done=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$n/reviews?per_page=100" \
-                --jq "[.[] | select(.user.login == \"$judge\" and .commit_id == \"$sha\")] | length")
+                --jq "[.[] | select(.user.login == \"$judge\" and .commit_id == \"$sha\")] | if ([.[] | select(.body | contains(\"**Not judged**\") | not)] | length) > 0 or length >= 3 then 1 else 0 end")
               [ "$done" = 0 ] || continue
             fi
             out=$(jq -c --argjson n "$n" --arg sha "$sha" --arg ref "$ref" '. + [{number: $n, sha: $sha, ref: $ref}]' <<<"$out")

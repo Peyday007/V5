@@ -22,12 +22,34 @@ A scheduled task starts a fresh session in environment V1 every six hours.
    - `git fetch origin production && git checkout -q origin/production`
    - `npm ci --no-audit --no-fund`
 2. Run `npm run -s trial -- continue`.
-   - If it prints `nothing to continue`, say so in one line and stop.
+   - If it prints `nothing to continue`, run `npm run finish -- dismiss --reason "nothing to continue"`, say so in
+     one line and stop.
    - Otherwise it prints the claim, the lease, and two files:
      - `ownerWords`: the owner's messages, verbatim;
      - `judgeFindings`: what the judge found unmet, and why.
-3. Build the ledger from the owner's words, and from nothing else:
-   `npm run finish -- init --file <ownerWords>`
+3. The ledger is built from the owner's words, and from nothing else, by `trial continue` itself, in the same step as
+   the lease (its output's `ledger` says `built`):
+   - A lease goes only to a session still holding the ledger the `UserPromptSubmit` hook opened from the scheduled
+     prompt, untouched (no evidence, wait or block). Do nothing before step 2.
+   - The ledger is the requirements recorded on the assignment's newest claim on `engineering-trial-records`, with
+     the ids the judge's findings cite. A session continues one assignment at a time.
+   - If `ledger` says `refused: …`, run `npm run finish -- init --continuation` once the cause is fixed.
+   - The scheduled prompt's ledger never ends DONE or BLOCKED. With nothing to continue, end the run with
+     `npm run finish -- dismiss --reason "nothing to continue"`.
+   - Claims this session makes carry the assignment's owner words and name the assignment they continue; a claim
+     that does not name it is not the assignment's.
+   - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` its ledger or build one
+     with `init --text`, `--file` or `--force`.
+   - Trust boundary, and what remains open inside it:
+     - a session that can push to `engineering-trial-records` can write a lease and a claim there;
+     - a scheduled session holding no lease can dismiss its ledger without running `trial continue` (the assignment
+       stays free for the next scheduled run, so a run is lost, not the assignment);
+     - after a dismiss, `init --text` can give the session a ledger of its own; no claim is recorded from a ledger
+       whose only owner words are the scheduler's, so it never becomes an assignment anyone continues;
+     - two `trial continue` calls racing in one session can take two leases; the ledger is then refused and both
+       wait for their leases to end.
+   - A lease ends early once its holder has claimed on the assignment: the next fresh session takes over as soon as
+     that claim is judged unaccepted.
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
    - The assignment's branch (`branch` in the output) holds the earlier work. Continue on it, or rebase onto

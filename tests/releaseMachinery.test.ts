@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { deployReleased, deploySuperseded, readDeploy } from '../scripts/factory-release.ts';
+import { deployReleased, deploySuperseded, judgmentAt, readDeploy } from '../scripts/factory-release.ts';
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -321,5 +321,99 @@ describe('one release pass per Deploy (FAC-4)', () => {
     expect(release).toMatch(/^  workflow_run:\n    workflows: \[Deploy\]/m);
     // A repeated event is still one attempt: every pass shares one queue and asks Brain the same question.
     expect(release).toMatch(/cancel-in-progress: false/);
+  });
+});
+
+describe('every head of a pull request is put to the merge judge (ruleset production, 2026-12-04)', () => {
+  const step = () => stepBody('.github/workflows/postgres-impacted.yml', 'Dispatch the merge judge for this pull request');
+  const env = { GITHUB_REPOSITORY: 'o/r', PR: '42', HEAD_SHA: SHA };
+
+  it('asks for the judgment of the pull request against production, as merge-judge.yml has it there', () => {
+    fake('gh', `printf '%s\\n' "$@" > "${state}/args"`);
+    fs.writeFileSync(path.join(state, 'step.sh'), step());
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], env);
+    expect(out.status).toBe(0);
+    expect(fs.readFileSync(path.join(state, 'args'), 'utf8').split('\n')).toEqual(
+      ['api', '-X', 'POST', 'repos/o/r/actions/workflows/merge-judge.yml/dispatches', '-f', 'ref=production', '-f', 'inputs[pr]=42', ''],
+    );
+    expect(out.stdout).toContain(`asked the merge judge to judge #42 at ${SHA}`);
+  });
+
+  it('a refused request is a warning, never red: release-wait refuses a merge on this workflow\'s red', () => {
+    fake('gh', 'exit 1');
+    fs.writeFileSync(path.join(state, 'step.sh'), step());
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], env);
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain('::warning::the merge judge could not be dispatched for #42');
+  });
+
+  it('the asking job holds no secret, writes only Actions, and skips a fork', () => {
+    const wf = read('.github/workflows/postgres-impacted.yml');
+    const job = wf.slice(wf.indexOf('  judgment:'));
+    const code = job.split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+    expect(code).toContain("if: github.event.pull_request.head.repo.full_name == github.repository");
+    expect(code).toMatch(/permissions:\n {6}actions: write\n {4}steps:/);
+    expect(code).not.toMatch(/secrets\.|actions\/checkout/);
+  });
+});
+
+describe('a rollback asks the merge judge for its revert before merging it (ruleset production, 2026-12-04)', () => {
+  it('counts only a judgment of the exact head', () => {
+    expect(judgmentAt([{ state: 'APPROVED', commit_id: OLDER }], SHA)).toBe('NONE');
+    expect(judgmentAt([{ state: 'COMMENTED', commit_id: SHA }], SHA)).toBe('NONE');
+    expect(judgmentAt([{ state: 'CHANGES_REQUESTED', commit_id: SHA }], SHA)).toBe('CHANGES_REQUESTED');
+    expect(judgmentAt([{ state: 'CHANGES_REQUESTED', commit_id: SHA }, { state: 'APPROVED', commit_id: SHA }], SHA)).toBe('APPROVED');
+    expect(judgmentAt(null, SHA)).toBe('NONE');
+  });
+
+  it('dispatches the judge for the revert and waits on its judgment before the merge', () => {
+    const src = read('scripts/factory-release.ts');
+    const revert = src.slice(src.indexOf('async function revertMerge'), src.indexOf('async function rollBack'));
+    const asked = revert.indexOf('/actions/workflows/merge-judge.yml/dispatches');
+    const waited = revert.indexOf('judgmentAt(reviews.body, revertSha)');
+    const merged = revert.indexOf('/pulls/${number}/merge');
+    expect(asked).toBeGreaterThan(-1);
+    expect(asked).toBeLessThan(waited);
+    expect(waited).toBeLessThan(merged);
+  });
+});
+
+describe('a head the judge could not judge is judged again (2026-12-04, the 16:03Z sweep)', () => {
+  /** `gh api <path> [--jq expr]` answered from state/<path with / as _>, through the real jq. */
+  function fakeForge(): void {
+    fake(
+      'gh',
+      `p=""; q="."; while [ $# -gt 0 ]; do case "$1" in api) shift; [ "$1" = "-X" ] && shift 2; p="$1";; --jq) shift; q="$1";; esac; shift; done
+f="${state}/$(printf '%s' "\${p%%\\?*}" | tr '/' '_')"; [ -f "$f" ] || exit 1; jq -r "$q" "$f"`,
+    );
+  }
+  const answer = (route: string, body: unknown) => fs.writeFileSync(path.join(state, route.replace(/\//g, '_')), JSON.stringify(body));
+  const review = (body: string, sha = SHA) => ({ user: { login: 'judge' }, commit_id: sha, body, state: 'COMMENTED' });
+  function plan(reviews: unknown[]): string {
+    fakeForge();
+    answer('user', { login: 'judge' });
+    answer('repos/o/r/pulls', [{ number: 7 }]);
+    answer('repos/o/r/pulls/7', { state: 'open', draft: false, base: { ref: 'production' }, head: { repo: { full_name: 'o/r' }, sha: SHA, ref: 'feat' } });
+    answer('repos/o/r/pulls/7/reviews', reviews);
+    fs.rmSync(path.join(state, 'out'), { force: true });
+    fs.writeFileSync(path.join(state, 'step.sh'), stepBody('.github/workflows/merge-judge.yml', 'Plan'));
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '' });
+    expect(out.status).toBe(0);
+    return out.outputs;
+  }
+
+  it('plans a head whose only reviews are "Not judged", and not one the judge judged', () => {
+    expect(plan([])).toContain('"number":7');
+    expect(plan([review('<!-- merge-judge -->\n**Not judged** (the judge did not finish). No approval.')])).toContain('"number":7');
+    expect(plan([review('<!-- merge-judge -->\n**Approved by the merge judge.**')])).toBe('prs=[]\n');
+    expect(plan([review('<!-- merge-judge -->\n**Owner review required.**')])).toBe('prs=[]\n');
+    // A review of an older head is not a judgment of this one.
+    expect(plan([review('**Approved by the merge judge.**', OLDER)])).toContain('"number":7');
+  });
+
+  it('stops after three failed tries at one head, so a head that never judges does not spend every sweep', () => {
+    const failed = review('**Not judged** (judge step failure).');
+    expect(plan([failed, failed])).toContain('"number":7');
+    expect(plan([failed, failed, failed])).toBe('prs=[]\n');
   });
 });
