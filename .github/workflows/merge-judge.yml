@@ -153,7 +153,6 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
           # `claude setup-token` prints the token wrapped to the terminal's width, and the stored secret kept the wrap (the
           # CLI refused it: "it contains a line break at character 71", 2026-12-04). A token has no whitespace in it, so
           # whitespace in the secret is the paste's, never the token's.
@@ -161,6 +160,7 @@ jobs:
           # The joined value is not the stored secret, so Actions would not mask it on its own.
           echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
           export CLAUDE_CODE_OAUTH_TOKEN
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
           # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
           # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
           npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
