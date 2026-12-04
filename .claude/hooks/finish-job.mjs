@@ -350,7 +350,7 @@ function workflowPassed(g, workflow, target) {
 export function repoChecks(g, since = null) {
   if (!g.ok) return [];
   const items = [{ id: 'GIT-COMMIT', text: 'Every change is committed', ok: !g.dirty, detail: g.dirty ? `uncommitted: ${short(g.dirty, 160)}` : 'clean' }];
-  if (g.branch === g.canonical || g.branch === 'HEAD' || !g.canonicalHead) return items;
+  if (g.branch === g.canonical || g.branch === 'HEAD' || !g.canonicalHead) return [...items, ...unpublished(g)];
   // The assignment's own work: since the canonical head it started from, so a merge does not hide it.
   const base = since && contains(since, g.head) ? since : git('merge-base', 'HEAD', `origin/${g.canonical}`).out;
   const files = base ? git('diff', '--name-only', base, 'HEAD').out.split('\n').filter(Boolean) : [];
@@ -378,11 +378,17 @@ export function repoChecks(g, since = null) {
 function verify(ev, l, g, done) {
   switch (ev.kind) {
     case 'cmd': {
-      const key = sha(`${ev.run}\0${g.head ?? ''}\0${sha(g.dirty ?? '')}`);
-      if (l.cache[key]) return { ...l.cache[key], detail: `${l.cache[key].detail} (cached for this tree)` };
+      // Judged before it runs and before any cache: evidence attached before this rule, or around the CLI, gets no pass.
+      const judged = commandEvidence(ev.run, { root: root(), sessionFiles: sessionFiles(l, g) });
+      if (judged.refuse) return { ok: false, detail: `\`${short(ev.run, 80)}\` refused as evidence — ${judged.refuse}` };
+      const note = judged.kind === 'ARTIFACT' ? ` [artifact evidence: reads only ${judged.files.join(', ')}, which this assignment wrote — not a test of behaviour]` : '';
+      // The world outside the tree is read afresh every check; a tree is keyed by its content, not its status lines.
+      const world = READS_WORLD.test(ev.run);
+      const key = sha(`${ev.run}\0${treeKey(g)}`);
+      if (!world && l.cache[key]) return { ...l.cache[key], detail: `${l.cache[key].detail} (cached for this tree)` };
       const r = run('bash', ['-c', ev.run], { timeout: (ev.timeoutSec ?? 1200) * 1000, both: true });
-      const res = { ok: r.ok, detail: `\`${short(ev.run, 80)}\` exit ${r.status ?? 'timeout'}: ${short(r.out.slice(-200), 200)}` };
-      l.cache[key] = res;
+      const res = { ok: r.ok, detail: `\`${short(ev.run, 80)}\` exit ${r.status ?? 'timeout'}: ${short(r.out.slice(-200), 200)}${note}` };
+      if (!world) l.cache[key] = res;
       return res;
     }
     case 'pr': {
@@ -395,6 +401,7 @@ function verify(ev, l, g, done) {
       return target ? workflowPassed(g, ev.workflow, target) : { ok: false, detail: `no commit for ${ev.workflow} (PR not merged?)` };
     }
     case 'http': {
+      if (VACUOUS_EXPECT(ev.expect)) return { ok: false, detail: `${ev.url} refused as evidence — --expect "${ev.expect ?? ''}" is found in any page; name text only the outcome produces` };
       const r = run('curl', ['-fsS', '-m', '30', ev.url], { timeout: 40_000 });
       return { ok: r.ok && r.out.includes(ev.expect), detail: `${ev.url} ${r.ok ? (r.out.includes(ev.expect) ? 'contains' : 'lacks') : 'unreachable;'} "${short(ev.expect, 40)}"` };
     }
@@ -419,6 +426,304 @@ function waitLive(w, g) {
   if (m[1].toLowerCase() === 'pr') return gh(`repos/${g.slug}/pulls/${m[2]}`)?.state !== 'closed';
   const runInfo = gh(`repos/${g.slug}/actions/runs/${m[2]}`);
   return !runInfo || runInfo.status !== 'completed';
+}
+
+// ---------------------------------------------------------------- evidence that establishes nothing
+
+/*
+ * A `--cmd` proves only what its exit status depends on. The diagnosis of 2026-12-03 (docs/ENGINEERING-PROCESS-
+ * DIAGNOSIS-2026-12-03.md, "The premises, checked") found that any command that cannot meaningfully fail passed — `ls`,
+ * `test -n x`, a grep over a file the session wrote — and the trial's claim records show the same shapes closing real
+ * requirements on 2026-12-04 (claim 0f65e2ad…-bf7f93d0246e): `/tmp/…/scratchpad/verify-migration.sh` (a script outside
+ * the repository that no checker or judge can read, and whose edits no cache key sees) and `git ls-remote --exit-code
+ * origin refs/heads/production` for "V1 has repository access" (it passes in any clone). The exit status is judged by
+ * what bash actually returns: the last list of a `;` sequence, `&&`/`||` folded left to right, the last stage of a
+ * pipeline (every stage under `pipefail`). Unknown programs are assumed to assert; only commands known to pass
+ * whatever the world says are refused, so the rule cannot refuse a real test.
+ */
+
+/** Commands whose exit status says only that something exists, was read or was fetched. */
+const READERS = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'find', 'file', 'du', 'df', 'tree', 'pwd', 'date', 'which', 'type', 'whoami',
+  'hostname', 'printenv', 'realpath', 'readlink', 'basename', 'dirname', 'sort', 'uniq', 'tee', 'cut', 'tr', 'column',
+  'paste', 'nl', 'tac', 'rev', 'fold', 'xxd', 'od', 'base64', 'sha256sum', 'sha1sum', 'md5sum', 'shasum', 'sed', 'curl',
+  'wget', 'cd', 'export', 'set', 'unset', 'sleep', 'echo', 'printf', 'true', ':', 'mkdir', 'touch', 'cp', 'mv', 'ln', 'rm',
+]);
+/** Commands that judge the contents of the files they are given. */
+const FILE_READERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'jq', 'sed', 'awk', 'gawk', 'sort', 'uniq', 'diff', 'cmp', 'test', '[', '[[', 'ls', 'stat', 'file', 'nl', 'tac']);
+const INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'node', 'python', 'python3', 'tsx', 'ts-node', 'deno', 'bun', 'ruby', 'perl', 'source', '.']);
+const WRAPPERS = new Set(['env', 'time', 'nice', 'nohup', 'command', 'exec', 'stdbuf', 'xargs', 'sudo']);
+const COMPARE = new Set(['=', '==', '!=', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '=~', '-nt', '-ot', '<', '>']);
+const SHELL_KEYWORD = /(?:^|[\s;&|(])(?:if|then|elif|for|while|until|do|done|case|esac|fi|function)(?=[\s;]|$)/;
+/** A command that reads the world outside the tree: its result is not a function of the tree, so it is never cached. */
+export const READS_WORLD = /(?:^|[\s|;&(`$])(?:gh|curl|wget|fly|flyctl|ssh|scp|psql|dig|nslookup|nc)(?=\s)|https?:\/\/|\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|ls-remote|pull)\b/;
+const KIND_RANK = { NOTHING: 0, ARTIFACT: 1, PROVES: 2 };
+
+/** Splits at top-level separators — outside quotes, `$( … )`, backticks and parentheses. */
+function topSplit(text, mode) {
+  const parts = [];
+  const ops = [];
+  let cur = '';
+  let q = null;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (q) {
+      if (c === '\\' && q === '"') { cur += c + (n ?? ''); i += 1; continue; }
+      if (c === q) q = null;
+      cur += c;
+      continue;
+    }
+    if (c === '\\') { cur += c + (n ?? ''); i += 1; continue; }
+    if (c === "'" || c === '"' || c === '`') { q = c; cur += c; continue; }
+    if (c === '(') depth += 1;
+    if (c === ')' && depth > 0) depth -= 1;
+    if (depth === 0) {
+      const prev = text[i - 1];
+      if (mode === 'list' && (c === ';' || c === '\n')) { parts.push(cur); cur = ''; continue; }
+      if (mode === 'andor' && ((c === '&' && n === '&') || (c === '|' && n === '|'))) { parts.push(cur); ops.push(c + n); cur = ''; i += 1; continue; }
+      if (mode === 'pipe' && c === '|' && n !== '|' && prev !== '|' && prev !== '>') { parts.push(cur); cur = ''; continue; }
+    }
+    cur += c;
+  }
+  parts.push(cur);
+  return { parts: parts.map((p) => p.trim()), ops };
+}
+
+/** A stage's words, quotes removed; `sub` marks a word with an expansion (`$…` outside single quotes). */
+function shellWords(stage) {
+  const out = [];
+  let cur = null;
+  let q = null;
+  let depth = 0;
+  const add = (ch, sub = false) => {
+    cur ??= { s: '', sub: false };
+    cur.s += ch;
+    if (sub) cur.sub = true;
+  };
+  for (let i = 0; i < stage.length; i += 1) {
+    const c = stage[i];
+    if (q === "'") { if (c === "'") q = null; else add(c); continue; }
+    if (depth > 0) {
+      if (c === '(') depth += 1;
+      if (c === ')') depth -= 1;
+      add(c, true);
+      continue;
+    }
+    if (q === '"') {
+      if (c === '"') q = null;
+      else if (c === '$' && stage[i + 1] === '(') { depth = 1; add('$(', true); i += 1; } else add(c, c === '$' || c === '`');
+      continue;
+    }
+    if (c === "'" || c === '"') { q = c; cur ??= { s: '', sub: false }; continue; }
+    if (c === '$' && stage[i + 1] === '(') { depth = 1; add('$(', true); i += 1; continue; }
+    if (/\s/.test(c)) { if (cur) out.push(cur); cur = null; continue; }
+    add(c, c === '$' || c === '`');
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** A path the command names, relative to the repository, when it is a file inside it. */
+function fileIn(word, ctx) {
+  if (!word || word.startsWith('-') || word.startsWith('~')) return null;
+  const abs = path.resolve(ctx.root, word);
+  const rel = path.relative(ctx.root, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  try {
+    return fs.statSync(abs).isFile() ? rel.split(path.sep).join('/') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A script the command runs from outside the repository: a scratchpad, /tmp, a home directory. */
+function outsideTree(word, ctx, asScript) {
+  if (!word || word.startsWith('-') || (!asScript && !word.includes('/'))) return false;
+  const abs = word.startsWith('~/') ? path.join(os.homedir(), word.slice(2)) : path.resolve(ctx.root, word);
+  const rel = path.relative(ctx.root, abs);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return false;
+  if (/^\/(?:usr|bin|sbin|opt|nix|snap|lib|etc|proc|dev)\//.test(abs)) return false;
+  if (/(?:^|\/)(?:tmp|scratchpad)\//.test(abs) || word.startsWith('~/')) return true;
+  try {
+    return fs.statSync(abs).isFile() && (asScript || /^#!/.test(fs.readFileSync(abs, 'utf8').slice(0, 2)));
+  } catch {
+    return false;
+  }
+}
+
+function judgeStage(text, ctx, depth) {
+  const raw = shellWords(text);
+  const ws = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const x = raw[i].s;
+    if (/^\d*(?:>>?|<<?|>&|&>>?)$/.test(x)) { i += 1; continue; }
+    if (/^\d*(?:>>?|<|&>)\S/.test(x)) continue;
+    ws.push(raw[i]);
+  }
+  while (ws.length) {
+    const h = ws[0].s;
+    if (/^[A-Za-z_]\w*=/.test(h) || h === '!' || h === '{' || h === '(') { ws.shift(); continue; }
+    if (h === 'timeout') {
+      ws.shift();
+      while (ws.length && (/^-/.test(ws[0].s) || /^\d+(?:\.\d+)?[smhd]?$/.test(ws[0].s))) ws.shift();
+      continue;
+    }
+    if (WRAPPERS.has(h)) {
+      ws.shift();
+      while (ws.length && (/^-/.test(ws[0].s) || /^[A-Za-z_]\w*=/.test(ws[0].s))) ws.shift();
+      continue;
+    }
+    break;
+  }
+  if (!ws.length) return { neutral: true };
+  const cmd = ws[0].s;
+  const name = path.basename(cmd);
+  const args = ws.slice(1);
+  const words = args.map((a) => a.s);
+  const files = words.map((w) => fileIn(w, ctx)).filter(Boolean);
+  if (['bash', 'sh', 'zsh', 'dash'].includes(name)) {
+    const ci = words.indexOf('-c');
+    if (ci >= 0 && words[ci + 1] !== undefined) return depth > 3 ? { kind: 'PROVES' } : { ...analyseCommand(words[ci + 1], ctx, depth + 1) };
+  }
+  if (INTERPRETERS.has(name)) {
+    const script = words.find((w) => !w.startsWith('-'));
+    return script && outsideTree(script, ctx, true) ? { outOfTree: script } : { kind: 'PROVES' };
+  }
+  if (name === 'npx') {
+    const rest = words.filter((w) => !w.startsWith('-'));
+    if (['tsx', 'ts-node', 'node'].includes(rest[0]) && rest[1] && outsideTree(rest[1], ctx, true)) return { outOfTree: rest[1] };
+    return { kind: 'PROVES' };
+  }
+  if (outsideTree(cmd, ctx, false)) return { outOfTree: cmd };
+  const reader = (proves) => ({ kind: proves ? (FILE_READERS.has(name) ? 'FILES' : 'PROVES') : 'NOTHING', files, fileReader: FILE_READERS.has(name) });
+  if (name === 'test' || name === '[' || name === '[[') {
+    const a = args.filter((x) => ![']', ']]', '!'].includes(x.s));
+    if (a.some((x) => COMPARE.has(x.s))) return reader(a.some((x) => x.sub));
+    if (a.length === 2 && (a[0].s === '-n' || a[0].s === '-z')) return reader(a[1].sub);
+    return reader(false);
+  }
+  if (name === 'jq') return reader(words.some((w) => /^-[a-zA-Z]*e[a-zA-Z]*$|^--exit-status$/.test(w)));
+  if (name === 'awk' || name === 'gawk') return reader(/\bexit\b/.test(words.join(' ')));
+  if (name === 'gh') return { kind: words.includes('--exit-status') || (words[0] === 'pr' && words[1] === 'checks') ? 'PROVES' : 'NOTHING' };
+  if (name === 'git') {
+    const g = words.filter((w, i) => w !== '-C' && words[i - 1] !== '-C');
+    const sub = g.find((w) => !w.startsWith('-'));
+    const asserts =
+      (['diff', 'diff-index', 'diff-files'].includes(sub) && g.some((w) => w === '--quiet' || w === '--exit-code')) ||
+      (sub === 'merge-base' && g.includes('--is-ancestor')) || (sub === 'apply' && g.includes('--check')) ||
+      ['grep', 'verify-commit', 'verify-tag', 'fsck'].includes(sub);
+    return { kind: asserts ? 'PROVES' : 'NOTHING' };
+  }
+  if (READERS.has(name)) return reader(false);
+  if (FILE_READERS.has(name)) return reader(true);
+  return { kind: 'PROVES' };
+}
+
+function judgePipeline(text, ctx, depth) {
+  const inner = /^\s*[({]([\s\S]*?)[)}]\s*$/.exec(text);
+  if (inner && depth <= 3) return analyseCommand(inner[1].replace(/;\s*$/, ''), ctx, depth + 1);
+  const stages = topSplit(text, 'pipe').parts.filter(Boolean).map((s) => judgeStage(s, ctx, depth));
+  const out = stages.find((s) => s.outOfTree);
+  if (out) return out;
+  const live = stages.filter((s) => !s.neutral);
+  if (!live.length) return { kind: 'NOTHING' };
+  // An assertion over files is the session's own when every file the pipeline reads is one this session wrote.
+  const fileKind = (s) => {
+    if (s.kind !== 'FILES') return s.kind;
+    const fed = live.every((x) => x.fileReader);
+    const all = live.flatMap((x) => x.files ?? []);
+    return fed && all.length && all.every((f) => ctx.sessionFiles.has(f)) ? 'ARTIFACT' : 'PROVES';
+  };
+  const kinds = live.map((s) => ({ ...s, kind: fileKind(s) }));
+  const pick = ctx.pipefail ? kinds.reduce((a, b) => (KIND_RANK[b.kind] > KIND_RANK[a.kind] ? b : a)) : kinds.at(-1);
+  return { kind: pick.kind, files: pick.kind === 'ARTIFACT' ? [...new Set(live.flatMap((x) => x.files ?? []))] : [] };
+}
+
+/** What a command's exit status can establish: PROVES, ARTIFACT (only text this session wrote), or NOTHING. */
+function analyseCommand(text, ctx, depth = 0) {
+  if (SHELL_KEYWORD.test(text)) return { kind: 'PROVES' };
+  const lists = topSplit(text, 'list').parts.filter(Boolean);
+  if (!lists.length) return { kind: 'NOTHING' };
+  const judgeList = (list) => {
+    const { parts, ops } = topSplit(list, 'andor');
+    let acc = judgePipeline(parts[0], ctx, depth);
+    for (let i = 1; i < parts.length && !acc.outOfTree; i += 1) {
+      const next = judgePipeline(parts[i], ctx, depth);
+      if (next.outOfTree) return next;
+      // `a && b` passes only if both do, so it proves what either proves; `a || b` passes on either, so the weaker.
+      const better = ops[i - 1] === '&&' ? KIND_RANK[next.kind] > KIND_RANK[acc.kind] : KIND_RANK[next.kind] < KIND_RANK[acc.kind];
+      acc = better ? next : acc;
+    }
+    return acc;
+  };
+  const judged = lists.map(judgeList);
+  const out = judged.find((j) => j.outOfTree);
+  if (out) return out;
+  // Without `set -e`, a `;` sequence exits with its last list's status: what came before proves nothing.
+  if (!/(?:^|[\s;])set\s+-[a-zA-Z]*e/.test(text)) return judged.at(-1);
+  return judged.reduce((a, b) => (KIND_RANK[b.kind] > KIND_RANK[a.kind] ? b : a));
+}
+
+/** The files this assignment wrote: changed since the ledger's base, and every uncommitted or untracked file. */
+function sessionFiles(l, g) {
+  if (g._sessionFiles) return g._sessionFiles;
+  const set = new Set();
+  if (g.ok) {
+    const base = l?.base && contains(l.base, g.head) ? l.base : g.canonicalHead ? git('merge-base', 'HEAD', `origin/${g.canonical}`).out : '';
+    const add = (out) => out.split('\n').filter(Boolean).forEach((f) => set.add(f));
+    if (base) add(git('diff', '--name-only', base, 'HEAD').out);
+    add(git('diff', '--name-only', 'HEAD').out);
+    add(git('ls-files', '-o', '--exclude-standard').out);
+  }
+  return (g._sessionFiles = set);
+}
+
+/**
+ * The verdict on one `--cmd` before it is run: `refuse` names why its exit status cannot establish any outcome; an
+ * ARTIFACT kind means it only reads text this session wrote — accepted as artifact evidence, exactly as `--file` is,
+ * and never as a test of behaviour (the INTENT gate sees it as a file).
+ */
+export function commandEvidence(run, ctx) {
+  const pipefail = /\bpipefail\b/.test(run);
+  const a = analyseCommand(run, { ...ctx, pipefail });
+  if (a.outOfTree) return { kind: 'NOTHING', refuse: `OUT_OF_TREE: it runs ${a.outOfTree}, a script outside the repository — no checker or judge can read what it ran, and editing it invalidates no cached result. Commit the probe under scripts/ or write it inline.` };
+  if (a.kind === 'NOTHING') return { kind: 'NOTHING', refuse: 'NO_ASSERTION: its exit status depends only on something existing, being listed or being fetched, not on the outcome — end it in an assertion on what it read (grep -q, test "$(…)" = …, jq -e) or run the behaviour itself.' };
+  return { kind: a.kind, files: a.files ?? [] };
+}
+
+/** Tracked changes by content, untracked files by size and time: `git status` lines stay the same when a modified file changes again. */
+function treeKey(g) {
+  if (g._treeKey) return g._treeKey;
+  const diff = run('git', ['diff', 'HEAD', '--binary']).out;
+  const untracked = git('ls-files', '-o', '--exclude-standard').out.split('\n').filter(Boolean).slice(0, 5000).map((f) => {
+    try {
+      const s = fs.statSync(path.join(root(), f));
+      return `${f}:${s.size}:${s.mtimeMs}`;
+    } catch {
+      return f;
+    }
+  });
+  return (g._treeKey = sha(`${g.head ?? ''}\0${sha(diff)}\0${sha(untracked.join('\n'))}`));
+}
+
+/** An `--expect` too short to be anything but a substring of whatever the page returns. */
+export const VACUOUS_EXPECT = (expect) => typeof expect !== 'string' || expect.trim().length < 3;
+
+/**
+ * Commits the session made on the canonical branch or a detached HEAD that no remote has: with no feature branch the
+ * MERGE, CI and DEPLOY rows never appear, so before this a local commit checked DONE having published nothing.
+ */
+function unpublished(g) {
+  if (!g.canonicalHead || !g.head) return [];
+  const ahead = Number(git('rev-list', '--count', `origin/${g.canonical}..HEAD`).out || 0);
+  if (!ahead) return [];
+  const mb = git('merge-base', 'HEAD', `origin/${g.canonical}`).out;
+  const files = mb ? git('diff', '--name-only', mb, 'HEAD').out.split('\n').filter(Boolean) : [];
+  if (files.length && git('diff', '--quiet', `origin/${g.canonical}`, 'HEAD', '--', ...files).ok) return [];
+  const where = g.branch === 'HEAD' ? 'a detached HEAD' : `local ${g.canonical}`;
+  return [{ id: 'GIT-PUSH', text: `The work on ${where} reaches origin/${g.canonical}`, ok: false, detail: `${ahead} commit(s) at ${g.head.slice(0, 7)} are on no remote: nothing is published, merged or deployed` }];
 }
 
 // ---------------------------------------------------------------- the owner is not a debugging operator
@@ -569,11 +874,21 @@ export function ownerRequestGate(l, g) {
  * governing version and digest, and no requirement asking for a production or live outcome is closed only by tests, a
  * PR, a deploy run or a file. Absent in a repository without the control plane.
  */
+/** Evidence as the gate must see it: a command that only reads text this assignment wrote is a file, not a test or a probe. */
+function gateEvidence(evidence, l) {
+  const ctx = { root: root(), sessionFiles: sessionFiles(l, gitInfo(false)) };
+  return evidence.map((e) => {
+    if (e.kind !== 'cmd') return e;
+    const j = commandEvidence(e.run ?? '', ctx);
+    return j.refuse ? { kind: 'refused', run: e.run } : j.kind === 'ARTIFACT' ? { kind: 'file', path: j.files.join(','), run: e.run } : e;
+  });
+}
+
 export function intentGate(l) {
   if (!fs.existsSync(path.join(root(), 'scripts/intent.ts'))) return null;
   const tmp = path.join(os.tmpdir(), `finish-intent-${process.pid}-${Date.now()}.json`);
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ sessionId: l.sessionId ?? null, requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: r.evidence })), intent: l.intent ?? null }));
+    fs.writeFileSync(tmp, JSON.stringify({ sessionId: l.sessionId ?? null, requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: gateEvidence(r.evidence, l) })), intent: l.intent ?? null }));
     const r = spawnSync('npx', ['tsx', 'scripts/intent.ts', 'finish-gate', '--ledger', tmp], { cwd: root(), encoding: 'utf8', timeout: 120_000 });
     let out = null;
     try {
@@ -1534,10 +1849,15 @@ export function cli(argv) {
     let ev;
     if (typeof flags.cmd === 'string') {
       if (TRIVIAL.test(flags.cmd) || !/[a-z]/i.test(flags.cmd)) return fail('that command passes whatever the world looks like; give one that can fail.');
+      const judged = commandEvidence(flags.cmd, { root: root(), sessionFiles: sessionFiles(l, gitInfo(false)) });
+      if (judged.refuse) return fail(`that command cannot establish the outcome. ${judged.refuse}`);
       ev = { kind: 'cmd', run: flags.cmd, ...(flags.timeout ? { timeoutSec: Number(flags.timeout) } : {}) };
     } else if (typeof flags.workflow === 'string') ev = { kind: 'workflow', workflow: flags.workflow, pr: flags.pr ? Number(flags.pr) : undefined, sha: flags.sha };
     else if (flags.pr) ev = { kind: 'pr', pr: Number(flags.pr) };
-    else if (typeof flags.http === 'string' && typeof flags.expect === 'string') ev = { kind: 'http', url: flags.http, expect: flags.expect };
+    else if (typeof flags.http === 'string' && typeof flags.expect === 'string') {
+      if (VACUOUS_EXPECT(flags.expect)) return fail('--expect must name text only the outcome produces (3 characters or more); an empty or tiny one is in every page.');
+      ev = { kind: 'http', url: flags.http, expect: flags.expect };
+    }
     else if (typeof flags.file === 'string') ev = { kind: 'file', path: flags.file, contains: flags.contains };
     else if (typeof flags.covered === 'string') {
       const ids = flags.covered.split(',').map((s) => s.trim()).filter(Boolean);
