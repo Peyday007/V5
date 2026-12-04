@@ -1320,7 +1320,15 @@ async function archiveRejections(): Promise<void> {
     ).catch(() => undefined);
     console.log(`  cited by ${String(n).padStart(3)} idea(s): ${id} ${claim ? `"${claim.claim.slice(0, 220)}" <${claim.source_url ?? '-'}>` : '(not a research claim)'}`);
   }
-  for (const r of rows.slice(0, 10)) {
+  const refusals = new Map<string, number>();
+  for (const r of rows) {
+    let j: Record<string, unknown> = {};
+    try { j = JSON.parse(r.judgment) as Record<string, unknown>; } catch { /* unreadable */ }
+    const key = `${String(j.decidedBy ?? '-')}: ${String(j.refusal ?? r.reason ?? '-').replace(/\s+/g, ' ').slice(0, 260)}`;
+    refusals.set(key, (refusals.get(key) ?? 0) + 1);
+  }
+  for (const [why, n] of [...refusals].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  ${String(n).padStart(4)}  ${why}`);
+  for (const r of rows.slice(0, 3)) {
     let j: Record<string, unknown> = {};
     try { j = JSON.parse(r.judgment) as Record<string, unknown>; } catch { /* unreadable */ }
     console.log(`  - ${r.id} ${r.bucket_id} cand ${r.candidate_id} decidedBy=${String(j.decidedBy ?? '-')} considered=${String(j.claimsConsidered ?? '-')}`);
