@@ -265,7 +265,7 @@ export interface MeterItem {
   attempts: number;
   workerId: string | null;
   failure: string | null;
-  /** Every lease the item had (bin_events): claim time, end time and the held duration when recorded. */
+  /** Every lease the item had (work_leases): claim time, end time (expiry for a lapsed lease) and the held duration. */
   leases?: readonly { claimedAt: string; endedAt: string | null; heldMs: number | null; outcome: string }[];
 }
 

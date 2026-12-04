@@ -33,7 +33,7 @@ export const PLANNING_FORECAST_EVENT = 'PLANNING_FORECAST';
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const parse = (p: unknown): Record<string, unknown> => (typeof p === 'string' ? (JSON.parse(p || '{}') as Record<string, unknown>) : ((p ?? {}) as Record<string, unknown>));
 
-async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]> {
+async function goalItems(goalId: string, projectId: string, now: Date): Promise<MeterItem[]> {
   const rows = await getDb().all<{ id: string; work_type: string; state: string; created_at: string; leased_at: string | null; completed_at: string | null; attempt_count: number | string; worker_id: string | null; failure_category: string | null; payload: unknown }>(
     `SELECT id, work_type, state, created_at, leased_at, completed_at, attempt_count, worker_id, failure_category, payload FROM work_items WHERE project_id = ? AND payload LIKE ?`,
     [projectId, `%${goalId}%`],
@@ -42,7 +42,7 @@ async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]
     .filter((r) => parse(r.payload)['goalId'] === goalId)
     .map((r): MeterItem => ({ id: r.id, workType: r.work_type, state: r.state, createdAt: r.created_at, leasedAt: r.leased_at, completedAt: r.completed_at, attempts: n(r.attempt_count), workerId: r.worker_id, failure: r.failure_category }));
   // Every lease each item had, from the queue's lease record: its claim, and the completion, failure, release, cancel or expiry that ended it.
-  const leases = await leaseHistory(items);
+  const leases = await leaseHistory(items, now);
   return items.map((i) => (leases.has(i.id) ? { ...i, leases: leases.get(i.id)! } : i));
 }
 
@@ -80,7 +80,9 @@ export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[], now:
        * until it expired (`expires_at`, moved by every heartbeat), so that is its end, never the moment it was noticed.
        */
       const lapsed = r.expires_at < now.toISOString() ? r.expires_at : null;
-      const endedAt = r.ended_at ? (r.outcome === 'EXPIRED' && r.expires_at < r.ended_at ? r.expires_at : r.ended_at) : lapsed;
+      // Any closed lease, not only an EXPIRED one: a lapsed lease later cancelled is closed CANCELLED at the cancel. A
+      // completion, failure or release proves ownership (OWNED: lease_expires_at > now), so it always ends before expiry.
+      const endedAt = r.ended_at ? (r.expires_at < r.ended_at ? r.expires_at : r.ended_at) : lapsed;
       const outcome = r.ended_at ? (r.outcome ?? 'ENDED') : lapsed ? 'EXPIRED' : 'OPEN';
       const heldMs = endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(r.claimed_at)) : null;
       out.set(r.work_item_id, [...(out.get(r.work_item_id) ?? []), { claimedAt: r.claimed_at, endedAt, heldMs, outcome }]);
@@ -281,7 +283,7 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     return null;
   });
   lap('continuation');
-  const items = projectId ? await goalItems(goalId, projectId) : [];
+  const items = projectId ? await goalItems(goalId, projectId, now) : [];
   const events = (await getDb().all<{ kind: string; created_at: string }>(`SELECT kind, created_at FROM workstream_events WHERE workstream_id = ? AND kind LIKE 'PLANNING_%'`, [goalId])).map((e) => ({ kind: e.kind, at: e.created_at }));
   const { samples, queueSamples } = await planningDurationSamples(now);
   lap('itemsEventsSamples');

@@ -68,7 +68,13 @@ describe('a work item lease history is the queue’s own lease record', () => {
     await getDb().run(`UPDATE work_leases SET claimed_at = ?, expires_at = ?, ended_at = ?, outcome = 'EXPIRED' WHERE work_item_id = ?`, ['2026-12-04T10:00:00.000Z', '2026-12-04T10:05:00.000Z', '2026-12-04T16:00:00.000Z', noticed.id]);
     // This one lapsed at 10:05 and nothing has closed it yet.
     await getDb().run(`UPDATE work_leases SET claimed_at = ?, expires_at = ? WHERE work_item_id = ?`, ['2026-12-04T10:00:00.000Z', '2026-12-04T10:05:00.000Z', unswept.id]);
-    const leases = await leaseHistory([{ id: noticed.id }, { id: unswept.id }], new Date('2026-12-04T18:00:00.000Z'));
+    // And a lapsed lease cancelled later is closed CANCELLED at the cancel: it too was held only until it expired.
+    const cancelled = await enqueueWork({ projectId: project.project.id, workType: 'LEASE_EXPIRY_TEST', requiredScopes: ['queue:claim'], createdByType: 'SYSTEM' });
+    const [c] = await claimWork({ workerId, scopes, workTypes: ['LEASE_EXPIRY_TEST'], limit: 1 });
+    expect(c!.workItemId).toBe(cancelled.id);
+    await getDb().run(`UPDATE work_leases SET claimed_at = ?, expires_at = ?, ended_at = ?, outcome = 'CANCELLED' WHERE work_item_id = ?`, ['2026-12-04T10:00:00.000Z', '2026-12-04T10:05:00.000Z', '2026-12-04T16:00:00.000Z', cancelled.id]);
+    const leases = await leaseHistory([{ id: noticed.id }, { id: unswept.id }, { id: cancelled.id }], new Date('2026-12-04T18:00:00.000Z'));
+    expect(leases.get(cancelled.id)).toEqual([{ claimedAt: '2026-12-04T10:00:00.000Z', endedAt: '2026-12-04T10:05:00.000Z', heldMs: 5 * 60_000, outcome: 'CANCELLED' }]);
     const expired = { claimedAt: '2026-12-04T10:00:00.000Z', endedAt: '2026-12-04T10:05:00.000Z', heldMs: 5 * 60_000, outcome: 'EXPIRED' };
     expect(leases.get(noticed.id)).toEqual([expired]);
     expect(leases.get(unswept.id)).toEqual([expired]);
