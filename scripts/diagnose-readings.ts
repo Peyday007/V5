@@ -1287,6 +1287,49 @@ async function abandonedCauses(): Promise<void> {
   if (latest) console.log(`  latest diagnosis event ${latest.created_at}: ${latest.summary}`);
 }
 
+async function archiveRejections(): Promise<void> {
+  /*
+   * Glass ball 2, 2026-12-04: 174 of 340 stopped discovery rounds closed ARCHIVE_ANSWERED — their idea was REJECTED
+   * by `askArchive` (every reading SATISFIED) and no mission ran. Read-only: samples those ideas, the claims cited as
+   * answering them, and how often one claim is cited for different ideas (a claim that "answers" dozens of distinct
+   * ideas is a matching defect, not an answer).
+   */
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
+  const rows = await getDb().all<{ id: string; bucket_id: string; candidate_id: string; title: string; statement: string; reason: string | null; supporting: string; judgment: string }>(
+    `SELECT r.id AS id, r.bucket_id AS bucket_id, r.candidate_id AS candidate_id, c.title AS title, c.statement AS statement,
+            c.reason AS reason, c.supporting AS supporting, c.judgment AS judgment
+       FROM cash_discovery_rounds r JOIN russell_candidates c ON c.id = r.candidate_id
+      WHERE r.state = 'ABANDONED' AND c.state = 'REJECTED' AND r.opened_at >= ?
+      ORDER BY r.opened_at DESC`,
+    [since],
+  );
+  const citations = new Map<string, number>();
+  const bySet = new Map<string, number>();
+  for (const r of rows) {
+    let ids: string[] = [];
+    try { ids = JSON.parse(r.supporting) as string[]; } catch { /* unreadable */ }
+    for (const id of new Set(ids)) citations.set(id, (citations.get(id) ?? 0) + 1);
+    const key = [...new Set(ids)].sort().join(',');
+    bySet.set(key, (bySet.get(key) ?? 0) + 1);
+  }
+  console.log(`DIAGNOSE: archive-rejections since ${since}: ${rows.length} rejected round idea(s), ${citations.size} distinct cited claim(s), ${bySet.size} distinct cited set(s)`);
+  const top = [...citations].sort((a, b) => b[1] - a[1]).slice(0, 12);
+  for (const [id, n] of top) {
+    const claim = await getDb().get<{ claim: string; source_url: string | null }>(
+      `SELECT claim, source_url FROM research_claims WHERE id = ?`, [id],
+    ).catch(() => undefined);
+    console.log(`  cited by ${String(n).padStart(3)} idea(s): ${id} ${claim ? `"${claim.claim.slice(0, 220)}" <${claim.source_url ?? '-'}>` : '(not a research claim)'}`);
+  }
+  for (const r of rows.slice(0, 10)) {
+    let j: Record<string, unknown> = {};
+    try { j = JSON.parse(r.judgment) as Record<string, unknown>; } catch { /* unreadable */ }
+    console.log(`  - ${r.id} ${r.bucket_id} cand ${r.candidate_id} decidedBy=${String(j.decidedBy ?? '-')} considered=${String(j.claimsConsidered ?? '-')}`);
+    console.log(`      title: ${r.title.slice(0, 200)}`);
+    console.log(`      statement: ${r.statement.replace(/\s+/g, ' ').slice(0, 400)}`);
+    console.log(`      supporting: ${r.supporting.slice(0, 300)}`);
+  }
+}
+
 async function engineeringFailures(): Promise<void> {
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const rows = await getDb().all<{ operation: string | null; kind: string; n: number | string; last: string }>(
@@ -1329,6 +1372,7 @@ async function main(): Promise<void> {
     else if (command === 'grant-holds') await grantHolds();
     else if (command === 'unpriced-openings') await unpricedOpenings();
     else if (command === 'abandoned-causes') await abandonedCauses();
+    else if (command === 'archive-rejections') await archiveRejections();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
