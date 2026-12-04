@@ -73,7 +73,9 @@ if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" > "$work
       | select($c != null)
       | {claimId: $c.id, sessionId: $c.sessionId, claimedAt: $c.claimedAt, claimWord: $c.word,
          verdict: (if $v == null then null else {word: $v.word, at: $v.at, illegitimateBlocks: ([($v.blockers // [])[] | select(.legitimate == false)] | length)} end),
-         label: (if $l == null then null else {label: $l.label, at: $l.at} end)}' >> "$work/trial.jsonl" 2>/dev/null || true
+         label: (if $l == null then null else {label: $l.label, at: $l.at} end),
+         ownerAt: [(if ($c.owner | type) == "array" then $c.owner else [] end)[] | objects
+                   | select(((.text // "") | tostring | startswith("[Request interrupted")) | not) | .at | strings]}' >> "$work/trial.jsonl" 2>/dev/null || true
   done
 fi
 

@@ -630,3 +630,277 @@ describe('a deadline is an externally enforced delivery commitment (owner rule, 
     expect(ralph()).toContain('DEADLINE REACHED');
   });
 });
+
+describe('a continuation ledger is built from the claim record, not from text the session supplies', () => {
+  // Modelled on the scheduled task's prompt of 2026-12-04 (its build-the-ledger step as CONTINUATION.md now reads).
+  const SCHEDULED = 'Continuation run. In Peyday007/V5: `git fetch origin production && git checkout -q origin/production`, `npm ci --no-audit --no-fund` if package-lock.json changed, then follow docs/engineering-trial/CONTINUATION.md exactly: run `npm run -s trial -- continue`; if it prints `nothing to continue`, say so in one line and stop; otherwise build the ledger from the claim record, correct the judge\'s findings first, and continue the assignment on its branch under .claude/skills/finish-the-job/SKILL.md.';
+  const req = (id: string, text: string) => ({ id, text, source: 'owner 2026-12-03T09:00:00.000Z' });
+  const claim = (id: string, session: string, at: string, reqs: object[]) =>
+    ({ id, sessionId: session, claimedAt: at, owner: [{ at: '2026-12-03T09:00:00.000Z', text: 'Fix the importer.' }], requirements: reqs });
+  const setRecords = (claims: ReturnType<typeof claim>[], leases: { session: string; until: string }[]) => {
+    sh(`git worktree add -q --orphan -b engineering-trial-records ${dir}/rec`);
+    for (const c of claims) {
+      fs.mkdirSync(`${dir}/rec/claims/${c.id}`, { recursive: true });
+      fs.writeFileSync(`${dir}/rec/claims/${c.id}/claim.json`, JSON.stringify(c));
+    }
+    fs.mkdirSync(`${dir}/rec/continuations`, { recursive: true });
+    fs.writeFileSync(`${dir}/rec/continuations/orig.json`, JSON.stringify({ origin: 'orig', leases: leases.map((x) => ({ at: '2026-12-04T00:00:00.000Z', ...x })) }));
+    sh(`git -C ${dir}/rec add -A && git -C ${dir}/rec commit -qm rec && git -C ${dir}/rec push -q origin engineering-trial-records && git worktree remove --force ${dir}/rec && git branch -D -q engineering-trial-records`);
+  };
+  const OLD = claim('orig-1', 'orig', '2026-12-03T10:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.')]);
+  const NEW = claim('orig-2', 'orig', '2026-12-03T12:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Name the fix in the notes.'), req('R117', 'Establish actual unattended continuation.')]);
+  const texts = () => ledger().requirements.map((x: { id: string; text: string }) => `${x.id} ${x.text}`);
+
+  it('replaces the scheduled prompt\'s untouched ledger with the newest claim\'s requirements, ids kept, once', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([OLD, NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(texts()[0]).toMatch(/^R1 Continuation run/);
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(texts()).toEqual(['R1 Accept PDFs over 50 MB.', 'R2 Name the fix in the notes.', 'R117 Establish actual unattended continuation.']);
+    expect(ledger().continuation).toMatchObject({ origin: 'orig', claimId: 'orig-2' });
+    // Not twice: a second call cannot swap in another claim.
+    expect(cli('init', '--continuation').out).toContain('already the continuation');
+  });
+
+  it('a claim made by an earlier continuing session counts as the assignment\'s newest', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T09:00:00.000Z';
+    const byContinuer = { ...claim('cont-1', 'continuer-1', '2026-12-04T02:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Handoff two.')]), continuation: { origin: 'orig', claimId: 'orig-2' } };
+    // A later claim of the same lease session that does not say it continued this assignment is its own, not this one.
+    const unrelated = claim('cont-x', 'continuer-1', '2026-12-04T03:00:00.000Z', [req('R1', 'Something easy.')]);
+    setRecords([OLD, NEW, byContinuer, unrelated], [{ session: 'continuer-1', until: '2026-12-04T06:00:00.000Z' }, { session: SID, until: '2026-12-04T12:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(ledger().continuation.claimId).toBe('cont-1');
+  });
+
+  it('never replaces an owner\'s own assignment', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(TEN_K);
+    expect(cli('init', '--continuation').out).toContain('holds an owner');
+    expect(texts()[0]).toContain('VIABLE plan');
+  });
+
+  it('never replaces a scheduled ledger that already carries work', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('evidence', 'R1', '--cmd', 'test -d .git').out).toContain('evidence recorded');
+    expect(cli('init', '--continuation').out).toContain('already carries work');
+  });
+
+  it('a continuing session cannot dismiss its way to words of its own, and new items take free ids', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('holds a continuation lease');
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('a continuation is not dismissed');
+    expect(cli('init', '--force').out).toContain('only from `npm run finish -- init --continuation`');
+    // Ids R1, R2, R117 are kept; the next item is R118, never a second R4.
+    cli('add', 'A session note.');
+    expect(texts().at(-1)).toBe('R118 A session note.');
+  });
+
+  it('the scheduled prompt\'s ledger never ends DONE on evidence; with nothing to continue it is dismissed', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    cli('evidence', 'R1', '--cmd', 'test -d .git');
+    const out = cli('check').out;
+    expect(out).toMatch(/FINISH-JOB CONTINUE/);
+    expect(out).toMatch(/\[OPEN\s*\] CONTINUATION/);
+    expect(cli('dismiss', '--reason', 'nothing to continue').out).toContain('DISMISSED');
+  });
+
+  it('a single-branch clone still sees the lease, and an unreadable origin fails closed', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    sh('git config remote.origin.fetch +refs/heads/production:refs/remotes/origin/production');
+    assign(SCHEDULED);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('holds a continuation lease');
+    sh(`git remote set-url origin ${dir}/nowhere.git`);
+    // The last fetched copy still shows the lease: refused either way, and nothing is built from it.
+    expect(cli('dismiss', '--reason', 'x').out).not.toContain('DISMISSED');
+    expect(cli('init', '--continuation').out).toContain('stale copy');
+  });
+
+  it('an ordinary session offline still rebuilds its ledger from its own transcript', () => {
+    sh(`git remote set-url origin ${dir}/nowhere.git`);
+    expect(cli('init', '--text', '1. One.\n2. Two.\n').out).toContain('could not read the continuation records');
+    expect(cli('init').out).not.toContain('could not read the continuation records');
+  });
+
+  it('refuses a session without a live lease', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('init', '--continuation').out).toContain('no live continuation lease');
+    env.FINISH_JOB_NOW = '2026-12-04T07:00:00.000Z';
+    expect(cli('init', '--continuation').out).toContain('no live continuation lease');
+  });
+});
+
+describe('the owner is asked only when the forge shows it is necessary (owner order, 2026-12-04)', () => {
+  // The stand-in forge, extended with what the owner-request gate reads: a pull request's files, the branch's runs and
+  // file contents at a commit (blob id and text).
+  const content = (ref: string, file: string, text: string, blob = `b-${text.length}-${file}`) =>
+    gh(`contents_${ref}_${file.replace(/\//g, '_')}`, { sha: blob, content: Buffer.from(text).toString('base64') });
+  let head: string;
+  const WF = '.github/workflows/judge.yml';
+  beforeEach(() => {
+    fs.writeFileSync(
+      path.join(dir, 'bin/gh'),
+      `#!/bin/bash
+case "$2" in
+ *"/pulls?head="*) f=prs;;
+ */pulls/*/files*) f=files;;
+ */pulls/*) n=\${2##*/pulls/}; n=\${n%%[?/]*}; if [ -f "${fake}/pr_$n" ]; then f=pr_$n; else f=pr; fi;;
+ *"/actions/runs?branch="*) f=branchruns;;
+ */contents/*) p=\${2#*/contents/}; file=\${p%%\\?*}; ref=\${p##*ref=}; ref=\${ref%%&*}; f="contents_\${ref}_\${file//\\//_}";;
+ *postgres-suite.yml/runs*) f=ci;;
+ *deploy.yml/runs*) f=deploy;;
+ */actions/runs/*/jobs) f=jobs;;
+ */actions/runs/*) f=run;;
+ *) exit 1;;
+esac
+[ -f "${fake}/$f" ] && cat "${fake}/$f" || exit 1
+`,
+      { mode: 0o755 },
+    );
+    sh(`printf '*  @judge @Peyday007\\n/.github/  @Peyday007\\n' > .github/CODEOWNERS && git add -A && git commit -qm owners && git push -q origin HEAD:production`);
+    sh(`git checkout -qb feat && mkdir -p docs && echo "steps: []" > ${WF} && echo note > docs/x.md && git add -A && git commit -qm change && git push -q origin feat`);
+    head = sh('git rev-parse HEAD');
+    gh('prs', [{ number: 9, state: 'open', base: { ref: 'production' }, head: { ref: 'feat', sha: head } }]);
+    gh('files', [{ filename: WF }, { filename: 'docs/x.md' }]);
+    gh('pr_12', { number: 12, state: 'open' });
+    content(head, WF, 'steps: []', 'blob-pr');
+    assign('Land the judge fix:\n- the judge runs\n- it is merged\n');
+  });
+  const harnessRun = (id: number, sha: string, conclusion: string, wf = `run: .h/run.sh ${WF}`, at = '2026-12-04T11:00:00Z') => {
+    content(sha, '.github/workflows/harness.yml', wf);
+    return { id, head_sha: sha, head_branch: 'feat', status: 'completed', conclusion, path: '.github/workflows/harness.yml', created_at: at };
+  };
+
+  it('a protected change nobody ran in isolation is returned for correction, and a wait on its PR does not release the stop', () => {
+    gh('branchruns', { workflow_runs: [] });
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #9');
+    let res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(res.out).toContain('RETURNED FOR CORRECTION');
+    expect(res.out).toContain(`VALIDATED: no isolated run on feat executed ${WF}`);
+    expect(cli('owner-gate').code).toBe(1);
+    cli('clear', 'R2');
+    cli('wait', 'R2', '--on', 'the owner merging', '--wake', 'pr:9');
+    res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(res.out).toContain('RETURNED FOR CORRECTION');
+  });
+
+  it('an isolated, successful run of exactly the PR content makes the owner ask legitimate, and names what only production can exercise', () => {
+    content(head, WF, 'steps: [{run: "${{ secrets.JUDGE_TOKEN }}"}]', 'blob-pr');
+    const run = harnessRun(501, 'abc1', 'success');
+    content('abc1', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [run] });
+    for (const r of ['R1', 'R2']) cli('block', r, '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #9');
+    const res = cli('check');
+    expect(res.out).not.toContain('RETURNED FOR CORRECTION');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(0);
+    expect(gate.out).toMatch(/^FINISH-JOB owner-gate PASS: owner request verified for PR #9/);
+    const rows = ledger().lastCheck.rows;
+    for (const id of ['R1', 'R2']) {
+      const row = rows.find((r: { id: string }) => r.id === id);
+      expect(row.status).toBe('blocked');
+      expect(row.detail).toContain('owner request verified for PR #9');
+      expect(row.detail).toContain(`${WF}: run 501; only production can exercise JUDGE_TOKEN`);
+    }
+  });
+
+  it('a run of the workflow itself executed it, though the workflow never names its own file', () => {
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    content('self', WF, 'steps: []', 'blob-pr');
+    gh('branchruns', { workflow_runs: [{ id: 701, head_sha: 'self', head_branch: 'feat', status: 'completed', conclusion: 'success', path: WF, created_at: '2026-12-04T11:00:00Z' }] });
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(0);
+    expect(gate.out).toContain(`${WF}: run 701`);
+  });
+
+  it('a change with no owner-only path is returned with the way to land it: the merge judge, then this session', () => {
+    gh('files', [{ filename: 'docs/x.md' }]);
+    gh('branchruns', { workflow_runs: [] });
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #9');
+    const res = cli('check');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(res.out).toContain('RETURNED FOR CORRECTION');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(1);
+    expect(gate.out).toContain('NECESSARY: no changed path');
+    expect(gate.out).toContain('gh workflow run merge-judge.yml --ref production -f pr=9');
+  });
+
+  it('a run of different content, a run holding production credentials, or a failing latest run does not count', () => {
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    // Ran an earlier version of the file.
+    gh('branchruns', { workflow_runs: [harnessRun(601, 'old', 'success')] });
+    content('old', WF, 'older', 'blob-old');
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Ran the right content, but inside the production environment: not isolated.
+    gh('branchruns', { workflow_runs: [harnessRun(602, 'envd', 'success', `environment: production\nrun: ${WF}`)] });
+    content('envd', WF, 'same', 'blob-pr');
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a test file it ran names the workflow: a test reads a workflow as text, it does not run it.
+    content('rd', WF, 'same', 'blob-pr');
+    content('rd', 'tests/wf.test.ts', `readFileSync('${WF}')`);
+    gh('branchruns', { workflow_runs: [harnessRun(605, 'rd', 'success', 'run: npx vitest run tests/wf.test.ts')] });
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a dispatch names it: that runs the canonical branch's copy, not this one.
+    content('dp', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(607, 'dp', 'success', 'run: gh api -X POST repos/o/r/actions/workflows/judge.yml/dispatches')] });
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a comment names it: a comment runs nothing.
+    content('cm', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(606, 'cm', 'success', `# validates ${WF}\nrun: echo ok`)] });
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Passed once, then the same content failed: not exhausted.
+    content('r1', WF, 'same', 'blob-pr');
+    content('r2', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(603, 'r1', 'success', undefined, '2026-12-04T10:00:00Z'), harnessRun(604, 'r2', 'failure', undefined, '2026-12-04T11:00:00Z')] });
+    expect(cli('check').out).toContain('EXHAUSTED: the latest isolated run');
+  });
+
+  it('a change the judge can land is not put to the owner, and owner asks spanning two open PRs are returned to be consolidated', () => {
+    gh('files', [{ filename: 'docs/x.md' }]);
+    gh('branchruns', { workflow_runs: [] });
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    expect(cli('check').out).toContain("NECESSARY: no changed path is the owner's alone");
+    gh('files', [{ filename: WF }]);
+    content('ok1', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(701, 'ok1', 'success')] });
+    cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', 'and merge PR #12 as well');
+    const res = cli('check');
+    expect(res.out).toContain('CONSOLIDATED: the owner is asked about PR #9 and also #12');
+    expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
+  });
+
+  it('a pull request GitHub still reports at an older head is not judged on that stale head', () => {
+    content('ok2', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(801, 'ok2', 'success')] });
+    gh('prs', [{ number: 9, state: 'open', base: { ref: 'production' }, head: { ref: 'feat', sha: 'stale00' } }]);
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(1);
+    expect(gate.out).toContain("not this branch's HEAD");
+  });
+
+  it('an owner-only login or secret with no pull request awaiting the owner is still a legitimate block', () => {
+    gh('prs', []);
+    expect(cli('owner-gate').code).toBe(2);
+    cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner holds the Stripe login');
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'needs R1');
+    const res = cli('check');
+    expect(res.out).not.toContain('RETURNED FOR CORRECTION');
+    expect(res.out).toContain('MISSING_AUTHORITY: only the owner holds the Stripe login');
+  });
+});

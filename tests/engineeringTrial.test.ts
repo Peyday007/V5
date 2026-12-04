@@ -347,6 +347,28 @@ describe('the CLI over a store', () => {
     expect(scored.acceptance.conditions.find((c: { id: string }) => c.id === 'A5')).toMatchObject({ status: 'NOT_MET', claims: [id] });
   });
 
+  it('due never hands a session work it is refused: its own claim, or a label on a verdict it formed', () => {
+    as('sess-3');
+    const ledger = { sessionId: 'sess-3', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
+    expect(main(['capture', '--ledger', file('l3.json', ledger)], work, () => T0).code).toBe(0);
+    const id = fs.readdirSync(path.join(store, 'claims'))[0]!;
+    const later = Date.parse('2026-12-05T00:00:00.000Z');
+    expect(due(dirStore(store), Date.parse(T0), 'sess-3')).toEqual({ verdict: [], label: [], routed: [{ id, work: 'verdict', reason: 'MADE_THE_CLAIM' }] });
+    expect(due(dirStore(store), Date.parse(T0), 'carrier').verdict).toEqual([id]);
+    fs.writeFileSync(path.join(store, 'claims', id, 'readings.json'), JSON.stringify(R));
+    as('carrier');
+    const findings = file('f3.json', { findings: [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T1'])] });
+    expect(main(['verdict', id, '--findings', findings], work, () => '2026-12-03T10:10:00.000Z').code).toBe(0);
+    // The carrier formed the verdict: its label is routed away from it, and handed to a separate session.
+    expect(due(dirStore(store), later, 'carrier')).toEqual({ verdict: [], label: [], routed: [{ id, work: 'label', reason: 'FORMED_THE_VERDICT' }] });
+    expect(due(dirStore(store), later, 'sess-3').routed).toEqual([{ id, work: 'label', reason: 'MADE_THE_CLAIM' }]);
+    expect(due(dirStore(store), later, 'labeler')).toEqual({ verdict: [], label: [id], routed: [] });
+    // The command reads the asking session from its environment, never from a flag.
+    expect(JSON.parse(main(['due'], work, () => '2026-12-05T00:00:00.000Z').out).routed).toEqual([{ id, work: 'label', reason: 'FORMED_THE_VERDICT' }]);
+    as('labeler');
+    expect(JSON.parse(main(['due'], work, () => '2026-12-05T00:00:00.000Z').out).label).toEqual([id]);
+  });
+
   it('a session records only its own claim, once per fingerprint; no readings after a verdict', () => {
     const ledger = { sessionId: 'sess-2', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
     as('someone-else');
@@ -381,9 +403,9 @@ describe('the CLI over a store', () => {
   });
 
   it('an unaccepted assignment is continued by one fresh session at a time, and closes when a continuation is accepted', () => {
-    const put = (id: string, sid: string, at: string, word?: string) => {
+    const put = (id: string, sid: string, at: string, word?: string, extra: object = {}) => {
       fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
-      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at }));
+      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at, ...extra }));
       if (word) fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word, firstDivergence: 'R1', findings: [f('R1', 'NOT_MET', ['T1'])] }));
     };
     put('orig-1', 'orig', '2026-12-03T10:00:00.000Z', 'REJECT');
@@ -397,18 +419,63 @@ describe('the CLI over a store', () => {
     expect(main(['continue', 'orig'], work, at('2026-12-03T13:00:00.000Z')).out).toContain('own session');
     // Without a name it moves past its own assignment rather than refusing.
     expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toBe('nothing to continue');
+    // A lease goes only to a session still holding the scheduled prompt's untouched ledger.
+    const scheduled = (sid: string, extra: object = {}) => {
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({ status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [], wait: null, block: null }], ...extra }));
+    };
     as('fresh-A');
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).toMatch(/^refused: a continuation starts from the scheduled prompt/);
+    scheduled('fresh-A', { status: 'DISMISSED' });
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).code).toBe(1);
+    scheduled('fresh-A', { requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [{ cmd: 'true' }] }] });
+    expect(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).code).toBe(1);
+    scheduled('fresh-A');
     const took = JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out);
+    expect(took.ledger).toBe('no finish hook in this checkout');
     expect(took).toMatchObject({ origin: 'orig', claimId: 'orig-1', verdict: 'REJECT' });
     expect(fs.readFileSync(took.ownerWords, 'utf8')).toBe(claim().owner.map((m) => m.text).join('\n\n'));
     expect(JSON.parse(fs.readFileSync(took.judgeFindings, 'utf8')).findings).toEqual([{ requirementId: 'R1', status: 'NOT_MET', why: 'observed' }]);
     // A second session finds it owned until the lease runs out, then may take it over.
     as('fresh-B');
+    scheduled('fresh-B');
     expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
     expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
-    // fresh-B's own claim is the assignment's newest; once accepted, the assignment is finished.
-    put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT');
+    // One assignment per session, and a closed continuation is not renewed.
+    put('other-1', 'other', '2026-12-03T10:00:00.000Z', 'REJECT');
+    expect(main(['continue', 'other'], work, at('2026-12-03T19:40:00.000Z')).out).toBe('refused: this session already continues orig');
+    fs.rmSync(path.join(store, 'claims', 'other-1'), { recursive: true });
+    scheduled('fresh-B', { status: 'DONE', continuation: { origin: 'orig' } });
+    expect(main(['continue', 'orig'], work, at('2026-12-03T19:45:00.000Z')).out).toMatch(/^refused: this session's continuation of orig is closed/);
+    // A claim of fresh-B that does not say it continued orig is its own: it neither finishes nor replaces orig's.
+    put('freshB-0', 'fresh-B', '2026-12-03T20:00:00.000Z', 'ACCEPT');
+    expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z')).map((u) => [u.origin, u.claimId])).toEqual([['orig', 'orig-1']]);
+    // fresh-B's continuation claim is the assignment's newest; once accepted, the assignment is finished.
+    put('freshB-1', 'fresh-B', '2026-12-03T21:00:00.000Z', 'ACCEPT', { continuation: { origin: 'orig', claimId: 'orig-1' } });
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
+  });
+
+  it('a continuer\'s claim ends its lease: the next fresh session takes over once that claim is judged unaccepted', () => {
+    const put = (id: string, sid: string, at: string, word: string, extra: object = {}) => {
+      fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at, ...extra }));
+      fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word, firstDivergence: 'R1', findings: [f('R1', 'NOT_MET', ['T1'])] }));
+    };
+    const scheduled = (sid: string) => {
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({ status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [], wait: null, block: null }] }));
+    };
+    const at = (iso: string) => () => iso;
+    put('o-1', 'o', '2026-12-03T10:00:00.000Z', 'REJECT');
+    as('c-1');
+    scheduled('c-1');
+    expect(JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).origin).toBe('o');
+    // c-1 claims at 14:00 (its lease runs to 19:00) and is rejected; at 16:30 the next session may take over.
+    put('c1-1', 'c-1', '2026-12-03T14:00:00.000Z', 'REJECT', { continuation: { origin: 'o', claimId: 'o-1' } });
+    as('c-2');
+    scheduled('c-2');
+    const took = JSON.parse(main(['continue'], work, at('2026-12-03T16:30:00.000Z')).out);
+    expect(took).toMatchObject({ origin: 'o', claimId: 'c1-1' });
   });
 
   it('a judge finding written without a readings list is judged as resting on none, never a crash', () => {
@@ -423,6 +490,10 @@ describe('the CLI over a store', () => {
 
   it('a check that is not DONE or BLOCKED is not a claim', () => {
     expect(() => claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'WAITING', rows: [] } }, [], { repo: null, branch: null, head: null, canonical: null, canonicalHead: null }, T0)).toThrow(/DONE or BLOCKED/);
+    const g = { repo: null, branch: null, head: null, canonical: null, canonicalHead: null };
+    // A continuation's claim names the assignment it continued; any other claim carries no such field.
+    expect(claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'DONE', rows: [] }, continuation: { origin: 'o', claimId: 'c', owner: [] } as never }, [], g, T0).continuation).toEqual({ origin: 'o', claimId: 'c' });
+    expect(claimFrom({ sessionId: 's', requirements: [], lastCheck: { word: 'DONE', rows: [] } }, [], g, T0)).not.toHaveProperty('continuation');
   });
 });
 
