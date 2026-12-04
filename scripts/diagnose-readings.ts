@@ -1360,6 +1360,24 @@ async function planFreshness(): Promise<void> {
     `SELECT entity_id, payload, created_at FROM project_events WHERE event_type = 'GOAL_PLAN_DEGRADED' AND created_at > ? ORDER BY created_at DESC LIMIT 20`, [hour],
   );
   for (const d of degraded) console.log(`  degraded ${d.created_at} ${d.entity_id ?? '-'} ${d.payload.slice(0, 220)}`);
+  // The same, by hour over the last day: whether reading stopped at a time (10:26Z) or was never measured by rows.
+  const day = new Date(Date.now() - 86_400_000).toISOString();
+  const runHours = await getDb().all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(started_at, 1, 13) AS h, COUNT(*) AS n FROM scenario_runs WHERE started_at > ? GROUP BY SUBSTR(started_at, 1, 13) ORDER BY h`, [day],
+  );
+  const rowHours = await getDb().all<{ h: string; n: number | string }>(
+    `SELECT SUBSTR(created_at, 1, 13) AS h, COUNT(*) AS n FROM goal_plan_readings WHERE created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY h`, [day],
+  );
+  const degradedHours = await getDb().all<{ h: string; n: number | string; goals: number | string }>(
+    `SELECT SUBSTR(created_at, 1, 13) AS h, COUNT(*) AS n, COUNT(DISTINCT entity_id) AS goals FROM project_events
+      WHERE event_type = 'GOAL_PLAN_DEGRADED' AND created_at > ? GROUP BY SUBSTR(created_at, 1, 13) ORDER BY h`, [day],
+  );
+  const hours = [...new Set([...runHours, ...rowHours, ...degradedHours].map((r) => r.h))].sort();
+  console.log('  by hour (UTC): scenario runs · reading rows · degraded events (goals)');
+  for (const h of hours) {
+    const d = degradedHours.find((r) => r.h === h);
+    console.log(`    ${h}:00  ${runHours.find((r) => r.h === h)?.n ?? 0} · ${rowHours.find((r) => r.h === h)?.n ?? 0} · ${d?.n ?? 0} (${d?.goals ?? 0})`);
+  }
   const cycle = await getDb().get<{ last_ran_at: string | null; last_error: string | null }>(
     `SELECT last_ran_at, last_error FROM russell_cycle LIMIT 1`,
   );
