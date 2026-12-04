@@ -40,6 +40,7 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import {
   abandonedFailureClass,
   abandonedRoundCause,
+  rejectedByOfIdea,
   harvest,
   openDiscovery,
   UNLAUNCHED_GOAL_ROUND_MS,
@@ -158,6 +159,20 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     const timedOutDetail = events.get(roundOf(timedOut.bucketId).id)!;
     expect(timedOutDetail.terminalReason).toBe('worker lease expired: API timeout after 20000 ms');
     expect(events.get(roundOf(needsHuman.bucketId).id)!.waitingOn).toBe('a login only the owner holds');
+  });
+
+  it('credits a person with a rejection only when their override wrote it (review of 6a75f33b)', () => {
+    const at = '2026-12-04T10:00:00.000Z';
+    const later = '2026-12-04T16:00:00.000Z';
+    // The person moved it to REJECTED themselves: their override is the row's last change.
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: '2026-12-04T10:00:00.001Z', judgment: { decidedBy: 'COMPILER' } })).toBe('PERSON');
+    // The person re-queued it; a sweep retired it hours later: the person did not reject it.
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: later, judgment: { decidedBy: 'COMPILER' } })).toBe('COMPILER');
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: 'usr_1', overrideAt: at, updatedAt: later, judgment: { decidedBy: 'ARCHIVE' } })).toBe('ARCHIVE');
+    expect(rejectedByOfIdea({ state: 'REJECTED', overrideUserId: null, overrideAt: null, updatedAt: later, judgment: {} })).toBeNull();
+    // A row that is gone says nothing about what rejected it.
+    expect(rejectedByOfIdea(undefined)).toBeUndefined();
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: rejectedByOfIdea(undefined) })).toBe('ARCHIVE_ANSWERED');
   });
 
   it('names the unlaunched round cap distinctly from an archive answer', () => {

@@ -89,7 +89,7 @@ import {
 import { APPROVAL_ENVELOPES } from '../research/approvalEnvelope.ts';
 import { describesOwnAction } from '../research/actorScope.ts';
 import { statesNamedIn } from '../../domain/jurisdiction.ts';
-import { createCandidate, getCandidate, transitionCandidate } from '../../repos/russellCandidates.ts';
+import { createCandidate, getCandidate, getCandidates, transitionCandidate } from '../../repos/russellCandidates.ts';
 import {
   closeRound,
   countSettledRoundOpening,
@@ -130,6 +130,7 @@ import type {
   CashOpportunity,
   IndustryNode,
   OpportunityConstraint,
+  RussellCandidate,
   RussellMission,
 } from '../../domain/types.ts';
 
@@ -2609,12 +2610,24 @@ export function abandonedRoundCause(input: {
 /** The `rejectedBy` a person's own override of an idea reads as. */
 const PERSON_REJECTED = 'PERSON';
 
-/** What decided a rejected idea (`abandonedRoundCause`'s `rejectedBy`): a person's override, else its stored judgment's `decidedBy`, else null. */
-async function rejectedByOf(candidateId: string): Promise<string | null> {
-  const idea = await getCandidate(candidateId);
-  if (idea?.overrideUserId) return PERSON_REJECTED;
-  const by = (idea?.judgment as { decidedBy?: unknown } | undefined)?.decidedBy;
+/**
+ * What decided a rejected idea (`abandonedRoundCause`'s `rejectedBy`). A person, only when their override wrote the
+ * REJECTED state itself — the last change to the row (`overrideJudgment` stamps `override_at` and `updated_at` a
+ * moment apart; a later sweep's `transitionCandidate` moves `updated_at` on), so a person who re-queued an idea a
+ * sweep later retired is not credited with rejecting it. Otherwise the stored judgment's `decidedBy`, or null.
+ * Undefined when the idea's row is gone: nothing then says what rejected it, and the caller keeps what it had.
+ */
+export function rejectedByOfIdea(idea: Pick<RussellCandidate, 'state' | 'overrideUserId' | 'overrideAt' | 'updatedAt' | 'judgment'> | null | undefined): string | null | undefined {
+  if (!idea) return undefined;
+  const overrideWroteIt =
+    !!idea.overrideUserId && !!idea.overrideAt && idea.state === 'REJECTED' && Date.parse(idea.updatedAt) - Date.parse(idea.overrideAt) <= 1_000;
+  if (overrideWroteIt) return PERSON_REJECTED;
+  const by = (idea.judgment as { decidedBy?: unknown } | undefined)?.decidedBy;
   return typeof by === 'string' && by ? by : null;
+}
+
+async function rejectedByOf(candidateId: string): Promise<string | null | undefined> {
+  return rejectedByOfIdea(await getCandidate(candidateId));
 }
 
 /** The cause a round closed because its mission's bin is parked as a legal call records. */
@@ -2696,12 +2709,14 @@ export interface AbandonedRoundDiagnosis {
  * The cause a stop event recorded is used where there is one. A round closed
  * before causes were recorded is reconstructed from the same rows the
  * discovery pass decided on — its idea's latest mission (`terminalReason`,
- * `waitingOn`). A round with no mission ended either at the archive or, for a
- * goal round only, at the unlaunched cap; both leave the idea REJECTED, so the
- * cap is read from the round's own times — a goal round that stayed open at
- * least UNLAUNCHED_GOAL_ROUND_MS before it closed — and anything else is the
- * archive's answer. Nothing here writes; it is the query the diagnosis of
- * dfx_2b21d109a13d needed and could not run.
+ * `waitingOn`). A round with no mission ended at the archive, at a person's
+ * rejection, at a sweep that retired its idea unlaunched or, for a goal round
+ * only, at the unlaunched cap; all leave the idea REJECTED, so the cap is read
+ * from the round's own times — a goal round that stayed open at least
+ * UNLAUNCHED_GOAL_ROUND_MS before it closed — and the rest from what decided
+ * the idea (`rejectedByOfIdea`), which also re-reads an event recorded as an
+ * archive answer before causes read it. Nothing here writes; it is the query
+ * the diagnosis of dfx_2b21d109a13d needed and could not run.
  */
 export async function diagnoseAbandonedRounds(projectId: string): Promise<AbandonedRoundDiagnosis> {
   const abandoned = (await listRounds(projectId)).filter((one) => one.state === 'ABANDONED');
@@ -2714,6 +2729,10 @@ export async function diagnoseAbandonedRounds(projectId: string): Promise<Abando
   }
   const missing = abandoned.filter((one) => !recorded.has(one.id));
   const missions = missing.length ? await missionsForRounds(missing.map((one) => one.candidateId)) : new Map<string, RoundMissions>();
+  // The ideas a cause may have to read, in bounded batches rather than one read per round per tick (§61).
+  const ideas = await getCandidates(
+    abandoned.filter((one) => !recorded.has(one.id) || recorded.get(one.id) === 'ARCHIVE_ANSWERED').map((one) => one.candidateId),
+  );
   const byClass = Object.fromEntries(ABANDONED_FAILURE_CLASSES.map((one) => [one, 0])) as Record<AbandonedFailureClass, number>;
   const rounds: AbandonedRoundDiagnosis['rounds'] = [];
   for (const round of abandoned) {
@@ -2724,11 +2743,12 @@ export async function diagnoseAbandonedRounds(projectId: string): Promise<Abando
       const mission = missions.get(round.candidateId)?.latest ?? null;
       const openFor = round.harvestedAt ? Date.parse(round.harvestedAt) - Date.parse(round.openedAt) : 0;
       const expired = !mission && round.bucketId.startsWith(GOAL_BUCKET_PREFIX) && openFor >= UNLAUNCHED_GOAL_ROUND_MS;
-      cause = abandonedRoundCause({ mission, expired, rejectedBy: mission || expired ? undefined : await rejectedByOf(round.candidateId) });
+      cause = abandonedRoundCause({ mission, expired, rejectedBy: mission || expired ? undefined : rejectedByOfIdea(ideas.get(round.candidateId)) });
     } else if (cause === 'ARCHIVE_ANSWERED') {
       // Recorded before the cause read who rejected the idea: every one of them said ARCHIVE_ANSWERED (production
-      // 2026-12-04: 165 of 165 were retired-unlaunched ideas), so the diagnosis reads the idea again.
-      const reread = abandonedRoundCause({ mission: null, expired: false, rejectedBy: await rejectedByOf(round.candidateId) });
+      // 2026-12-04: 165 of 165 were retired-unlaunched ideas), so the diagnosis reads the idea again. An idea whose
+      // row is gone keeps the recorded cause: nothing then says otherwise.
+      const reread = abandonedRoundCause({ mission: null, expired: false, rejectedBy: rejectedByOfIdea(ideas.get(round.candidateId)) });
       if (reread !== cause) {
         cause = reread;
         source = 'RECONSTRUCTED';
