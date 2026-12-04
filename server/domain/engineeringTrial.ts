@@ -29,6 +29,8 @@ export interface ClaimRecord {
   claimedAt: string;
   /** The finish check's word: DONE, or BLOCKED (everything left blocked for a rule-11 reason). */
   word: 'DONE' | 'BLOCKED';
+  /** Set when the claiming session continued another session's assignment: that assignment and the claim it took over. */
+  continuation?: { origin: string; claimId: string };
   /** The owner's verbatim messages, from the session transcript. */
   owner: OwnerMessage[];
   requirements: { id: string; text: string; source: string }[];

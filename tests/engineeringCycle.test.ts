@@ -307,6 +307,51 @@ describe('the other engineering execution failures reach the failure memory (own
     expect(executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to).map((r) => r.operation)).toEqual(['claim:stopped_without_recovery', 'canonical:revert']);
   });
 
+  it('raises nothing on the production record of 2026-12-03: every owner message there answered a BLOCKED claim', () => {
+    const sources = synthetic(T0, 6, testBound);
+    // As the collector sends them: the 17:25:35Z harness line ("[Request interrupted…") is already dropped.
+    const owner = ['2026-12-03T09:04:30.852Z', '2026-12-03T12:54:56.319Z', '2026-12-03T20:13:14.089Z', '2026-12-03T20:16:05.733Z'];
+    sources.trial = [
+      { ...claimRow('1357', 'o', '2026-12-03T15:42:25.392Z', 'BLOCKED', { word: 'REJECT', at: '2026-12-03T20:13:31.018Z' }), ownerAt: owner.slice(0, 2) },
+      { ...claimRow('1708', 'o', '2026-12-03T20:15:38.431Z', 'BLOCKED', { word: 'REJECT', at: '2026-12-04T07:29:55.371Z' }), ownerAt: owner.slice(0, 3) },
+      { ...claimRow('52ca', 'o', '2026-12-03T23:48:42.303Z', 'BLOCKED', { word: 'REJECT', at: '2026-12-04T07:33:24.911Z' }), ownerAt: owner },
+    ];
+    expect(executionFailures(sources, '2026-12-05T00:00:00.000Z').filter((f) => f.operation === 'claim:owner_found_first')).toEqual([]);
+  });
+
+  it('reports an owner who reached a deficient DONE claim before the judge, once per message', () => {
+    const sources = synthetic(T0, 6, testBound);
+    const at = (m: number) => iso(T0 + m * MIN);
+    sources.trial = [
+      // The owner's message at 13 follows o-a (DONE, rejected at 100) and is carried by the next claim only.
+      { ...claimRow('o-a', 'so', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'NOT_MET', at: at(200) }), ownerAt: [at(1)] },
+      // o-b is also rejected later, but the message at 13 came before o-b: it belongs to o-a alone.
+      { ...claimRow('o-b', 'so', at(60), 'DONE', { word: 'INSUFFICIENT_EVIDENCE', at: at(120) }, { label: 'NOT_MET', at: at(210) }), ownerAt: [at(1), at(13)] },
+      // The judge rejected, but the adjudicator found the claim complete (or has not labelled it yet): not this failure.
+      { ...claimRow('m-a', 'sm', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'MET', at: at(200) }), ownerAt: [at(1), at(15)] },
+      { ...claimRow('u-a', 'su', at(10), 'DONE', { word: 'REJECT', at: at(100) }), ownerAt: [at(1), at(15)] },
+      // After the verdict, on an accepted claim, or on a BLOCKED claim: not this failure.
+      { ...claimRow('p-a', 'sp', at(10), 'DONE', { word: 'REJECT', at: at(20) }), ownerAt: [at(1), at(25)] },
+      { ...claimRow('q-a', 'sq', at(10), 'DONE', { word: 'ACCEPT', at: at(30) }), ownerAt: [at(1), at(15)] },
+      { ...claimRow('b-a', 'sb', at(10), 'BLOCKED', { word: 'REJECT', at: at(40), illegitimateBlocks: 1 }), ownerAt: [at(1), at(15)] },
+      // A message within two minutes of the claim was written before it could be read.
+      { ...claimRow('f-a', 'sf', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'NOT_MET', at: at(200) }), ownerAt: [at(1), at(11)] },
+      // Another session's owner message says nothing about this one.
+      { ...claimRow('r-a', 'sr', at(10), 'DONE', { word: 'REJECT', at: at(40) }), ownerAt: [at(1)] },
+    ];
+    const found = executionFailures(sources, window(T0, 6).to).filter((f) => f.operation === 'claim:owner_found_first');
+    expect(found.map((f) => f.ref)).toEqual(['claim:o-a']);
+    expect(found[0]!.detail).toContain(at(13));
+    expect(found[0]!.at).toBe(at(200));
+    // Without owner times (an older collector) nothing is inferred.
+    const bare = { ...sources, trial: sources.trial.map(({ ownerAt: _o, ...t }) => t) };
+    expect(executionFailures(bare, window(T0, 6).to).some((f) => f.operation === 'claim:owner_found_first')).toBe(false);
+    // A later accepted claim does not clear it: the verifier was late regardless.
+    sources.trial.push({ ...claimRow('o-c', 'so', at(150), 'DONE', { word: 'ACCEPT', at: at(160) }), ownerAt: [at(1), at(13)] });
+    const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(rec.some((r) => r.operation === 'claim:owner_found_first')).toBe(false);
+  });
+
   it('reads the trial records the collector sends, and drops a malformed row', async () => {
     const body = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'a', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 7 }, null] });
     const read = await readCycleSources(Readable.from([body]), 'o/r', 'production');
@@ -314,10 +359,17 @@ describe('the other engineering execution failures reach the failure memory (own
     // A verdict or label without its time is malformed too: it would otherwise abort the reading after it was stored.
     const noAt = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'b', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: { word: 'ACCEPT', illegitimateBlocks: 0 }, label: null }] });
     expect((await readCycleSources(Readable.from([noAt]), 'o/r', 'production')).trial).toEqual([]);
+    // Owner message times are read when sent, and a list that is not all strings is malformed.
+    const owned = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'c', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null, ownerAt: [iso(T0)] }, { claimId: 'd', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null, ownerAt: [7] }] });
+    expect((await readCycleSources(Readable.from([owned]), 'o/r', 'production')).trial?.map((t) => [t.claimId, t.ownerAt])).toEqual([['c', [iso(T0)]]]);
+    // ownerAt: null is read as absent, never as a reason to drop the claim's other findings.
+    const nul = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'e', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null, ownerAt: null }] });
+    expect((await readCycleSources(Readable.from([nul]), 'o/r', 'production')).trial?.map((t) => [t.claimId, t.ownerAt])).toEqual([['e', undefined]]);
     const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
     expect(sh).toContain('application/vnd.github.raw');
     expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
     expect(sh).toMatch(/\{number, title, created_at, merged_at/);
+    expect(sh).toContain('startswith("[Request interrupted")');
   });
 });
 
