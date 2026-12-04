@@ -58,7 +58,7 @@ import { getDb } from '../db/database.ts';
 import { recordEvent } from './events.ts';
 import type { SqlParam } from '../db/types.ts';
 import { newId, nowIso, parseJson, toJson } from './util.ts';
-import { liveGoalWorkItemSql } from '../services/goals/goalWork.ts';
+import { liveGoalWorkItemClause } from '../services/goals/goalWork.ts';
 import type {
   ActorType,
   ClaimedWork,
@@ -535,9 +535,11 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
    * of the queue cannot hide claimable work behind it.
    */
   const seen: string[] = [];
+  const tier = await liveGoalWorkItemClause();
   for (let round = 0; round < 3 && claimed.length < limit; round += 1) {
     const now = queueNow();
-    const params: SqlParam[] = [now, now, ...projectIds];
+    // The tier's placeholders come first: it is in the select list, ahead of the WHERE.
+    const params: SqlParam[] = [...tier.params, now, now, ...projectIds];
     let typeClause = '';
     if (input.workTypes && input.workTypes.length > 0) {
       typeClause = ` AND work_type IN (${input.workTypes.map(() => '?').join(', ')})`;
@@ -598,7 +600,7 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
     const candidates = await db.all<WorkItemRow>(
       `SELECT * FROM (
          SELECT work_items.*,
-                CASE WHEN ${liveGoalWorkItemSql()} THEN 0 ELSE 1 END AS claim_tier,
+                CASE WHEN ${tier.sql} THEN 0 ELSE 1 END AS claim_tier,
                 ROW_NUMBER() OVER (PARTITION BY project_id, priority ORDER BY available_at, created_at, id) AS project_turn
            FROM work_items
           WHERE ${CLAIMABLE_SQL}
