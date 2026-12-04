@@ -1257,6 +1257,7 @@ export function cli(argv) {
     // what this refuses is a session replacing an owner's own assignment, or choosing an older claim.
     const rec = continuationRecords(sid);
     if (rec.stale) return fail('could not fetch engineering-trial-records from origin; a continuation is not built from a stale copy.');
+    if (rec.mines.length > 1) return fail(`this session holds ${rec.mines.length} continuation leases; a session continues one assignment.`);
     const { mine, ref, readRec, list } = rec;
     if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
     // The same claims `trial continue` groups under the assignment: the origin's own, and a lease session's that say
@@ -1288,7 +1289,11 @@ export function cli(argv) {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
     // A continuing session's requirements are its assignment's, from the record: never text or a file it supplies.
     if (l?.continuation) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
-    if (continuationRecords(sid).mine) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
+    {
+      const rec = continuationRecords(sid);
+      // Unknown is not "no lease" where there is no owner ledger of the session's own to protect.
+      if (rec.mine || (rec.stale && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from origin; a scheduled session does not build a ledger of its own while they are unknown.');
+    }
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the
     // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
@@ -1334,7 +1339,8 @@ export function cli(argv) {
       // "nothing to continue" ends here; a session holding a lease (or that cannot tell) replaces it instead.
       // After this, `trial continue` refuses this session: a lease goes only to a session still holding the
       // scheduled prompt's untouched ledger.
-      if (continuationRecords(sid).mine) return fail('this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.');
+      const rec = continuationRecords(sid);
+      if (rec.mine || rec.stale) return fail(rec.mine ? 'this session holds a continuation lease: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.' : 'could not read the continuation records from origin; not dismissed while a lease is unknown.');
     }
     const young = Date.now() - Date.parse(l.createdAt) < 15 * 60_000;
     const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
@@ -1404,19 +1410,23 @@ export function cli(argv) {
 
 /** The trial's data branch as origin has it: the live continuation lease this session holds, if any. */
 function continuationRecords(sid) {
+  // The same ref the trial's store writes and reads (scripts/engineering-trial.ts gitStore), fetched with an explicit
+  // refspec so a single-branch clone sees it too: one copy of the records, not two that can disagree.
   const RECORDS = 'engineering-trial-records';
-  const ref = `origin/${RECORDS}`;
-  const fetched = git('fetch', '-q', 'origin', RECORDS);
-  // No data branch at all is no lease. A branch that could not be fetched is read as it was last fetched, marked
-  // stale: a lease found in it still binds, and a replacement built from it is refused.
-  if (!fetched.ok && !git('rev-parse', '-q', '--verify', ref).ok) return { mine: null, stale: true };
+  const ref = `refs/trial/${RECORDS}`;
+  const fetched = git('fetch', '-q', '--no-tags', 'origin', `+refs/heads/${RECORDS}:${ref}`);
+  if (!fetched.ok) {
+    // Absent on origin (ls-remote exit 2) is no records, so no lease. Anything else is unknown: stale.
+    const remote = run('git', ['ls-remote', '--exit-code', 'origin', `refs/heads/${RECORDS}`], { timeout: 30_000 });
+    if (remote.status === 2) return { mines: [], mine: null, stale: false };
+  }
   const stale = !fetched.ok;
+  if (!git('rev-parse', '-q', '--verify', ref).ok) return { mines: [], mine: null, stale };
   const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
   const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
   const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
-  const mine = conts.find((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); }) ?? null;
-  // A session continues one assignment at a time (`trial continue` refuses a second), so the first live lease is it.
-  return { mine, ref, readRec, list, stale };
+  const mines = conts.filter((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); });
+  return { mines, mine: mines[0] ?? null, ref, readRec, list, stale };
 }
 
 function main() {

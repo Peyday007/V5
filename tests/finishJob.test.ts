@@ -714,6 +714,18 @@ describe('a continuation ledger is built from the claim record, not from text th
     expect(cli('dismiss', '--reason', 'nothing to continue').out).toContain('DISMISSED');
   });
 
+  it('a single-branch clone still sees the lease, and an unreadable origin fails closed', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    sh('git config remote.origin.fetch +refs/heads/production:refs/remotes/origin/production');
+    assign(SCHEDULED);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('holds a continuation lease');
+    sh(`git remote set-url origin ${dir}/nowhere.git`);
+    // The last fetched copy still shows the lease: refused either way, and nothing is built from it.
+    expect(cli('dismiss', '--reason', 'x').out).not.toContain('DISMISSED');
+    expect(cli('init', '--continuation').out).toContain('stale copy');
+  });
+
   it('refuses a session without a live lease', () => {
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);

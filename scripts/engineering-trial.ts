@@ -483,8 +483,16 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     // A lease goes only to a session whose requirement ledger the assignment's own words can still become: the
     // scheduled prompt's untouched ledger, or (renewing) the continuation ledger of this same assignment. A session
     // that dismissed it, or wrote its own, does not get one (review of de5f8ae: dismiss first, lease after).
+    // One assignment per session: a live lease on another assignment (whatever origin was named) refuses this one.
+    const otherLease = s.list('continuations').map((f) => read<Continuation>(s, `continuations/${f}`))
+      .find((k) => k && k.origin !== u.origin && k.leases.at(-1)?.session === me && Date.parse(k.leases.at(-1)!.until) > nowMs);
+    if (otherLease) return { code: 1, out: `refused: this session already continues ${otherLease.origin}` };
     const ledger = readLedger(root, me);
     const renewing = ledger?.continuation?.origin === u.origin;
+    // A renewal keeps an assignment only for a session still working on it; a closed ledger hands it on.
+    if (renewing && ['DONE', 'CANCELLED', 'DISMISSED', 'DELIVERED'].includes(ledger?.status ?? '')) {
+      return { code: 1, out: `refused: this session's continuation of ${u.origin} is closed (${ledger?.status}); a fresh scheduled session takes it over` };
+    }
     if (!renewing && !freshScheduledLedger(ledger)) {
       return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }

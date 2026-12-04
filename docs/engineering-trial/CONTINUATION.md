@@ -40,7 +40,12 @@ A scheduled task starts a fresh session in environment V1 every six hours.
      that does not name it is not the assignment's.
    - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` its ledger or build one
      with `init --text`, `--file` or `--force`.
-   - Trust boundary: a session that can push to `engineering-trial-records` can write a lease and a claim there.
+   - Trust boundary, and what remains open inside it:
+     - a session that can push to `engineering-trial-records` can write a lease and a claim there;
+     - a scheduled session holding no lease can dismiss its ledger without running `trial continue` (the assignment
+       stays free for the next scheduled run, so a run is lost, not the assignment);
+     - after a dismiss, `init --text` with the scheduled prompt's words makes a fresh scheduled ledger again (the
+       ledger is still built from the records).
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
    - The assignment's branch (`branch` in the output) holds the earlier work. Continue on it, or rebase onto

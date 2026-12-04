@@ -419,6 +419,12 @@ describe('the CLI over a store', () => {
     scheduled('fresh-B');
     expect(main(['continue'], work, at('2026-12-03T14:00:00.000Z')).out).toBe('nothing to continue: orig is leased by fresh-A until 2026-12-03T19:00:00.000Z');
     expect(JSON.parse(main(['continue'], work, at('2026-12-03T19:30:00.000Z')).out).origin).toBe('orig');
+    // One assignment per session, and a closed continuation is not renewed.
+    put('other-1', 'other', '2026-12-03T10:00:00.000Z', 'REJECT');
+    expect(main(['continue', 'other'], work, at('2026-12-03T19:40:00.000Z')).out).toBe('refused: this session already continues orig');
+    fs.rmSync(path.join(store, 'claims', 'other-1'), { recursive: true });
+    scheduled('fresh-B', { status: 'DONE', continuation: { origin: 'orig' } });
+    expect(main(['continue', 'orig'], work, at('2026-12-03T19:45:00.000Z')).out).toMatch(/^refused: this session's continuation of orig is closed/);
     // A claim of fresh-B that does not say it continued orig is its own: it neither finishes nor replaces orig's.
     put('freshB-0', 'fresh-B', '2026-12-03T20:00:00.000Z', 'ACCEPT');
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z')).map((u) => [u.origin, u.claimId])).toEqual([['orig', 'orig-1']]);
