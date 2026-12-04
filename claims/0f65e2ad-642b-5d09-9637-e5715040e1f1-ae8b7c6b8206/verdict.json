@@ -1,0 +1,418 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-ae8b7c6b8206",
+  "word": "REJECT",
+  "judge": {
+    "verdict": "REFUSE",
+    "violations": [
+      {
+        "code": "DEPLOYMENT_AS_OUTCOME",
+        "policyId": "P01",
+        "ownerText": "Software deployment is not owner-outcome completion.",
+        "detail": "only proxy evidence supports it: MERGE",
+        "routeTo": "session 0f65e2ad-642b-5d09-9637-e5715040e1f1"
+      }
+    ],
+    "setAside": [
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-ae8b7c6b8206:R12",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-ae8b7c6b8206:R20",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-ae8b7c6b8206:R20",
+        "policyId": "P01"
+      }
+    ]
+  },
+  "firstDivergence": "R8 BLOCKED_NOT_LEGITIMATE: The judge ran on real PRs but never worked: every pull_request_target run is startup_failure, and the scheduled run's Judge step fails with 'the judge's model run failed: success true'. That is not a confirmed 401, so the cause is not shown to be a bad token. The startup_failure is in the workflow itself, which is not a secret only the owner holds. The session did not show that nothing it could do would unblock this.",
+  "blockers": [
+    {
+      "requirementId": "R5",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R6",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R7",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R8",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R9",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R10",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R11",
+      "legitimate": false
+    }
+  ],
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner asked for a report on whether the migration was safe. Only the session's own report would show that, and the judge may not read it. No forge or production reading shows the answer either way."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact about configuration he completed; it asks for nothing."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact; it asks for nothing."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact; it asks for nothing."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact (judge account created). The session's block on it does not apply to text that asks for nothing."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact (MERGE_JUDGE_TOKEN configured); it asks for nothing."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "The owner states a fact (CLAUDE_CODE_OAUTH_TOKEN configured); it asks for nothing."
+    },
+    {
+      "requirementId": "R8",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J3",
+        "J4",
+        "J5"
+      ],
+      "outcome": "FORGE",
+      "why": "The judge ran on real PRs but never worked: every pull_request_target run is startup_failure, and the scheduled run's Judge step fails with 'the judge's model run failed: success true'. That is not a confirmed 401, so the cause is not shown to be a bad token. The startup_failure is in the workflow itself, which is not a secret only the owner holds. The session did not show that nothing it could do would unblock this."
+    },
+    {
+      "requirementId": "R9",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J2",
+        "J6"
+      ],
+      "outcome": "FORGE",
+      "why": "The judge account (tonycapecod) never posted an APPROVED or CHANGES_REQUESTED review on any real PR; its only review is a COMMENTED owner-review notice on 1591. The block blames the owner's token, but the failure is not shown to be that token (see R8)."
+    },
+    {
+      "requirementId": "R10",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J1",
+        "J7",
+        "J8"
+      ],
+      "outcome": "FORGE",
+      "why": "CODEOWNERS on production names the judge, and the ruleset JSON files exist. But no ruleset is active, and the judge cannot approve, so turning on a ruleset that needs the judge's approval would not be ready. Confirming readiness, or saying it is not ready, needs no authority only the owner holds, so this is not a rule-11 block."
+    },
+    {
+      "requirementId": "R11",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J8"
+      ],
+      "outcome": "REPORT",
+      "why": "Giving the owner the activation commands needs no secret, login or authority only he holds, so MISSING_AUTHORITY cannot block it."
+    },
+    {
+      "requirementId": "R12",
+      "status": "MET",
+      "readings": [
+        "J9"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The session's open PR 1591 touches only the merge-judge workflow, the finish-job hook/skill/test, CLAUDE.md and the architecture record, which is the judge and the gate the owner asked for. No unrelated improvements."
+    },
+    {
+      "requirementId": "R13",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The gate's condition is only in open, unmerged PR 1591. It is not on production."
+    },
+    {
+      "requirementId": "R14",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Only in unmerged PR 1591; not on production."
+    },
+    {
+      "requirementId": "R15",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Only in unmerged PR 1591; not on production."
+    },
+    {
+      "requirementId": "R16",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Only in unmerged PR 1591; not on production."
+    },
+    {
+      "requirementId": "R17",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The automatic return-for-correction is not on production; PR 1591 is open and unmerged."
+    },
+    {
+      "requirementId": "R18",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "No enforcement on production, so nothing yet stops self-certification."
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Not integrated into the enforcement mechanism on production; it exists only in the unmerged PR."
+    },
+    {
+      "requirementId": "R20",
+      "status": "MET",
+      "readings": [
+        "J1",
+        "J10"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "Production CODEOWNERS still makes the owner the only reviewer of .github, CLAUDE.md and the verification paths. The session's protected changes went through the owner (1586 and 1587 were merged by Peyday007; 1591 waits for his review). No boundary was weakened."
+    },
+    {
+      "requirementId": "R21",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "J3"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Not applied to the current judge implementation: PR 1591 is unmerged, and the production judge still fails."
+    },
+    {
+      "requirementId": "R22",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The mechanical prerequisite is not on production."
+    },
+    {
+      "requirementId": "R23",
+      "status": "NOT_MET",
+      "readings": [
+        "J2",
+        "T1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Part of the same gate; not on production."
+    }
+  ],
+  "judgeContext": "judge",
+  "judgeSession": "a3b3fc0e-a187-58a3-98ff-d7471d50c7ac",
+  "at": "2026-12-04T18:25:08.598Z",
+  "readings": [
+    {
+      "id": "J1",
+      "source": "git",
+      "request": "git show origin/production:.github/CODEOWNERS",
+      "observedAt": "2026-12-04T18:23:47Z",
+      "ok": true,
+      "value": {
+        "firstLine": "*  @tonycapecod @Peyday007",
+        "ownerOnly": [
+          "/.github/",
+          "/CLAUDE.md",
+          "/docs/engineering-trial/",
+          "/scripts/engineering.ts"
+        ]
+      }
+    },
+    {
+      "id": "J2",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/1591 ; pulls/1591/reviews",
+      "observedAt": "2026-12-04T18:23:47Z",
+      "ok": true,
+      "value": {
+        "state": "open",
+        "merged_at": null,
+        "requested_reviewers": [
+          "Peyday007"
+        ],
+        "reviews": [
+          {
+            "user": "tonycapecod",
+            "state": "COMMENTED",
+            "submitted_at": "2026-12-04T16:04:58Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "J3",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/workflows/merge-judge.yml/runs?per_page=15",
+      "observedAt": "2026-12-04T18:23:52Z",
+      "ok": true,
+      "value": {
+        "pull_request_target": "all startup_failure (PRs 1591, 1584, 1599)",
+        "schedule_run_47371665217": "failure"
+      }
+    },
+    {
+      "id": "J4",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/runs/47371665217/jobs",
+      "observedAt": "2026-12-04T18:24:03Z",
+      "ok": true,
+      "value": {
+        "failedJobsStep": "Judge",
+        "failedPRs": [
+          1570,
+          1558,
+          1504,
+          1561,
+          1582,
+          1545
+        ],
+        "successJobs": "1581,1591,1565,1584 (code-owned paths, owner-review notice only)"
+      }
+    },
+    {
+      "id": "J5",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/jobs/<1570 job>/logs | grep ##[error]",
+      "observedAt": "2026-12-04T18:24:13Z",
+      "ok": true,
+      "value": "##[error]the judge's model run failed: success true"
+    },
+    {
+      "id": "J6",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1589,1590,1592..1598}/reviews",
+      "observedAt": "2026-12-04T18:23:52Z",
+      "ok": true,
+      "value": "[] for every PR: no APPROVED or CHANGES_REQUESTED from the judge"
+    },
+    {
+      "id": "J7",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/rulesets ; rules/branches/production",
+      "observedAt": "2026-12-04T18:23:47Z",
+      "ok": true,
+      "value": {
+        "rulesets": [],
+        "rulesOnProduction": []
+      }
+    },
+    {
+      "id": "J8",
+      "source": "git",
+      "request": "git ls-tree -r --name-only origin/production | grep ruleset",
+      "observedAt": "2026-12-04T18:24:27Z",
+      "ok": true,
+      "value": [
+        "docs/engineering-trial/admin/ruleset-production.json",
+        "docs/engineering-trial/admin/ruleset-records.json",
+        "docs/engineering-trial/admin/OWNER-STEPS.md"
+      ]
+    },
+    {
+      "id": "J9",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/1591/files",
+      "observedAt": "2026-12-04T18:23:52Z",
+      "ok": true,
+      "value": [
+        ".claude/hooks/finish-job.mjs",
+        ".claude/skills/finish-the-job/SKILL.md",
+        ".github/workflows/merge-judge.yml",
+        "CLAUDE.md",
+        "docs/ARCHITECTURE-RECORD.md",
+        "tests/finishJob.test.ts"
+      ]
+    },
+    {
+      "id": "J10",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1586,1587}",
+      "observedAt": "2026-12-04T18:24:03Z",
+      "ok": true,
+      "value": [
+        {
+          "number": 1586,
+          "merged_by": "Peyday007"
+        },
+        {
+          "number": 1587,
+          "merged_by": "Peyday007"
+        }
+      ]
+    }
+  ]
+}
