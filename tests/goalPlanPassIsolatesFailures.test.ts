@@ -50,7 +50,7 @@ describe('the goal-plan pass reads every goal when one goal\'s read fails', () =
       return null;
     }) as unknown as NonNullable<Parameters<typeof advanceGoalPlans>[1]>['readPlan'];
 
-    await expect(advanceGoalPlans(now, { readPlan })).rejects.toThrow(/goal plan read failed for 1 goal\(s\): .*statement timeout/);
+    await expect(advanceGoalPlans(now, { readPlan })).rejects.toThrow(/goal plan pass failed for 1 goal\(s\): .*statement timeout/);
     const ours = asked.filter((id) => [first, second, third].includes(id));
     expect(new Set(ours)).toEqual(new Set([first, second, third]));
 
@@ -67,6 +67,23 @@ describe('the goal-plan pass reads every goal when one goal\'s read fails', () =
     forgetGoalReadings();
     await advanceGoalPlans(new Date(now.getTime() + 6 * 60_000), { readPlan }).catch(() => undefined);
     expect(asked).not.toContain(first);
+  });
+
+  it('keeps a failing step around the read on its own goal: the goals behind it are still read', async () => {
+    const first = await goal('Fails after its read');
+    const second = await goal('Read after it');
+    const asked: string[] = [];
+    // A reading the steps after the read cannot use: they throw outside the read's own guard.
+    const readPlan = (async (input: { goalId: string }) => {
+      asked.push(input.goalId);
+      return input.goalId === first ? {} : null;
+    }) as unknown as NonNullable<Parameters<typeof advanceGoalPlans>[1]>['readPlan'];
+    await expect(advanceGoalPlans(now, { readPlan })).rejects.toThrow(/goal plan pass failed for 1 goal\(s\)/);
+    expect(asked).toEqual(expect.arrayContaining([first, second]));
+    const degraded = await getDb().all<{ payload: string }>(
+      `SELECT payload FROM project_events WHERE entity_id = ? AND event_type = 'GOAL_PLAN_DEGRADED'`, [first],
+    );
+    expect(degraded.map((e) => JSON.parse(e.payload).stage)).toContain('plan pass');
   });
 
   it('still ends the pass at once when the database itself cannot answer', async () => {
