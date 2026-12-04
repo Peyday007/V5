@@ -7336,10 +7336,13 @@ export async function advanceGoalPlans(
       if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
     } catch (error) {
       ownFailure(row.id, error);
+      // On the goal's own record too, not only in the pass failure (third review). The read's own failure is recorded
+      // where it happens, with its backoff; this one is a step around it, so the read is not held back for it.
+      if (row.target_project_id) await recordDegraded(row.id, row.target_project_id, [`plan pass: ${errorText(error)}`]).catch(() => 0);
     }
   }
   // Still a pass failure on the Russell cycle row, now after every other goal was read rather than instead of it.
-  if (failed.length > 0) throw new GoalReadsFailedError(`goal plan read failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
+  if (failed.length > 0) throw new GoalReadsFailedError(`goal plan pass failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
   return { read, outcomes, asked, constructed, researched, busy, onEvidence, resumed };
 }
 
