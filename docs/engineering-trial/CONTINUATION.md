@@ -44,8 +44,12 @@ A scheduled task starts a fresh session in environment V1 every six hours.
      - a session that can push to `engineering-trial-records` can write a lease and a claim there;
      - a scheduled session holding no lease can dismiss its ledger without running `trial continue` (the assignment
        stays free for the next scheduled run, so a run is lost, not the assignment);
-     - after a dismiss, `init --text` with the scheduled prompt's words makes a fresh scheduled ledger again (the
-       ledger is still built from the records).
+     - after a dismiss, `init --text` can give the session a ledger of its own; no claim is recorded from a ledger
+       whose only owner words are the scheduler's, so it never becomes an assignment anyone continues;
+     - two `trial continue` calls racing in one session can take two leases; the ledger is then refused and both
+       wait for their leases to end.
+   - A lease ends early once its holder has claimed on the assignment: the next fresh session takes over as soon as
+     that claim is judged unaccepted.
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
    - The assignment's branch (`branch` in the output) holds the earlier work. Continue on it, or rebase onto

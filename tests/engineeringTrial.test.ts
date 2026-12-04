@@ -433,6 +433,29 @@ describe('the CLI over a store', () => {
     expect(unfinished(dirStore(store), Date.parse('2026-12-04T01:00:00.000Z'))).toEqual([]);
   });
 
+  it('a continuer\'s claim ends its lease: the next fresh session takes over once that claim is judged unaccepted', () => {
+    const put = (id: string, sid: string, at: string, word: string, extra: object = {}) => {
+      fs.mkdirSync(path.join(store, 'claims', id), { recursive: true });
+      fs.writeFileSync(path.join(store, 'claims', id, 'claim.json'), JSON.stringify({ ...claim(), id, sessionId: sid, claimedAt: at, ...extra }));
+      fs.writeFileSync(path.join(store, 'claims', id, 'verdict.json'), JSON.stringify({ word, firstDivergence: 'R1', findings: [f('R1', 'NOT_MET', ['T1'])] }));
+    };
+    const scheduled = (sid: string) => {
+      fs.mkdirSync(path.join(work, '.claude/finish-job'), { recursive: true });
+      fs.writeFileSync(path.join(work, '.claude/finish-job', `${sid}.json`), JSON.stringify({ status: 'ACTIVE', ownerDigests: ['d'], requirements: [{ text: 'Continuation run. Follow docs/engineering-trial/CONTINUATION.md exactly.', evidence: [], wait: null, block: null }] }));
+    };
+    const at = (iso: string) => () => iso;
+    put('o-1', 'o', '2026-12-03T10:00:00.000Z', 'REJECT');
+    as('c-1');
+    scheduled('c-1');
+    expect(JSON.parse(main(['continue'], work, at('2026-12-03T13:00:00.000Z')).out).origin).toBe('o');
+    // c-1 claims at 14:00 (its lease runs to 19:00) and is rejected; at 16:30 the next session may take over.
+    put('c1-1', 'c-1', '2026-12-03T14:00:00.000Z', 'REJECT', { continuation: { origin: 'o', claimId: 'o-1' } });
+    as('c-2');
+    scheduled('c-2');
+    const took = JSON.parse(main(['continue'], work, at('2026-12-03T16:30:00.000Z')).out);
+    expect(took).toMatchObject({ origin: 'o', claimId: 'c1-1' });
+  });
+
   it('a judge finding written without a readings list is judged as resting on none, never a crash', () => {
     as('sess-9');
     const ledger = { sessionId: 'sess-9', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [] }, owner: claim().owner, git: null };

@@ -293,7 +293,7 @@ export interface Continuation {
 }
 const contPath = (origin: string) => `continuations/${origin}.json`;
 
-export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null }
+export interface Unfinished { origin: string; claimId: string; claimedAt: string; verdict: string; leasedBy: string | null; leasedUntil: string | null; leaseEndedBy?: string }
 
 /**
  * Assignments whose newest judged claim was not accepted. An assignment is its origin session plus every session that
@@ -321,19 +321,23 @@ export function unfinished(s: Store, nowMs = Date.now()): Unfinished[] {
     if (!newest.v || RESOLVED.has(newest.v.word)) continue;
     if (nowMs - Date.parse(newest.c.claimedAt) < CONTINUE_AFTER_MS) continue;
     const lease = conts.find((k) => k.origin === origin)?.leases.at(-1) ?? null;
-    const live = lease && Date.parse(lease.until) > nowMs ? lease : null;
-    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null });
+    // A lease ends early once its holder has claimed on the assignment: the claim is its turn, and the next fresh
+    // session may take over as soon as the claim is judged unaccepted, not when the clock runs out.
+    const claimed = lease && xs.some((x) => x.c.sessionId === lease.session && x.c.continuation?.origin === origin && x.c.claimedAt > lease.at);
+    const live = lease && !claimed && Date.parse(lease.until) > nowMs ? lease : null;
+    out.push({ origin, claimId: newest.c.id, claimedAt: newest.c.claimedAt, verdict: newest.v.word, leasedBy: live?.session ?? null, leasedUntil: live?.until ?? null , ...(claimed ? { leaseEndedBy: lease!.session } : {}) });
   }
   return out.sort((a, b) => a.claimedAt.localeCompare(b.claimedAt));
 }
 
 /** Take (or renew) the lease on an assignment. Two sessions cannot both find it free: the write is compare-and-set. */
-export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string): Continuation | null {
+export function takeLease(s: Store, origin: string, session: string, nowMs: number, at: string, endedBy?: string): Continuation | null {
   let taken: Continuation | null = null;
   s.update(contPath(origin), `engineering trial: ${session} continues ${origin}`, (cur) => {
     const k = cur ? (JSON.parse(cur) as Continuation) : { origin, leases: [] };
     const last = k.leases.at(-1);
-    if (last && Date.parse(last.until) > nowMs && last.session !== session) return null;
+    // A live lease blocks, unless it is the one the caller saw ended by its holder's claim (still the last one).
+    if (last && Date.parse(last.until) > nowMs && last.session !== session && last.session !== endedBy) return null;
     taken = { origin, leases: [...k.leases, { session, at, until: new Date(nowMs + CONTINUATION_LEASE_MS).toISOString() }] };
     return `${JSON.stringify(taken, null, 2)}\n`;
   });
@@ -497,7 +501,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
       return { code: 1, out: 'refused: a continuation starts from the scheduled prompt\'s untouched ledger (this session\'s ledger is missing, closed, already worked on, or an owner\'s own assignment)' };
     }
     let lease: Continuation | null;
-    try { lease = takeLease(s, u.origin, me, nowMs, now()); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
+    try { lease = takeLease(s, u.origin, me, nowMs, now(), u.leaseEndedBy); } catch (e) { return { code: 1, out: `the lease could not be written: ${(e as Error).message}` }; }
     if (!lease) return { code: 1, out: `${u.origin} was taken by another session first` };
     const c = need(u.claimId);
     const v = read<TrialVerdict>(s, `claims/${u.claimId}/verdict.json`);

@@ -585,6 +585,12 @@ function captureClaim(l, g) {
     const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
     const since = Date.parse(l.createdAt) - 10 * 60_000;
     const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
+    // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
+    // nobody's assignment: no claim, so it can never become one the next session continues.
+    if (!l.continuation && owner.every((m) => /^Continuation run\b/.test(String(m.text).trim()))) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'no owner words but the scheduler\'s; no claim recorded' };
+      return;
+    }
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -1292,7 +1298,8 @@ export function cli(argv) {
     {
       const rec = continuationRecords(sid);
       // Unknown is not "no lease" where there is no owner ledger of the session's own to protect.
-      if (rec.mine || (rec.stale && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from origin; a scheduled session does not build a ledger of its own while they are unknown.');
+      const supplied = flags.text || flags.file || flags.transcript;
+      if (rec.mine || (rec.stale && supplied && (!l || isScheduledLedger(l)))) return fail(rec.mine ? 'this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.' : 'could not read the continuation records from origin; a scheduled session does not build a ledger of its own while they are unknown.');
     }
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the

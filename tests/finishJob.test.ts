@@ -726,6 +726,12 @@ describe('a continuation ledger is built from the claim record, not from text th
     expect(cli('init', '--continuation').out).toContain('stale copy');
   });
 
+  it('an ordinary session offline still rebuilds its ledger from its own transcript', () => {
+    sh(`git remote set-url origin ${dir}/nowhere.git`);
+    expect(cli('init', '--text', '1. One.\n2. Two.\n').out).toContain('could not read the continuation records');
+    expect(cli('init').out).not.toContain('could not read the continuation records');
+  });
+
   it('refuses a session without a live lease', () => {
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
     setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
