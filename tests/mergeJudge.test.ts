@@ -77,6 +77,8 @@ describe('review 8: the judge is the required code owner, confined, and never po
     const { carriesSecret } = await import('../scripts/merge-judge.mjs');
     expect(carriesSecret('summary sk-ant-oat01-abcdefgh', ['sk-ant-oat01-abcdefgh'])).toBe(true);
     expect(carriesSecret('summary', ['sk-ant-oat01-abcdefgh', undefined, ''])).toBe(false);
+    // A secret stored with a paste's line break is still found in the form the judge actually used.
+    expect(carriesSecret(JSON.stringify({ body: 'leak sk-ant-oat01-abcdefgh' }), ['sk-ant-oat01-\nabcdefgh'])).toBe(true);
   });
   it('the secrets move holds its admin token in the environment, never at repository level', () => {
     const wf = fs.readFileSync('.github/workflows/secrets-to-environment.yml', 'utf8');
