@@ -193,6 +193,43 @@ export function liveGoalWorkItemSql(): string {
   return `(orchestration_id IS NOT NULL AND orchestration_id IN (${liveGoalPacketIdsSql()}))`;
 }
 
+/*
+ * The same tie-break for the hot claim paths, read once per window rather than once per statement.
+ *
+ * Production 2026-12-04 22:32–22:40Z (heap-sources): the claim scan ran 4,232 times in eight minutes and touched
+ * 464 GB of blocks — 110 MB a call, 579 s of database time in 480 s of wall clock — and the packet grouping the
+ * free lane asks first cost 122 MB a call with the tier and 12.5 MB without it. The tier's sub-select walks every
+ * live goal's mission and candidate links into `russell_missions` each time it is evaluated, and its answer — a
+ * few hundred packet ids — changes when a goal links research, not nine times a second. It is an order inside one
+ * priority, never an eligibility rule, so a packet linked a few seconds ago taking its tier a few seconds late
+ * costs nothing a claim depends on. A list too long to bind falls back to the sub-select.
+ */
+const LIVE_PACKETS_MAX_BOUND = 2000;
+let livePackets: { at: number; ids: string[] | null } | null = null;
+const livePacketsTtlMs = () => {
+  const configured = Number(process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS);
+  return Number.isFinite(configured) && configured >= 0 ? configured : process.env.VITEST ? 0 : 15_000;
+};
+
+/** Forget the cached live-goal packet ids (a test, or a caller that has just linked research and wants its tier now). */
+export function forgetLiveGoalPackets(): void {
+  livePackets = null;
+}
+
+/** `liveGoalWorkItemSql`, bound: the packet ids as parameters when the list is short enough, else the sub-select. */
+export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: string[] }> {
+  const ttl = livePacketsTtlMs();
+  if (!livePackets || Date.now() - livePackets.at >= ttl) {
+    const rows = await getDb().all<{ ref: string }>(`SELECT ref FROM (${liveGoalPacketIdsSql()}) live_packets LIMIT ${LIVE_PACKETS_MAX_BOUND + 1}`);
+    const ids = rows.map((r) => r.ref).filter((x): x is string => typeof x === 'string');
+    livePackets = { at: Date.now(), ids: ids.length > LIVE_PACKETS_MAX_BOUND ? null : ids };
+  }
+  const ids = livePackets.ids;
+  if (ids === null) return { sql: liveGoalWorkItemSql(), params: [] };
+  if (ids.length === 0) return { sql: '(1 = 0)', params: [] };
+  return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
+}
+
 /** A boolean SQL expression over a `russell_candidates` row aliased `c`; true for the goal's own ideas. No parameters. */
 export function goalIdeaSql(c: string): string {
   /*
