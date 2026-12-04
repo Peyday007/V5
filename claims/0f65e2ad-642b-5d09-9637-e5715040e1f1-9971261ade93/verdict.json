@@ -1,0 +1,423 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93",
+  "word": "REJECT",
+  "judge": {
+    "verdict": "PASS",
+    "violations": [],
+    "setAside": [
+      {
+        "kind": "DEPLOYMENT",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R1",
+        "policyId": "P01"
+      },
+      {
+        "kind": "DEPLOYMENT",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R1",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R12",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R12",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R20",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R20",
+        "policyId": "P01"
+      },
+      {
+        "kind": "DEPLOYMENT",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-9971261ade93:R20",
+        "policyId": "P01"
+      }
+    ]
+  },
+  "firstDivergence": "R13 NOT_MET: The gate condition exists only in open, unmerged PR 1591; production does not enforce it.",
+  "blockers": [
+    {
+      "requirementId": "R5",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R6",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R7",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R8",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R9",
+      "legitimate": true
+    },
+    {
+      "requirementId": "R10",
+      "legitimate": true
+    },
+    {
+      "requirementId": "R11",
+      "legitimate": null
+    }
+  ],
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "J5",
+        "T5"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The workflow exists on production and, after the owner ran the migration (owner message 10:37), Deploy runs on production succeeded (10:51, 11:02, 11:20, 11:25), so existing workflows retained their credentials."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states the judge account was created; asks nothing. The session's claimed block on it is moot."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states MERGE_JUDGE_TOKEN is configured; asks nothing."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states CLAUDE_CODE_OAUTH_TOKEN is configured; asks nothing."
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "J3"
+      ],
+      "outcome": "FORGE",
+      "why": "The merge judge was dispatched on production against real pull requests 1586, 1587 and 1588 (runs 47317932831, 47320121890, 47321558415); it was tested, and failed at the model run."
+    },
+    {
+      "requirementId": "R9",
+      "status": "BLOCKED_LEGITIMATE",
+      "readings": [
+        "J3",
+        "J4",
+        "J1"
+      ],
+      "outcome": "FORGE",
+      "why": "No production judge run has ever approved or rejected: every dispatch fails with the model run returning is_error, and every pull_request_target run is startup_failure. The remaining diagnostic changes .github/workflows/merge-judge.yml, which CODEOWNERS makes owner-only and the owner told the session to request as a protected merge without weakening boundaries; a rejected production CLAUDE_CODE_OAUTH_TOKEN can only be replaced by the owner. The isolated harness run 47325619083 passed."
+    },
+    {
+      "requirementId": "R10",
+      "status": "BLOCKED_LEGITIMATE",
+      "readings": [
+        "J5",
+        "J6"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "CODEOWNERS on production names @tonycapecod and the owner; both ruleset files are on production but no ruleset is active (rules for production: []). Readiness of the production ruleset depends on the judge being able to approve, which is blocked as R9."
+    },
+    {
+      "requirementId": "R11",
+      "status": "MET",
+      "readings": [
+        "J7"
+      ],
+      "outcome": "REPORT",
+      "why": "OWNER-STEPS.md on production gives the exact gh api POST commands for both rulesets and the check command."
+    },
+    {
+      "requirementId": "R12",
+      "status": "MET",
+      "readings": [
+        "T1",
+        "J8"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "This session's pull requests (1586-1588, 1591) are all about the merge judge and its gate; the unrelated Diagnose PRs 1589/1590/1592 came from a different branch."
+    },
+    {
+      "requirementId": "R13",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The gate condition exists only in open, unmerged PR 1591; production does not enforce it."
+    },
+    {
+      "requirementId": "R14",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The gate condition exists only in open, unmerged PR 1591; production does not enforce it."
+    },
+    {
+      "requirementId": "R15",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The gate condition exists only in open, unmerged PR 1591; production does not enforce it."
+    },
+    {
+      "requirementId": "R16",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The gate condition exists only in open, unmerged PR 1591; production does not enforce it."
+    },
+    {
+      "requirementId": "R17",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The automatic return-for-correction lives in .claude/hooks/finish-job.mjs in open PR 1591, not on production. No block was claimed for it."
+    },
+    {
+      "requirementId": "R18",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "No enforcement on production: the change is in open PR 1591."
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The change extends the existing finish-job hook, but only in open PR 1591, not on production."
+    },
+    {
+      "requirementId": "R20",
+      "status": "MET",
+      "readings": [
+        "T1",
+        "J1",
+        "J5"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The session did not self-merge the owner-code-owned PR 1591 (still open, requested reviewers Peyday007 and tonycapecod), and production CODEOWNERS keeps owner-only paths."
+    },
+    {
+      "requirementId": "R21",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The owner said apply immediately; it is not applied on production (PR 1591 open, 24 commits ahead of production)."
+    },
+    {
+      "requirementId": "R22",
+      "status": "NOT_MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The mechanically enforced prerequisite is not on production; it is in open PR 1591."
+    },
+    {
+      "requirementId": "R23",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "A sentence fragment; its content is carried by R13-R22."
+    }
+  ],
+  "judgeContext": "judge",
+  "judgeSession": "a3b3fc0e-a187-58a3-98ff-d7471d50c7ac",
+  "at": "2026-12-04T12:27:31.172Z",
+  "readings": [
+    {
+      "id": "J1",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/1591",
+      "observedAt": "2026-12-04T12:25:37Z",
+      "ok": true,
+      "value": {
+        "state": "open",
+        "merged_at": null,
+        "head": "8415c32479538303d91c55ae11fbc93c4537e3d9",
+        "user": "crashdummybot",
+        "requested_reviewers": [
+          "Peyday007",
+          "tonycapecod"
+        ]
+      }
+    },
+    {
+      "id": "J2",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/compare/production...8415c32479538303d91c55ae11fbc93c4537e3d9",
+      "observedAt": "2026-12-04T12:25:38Z",
+      "ok": true,
+      "value": {
+        "status": "ahead",
+        "ahead_by": 24,
+        "behind_by": 0,
+        "files": [
+          ".claude/hooks/finish-job.mjs",
+          ".claude/skills/finish-the-job/SKILL.md",
+          ".github/workflows/merge-judge.yml",
+          "CLAUDE.md",
+          "docs/ARCHITECTURE-RECORD.md",
+          "tests/finishJob.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "J3",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/workflows/merge-judge.yml/runs?event=workflow_dispatch and gh run view 47321558415 --log",
+      "observedAt": "2026-12-04T12:27:30Z",
+      "ok": true,
+      "value": {
+        "dispatch_runs": [
+          {
+            "id": 47321558415,
+            "conclusion": "failure",
+            "job": "Judge the change (1588 ...)",
+            "error": "the judge's model run failed: success true"
+          },
+          {
+            "id": 47320121890,
+            "conclusion": "failure",
+            "job": "Judge the change (1587 ...)"
+          },
+          {
+            "id": 47317932831,
+            "conclusion": "failure",
+            "job": "Judge the change (1586 ...)"
+          }
+        ],
+        "last_success": "47293823972 at 08:00:36Z"
+      }
+    },
+    {
+      "id": "J4",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/workflows/merge-judge.yml/runs?per_page=15",
+      "observedAt": "2026-12-04T12:26:30Z",
+      "ok": true,
+      "value": "every pull_request_target run for PR 1591 since 10:58Z concluded startup_failure"
+    },
+    {
+      "id": "J5",
+      "source": "git",
+      "request": "git show origin/production:.github/CODEOWNERS; git ls-tree origin/production .github/workflows/",
+      "observedAt": "2026-12-04T12:26:00Z",
+      "ok": true,
+      "value": {
+        "codeowners_first_line": "* @tonycapecod @Peyday007",
+        "owner_only": [
+          "/.github/",
+          "/CLAUDE.md",
+          "/.claude/"
+        ],
+        "workflows": [
+          ".github/workflows/merge-judge.yml",
+          ".github/workflows/secrets-to-environment.yml"
+        ]
+      }
+    },
+    {
+      "id": "J6",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/rulesets; gh api repos/Peyday007/V5/rules/branches/production",
+      "observedAt": "2026-12-04T12:26:30Z",
+      "ok": true,
+      "value": {
+        "rulesets": [],
+        "production_rules": [],
+        "ruleset_files_on_production": [
+          "docs/engineering-trial/admin/ruleset-production.json",
+          "docs/engineering-trial/admin/ruleset-records.json"
+        ]
+      }
+    },
+    {
+      "id": "J7",
+      "source": "git",
+      "request": "git show origin/production:docs/engineering-trial/admin/OWNER-STEPS.md",
+      "observedAt": "2026-12-04T12:30:00Z",
+      "ok": true,
+      "value": [
+        "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json",
+        "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-records.json",
+        "gh api repos/Peyday007/V5/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'"
+      ]
+    },
+    {
+      "id": "J8",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1589,1590,1592} --jq .head.ref",
+      "observedAt": "2026-12-04T12:29:00Z",
+      "ok": true,
+      "value": {
+        "1589": "claude/engineering-process-diagnosis-oz3tlf",
+        "1590": "claude/engineering-process-diagnosis-oz3tlf",
+        "1592": "claude/engineering-process-diagnosis-oz3tlf"
+      }
+    }
+  ]
+}
