@@ -46,6 +46,8 @@ import { pathToFileURL } from 'node:url';
 import { humanMessages } from './restore-objective.mjs';
 // The one deadline arithmetic (§113), shared with the server: plain node strips its types.
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
+// CODEOWNERS semantics, the same ones the merge judge applies.
+import { protectedFiles } from '../../scripts/merge-judge.mjs';
 
 export const RALPH_FILE = '.claude/ralph-loop.local.md';
 export const LEDGER_DIR = '.claude/finish-job';
@@ -413,6 +415,128 @@ function waitLive(w, g) {
   return !runInfo || runInfo.status !== 'completed';
 }
 
+// ---------------------------------------------------------------- the owner is not a debugging operator
+
+/** Files a run can execute: a changed one of these is validated by running it, not by reading it. */
+export const EXECUTABLE = /\.(ya?ml|[cm]?[jt]sx?|sh|py)$/;
+/** A workflow that can reach production's credentials is not an isolated test of anything. */
+const NOT_ISOLATED = /environment:\s*['"]?production\b|secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/;
+const PR_REF = /(?:#|\bPR\s*#?)(\d{1,6})\b/gi;
+
+function ghAll(apiPath, key = null) {
+  const out = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const sep = apiPath.includes('?') ? '&' : '?';
+    const body = gh(`${apiPath}${sep}per_page=100&page=${page}`);
+    const items = key ? body?.[key] : body;
+    if (!Array.isArray(items)) return page === 1 ? null : out;
+    out.push(...items);
+    if (items.length < 100) break;
+  }
+  return out;
+}
+
+/**
+ * The owner-request gate (owner's order, 2026-12-04: "the owner should not be your debugging operator"). A protected
+ * production change may be put to the owner — a MISSING_AUTHORITY block, or a wait on the pull request — only when the
+ * forge itself shows four things; the session's own word counts for none of them:
+ *
+ *   1. VALIDATED   every executable owner-only file in the pull request was executed, with exactly the pull request's
+ *                  content (the same blob), by a successful isolated run on the session's branch: a workflow that holds
+ *                  no production environment and no secret, whose own file or a file it runs names the changed file;
+ *   2. EXHAUSTED   no isolated alternative is left untried: every such file has that run, and the latest isolated run
+ *                  of that exact content passed. What only production's credentials can exercise is listed, as the
+ *                  remainder that is ruled out of isolated testing, not excused from it;
+ *   3. NECESSARY   `.github/CODEOWNERS` on the canonical branch makes at least one changed path the owner's alone, so
+ *                  no other reviewer (the merge judge) and not the session can land it;
+ *   4. CONSOLIDATED the owner is asked about one open pull request, not several.
+ *
+ * Unmet, the requirement is returned for correction (open, with the reason), the check answers CONTINUE and the stop
+ * stays refused. With no open pull request into the canonical branch, nothing here applies: an owner-only login,
+ * payment or secret is still a legitimate block. The gate decides only whether the owner may be asked, never what the
+ * owner may approve: owner-only paths stay owner-only.
+ */
+export function ownerRequestGate(l, g) {
+  if (!g.ok || !g.slug || g.branch === g.canonical || g.branch === 'HEAD') return null;
+  const owner = g.slug.split('/')[0];
+  const open = gh(`repos/${g.slug}/pulls?head=${owner}:${encodeURIComponent(g.branch)}&state=open&per_page=10`);
+  const pr = Array.isArray(open) ? open.find((p) => p.base?.ref === g.canonical) : null;
+  if (!pr) return null;
+  const failures = [];
+  const notes = [];
+  const files = (ghAll(`repos/${g.slug}/pulls/${pr.number}/files`) ?? []).map((f) => f.filename);
+  if (!files.length) return { pr: pr.number, ok: false, detail: `PR #${pr.number}: its changed files could not be read from GitHub` };
+
+  // 3. NECESSARY — from the canonical branch's CODEOWNERS, never the pull request's own.
+  const codeowners = git('show', `origin/${g.canonical}:.github/CODEOWNERS`).out;
+  const ownerOnly = codeowners ? protectedFiles(codeowners, files) : [];
+  if (!ownerOnly.length) {
+    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge (or this session) lands it — do not ask the owner`);
+  }
+
+  // 1 + 2. VALIDATED and EXHAUSTED — runs on this branch, read from the forge.
+  const blobs = new Map();
+  const blobAt = (file, ref) => {
+    const k = `${file}@${ref}`;
+    if (!blobs.has(k)) blobs.set(k, gh(`repos/${g.slug}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`)?.sha ?? null);
+    return blobs.get(k);
+  };
+  const texts = new Map();
+  const textAt = (file, ref) => {
+    const k = `${file}@${ref}`;
+    if (!texts.has(k)) {
+      const c = gh(`repos/${g.slug}/contents/${file.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`);
+      texts.set(k, c?.content ? Buffer.from(c.content, 'base64').toString('utf8') : null);
+    }
+    return texts.get(k);
+  };
+  /** What a run executed: its workflow file and every script or test file that file names, at the run's commit. */
+  const corpus = new Map();
+  const runCorpus = (r) => {
+    if (!corpus.has(r.id)) {
+      const wf = textAt(r.path, r.head_sha) ?? '';
+      const named = [...new Set(wf.match(/(?:\.?[\w-]+\/)*[\w.-]+\.(?:sh|[cm]?[jt]sx?|py)\b/g) ?? [])];
+      corpus.set(r.id, { isolated: !!wf && !NOT_ISOLATED.test(wf), text: [wf, ...named.map((f) => textAt(f, r.head_sha) ?? '')].join('\n') });
+    }
+    return corpus.get(r.id);
+  };
+  const runs = (ghAll(`repos/${g.slug}/actions/runs?branch=${encodeURIComponent(pr.head.ref)}`, 'workflow_runs') ?? [])
+    .filter((r) => r.status === 'completed' && r.head_branch === pr.head.ref && r.path)
+    .sort((a, b) => Date.parse(b.created_at ?? 0) - Date.parse(a.created_at ?? 0));
+  for (const file of ownerOnly) {
+    if (!EXECUTABLE.test(file)) {
+      notes.push(`${file}: not executable`);
+      continue;
+    }
+    const want = blobAt(file, pr.head.sha);
+    if (!want) {
+      notes.push(`${file}: removed by the pull request`);
+      continue;
+    }
+    const base = path.basename(file);
+    const covering = runs.filter((r) => blobAt(file, r.head_sha) === want && runCorpus(r).isolated && runCorpus(r).text.includes(base));
+    const latest = covering[0];
+    if (!latest) failures.push(`VALIDATED: no isolated run on ${pr.head.ref} executed ${file} at the pull request's content (blob ${want.slice(0, 7)})`);
+    else if (latest.conclusion !== 'success') failures.push(`EXHAUSTED: the latest isolated run of ${file} at this content, run ${latest.id}, ended ${latest.conclusion}`);
+    else {
+      const needs = [...new Set((textAt(file, pr.head.sha) ?? '').match(/secrets\.([A-Z0-9_]+)/g) ?? [])].map((s) => s.slice(8)).filter((s) => s !== 'GITHUB_TOKEN');
+      notes.push(`${file}: run ${latest.id}${needs.length ? `; only production can exercise ${needs.join(', ')}` : ''}`);
+    }
+  }
+
+  // 4. CONSOLIDATED — every owner ask on this ledger names this pull request or one that is no longer open.
+  const asks = [...l.requirements, ...Object.values(l.autoMarks ?? {})]
+    .flatMap((m) => [m?.block?.code === 'MISSING_AUTHORITY' ? m.block.detail : '', m?.wait?.wake ?? '', m?.wait?.on ?? ''])
+    .join('\n');
+  const others = [...new Set([...asks.matchAll(PR_REF)].map((m) => Number(m[1])))].filter((n) => n !== pr.number);
+  const stillOpen = others.filter((n) => gh(`repos/${g.slug}/pulls/${n}`)?.state === 'open');
+  if (stillOpen.length) failures.push(`CONSOLIDATED: the owner is asked about PR #${pr.number} and also #${stillOpen.join(', #')} — fold them into one`);
+
+  return failures.length
+    ? { pr: pr.number, ok: false, detail: `RETURNED FOR CORRECTION — the owner may not be asked to land PR #${pr.number} yet: ${failures.join(' | ')}` }
+    : { pr: pr.number, ok: true, detail: `owner request verified for PR #${pr.number}: owner-only ${ownerOnly.join(', ')}; ${notes.join('; ')}` };
+}
+
 // ---------------------------------------------------------------- instruction fidelity
 
 /**
@@ -448,13 +572,21 @@ export function check(l, { fetch = true } = {}) {
   l.checks += 1;
   const rows = [];
   const done = new Set();
+  // Asked at most once a check, and only when something would put a question to the owner.
+  let gate;
+  const ownerGate = () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate);
+  const asksOwner = (mark) =>
+    mark?.block?.code === 'MISSING_AUTHORITY' || (mark?.wait && /^pr[:\s]+#?\d+/i.test(mark.wait.wake) && Number(mark.wait.wake.match(/\d+/)[0]) === ownerGate()?.pr);
   const judge = (id, text, results, mark) => {
     const ok = results.length > 0 && results.every((r) => r.ok);
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
-    if (!ok && mark?.block) {
+    const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
+    if (held) {
+      detail = ownerGate().detail;
+    } else if (!ok && mark?.block) {
       status = 'blocked';
-      detail = `${mark.block.code}: ${mark.block.detail}`;
+      detail = `${mark.block.code}: ${mark.block.detail}${mark.block.code === 'MISSING_AUTHORITY' && ownerGate()?.ok ? ` [${ownerGate().detail}]` : ''}`;
     } else if (!ok && mark?.wait) {
       if (waitLive(mark.wait, g)) {
         status = 'waiting';
