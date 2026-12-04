@@ -307,6 +307,32 @@ describe('the other engineering execution failures reach the failure memory (own
     expect(executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to).map((r) => r.operation)).toEqual(['claim:stopped_without_recovery', 'canonical:revert']);
   });
 
+  it('reports an owner who reached a deficient claim before the judge, from the production record of 2026-12-03', () => {
+    const sources = synthetic(T0, 6, testBound);
+    const at = (m: number) => iso(T0 + m * MIN);
+    // As recorded: claim at 20:15:38Z, owner at 20:16:05Z, the judge's REJECT the next morning; the owner's message is
+    // carried by the session's next claim, not by the rejected one.
+    sources.trial = [
+      { ...claimRow('o-a', 'so', at(10), 'BLOCKED', { word: 'REJECT', at: at(100), illegitimateBlocks: 2 }), ownerAt: [at(1)] },
+      { ...claimRow('o-b', 'so', at(60), 'BLOCKED', null), ownerAt: [at(1), at(11)] },
+      // An owner message after the verdict, or on an accepted claim, is not this failure.
+      { ...claimRow('p-a', 'sp', at(10), 'DONE', { word: 'REJECT', at: at(20) }), ownerAt: [at(1), at(25)] },
+      { ...claimRow('q-a', 'sq', at(10), 'DONE', { word: 'ACCEPT', at: at(30) }), ownerAt: [at(1), at(15)] },
+      // Another session's owner message says nothing about this one.
+      { ...claimRow('r-a', 'sr', at(10), 'DONE', { word: 'REJECT', at: at(40) }), ownerAt: [at(1)] },
+    ];
+    const found = executionFailures(sources, window(T0, 6).to).filter((f) => f.operation === 'claim:owner_found_first');
+    expect(found.map((f) => f.ref)).toEqual(['claim:o-a']);
+    expect(found[0]!.detail).toContain(at(11));
+    // Without owner times (an older collector) nothing is inferred.
+    const bare = { ...sources, trial: sources.trial.map(({ ownerAt: _o, ...t }) => t) };
+    expect(executionFailures(bare, window(T0, 6).to).some((f) => f.operation === 'claim:owner_found_first')).toBe(false);
+    // A later accepted claim does not clear it: the verifier was late regardless.
+    sources.trial.push({ ...claimRow('o-c', 'so', at(150), 'DONE', { word: 'ACCEPT', at: at(160) }), ownerAt: [at(1), at(11)] });
+    const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(rec.some((r) => r.operation === 'claim:owner_found_first')).toBe(false);
+  });
+
   it('reads the trial records the collector sends, and drops a malformed row', async () => {
     const body = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'a', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 7 }, null] });
     const read = await readCycleSources(Readable.from([body]), 'o/r', 'production');
@@ -314,10 +340,14 @@ describe('the other engineering execution failures reach the failure memory (own
     // A verdict or label without its time is malformed too: it would otherwise abort the reading after it was stored.
     const noAt = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'b', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: { word: 'ACCEPT', illegitimateBlocks: 0 }, label: null }] });
     expect((await readCycleSources(Readable.from([noAt]), 'o/r', 'production')).trial).toEqual([]);
+    // Owner message times are read when sent, and a list that is not all strings is malformed.
+    const owned = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'c', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null, ownerAt: [iso(T0)] }, { claimId: 'd', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null, ownerAt: [7] }] });
+    expect((await readCycleSources(Readable.from([owned]), 'o/r', 'production')).trial?.map((t) => [t.claimId, t.ownerAt])).toEqual([['c', [iso(T0)]]]);
     const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
     expect(sh).toContain('application/vnd.github.raw');
     expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
     expect(sh).toMatch(/\{number, title, created_at, merged_at/);
+    expect(sh).toContain('ownerAt: [($c.owner // [])[] | .at');
   });
 });
 

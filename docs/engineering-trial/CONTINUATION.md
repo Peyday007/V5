@@ -27,7 +27,11 @@ A scheduled task starts a fresh session in environment V1 every six hours.
      - `ownerWords`: the owner's messages, verbatim;
      - `judgeFindings`: what the judge found unmet, and why.
 3. Build the ledger from the owner's words, and from nothing else:
-   `npm run finish -- init --file <ownerWords>`
+   - The `UserPromptSubmit` hook has already opened a ledger from the scheduled task's prompt, and `init --file`
+     refuses to replace an open ledger. That prompt is not the assignment, so first, within 15 minutes of the
+     session's start:
+     `npm run finish -- dismiss --reason "scheduled continuation prompt, not the assignment"`
+   - Then: `npm run finish -- init --file <ownerWords>`
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
    - The assignment's branch (`branch` in the output) holds the earlier work. Continue on it, or rebase onto

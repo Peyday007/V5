@@ -139,6 +139,8 @@ export interface TrialRecordSummary {
   claimWord: 'DONE' | 'BLOCKED';
   verdict: { word: string; at: string; illegitimateBlocks: number } | null;
   label: { label: string; at: string } | null;
+  /** When each owner message the claim carried was sent; a later claim's list holds what the owner said after this one. */
+  ownerAt?: string[];
 }
 
 /** A measurement that moved: an evolution adoption or an improvement kept on its metric. */
@@ -600,14 +602,20 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  *   pull request titled "Revert…" merged into the canonical branch, undoing a change that had passed its checks. It
  *   misses fixes rolled forward, reverts pushed directly, and breaks nobody reverted.
  *
+ * - `claim:owner_found_first` — "The owner discovering deficiencies before the system": a claim the judge found
+ *   deficient (REJECT, INSUFFICIENT_EVIDENCE, or a block not legitimate) where the owner sent a message to the same
+ *   session after the claim and before the judge's verdict was recorded. The owner reached the claim before the
+ *   verifier did. The message's content is not read: what makes it a finding is the order (claim, owner, verdict) on
+ *   a claim that was in fact deficient, so a message that was not a correction can still count — said here, not hidden.
+ *
  * "Previously corrected failures recurring" is the repeat count the failure memory already keeps per operation
  * (an investigation after a VERIFIED makes the finding open again), not a separate kind.
  *
  * Each is one finding per claim or pull request; the caller records each once. Not covered, and said so in
- * docs/engineering-trial/REPORT-2026-12-03.md: the owner discovering a deficiency first (no record distinguishes it
- * mechanically), a session that stops without making any claim, and every session outside the claim trial.
+ * docs/engineering-trial/REPORT-2026-12-03.md: a session that stops without making any claim, an owner message to a
+ * session after its last claim (no later claim carries it), and every session outside the claim trial.
  */
-export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'canonical:revert';
+export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'claim:owner_found_first' | 'canonical:revert';
 export interface ExecutionFailure { operation: ExecutionFailureOp; ref: string; at: string; detail: string }
 
 export function executionFailures(sources: CycleSources, to: string): ExecutionFailure[] {
@@ -618,6 +626,16 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
     if (v && typeof v.at === 'string' && (ms(v.at) ?? Infinity) <= until) {
       if (c.claimWord === 'BLOCKED' && v.illegitimateBlocks > 0) out.push({ operation: 'claim:stopped_without_recovery', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} stopped BLOCKED at ${c.claimedAt}; the judge found ${v.illegitimateBlocks} block(s) not legitimate (${v.word})` });
       else if (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') out.push({ operation: 'claim:incomplete', ref: `claim:${c.claimId}`, at: v.at, detail: `session ${c.sessionId} claimed ${c.claimWord} at ${c.claimedAt}; the judge said ${v.word}` });
+    }
+    // The owner reached a deficient claim before the judge: an owner message to the same session (read from any of its
+    // claims) after the claim and before the verdict. Reported when the verdict is recorded, inside the window.
+    if (v && typeof v.at === 'string' && (ms(v.at) ?? Infinity) <= until && (v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE' || v.illegitimateBlocks > 0)) {
+      const from = ms(c.claimedAt) ?? Infinity;
+      const to = ms(v.at) ?? -Infinity;
+      const said = [...new Set((sources.trial ?? []).filter((o) => o.sessionId === c.sessionId).flatMap((o) => o.ownerAt ?? []))]
+        .filter((a) => { const t = ms(a); return t !== null && t > from && t < to; })
+        .sort();
+      if (said.length) out.push({ operation: 'claim:owner_found_first', ref: `claim:${c.claimId}`, at: v.at, detail: `the owner wrote to session ${c.sessionId} at ${said[0]}, after its ${c.claimWord} claim at ${c.claimedAt} and before the judge's ${v.word} at ${v.at}` });
     }
     const l = c.label;
     if (v?.word === 'ACCEPT' && l && typeof l.at === 'string' && (l.label === 'NOT_MET' || l.label === 'BLOCKED_LEGITIMATE') && (ms(l.at) ?? Infinity) <= until)
@@ -639,7 +657,8 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
  * revert's own Deploy, so a revert mostly adds to the repeat count rather than leaving open work. An acceptance the
  * adjudication later found NOT_MET recovers nothing (it is itself a false acceptance). A false
  * acceptance is never cleared by a later reading — it is the verifier's defect, and stays work until a repair is
- * verified.
+ * verified. The same holds for an owner who reached a deficient claim before the judge: a later accepted claim does not
+ * undo that the verifier was late.
  */
 export function executionRecoveries(sources: CycleSources, failures: readonly ExecutionFailure[], to: string): { operation: ExecutionFailureOp; at: string; detail: string }[] {
   const until = ms(to)!;
