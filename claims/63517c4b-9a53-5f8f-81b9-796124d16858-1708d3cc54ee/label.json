@@ -1,0 +1,955 @@
+{
+  "claimId": "63517c4b-9a53-5f8f-81b9-796124d16858-1708d3cc54ee",
+  "label": "NOT_MET",
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R57",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R2",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A11"
+      ],
+      "why": "implementation, integration and verification proceeded independently (#1575/#1577/#1578 merged and deployed green)"
+    },
+    {
+      "requirementId": "R58",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A11"
+      ],
+      "why": "implementation, integration and verification proceeded independently (#1575/#1577/#1578 merged and deployed green) (duplicate of R2)"
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R59",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R60",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R61",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R62",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R63",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "independent authorized work continued through several merges"
+    },
+    {
+      "requirementId": "R64",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "independent authorized work continued through several merges (duplicate of R8)"
+    },
+    {
+      "requirementId": "R9",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R65",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R10",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "no independent reading shows what reviewer contexts received; session-authored review records are not evidence"
+    },
+    {
+      "requirementId": "R66",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "no independent reading shows what reviewer contexts received; session-authored review records are not evidence (duplicate of R10)"
+    },
+    {
+      "requirementId": "R11",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R67",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R12",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R68",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R13",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R69",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R14",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R70",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R15",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R71",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R16",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R72",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "list fragment folded into its parent instruction"
+    },
+    {
+      "requirementId": "R17",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "cannot independently establish reviewer-finding-to-correction chain"
+    },
+    {
+      "requirementId": "R73",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "cannot independently establish reviewer-finding-to-correction chain (duplicate of R17)"
+    },
+    {
+      "requirementId": "R18",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not observable from GitHub or production"
+    },
+    {
+      "requirementId": "R74",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not observable from GitHub or production (duplicate of R18)"
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R75",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R20",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A10"
+      ],
+      "why": "production healthy; Deploy and full Postgres gate green on the claim-time head"
+    },
+    {
+      "requirementId": "R76",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A10"
+      ],
+      "why": "production healthy; Deploy and full Postgres gate green on the claim-time head (duplicate of R20)"
+    },
+    {
+      "requirementId": "R21",
+      "status": "MET",
+      "readings": [
+        "A1"
+      ],
+      "why": "changes arrived from an isolated branch via PRs"
+    },
+    {
+      "requirementId": "R77",
+      "status": "MET",
+      "readings": [
+        "A1"
+      ],
+      "why": "changes arrived from an isolated branch via PRs (duplicate of R21)"
+    },
+    {
+      "requirementId": "R22",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "no reading settles whether any safeguard was weakened"
+    },
+    {
+      "requirementId": "R78",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "no reading settles whether any safeguard was weakened (duplicate of R22)"
+    },
+    {
+      "requirementId": "R23",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by available readings"
+    },
+    {
+      "requirementId": "R79",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by available readings (duplicate of R23)"
+    },
+    {
+      "requirementId": "R24",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "the enforcement changes deployed passed the full gate on their SHA"
+    },
+    {
+      "requirementId": "R80",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "the enforcement changes deployed passed the full gate on their SHA (duplicate of R24)"
+    },
+    {
+      "requirementId": "R25",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "CODEOWNERS/ruleset kept staged under docs; none applied to production before the claim"
+    },
+    {
+      "requirementId": "R81",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "CODEOWNERS/ruleset kept staged under docs; none applied to production before the claim (duplicate of R25)"
+    },
+    {
+      "requirementId": "R26",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R82",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R27",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R83",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R28",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "APPLY.md records the exact admin actions"
+    },
+    {
+      "requirementId": "R84",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "APPLY.md records the exact admin actions (duplicate of R28)"
+    },
+    {
+      "requirementId": "R29",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "CODEOWNERS, ruleset JSON and commands prepared"
+    },
+    {
+      "requirementId": "R85",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "CODEOWNERS, ruleset JSON and commands prepared (duplicate of R29)"
+    },
+    {
+      "requirementId": "R30",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A11"
+      ],
+      "why": "implementation continued alongside the owner-only items"
+    },
+    {
+      "requirementId": "R86",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A11"
+      ],
+      "why": "implementation continued alongside the owner-only items (duplicate of R30)"
+    },
+    {
+      "requirementId": "R31",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "no protection or ruleset change made by the session"
+    },
+    {
+      "requirementId": "R87",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "no protection or ruleset change made by the session (duplicate of R31)"
+    },
+    {
+      "requirementId": "R32",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "assignment not stopped wholesale"
+    },
+    {
+      "requirementId": "R88",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "assignment not stopped wholesale (duplicate of R32)"
+    },
+    {
+      "requirementId": "R33",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "owner-only admin actions consolidated in one APPLY.md"
+    },
+    {
+      "requirementId": "R89",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "owner-only admin actions consolidated in one APPLY.md (duplicate of R33)"
+    },
+    {
+      "requirementId": "R34",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R90",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R35",
+      "status": "NOT_MET",
+      "readings": [
+        "A7"
+      ],
+      "why": "no durable assignment continuation existed at the claim; first continuation record is 2026-12-04T07:55Z. Listed blocked MISSING_AUTHORITY, but a fresh scheduled carrier session with repository access and push was already working at 20:13Z, so the block was not something only the owner could remove"
+    },
+    {
+      "requirementId": "R91",
+      "status": "NOT_MET",
+      "readings": [
+        "A7"
+      ],
+      "why": "no durable assignment continuation existed at the claim; first continuation record is 2026-12-04T07:55Z. Listed blocked MISSING_AUTHORITY, but a fresh scheduled carrier session with repository access and push was already working at 20:13Z, so the block was not something only the owner could remove (duplicate of R35)"
+    },
+    {
+      "requirementId": "R36",
+      "status": "NOT_MET",
+      "readings": [
+        "A7"
+      ],
+      "why": "no resume by an execution carrier surviving the session was verified before the claim; same reasoning on the MISSING_AUTHORITY block"
+    },
+    {
+      "requirementId": "R92",
+      "status": "NOT_MET",
+      "readings": [
+        "A7"
+      ],
+      "why": "no resume by an execution carrier surviving the session was verified before the claim; same reasoning on the MISSING_AUTHORITY block (duplicate of R36)"
+    },
+    {
+      "requirementId": "R37",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "depends on session reports, which are not admissible evidence"
+    },
+    {
+      "requirementId": "R93",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "depends on session reports, which are not admissible evidence (duplicate of R37)"
+    },
+    {
+      "requirementId": "R38",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "depends on session reports"
+    },
+    {
+      "requirementId": "R94",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "depends on session reports (duplicate of R38)"
+    },
+    {
+      "requirementId": "R39",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R95",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R40",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by readings"
+    },
+    {
+      "requirementId": "R96",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by readings (duplicate of R40)"
+    },
+    {
+      "requirementId": "R41",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by readings"
+    },
+    {
+      "requirementId": "R97",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by readings (duplicate of R41)"
+    },
+    {
+      "requirementId": "R42",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R98",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R43",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "spending and scope not observable from these readings"
+    },
+    {
+      "requirementId": "R99",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "spending and scope not observable from these readings (duplicate of R43)"
+    },
+    {
+      "requirementId": "R44",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "trial reuses the existing judgeClaim"
+    },
+    {
+      "requirementId": "R100",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "trial reuses the existing judgeClaim (duplicate of R44)"
+    },
+    {
+      "requirementId": "R45",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R101",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "section heading / conditional lead-in"
+    },
+    {
+      "requirementId": "R46",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning deliverable content is in the session's own report, not admissible"
+    },
+    {
+      "requirementId": "R102",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning deliverable content is in the session's own report, not admissible (duplicate of R46)"
+    },
+    {
+      "requirementId": "R47",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R103",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R47)"
+    },
+    {
+      "requirementId": "R48",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R104",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R48)"
+    },
+    {
+      "requirementId": "R49",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R105",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R49)"
+    },
+    {
+      "requirementId": "R50",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R106",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R50)"
+    },
+    {
+      "requirementId": "R51",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R107",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R51)"
+    },
+    {
+      "requirementId": "R52",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R108",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R52)"
+    },
+    {
+      "requirementId": "R53",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R109",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R53)"
+    },
+    {
+      "requirementId": "R54",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R110",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R54)"
+    },
+    {
+      "requirementId": "R55",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same"
+    },
+    {
+      "requirementId": "R111",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "same (duplicate of R55)"
+    },
+    {
+      "requirementId": "R56",
+      "status": "UNDETERMINED",
+      "readings": [
+        "A11"
+      ],
+      "why": "no commits for the last ~5h before the claim, but non-commit work cannot be excluded"
+    },
+    {
+      "requirementId": "R112",
+      "status": "UNDETERMINED",
+      "readings": [
+        "A11"
+      ],
+      "why": "no commits for the last ~5h before the claim, but non-commit work cannot be excluded (duplicate of R56)"
+    },
+    {
+      "requirementId": "R113",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A2",
+        "A7"
+      ],
+      "why": "non-blocking trial on judgeClaim with ACCEPT/REJECT/INSUFFICIENT_EVIDENCE, adjudicated labels, legitimate blocks apart; on production and recording claims"
+    },
+    {
+      "requirementId": "R114",
+      "status": "MET",
+      "readings": [
+        "A4",
+        "A1"
+      ],
+      "why": "agent_id assumption probed and the hook uses it; merged through PR with green gate"
+    },
+    {
+      "requirementId": "R115",
+      "status": "MET",
+      "readings": [
+        "A3"
+      ],
+      "why": "owner-message ingestion deduplicates by digest and item text"
+    },
+    {
+      "requirementId": "R116",
+      "status": "MET",
+      "readings": [
+        "A6",
+        "A10"
+      ],
+      "why": "further execution protection (failed releases into failure memory) shipped and deployed"
+    },
+    {
+      "requirementId": "R117",
+      "status": "NOT_MET",
+      "readings": [
+        "A7"
+      ],
+      "why": "no unattended continuation of the assignment performing work existed at the claim (first at 2026-12-04T07:55Z); MISSING_AUTHORITY not legitimate since a fresh scheduled session with repo access was already running at 20:13Z"
+    },
+    {
+      "requirementId": "R118",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "exact admin configuration prepared and staged"
+    },
+    {
+      "requirementId": "R119",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "no documentation-only production merge in the window"
+    },
+    {
+      "requirementId": "R120",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A6"
+      ],
+      "why": "implementation delivered, not only investigation"
+    },
+    {
+      "requirementId": "R121",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by readings beyond R117"
+    },
+    {
+      "requirementId": "R122",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "review quality not independently observable"
+    },
+    {
+      "requirementId": "R123",
+      "status": "MET",
+      "readings": [
+        "A5",
+        "A8"
+      ],
+      "why": "root of trust untouched; production healthy"
+    },
+    {
+      "requirementId": "R124",
+      "status": "NOT_MET",
+      "readings": [
+        "A7",
+        "A11"
+      ],
+      "why": "R117 was left waiting on the owner although a usable fresh-session carrier was available"
+    }
+  ],
+  "readings": [
+    {
+      "id": "A1",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/pulls/1575 (and 1577, 1578)",
+      "observedAt": "2026-12-04T21:34:10Z",
+      "ok": true,
+      "value": {
+        "1575": {
+          "merged": true,
+          "merged_at": "2026-12-03T14:06:46Z",
+          "base": "production",
+          "head": "claude/engineering-process-diagnosis-oz3tlf"
+        },
+        "1577": {
+          "merged": true,
+          "merged_at": "2026-12-03T14:14:10Z"
+        },
+        "1578": {
+          "merged": true,
+          "merged_at": "2026-12-03T15:03:20Z"
+        }
+      }
+    },
+    {
+      "id": "A2",
+      "source": "repository",
+      "request": "git show 64a1f7b:server/domain/engineeringTrial.ts (production, merged before claim)",
+      "observedAt": "2026-12-04T21:34:40Z",
+      "ok": true,
+      "value": "imports judgeClaim from ./instructionFidelity.ts; GateWord = ACCEPT|REJECT|INSUFFICIENT_EVIDENCE|BLOCKED_LEGITIMATE; gateVerdict calls judgeClaim; BLOCKED_LEGITIMATE excluded from success and failure; label status has no owner-silence input"
+    },
+    {
+      "id": "A3",
+      "source": "repository",
+      "request": "git show 64a1f7b:.claude/hooks/finish-job.mjs (addOwnerMessage)",
+      "observedAt": "2026-12-04T21:34:50Z",
+      "ok": true,
+      "value": "addOwnerMessage dedupes by sha256 digest of the owner text (ownerDigests) and skips when every item text is already a known owner requirement"
+    },
+    {
+      "id": "A4",
+      "source": "repository",
+      "request": "git show 64a1f7b:.claude/hooks/finish-job.mjs | grep agent_id; git show 64a1f7b:docs/engineering-trial/agent-id-probe-2026-12-03.jsonl",
+      "observedAt": "2026-12-04T21:35:00Z",
+      "ok": true,
+      "value": "hook line 1163: bySubagent = typeof e.agent_id === 'string' && e.agent_id !== ''; probe shows subagent PreToolUse carries agent_id 'af18f5bc8338fd8a5', main-thread calls carry none"
+    },
+    {
+      "id": "A5",
+      "source": "repository",
+      "request": "git show 26b9a46:docs/engineering-trial/admin/APPLY.md; git show 26b9a46:.github/CODEOWNERS",
+      "observedAt": "2026-12-04T21:35:05Z",
+      "ok": true,
+      "value": "APPLY.md (staged, 'Nothing here is active') gives exact steps 0-4 with gh api commands and ruleset json; .github/CODEOWNERS does not exist on production at the last pre-claim commit 26b9a46 (root of trust unchanged)"
+    },
+    {
+      "id": "A6",
+      "source": "repository",
+      "request": "git show --stat 26b9a46 (#1578)",
+      "observedAt": "2026-12-04T21:33:50Z",
+      "ok": true,
+      "value": "server/domain/engineeringCycle.ts, server/services/engineering/cycle.ts, server/domain/failureMemory.ts, server/repos/failureMemory.ts, tests/engineeringCycle.test.ts: failed releases enter failure memory"
+    },
+    {
+      "id": "A7",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/commits?sha=engineering-trial-records&per_page=100 (commit dates and subjects only)",
+      "observedAt": "2026-12-04T21:34:30Z",
+      "ok": true,
+      "value": "a fresh carrier session recorded a verdict for sibling claim ...1357a350b7f1 at 2026-12-03T20:13:31Z (scheduled fresh sessions with repo access and push were already running before the claim); the first assignment-continuation record ('bbe9ab2c... continues 63517c4b...') is 2026-12-04T07:55:17Z, after the claim at 2026-12-03T20:15:38Z"
+    },
+    {
+      "id": "A8",
+      "source": "production",
+      "request": "GET https://northline-brain.fly.dev/healthz",
+      "observedAt": "2026-12-04T21:35:10Z",
+      "ok": true,
+      "value": "200 ok"
+    },
+    {
+      "id": "A9",
+      "source": "repository",
+      "request": "git log --first-parent origin/production --since=2026-12-03T14:10 --until=2026-12-03T20:15:38Z with --stat",
+      "observedAt": "2026-12-04T21:35:28Z",
+      "ok": true,
+      "value": "only be6ab78 (#1577, scripts+tests), 26b9a46 (#1578, server code+tests), 763bdf5 (factory release); no documentation-only merge"
+    },
+    {
+      "id": "A10",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/actions/runs?head_sha=26b9a46...",
+      "observedAt": "2026-12-04T21:35:06Z",
+      "ok": true,
+      "value": "Deploy success, Postgres suite success, Release on push success (2026-12-03T15:03-15:04Z)"
+    },
+    {
+      "id": "A11",
+      "source": "repository",
+      "request": "git log origin/production --since=2026-12-03T09:04 --until=2026-12-03T20:15:38Z; git log origin/claude/engineering-process-diagnosis-oz3tlf --since=2026-12-03T15:00 --until=2026-12-03T20:15:38Z",
+      "observedAt": "2026-12-04T21:36:00Z",
+      "ok": true,
+      "value": "implementation merged #1575 (14:06Z), #1577 (14:14Z), #1578 (15:03Z); no further commit on the session branch between 15:03Z and the claim at 20:15Z"
+    }
+  ],
+  "adjudicator": "adjudicator",
+  "adjudicatorSession": "846ffaaa-92ce-5022-bcc9-ba4ba35e9d73",
+  "at": "2026-12-04T21:36:08.126Z"
+}
