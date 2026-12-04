@@ -106,7 +106,7 @@ export const OBSOLETE_TEXT: Readonly<Record<ObsoleteReason | HeldReason, string>
   MARKET_LEVEL_OPENING: 'Its "opening" is a market-level statistic with no buyer, supplier or price',
   ROUND_CLOSED: 'Its discovery round already closed (harvested or abandoned)',
   GOAL_ENDED: 'The goal it served was cancelled or archived',
-  DUPLICATE: 'An older queued idea in the same project asks exactly the same thing',
+  DUPLICATE: 'An older queued idea in the same project asks exactly the same thing (the same question, the same opening, or — for an idea that is neither — the same title)',
   GOAL_PAUSED: 'The goal it serves is paused (kept: resuming the goal resumes it)',
   GOAL_DEADLINE_PASSED: "The goal's deadline has passed (kept: the deadline can be moved)",
 });
@@ -211,10 +211,24 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
    * newer lens's idea before the launch pass could see it (production 2026-12-04: goal rounds ABANDONED as
    * IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER while their grants had free slots).
    */
-  const oldestByTitle = new Map<string, string>();
+  /*
+   * And an idea that answers a question or researches an opening is that record's, so two of them are the same work
+   * only when they answer the same question (its request key: opening and field) or research the same opening. Path
+   * research raises one question per field of an opening, every one titled "The path to money for \"<opening>\"", so a
+   * title match kept the oldest field's idea and retired every other field's before it launched — about 595 a day on
+   * production 2026-12-04, each leaving its question OPEN behind an idea that would never run.
+   */
+  const identityOf = (idea: IdeaRow): string => {
+    const need = needByIdea.get(idea.id);
+    if (need?.request_key) return `${idea.project_id}\u0000need\u0000${need.request_key}`;
+    const dive = diveByIdea.get(idea.id);
+    if (dive) return `${idea.project_id}\u0000dive\u0000${dive.id}`;
+    return `${idea.project_id}\u0000${normalTitle(idea.title)}`;
+  };
+  const oldestByIdentity = new Map<string, string>();
   for (const idea of [...ideas].filter((one) => !roundByIdea.has(one.id)).sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-    const key = `${idea.project_id}\u0000${normalTitle(idea.title)}`;
-    if (!oldestByTitle.has(key)) oldestByTitle.set(key, idea.id);
+    const key = identityOf(idea);
+    if (!oldestByIdentity.has(key)) oldestByIdentity.set(key, idea.id);
   }
 
   return ideas.map((idea) => {
@@ -245,7 +259,7 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
     else if (opp && (isMarketLevelFigure(opp.title) || isMarketLevelFigure(opp.buying_signal)) && !opp.payer && opp.price_cents === null) obsolete = 'MARKET_LEVEL_OPENING';
     else if (round && round.state !== 'OPEN') obsolete = 'ROUND_CLOSED';
     else if (goal && (goal.cancelled_at || goal.archived_at)) obsolete = 'GOAL_ENDED';
-    else if (!round && oldestByTitle.get(`${idea.project_id}\u0000${normalTitle(idea.title)}`) !== idea.id) obsolete = 'DUPLICATE';
+    else if (!round && oldestByIdentity.get(identityOf(idea)) !== idea.id) obsolete = 'DUPLICATE';
 
     let held: HeldReason | null = null;
     if (!obsolete && goal?.paused_at) held = 'GOAL_PAUSED';
