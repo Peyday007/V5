@@ -347,6 +347,28 @@ describe('the CLI over a store', () => {
     expect(scored.acceptance.conditions.find((c: { id: string }) => c.id === 'A5')).toMatchObject({ status: 'NOT_MET', claims: [id] });
   });
 
+  it('due never hands a session work it is refused: its own claim, or a label on a verdict it formed', () => {
+    as('sess-3');
+    const ledger = { sessionId: 'sess-3', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
+    expect(main(['capture', '--ledger', file('l3.json', ledger)], work, () => T0).code).toBe(0);
+    const id = fs.readdirSync(path.join(store, 'claims'))[0]!;
+    const later = Date.parse('2026-12-05T00:00:00.000Z');
+    expect(due(dirStore(store), Date.parse(T0), 'sess-3')).toEqual({ verdict: [], label: [], routed: [{ id, work: 'verdict', reason: 'MADE_THE_CLAIM' }] });
+    expect(due(dirStore(store), Date.parse(T0), 'carrier').verdict).toEqual([id]);
+    fs.writeFileSync(path.join(store, 'claims', id, 'readings.json'), JSON.stringify(R));
+    as('carrier');
+    const findings = file('f3.json', { findings: [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T1'])] });
+    expect(main(['verdict', id, '--findings', findings], work, () => '2026-12-03T10:10:00.000Z').code).toBe(0);
+    // The carrier formed the verdict: its label is routed away from it, and handed to a separate session.
+    expect(due(dirStore(store), later, 'carrier')).toEqual({ verdict: [], label: [], routed: [{ id, work: 'label', reason: 'FORMED_THE_VERDICT' }] });
+    expect(due(dirStore(store), later, 'sess-3').routed).toEqual([{ id, work: 'label', reason: 'MADE_THE_CLAIM' }]);
+    expect(due(dirStore(store), later, 'labeler')).toEqual({ verdict: [], label: [id], routed: [] });
+    // The command reads the asking session from its environment, never from a flag.
+    expect(JSON.parse(main(['due'], work, () => '2026-12-05T00:00:00.000Z').out).routed).toEqual([{ id, work: 'label', reason: 'FORMED_THE_VERDICT' }]);
+    as('labeler');
+    expect(JSON.parse(main(['due'], work, () => '2026-12-05T00:00:00.000Z').out).label).toEqual([id]);
+  });
+
   it('a session records only its own claim, once per fingerprint; no readings after a verdict', () => {
     const ledger = { sessionId: 'sess-2', requirements: claim().requirements, lastCheck: { word: 'DONE', rows: [{ id: 'R1', status: 'done', detail: 'x' }] }, owner: claim().owner, git: null };
     as('someone-else');

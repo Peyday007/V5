@@ -262,17 +262,34 @@ export function takeReadings(c: ClaimRecord, root: string, now = () => new Date(
 
 const claimPath = (id: string) => `claims/${id}/claim.json`;
 
-export function due(s: Store, nowMs = Date.now()) {
+/**
+ * The trial's pending work, as assigned to the session asking (`me`). A session is never handed work the verdict or
+ * label command would refuse it: a claim it made is neither judged nor labelled by it, and a verdict it formed is not
+ * labelled by it. Those ids are listed under `routed` instead, for a separate session (LABELER.md) to take — the
+ * carrier forms every verdict, so without this every label it was handed was one it could not record (owner,
+ * 2026-12-04: "Prevent future assignment of labeling work to sessions that are ineligible to perform it").
+ */
+export function due(s: Store, nowMs = Date.now(), me = '') {
   const verdict: string[] = [];
   const label: string[] = [];
+  const routed: { id: string; work: 'verdict' | 'label'; reason: 'MADE_THE_CLAIM' | 'FORMED_THE_VERDICT' }[] = [];
   for (const id of s.list('claims')) {
     const c = read<ClaimRecord>(s, claimPath(id));
     if (!c) continue;
     const files = s.list(`claims/${id}`);
-    if (!files.includes('verdict.json')) verdict.push(id);
-    if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) label.push(id);
+    const mine = !!me && c.sessionId === me;
+    if (!files.includes('verdict.json')) {
+      if (mine) routed.push({ id, work: 'verdict', reason: 'MADE_THE_CLAIM' });
+      else verdict.push(id);
+    }
+    if (!files.includes('label.json') && nowMs - Date.parse(c.claimedAt) >= ADJUDICATION_DELAY_MS) {
+      const judgedByMe = !!me && read<TrialVerdict>(s, `claims/${id}/verdict.json`)?.judgeSession === me;
+      if (mine) routed.push({ id, work: 'label', reason: 'MADE_THE_CLAIM' });
+      else if (judgedByMe) routed.push({ id, work: 'label', reason: 'FORMED_THE_VERDICT' });
+      else label.push(id);
+    }
   }
-  return { verdict, label };
+  return { verdict, label, routed };
 }
 
 // ------------------------------------------------------------------------------------------------ continuation
@@ -384,7 +401,7 @@ export function main(argv: string[], root = process.cwd(), now = () => new Date(
     put(s, `claims/${claim.id}/readings.json`, readings, `engineering trial: claim-time readings for ${claim.id}`);
     return { code: 0, out: `captured ${claim.id} (${claim.word}, ${claim.requirements.length} requirements, ${n} readings)` };
   }
-  if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s), null, 2) };
+  if (cmd === 'due') return { code: 0, out: JSON.stringify(due(s, Date.parse(now()), runnerSession()), null, 2) };
   if (cmd === 'readings') {
     const c = need(id);
     // Only for a claim captured without them; readings a verdict cites are never replaced.
