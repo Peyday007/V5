@@ -18231,3 +18231,8 @@ session's pull request and for Factory's, asks for the judgment of every new hea
 runs as `production` has it), and a Factory rollback, whose revert pull request its own token opened and so raises no
 event, asks for the revert's judgment and waits up to 20 minutes on it before merging. A merge refused for want of a
 review is therefore never an owner ask: the gate returns it (NECESSARY) with the command that asks the judge.
+
+A judgment that did not happen is not one. The judge's sweep skipped any head it had reviewed, and when its model run
+failed it reviewed with a "Not judged" comment, so the 16:03Z sweep of 2026-12-04, run on a rejected token, left 48
+pull requests that no later sweep would judge. A head whose only reviews are "Not judged" is judged again, up to three
+tries.

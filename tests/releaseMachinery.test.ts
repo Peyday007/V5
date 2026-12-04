@@ -377,3 +377,43 @@ describe('a rollback asks the merge judge for its revert before merging it (rule
     expect(waited).toBeLessThan(merged);
   });
 });
+
+describe('a head the judge could not judge is judged again (2026-12-04, the 16:03Z sweep)', () => {
+  /** `gh api <path> [--jq expr]` answered from state/<path with / as _>, through the real jq. */
+  function fakeForge(): void {
+    fake(
+      'gh',
+      `p=""; q="."; while [ $# -gt 0 ]; do case "$1" in api) shift; [ "$1" = "-X" ] && shift 2; p="$1";; --jq) shift; q="$1";; esac; shift; done
+f="${state}/$(printf '%s' "\${p%%\\?*}" | tr '/' '_')"; [ -f "$f" ] || exit 1; jq -r "$q" "$f"`,
+    );
+  }
+  const answer = (route: string, body: unknown) => fs.writeFileSync(path.join(state, route.replace(/\//g, '_')), JSON.stringify(body));
+  const review = (body: string, sha = SHA) => ({ user: { login: 'judge' }, commit_id: sha, body, state: 'COMMENTED' });
+  function plan(reviews: unknown[]): string {
+    fakeForge();
+    answer('user', { login: 'judge' });
+    answer('repos/o/r/pulls', [{ number: 7 }]);
+    answer('repos/o/r/pulls/7', { state: 'open', draft: false, base: { ref: 'production' }, head: { repo: { full_name: 'o/r' }, sha: SHA, ref: 'feat' } });
+    answer('repos/o/r/pulls/7/reviews', reviews);
+    fs.rmSync(path.join(state, 'out'), { force: true });
+    fs.writeFileSync(path.join(state, 'step.sh'), stepBody('.github/workflows/merge-judge.yml', 'Plan'));
+    const out = runScript(path.relative(ROOT, path.join(state, 'step.sh')), [], { GITHUB_REPOSITORY: 'o/r', JUDGE_TOKEN: 't', EVENT_PR: '', INPUT_PR: '' });
+    expect(out.status).toBe(0);
+    return out.outputs;
+  }
+
+  it('plans a head whose only reviews are "Not judged", and not one the judge judged', () => {
+    expect(plan([])).toContain('"number":7');
+    expect(plan([review('<!-- merge-judge -->\n**Not judged** (the judge did not finish). No approval.')])).toContain('"number":7');
+    expect(plan([review('<!-- merge-judge -->\n**Approved by the merge judge.**')])).toBe('prs=[]\n');
+    expect(plan([review('<!-- merge-judge -->\n**Owner review required.**')])).toBe('prs=[]\n');
+    // A review of an older head is not a judgment of this one.
+    expect(plan([review('**Approved by the merge judge.**', OLDER)])).toContain('"number":7');
+  });
+
+  it('stops after three failed tries at one head, so a head that never judges does not spend every sweep', () => {
+    const failed = review('**Not judged** (judge step failure).');
+    expect(plan([failed, failed])).toContain('"number":7');
+    expect(plan([failed, failed, failed])).toBe('prs=[]\n');
+  });
+});
