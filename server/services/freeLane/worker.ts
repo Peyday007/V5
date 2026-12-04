@@ -67,6 +67,12 @@ export const FREE_LANE_WORK_TYPES = [
    * QUEUED beside idle capacity ("B-1: ROUTINES pool idle with 42 waiting items, 0 running, capacity 12"). It is
    * answered through `brain_planning_verify_research`, whose own checks (a live lease on this item, a verifier that
    * is not the researcher, one verdict per current claim, the evidence gate) are unchanged.
+   *
+   * Why here and not in `services/factory/planner.ts`, which the objective named as the owner: that module validates
+   * and installs a campaign's units and never touches which worker may claim queued work, so no change to it can make
+   * a stranded PLAN_VERIFY claimable. The gap is between the router (`planningCycle` → FREE_LANE), the admission
+   * (`purposeAdmitsSql`, unchanged: no permission is widened) and the claimer — this list — so the claimer is the
+   * owner that is extended. `tests/freeLanePlanVerify.test.ts` reproduces the stranded item and fails without it.
    */
   'PLAN_VERIFY',
 ] as const;
