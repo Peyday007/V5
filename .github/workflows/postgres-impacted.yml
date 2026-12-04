@@ -64,3 +64,28 @@ jobs:
       # no service container, no credential in this file.
       - name: The selection, against Postgres
         run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
+
+  judgment:
+    # Every merge into production needs the merge judge's approval of the head being merged (ruleset 28783475), and
+    # the judge's own triggers do not deliver one on time: its `pull_request_target` runs fail at startup (since
+    # 2026-12-02) and this repository's schedules fire about once in nine hours (2026-12-04: one merge-judge sweep
+    # between 12:00 and 21:00). A `pull_request` run does start, for a session's pull request and for Factory's, so
+    # this one asks for the judgment of every new head. It only asks: the judgment runs as production has
+    # merge-judge.yml, with production's secrets, and this job holds no secret and checks nothing out. Never red: a
+    # refused request is a warning, because release-wait refuses a merge on this workflow's red.
+    name: Ask the merge judge to judge this head
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the merge judge for this pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/merge-judge.yml/dispatches" -f ref=production -f "inputs[pr]=$PR" \
+            && echo "asked the merge judge to judge #$PR at $HEAD_SHA" \
+            || echo "::warning::the merge judge could not be dispatched for #$PR; a session can: gh workflow run merge-judge.yml --ref production -f pr=$PR"

@@ -527,6 +527,27 @@ export function readDeploy(watched: Omit<WatchedDeploy, 'conclusion'> & { conclu
 }
 
 /**
+ * How long a rollback waits for the merge judge to approve its revert. The judge reviews in a few minutes when it is
+ * asked; past this the revert stays open and the release says a person merges it, as before.
+ */
+export const REVERT_JUDGMENT_WAIT_MS = 20 * 60_000;
+
+/**
+ * What the merge judge has said about one exact head. The `production` ruleset (28783475) refuses every merge whose
+ * head no independent reviewer approved, a revert included, and a push dismisses a review of an older head, so only
+ * a review of this sha counts.
+ */
+export function judgmentAt(
+  reviews: { state?: string | null; commit_id?: string | null }[] | null | undefined,
+  sha: string,
+): 'APPROVED' | 'CHANGES_REQUESTED' | 'NONE' {
+  const atHead = (reviews ?? []).filter((review) => review.commit_id === sha);
+  if (atHead.some((review) => review.state === 'APPROVED')) return 'APPROVED';
+  if (atHead.some((review) => review.state === 'CHANGES_REQUESTED')) return 'CHANGES_REQUESTED';
+  return 'NONE';
+}
+
+/**
  * Revert the merge on the canonical branch through a pull request of its own,
  * so a rollback obeys the same branch rules the merge did. Returns whether the
  * revert is on production.
@@ -550,6 +571,20 @@ async function revertMerge(runId: string, mergeSha: string): Promise<{ ok: boole
   if (opened.status !== 201 || !number) {
     return { ok: false, detail: `the revert pull request could not be opened (${opened.status}): ${opened.body?.message ?? ''}; the revert is on branch ${branch}` };
   }
+  // A pull request this run's token opened raises no `pull_request` event, so nothing else asks the judge for it.
+  const asked = await gh('POST', `/repos/${REPO}/actions/workflows/merge-judge.yml/dispatches`, {
+    ref: 'production',
+    inputs: { pr: String(number) },
+  });
+  let judgment: ReturnType<typeof judgmentAt> = 'NONE';
+  if (asked.status === 204) {
+    for (const deadline = Date.now() + REVERT_JUDGMENT_WAIT_MS; judgment === 'NONE' && Date.now() < deadline; ) {
+      await sleep(30_000);
+      const reviews = await gh<{ state?: string; commit_id?: string }[]>('GET', `/repos/${REPO}/pulls/${number}/reviews?per_page=100`);
+      judgment = judgmentAt(reviews.body, revertSha);
+    }
+  }
+  log(`revert #${number}: the merge judge ${asked.status === 204 ? `answered ${judgment}` : `could not be asked (${asked.status})`}`);
   const merged = await gh<{ merged?: boolean; message?: string }>('PUT', `/repos/${REPO}/pulls/${number}/merge`, {
     sha: revertSha,
     merge_method: 'merge',
@@ -557,7 +592,7 @@ async function revertMerge(runId: string, mergeSha: string): Promise<{ ok: boole
   if (merged.status !== 200 || !merged.body?.merged) {
     return {
       ok: false,
-      detail: `the revert is open as pull request #${number} and the forge refused to merge it (${merged.status}): ${merged.body?.message ?? ''}; a person merges it and dispatches Deploy`,
+      detail: `the revert is open as pull request #${number} and the forge refused to merge it (${merged.status}): ${merged.body?.message ?? ''}; the merge judge ${asked.status === 204 ? `answered ${judgment}` : 'could not be asked'}; a person merges it and dispatches Deploy`,
     };
   }
   return { ok: true, detail: `reverted through pull request #${number}` };
