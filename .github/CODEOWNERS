@@ -3,8 +3,8 @@
 # - the lines after it, which override it (last match wins), make the owner alone the reviewer of the paths that
 #   decide whether work counts as done (governing requirements, verification mechanisms, verdicts), of what holds or
 #   changes credentials, and of this file. The merge judge never approves those.
-# If the judge account is not named brain-merge-judge, change it on the first line (OWNER-STEPS.md step 2).
-*                                            @brain-merge-judge @Peyday007
+# The judge account is @tonycapecod (OWNER-STEPS.md step 2); if it changes, change it on the first line.
+*                                            @tonycapecod @Peyday007
 /.github/                                    @Peyday007
 /CLAUDE.md                                   @Peyday007
 /package.json                                @Peyday007

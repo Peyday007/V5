@@ -154,14 +154,18 @@ jobs:
             exit 0
           fi
           [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
-          npm install -g @anthropic-ai/claude-code@2.1.336 --no-audit --no-fund >/dev/null
+          # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
+          # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
+          npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+          claude --version
           cp trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md case/BRIEF.md
           cd case
           claude -p "Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files." \
             --restricted --disable-slash-commands --setting-sources user --strict-mcp-config \
             --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
             --add-dir ../head ../trusted \
-            --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json
+            --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
+            || { echo "::error::the judge's model run failed: $(jq -r '[.subtype // .type // "no output", (.is_error | tostring)] | join(" ")' result.json 2>/dev/null || echo 'no output')"; exit 1; }
           node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
           cat verdict.json
 
