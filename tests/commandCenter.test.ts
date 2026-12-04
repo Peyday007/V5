@@ -237,6 +237,25 @@ describe('the research backlog', () => {
     return idea.id;
   }
 
+  it("never retires a goal's lens round idea as a duplicate of another lens's: the round owns it", async () => {
+    // Production 2026-12-04: every lens round of a goal is titled "What else could reach: <goal>", so the sweep kept the
+    // oldest and retired the rest before the launch pass saw them, ending their rounds ABANDONED unlaunched.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const title = `What else could reach: Collect $10,000 ${tag}`;
+    const lenses = [await queued(title), await queued(title), await queued(title)];
+    const at = new Date().toISOString();
+    for (const [i, id] of lenses.entries()) {
+      await getDb().run(
+        `INSERT INTO cash_discovery_rounds (id, project_id, cash_mode_id, bucket_id, mechanism, round, candidate_id, state, opened_at, found, created_at, updated_at)
+         VALUES (?, ?, 'cm_test', ?, 'OTHER', 1, ?, 'OPEN', ?, 0, ?, ?)`,
+        [`cdr_${tag}_${i}`, projectId, `goal-wst_${tag}-lens${i}`, id, at, at, at],
+      );
+    }
+    const out = await retireObsoleteIdeas({ dryRun: false, actor: 'test' });
+    const retired = new Set(out.retired.map((r) => r.id));
+    for (const id of lenses) expect(retired.has(id), id).toBe(false);
+  });
+
   it('classifies a withdrawn question and a duplicate as obsolete, retires them, and keeps their rows', async () => {
     const tag = Math.random().toString(36).slice(2, 8);
     const moot = await queued(`Causal unknown: reply rate ${tag}`);

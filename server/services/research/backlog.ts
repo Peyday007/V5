@@ -204,8 +204,15 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
   );
 
   const nowMs = Date.parse(now);
+  /*
+   * A discovery round's idea is its round's, and the round's own lifecycle retires it (ROUND_CLOSED, the round caps):
+   * never a title match. Every lens round of one goal is titled "What else could reach: <goal>" and each lens counts its
+   * rounds from one, so the sweep kept the oldest — often one already launched, which stays QUEUED — and retired every
+   * newer lens's idea before the launch pass could see it (production 2026-12-04: goal rounds ABANDONED as
+   * IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER while their grants had free slots).
+   */
   const oldestByTitle = new Map<string, string>();
-  for (const idea of [...ideas].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+  for (const idea of [...ideas].filter((one) => !roundByIdea.has(one.id)).sort((a, b) => a.created_at.localeCompare(b.created_at))) {
     const key = `${idea.project_id}\u0000${normalTitle(idea.title)}`;
     if (!oldestByTitle.has(key)) oldestByTitle.set(key, idea.id);
   }
@@ -238,7 +245,7 @@ export async function classifyIdeas(ideas: IdeaRow[], now = new Date().toISOStri
     else if (opp && (isMarketLevelFigure(opp.title) || isMarketLevelFigure(opp.buying_signal)) && !opp.payer && opp.price_cents === null) obsolete = 'MARKET_LEVEL_OPENING';
     else if (round && round.state !== 'OPEN') obsolete = 'ROUND_CLOSED';
     else if (goal && (goal.cancelled_at || goal.archived_at)) obsolete = 'GOAL_ENDED';
-    else if (oldestByTitle.get(`${idea.project_id}\u0000${normalTitle(idea.title)}`) !== idea.id) obsolete = 'DUPLICATE';
+    else if (!round && oldestByTitle.get(`${idea.project_id}\u0000${normalTitle(idea.title)}`) !== idea.id) obsolete = 'DUPLICATE';
 
     let held: HeldReason | null = null;
     if (!obsolete && goal?.paused_at) held = 'GOAL_PAUSED';
