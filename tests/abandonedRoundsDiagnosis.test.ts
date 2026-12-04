@@ -321,7 +321,7 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
       await failed(parse.candidateId, 'submission refused: claims JSON did not parse');
       await failed(gate.candidateId, 'No fragment cleared its evidence gate.');
       await failed(silent.candidateId, null);
-      await getDb().run('UPDATE russell_candidates SET state = ? WHERE id = ?', ['REJECTED', archive.candidateId]);
+      await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'ARCHIVE' }), archive.candidateId]);
 
       await harvest({ projectId, limit: 50 });
 
@@ -357,6 +357,20 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
       expect(byRound.get(roundOf(archive).id)!.failureClass).toBe('ROUND_SETTLEMENT');
       expect(Object.values(diagnosis.byClass).reduce((a, b) => a + b, 0)).toBe(diagnosis.total);
       expect(diagnosis.byClass.TRAIL_TIMEOUT).toBeGreaterThanOrEqual(1);
+
+      // Production 2026-12-04: events recorded ARCHIVE_ANSWERED for every rejected idea before the cause read who
+      // rejected it. The diagnosis reads the idea again, so a compiler-queued idea retired unlaunched is not counted
+      // as an archive settlement — while one the archive really decided still is.
+      await getDb().run('UPDATE russell_candidates SET judgment = ? WHERE id = ?', [JSON.stringify({ decidedBy: 'COMPILER' }), archive.candidateId]);
+      const reread = new Map((await diagnoseAbandonedRounds(projectId)).rounds.map((r) => [r.roundId, r]));
+      expect(reread.get(roundOf(archive).id)).toMatchObject({
+        cause: 'IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER',
+        failureClass: 'ROUND_CAP_LOGIC',
+        source: 'RECONSTRUCTED',
+      });
+      await getDb().run('UPDATE russell_candidates SET judgment = ? WHERE id = ?', [JSON.stringify({ decidedBy: 'ARCHIVE' }), archive.candidateId]);
+      expect(new Map((await diagnoseAbandonedRounds(projectId)).rounds.map((r) => [r.roundId, r])).get(roundOf(archive).id))
+        .toMatchObject({ cause: 'ARCHIVE_ANSWERED', failureClass: 'ROUND_SETTLEMENT', source: 'EVENT' });
     });
 
     it('the discovery tick records the count by class as a cash event, including a round closed before causes were recorded, once per change', async () => {

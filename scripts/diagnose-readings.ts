@@ -1289,10 +1289,9 @@ async function abandonedCauses(): Promise<void> {
 
 async function archiveRejections(): Promise<void> {
   /*
-   * Glass ball 2, 2026-12-04: 174 of 340 stopped discovery rounds closed ARCHIVE_ANSWERED — their idea was REJECTED
-   * by `askArchive` (every reading SATISFIED) and no mission ran. Read-only: samples those ideas, the claims cited as
-   * answering them, and how often one claim is cited for different ideas (a claim that "answers" dozens of distinct
-   * ideas is a matching defect, not an answer).
+   * Glass ball 2, 2026-12-04: 174 of 340 stopped discovery rounds were recorded ARCHIVE_ANSWERED. Read-only: every
+   * ABANDONED round whose idea is REJECTED, grouped by what decided the idea (judgment.decidedBy — only ARCHIVE is an
+   * archive answer), with the claims cited as answering it. The first reading found all 165 decided by COMPILER.
    */
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const rows = await getDb().all<{ id: string; bucket_id: string; candidate_id: string; title: string; statement: string; reason: string | null; supporting: string; judgment: string }>(
@@ -1335,6 +1334,34 @@ async function archiveRejections(): Promise<void> {
     console.log(`      title: ${r.title.slice(0, 200)}`);
     console.log(`      statement: ${r.statement.replace(/\s+/g, ' ').slice(0, 400)}`);
     console.log(`      supporting: ${r.supporting.slice(0, 300)}`);
+  }
+}
+
+async function planFreshness(): Promise<void> {
+  /*
+   * Glass ball 1, 2026-12-04: the stored plan of wst_2e937999 stayed at 06:07Z while a production read at 11:39Z
+   * concluded differently (another candidate, committee FAIL to PASS). The goal tick re-reads a goal every 30 minutes
+   * after its last reading row or scenario run. Read-only: for each live goal with a target, the last stored
+   * reading, the last scenario runs of its models and how they ended, and the last plan-read events.
+   */
+  const now = new Date().toISOString();
+  console.log(`DIAGNOSE: plan-freshness at ${now}`);
+  const goals = await getDb().all<{ id: string; title: string; paused_at: string | null }>(
+    `SELECT w.id AS id, w.title AS title, w.paused_at AS paused_at FROM workstreams w
+      WHERE w.cancelled_at IS NULL AND w.archived_at IS NULL AND EXISTS (SELECT 1 FROM goal_plan_readings g WHERE g.workstream_id = w.id)
+      ORDER BY w.id`,
+  ).catch((error: unknown) => { console.log(`  goals unreadable: ${String((error as Error)?.message ?? error)}`); return []; });
+  for (const g of goals) {
+    const last = await getDb().get<{ at: string; model: string | null }>(
+      `SELECT created_at AS at, scenario_model_id AS model FROM goal_plan_readings WHERE workstream_id = ? ORDER BY created_at DESC LIMIT 1`, [g.id],
+    );
+    const runs = await getDb().all<{ state: string; n: number | string; last: string; failure: string | null }>(
+      `SELECT r.state AS state, COUNT(*) AS n, MAX(r.started_at) AS last, MAX(SUBSTR(COALESCE(r.failure, ''), 1, 160)) AS failure
+         FROM scenario_runs r WHERE r.model_id IN (SELECT DISTINCT scenario_model_id FROM goal_plan_readings WHERE workstream_id = ?)
+          AND r.started_at > ? GROUP BY r.state`,
+      [g.id, new Date(Date.now() - 12 * 3_600_000).toISOString()],
+    );
+    console.log(`  ${g.id}${g.paused_at ? ' (paused)' : ''} last row ${last?.at ?? '-'} · runs 12h: ${runs.map((r) => `${r.state} ${r.n} (last ${r.last}${r.failure ? `: ${r.failure}` : ''})`).join('; ') || 'none'} · ${g.title.slice(0, 60)}`);
   }
 }
 
@@ -1381,6 +1408,7 @@ async function main(): Promise<void> {
     else if (command === 'unpriced-openings') await unpricedOpenings();
     else if (command === 'abandoned-causes') await abandonedCauses();
     else if (command === 'archive-rejections') await archiveRejections();
+    else if (command === 'plan-freshness') await planFreshness();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
