@@ -1477,6 +1477,38 @@ async function backlogRetirements(): Promise<void> {
   for (const line of plain) console.log(line);
 }
 
+async function poolHolders(): Promise<void> {
+  /*
+   * Glass ball 1, 2026-12-04: goal plan reads fell from 10-28 an hour to 2-4 from 07:00Z, the throttled rate, while the
+   * pool reported 8/8 connections in use and up to 27 callers waiting. Read-only: what holds this database's
+   * connections, sampled every 15 s for five minutes from pg_stat_activity, grouped by state, wait and statement, with
+   * the longest-held one each time. Raising the pool size is refused as a remedy (database.ts): the holder is the finding.
+   */
+  const samples = Number(process.env['DIAG_SAMPLES'] ?? '20');
+  const groups = new Map<string, { seen: number; maxSec: number }>();
+  console.log(`DIAGNOSE: pool-holders, ${samples} samples 15 s apart`);
+  for (let i = 0; i < samples; i += 1) {
+    const rows = await getDb().all<{ state: string | null; wait: string | null; app: string | null; sec: number | string | null; query: string | null }>(
+      `SELECT state, COALESCE(wait_event_type || ':' || wait_event, '') AS wait, application_name AS app,
+              EXTRACT(EPOCH FROM (now() - COALESCE(query_start, backend_start)))::int AS sec, SUBSTR(query, 1, 160) AS query
+         FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`,
+    );
+    const busy = rows.filter((r) => r.state !== 'idle');
+    const longest = [...busy].sort((a, b) => Number(b.sec ?? 0) - Number(a.sec ?? 0))[0];
+    console.log(`  ${new Date().toISOString()} connections ${rows.length}, not idle ${busy.length}${longest ? `; longest ${longest.sec}s ${longest.state} ${longest.wait} ${String(longest.query).replace(/\s+/g, ' ').slice(0, 120)}` : ''}`);
+    for (const r of rows) {
+      const key = `${r.state ?? '-'} | ${r.wait || '-'} | ${r.app || '-'} | ${String(r.query ?? '').replace(/\s+/g, ' ').slice(0, 110)}`;
+      const g = groups.get(key) ?? { seen: 0, maxSec: 0 };
+      g.seen += 1;
+      g.maxSec = Math.max(g.maxSec, Number(r.sec ?? 0));
+      groups.set(key, g);
+    }
+    if (i < samples - 1) await new Promise((resolve) => setTimeout(resolve, 15_000));
+  }
+  console.log('  connection-samples · longest s · state | wait | application | statement');
+  for (const [k, g] of [...groups].sort((a, b) => b[1].seen - a[1].seen).slice(0, 40)) console.log(`    ${String(g.seen).padStart(4)} · ${String(g.maxSec).padStart(6)} · ${k}`);
+}
+
 async function main(): Promise<void> {
   const command = process.argv[2];
   await initDatabase();
@@ -1505,6 +1537,7 @@ async function main(): Promise<void> {
     else if (command === 'archive-rejections') await archiveRejections();
     else if (command === 'plan-freshness') await planFreshness();
     else if (command === 'backlog-retirements') await backlogRetirements();
+    else if (command === 'pool-holders') await poolHolders();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
