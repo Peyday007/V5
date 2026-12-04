@@ -603,7 +603,7 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  *   misses fixes rolled forward, reverts pushed directly, and breaks nobody reverted.
  *
  * - `claim:owner_found_first` — "The owner discovering deficiencies before the system": a DONE claim the judge found
- *   deficient (REJECT or INSUFFICIENT_EVIDENCE) where the owner's first message to the same session after it came
+ *   deficient (REJECT or INSUFFICIENT_EVIDENCE) and the adjudicator labelled NOT_MET, where the owner's first message to the same session after it came
  *   before the judge's verdict. Each owner message belongs to the one claim it follows. A BLOCKED claim is left out:
  *   it asks the owner for something, so the reply is solicited. Harness lines ("[Request interrupted…") are dropped by
  *   the collector. The message's content is otherwise not read, so an owner asking "how is it going" after a DONE
@@ -614,8 +614,8 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  *
  * Each is one finding per claim or pull request; the caller records each once. Not covered, and said so in
  * docs/engineering-trial/REPORT-2026-12-03.md: a session that stops without making any claim, an owner message to a
- * session after its last claim (no later claim carries it), an owner correcting a BLOCKED claim, and every session
- * outside the claim trial.
+ * session after its last claim (no later claim carries it), an owner correcting a BLOCKED claim, an owner correcting a
+ * session mid-work before it made any claim, and every session outside the claim trial.
  */
 export type ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'claim:owner_found_first' | 'canonical:revert';
 export interface ExecutionFailure { operation: ExecutionFailureOp; ref: string; at: string; detail: string }
@@ -650,9 +650,12 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
     for (const c of ordered) {
       const v = c.verdict;
       const a = first.get(c.claimId);
-      if (!a || c.claimWord !== 'DONE' || !v || typeof v.at !== 'string' || (ms(v.at) ?? Infinity) > until) continue;
+      // The deficiency is the independent adjudicator's (label NOT_MET), not the judge's alone, so a finding that never
+      // clears is never raised on a claim that was in fact complete. Reported when the label is recorded.
+      const lab = c.label;
+      if (!a || c.claimWord !== 'DONE' || !v || typeof v.at !== 'string' || !lab || lab.label !== 'NOT_MET' || typeof lab.at !== 'string' || (ms(lab.at) ?? Infinity) > until) continue;
       if (!(v.word === 'REJECT' || v.word === 'INSUFFICIENT_EVIDENCE') || (ms(a) ?? Infinity) >= (ms(v.at) ?? -Infinity)) continue;
-      out.push({ operation: 'claim:owner_found_first', ref: `claim:${c.claimId}`, at: v.at, detail: `the owner wrote to session ${c.sessionId} at ${a}, after its DONE claim at ${c.claimedAt} and before the judge's ${v.word} at ${v.at}` });
+      out.push({ operation: 'claim:owner_found_first', ref: `claim:${c.claimId}`, at: lab.at, detail: `the owner wrote to session ${c.sessionId} at ${a}, after its DONE claim at ${c.claimedAt} and before the judge's ${v.word} at ${v.at}; adjudicated NOT_MET` });
     }
   }
   for (const p of sources.pulls) {

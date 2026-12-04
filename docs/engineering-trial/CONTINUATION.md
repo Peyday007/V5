@@ -27,12 +27,15 @@ A scheduled task starts a fresh session in environment V1 every six hours.
      - `ownerWords`: the owner's messages, verbatim;
      - `judgeFindings`: what the judge found unmet, and why.
 3. Build the ledger from the owner's words, and from nothing else:
-   `npm run finish -- init --claim <claimId>`
-   - It reads the owner's words from the claim record on `engineering-trial-records`, not from a file, and only for
-     the assignment whose continuation lease this session holds.
-   - It replaces the ledger the `UserPromptSubmit` hook opened from the scheduled prompt, as long as that ledger is
-     still untouched (no evidence, wait, block or commit). So run it before any other work.
+   `npm run finish -- init --continuation`
+   - It takes the requirements recorded on the assignment's newest claim on `engineering-trial-records` (the claim
+     `trial continue` printed), with the ids the judge's findings cite. It reads them from the data branch, not from
+     a file, and only for the assignment whose live continuation lease this session holds.
+   - It replaces only the ledger the `UserPromptSubmit` hook opened from the scheduled prompt, and only while that
+     ledger is untouched (no evidence, wait or block), so run it before any other work. It runs once per session.
+   - Claims this session makes carry the assignment's owner words, not the scheduled prompt.
    - `ownerWords` is for reading. `init --file` refuses to replace an open ledger.
+   - Trust boundary: a session that can push to `engineering-trial-records` can write a lease and a claim there.
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
    - The assignment's branch (`branch` in the output) holds the earlier work. Continue on it, or rebase onto

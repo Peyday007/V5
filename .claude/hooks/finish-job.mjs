@@ -563,7 +563,10 @@ function captureClaim(l, g) {
     const first = l.requirements.map((r) => String(r.source)).find((x) => x.startsWith('owner '))?.slice(6) ?? '';
     // The ledger dates a message by the hook's clock, a moment after the transcript does: allow ten minutes.
     const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
-    const owner = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
+    // scheduled prompt that started this session is not the owner's.
+    const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)))] : said;
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -1227,38 +1230,41 @@ export function cli(argv) {
   let l = loadLedger(sid);
   const fail = (m) => ({ code: 1, out: `FINISH-JOB: ${m}` });
 
-  if (cmd === 'init' && typeof flags.claim === 'string') {
-    // A continuation (docs/engineering-trial/CONTINUATION.md): the owner's words come from the claim record on the
-    // trial's data branch, never from text the session supplies, and only for an assignment whose continuation lease
-    // this session holds. It may replace the ledger the hook opened from the scheduled prompt while that ledger is
-    // untouched (no evidence, wait, block or commit), however long `npm ci` took.
-    const id = flags.claim;
-    if (!/^[A-Za-z0-9._-]+$/.test(id)) return fail('init --claim needs a claim id.');
-    const ref = process.env.FINISH_JOB_RECORDS_REF ?? 'origin/engineering-trial-records';
-    if (ref.startsWith('origin/')) git('fetch', '-q', 'origin', ref.slice('origin/'.length));
-    let claim;
-    let lease;
-    try {
-      claim = JSON.parse(git('show', `${ref}:claims/${id}/claim.json`).out);
-      lease = JSON.parse(git('show', `${ref}:continuations/${claim.sessionId}.json`).out);
-    } catch {
-      return fail(`no claim ${id} with a continuation record on ${ref}.`);
-    }
-    const holder = Array.isArray(lease?.leases) ? lease.leases.at(-1) : null;
-    if (!holder || holder.session !== sid || !(Date.parse(holder.until) > clock())) {
-      return fail(`this session does not hold the continuation lease of ${claim.sessionId} (\`npm run trial -- continue\` takes it).`);
-    }
+  if (cmd === 'init' && flags.continuation) {
+    // A continuation (docs/engineering-trial/CONTINUATION.md). The requirements are the ones recorded on the newest claim
+    // of the assignment whose continuation lease this session holds — the same claim `trial continue` hands over, with
+    // the same ids the judge's findings cite — read from the data branch on origin, never from text the session
+    // supplies. It replaces only the ledger the hook opened from the scheduled prompt, while that ledger is untouched.
+    // Trust boundary, said plainly: a session that can push to the data branch can write a lease and a claim there;
+    // what this refuses is a session replacing an owner's own assignment, or choosing an older claim.
+    const RECORDS = 'engineering-trial-records';
+    git('fetch', '-q', 'origin', RECORDS);
+    const ref = `origin/${RECORDS}`;
+    const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
+    const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
+    const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
+    const mine = conts.find((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); });
+    if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
+    const sessions = new Set([mine.origin, ...mine.leases.map((x) => x.session)]);
+    const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
+      .filter((c) => c && sessions.has(c.sessionId) && typeof c.claimedAt === 'string' && Array.isArray(c.requirements))
+      .sort((x, y) => y.claimedAt.localeCompare(x.claimedAt))[0];
+    if (!claim) return fail(`no claim of ${mine.origin} on ${ref}.`);
+    if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
     if (isOpen(l)) {
       const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
-      const g = gitInfo(false);
-      const noCommits = !g.ok || !l.base || git('rev-list', '--count', `${l.base}..HEAD`).out === '0';
-      if (!(untouched && noCommits)) return fail('the open ledger already carries work; a continuation ledger replaces only an untouched one.');
+      const scheduled = (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(l.requirements[0]?.text ?? '')) && l.requirements.some((r) => String(r.text).includes('CONTINUATION.md'));
+      if (!scheduled) return fail('the open ledger holds an owner\'s assignment, not the scheduled continuation prompt; it is not replaced.');
+      if (!untouched) return fail('the open ledger already carries work; a continuation ledger replaces only an untouched one.');
     }
-    const messages = (Array.isArray(claim.owner) ? claim.owner : []).filter((m) => m && typeof m.text === 'string' && m.text.trim()).map((m) => ({ at: typeof m.at === 'string' ? m.at : new Date(clock()).toISOString(), text: m.text }));
-    if (!messages.length) return fail(`claim ${id} carries no owner message.`);
+    const reqs = claim.requirements.filter((r) => r && typeof r.id === 'string' && typeof r.text === 'string' && String(r.source).startsWith('owner '));
+    const owner = (Array.isArray(claim.owner) ? claim.owner : []).filter((m) => m && typeof m.text === 'string' && typeof m.at === 'string');
+    if (!reqs.length || !owner.length) return fail(`claim ${claim.id} carries no owner requirement.`);
     if (l) fs.renameSync(ledgerPath(sid), ledgerPath(`${sid}.${l.createdAt.replace(/\W/g, '')}`));
-    l = newLedger(sid, messages);
-    l.continuation = { claimId: id, origin: claim.sessionId };
+    l = newLedger(sid, [owner[0]]);
+    l.requirements = reqs.map((r) => ({ id: r.id, text: r.text, source: r.source, evidence: [], wait: null, block: null }));
+    l.ownerDigests = owner.map((m) => createHash('sha256').update(m.text.trim()).digest('hex'));
+    l.continuation = { origin: mine.origin, claimId: claim.id, owner };
     arm(l);
     saveLedger(l);
     return { code: 0, out: brief(l) };

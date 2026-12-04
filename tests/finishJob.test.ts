@@ -632,43 +632,68 @@ describe('a deadline is an externally enforced delivery commitment (owner rule, 
 });
 
 describe('a continuation ledger is built from the claim record, not from text the session supplies', () => {
-  const CLAIM = 'orig-session-aaaaaaaaaaaa';
-  const setRecords = (holder: string, until: string) => {
+  // The scheduled task's prompt, as it fired on 2026-12-04.
+  const SCHEDULED = 'Continuation run. In Peyday007/V5: `git fetch origin production && git checkout -q origin/production`, `npm ci --no-audit --no-fund` if package-lock.json changed, then follow docs/engineering-trial/CONTINUATION.md exactly: run `npm run -s trial -- continue`; if it prints `nothing to continue`, say so in one line and stop; otherwise build the ledger from the claim record, correct the judge\'s findings first, and continue the assignment on its branch under .claude/skills/finish-the-job/SKILL.md.';
+  const req = (id: string, text: string) => ({ id, text, source: 'owner 2026-12-03T09:00:00.000Z' });
+  const claim = (id: string, session: string, at: string, reqs: object[]) =>
+    ({ id, sessionId: session, claimedAt: at, owner: [{ at: '2026-12-03T09:00:00.000Z', text: 'Fix the importer.' }], requirements: reqs });
+  const setRecords = (claims: ReturnType<typeof claim>[], leases: { session: string; until: string }[]) => {
     sh(`git worktree add -q --orphan -b engineering-trial-records ${dir}/rec`);
-    fs.mkdirSync(`${dir}/rec/claims/${CLAIM}`, { recursive: true });
+    for (const c of claims) {
+      fs.mkdirSync(`${dir}/rec/claims/${c.id}`, { recursive: true });
+      fs.writeFileSync(`${dir}/rec/claims/${c.id}/claim.json`, JSON.stringify(c));
+    }
     fs.mkdirSync(`${dir}/rec/continuations`, { recursive: true });
-    fs.writeFileSync(`${dir}/rec/claims/${CLAIM}/claim.json`, JSON.stringify({ id: CLAIM, sessionId: 'orig-session', owner: [{ at: '2026-12-03T09:00:00.000Z', text: 'Fix the importer.\n1. Accept PDFs over 50 MB.\n2. Name the fix in the notes.' }] }));
-    fs.writeFileSync(`${dir}/rec/continuations/orig-session.json`, JSON.stringify({ origin: 'orig-session', leases: [{ session: holder, at: '2026-12-04T00:00:00.000Z', until }] }));
-    sh(`git -C ${dir}/rec add -A && git -C ${dir}/rec commit -qm rec && git -C ${dir}/rec push -q origin engineering-trial-records`);
+    fs.writeFileSync(`${dir}/rec/continuations/orig.json`, JSON.stringify({ origin: 'orig', leases: leases.map((x) => ({ at: '2026-12-04T00:00:00.000Z', ...x })) }));
+    sh(`git -C ${dir}/rec add -A && git -C ${dir}/rec commit -qm rec && git -C ${dir}/rec push -q origin engineering-trial-records && git worktree remove --force ${dir}/rec && git branch -D -q engineering-trial-records`);
   };
+  const OLD = claim('orig-1', 'orig', '2026-12-03T10:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.')]);
+  const NEW = claim('orig-2', 'orig', '2026-12-03T12:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Name the fix in the notes.'), req('R117', 'Establish actual unattended continuation.')]);
+  const texts = () => ledger().requirements.map((x: { id: string; text: string }) => `${x.id} ${x.text}`);
 
-  it('replaces the scheduled prompt\'s untouched ledger with the owner\'s words from the record, for the lease holder only', () => {
+  it('replaces the scheduled prompt\'s untouched ledger with the newest claim\'s requirements, ids kept, once', () => {
     env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
-    setRecords(SID, '2026-12-04T06:00:00.000Z');
-    // Stands in for the ledger the hook opened from the scheduled prompt.
-    expect(assign(TEN_K).out).toContain('R3');
-    // The file route leaves the open ledger as it is.
-    cli('init', '--file', '/dev/null');
-    expect(ledger().requirements.map((x: { text: string }) => x.text).join('\n')).toContain('Start the first transactions the plan names.');
-    const r = cli('init', '--claim', CLAIM);
-    expect(r.code).toBe(0);
-    expect(ledger().requirements.map((x: { text: string }) => x.text).join('\n')).toContain('Accept PDFs over 50 MB.');
-    expect(ledger().continuation).toEqual({ claimId: CLAIM, origin: 'orig-session' });
-    // Once the ledger carries work, it is not replaced.
-    cli('evidence', 'R1', '--cmd', 'test -d .git');
-    expect(cli('init', '--claim', CLAIM).out).toContain('already carries work');
+    setRecords([OLD, NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(texts()[0]).toMatch(/^R1 Continuation run/);
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(texts()).toEqual(['R1 Accept PDFs over 50 MB.', 'R2 Name the fix in the notes.', 'R117 Establish actual unattended continuation.']);
+    expect(ledger().continuation).toMatchObject({ origin: 'orig', claimId: 'orig-2' });
+    // Not twice: a second call cannot swap in another claim.
+    expect(cli('init', '--continuation').out).toContain('already the continuation');
   });
 
-  it('refuses a session that does not hold the lease, or holds a lapsed one', () => {
-    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
-    setRecords('another-session', '2026-12-04T06:00:00.000Z');
-    expect(cli('init', '--claim', CLAIM).out).toContain('does not hold the continuation lease');
-    expect(cli('init', '--claim', 'missing-claim').out).toContain('no claim missing-claim');
+  it('a claim made by an earlier continuing session counts as the assignment\'s newest', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T09:00:00.000Z';
+    const byContinuer = claim('cont-1', 'continuer-1', '2026-12-04T02:00:00.000Z', [req('R1', 'Accept PDFs over 50 MB.'), req('R2', 'Handoff two.')]);
+    setRecords([OLD, NEW, byContinuer], [{ session: 'continuer-1', until: '2026-12-04T06:00:00.000Z' }, { session: SID, until: '2026-12-04T12:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(ledger().continuation.claimId).toBe('cont-1');
   });
 
-  it('refuses a lapsed lease', () => {
+  it('never replaces an owner\'s own assignment', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(TEN_K);
+    expect(cli('init', '--continuation').out).toContain('holds an owner');
+    expect(texts()[0]).toContain('VIABLE plan');
+  });
+
+  it('never replaces a scheduled ledger that already carries work', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('evidence', 'R1', '--cmd', 'test -d .git').out).toContain('evidence recorded');
+    expect(cli('init', '--continuation').out).toContain('already carries work');
+  });
+
+  it('refuses a session without a live lease', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: 'another-session', until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('init', '--continuation').out).toContain('no live continuation lease');
     env.FINISH_JOB_NOW = '2026-12-04T07:00:00.000Z';
-    setRecords(SID, '2026-12-04T06:00:00.000Z');
-    expect(cli('init', '--claim', CLAIM).out).toContain('does not hold the continuation lease');
+    expect(cli('init', '--continuation').out).toContain('no live continuation lease');
   });
 });
