@@ -140,8 +140,16 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     // An unstated reason is recorded as unstated, never as a guessed cause.
     expect(causeOf(silent)).toBe('MISSION_FAILED:UNSTATED');
     expect(causeOf(rejected)).toBe('ARCHIVE_ANSWERED');
-    expect(causeOf(retired)).toBe('IDEA_RETIRED_UNLAUNCHED:COMPILER');
+    expect(causeOf(retired)).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER');
     expect(causeOf(blank)).toBe('MISSION_FAILED:UNSTATED');
+
+    // The summary a person reads says the same as the cause: a retired idea is never told as an archive answer.
+    const summaries = new Map((await listCashEvents(projectId, 500))
+      .filter((e) => e.kind === 'CASH_DISCOVERY_ROUND_STOPPED')
+      .map((e) => [String((e.detail as Record<string, unknown>).roundId), e.summary]));
+    expect(summaries.get(roundOf(rejected.bucketId).id)).toContain('the archive already answered it');
+    expect(summaries.get(roundOf(retired.bucketId).id)).toContain('retired before it launched, without the archive answering it');
+    expect(summaries.get(roundOf(retired.bucketId).id)).not.toContain('archive already answered');
 
     const causes = [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, retired].map(causeOf);
     expect(new Set(causes).size).toBe(causes.length);
@@ -157,9 +165,11 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     expect(abandonedRoundCause({ mission: null, expired: true })).toBe('ROUND_CAP_UNLAUNCHED_6H');
     expect(abandonedRoundCause({ mission: null, expired: false })).toBe('ARCHIVE_ANSWERED');
     expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'ARCHIVE' })).toBe('ARCHIVE_ANSWERED');
-    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'COMPILER' })).toBe('IDEA_RETIRED_UNLAUNCHED:COMPILER');
-    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: null })).toBe('IDEA_RETIRED_UNLAUNCHED:UNSTATED');
-    expect(abandonedFailureClass('IDEA_RETIRED_UNLAUNCHED:COMPILER')).toBe('ROUND_CAP_LOGIC');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'COMPILER' })).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: null })).toBe('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_UNSTATED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'PERSON' })).toBe('IDEA_REJECTED_BY_PERSON');
+    expect(abandonedFailureClass('IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_COMPILER')).toBe('ROUND_CAP_LOGIC');
+    expect(abandonedFailureClass('IDEA_REJECTED_BY_PERSON')).toBe('ROUND_SETTLEMENT');
     expect(
       abandonedRoundCause({ mission: { state: 'FAILED', terminalReason: '   ', waitingOn: null }, expired: false }),
     ).toBe('MISSION_FAILED:UNSTATED');

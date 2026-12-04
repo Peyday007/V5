@@ -2479,8 +2479,10 @@ export async function harvest(input: {
  * again after its cool-off.
  *
  * An idea that never became a mission is left OPEN — answered by its own
- * resumption — except one the archive already answered (`REJECTED`), which is
- * a positive terminal row rather than an absence, and nothing will ever launch.
+ * resumption — except one whose idea is `REJECTED`, which is a positive
+ * terminal row rather than an absence, and nothing will ever launch. The cause
+ * says what rejected it (`abandonedRoundCause`): the archive, a person, or a
+ * sweep that retired it unlaunched.
  *
  * The missions are read by the rounds' own candidate ids (RES-2). `found` is
  * counted from the openings that name this round, for both outcomes, because a
@@ -2522,7 +2524,8 @@ async function closeEndedRounds(input: {
       console.warn(`arrangement outcome for round ${entry.round.id} not recorded: ${String((error as Error)?.message ?? error)}`),
     );
     if (to === 'HARVESTED') continue;
-    const cause = legal ? PARKED_LEGAL_CAUSE : abandonedRoundCause({ mission, expired, rejectedBy: mission || expired ? undefined : await rejectedByOf(candidateId) });
+    const rejectedBy = legal || mission || expired ? undefined : await rejectedByOf(candidateId);
+    const cause = legal ? PARKED_LEGAL_CAUSE : abandonedRoundCause({ mission, expired, rejectedBy });
     const failureClass = abandonedFailureClass(cause);
     const why = legal
       ? 'its research is parked as a legal call no worker may be handed'
@@ -2531,7 +2534,11 @@ async function closeEndedRounds(input: {
         (mission.terminalReason || mission.waitingOn ? `: ${mission.waitingOn ?? mission.terminalReason}` : ', with no reason recorded')
       : expired
         ? `its idea never launched in ${UNLAUNCHED_GOAL_ROUND_MS / 3_600_000} hours, so it was retired to free the goal's slot`
-        : 'the archive already answered it, so nothing launched';
+        : cause === 'ARCHIVE_ANSWERED'
+          ? 'the archive already answered it, so nothing launched'
+          : cause === 'IDEA_REJECTED_BY_PERSON'
+            ? 'a person rejected its idea before it launched'
+            : 'its idea was retired before it launched, without the archive answering it';
     await recordCashEvent({
       projectId: input.projectId,
       kind: 'CASH_DISCOVERY_ROUND_STOPPED',
@@ -2573,11 +2580,12 @@ export function abandonedRoundCause(input: {
   mission: Pick<RussellMission, 'state' | 'terminalReason' | 'waitingOn'> | null;
   expired: boolean;
   /**
-   * Who rejected the round's idea, read from its recorded judgment (`decidedBy`). Only `ARCHIVE` is an archive
-   * answer: production 2026-12-04 had 165 of 165 "archive answered" rounds whose idea the compiler had QUEUED
-   * ("useful strengthening work with nothing blocking it") and something else later retired unlaunched — the
-   * backlog's obsolete sweep or the queue-tail replacement — so the diagnosis named a settlement that never happened.
-   * Absent keeps the old reading for a caller that has no idea row.
+   * What decided a REJECTED idea (`rejectedByOf`): `ARCHIVE` when the archive's judgment rejected it, the person
+   * marker when a person overrode it, otherwise the judgment it held when a later sweep retired it unlaunched — the
+   * sweeps change only its state, so its `decidedBy` names who *judged* it, never who retired it. Only `ARCHIVE` is
+   * an archive answer: production 2026-12-04 had 165 of 165 "archive answered" rounds whose idea the compiler had
+   * QUEUED ("useful strengthening work with nothing blocking it") and a later sweep retired, so the diagnosis named
+   * a settlement that never happened. Absent keeps the old reading for a caller that has no idea row.
    */
   rejectedBy?: string | null;
 }): string {
@@ -2594,12 +2602,17 @@ export function abandonedRoundCause(input: {
   }
   if (input.expired) return `ROUND_CAP_UNLAUNCHED_${UNLAUNCHED_GOAL_ROUND_MS / 3_600_000}H`;
   if (input.rejectedBy === undefined || input.rejectedBy === 'ARCHIVE') return 'ARCHIVE_ANSWERED';
-  return `IDEA_RETIRED_UNLAUNCHED:${input.rejectedBy ?? 'UNSTATED'}`;
+  if (input.rejectedBy === PERSON_REJECTED) return 'IDEA_REJECTED_BY_PERSON';
+  return `IDEA_RETIRED_UNLAUNCHED:JUDGED_BY_${input.rejectedBy ?? 'UNSTATED'}`;
 }
 
-/** Who decided a rejected idea, from its stored judgment; null when the judgment names nobody. */
+/** The `rejectedBy` a person's own override of an idea reads as. */
+const PERSON_REJECTED = 'PERSON';
+
+/** What decided a rejected idea (`abandonedRoundCause`'s `rejectedBy`): a person's override, else its stored judgment's `decidedBy`, else null. */
 async function rejectedByOf(candidateId: string): Promise<string | null> {
   const idea = await getCandidate(candidateId);
+  if (idea?.overrideUserId) return PERSON_REJECTED;
   const by = (idea?.judgment as { decidedBy?: unknown } | undefined)?.decidedBy;
   return typeof by === 'string' && by ? by : null;
 }
@@ -2647,7 +2660,7 @@ export type AbandonedFailureClass = (typeof ABANDONED_FAILURE_CLASSES)[number];
  * a guessed class. Order matters — the most specific reading wins.
  */
 export function abandonedFailureClass(cause: string): AbandonedFailureClass {
-  if (cause === 'ARCHIVE_ANSWERED' || cause === PARKED_LEGAL_CAUSE) return 'ROUND_SETTLEMENT';
+  if (cause === 'ARCHIVE_ANSWERED' || cause === 'IDEA_REJECTED_BY_PERSON' || cause === PARKED_LEGAL_CAUSE) return 'ROUND_SETTLEMENT';
   if (cause.startsWith('ROUND_CAP_UNLAUNCHED_') || cause.startsWith('IDEA_RETIRED_UNLAUNCHED:')) return 'ROUND_CAP_LOGIC';
   const split = cause.indexOf(':');
   const state = split < 0 ? cause : cause.slice(0, split);
@@ -2711,7 +2724,15 @@ export async function diagnoseAbandonedRounds(projectId: string): Promise<Abando
       const mission = missions.get(round.candidateId)?.latest ?? null;
       const openFor = round.harvestedAt ? Date.parse(round.harvestedAt) - Date.parse(round.openedAt) : 0;
       const expired = !mission && round.bucketId.startsWith(GOAL_BUCKET_PREFIX) && openFor >= UNLAUNCHED_GOAL_ROUND_MS;
-      cause = abandonedRoundCause({ mission, expired });
+      cause = abandonedRoundCause({ mission, expired, rejectedBy: mission || expired ? undefined : await rejectedByOf(round.candidateId) });
+    } else if (cause === 'ARCHIVE_ANSWERED') {
+      // Recorded before the cause read who rejected the idea: every one of them said ARCHIVE_ANSWERED (production
+      // 2026-12-04: 165 of 165 were retired-unlaunched ideas), so the diagnosis reads the idea again.
+      const reread = abandonedRoundCause({ mission: null, expired: false, rejectedBy: await rejectedByOf(round.candidateId) });
+      if (reread !== cause) {
+        cause = reread;
+        source = 'RECONSTRUCTED';
+      }
     }
     const failureClass = abandonedFailureClass(cause);
     byClass[failureClass] += 1;

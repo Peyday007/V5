@@ -1289,10 +1289,9 @@ async function abandonedCauses(): Promise<void> {
 
 async function archiveRejections(): Promise<void> {
   /*
-   * Glass ball 2, 2026-12-04: 174 of 340 stopped discovery rounds closed ARCHIVE_ANSWERED — their idea was REJECTED
-   * by `askArchive` (every reading SATISFIED) and no mission ran. Read-only: samples those ideas, the claims cited as
-   * answering them, and how often one claim is cited for different ideas (a claim that "answers" dozens of distinct
-   * ideas is a matching defect, not an answer).
+   * Glass ball 2, 2026-12-04: 174 of 340 stopped discovery rounds were recorded ARCHIVE_ANSWERED. Read-only: every
+   * ABANDONED round whose idea is REJECTED, grouped by what decided the idea (judgment.decidedBy — only ARCHIVE is an
+   * archive answer), with the claims cited as answering it. The first reading found all 165 decided by COMPILER.
    */
   const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
   const rows = await getDb().all<{ id: string; bucket_id: string; candidate_id: string; title: string; statement: string; reason: string | null; supporting: string; judgment: string }>(
