@@ -2436,6 +2436,7 @@ async function planVerify(ctx: Ctx): Promise<boolean> {
       // The planning tools answer a refusal as a value (`guarded`), not a throw.
       if (recorded['refused'] === true) throw new Error(String(recorded['reason'] ?? 'refused'));
       await complete(ctx, `free lane: ${claimIds.length} planning claim(s) verified against pages Brain fetched`);
+      await closeAnsweredReviewBins(ctx.claimed.workItemId).catch(() => 0);
       return true;
     } catch (error) {
       ctx.why = `brain_planning_verify_research refused: ${String((error as Error).message ?? error).slice(0, 300)}`;
@@ -4188,7 +4189,7 @@ export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeL
         }
       }),
     );
-    tick.closed = await closeFiledFreeLaneBins();
+    tick.closed = (await closeFiledFreeLaneBins()) + (await closeAnsweredReviewBins());
   } finally {
     running = false;
   }
@@ -4218,6 +4219,36 @@ export async function closeFiledFreeLaneBins(): Promise<number> {
     if (await completeUnleasedBin(bin.id, bin.leaseGeneration, 'Packet filed by the free research lane; contract satisfied (§85).')) {
       closed += 1;
     }
+  }
+  return closed;
+}
+
+/**
+ * Close the planning review bins (`PLAN_REVIEW_V1`) this lane answered, once their contract holds on Brain's own rows.
+ *
+ * The lane leases a PLAN_VERIFY item from the queue, never its bin, so when the item succeeds there is no session to
+ * call `brain_bin_complete` and the bin stays READY. A READY review bin is what the dispatcher and the watchdog count
+ * as the ROUTINES pool's waiting work, so every verification the lane drained left one bin behind that read as
+ * executable beside idle capacity ("B-1: ROUTINES pool idle with 42 waiting items, 0 running, capacity 12",
+ * OPERATOR:RECURRING_OPERATIONAL_FAILURE:cb2275f23a4f3ba9) — and a Routine fired for it found nothing to claim.
+ * `evaluatePlanReview` decides (every item SUCCEEDED or CANCELLED); this is only the guarded write on the generation
+ * read, so a bin a session holds, or one with an item still open, is untouched. With `workItemId` only that item's
+ * bin is considered; without it, a bounded sweep of review bins holding a PLAN_VERIFY item. Returns how many closed.
+ */
+export async function closeAnsweredReviewBins(workItemId?: string): Promise<number> {
+  const rows = await getDb().all<{ id: string }>(
+    `SELECT DISTINCT b.id FROM bins b JOIN work_items w ON w.bin_id = b.id
+      WHERE b.completion_contract = 'PLAN_REVIEW_V1' AND b.state IN ('READY', 'NEEDS_HUMAN')
+        AND w.work_type = 'PLAN_VERIFY' AND w.state = 'SUCCEEDED'${workItemId ? ' AND w.id = ?' : ''}
+      LIMIT 50`,
+    workItemId ? [workItemId] : [],
+  );
+  let closed = 0;
+  for (const row of rows) {
+    const bin = await getBin(row.id);
+    if (!bin) continue;
+    if (!(await evaluateContract(bin)).satisfied) continue;
+    if (await completeUnleasedBin(bin.id, bin.leaseGeneration, 'Planning verification answered by the free lane; contract satisfied (§85).')) closed += 1;
   }
   return closed;
 }

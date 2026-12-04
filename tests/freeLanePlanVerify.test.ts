@@ -168,6 +168,94 @@ describe('the free lane drains planning verification no other worker may take (c
     await cancel(goalId, 'test finished', `person:${world.userId}`);
   }, 240_000);
 
+  it('reproduces "ROUTINES pool idle with N waiting items, 0 running" over a review bin the lane answered, and reads not idle once it has', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const { binPurposeAdmits, getBin } = await import('../server/repos/bins.ts');
+    const { getWorkItem } = await import('../server/repos/workQueue.ts');
+    const { createWorker, grantMembership } = await import('../server/repos/identity.ts');
+    const { createAccount, createRoutine, bindRoutineWorker } = await import('../server/repos/fleet.ts');
+    const { brainUtilization, traceExecutableBins, watchIdle } = await import('../server/services/engineering/watchdog.ts');
+    const svc = await import('../server/services/planning/sessionPlanning.ts');
+    const lane = await import('../server/services/freeLane/worker.ts');
+
+    // One eligible Routine able to serve the project: the capacity the recorded incident read as idle.
+    const tag = Math.random().toString(36).slice(2, 8);
+    const account = await createAccount({ provider: 'anthropic', name: `plan-verify-${tag}` });
+    const routineWorker = await createWorker({ name: `plan-verify-routine-${tag}`, createdByType: 'SYSTEM', createdById: 'test' });
+    await grantMembership({ projectId: world.projectId, principalType: 'WORKER', principalId: routineWorker.id, role: 'MEMBER', scopes: ['project:read', 'queue:claim', 'research:write'], grantedByType: 'SYSTEM', grantedById: 'test' });
+    const routine = await createRoutine({ accountId: account.id, routineRef: `trig_plan_verify_${tag}`, name: 'plan-verify-routine', tokenSecretName: 'PLAN_VERIFY_TEST_SECRET' });
+    await bindRoutineWorker(routine.id, routineWorker.id);
+    process.env['PLAN_VERIFY_TEST_SECRET'] = 'not-a-real-token';
+    let goalId = '';
+    try {
+      // The owner's own goal (§118), so its review bin is one a Routine may be given: the ROUTINES pool counts it.
+      const opened = await goalWithQuestion(5_000);
+      goalId = opened.goalId;
+      const needId = opened.needId;
+      const researcher = await createWorker({ name: `plan-verify-researcher-c-${Date.now()}`, displayName: 'Researcher', createdByType: 'HUMAN', createdById: world.userId } as never);
+      const sub = await svc.answerResearch({ goalId, needId, actor: { kind: 'APP_SESSION', id: `${researcher.id}/app-session-3`, model: 'claude-opus-5-5' }, method: 'search', claims: [{ claim: STATEMENT, sourceUrl: SOURCE, sourceTitle: 'Price survey', sourcePublisher: 'Dental Business Review', sourceDate: '2026-10-01', evidenceExcerpt: STATEMENT, evidenceLocator: 'Table 2', primarySource: true }] });
+      const itemId = (sub as unknown as { verifyItem: { id: string } }).verifyItem.id;
+      const binId = (await getWorkItem(itemId))!.binId!;
+      await getDb().run(`UPDATE bins SET purpose = 'PLAY_RESEARCH', purpose_basis = 'test' WHERE id = ?`, [binId]);
+      lane.resetPurposeCache();
+      lane.resetFreeLaneMemberships();
+      expect(await binPurposeAdmits(binId)).toBe(true);
+
+      // The recorded state: the review bin waits as ROUTINES work, nothing runs, and capacity is eligible.
+      const before = await watchIdle({ continueWork: false });
+      expect((await traceExecutableBins(new Date(), 10_000)).oldest.map((one) => one.id)).toContain(binId);
+      expect(before.executableWork).toBeGreaterThanOrEqual(1);
+      expect(before.activeWork).toBe(0);
+      expect(before.eligibleCapacity).toBeGreaterThanOrEqual(1);
+      expect(before.idle).toBe(true);
+      const poolBefore = (await brainUtilization()).find((one) => one.pool === 'ROUTINES')!;
+      expect(poolBefore.idle).toBe(true);
+      const startedAt = new Date().toISOString();
+      expect(poolBefore.because).toMatch(/unexplainedly idle/);
+
+      // The free lane drains the verification ...
+      const workers = await lane.ensureFreeWorkers(CONFIG);
+      const { completer } = verifier();
+      const taken = await lane.takeOne({ workers, completer, fetchSource, search: async () => [] as string[], config: CONFIG, worker: workers[1]!, index: 1 });
+      expect(taken.claimed?.workItemId).toBe(itemId);
+      expect(taken.ok).toBe(true);
+      expect((await getWorkItem(itemId))?.state).toBe('SUCCEEDED');
+      // ... and the bin it answered no longer waits as executable work for a Routine that would find nothing to claim.
+      expect((await getBin(binId))?.state).toBe('COMPLETE');
+      const after = await watchIdle({ continueWork: false });
+      // A settled question moves planning on: work created by the answer (a PLAN_CONTINUE for a Routine) is new,
+      // claimable work, not the answered bin waiting again. Every bin the reading counts now has an item to claim.
+      const stranded = await getDb().all<{ id: string }>(
+        `SELECT b.id FROM bins b WHERE b.goal_id = ? AND b.state = 'READY'
+            AND NOT EXISTS (SELECT 1 FROM work_items w WHERE w.bin_id = b.id AND w.state IN ('QUEUED', 'LEASED'))`,
+        [goalId],
+      );
+      expect(stranded).toEqual([]);
+      const created = await getDb().get<{ n: number | string }>(
+        `SELECT COUNT(*) AS n FROM bins b WHERE b.goal_id = ? AND b.state = 'READY' AND b.created_at >= ?
+            AND EXISTS (SELECT 1 FROM work_items w WHERE w.bin_id = b.id AND w.state = 'QUEUED')`,
+        [goalId, startedAt],
+      );
+      const newWork = Number(created?.n ?? 0);
+      expect(after.executableWork).toBe(before.executableWork - 1 + newWork);
+      const poolAfter = (await brainUtilization()).find((one) => one.pool === 'ROUTINES')!;
+      expect(poolAfter.waiting).toBe(poolBefore.waiting - 1 + newWork);
+      // What the incident read — the answered bins themselves — is gone: without the work the answer created, the
+      // ROUTINES pool's own idle rule reads not idle, where before the lane's drain it read idle.
+      const { idleCheck } = await import('../server/domain/engineering.ts');
+      expect(idleCheck({ ...after, executableWork: after.executableWork - newWork }).idle).toBe(false);
+      // The sweep finds nothing left to close, and never closes a bin whose item is still open.
+      expect(await lane.closeAnsweredReviewBins()).toBe(0);
+    } finally {
+      if (goalId) {
+        const { cancel } = await import('../server/services/goals/decide.ts');
+        await cancel(goalId, 'test finished', `person:${world.userId}`).catch(() => undefined);
+      }
+      delete process.env['PLAN_VERIFY_TEST_SECRET'];
+      await getDb().run(`UPDATE fleet_routines SET state = 'DISABLED' WHERE id = ?`, [routine.id]).catch(() => undefined);
+    }
+  }, 240_000);
+
   it('never takes the planning verification of a bin the lane does not own, and fails a refused answer instead of completing it', async () => {
     const { getDb } = await import('../server/db/database.ts');
     const { getWorkItem } = await import('../server/repos/workQueue.ts');
