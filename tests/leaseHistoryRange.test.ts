@@ -46,4 +46,26 @@ describe('a work item lease history is read within the items’ lifetimes and pa
     ]);
     expect(leases.get(running.id)).toEqual([{ claimedAt: t('2026-12-20T00:00:00Z'), endedAt: null, heldMs: null, outcome: 'OPEN' }]);
   });
+
+  it('ends each item drained from one bin lease at its own completion, not at the bin lease’s end', async () => {
+    const { freshProject } = await import('./helpers.ts');
+    const { getDb } = await import('../server/db/database.ts');
+    const { leaseHistory } = await import('../server/services/planning/planningMeter.ts');
+    await freshProject();
+    const tag = Math.random().toString(36).slice(2, 8);
+    const t = (iso: string) => new Date(iso).toISOString();
+    const row = async (type: string, at: string, item: string | null, outcome: string | null) =>
+      getDb().run(
+        `INSERT INTO bin_events (id, event_type, at, work_item_id, bin_id, lease_id, lease_generation, outcome) VALUES (?, ?, ?, ?, ?, 'L', 1, ?)`,
+        [`bev_${tag}_${Math.random().toString(36).slice(2, 10)}`, type, at, item, `bin_${tag}`, outcome],
+      );
+    const a = { id: `wki_${tag}_a`, createdAt: t('2026-12-04T09:00:00Z'), completedAt: t('2026-12-04T10:15:00Z') };
+    const c = { id: `wki_${tag}_c`, createdAt: t('2026-12-04T09:00:00Z'), completedAt: t('2026-12-04T10:35:00Z') };
+    await row('BIN_ITEM_CLAIMED', t('2026-12-04T10:00:00Z'), a.id, 'CLAIMED');
+    await row('BIN_ITEM_CLAIMED', t('2026-12-04T10:20:00Z'), c.id, 'CLAIMED');
+    await row('BIN_TERMINAL', t('2026-12-04T10:40:00Z'), null, 'COMPLETE');
+    const leases = await leaseHistory([a, c]);
+    expect(leases.get(a.id)).toEqual([{ claimedAt: t('2026-12-04T10:00:00Z'), endedAt: a.completedAt, heldMs: 15 * 60_000, outcome: 'ITEM_COMPLETED' }]);
+    expect(leases.get(c.id)).toEqual([{ claimedAt: t('2026-12-04T10:20:00Z'), endedAt: c.completedAt, heldMs: 15 * 60_000, outcome: 'ITEM_COMPLETED' }]);
+  });
 });

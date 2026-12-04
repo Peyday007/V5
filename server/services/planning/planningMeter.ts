@@ -101,19 +101,30 @@ export async function leaseHistory(items: readonly Pick<MeterItem, 'id' | 'creat
     const sameLease = (claim: Row, end: Row) =>
       claim.lease_id && end.lease_id
         ? claim.lease_id === end.lease_id
-        : claim.lease_generation !== null && end.lease_generation !== null
-          ? n(claim.lease_generation) === n(end.lease_generation)
-          : true;
+        : claim.lease_generation !== null && end.lease_generation !== null && n(claim.lease_generation) === n(end.lease_generation);
     const byItem = new Map<string, Row[]>();
     for (const c of claims) if (c.work_item_id) byItem.set(c.work_item_id, [...(byItem.get(c.work_item_id) ?? []), c]);
+    const itemById = new Map(batch.map((i) => [i.id, i]));
     for (const [id, itemClaims] of byItem) {
       const leases: NonNullable<MeterItem['leases']>[number][] = [];
-      for (const claim of itemClaims) {
-        const end = claim.bin_id ? (closesByBin.get(claim.bin_id) ?? []).find((e) => e.at >= claim.at && sameLease(claim, e)) : undefined;
-        // Held from this item's claim to its lease's end: an end's duration_ms is the whole bin lease, which can start
-        // before this item was claimed in it.
+      const item = itemById.get(id);
+      for (const [k, claim] of itemClaims.entries()) {
+        /*
+         * A bin lease drains its items one after another and nothing marks an item's own end on the bin, so a claim ends
+         * at the first of: its bin lease's end, this item's next claim, or — for its last claim — the item's completion.
+         * The bin lease's end alone made every item held for the rest of the bin (review of #1600).
+         */
+        const binEnd = claim.bin_id ? (closesByBin.get(claim.bin_id) ?? []).find((e) => e.at >= claim.at && sameLease(claim, e)) : undefined;
+        const nextClaim = itemClaims[k + 1];
+        const completed = !nextClaim && item?.completedAt && item.completedAt >= claim.at ? item.completedAt : null;
+        const candidates = [
+          binEnd ? { at: binEnd.at, outcome: `${binEnd.event_type}${binEnd.outcome ? `:${binEnd.outcome}` : ''}` } : null,
+          nextClaim ? { at: nextClaim.at, outcome: 'RECLAIMED' } : null,
+          completed ? { at: completed, outcome: 'ITEM_COMPLETED' } : null,
+        ].filter((x): x is { at: string; outcome: string } => x !== null);
+        const end = candidates.sort((a, b) => a.at.localeCompare(b.at))[0];
         const heldMs = end ? Math.max(0, Date.parse(end.at) - Date.parse(claim.at)) : null;
-        leases.push({ claimedAt: claim.at, endedAt: end?.at ?? null, heldMs, outcome: end ? `${end.event_type}${end.outcome ? `:${end.outcome}` : ''}` : 'OPEN' });
+        leases.push({ claimedAt: claim.at, endedAt: end?.at ?? null, heldMs, outcome: end?.outcome ?? 'OPEN' });
       }
       if (leases.length) out.set(id, leases);
     }
