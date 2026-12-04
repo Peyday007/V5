@@ -1195,13 +1195,12 @@ export function optimizePortfolio(problem: PortfolioProblem): PortfolioResult {
     else {
       // The greedy path above was steered by ineligible members: search the eligible ones on their own, on the same worlds.
       const pool = all.filter((i) => eligible(problem.activities[i]!.key));
-      if (pool.length > 0 && pool.length <= EXHAUSTIVE_LIMIT) {
-        // A pool small enough to search whole is searched whole, as a run over eligible activities alone would be.
-        for (let mask = 1; mask < 1 << pool.length; mask++) {
-          const members = pool.filter((_, j) => mask & (1 << j));
-          if (members.length > 1) eligibleOwn.push(evaluate(problem, members, picks, worlds));
-        }
-      } else if (pool.length > 0) greedy(pool, (reading) => (eligibleOwn.push(reading), reading));
+      /*
+       * Greedy over the eligible pool, never a whole search: a pool of 12 is 4,095 evaluations against the greedy's ~78,
+       * and the extra plan time timed out the Postgres suite (2026-12-04). Fewer readings can only weaken the runner-up,
+       * which raises the held combination's decision impact and its review — the conservative direction.
+       */
+      if (pool.length > 0) greedy(pool, (reading) => (eligibleOwn.push(reading), reading));
       result.bestEligible = [...readings.filter(allEligible), ...eligibleOwn.filter(allEligible)].sort(better)[0] ?? null;
     }
   }
