@@ -4,7 +4,7 @@ name: Finish gate harness (branch only)
 on:
   push:
     branches: [claude/dreamy-carson-x06mto]
-    paths: ['.github/workflows/finish-gate-harness.yml']
+    paths: ['.github/workflows/finish-gate-harness.yml', '.claude/hooks/finish-job.mjs', 'tests/finishJob.test.ts']
 permissions:
   contents: read
 jobs:

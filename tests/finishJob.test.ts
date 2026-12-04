@@ -722,6 +722,10 @@ esac
     content('rd', 'tests/wf.test.ts', `readFileSync('${WF}')`);
     gh('branchruns', { workflow_runs: [harnessRun(605, 'rd', 'success', 'run: npx vitest run tests/wf.test.ts')] });
     expect(cli('check').out).toContain('VALIDATED: no isolated run');
+    // Only a comment names it: a comment runs nothing.
+    content('cm', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(606, 'cm', 'success', `# validates ${WF}\nrun: echo ok`)] });
+    expect(cli('check').out).toContain('VALIDATED: no isolated run');
     // Passed once, then the same content failed: not exhausted.
     content('r1', WF, 'same', 'blob-pr');
     content('r2', WF, 'same', 'blob-pr');

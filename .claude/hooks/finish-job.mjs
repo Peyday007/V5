@@ -504,11 +504,13 @@ export function ownerRequestGate(l, g) {
       // A test file that names a workflow only reads it as text; it executes code it imports. So a workflow counts as
       // run only when the run's own workflow or a script it runs names it, and code also through a test file it runs.
       const isTest = (f) => /(^|\/)tests?\/|\.test\.[cm]?[jt]sx?$/.test(f);
-      const read = named.map((f) => ({ f, text: textAt(f, r.head_sha) ?? '' }));
+      // A comment runs nothing: only code may name what a run executed.
+      const code = (t) => t.replace(/^\s*(#|\/\/|\/?\*).*$/gm, '');
+      const read = named.map((f) => ({ f, text: code(textAt(f, r.head_sha) ?? '') }));
       corpus.set(r.id, {
         isolated: !!wf && !NOT_ISOLATED.test(wf),
-        text: [wf, ...read.map((x) => x.text)].join('\n'),
-        scripts: [wf, ...read.filter((x) => !isTest(x.f)).map((x) => x.text)].join('\n'),
+        text: [code(wf), ...read.map((x) => x.text)].join('\n'),
+        scripts: [code(wf), ...read.filter((x) => !isTest(x.f)).map((x) => x.text)].join('\n'),
       });
     }
     return corpus.get(r.id);
