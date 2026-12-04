@@ -1172,6 +1172,42 @@ async function staleReady(): Promise<void> {
  * The engineering execution failures the engineering cycle reported into failure memory (failure_events, cycle
  * ENGINEERING): one line per operation and kind, then the newest 40 rows. Read-only.
  */
+async function grantHolds(): Promise<void> {
+  /*
+   * What occupies each research grant's at-once slots (glass ball 2, 2026-12-04). Goal research rounds close
+   * ABANDONED when their idea never launches "behind a full research grant"; this reads what the grant is full of:
+   * the live MISSION holds, by the state of the mission holding each, its age, and what it waits on.
+   * Read-only.
+   */
+  const now = new Date().toISOString();
+  const goals = await getDb().all<{ id: string; project_id: string; name: string; max_concurrent: number; live: number }>(
+    `SELECT g.id AS id, g.project_id AS project_id, g.name AS name, g.max_concurrent AS max_concurrent,
+            (SELECT COUNT(*) FROM russell_budget_reservations r WHERE r.goal_id = g.id AND r.kind = 'MISSION' AND r.state = 'HELD' AND r.expires_at > ?) AS live
+       FROM russell_goals g ORDER BY live DESC`,
+    [now],
+  );
+  console.log(`DIAGNOSE: grant-holds at ${now}`);
+  for (const g of goals.filter((x) => Number(x.live) > 0 || Number(x.max_concurrent) > 0).slice(0, 12)) {
+    console.log(`  grant ${g.id} (${g.name.slice(0, 60)}) project ${g.project_id}: live ${g.live} / cap ${g.max_concurrent}`);
+    const rows = await getDb().all<{ state: string; waiting_on: string | null; n: number; oldest: string; newest: string; expires_min: string; expires_max: string }>(
+      `SELECT COALESCE(m.state, '(no mission)') AS state, SUBSTR(COALESCE(m.waiting_on, ''), 1, 80) AS waiting_on, COUNT(*) AS n,
+              MIN(r.created_at) AS oldest, MAX(r.created_at) AS newest, MIN(r.expires_at) AS expires_min, MAX(r.expires_at) AS expires_max
+         FROM russell_budget_reservations r
+         LEFT JOIN russell_missions m ON m.reservation_id = r.id
+        WHERE r.goal_id = ? AND r.kind = 'MISSION' AND r.state = 'HELD' AND r.expires_at > ?
+        GROUP BY COALESCE(m.state, '(no mission)'), SUBSTR(COALESCE(m.waiting_on, ''), 1, 80)
+        ORDER BY n DESC`,
+      [g.id, now],
+    );
+    for (const r of rows) console.log(`    ${String(r.n).padStart(4)}  mission ${r.state}${r.waiting_on ? ` waiting on "${r.waiting_on}"` : ''}; held since ${r.oldest}..${r.newest}; expires ${r.expires_min}..${r.expires_max}`);
+  }
+  const rounds = await getDb().all<{ state: string; n: number }>(
+    `SELECT state AS state, COUNT(*) AS n FROM cash_discovery_rounds WHERE opened_at >= ? GROUP BY state`,
+    [new Date(Date.now() - 7 * 86_400_000).toISOString()],
+  ).catch(() => []);
+  console.log(`  discovery rounds opened in 7 days: ${rounds.map((r) => `${r.state} ${r.n}`).join(', ') || 'none'}`);
+}
+
 async function engineeringFailures(): Promise<void> {
   const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
   const rows = await getDb().all<{ operation: string | null; kind: string; n: number | string; last: string }>(
@@ -1211,6 +1247,7 @@ async function main(): Promise<void> {
     else if (command === 'execution-check') await executionCheck();
     else if (command === 'stale-ready') await staleReady();
     else if (command === 'engineering-failures') await engineeringFailures();
+    else if (command === 'grant-holds') await grantHolds();
     else throw new Error('usage: diagnose-readings.ts query-times|fragment-failures|operator-runs|free-lane-yield|bin-gates <bin>');
   } finally {
     await closeDatabase();
