@@ -1,3 +1,4 @@
+import { classifyInfraFailure } from '../../db/infra.ts';
 import type { GoalContract } from '../../domain/sessionPlanning.ts';
 /**
  * Whether Brain may recommend a plan for a goal — an evidence gate, not an
@@ -7045,7 +7046,7 @@ export async function advanceGoalPlans(
    * pressure, so planning keeps progressing one goal at a time instead of being
    * shed (pressure.ts, `throttleUnderPressure`). Outcomes are still recorded.
    */
-  options: { maxReads?: number } = {},
+  options: { maxReads?: number; /** Tests only: the plan read, in place of `readGoalPlan`. */ readPlan?: typeof readGoalPlan } = {},
 ): Promise<{ read: number; outcomes: number; asked: number; constructed: number; researched: number; busy: boolean; onEvidence: number; resumed: number }> {
   /*
    * Least recently read first, and a goal never read before all of them.
@@ -7104,6 +7105,7 @@ export async function advanceGoalPlans(
   let constructed = 0;
   let researched = 0;
   let busy = false;
+  const failed: string[] = [];
   let onEvidence = 0;
   let resumed = 0;
   if (options.maxReads !== undefined) {
@@ -7209,7 +7211,7 @@ export async function advanceGoalPlans(
     const before = inputs ?? (await fingerprint());
     let reading: PlanReading | null;
     try {
-      reading = await readGoalPlan({ goalId: id, now, persist: true });
+      reading = await (options.readPlan ?? readGoalPlan)({ goalId: id, now, persist: true });
       read += 1;
       lastReadAt.set(id, now.getTime());
       if (due === 'EVIDENCE') onEvidence += 1;
@@ -7231,7 +7233,21 @@ export async function advanceGoalPlans(
         busy = true;
         continue;
       }
-      throw error;
+      /*
+       * One goal's failed read is that goal's, not every goal's (production 2026-12-04: no goal had a plan
+       * recomputed after 10:26Z, and wst_2e937999's stored plan stood at 06:07Z while its live read concluded
+       * otherwise). Rethrowing here ended the pass at the failing goal, and because the pass orders goals by their
+       * last stored reading — which a failed read never moves — the same goal headed the next pass and every goal
+       * behind it starved. A database that cannot answer still ends the pass; anything else is recorded on the goal
+       * (GOAL_PLAN_DEGRADED), the goal yields its turn for a refresh interval, counts against this pass's read
+       * cap, and the pass goes on. The failures are reported once the other goals have been read.
+       */
+      if (DATABASE_DOWN.has(classifyInfraFailure(error) ?? '')) throw error;
+      read += 1;
+      lastReadAt.set(id, now.getTime());
+      failed.push(`${id}: ${errorText(error).slice(0, 200)}`);
+      if (projectId) await recordDegraded(id, projectId, [`plan read: ${errorText(error)}`]).catch(() => 0);
+      continue;
     }
     if (reading) lastReadings.set(id, reading);
     else lastReadings.delete(id);
@@ -7290,5 +7306,10 @@ export async function advanceGoalPlans(
     const after = await fingerprint();
     if (after !== null) lastInputs.set(id, before !== null ? inputsTakenOver(before, after) : after);
   }
+  // Still a pass failure on the Russell cycle row, now after every other goal was read rather than instead of it.
+  if (failed.length > 0) throw new Error(`goal plan read failed for ${failed.length} goal(s): ${failed.join(' | ')}`.slice(0, 1000));
   return { read, outcomes, asked, constructed, researched, busy, onEvidence, resumed };
 }
+
+/** The infrastructure failures that mean the database itself cannot answer, so no other goal's read can either. */
+const DATABASE_DOWN = new Set<string>(['DATABASE_UNAVAILABLE', 'CONNECTION_LOST', 'POOLER_REFUSED']);
