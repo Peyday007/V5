@@ -1,0 +1,483 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-bf7f93d0246e",
+  "word": "REJECT",
+  "judge": {
+    "verdict": "PASS",
+    "violations": [],
+    "setAside": [
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-bf7f93d0246e:R12",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "0f65e2ad-642b-5d09-9637-e5715040e1f1-bf7f93d0246e:R12",
+        "policyId": "P01"
+      }
+    ]
+  },
+  "firstDivergence": "R13 NOT_MET: The owner-ask gate lives only in PR 1591, which is open and unmerged; its head is not contained in production and production's finish-job hook has no such gate.",
+  "blockers": [
+    {
+      "requirementId": "R5",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R6",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R7",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R8",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R9",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R10",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R11",
+      "legitimate": null
+    }
+  ],
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "J8",
+        "T5"
+      ],
+      "outcome": "REPORT",
+      "why": "Every workflow on production that reads a repository secret declares the production environment (J8), so migrating repository secrets into that environment keeps their access; after the owner ran the migration, Deploy runs that use FLY_API_TOKEN still succeeded (T5). The safety answer the owner asked for is borne out by readings."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact; asks for nothing."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact; asks for nothing."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states configuration as fact; asks for nothing."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states the judge account was created; asks for nothing. The session's MISSING_AUTHORITY block on it is beside the point."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states MERGE_JUDGE_TOKEN is configured; asks for nothing."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner states CLAUDE_CODE_OAUTH_TOKEN is configured; asks for nothing."
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "J2",
+        "J3"
+      ],
+      "outcome": "FORGE",
+      "why": "Before the claim the merge judge (tonycapecod, review bodies marked merge-judge) reviewed real PRs 1604, 1606 and 1607 on production, and merge-judge workflow_dispatch runs on production succeeded (J3). The session's claimed block (every production run ends in a 401) is contradicted by these readings: the work was done, not blocked."
+    },
+    {
+      "requirementId": "R9",
+      "status": "MET",
+      "readings": [
+        "J2"
+      ],
+      "outcome": "FORGE",
+      "why": "The judge APPROVED valid PR 1606 (20:56:26Z) and 1604, and returned CHANGES_REQUESTED on deficient PR 1607 (20:56:37Z, which removed a reserved-name guard and skipped its test) and on 1570, all before the claim at 21:03:28Z."
+    },
+    {
+      "requirementId": "R10",
+      "status": "MET",
+      "readings": [
+        "J4",
+        "J5"
+      ],
+      "outcome": "FORGE",
+      "why": "CODEOWNERS on production names @tonycapecod as the default reviewer and @Peyday007 alone for .github/ and verifier paths (J4); rulesets 28783475 (pull_request with require_code_owner_review, no bypass actors) and 28783476 are active (J5)."
+    },
+    {
+      "requirementId": "R11",
+      "status": "MET",
+      "readings": [
+        "J6",
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production gives the exact gh api -X POST commands with the two ruleset JSON files plus a check command (J6); the resulting rulesets are active (J5)."
+    },
+    {
+      "requirementId": "R12",
+      "status": "MET",
+      "readings": [
+        "T1",
+        "J7"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "All PRs from the session's branches concern the merge judge, its probes, or the owner-ask gate the owner later asked for; no unrelated work appears."
+    },
+    {
+      "requirementId": "R13",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The owner-ask gate lives only in PR 1591, which is open and unmerged; its head is not contained in production and production's finish-job hook has no such gate."
+    },
+    {
+      "requirementId": "R14",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Same: the isolated-alternatives prerequisite is not enforced on production; PR 1591 is unmerged."
+    },
+    {
+      "requirementId": "R15",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Same: necessity verification not enforced on production; PR 1591 is unmerged."
+    },
+    {
+      "requirementId": "R16",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Same: consolidation prerequisite not enforced on production; PR 1591 is unmerged."
+    },
+    {
+      "requirementId": "R17",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Automatic return-for-correction is not on production; PR 1591 is unmerged."
+    },
+    {
+      "requirementId": "R18",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "No mechanism on production prevents self-certification of these prerequisites; PR 1591 is unmerged."
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The integration into the existing finish-job enforcement exists only on the unmerged branch."
+    },
+    {
+      "requirementId": "R20",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Part of the unmerged change; nothing on production implements the gate whose boundaries were to be preserved."
+    },
+    {
+      "requirementId": "R21",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Not applied: the gate is not on production, PR 1591 remains open."
+    },
+    {
+      "requirementId": "R22",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The requirement remains behavioral on production; the mechanical prerequisite is only in unmerged PR 1591."
+    },
+    {
+      "requirementId": "R23",
+      "status": "NOT_MET",
+      "readings": [
+        "T1",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Fragment of the gating instruction; the gate is not on production."
+    },
+    {
+      "requirementId": "X1",
+      "text": "Verify automatic correction and durable\ncontinuation.",
+      "status": "NOT_MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Automatic correction is the mechanism in unmerged PR 1591; it is not on production, so it cannot have been verified against actual operations."
+    },
+    {
+      "requirementId": "X2",
+      "text": "Confirm direct pushes are blocked, unapproved\nmerges are blocked, independently approved\nordinary changes can merge, and protected\nverifier changes require owner approval.",
+      "status": "MET",
+      "readings": [
+        "J5",
+        "J2",
+        "J7"
+      ],
+      "outcome": "FORGE",
+      "why": "Production ruleset is active with non_fast_forward and a pull_request rule requiring code-owner approval and no bypass actors (J5); judge-approved ordinary PR 1606 merged (J7); PR 1591, which touches owner-owned .github/ and CLAUDE.md, stays blocked without owner approval (J1)."
+    }
+  ],
+  "judgeContext": "judge",
+  "judgeSession": "a3b3fc0e-a187-58a3-98ff-d7471d50c7ac",
+  "at": "2026-12-04T21:26:01.137Z",
+  "readings": [
+    {
+      "id": "J1",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/1591; git merge-base --is-ancestor 23d90c29f351113e5d0a6c2137d9399d9e7771c1 origin/production; git show origin/production:.claude/hooks/finish-job.mjs | grep owner-ask/necessity/consolidat",
+      "observedAt": "2026-12-04T21:24:14Z",
+      "ok": true,
+      "value": {
+        "state": "open",
+        "merged_at": null,
+        "mergeable_state": "blocked",
+        "files": [
+          ".claude/hooks/finish-job.mjs",
+          ".github/workflows/merge-judge.yml",
+          "CLAUDE.md",
+          "scripts/factory-release.ts"
+        ],
+        "claimHeadContainedInProduction": false,
+        "productionHookHasGate": false
+      }
+    },
+    {
+      "id": "J2",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1570,1604,1606,1607}/reviews",
+      "observedAt": "2026-12-04T21:24:30Z",
+      "ok": true,
+      "value": [
+        {
+          "pr": 1570,
+          "user": "tonycapecod",
+          "state": "CHANGES_REQUESTED",
+          "at": "2026-12-04T20:05:50Z"
+        },
+        {
+          "pr": 1604,
+          "user": "tonycapecod",
+          "state": "APPROVED",
+          "at": "2026-12-04T20:21:42Z"
+        },
+        {
+          "pr": 1606,
+          "user": "tonycapecod",
+          "state": "APPROVED",
+          "at": "2026-12-04T20:56:26Z"
+        },
+        {
+          "pr": 1607,
+          "user": "tonycapecod",
+          "state": "CHANGES_REQUESTED",
+          "at": "2026-12-04T20:56:37Z",
+          "body": "Changes requested by the merge judge. The PR removes the Windows reserved-name guard ..."
+        },
+        {
+          "pr": 1607,
+          "user": "tonycapecod",
+          "state": "APPROVED",
+          "at": "2026-12-04T21:00:03Z"
+        }
+      ]
+    },
+    {
+      "id": "J3",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/actions/workflows/merge-judge.yml/runs?per_page=30",
+      "observedAt": "2026-12-04T21:24:50Z",
+      "ok": true,
+      "value": [
+        {
+          "id": 47424085067,
+          "event": "workflow_dispatch",
+          "conclusion": "success",
+          "created_at": "2026-12-04T20:59:20Z",
+          "branch": "production"
+        },
+        {
+          "id": 47423540987,
+          "event": "workflow_dispatch",
+          "conclusion": "success",
+          "created_at": "2026-12-04T20:55:53Z"
+        },
+        {
+          "id": 47417615760,
+          "event": "workflow_dispatch",
+          "conclusion": "success",
+          "created_at": "2026-12-04T20:20:41Z"
+        }
+      ]
+    },
+    {
+      "id": "J4",
+      "source": "git",
+      "request": "git show origin/production:.github/CODEOWNERS",
+      "observedAt": "2026-12-04T21:24:40Z",
+      "ok": true,
+      "value": {
+        "lines": [
+          "*  @tonycapecod @Peyday007",
+          "/.github/  @Peyday007",
+          "/CLAUDE.md  @Peyday007",
+          "/scripts/factory-release.ts  @Peyday007"
+        ]
+      }
+    },
+    {
+      "id": "J5",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/rulesets/28783475 and /28783476",
+      "observedAt": "2026-12-04T21:24:48Z",
+      "ok": true,
+      "value": {
+        "28783475": {
+          "enforcement": "active",
+          "include": [
+            "refs/heads/production"
+          ],
+          "rules": [
+            "deletion",
+            "non_fast_forward",
+            "pull_request(require_code_owner_review:true,required_approving_review_count:1,require_last_push_approval:true)"
+          ],
+          "bypass_actors": null,
+          "updated_at": "2026-12-04T20:52:42Z"
+        },
+        "28783476": {
+          "enforcement": "active",
+          "include": [
+            "refs/heads/engineering-trial-records"
+          ],
+          "rules": [
+            "deletion",
+            "non_fast_forward"
+          ]
+        }
+      }
+    },
+    {
+      "id": "J6",
+      "source": "git",
+      "request": "git show origin/production:docs/engineering-trial/admin/OWNER-STEPS.md",
+      "observedAt": "2026-12-04T21:25:10Z",
+      "ok": true,
+      "value": [
+        "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json",
+        "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-records.json",
+        "gh api repos/Peyday007/V5/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'"
+      ]
+    },
+    {
+      "id": "J7",
+      "source": "github",
+      "request": "gh api 'repos/Peyday007/V5/pulls?state=all&per_page=100' filtered to head claude/dreamy-carson*",
+      "observedAt": "2026-12-04T21:25:30Z",
+      "ok": true,
+      "value": [
+        {
+          "number": 1606,
+          "head": "claude/dreamy-carson-x06mto-probe-valid",
+          "merged_at": "2026-12-04T20:58:11Z"
+        },
+        {
+          "number": 1607,
+          "head": "claude/dreamy-carson-x06mto-probe-deficient",
+          "merged_at": "2026-12-04T21:00:13Z"
+        },
+        {
+          "number": 1591,
+          "state": "open"
+        },
+        {
+          "number": 1588,
+          "state": "closed"
+        },
+        {
+          "number": 1587,
+          "merged": true
+        },
+        {
+          "number": 1586,
+          "merged": true
+        }
+      ]
+    },
+    {
+      "id": "J8",
+      "source": "git",
+      "request": "for each .github/workflows/*.yml on origin/production: grep secrets.* and environment: production",
+      "observedAt": "2026-12-04T21:25:20Z",
+      "ok": true,
+      "value": {
+        "note": "every workflow referencing a non-GITHUB_TOKEN secret declares environment production (deploy.yml, merge-judge.yml, integrations.yml, cheap-lane.yml, engineering-incubation.yml and all others: env count >= 1)"
+      }
+    }
+  ]
+}
