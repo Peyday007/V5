@@ -42,21 +42,38 @@ async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]
     .filter((r) => parse(r.payload)['goalId'] === goalId)
     .map((r): MeterItem => ({ id: r.id, workType: r.work_type, state: r.state, createdAt: r.created_at, leasedAt: r.leased_at, completedAt: r.completed_at, attempts: n(r.attempt_count), workerId: r.worker_id, failure: r.failure_category }));
   // Every lease each item had, from the bin events: a claim, then the terminal, release or expiry that ended it.
-  const leases = await leaseHistory(items.map((i) => i.id));
+  const leases = await leaseHistory(items);
   return items.map((i) => (leases.has(i.id) ? { ...i, leases: leases.get(i.id)! } : i));
 }
 
-/** Lease history per work item (bin_events): each claim paired with the event that ended its lease, with held time. */
-export async function leaseHistory(ids: readonly string[]): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
+/** How far a lease event's time may precede its item's creation or follow its completion: clock skew, a late write. */
+const LEASE_EVENT_MARGIN_MS = 15 * 60_000;
+
+/**
+ * Lease history per work item (bin_events): each claim paired with the event that ended its lease, with held time.
+ *
+ * `bin_events` has no index on `work_item_id`, and a boot migration may not build one on it (§61), so the read is
+ * ranged on the `(event_type, at)` index by the batch's own lifetime: no lease of an item starts before the item was
+ * created, nor ends long after it completed. Unranged, it walked every claim and terminal Brain ever recorded once per
+ * batch — on production 2026-12-04 one call held a pool connection for over 106 s inside the goal pass.
+ */
+export async function leaseHistory(items: readonly Pick<MeterItem, 'id' | 'createdAt' | 'completedAt'>[]): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
   const out = new Map<string, NonNullable<MeterItem['leases']>>();
-  for (let at = 0; at < ids.length; at += 200) {
-    const batch = ids.slice(at, at + 200);
+  const ordered = [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (let at = 0; at < ordered.length; at += 200) {
+    const batch = ordered.slice(at, at + 200);
     if (!batch.length) continue;
+    const from = new Date(Date.parse(batch[0]!.createdAt) - LEASE_EVENT_MARGIN_MS).toISOString();
+    // An item not yet completed may still be leased: its batch is read to now.
+    const ends = batch.map((i) => (i.completedAt ? Date.parse(i.completedAt) : Number.POSITIVE_INFINITY));
+    const last = Math.max(...ends);
+    const until = Number.isFinite(last) ? new Date(last + LEASE_EVENT_MARGIN_MS).toISOString() : '9999';
     const rows = await getDb().all<{ work_item_id: string; event_type: string; at: string; lease_id: string | null; duration_ms: number | string | null; outcome: string | null }>(
       `SELECT work_item_id, event_type, at, lease_id, duration_ms, outcome FROM bin_events
-        WHERE work_item_id IN (${batch.map(() => '?').join(',')}) AND event_type IN ('BIN_ITEM_CLAIMED', 'BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED')
+        WHERE event_type IN ('BIN_ITEM_CLAIMED', 'BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED') AND at >= ? AND at <= ?
+          AND work_item_id IN (${batch.map(() => '?').join(',')})
         ORDER BY at`,
-      batch,
+      [from, until, ...batch.map((i) => i.id)],
     ).catch(() => []);
     const byItem = new Map<string, typeof rows>();
     for (const r of rows) byItem.set(r.work_item_id, [...(byItem.get(r.work_item_id) ?? []), r]);
