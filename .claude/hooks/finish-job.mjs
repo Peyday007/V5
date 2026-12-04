@@ -462,6 +462,11 @@ export function ownerRequestGate(l, g) {
   const open = gh(`repos/${g.slug}/pulls?head=${owner}:${encodeURIComponent(g.branch)}&state=open&per_page=10`);
   const pr = Array.isArray(open) ? open.find((p) => p.base?.ref === g.canonical) : null;
   if (!pr) return null;
+  // The forge's view of the pull request lags a push by seconds: judging that stale head would pass content nobody
+  // ran. The pull request must be this checkout's HEAD.
+  if (g.head && pr.head?.sha !== g.head) {
+    return { pr: pr.number, ok: false, detail: `RETURNED FOR CORRECTION — PR #${pr.number} is at ${String(pr.head?.sha).slice(0, 7)} on GitHub, not this branch's HEAD ${g.head.slice(0, 7)}: push it, or check again once GitHub has it` };
+  }
   const failures = [];
   const notes = [];
   const files = (ghAll(`repos/${g.slug}/pulls/${pr.number}/files`) ?? []).map((f) => f.filename);

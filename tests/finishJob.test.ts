@@ -743,6 +743,16 @@ esac
     expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
   });
 
+  it('a pull request GitHub still reports at an older head is not judged on that stale head', () => {
+    content('ok2', WF, 'same', 'blob-pr');
+    gh('branchruns', { workflow_runs: [harnessRun(801, 'ok2', 'success')] });
+    gh('prs', [{ number: 9, state: 'open', base: { ref: 'production' }, head: { ref: 'feat', sha: 'stale00' } }]);
+    cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'merge PR #9');
+    const gate = cli('owner-gate');
+    expect(gate.code).toBe(1);
+    expect(gate.out).toContain("not this branch's HEAD");
+  });
+
   it('an owner-only login or secret with no pull request awaiting the owner is still a legitimate block', () => {
     gh('prs', []);
     expect(cli('owner-gate').code).toBe(2);
