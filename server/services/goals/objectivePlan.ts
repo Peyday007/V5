@@ -87,6 +87,13 @@ export interface ObjectiveInterpretation {
   industry: string | null;
   geography: string | null;
   questions: string[];
+  /**
+   * Whether the objective is commercial — money to bring in, an industry, a
+   * limit before the first customer pays, or a sale in the words — so every
+   * strategy must name its commercial chain (buyer, price, volume, settlement,
+   * performer) or carry a finding for each link it does not.
+   */
+  commercial: boolean;
 }
 
 const WORD_NUMBERS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, twenty: 20 };
@@ -218,8 +225,12 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     industry: objectiveIndustry(text),
     geography: intent.geography ?? readGeography(text),
     questions,
+    commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text),
   };
 }
+
+/** Words that put a sale in the objective: someone is to pay for something. */
+const SELLS = /\b(?:sell\w*|resell\w*|resale|broker\w*|flip\w*|customers?|clients?|buyers?|revenue|profit\w*|earn\w*|income|paid|commission\w*|grants?)\b/i;
 
 /** "$1,500 in 14 days": the amount the words say is to be brought in, as an observable result. */
 function amountMeasure(reading: ReturnType<typeof readObjective>, deadline: ObjectiveConstraint | null): string {
@@ -246,6 +257,24 @@ export interface StrategyAssumption {
   source: string | null;
 }
 
+/**
+ * The commercial chain a strategy's money moves along: who pays, what, how
+ * many, how the payment reaches the owner, and who does the work. A link the
+ * model did not state is null — a finding and a question, never a default.
+ */
+export interface StrategyEconomics {
+  buyer: string | null;
+  priceUsd: { low: number; high: number } | null;
+  volume: { low: number; high: number; unit: string } | null;
+  settlement: string | null;
+  performer: string | null;
+  /** What is spent before the first customer pays; read against a SPEND_BEFORE_PAYMENT limit. */
+  spendBeforePaymentUsd: { low: number; high: number } | null;
+}
+
+export const COMMERCIAL_LINKS = ['buyer', 'price', 'volume', 'settlement', 'performer'] as const;
+export type CommercialLink = (typeof COMMERCIAL_LINKS)[number];
+
 export interface ObjectiveStrategy {
   key: string;
   name: string;
@@ -259,9 +288,11 @@ export interface ObjectiveStrategy {
   assumptions: StrategyAssumption[];
   wouldChange: string[];
   killCriteria: string[];
+  /** Absent on a strategy the model gave no chain for: every link is then missing. */
+  economics?: StrategyEconomics;
 }
 
-export const FINDING_KINDS = ['UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'OTHER'] as const;
+export const FINDING_KINDS = ['UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'MISSING_COMMERCIAL_LINK', 'OTHER'] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export const SEVERITIES = ['CRITICAL', 'MAJOR', 'MINOR'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -327,6 +358,17 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     assumptions.push({ statement, basis: cited ? 'EVIDENCE' : 'ASSUMPTION', source: cited ? source : null });
   }
   if (steps.length === 0 || assumptions.length === 0) return null;
+  // The chain is optional in shape: a missing link is a finding (`codeFindings`), never a refused answer.
+  const e = r['economics'] as Record<string, unknown> | null | undefined;
+  const volume = range(e?.['volume']);
+  const economics: StrategyEconomics = {
+    buyer: str(e?.['buyer'], 200) || null,
+    priceUsd: range(e?.['priceUsd']),
+    volume: volume ? { ...volume, unit: str((e?.['volume'] as Record<string, unknown>)['unit'], 80) || 'sales' } : null,
+    settlement: str(e?.['settlement'], 200) || null,
+    performer: str(e?.['performer'], 200) || null,
+    spendBeforePaymentUsd: range(e?.['spendBeforePaymentUsd']),
+  };
   return {
     key,
     name,
@@ -340,8 +382,33 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     assumptions,
     wouldChange: strList(r['wouldChange']),
     killCriteria,
+    economics,
   };
 }
+
+/** The links of a strategy's commercial chain it does not state. A zero price or volume is not a chain. */
+export function missingLinks(s: ObjectiveStrategy): CommercialLink[] {
+  const e = s.economics;
+  const has: Record<CommercialLink, boolean> = {
+    buyer: !!e?.buyer,
+    price: !!e?.priceUsd && e.priceUsd.high > 0,
+    volume: !!e?.volume && e.volume.high > 0,
+    settlement: !!e?.settlement,
+    performer: !!e?.performer,
+  };
+  return COMMERCIAL_LINKS.filter((link) => !has[link]);
+}
+
+const LINK_QUESTION: Record<CommercialLink, string> = {
+  buyer: 'who is the named buyer that pays, and what shows they will',
+  price: 'what price does a buyer actually pay per sale, on what evidence',
+  volume: 'how many sales can close within the deadline, on what evidence',
+  settlement: 'how and when does the buyer’s payment settle to the owner',
+  performer: 'who does the work, and is it someone other than the owner where the owner said so',
+};
+
+/** The research question a missing link becomes: the questions `decideObjective` already carries. */
+export const linkQuestion = (s: ObjectiveStrategy, link: CommercialLink): string => `${s.name}: ${LINK_QUESTION[link]}? (its commercial chain states no ${link})`;
 
 const words = (text: string): Set<string> =>
   new Set(text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w.length > 3));
@@ -402,12 +469,37 @@ export function parseCritique(text: string, keys: ReadonlySet<string>, constrain
   return { findings, refused };
 }
 
-/** What code can check itself: the stated budget and deadline, and the order of the steps. */
+/**
+ * What code can check itself: the stated budget, spend-before-payment limit and
+ * deadline, the order of the steps, and — on a commercial objective — that the
+ * strategy names every link of its commercial chain.
+ */
 export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretation): CritiqueFinding[] {
   const out: CritiqueFinding[] = [];
+  const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
   for (const c of interp.constraints) {
     if (c.kind === 'BUDGET' && c.value !== null && s.costUsd.low > c.value)
       out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `its lowest cost, $${Math.round(s.costUsd.low).toLocaleString('en-US')}, exceeds the stated budget (${c.statement})`, constraint: c.id, by: 'CODE' });
+    else if (c.kind === 'BUDGET' && c.value !== null && s.costUsd.high > c.value)
+      out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'MAJOR', detail: `its cost reaches ${usd(s.costUsd.high)}, above the stated budget (${c.statement})`, constraint: c.id, by: 'CODE' });
+    if (c.kind === 'SPEND_BEFORE_PAYMENT' && c.value !== null) {
+      // The limit holds only until the first payment, so it is read against what the strategy spends before one — never its total cost.
+      const before = s.economics?.spendBeforePaymentUsd ?? null;
+      if (before && before.low > c.value)
+        out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `it spends at least ${usd(before.low)} before the first customer pays, above the limit (${c.statement})`, constraint: c.id, by: 'CODE' });
+      else if (before && before.high > c.value)
+        out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'MAJOR', detail: `it may spend up to ${usd(before.high)} before the first customer pays, above the limit (${c.statement})`, constraint: c.id, by: 'CODE' });
+      else if (!before)
+        // Unstated is an unknown, never read as within the limit (invariant 39); not a breach either, so it names no constraint.
+        out.push({
+          strategy: s.key,
+          kind: 'UNSUPPORTED_ASSUMPTION',
+          severity: 'MAJOR',
+          detail: `it does not state what it spends before the first customer pays, so the limit (${c.statement}) is unchecked${s.costUsd.high > c.value ? `; its cost reaches ${usd(s.costUsd.high)}` : ''}`,
+          constraint: null,
+          by: 'CODE',
+        });
+    }
     if (c.kind === 'DEADLINE' && c.value !== null && s.timeDays.low > c.value)
       out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
     if (c.kind === 'EXCLUSION' && c.excludes) {
@@ -433,6 +525,10 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
       }
   }
   if (done.size < s.steps.length) out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: 'its steps depend on each other in a cycle, so no order can do them', constraint: null, by: 'CODE' });
+  // A commercial strategy with no buyer, price, volume, settlement or performer is model text, not a plan: one MAJOR finding per missing link.
+  if (interp.commercial)
+    for (const link of missingLinks(s))
+      out.push({ strategy: s.key, kind: 'MISSING_COMMERCIAL_LINK', severity: 'MAJOR', detail: `its commercial chain names no ${link}: ${LINK_QUESTION[link]} is unanswered`, constraint: null, by: 'CODE' });
   return out;
 }
 
@@ -507,6 +603,10 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   const reasons = [
     `${survivors.length} of ${judged.length} strategies survived critique with no critical finding; ${best.j.strategy.key} "${best.j.strategy.name}" ranks first (${best.majors} major finding(s), ${Math.round(best.share * 100)}% of its assumptions unsupported by Brain's rows).`,
   ];
+  // Each link of the leading strategy's commercial chain it does not name is a question the plan carries, first.
+  const gaps = interp.commercial ? missingLinks(best.j.strategy) : [];
+  if (gaps.length) reasons.push(`The leading strategy's commercial chain names no ${gaps.join(', ')}; each is a question before it can be executed.`);
+  const chainQuestions = gaps.map((link) => linkQuestion(best.j.strategy, link));
   if (best.share > 0.5) {
     reasons.push('The leading strategy rests mainly on assumptions, so the plan is not ready until they are decided.');
     return {
@@ -516,6 +616,7 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
       reasons,
       questions: dedupe([
         ...interp.questions,
+        ...chainQuestions,
         ...best.j.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => `Is it true that ${a.statement.replace(/[.?]+$/, '')}?`),
         ...best.j.strategy.wouldChange,
         ...extraQuestions,
@@ -525,9 +626,9 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   }
   if (!interp.successMeasure) {
     reasons.push('No success measure is stated, so the plan cannot be judged ready (invariant 39).');
-    return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...extraQuestions]), failedConstraint: null };
+    return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
-  return { verdict: 'PLAN_READY', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe(extraQuestions), failedConstraint: null };
+  return { verdict: 'PLAN_READY', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -570,7 +671,9 @@ const STRATEGY_SHAPE =
   '"steps":[{"id":"1","action":"...","dependsOn":["<earlier step id>"],"days":<number>}],"resources":["..."],' +
   '"timeDays":{"low":<n>,"high":<n>},"costUsd":{"low":<n>,"high":<n>},"risks":["..."],' +
   '"assumptions":[{"statement":"...","basis":"EVIDENCE|ASSUMPTION","source":"<one of the source refs, only for EVIDENCE>"}],' +
-  '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"]}';
+  '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"],' +
+  '"economics":{"buyer":"who pays (a named kind of buyer)","priceUsd":{"low":<n>,"high":<n>},"volume":{"low":<n>,"high":<n>,"unit":"sales within the deadline"},' +
+  '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>}}}';
 
 export interface ObjectiveEvidence {
   ref: string;
@@ -595,6 +698,7 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
     '',
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
+    interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, and what is spent before the first customer pays. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
     `Reply exactly: {"strategies":[${STRATEGY_SHAPE}]}`,
   ]
     .filter(Boolean)
@@ -606,7 +710,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     ...briefLines(interp, evidence),
     '',
     'Strategies to attack (key | JSON):',
-    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources })}`),
+    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
     '',
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     'Reply exactly: {"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}',
