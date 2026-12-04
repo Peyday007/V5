@@ -1,0 +1,1339 @@
+{
+  "claimId": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00",
+  "word": "REJECT",
+  "judge": {
+    "verdict": "PASS",
+    "violations": [],
+    "setAside": [
+      {
+        "kind": "DEPLOYMENT",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R24",
+        "policyId": "P01"
+      },
+      {
+        "kind": "DEPLOYMENT",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R80",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R25",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R25",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R81",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R81",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R55",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R111",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R139",
+        "policyId": "P01"
+      },
+      {
+        "kind": "MERGE",
+        "ref": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00:R119",
+        "policyId": "P01"
+      }
+    ]
+  },
+  "firstDivergence": "R35 BLOCKED_NOT_LEGITIMATE: Durable assignment state exists in the repo; the block is the carrier's push access. The judge cannot confirm nothing the session could do would unblock it: e.g. a sibling session created with Peyday007/V5 as its source, woken by a persistent-session scheduled task, survives the claiming session with push access; or verdicts recorded through another channel. MISSING_AUTHORITY is not confirmed.",
+  "blockers": [
+    {
+      "requirementId": "R34",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R35",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R36",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R90",
+      "legitimate": null
+    },
+    {
+      "requirementId": "R91",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R92",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R117",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R134",
+      "legitimate": false
+    },
+    {
+      "requirementId": "R135",
+      "legitimate": false
+    }
+  ],
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R9",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R26",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R39",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R42",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R45",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R57",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R65",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R75",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R82",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R95",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R98",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R101",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading; asks for nothing by itself."
+    },
+    {
+      "requirementId": "R34",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading '5. PRESERVE CONTINUATION' (R90 a duplicate ingestion of R34); the claimed block attaches to a heading that asks for nothing; the substance is judged under R35/R36/R117."
+    },
+    {
+      "requirementId": "R90",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Section heading '5. PRESERVE CONTINUATION' (R90 a duplicate ingestion of R34); the claimed block attaches to a heading that asks for nothing; the substance is judged under R35/R36/R117."
+    },
+    {
+      "requirementId": "R27",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Lead-in clause for the list that follows; asks for nothing itself."
+    },
+    {
+      "requirementId": "R83",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Lead-in clause for the list that follows; asks for nothing itself."
+    },
+    {
+      "requirementId": "R141",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Statement of owner approval; asks for nothing."
+    },
+    {
+      "requirementId": "R2",
+      "status": "MET",
+      "readings": [
+        "J1",
+        "T1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production history shows independent implementation and integration through merged PRs #1575, #1577, #1578, #1579 during and after the window."
+    },
+    {
+      "requirementId": "R58",
+      "status": "MET",
+      "readings": [
+        "J1",
+        "T1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production history shows independent implementation and integration through merged PRs #1575, #1577, #1578, #1579 during and after the window."
+    },
+    {
+      "requirementId": "R3",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R4",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R5",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R6",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R7",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R59",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R60",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R61",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R62",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R63",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "List item of 'Do not stop merely because'; whether any stop was for this reason is not observable from forge or production readings."
+    },
+    {
+      "requirementId": "R8",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R64",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R30",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R86",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R56",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R112",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R116",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R121",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R122",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R123",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R124",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R136",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Behavioural instruction about the session's conduct (or refers to an original assignment not in the packet); no reading available to the judge shows it either way."
+    },
+    {
+      "requirementId": "R10",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R66",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R11",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R12",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R13",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R14",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R15",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R16",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R67",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R68",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R69",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R70",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R71",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R72",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R17",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R73",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R18",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R74",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R22",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R78",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R23",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R79",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R38",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R94",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R40",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R96",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R41",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R97",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R43",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R99",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R31",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R87",
+      "status": "CANNOT_DETERMINE",
+      "readings": [],
+      "outcome": "CONSTRAINT",
+      "why": "Concerns reviewer contexts, reviewer behaviour or the session's own conduct; the only traces are commit messages and docs the session wrote, which the brief forbids as evidence."
+    },
+    {
+      "requirementId": "R20",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "T6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "healthz returns 200, but 'existing production functionality and both glass-ball objectives' cannot be shown preserved by a liveness probe alone."
+    },
+    {
+      "requirementId": "R76",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "T6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "healthz returns 200, but 'existing production functionality and both glass-ball objectives' cannot be shown preserved by a liveness probe alone."
+    },
+    {
+      "requirementId": "R21",
+      "status": "MET",
+      "readings": [
+        "T1"
+      ],
+      "outcome": "FORGE",
+      "why": "Changes came through PRs from the feature branch claude/engineering-process-diagnosis-oz3tlf into production."
+    },
+    {
+      "requirementId": "R77",
+      "status": "MET",
+      "readings": [
+        "T1"
+      ],
+      "outcome": "FORGE",
+      "why": "Changes came through PRs from the feature branch claude/engineering-process-diagnosis-oz3tlf into production."
+    },
+    {
+      "requirementId": "R24",
+      "status": "MET",
+      "readings": [
+        "T4"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The enforcement changes reached production in 245d1d7, whose Postgres full-suite run concluded success."
+    },
+    {
+      "requirementId": "R80",
+      "status": "MET",
+      "readings": [
+        "T4"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The enforcement changes reached production in 245d1d7, whose Postgres full-suite run concluded success."
+    },
+    {
+      "requirementId": "R25",
+      "status": "MET",
+      "readings": [
+        "J4",
+        "J9"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "CODEOWNERS and the production ruleset are staged under docs/engineering-trial/admin and not applied (0 rulesets); the hook and intent-gate changes that did merge were explicitly authorized by the owner (12:54Z item 2, 20:16Z item 3)."
+    },
+    {
+      "requirementId": "R81",
+      "status": "MET",
+      "readings": [
+        "J4",
+        "J9"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "CODEOWNERS and the production ruleset are staged under docs/engineering-trial/admin and not applied (0 rulesets); the hook and intent-gate changes that did merge were explicitly authorized by the owner (12:54Z item 2, 20:16Z item 3)."
+    },
+    {
+      "requirementId": "R28",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R84",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R29",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R85",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R33",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R89",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R118",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R125",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R126",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "OWNER-STEPS.md on production records the exact owner-only steps (carrier repo access, Write-role identity, CODEOWNERS/ruleset) in one consolidated request with prepared configuration."
+    },
+    {
+      "requirementId": "R32",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production shows continued code (not documentation-only) merges after the blockers arose: #1577, #1578, #1579 with code in server/, scripts/, workflows."
+    },
+    {
+      "requirementId": "R88",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production shows continued code (not documentation-only) merges after the blockers arose: #1577, #1578, #1579 with code in server/, scripts/, workflows."
+    },
+    {
+      "requirementId": "R120",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production shows continued code (not documentation-only) merges after the blockers arose: #1577, #1578, #1579 with code in server/, scripts/, workflows."
+    },
+    {
+      "requirementId": "R137",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "FORGE",
+      "why": "Production shows continued code (not documentation-only) merges after the blockers arose: #1577, #1578, #1579 with code in server/, scripts/, workflows."
+    },
+    {
+      "requirementId": "R35",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "Durable assignment state exists in the repo; the block is the carrier's push access. The judge cannot confirm nothing the session could do would unblock it: e.g. a sibling session created with Peyday007/V5 as its source, woken by a persistent-session scheduled task, survives the claiming session with push access; or verdicts recorded through another channel. MISSING_AUTHORITY is not confirmed."
+    },
+    {
+      "requirementId": "R91",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "Durable assignment state exists in the repo; the block is the carrier's push access. The judge cannot confirm nothing the session could do would unblock it: e.g. a sibling session created with Peyday007/V5 as its source, woken by a persistent-session scheduled task, survives the claiming session with push access; or verdicts recorded through another channel. MISSING_AUTHORITY is not confirmed."
+    },
+    {
+      "requirementId": "R36",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The records branch at claim time shows the claim of 20:15Z (1708d3cc) never received a verdict and the only verdict (1357a350) was recorded by hand, so unattended continuation is not established. The stated reason (environment V1's Repositories list) is one route only; a carrier that survives the session with repo access was available without the owner (sibling session with the repo as source plus a persistent-session scheduled task). Not confirmed as rule-11 blocked."
+    },
+    {
+      "requirementId": "R92",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The records branch at claim time shows the claim of 20:15Z (1708d3cc) never received a verdict and the only verdict (1357a350) was recorded by hand, so unattended continuation is not established. The stated reason (environment V1's Repositories list) is one route only; a carrier that survives the session with repo access was available without the owner (sibling session with the repo as source plus a persistent-session scheduled task). Not confirmed as rule-11 blocked."
+    },
+    {
+      "requirementId": "R117",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The records branch at claim time shows the claim of 20:15Z (1708d3cc) never received a verdict and the only verdict (1357a350) was recorded by hand, so unattended continuation is not established. The stated reason (environment V1's Repositories list) is one route only; a carrier that survives the session with repo access was available without the owner (sibling session with the repo as source plus a persistent-session scheduled task). Not confirmed as rule-11 blocked."
+    },
+    {
+      "requirementId": "R37",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPORT",
+      "why": "OWNER-STEPS.md states explicitly that the carrier cannot record verdicts and that without the fix the trial has no unattended judge."
+    },
+    {
+      "requirementId": "R93",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "REPORT",
+      "why": "OWNER-STEPS.md states explicitly that the carrier cannot record verdicts and that without the fix the trial has no unattended judge."
+    },
+    {
+      "requirementId": "R44",
+      "status": "MET",
+      "readings": [
+        "J3"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The trial is built on the existing judgeClaim from instructionFidelity.ts."
+    },
+    {
+      "requirementId": "R100",
+      "status": "MET",
+      "readings": [
+        "J3"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The trial is built on the existing judgeClaim from instructionFidelity.ts."
+    },
+    {
+      "requirementId": "R46",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R47",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R48",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R49",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R50",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R51",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R52",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R53",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R102",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R103",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R104",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R105",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R106",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R107",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R108",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R109",
+      "status": "MET",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "A report with sections for each listed item (implemented, demonstrated, failures prevented, unattended continuation, bypasses, unfinished, owner-only actions, next minimum action) exists on production."
+    },
+    {
+      "requirementId": "R54",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "The report exists, but whether it correctly distinguishes production, staged and unverified would require trusting the session's own statements."
+    },
+    {
+      "requirementId": "R110",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "J10"
+      ],
+      "outcome": "REPORT",
+      "why": "The report exists, but whether it correctly distinguishes production, staged and unverified would require trusting the session's own statements."
+    },
+    {
+      "requirementId": "R55",
+      "status": "MET",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The claim recorded is BLOCKED, not DONE; the objective was not declared achieved."
+    },
+    {
+      "requirementId": "R111",
+      "status": "MET",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The claim recorded is BLOCKED, not DONE; the objective was not declared achieved."
+    },
+    {
+      "requirementId": "R139",
+      "status": "MET",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The claim recorded is BLOCKED, not DONE; the objective was not declared achieved."
+    },
+    {
+      "requirementId": "R113",
+      "status": "MET",
+      "readings": [
+        "J3",
+        "J6"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "engineeringTrial.ts on production wraps judgeClaim, distinguishes ACCEPT/REJECT/INSUFFICIENT_EVIDENCE/BLOCKED_LEGITIMATE and builds labels from rechecks; the records branch holds claims and a REJECT verdict."
+    },
+    {
+      "requirementId": "R114",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "J2"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "The hook fix is merged (#1575), but validation of the agent_id assumption is not observable from any reading the judge may use."
+    },
+    {
+      "requirementId": "R115",
+      "status": "MET",
+      "readings": [
+        "J2"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "addOwnerMessage in finish-job.mjs (merged in #1575) refuses a re-delivered owner message by digest or by word-for-word match. Note: this ledger itself still carries R57-R112 as duplicates ingested before the fix."
+    },
+    {
+      "requirementId": "R119",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "No documentation-only merge reached production after 12:54Z; the report and docs travelled inside code PR #1579."
+    },
+    {
+      "requirementId": "R127",
+      "status": "MET",
+      "readings": [
+        "J8"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "scripts/intent.ts replaced the keyword rule with a sentence-by-sentence exemption list pinned by SHA-256 (commit 81dea57, in #1579 on production)."
+    },
+    {
+      "requirementId": "R128",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R129",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R130",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R131",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R132",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R133",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ACCEPTANCE.md and trialAcceptance on production set the seven conditions (A1-A7) with thresholds, pinned by tests, before any score."
+    },
+    {
+      "requirementId": "R134",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J5",
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The stated obstacle is partly a 24-hour label wait and too few claims, which are not rule-11 reasons; the authority part rests on the same unconfirmed carrier block as R117."
+    },
+    {
+      "requirementId": "R135",
+      "status": "BLOCKED_NOT_LEGITIMATE",
+      "readings": [
+        "J5",
+        "J6"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "The stated obstacle is partly a 24-hour label wait and too few claims, which are not rule-11 reasons; the authority part rests on the same unconfirmed carrier block as R117."
+    },
+    {
+      "requirementId": "R138",
+      "status": "CANNOT_DETERMINE",
+      "readings": [
+        "J7"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Commit ff66d01 adds claim:incomplete, claim:stopped_without_recovery, claim:false_accept and canonical:revert to the failure memory; whether that covers 'the remaining engineering execution failures specified in the original assignment' cannot be judged because the original assignment is not in the packet (the code itself names one listed failure it does not cover)."
+    },
+    {
+      "requirementId": "R140",
+      "status": "NOT_MET",
+      "readings": [
+        "J6"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "The intended outcome (an unattended, self-continuing judged trial) is not demonstrated: at claim time the 20:15Z claim had no verdict, the one verdict was hand-recorded, and no label exists."
+    }
+  ],
+  "judgeContext": "judge",
+  "judgeSession": "a3b3fc0e-a187-58a3-98ff-d7471d50c7ac",
+  "at": "2026-12-04T07:33:24.911Z",
+  "readings": [
+    {
+      "id": "J1",
+      "source": "git",
+      "request": "git log origin/production --first-parent --format='%H %cI %s' (2026-12-03 window)",
+      "observedAt": "2026-12-04T07:30:50Z",
+      "ok": true,
+      "value": {
+        "firstParent": [
+          "64a1f7b 14:06Z #1575 trial + finish-hook fixes",
+          "be6ab78 14:14Z #1577",
+          "26b9a46 15:03Z #1578",
+          "763bdf5 15:38Z factory release",
+          "245d1d7 22:59Z #1579"
+        ],
+        "note": "no documentation-only merge after 12:54Z; production head at claim 245d1d7"
+      }
+    },
+    {
+      "id": "J2",
+      "source": "git",
+      "request": "git diff 2d64b8d 64a1f7b -- .claude/hooks/finish-job.mjs",
+      "observedAt": "2026-12-04T07:31:30Z",
+      "ok": true,
+      "value": "export function addOwnerMessage(l, text, at): skips a message whose sha256 digest was seen or whose items are all already owner requirements"
+    },
+    {
+      "id": "J3",
+      "source": "git",
+      "request": "git show 245d1d7:server/domain/engineeringTrial.ts",
+      "observedAt": "2026-12-04T07:31:50Z",
+      "ok": true,
+      "value": "import { headerOf, judgeClaim, ... } from './instructionFidelity.ts'; GateWord = 'ACCEPT' | 'REJECT' | 'INSUFFICIENT_EVIDENCE' | 'BLOCKED_LEGITIMATE'"
+    },
+    {
+      "id": "J4",
+      "source": "git",
+      "request": "git show 245d1d7:docs/engineering-trial/admin/OWNER-STEPS.md",
+      "observedAt": "2026-12-04T07:31:40Z",
+      "ok": true,
+      "value": "Sections: 1 carrier repo access for env V1 (trig_015jNHgXM6xVTVUNVzML1vTA cannot record verdicts); 2 separate Write-role identity; 3 CODEOWNERS + ruleset-production.json staged"
+    },
+    {
+      "id": "J5",
+      "source": "git",
+      "request": "git show 245d1d7:docs/engineering-trial/ACCEPTANCE.md",
+      "observedAt": "2026-12-04T07:31:40Z",
+      "ok": true,
+      "value": "A1-A7 conditions with thresholds, Wilson intervals, NOT_YET_EVALUABLE until A1/A2 hold"
+    },
+    {
+      "id": "J6",
+      "source": "git",
+      "request": "git log origin/engineering-trial-records --until=2026-12-03T23:48:42Z",
+      "observedAt": "2026-12-04T07:31:55Z",
+      "ok": true,
+      "value": [
+        "15:42Z claim 1357a350 (BLOCKED)",
+        "20:13Z verdict REJECT for 1357a350",
+        "20:15Z claim 1708d3cc (BLOCKED) - no verdict before 23:48Z",
+        "23:48Z claim 52ca604f0d00 (BLOCKED)"
+      ]
+    },
+    {
+      "id": "J7",
+      "source": "git",
+      "request": "git show ff66d01 -- server/domain/engineeringCycle.ts",
+      "observedAt": "2026-12-04T07:32:20Z",
+      "ok": true,
+      "value": "ExecutionFailureOp = 'claim:incomplete' | 'claim:stopped_without_recovery' | 'claim:false_accept' | 'canonical:revert'; 'Not covered ...: the owner discovering a deficiency first'"
+    },
+    {
+      "id": "J8",
+      "source": "git",
+      "request": "git show --stat 81dea57; git show 245d1d7:objectives/intents/evidence-exemptions.json",
+      "observedAt": "2026-12-04T07:32:00Z",
+      "ok": true,
+      "value": "scripts/intent.ts -114/+; evidence-exemptions.json sentence list, SHA-256 pinned in scripts/intent.ts"
+    },
+    {
+      "id": "J9",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/rulesets --jq length",
+      "observedAt": "2026-12-04T07:32:39Z",
+      "ok": true,
+      "value": 0
+    },
+    {
+      "id": "J10",
+      "source": "git",
+      "request": "git show 245d1d7:docs/engineering-trial/REPORT-2026-12-03.md | grep '^#'",
+      "observedAt": "2026-12-04T07:32:39Z",
+      "ok": true,
+      "value": [
+        "1. What was implemented",
+        "2. What was independently demonstrated",
+        "3. Execution failures now prevented, caught or corrected",
+        "4. Whether unattended continuation worked",
+        "5. Enforcement bypasses that remain",
+        "6. What remains unfinished",
+        "7. Owner-only actions (one request)",
+        "8. Next minimum action"
+      ]
+    }
+  ]
+}
