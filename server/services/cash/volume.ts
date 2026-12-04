@@ -162,6 +162,13 @@ export interface VolumeReading {
    */
   counted: 'BUYERS' | 'ORDERS';
   basis: string;
+  /**
+   * Set when the count is a census of everyone of a kind in an economy or region
+   * ("111,207 establishments in the US", "firms in NAICS 238220"): what was
+   * counted is the market's size, an upper bound, never buyers reachable and
+   * buying inside the window. The words that said so.
+   */
+  census?: string;
 }
 
 /** Words that name a buyer by what they own or run: "boat owners" own boats, "fleet operators" run fleets. */
@@ -639,6 +646,46 @@ function readFlow(text: string, window: number): VolumeReading | null {
   return best;
 }
 
+/*
+ * A census of a kind (2026-12-04, goals wst_5e3a and wst_a532): research asked
+ * for "number of <buyers> United States" answered with a published population —
+ * "111,207 establishments" — and the reader took it as 111,207 reachable buyers
+ * each buying once in the window, so a $960 price rebuilt $106,727,877 "from
+ * proven facts alone". A count of everyone of a kind in an economy or region is
+ * the market's size: an upper bound on buyers, never buyers the plan reaches.
+ * Two readings make a count a census, in the count's own sentence: a statistical
+ * source or classification (the Census Bureau, County Business Patterns, SUSB,
+ * NAICS, "employer establishments"), or a whole-economy scope ("in the US",
+ * "nationwide", "total number of", "all … in …") with nothing saying the counted
+ * units are on a list the plan can reach ("listed", "directory", "reachable",
+ * "licensed", "registered", "members", "subscribers").
+ */
+const CENSUS_SOURCE = /\b(?:census|economic census|county business patterns|CBP|SUSB|statistics of (?:US|u\.s\.) businesses|NAICS|SIC code|employer establishments|nonemployer|business register|QCEW|bureau of labor statistics|BLS|establishments as published)\b/i;
+const WHOLE_SCOPE = /\b(?:in|across|throughout)\s+(?:the\s+)?(?:US|USA|United States|America|nation|country|UK|United Kingdom|Canada|Australia|EU|European Union|Europe|world)\b|\b(?:nationwide|nationally|countrywide|worldwide|globally|US-wide)\b|\btotal\s+(?:number|count|population|market|universe)\s+of\b|\bmarket\s+(?:size\s+)?of\s+(?:about\s+|around\s+|roughly\s+|some\s+|over\s+)?\d|\buniverse\s+of\b|\ball\s+(?:[A-Za-z&'’-]+\s+){0,4}?(?:in|across)\s+(?:the\s+)?[A-Z]/i;
+const REACHABLE = /\b(?:listed|lists?|directory|directories|database of contacts|reachable|contactable|licensed|licenced|registered|members?|subscribers?|our|signed up|opted in|on (?:a|the|our) list|we can reach|can be reached)\b/i;
+
+/**
+ * The census words around a count, or null when the count is not a census. Read
+ * in the count's own stretch of its sentence — between the counts on either side
+ * of it (a year, or a NAICS or SIC code, is not a count) — so "of the 111,207
+ * establishments in the US, 2,140 firms are listed" reads the first as a census
+ * and the second as a list. Pure.
+ */
+function censusAt(text: string, at: number): string | null {
+  const sentence = sentenceAt(text, at);
+  const own = at - sentence.start;
+  const others = [...sentence.text.matchAll(/\d[\d,]*(?:\.\d+)?/g)]
+    .filter((m) => !/^(?:19|20)\d\d$/.test(m[0]) && !/\b(?:NAICS|SIC)(?:\s+code)?\s*$/i.test(sentence.text.slice(0, m.index)));
+  const before = others.filter((m) => (m.index ?? 0) + m[0].length <= own).pop();
+  const after = others.find((m) => (m.index ?? 0) > own);
+  const stretch = sentence.text.slice(before ? (before.index ?? 0) + before[0].length : 0, after ? after.index : undefined);
+  const source = CENSUS_SOURCE.exec(stretch);
+  if (source) return source[0];
+  const scope = WHOLE_SCOPE.exec(stretch);
+  if (scope && !REACHABLE.test(stretch)) return scope[0].trim();
+  return null;
+}
+
 /** Read the deals a market can take inside `windowDays`, or null when no number is stated. */
 export function readVolume(raw: string, windowDays: number, payer: string | null = null, industry: string | null = null): VolumeReading | null {
   if (!raw || !(windowDays > 0)) return null;
@@ -675,6 +722,8 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
       };
     }
     const deals = Math.floor(slowest.perDay * window);
+    // A rate per unit over a census ("111,207 establishments in the US, each buying yearly") is a market's size, never its reachable orders.
+    const censusUnits = slowest.units !== null && slowest.at !== undefined ? censusAt(text, slowest.at) : null;
     if (deals >= 1) {
       const monthly = Math.round(slowest.perDay * 30);
       const vague = slowest.vague ? ` ("${slowest.vague}" read at its low end, ${slowest.each})` : '';
@@ -685,7 +734,8 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
             buyers: slowest.units,
             everyDays: null,
             counted: 'ORDERS',
-            basis: `${slowest.units} units each doing ${slowest.each} a ${slowest.period} are stated${vague}, about ${monthly} orders a month, so ${deals} in ${window} days`,
+            ...(censusUnits === null ? {} : { census: censusUnits }),
+            basis: `${slowest.units} units each doing ${slowest.each} a ${slowest.period} are stated${vague}, about ${monthly} orders a month, so ${deals} in ${window} days${censusUnits === null ? '' : ` — but the units are a census of the whole economy or region ("${censusUnits}"), so this is the market's size, an upper bound, never reachable orders`}`,
           };
     }
   }
@@ -700,7 +750,7 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
   const flow = readFlow(text, window);
   if (flow) return flow;
 
-  let counts = buyerCounts(text, buyerCount).map((c) => c.n);
+  let found = buyerCounts(text, buyerCount);
   /*
    * A count of licensed, registered or certified entities ("12,400 licensed
    * notaries in the state", "3,000 carriers are registered", "6,500 active liquor
@@ -721,7 +771,7 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
     const near = kindWords(text.slice(at, at + 100).replace(/^\S+\s*/, 'x '));
     return [...near].some((w) => payerKinds.has(w));
   };
-  if (counts.length === 0) counts = [...LICENSED_COUNTS].flatMap((pattern) => buyerCounts(text, pattern)).filter((c) => ofPayer(c.at)).map((c) => c.n);
+  if (found.length === 0) found = [...LICENSED_COUNTS].flatMap((pattern) => buyerCounts(text, pattern)).filter((c) => ofPayer(c.at));
   /*
    * A count whose own sentence goes on to say each of them buys ("About 800 active Detroit
    * investors are listed on BiggerPockets; each buys one") counts buyers whatever its noun:
@@ -738,14 +788,15 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
     ...p,
     n: p.flowDays === null ? p.n : Math.floor((p.n * window) / p.flowDays),
   })).filter((p) => p.n >= 1);
-  const stated = counts;
-  counts = [...counts, ...licensed.map((p) => p.n)];
-  if (counts.length === 0) {
+  const stated = found.map((c) => c.n);
+  found = [...found, ...licensed.map((p) => ({ at: p.at, n: p.n }))];
+  if (found.length === 0) {
     const each = EACH_BUYS.exec(text);
-    if (each) counts = [toInt(each[1]!)];
+    if (each) found = [{ at: each.index, n: toInt(each[1]!) }];
   }
-  if (counts.length === 0) return null;
-  const counted = Math.min(...counts);
+  if (found.length === 0) return null;
+  const counted = Math.min(...found.map((c) => c.n));
+  const census = censusAt(text, found.find((c) => c.n === counted)!.at);
   const share = buyingShare(text);
   const buyers = share === null ? counted : Math.floor(counted * share);
   if (buyers < 1) return null;
@@ -781,6 +832,16 @@ export function readVolume(raw: string, windowDays: number, payer: string | null
    * most (planningReliability round 10). A floor cannot cap the market; the
    * cycle then counts as one stated without its timing.
    */
+  if (census !== null) {
+    return {
+      deals: buyers,
+      buyers,
+      everyDays,
+      counted: 'BUYERS',
+      census,
+      basis: `${buyers} of a kind are counted in a census of the whole economy or region ("${census}")${of}: the market's size, an upper bound on buyers, never buyers reachable and buying in ${window} days`,
+    };
+  }
   if (everyDays !== null && everyDays > window && SPREAD.test(text) && !MINIMUM_FREQUENCY.test(text)) {
     const due = Math.max(1, Math.floor((buyers * window) / everyDays));
     return {

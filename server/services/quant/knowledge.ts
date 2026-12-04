@@ -1182,7 +1182,7 @@ export function factObservations(knowledge: CashKnowledge, quantity: CashQuantit
       if (hours) value = hours.low === hours.high ? { kind: 'POINT', value: hours.low } : { kind: 'RANGE', low: hours.low, high: hours.high };
     } else if (quantity === 'dealsPerMonth') {
       const volume = readVolume(fact.value, 30);
-      if (volume && volume.deals >= 1) value = { kind: 'POINT', value: volume.deals };
+      if (volume && volume.deals >= 1 && !volume.census) value = { kind: 'POINT', value: volume.deals };
     } else {
       // A money fact travels as a share of the price it was measured against.
       const price = opportunity.priceCents;
