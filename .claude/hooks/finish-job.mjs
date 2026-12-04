@@ -594,6 +594,8 @@ export function intentGate(l) {
 export function check(l, { fetch = true } = {}) {
   const g = gitInfo(fetch);
   l.checks += 1;
+  pullReturned(l, { force: true });
+  keepLease(l);
   const rows = [];
   const done = new Set();
   // Asked at most once a check, and only when something would put a question to the owner.
@@ -642,6 +644,7 @@ export function check(l, { fetch = true } = {}) {
   }
   const intent = intentGate(l);
   if (intent) judge('INTENT', 'The DONE claim answers the governing owner intent: current version and digest, and no live or production outcome closed by proxy evidence (§128)', [intent], l.autoMarks?.INTENT);
+  applyReturned(l, rows, done);
   stampItems(l, rows);
   const dl = deadlineState(l, clock(), done);
   if (dl && dl.phase !== 'DELIVERED') {
@@ -709,7 +712,7 @@ export function check(l, { fetch = true } = {}) {
  */
 function captureClaim(l, g) {
   try {
-    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
+    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
     l.trial ??= { captured: [] };
     l.trial.attempts ??= {};
     if (l.trial.captured.includes(fp)) return;
@@ -760,6 +763,169 @@ function captureClaim(l, g) {
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
+}
+
+// ---------------------------------------------------------------- the correction loop
+
+/**
+ * Rejected work returns to the session that can correct it (owner, 2026-12-04: "Ensure rejected work automatically
+ * returns for correction, undergoes independent re-verification, and continues across interruptions and sessions").
+ *
+ * Until this, a verdict was the end of the line: it was written to engineering-trial-records and nothing carried it
+ * back. Session 0f65e2ad claimed BLOCKED six times on 2026-12-04, every claim rejected; its 21:46Z claim repeated the
+ * R13 deficiency the 21:26Z verdict had named twenty minutes earlier (the gate only in unmerged PR 1591), because the
+ * session never saw that verdict. A continuing session got the findings only as a temp file `trial continue` wrote,
+ * gone with its container and absent from every check.
+ *
+ * Now the ledger reads the verdict of its own newest claim (this session's, or the claim a continuation took over)
+ * from the records, and an unaccepted one comes back as the judge's findings: each named requirement is held open,
+ * with the finding as its detail, until its evidence, wait or block changes; the stop is re-armed; and the next claim
+ * gets a fingerprint of its own, so it is recorded and judged afresh by a session that is not party to it.
+ */
+export const RETURN_POLL_MS = 10 * 60_000;
+/** A continuation lease is renewed while the session works, this long before it would lapse. */
+export const LEASE_RENEW_BEFORE_MS = 2 * 3_600_000;
+const ACCEPTED_WORDS = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
+const reqState = (r) => sha(JSON.stringify([r?.evidence ?? [], r?.wait ?? null, r?.block ?? null]));
+
+/** The trial's records as this checkout reads them: the store `ENGINEERING_TRIAL_STORE` names, else the data branch. */
+function trialRecords(sid) {
+  const base = process.env.ENGINEERING_TRIAL_STORE;
+  if (base) {
+    const readRec = (p) => { try { return JSON.parse(fs.readFileSync(path.join(base, p), 'utf8')); } catch { return null; } };
+    const list = (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []);
+    return { readRec, list };
+  }
+  const rec = continuationRecords(sid);
+  return rec.readRec ? rec : null;
+}
+
+/** The ledger's own claims, newest first: this session's on this assignment, and the claim a continuation took over. */
+function ownClaims(l, rec) {
+  const digests = new Set(l.ownerDigests ?? []);
+  const fullSha = (t) => createHash('sha256').update(String(t).trim()).digest('hex');
+  // This assignment's: made since the ledger opened, or (a ledger rebuilt after a restart) carrying its owner words.
+  const created = Date.parse(l.createdAt) - 10 * 60_000;
+  return rec.list('claims')
+    .filter((id) => id.startsWith(`${l.sessionId}-`) || id === l.continuation?.claimId)
+    .map((id) => rec.readRec(`claims/${id}/claim.json`))
+    .filter((c) => c && typeof c.claimedAt === 'string' && (c.id === l.continuation?.claimId
+      || Date.parse(c.claimedAt) >= created
+      || (Array.isArray(c.owner) && c.owner.some((m) => m && digests.has(fullSha(m.text))))))
+    .sort((a, b) => b.claimedAt.localeCompare(a.claimedAt));
+}
+
+/**
+ * Reads the verdict on this ledger's newest claim. Returns the return it newly records (an unaccepted verdict not seen
+ * before), or null. `force` skips the poll interval (a check); hooks poll at most every RETURN_POLL_MS.
+ */
+export function pullReturned(l, { force = false } = {}) {
+  if (!l?.trial?.captured?.length && !l?.continuation) return null;
+  const now = clock();
+  if (!force && l.trial?.returnPolledAt && now - Date.parse(l.trial.returnPolledAt) < RETURN_POLL_MS) return null;
+  const rec = trialRecords(l.sessionId);
+  l.trial ??= { captured: [] };
+  l.trial.returnPolledAt = new Date(now).toISOString();
+  if (!rec) return null;
+  const newest = ownClaims(l, rec)[0];
+  if (!newest) return null;
+  const v = rec.readRec(`claims/${newest.id}/verdict.json`);
+  // Not judged yet: the claim awaits its independent verdict, and an older rejection is superseded by it.
+  if (!v || typeof v.word !== 'string') return null;
+  if (ACCEPTED_WORDS.has(v.word)) {
+    if (l.trial.returned) (l.trial.returnsClosed ??= []).push({ claimId: l.trial.returned.claimId, by: newest.id, word: v.word });
+    l.trial.returned = null;
+    return null;
+  }
+  if (l.trial.returned?.claimId === newest.id) return null;
+  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
+    .map((f) => ({ requirementId: String(f.requirementId), status: String(f.status), why: short(String(f.why ?? ''), 400) }));
+  const byId = new Map(l.requirements.map((r) => [r.id, r]));
+  l.trial.returned = {
+    claimId: newest.id, word: v.word, judgedAt: v.at ?? null, returnedAt: new Date(now).toISOString(),
+    firstDivergence: short(String(v.firstDivergence ?? ''), 400), findings,
+    state: Object.fromEntries(findings.map((f) => [f.requirementId, reqState(byId.get(f.requirementId))])),
+  };
+  return l.trial.returned;
+}
+
+/** Holds each returned finding's requirement open, with the judge's words, until the session changes it. */
+function applyReturned(l, rows, done) {
+  const ret = l.trial?.returned;
+  if (!ret) return;
+  for (const f of ret.findings) {
+    const row = rows.find((r) => r.id === f.requirementId);
+    const r = l.requirements.find((x) => x.id === f.requirementId);
+    if (!row || !r || reqState(r) !== ret.state[f.requirementId]) continue;
+    row.status = 'open';
+    done.delete(row.id);
+    row.detail = `RETURNED FOR CORRECTION — the independent judge's ${ret.word} of claim ${ret.claimId}: ${f.status}: ${f.why} (held open until its evidence, wait or block changes; the next claim is judged afresh)`;
+  }
+}
+
+function correctionPrompt(l, ret) {
+  return [
+    `RETURNED FOR CORRECTION — an independent judge did not accept claim ${ret.claimId} (${ret.word}${ret.judgedAt ? `, ${ret.judgedAt}` : ''}).`,
+    ...(ret.firstDivergence ? [`First divergence: ${ret.firstDivergence}`] : []),
+    'Each finding is a deficiency to correct, not a point to argue:',
+    ...ret.findings.map((f) => `- ${f.requirementId} ${f.status}: ${f.why}`),
+    '',
+    continuePrompt(l, null),
+  ].join('\n');
+}
+
+/**
+ * Brings an unaccepted verdict back to the session whose ledger made the claim — on its next prompt or tool call,
+ * whichever comes first, and after a restart or compaction too (the records are on origin, not in the container).
+ * The ledger is reopened (even a DONE one) and the stop re-armed with the findings.
+ */
+export function returnRejected(sid) {
+  try {
+    const l = sid && loadLedger(sid);
+    if (!l || ['CANCELLED', 'DISMISSED', 'DELIVERED'].includes(l.status)) return '';
+    const polledBefore = l.trial?.returnPolledAt;
+    const ret = pullReturned(l);
+    if (!ret) {
+      if (l.trial?.returnPolledAt !== polledBefore) saveLedger(l);
+      return '';
+    }
+    l.status = 'ACTIVE';
+    const prompt = correctionPrompt(l, ret);
+    arm(l, prompt);
+    saveLedger(l);
+    return prompt;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Keeps a continuation's lease while the session is still working on it. Session bbe9ab2c's lease on 63517c4b lapsed
+ * at 2026-12-04T14:09Z mid-work and was re-taken only at 18:38Z: for 4.5 h the assignment was open to a second
+ * session. Renewal is `trial continue <origin>` (the one lease writer), run from the check, at most every 10 minutes,
+ * once the lease is within LEASE_RENEW_BEFORE_MS of lapsing.
+ */
+function keepLease(l) {
+  try {
+    if (!l.continuation?.origin || !isOpen(l)) return;
+    const now = clock();
+    if (l.continuation.renewTriedAt && now - Date.parse(l.continuation.renewTriedAt) < RETURN_POLL_MS) return;
+    if (!fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) return;
+    const rec = trialRecords(l.sessionId);
+    if (!rec) return;
+    const last = rec.readRec(`continuations/${l.continuation.origin}.json`)?.leases?.at?.(-1);
+    if (last && last.session === l.sessionId && Date.parse(last.until) - now > LEASE_RENEW_BEFORE_MS) return;
+    if (last && last.session !== l.sessionId && Date.parse(last.until) > now) {
+      l.continuation.lostTo = last.session;
+      return;
+    }
+    l.continuation.renewTriedAt = new Date(now).toISOString();
+    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'continue', l.continuation.origin],
+      { cwd: root(), encoding: 'utf8', timeout: 90_000, env: { ...process.env, CLAUDE_CODE_SESSION_ID: l.sessionId } });
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch { /* a refusal, or nothing to continue */ }
+    l.continuation.lease = out?.leaseUntil ? { until: out.leaseUntil } : { refused: short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 200) };
+  } catch { /* the check's own result never depends on the lease write */ }
 }
 
 export function report(l, res) {
@@ -1358,11 +1524,13 @@ function ensureRalphInstalled() {
 export function hook(e) {
   const name = e.hook_event_name;
   if (name === 'UserPromptSubmit') {
-    const ctx = hookUserPrompt(e);
+    const back = returnRejected(e.session_id);
+    const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
     return { out: ctx ? JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: ctx } }) : '' };
   }
   if (name === 'PreToolUse') {
     const refusal = hookPreTool(e);
+    if (!refusal) returnRejected(e.session_id);
     return refusal ? { err: refusal, code: 2 } : {};
   }
   if (name === 'SessionStart' && e.source === 'startup') ensureRalphInstalled();
