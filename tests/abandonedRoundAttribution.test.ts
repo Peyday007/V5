@@ -38,6 +38,7 @@ import { launchMission, transitionMission } from '../server/repos/russellMission
 import { roundOutcome } from '../server/services/russell/roundMissions.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import {
+  abandonedFailureClass,
   abandonedRoundCause,
   harvest,
   openDiscovery,
@@ -99,12 +100,12 @@ async function stopEvents(): Promise<Map<string, Record<string, unknown>>> {
 
 describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round records one failure point', () => {
   it('the discovery pass records a distinct, verbatim cause on each ABANDONED round it closes', async () => {
-    const opened = await openDiscovery({ projectId, limit: 7 });
-    expect(opened.length).toBeGreaterThanOrEqual(7);
-    const [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, blank] = opened as [
+    const opened = await openDiscovery({ projectId, limit: 8 });
+    expect(opened.length).toBeGreaterThanOrEqual(8);
+    const [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, blank, retired] = opened as [
       (typeof opened)[number], (typeof opened)[number], (typeof opened)[number],
       (typeof opened)[number], (typeof opened)[number], (typeof opened)[number],
-      (typeof opened)[number],
+      (typeof opened)[number], (typeof opened)[number],
     ];
     await ended(timedOut.candidateId, 'FAILED', 'worker lease expired: API timeout after 20000 ms');
     await ended(parseFailed.candidateId, 'FAILED', 'submission refused: claims JSON did not parse');
@@ -113,7 +114,10 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     await ended(silent.candidateId, 'FAILED', null);
     // A worker that wrote only whitespace stated nothing: the record must say so, not record an empty cause.
     await ended(blank.candidateId, 'FAILED', '   ');
-    await getDb().run('UPDATE russell_candidates SET state = ? WHERE id = ?', ['REJECTED', rejected.candidateId]);
+    // The archive's own rejection records who decided it (`judge` via planning.ts, decidedBy ARCHIVE).
+    await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'ARCHIVE' }), rejected.candidateId]);
+    // Production 2026-12-04: an idea the compiler QUEUED and a later sweep retired unlaunched is not an archive answer.
+    await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'COMPILER' }), retired.candidateId]);
 
     await harvest({ projectId, limit: 50 });
 
@@ -136,9 +140,10 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     // An unstated reason is recorded as unstated, never as a guessed cause.
     expect(causeOf(silent)).toBe('MISSION_FAILED:UNSTATED');
     expect(causeOf(rejected)).toBe('ARCHIVE_ANSWERED');
+    expect(causeOf(retired)).toBe('IDEA_RETIRED_UNLAUNCHED:COMPILER');
     expect(causeOf(blank)).toBe('MISSION_FAILED:UNSTATED');
 
-    const causes = [timedOut, parseFailed, cancelled, needsHuman, silent, rejected].map(causeOf);
+    const causes = [timedOut, parseFailed, cancelled, needsHuman, silent, rejected, retired].map(causeOf);
     expect(new Set(causes).size).toBe(causes.length);
 
     // The verbatim reason is in the event's own columns too, for a query that groups by it.
@@ -151,6 +156,10 @@ describe('OPERATOR:MISSING_CAPABILITY:3009514ee01322e4 — every abandoned round
     expect(UNLAUNCHED_GOAL_ROUND_MS).toBe(6 * 60 * 60 * 1000);
     expect(abandonedRoundCause({ mission: null, expired: true })).toBe('ROUND_CAP_UNLAUNCHED_6H');
     expect(abandonedRoundCause({ mission: null, expired: false })).toBe('ARCHIVE_ANSWERED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'ARCHIVE' })).toBe('ARCHIVE_ANSWERED');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: 'COMPILER' })).toBe('IDEA_RETIRED_UNLAUNCHED:COMPILER');
+    expect(abandonedRoundCause({ mission: null, expired: false, rejectedBy: null })).toBe('IDEA_RETIRED_UNLAUNCHED:UNSTATED');
+    expect(abandonedFailureClass('IDEA_RETIRED_UNLAUNCHED:COMPILER')).toBe('ROUND_CAP_LOGIC');
     expect(
       abandonedRoundCause({ mission: { state: 'FAILED', terminalReason: '   ', waitingOn: null }, expired: false }),
     ).toBe('MISSION_FAILED:UNSTATED');

@@ -2522,7 +2522,7 @@ async function closeEndedRounds(input: {
       console.warn(`arrangement outcome for round ${entry.round.id} not recorded: ${String((error as Error)?.message ?? error)}`),
     );
     if (to === 'HARVESTED') continue;
-    const cause = legal ? PARKED_LEGAL_CAUSE : abandonedRoundCause({ mission, expired });
+    const cause = legal ? PARKED_LEGAL_CAUSE : abandonedRoundCause({ mission, expired, rejectedBy: mission || expired ? undefined : await rejectedByOf(candidateId) });
     const failureClass = abandonedFailureClass(cause);
     const why = legal
       ? 'its research is parked as a legal call no worker may be handed'
@@ -2572,6 +2572,14 @@ async function closeEndedRounds(input: {
 export function abandonedRoundCause(input: {
   mission: Pick<RussellMission, 'state' | 'terminalReason' | 'waitingOn'> | null;
   expired: boolean;
+  /**
+   * Who rejected the round's idea, read from its recorded judgment (`decidedBy`). Only `ARCHIVE` is an archive
+   * answer: production 2026-12-04 had 165 of 165 "archive answered" rounds whose idea the compiler had QUEUED
+   * ("useful strengthening work with nothing blocking it") and something else later retired unlaunched — the
+   * backlog's obsolete sweep or the queue-tail replacement — so the diagnosis named a settlement that never happened.
+   * Absent keeps the old reading for a caller that has no idea row.
+   */
+  rejectedBy?: string | null;
 }): string {
   const { mission } = input;
   if (mission) {
@@ -2585,7 +2593,15 @@ export function abandonedRoundCause(input: {
     return `MISSION_${mission.state}:${reason ?? 'UNSTATED'}`;
   }
   if (input.expired) return `ROUND_CAP_UNLAUNCHED_${UNLAUNCHED_GOAL_ROUND_MS / 3_600_000}H`;
-  return 'ARCHIVE_ANSWERED';
+  if (input.rejectedBy === undefined || input.rejectedBy === 'ARCHIVE') return 'ARCHIVE_ANSWERED';
+  return `IDEA_RETIRED_UNLAUNCHED:${input.rejectedBy ?? 'UNSTATED'}`;
+}
+
+/** Who decided a rejected idea, from its stored judgment; null when the judgment names nobody. */
+async function rejectedByOf(candidateId: string): Promise<string | null> {
+  const idea = await getCandidate(candidateId);
+  const by = (idea?.judgment as { decidedBy?: unknown } | undefined)?.decidedBy;
+  return typeof by === 'string' && by ? by : null;
 }
 
 /** The cause a round closed because its mission's bin is parked as a legal call records. */
@@ -2632,7 +2648,7 @@ export type AbandonedFailureClass = (typeof ABANDONED_FAILURE_CLASSES)[number];
  */
 export function abandonedFailureClass(cause: string): AbandonedFailureClass {
   if (cause === 'ARCHIVE_ANSWERED' || cause === PARKED_LEGAL_CAUSE) return 'ROUND_SETTLEMENT';
-  if (cause.startsWith('ROUND_CAP_UNLAUNCHED_')) return 'ROUND_CAP_LOGIC';
+  if (cause.startsWith('ROUND_CAP_UNLAUNCHED_') || cause.startsWith('IDEA_RETIRED_UNLAUNCHED:')) return 'ROUND_CAP_LOGIC';
   const split = cause.indexOf(':');
   const state = split < 0 ? cause : cause.slice(0, split);
   const reason = split < 0 ? '' : cause.slice(split + 1).toLowerCase();

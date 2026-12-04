@@ -321,7 +321,7 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
       await failed(parse.candidateId, 'submission refused: claims JSON did not parse');
       await failed(gate.candidateId, 'No fragment cleared its evidence gate.');
       await failed(silent.candidateId, null);
-      await getDb().run('UPDATE russell_candidates SET state = ? WHERE id = ?', ['REJECTED', archive.candidateId]);
+      await getDb().run('UPDATE russell_candidates SET state = ?, judgment = ? WHERE id = ?', ['REJECTED', JSON.stringify({ decidedBy: 'ARCHIVE' }), archive.candidateId]);
 
       await harvest({ projectId, limit: 50 });
 
