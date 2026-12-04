@@ -46,87 +46,34 @@ async function goalItems(goalId: string, projectId: string): Promise<MeterItem[]
   return items.map((i) => (leases.has(i.id) ? { ...i, leases: leases.get(i.id)! } : i));
 }
 
-/** How far a lease event's time may precede its item's creation or follow its completion: clock skew, a late write. */
-const LEASE_EVENT_MARGIN_MS = 15 * 60_000;
-
 /**
- * Lease history per work item (bin_events): each claim paired with the event that ended its lease on its bin, with held time.
+ * Lease history per work item: every lease the queue granted it, from `work_leases` — the queue's own record of each
+ * claim, its end and its outcome (SUCCEEDED, FAILED, EXPIRED, CANCELLED, RELEASED), written by the claim, complete,
+ * fail, release and expiry paths whether or not a bin was involved, and indexed by work item.
  *
- * `bin_events` has no index on `work_item_id`, and a boot migration may not build one on it (§61), so the read is
- * ranged on the `(event_type, at)` index by the batch's own lifetime: no lease of an item starts before the item was
- * created, nor ends long after it completed. Unranged, it walked every claim and terminal Brain ever recorded once per
- * batch — on production 2026-12-04 one call held a pool connection for over 106 s inside the goal pass.
+ * It was rebuilt from `bin_events`, which has no work-item index (a boot migration may not build one, §61) and records
+ * what ends a *bin* lease, never an item's: the scan held a pool connection for over 106 s inside the goal pass on
+ * production 2026-12-04, no claim was ever paired with an end, and pairing claims with bin ends held an item for the rest
+ * of its bin (reviews of #1599 and #1600).
  */
-export async function leaseHistory(items: readonly Pick<MeterItem, 'id' | 'createdAt' | 'completedAt'>[]): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
+export async function leaseHistory(items: readonly Pick<MeterItem, 'id'>[]): Promise<Map<string, NonNullable<MeterItem['leases']>>> {
   const out = new Map<string, NonNullable<MeterItem['leases']>>();
-  const ordered = [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (let at = 0; at < ordered.length; at += 200) {
-    const batch = ordered.slice(at, at + 200);
+  const ids = [...new Set(items.map((i) => i.id))];
+  for (let at = 0; at < ids.length; at += 200) {
+    const batch = ids.slice(at, at + 200);
     if (!batch.length) continue;
-    const from = new Date(Date.parse(batch[0]!.createdAt) - LEASE_EVENT_MARGIN_MS).toISOString();
-    // An item not yet completed may still be leased: its batch is read to now.
-    const ends = batch.map((i) => (i.completedAt ? Date.parse(i.completedAt) : Number.POSITIVE_INFINITY));
-    const last = Math.max(...ends);
-    const until = Number.isFinite(last) ? new Date(last + LEASE_EVENT_MARGIN_MS).toISOString() : '9999';
-    type Row = { work_item_id: string | null; bin_id: string | null; event_type: string; at: string; lease_id: string | null; lease_generation: number | string | null; duration_ms: number | string | null; outcome: string | null };
-    const claims = await getDb().all<Row>(
-      `SELECT work_item_id, bin_id, event_type, at, lease_id, lease_generation, duration_ms, outcome FROM bin_events
-        WHERE event_type = 'BIN_ITEM_CLAIMED' AND at >= ? AND at <= ?
-          AND work_item_id IN (${batch.map(() => '?').join(',')})
-        ORDER BY at`,
-      [from, until, ...batch.map((i) => i.id)],
-    ).catch(() => [] as Row[]);
-    /*
-     * What ended a lease is written against its bin, never its work item (`BIN_TERMINAL`, `BIN_RELEASED`,
-     * `BIN_LEASE_EXPIRED` carry no work_item_id), so it is read through the `(bin_id, at)` index for the bins the
-     * claims name. Read by work item, as it was, no claim was ever paired and every lease read OPEN.
-     */
-    const bins = [...new Set(claims.map((c) => c.bin_id).filter((x): x is string => !!x))];
-    const closes: Row[] = [];
-    for (let b = 0; b < bins.length; b += 200) {
-      const part = bins.slice(b, b + 200);
-      closes.push(
-        ...(await getDb().all<Row>(
-          `SELECT work_item_id, bin_id, event_type, at, lease_id, lease_generation, duration_ms, outcome FROM bin_events
-            WHERE bin_id IN (${part.map(() => '?').join(',')}) AND at >= ? AND at <= ?
-              AND event_type IN ('BIN_TERMINAL', 'BIN_RELEASED', 'BIN_LEASE_EXPIRED')
-            ORDER BY at`,
-          [...part, from, until],
-        ).catch(() => [] as Row[])),
-      );
-    }
-    const closesByBin = new Map<string, Row[]>();
-    for (const c of closes.sort((x, y) => x.at.localeCompare(y.at))) closesByBin.set(c.bin_id!, [...(closesByBin.get(c.bin_id!) ?? []), c]);
-    // The same lease: its id where both carry one, else its generation where both carry one.
-    const sameLease = (claim: Row, end: Row) =>
-      claim.lease_id && end.lease_id
-        ? claim.lease_id === end.lease_id
-        : claim.lease_generation !== null && end.lease_generation !== null && n(claim.lease_generation) === n(end.lease_generation);
-    const byItem = new Map<string, Row[]>();
-    for (const c of claims) if (c.work_item_id) byItem.set(c.work_item_id, [...(byItem.get(c.work_item_id) ?? []), c]);
-    const itemById = new Map(batch.map((i) => [i.id, i]));
-    for (const [id, itemClaims] of byItem) {
-      const leases: NonNullable<MeterItem['leases']>[number][] = [];
-      const item = itemById.get(id);
-      for (const [k, claim] of itemClaims.entries()) {
-        /*
-         * A bin lease drains its items one after another and nothing marks an item's own end on the bin, so a claim ends
-         * at the first of: its bin lease's end, this item's next claim, or — for its last claim — the item's completion.
-         * The bin lease's end alone made every item held for the rest of the bin (review of #1600).
-         */
-        const binEnd = claim.bin_id ? (closesByBin.get(claim.bin_id) ?? []).find((e) => e.at >= claim.at && sameLease(claim, e)) : undefined;
-        const nextClaim = itemClaims[k + 1];
-        const completed = !nextClaim && item?.completedAt && item.completedAt >= claim.at ? item.completedAt : null;
-        const candidates = [
-          binEnd ? { at: binEnd.at, outcome: `${binEnd.event_type}${binEnd.outcome ? `:${binEnd.outcome}` : ''}` } : null,
-          nextClaim ? { at: nextClaim.at, outcome: 'RECLAIMED' } : null,
-          completed ? { at: completed, outcome: 'ITEM_COMPLETED' } : null,
-        ].filter((x): x is { at: string; outcome: string } => x !== null);
-        const end = candidates.sort((a, b) => a.at.localeCompare(b.at))[0];
-        const heldMs = end ? Math.max(0, Date.parse(end.at) - Date.parse(claim.at)) : null;
-        leases.push({ claimedAt: claim.at, endedAt: end?.at ?? null, heldMs, outcome: end?.outcome ?? 'OPEN' });
-      }
-      if (leases.length) out.set(id, leases);
+    const rows = await getDb()
+      .all<{ work_item_id: string; claimed_at: string; ended_at: string | null; outcome: string | null }>(
+        `SELECT work_item_id, claimed_at, ended_at, outcome FROM work_leases
+          WHERE work_item_id IN (${batch.map(() => '?').join(',')})
+          ORDER BY work_item_id, claimed_at, lease_generation`,
+        batch,
+      )
+      .catch(() => []);
+    for (const r of rows) {
+      const heldMs = r.ended_at ? Math.max(0, Date.parse(r.ended_at) - Date.parse(r.claimed_at)) : null;
+      const lease = { claimedAt: r.claimed_at, endedAt: r.ended_at, heldMs, outcome: r.ended_at ? (r.outcome ?? 'ENDED') : 'OPEN' };
+      out.set(r.work_item_id, [...(out.get(r.work_item_id) ?? []), lease]);
     }
   }
   return out;
