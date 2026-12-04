@@ -161,6 +161,12 @@ export function isAssignment(text) {
   return t.length >= 300 && /\b(implement|build|fix|deploy|merge|ship|install|create|add|make|finish|complete|prove|run|write|update|remove|migrate|open|start|produce|research|find|launch|verify|test|reduce|increase|improve)\b/i.test(t);
 }
 
+/** The next free requirement number: a continuation ledger keeps a claim's ids, which need not be contiguous. */
+const nextReqNumber = (l) => Math.max(0, ...l.requirements.map((r) => Number(/^R(\d+)$/.exec(String(r.id))?.[1] ?? 0))) + 1;
+
+/** A ledger the hook opened from the scheduled continuation prompt, not from an owner's assignment. */
+const isScheduledLedger = (l) => !!l && (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(l.requirements[0]?.text ?? '')) && l.requirements.some((r) => String(r.text).includes('CONTINUATION.md'));
+
 /**
  * Appends a later owner message's items, unless that message is already in the ledger.
  * 2026-12-03 a worker restart re-delivered the 09:04Z addendum as a fresh prompt at
@@ -177,7 +183,7 @@ export function addOwnerMessage(l, text, at) {
   const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
   l.ownerDigests.push(digest);
   if (items.every((t) => known.has(t))) return false;
-  l.requirements.push(...makeReqs(text, l.requirements.length + 1, `owner ${at}`));
+  l.requirements.push(...makeReqs(text, nextReqNumber(l), `owner ${at}`));
   return true;
 }
 
@@ -566,7 +572,8 @@ function captureClaim(l, g) {
     // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
     // scheduled prompt that started this session is not the owner's.
     const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
-    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)))] : said;
+    const since = Date.parse(l.createdAt) - 10 * 60_000;
+    const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
     // Over stdin, not a temp file: a file has a window in which another process can rewrite it (review 4, H1).
     const input = JSON.stringify({
       ...l, owner,
@@ -1237,13 +1244,9 @@ export function cli(argv) {
     // supplies. It replaces only the ledger the hook opened from the scheduled prompt, while that ledger is untouched.
     // Trust boundary, said plainly: a session that can push to the data branch can write a lease and a claim there;
     // what this refuses is a session replacing an owner's own assignment, or choosing an older claim.
-    const RECORDS = 'engineering-trial-records';
-    git('fetch', '-q', 'origin', RECORDS);
-    const ref = `origin/${RECORDS}`;
-    const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
-    const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
-    const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
-    const mine = conts.find((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); });
+    const rec = continuationRecords(sid);
+    if (rec.error) return fail(rec.error);
+    const { mine, ref, readRec, list } = rec;
     if (!mine) return fail('this session holds no live continuation lease (`npm run trial -- continue` takes one).');
     const sessions = new Set([mine.origin, ...mine.leases.map((x) => x.session)]);
     const claim = list('claims').map((id) => readRec(`claims/${id}/claim.json`))
@@ -1253,8 +1256,7 @@ export function cli(argv) {
     if (l?.continuation) return fail(`this ledger is already the continuation of ${l.continuation.origin}.`);
     if (isOpen(l)) {
       const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
-      const scheduled = (l.ownerDigests ?? []).length === 1 && /^Continuation run\b/.test(String(l.requirements[0]?.text ?? '')) && l.requirements.some((r) => String(r.text).includes('CONTINUATION.md'));
-      if (!scheduled) return fail('the open ledger holds an owner\'s assignment, not the scheduled continuation prompt; it is not replaced.');
+      if (!isScheduledLedger(l)) return fail('the open ledger holds an owner\'s assignment, not the scheduled continuation prompt; it is not replaced.');
       if (!untouched) return fail('the open ledger already carries work; a continuation ledger replaces only an untouched one.');
     }
     const reqs = claim.requirements.filter((r) => r && typeof r.id === 'string' && typeof r.text === 'string' && String(r.source).startsWith('owner '));
@@ -1271,6 +1273,8 @@ export function cli(argv) {
   }
   if (cmd === 'init') {
     if (isOpen(l) && !flags.force) return { code: 0, out: brief(l) };
+    // A continuing session's requirements are its assignment's, from the record: never text or a file it supplies.
+    if (l?.continuation || continuationRecords(sid).mine) return fail('this session continues an assignment: its ledger comes only from `npm run finish -- init --continuation`.');
     // An open ledger holds the owner's words. Replacing it with text the session supplies
     // (--text, --file, or a --transcript it chose) would let the session rewrite the
     // conditions its own work is judged by; a forced rebuild reads only this session's transcript.
@@ -1302,13 +1306,16 @@ export function cli(argv) {
   if (cmd === 'add') {
     const text = pos.slice(1).join(' ') || flags.text;
     if (!text) return fail('add needs the requirement text.');
-    l.requirements.push({ id: `R${l.requirements.length + 1}`, text, source: 'session', evidence: [], wait: null, block: null });
+    l.requirements.push({ id: `R${nextReqNumber(l)}`, text, source: 'session', evidence: [], wait: null, block: null });
     l.status = 'ACTIVE';
     arm(l);
     saveLedger(l);
     return { code: 0, out: brief(l) };
   }
   if (cmd === 'dismiss') {
+    // The scheduled prompt's ledger is replaced by `init --continuation`, and a continuation ledger is the owner's
+    // assignment: dismissing either would let the session follow it with words of its own.
+    if (l?.continuation || isScheduledLedger(l)) return fail('a continuation is not dismissed: `npm run finish -- init --continuation` replaces the scheduled prompt\'s ledger.');
     const young = Date.now() - Date.parse(l.createdAt) < 15 * 60_000;
     const untouched = l.requirements.every((r) => !r.evidence.length && !r.wait && !r.block);
     const g = gitInfo(false);
@@ -1371,6 +1378,20 @@ export function cli(argv) {
   } else return fail(`unknown command ${cmd}.`);
   saveLedger(l);
   return { code: 0, out: `FINISH-JOB: ${cmd} recorded on ${id}. Run \`npm run finish -- check\`.` };
+}
+
+/** The trial's data branch as origin has it: the live continuation lease this session holds, if any. */
+function continuationRecords(sid) {
+  const RECORDS = 'engineering-trial-records';
+  const ref = `origin/${RECORDS}`;
+  const fetched = git('fetch', '-q', 'origin', RECORDS);
+  // No data branch at all is no lease; a branch that exists but could not be fetched is not read stale.
+  if (!fetched.ok) return git('rev-parse', '-q', '--verify', ref).ok ? { error: `could not fetch ${RECORDS} from origin; not reading a stale copy.` } : { mine: null };
+  const readRec = (p) => { const r = git('show', `${ref}:${p}`); if (!r.ok) return null; try { return JSON.parse(r.out); } catch { return null; } };
+  const list = (dir) => git('ls-tree', '--name-only', `${ref}:${dir}`).out.split('\n').filter(Boolean);
+  const conts = list('continuations').map((f) => readRec(`continuations/${f}`)).filter((k) => k && typeof k.origin === 'string' && Array.isArray(k.leases));
+  const mine = conts.find((k) => { const h = k.leases.at(-1); return h && h.session === sid && Date.parse(h.until) > clock(); }) ?? null;
+  return { mine, ref, readRec, list };
 }
 
 function main() {

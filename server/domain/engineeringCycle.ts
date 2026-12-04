@@ -606,8 +606,9 @@ export function cycleHoursIn(readings: Pick<CycleReading, 'cycles'>[], from: str
  *   deficient (REJECT or INSUFFICIENT_EVIDENCE) and the adjudicator labelled NOT_MET, where the owner's first message to the same session after it came
  *   before the judge's verdict. Each owner message belongs to the one claim it follows. A BLOCKED claim is left out:
  *   it asks the owner for something, so the reply is solicited. Harness lines ("[Request interrupted…") are dropped by
- *   the collector. The message's content is otherwise not read, so an owner asking "how is it going" after a DONE
- *   claim that was in fact deficient counts — said here, not hidden.
+ *   the collector, and a message within two minutes of the claim (written before it could be read) is skipped. The
+ *   message's content is otherwise not read, so an owner asking "how is it going" after a DONE claim that was in fact
+ *   deficient counts — said here, not hidden.
  *
  * "Previously corrected failures recurring" is the repeat count the failure memory already keeps per operation
  * (an investigation after a VERIFIED makes the finding open again), not a separate kind.
@@ -644,7 +645,9 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
     const first = new Map<string, string>();
     for (const a of said) {
       const t = ms(a)!;
+      // A message sent within two minutes of a claim was written before the owner could have read it.
       const prior = ordered.filter((c) => (ms(c.claimedAt) ?? Infinity) < t).at(-1);
+      if (prior && t - (ms(prior.claimedAt) ?? 0) < 2 * 60_000) continue;
       if (prior && !first.has(prior.claimId)) first.set(prior.claimId, a);
     }
     for (const c of ordered) {

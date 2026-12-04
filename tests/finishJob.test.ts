@@ -632,7 +632,7 @@ describe('a deadline is an externally enforced delivery commitment (owner rule, 
 });
 
 describe('a continuation ledger is built from the claim record, not from text the session supplies', () => {
-  // The scheduled task's prompt, as it fired on 2026-12-04.
+  // Modelled on the scheduled task's prompt of 2026-12-04 (its build-the-ledger step as CONTINUATION.md now reads).
   const SCHEDULED = 'Continuation run. In Peyday007/V5: `git fetch origin production && git checkout -q origin/production`, `npm ci --no-audit --no-fund` if package-lock.json changed, then follow docs/engineering-trial/CONTINUATION.md exactly: run `npm run -s trial -- continue`; if it prints `nothing to continue`, say so in one line and stop; otherwise build the ledger from the claim record, correct the judge\'s findings first, and continue the assignment on its branch under .claude/skills/finish-the-job/SKILL.md.';
   const req = (id: string, text: string) => ({ id, text, source: 'owner 2026-12-03T09:00:00.000Z' });
   const claim = (id: string, session: string, at: string, reqs: object[]) =>
@@ -686,6 +686,19 @@ describe('a continuation ledger is built from the claim record, not from text th
     assign(SCHEDULED);
     expect(cli('evidence', 'R1', '--cmd', 'test -d .git').out).toContain('evidence recorded');
     expect(cli('init', '--continuation').out).toContain('already carries work');
+  });
+
+  it('a continuing session cannot dismiss its way to words of its own, and new items take free ids', () => {
+    env.FINISH_JOB_NOW = '2026-12-04T01:00:00.000Z';
+    setRecords([NEW], [{ session: SID, until: '2026-12-04T06:00:00.000Z' }]);
+    assign(SCHEDULED);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('a continuation is not dismissed');
+    expect(cli('init', '--continuation').code).toBe(0);
+    expect(cli('dismiss', '--reason', 'x').out).toContain('a continuation is not dismissed');
+    expect(cli('init', '--force').out).toContain('only from `npm run finish -- init --continuation`');
+    // Ids R1, R2, R117 are kept; the next item is R118, never a second R4.
+    cli('add', 'A session note.');
+    expect(texts().at(-1)).toBe('R118 A session note.');
   });
 
   it('refuses a session without a live lease', () => {

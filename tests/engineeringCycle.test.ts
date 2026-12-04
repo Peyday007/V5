@@ -323,10 +323,10 @@ describe('the other engineering execution failures reach the failure memory (own
     const sources = synthetic(T0, 6, testBound);
     const at = (m: number) => iso(T0 + m * MIN);
     sources.trial = [
-      // The owner's message at 11 follows o-a (DONE, rejected at 100) and is carried by the next claim only.
+      // The owner's message at 13 follows o-a (DONE, rejected at 100) and is carried by the next claim only.
       { ...claimRow('o-a', 'so', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'NOT_MET', at: at(200) }), ownerAt: [at(1)] },
-      // o-b is also rejected later, but the message at 11 came before o-b: it belongs to o-a alone.
-      { ...claimRow('o-b', 'so', at(60), 'DONE', { word: 'INSUFFICIENT_EVIDENCE', at: at(120) }, { label: 'NOT_MET', at: at(210) }), ownerAt: [at(1), at(11)] },
+      // o-b is also rejected later, but the message at 13 came before o-b: it belongs to o-a alone.
+      { ...claimRow('o-b', 'so', at(60), 'DONE', { word: 'INSUFFICIENT_EVIDENCE', at: at(120) }, { label: 'NOT_MET', at: at(210) }), ownerAt: [at(1), at(13)] },
       // The judge rejected, but the adjudicator found the claim complete (or has not labelled it yet): not this failure.
       { ...claimRow('m-a', 'sm', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'MET', at: at(200) }), ownerAt: [at(1), at(15)] },
       { ...claimRow('u-a', 'su', at(10), 'DONE', { word: 'REJECT', at: at(100) }), ownerAt: [at(1), at(15)] },
@@ -334,18 +334,20 @@ describe('the other engineering execution failures reach the failure memory (own
       { ...claimRow('p-a', 'sp', at(10), 'DONE', { word: 'REJECT', at: at(20) }), ownerAt: [at(1), at(25)] },
       { ...claimRow('q-a', 'sq', at(10), 'DONE', { word: 'ACCEPT', at: at(30) }), ownerAt: [at(1), at(15)] },
       { ...claimRow('b-a', 'sb', at(10), 'BLOCKED', { word: 'REJECT', at: at(40), illegitimateBlocks: 1 }), ownerAt: [at(1), at(15)] },
+      // A message within two minutes of the claim was written before it could be read.
+      { ...claimRow('f-a', 'sf', at(10), 'DONE', { word: 'REJECT', at: at(100) }, { label: 'NOT_MET', at: at(200) }), ownerAt: [at(1), at(11)] },
       // Another session's owner message says nothing about this one.
       { ...claimRow('r-a', 'sr', at(10), 'DONE', { word: 'REJECT', at: at(40) }), ownerAt: [at(1)] },
     ];
     const found = executionFailures(sources, window(T0, 6).to).filter((f) => f.operation === 'claim:owner_found_first');
     expect(found.map((f) => f.ref)).toEqual(['claim:o-a']);
-    expect(found[0]!.detail).toContain(at(11));
+    expect(found[0]!.detail).toContain(at(13));
     expect(found[0]!.at).toBe(at(200));
     // Without owner times (an older collector) nothing is inferred.
     const bare = { ...sources, trial: sources.trial.map(({ ownerAt: _o, ...t }) => t) };
     expect(executionFailures(bare, window(T0, 6).to).some((f) => f.operation === 'claim:owner_found_first')).toBe(false);
     // A later accepted claim does not clear it: the verifier was late regardless.
-    sources.trial.push({ ...claimRow('o-c', 'so', at(150), 'DONE', { word: 'ACCEPT', at: at(160) }), ownerAt: [at(1), at(11)] });
+    sources.trial.push({ ...claimRow('o-c', 'so', at(150), 'DONE', { word: 'ACCEPT', at: at(160) }), ownerAt: [at(1), at(13)] });
     const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
     expect(rec.some((r) => r.operation === 'claim:owner_found_first')).toBe(false);
   });

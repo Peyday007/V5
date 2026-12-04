@@ -34,7 +34,8 @@ A scheduled task starts a fresh session in environment V1 every six hours.
    - It replaces only the ledger the `UserPromptSubmit` hook opened from the scheduled prompt, and only while that
      ledger is untouched (no evidence, wait or block), so run it before any other work. It runs once per session.
    - Claims this session makes carry the assignment's owner words, not the scheduled prompt.
-   - `ownerWords` is for reading. `init --file` refuses to replace an open ledger.
+   - `ownerWords` is for reading. A session holding a continuation lease cannot `dismiss` that ledger or build one
+     with `init --text`, `--file` or `--force`.
    - Trust boundary: a session that can push to `engineering-trial-records` can write a lease and a claim there.
 4. Continue the work under `.claude/skills/finish-the-job/SKILL.md`:
    - The judge's findings come first. Each is a deficiency to correct, not a point to argue.
