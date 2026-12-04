@@ -111,6 +111,10 @@ export function requirementsFrom(text) {
   let gap = false;
   let heading = null;
   let itemTitle = false;
+  // A sentence lead-in ("Do not stop merely because:") heads only the list it introduces; once that list ends, the
+  // prose after it is back under the section it sits in (instruction compliance, 2026-12-04: "Continue independent,
+  // authorized work …" was filed as "Do not stop merely because: Continue …", which reads as its opposite).
+  let lead = null;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) {
@@ -123,24 +127,34 @@ export function requirementsFrom(text) {
       // which its items restate; only an opening set apart by a blank line stands on its own.
       if (!items.length && para && !gap) opening.pop();
       items.push((cur = { text: t }));
+      if (lead) lead.listed = true;
       // A numbered section title ("3. PROTECT THE EXISTING SYSTEM") names the paragraphs under it (2026-12-03: its
       // prose was filed under the previous section's "Reviewers must actively identify"). The next ordinary item ends it.
       const bare = t.replace(/^(?:\d+[.)]|[-*•])\s+/, '');
       if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) {
         heading = bare;
         itemTitle = true;
+        lead = null;
       } else if (itemTitle && /^\d+[.)]\s/.test(t)) {
         heading = null;
         itemTitle = false;
       }
     } else if (cur && (!gap || /^\s{2,}/.test(line))) {
       cur.text += `\n${t}`;
-    } else if (HEADING(t)) {
+    } else if (HEADING(t) && !(para && !gap)) {
+      // A line ending in ':' that continues a paragraph is that sentence's end, not a heading (2026-12-04 11:54Z:
+      // "A protected production change must not advance / to an owner approval request unless:" became the fragment
+      // R23 and a false heading on R17-R21).
+      lead = /[a-z]/.test(t) && /:$/.test(t) ? { outer: heading, listed: false } : null;
       heading = t.replace(/:$/, '');
       itemTitle = false;
       cur = null;
       para = null;
     } else if (items.length > 0) {
+      if (lead?.listed) {
+        heading = lead.outer;
+        lead = null;
+      }
       items.push((cur = { text: heading ? `${heading}: ${t}` : t }));
     } else if (para && !gap) {
       para.text += `\n${t}`;
@@ -153,6 +167,59 @@ export function requirementsFrom(text) {
   // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
   // that experiment" opened the owner's message and never reached the ledger.
   return items.length ? [...items, ...opening.filter((o) => !PLEASANTRY.test(o.text.trim()))].map((i) => i.text) : [];
+}
+
+/**
+ * The paragraphs of a message with no list: each is a requirement of its own. A label line ("PRIORITY 1:", "SUCCESS:")
+ * heads the paragraphs after it; a sentence lead-in ("… exists on production at:") only the one paragraph it
+ * introduces. 2026-12-04: the 08:42Z message held seven paragraphs (verify the workflow, do not investigate unrelated
+ * integrations, report whether the migration is safe) and became one requirement, closed by one script.
+ */
+export function paragraphsFrom(text) {
+  const out = [];
+  let label = null;
+  let lead = null;
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    const t = line.trim();
+    if (!t) {
+      cur = null;
+      continue;
+    }
+    if (cur) {
+      cur.text += `\n${t}`;
+      continue;
+    }
+    if (HEADING(t)) {
+      if (/[a-z]/.test(t)) lead = t.replace(/:$/, '');
+      else label = t.replace(/:$/, '');
+      continue;
+    }
+    const prefix = lead ?? label;
+    lead = null;
+    out.push((cur = { text: prefix ? `${prefix}: ${t}` : t }));
+  }
+  return out.map((p) => p.text).filter((p) => !PLEASANTRY.test(p.trim()));
+}
+
+/** A sentence that tells the session to do something. */
+const DIRECTIVE =
+  /(?:^|[.!;:]\s+|\n\s*)(?:please\s+)?(?:do not|don't|never|always|stop|start|merge|deploy|ship|fix|build|implement|verify|confirm|validate|test|run|add|remove|make|create|update|finish|complete|continue|use|apply|integrate|preserve|ensure|give|report|send|keep|proceed|investigate|check|write|delete|revert|install|enable|disable|convert|establish|prepare|correct|defer|include|exclude|move|rename|push|release|restore|retry|rerun|re-run|only)\b/i;
+/** "Continue.", "ok, go ahead", "thanks": a resume or an acknowledgement, which states no new requirement. */
+const BARE = /^(?:(?:please|thanks?|thank you|ok(?:ay)?|great|good|yes|sure|continue|go on|go ahead|proceed|keep going|resume|carry on)\b[\s,.!]*)+$/i;
+
+/**
+ * A later owner message with no list that still instructs. 2026-12-04 11:11Z: eight prose instructions ("Stop requiring
+ * individual owner merges …", "Test installation, authentication, model execution …", "The owner should not be your
+ * debugging operator.") never reached the ledger, because a later message was added only when it had two list items;
+ * the 20:53Z message ("Verify mandatory enforcement …") was then re-typed by the session as R24-R27 in its own words.
+ */
+export function laterInstruction(text) {
+  const t = String(text).trim();
+  if (!t || BARE.test(t) || /^\[[^\]\n]*\]$/.test(t)) return false;
+  // One question is a question; a question among instructions does not make them one.
+  if (/\?\s*$/.test(t) && !/\n\s*\n/.test(t)) return false;
+  return isAssignment(t) || DIRECTIVE.test(t);
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -178,20 +245,23 @@ export const isScheduledLedger = (l) => !!l && (l.ownerDigests ?? []).length ===
  */
 export function addOwnerMessage(l, text, at) {
   const items = requirementsFrom(text);
-  if (items.length < 2) return false;
+  if (items.length < 2 && !laterInstruction(text)) return false;
+  const parts = items.length ? items : paragraphsFrom(text);
+  if (!parts.length) return false;
   const digest = createHash('sha256').update(text.trim()).digest('hex');
   l.ownerDigests ??= [];
   if (l.ownerDigests.includes(digest)) return false;
   const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
   l.ownerDigests.push(digest);
-  if (items.every((t) => known.has(t))) return false;
+  if (parts.every((t) => known.has(t))) return false;
   l.requirements.push(...makeReqs(text, nextReqNumber(l), `owner ${at}`));
   return true;
 }
 
 function makeReqs(text, start, source) {
   const items = requirementsFrom(text);
-  return (items.length ? items : [text.trim()]).map((t, i) => ({
+  const paras = items.length ? items : paragraphsFrom(text);
+  return (paras.length ? paras : [text.trim()]).map((t, i) => ({
     id: `R${start + i}`, text: t, source, evidence: [], wait: null, block: null,
   }));
 }
@@ -374,6 +444,73 @@ export function repoChecks(g, since = null) {
   return items;
 }
 
+// ---------------------------------------------------------------- a proof must test the requirement's own words
+
+const LIST_MARKER = /^\s*(?:\d+[.)]|[-*•])\s+/;
+const normReq = (s) => String(s).replace(LIST_MARKER, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** At most this many words, a requirement is a fragment of the list it sits in ("- A test passes."), not an instruction. */
+export const COVERABLE_WORDS = 5;
+
+/**
+ * Whether a requirement may be closed by other requirements' proofs (`--covered`) instead of a proof of its own: only a
+ * title ("1. CONTINUOUS EXECUTION"), a lead-in ending in ':', a fragment of at most COVERABLE_WORDS words, or a duplicate
+ * of a coverer. Everything else states an instruction of its own and needs a proof that tests it.
+ *
+ * Measured on the engineering trial's nine judged claims (2026-12-03/04): requirements closed by `--covered` were
+ * NOT_MET 25 times against 43 MET; under this rule 21 of those 25 are refused and 4 remain coverable. The session
+ * covered "Continue independent, authorized work wherever a useful next action exists" (R8), "Continue all feasible
+ * authorized work …" (R124) and three more with the heading "1. CONTINUOUS EXECUTION", itself closed by a merged PR;
+ * and "Convert the owner-intervention minimization requirement … into a mechanically enforced prerequisite" (R22) with
+ * nine items proven only on an unmerged branch.
+ */
+export function coverable(text, coverers = []) {
+  const body = String(text).replace(LIST_MARKER, '').trim();
+  const n = normReq(text);
+  const duplicate = coverers.some((c) => {
+    const m = normReq(c);
+    return m === n || n.endsWith(`: ${m}`) || m.endsWith(`: ${n}`);
+  });
+  if (duplicate) return true;
+  return !/[a-z]/.test(body) || /:$/.test(body) || (body.match(/[A-Za-z0-9][\w'-]*/g) ?? []).length <= COVERABLE_WORDS;
+}
+
+/** Test runners and type checks read the checkout: on a branch that is not merged they prove the branch, not the outcome. */
+const BRANCH_LOCAL = /\b(?:vitest|jest|mocha|tsc|node\s+--test|npm\s+(?:run\s+(?:-s\s+)?)?(?:test|typecheck)[\w:-]*|npx\s+tsx\s+tests\/)/;
+/** A command that reads something beyond the checkout: the forge, a URL, the canonical branch, a remote. */
+const BEYOND_CHECKOUT = /\bgh\s|\bcurl\b|\bwget\b|https?:\/\/|ls-remote|origin\/|FETCH_HEAD|\bflyctl\b|\bfly\s/;
+export const branchOnly = (ev) => ev.kind === 'file' || (ev.kind === 'cmd' && BRANCH_LOCAL.test(ev.run) && !BEYOND_CHECKOUT.test(ev.run));
+
+/**
+ * A requirement proven only by tests, type checks or files of an unmerged branch is not done: it is done when the
+ * branch is merged, so it takes MERGE's state (open, waiting or blocked) and says so. CLAUDE.md rule 5: a green test is
+ * not done when the outcome is production working.
+ *
+ * 2026-12-04 (claims …9971261ade93, …ae8b7c6b8206, …bf7f93d0246e, …a5b2a1b319b4): R13-R21 — "Apply this immediately to
+ * the current judge implementation", "The implementing agent must not be able to self-certify …" — were each [DONE] on
+ * one `npx vitest run tests/finishJob.test.ts -t …` while the gate lived only in the open PR 1591. The judge found 7-8
+ * of the 8 NOT_MET in every claim: "the gate condition exists only in open, unmerged PR 1591".
+ */
+export function holdUnmerged(l, rows, done, g = {}) {
+  const merge = rows.find((r) => r.id === 'MERGE');
+  if (!merge || merge.status === 'done') return [];
+  const byId = new Map(l.requirements.map((r) => [r.id, r]));
+  const held = new Set();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const row of rows) {
+      const r = byId.get(row.id);
+      if (!r || row.status !== 'done' || held.has(row.id) || !r.evidence.length) continue;
+      if (!r.evidence.every((e) => branchOnly(e) || (e.kind === 'covered' && e.ids.some((x) => held.has(x))))) continue;
+      held.add(row.id);
+      done.delete(row.id);
+      row.status = merge.status === 'blocked' || merge.status === 'waiting' ? merge.status : 'open';
+      row.detail = `proven only on the unmerged branch${g.branch ? ` ${g.branch}` : ''} (${short(row.detail, 120)}); done when MERGE is — MERGE: ${short(merge.detail, 160)}`;
+      changed = true;
+    }
+  }
+  return [...held];
+}
+
 /** Runs one piece of evidence. Results are cached on the tree they ran against, pass or fail. */
 function verify(ev, l, g, done) {
   switch (ev.kind) {
@@ -404,6 +541,11 @@ function verify(ev, l, g, done) {
       return { ok, detail: `${ev.path} ${ok ? 'present' : 'missing or lacks text'}` };
     }
     case 'covered': {
+      const owner = l.requirements.find((r) => r.evidence.includes(ev));
+      const texts = ev.ids.map((id) => l.requirements.find((r) => r.id === id)?.text ?? '');
+      if (owner && !coverable(owner.text, texts)) {
+        return { ok: false, detail: `refused: ${owner.id} states an instruction of its own, and a covered-by proof closes only a title, a lead-in, a fragment of ≤${COVERABLE_WORDS} words or a duplicate — attach a proof that tests ${owner.id}'s own words (and withdraw this one)` };
+      }
       const missing = ev.ids.filter((id) => !done.has(id));
       return { ok: missing.length === 0, detail: missing.length ? `waits on ${missing.join(', ')}` : `covered by ${ev.ids.join(', ')}` };
     }
@@ -640,6 +782,7 @@ export function check(l, { fetch = true } = {}) {
     const hint = a.pending ? ` — watch it (Monitor) and \`npm run finish -- wait ${a.id} --on "${a.pending}" --wake ${a.pending}\`` : '';
     judge(a.id, a.text, [{ ok: a.ok, detail: `${a.detail}${hint}` }], l.autoMarks[a.id]);
   }
+  holdUnmerged(l, rows, done, g);
   const intent = intentGate(l);
   if (intent) judge('INTENT', 'The DONE claim answers the governing owner intent: current version and digest, and no live or production outcome closed by proxy evidence (§128)', [intent], l.autoMarks?.INTENT);
   stampItems(l, rows);
@@ -1542,6 +1685,9 @@ export function cli(argv) {
     else if (typeof flags.covered === 'string') {
       const ids = flags.covered.split(',').map((s) => s.trim()).filter(Boolean);
       if (!ids.length || ids.includes(id) || ids.some((x) => !l.requirements.some((r) => r.id === x))) return fail('--covered takes other existing requirement ids.');
+      if (!coverable(req.text, ids.map((x) => l.requirements.find((r) => r.id === x).text))) {
+        return fail(`${id} states an instruction of its own ("${short(req.text, 100)}"). --covered closes only a title, a lead-in, a fragment of ≤${COVERABLE_WORDS} words or a duplicate; attach a proof that tests ${id}'s own words.`);
+      }
       ev = { kind: 'covered', ids };
     } else return fail('evidence needs --cmd, --pr, --workflow, --http with --expect, --file or --covered.');
     req.evidence.push(ev);

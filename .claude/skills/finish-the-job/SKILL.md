@@ -39,6 +39,10 @@ The owner's message is the contract, and a program — not you — decides when 
    (only failing proofs; a passing one is never withdrawn).
    A command that cannot fail (`true`, `echo`, `… || true`) is refused. Results are
    cached per tree, so re-checking unchanged work costs nothing and repeats nothing.
+   `--covered` closes only a title, a lead-in ending in `:`, a fragment of ≤5 words or a
+   duplicate; an instruction needs a proof that tests its own words. A proof that only
+   reads the checkout (a test run, a type check, `--file`) on an unmerged branch leaves
+   its requirement in MERGE's state until the merge: a green test is not done.
 3. `npm run finish -- check`. It prints one verdict:
 
 | verdict | meaning | what you do |

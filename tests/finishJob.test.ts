@@ -904,3 +904,169 @@ esac
     expect(res.out).toContain('MISSING_AUTHORITY: only the owner holds the Stripe login');
   });
 });
+
+/**
+ * Instruction compliance (2026-12-04): an owner requirement the session understood, was authorized for and could do
+ * must not go unexecuted with the check reading it as met. Each case below is replayed from the engineering trial's
+ * judged claims (`engineering-trial-records`: claims/<id>/claim.json and verdict.json); the owner's words are copied
+ * verbatim from the claim's `owner` record.
+ */
+describe('a requirement the session could execute is not closed without being executed (trial verdicts, 2026-12-03/04)', () => {
+  // claims/0f65e2ad-…: the owner's messages of 2026-12-04, verbatim.
+  const CONFIG_1037 =
+    'Owner configuration completed:\n\n- crashdummybot has restricted GitHub access.\n- V1 has repository access.\n- Repository secrets migrated to production.\n' +
+    '- Independent merge judge account created.\n- MERGE_JUDGE_TOKEN configured.\n- CLAUDE_CODE_OAUTH_TOKEN configured.\n\nImmediately test the independent merge judge\n' +
+    'on a real pull request.\n\nVerify that it can independently approve valid\nwork and reject deficient work.\n\nConfirm the CODEOWNERS configuration and both\n' +
+    'rulesets are ready.\n\nGive me the exact activation commands.\n\nDo not pursue unrelated improvements.\n';
+  const PROSE_1111 =
+    'Stop requiring individual owner merges for\nincremental debugging attempts.\n\nValidate the complete judge execution path in an\nisolated environment before requesting another\n' +
+    'protected production merge.\n\nTest installation, authentication, model execution,\nerror handling, approval and rejection.\n\nWhere production-only credentials prevent isolated\n' +
+    'testing, consolidate the necessary diagnostics into\none protected change.\n\nDo not weaken the existing security boundaries.\n\nOnly request an owner merge when the change is\n' +
+    'fully tested to the extent technically possible\nand you have exhausted authorized alternatives.\n\nThe owner should not be your debugging operator.\n';
+  const GATE_1154 =
+    'Convert the owner-intervention minimization\nrequirement from a behavioral instruction into\na mechanically enforced prerequisite.\n\nA protected production change must not advance\n' +
+    'to an owner approval request unless:\n\n1. The actual affected execution path has been\n   validated to the maximum authorized extent.\n\n2. Available isolated testing alternatives have\n' +
+    '   been exhausted or demonstrably ruled out.\n\n3. Owner intervention is independently verified\n   as necessary.\n\n4. Remaining privileged actions have been\n' +
+    '   consolidated wherever possible.\n\nIf these conditions are unmet, automatically\nreturn the assignment for correction and continue\nexecution.\n\n' +
+    'The implementing agent must not be able to\nself-certify or bypass these requirements.\n\nIntegrate this into the existing enforcement\nmechanism rather than creating a parallel system.\n\n' +
+    'Preserve legitimate owner-only security boundaries.\n\nApply this immediately to the current judge\nimplementation.\n';
+  // claims/63517c4b-…: the opening of the 2026-12-03 09:04Z addendum, verbatim.
+  const OVERNIGHT_0904 =
+    'OVERNIGHT AUTONOMOUS EXECUTION ADDENDUM\n\nThe owner will be asleep and unavailable for\napproximately the next 6–8 hours.\n\n1. CONTINUOUS EXECUTION\n\n' +
+    'Proceed independently through investigation,\nimplementation, integration and verification.\n\nDo not stop merely because:\n- A report is due.\n' +
+    '- An individual implementation is finished.\n- A test passes.\n- An approach fails.\n- A separate portion requires owner approval.\n\n' +
+    'Continue independent, authorized work wherever\na useful next action exists.\n\n2. INDEPENDENT REVIEW\n\nUse fresh, separate reviewer contexts that receive\n' +
+    "the original owner assignment and actual evidence,\nrather than relying on the implementing agent's\nsummary.\n";
+
+  type Req = { id: string; text: string; source: string; evidence: unknown[] };
+  const reqs = (): Req[] => ledger().requirements;
+  const idOf = (start: string) => {
+    const r = reqs().find((x) => x.text.startsWith(start));
+    if (!r) throw new Error(`no requirement starts "${start}": ${reqs().map((x) => x.text.slice(0, 40)).join(' | ')}`);
+    return r.id;
+  };
+  const row = (out: string, id: string) => out.split('\n').find((l) => new RegExp(`^ {2}\\[[A-Z ]+\\] ${id}:`).test(l)) ?? '';
+  const ledgerFile = () => path.join(work, '.claude', 'finish-job', `${SID}.json`);
+
+  it('a later owner message with no list is captured paragraph by paragraph; a resume, a question or a harness line adds nothing (11:11Z was lost whole)', () => {
+    assign(CONFIG_1037);
+    const before = reqs().length;
+    // Before: addOwnerMessage required two list items, so every instruction of the 11:11Z message was dropped, and
+    // the 20:53Z message was re-typed by the session as session-sourced R24-R27.
+    assign(PROSE_1111);
+    const added = reqs().slice(before);
+    expect(added.map((r) => r.text)).toEqual([
+      'Stop requiring individual owner merges for\nincremental debugging attempts.',
+      'Validate the complete judge execution path in an\nisolated environment before requesting another\nprotected production merge.',
+      'Test installation, authentication, model execution,\nerror handling, approval and rejection.',
+      'Where production-only credentials prevent isolated\ntesting, consolidate the necessary diagnostics into\none protected change.',
+      'Do not weaken the existing security boundaries.',
+      'Only request an owner merge when the change is\nfully tested to the extent technically possible\nand you have exhausted authorized alternatives.',
+      'The owner should not be your debugging operator.',
+    ]);
+    expect(added.every((r) => r.source.startsWith('owner '))).toBe(true);
+    // A short instruction is still an instruction.
+    assign('Merge it yourself and verify it on production.');
+    expect(reqs().at(-1)!.text).toBe('Merge it yourself and verify it on production.');
+    // The 63517c4b claim's other owner turns, and a plain resume, are not requirements.
+    const n = reqs().length;
+    for (const said of ['How is it going', '[Request interrupted by user for tool use]', 'Continue.', 'ok, go ahead', 'Can you check the judge?']) assign(said);
+    expect(reqs()).toHaveLength(n);
+    // Re-delivered after a restart, it is still not added twice.
+    assign(PROSE_1111);
+    expect(reqs()).toHaveLength(n);
+  });
+
+  it('a first message with no list is one requirement per paragraph, not one requirement closed by one script (08:42Z)', () => {
+    assign(
+      'You investigated the wrong workflow.\n\nThe exact workflow exists on production at:\n\n.github/workflows/secrets-to-environment.yml\n\n' +
+        'We are migrating existing GitHub repository-level\nActions secrets into the protected GitHub production\nenvironment.\n\n' +
+        'We are NOT configuring commercial integrations\nor migrating secrets to Fly.\n\nIndependently verify this exact workflow and confirm\n' +
+        'that existing workflows will retain access to their\nrequired credentials after migration.\n\nDo not investigate unrelated missing integrations.\n\n' +
+        'Report whether I can safely run the migration.\n',
+    );
+    expect(reqs().map((r) => r.text)).toEqual([
+      'You investigated the wrong workflow.',
+      'The exact workflow exists on production at: .github/workflows/secrets-to-environment.yml',
+      'We are migrating existing GitHub repository-level\nActions secrets into the protected GitHub production\nenvironment.',
+      'We are NOT configuring commercial integrations\nor migrating secrets to Fly.',
+      'Independently verify this exact workflow and confirm\nthat existing workflows will retain access to their\nrequired credentials after migration.',
+      'Do not investigate unrelated missing integrations.',
+      'Report whether I can safely run the migration.',
+    ]);
+  });
+
+  it('a sentence ending in ":" mid-paragraph is not a heading, and a lead-in heads only its own list (R23 fragment; R8 inverted)', () => {
+    assign(GATE_1154);
+    const texts = reqs().map((r) => r.text);
+    // Before: R23 was the fragment "A protected production change must not advance", and R17-R21 were filed under the
+    // false heading "to an owner approval request unless".
+    expect(texts).toContain('A protected production change must not advance\nto an owner approval request unless:');
+    expect(texts.some((t) => t.startsWith('to an owner approval request unless'))).toBe(false);
+    expect(texts).toContain('Apply this immediately to the current judge\nimplementation.');
+
+    fs.rmSync(ledgerFile());
+    fs.rmSync(path.join(work, '.claude', 'ralph-loop.local.md'), { force: true });
+    assign(OVERNIGHT_0904);
+    // Before: "Do not stop merely because: Continue independent, authorized work …" — the instruction read as its opposite.
+    expect(reqs().map((r) => r.text)).toContain('CONTINUOUS EXECUTION: Continue independent, authorized work wherever\na useful next action exists.');
+    expect(reqs().map((r) => r.text)).toContain("INDEPENDENT REVIEW: Use fresh, separate reviewer contexts that receive\nthe original owner assignment and actual evidence,\nrather than relying on the implementing agent's\nsummary.");
+  });
+
+  it('an instruction cannot be closed by a heading\'s proof: --covered is refused, and a ledger already carrying one is reopened (63517c4b R8, 0f65e2ad R22)', () => {
+    assign(OVERNIGHT_0904);
+    const heading = idOf('1. CONTINUOUS EXECUTION');
+    const cont = idOf('CONTINUOUS EXECUTION: Continue independent');
+    const fragment = idOf('- A test passes.');
+    fs.writeFileSync(path.join(work, 'merged.txt'), 'PR #1577 merged');
+    expect(cli('evidence', heading, '--cmd', 'grep -q merged merged.txt').code).toBe(0);
+    // The session's move in claim …1357a350b7f1: "R8 done covered by R1". The judge: R8 NOT_MET.
+    const refused = cli('evidence', cont, '--covered', heading);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('states an instruction of its own');
+    // A fragment of the heading's own list may still be covered by it.
+    expect(cli('evidence', fragment, '--covered', heading).code).toBe(0);
+
+    // A ledger written before the rule, carrying the covered proof the session attached, is reopened by the check.
+    const l = ledger();
+    l.requirements.find((r: Req) => r.id === cont).evidence.push({ kind: 'covered', ids: [heading] });
+    fs.writeFileSync(ledgerFile(), JSON.stringify(l));
+    const res = cli('check');
+    expect(row(res.out, cont)).toMatch(/\[OPEN\s*\].*refused: .* states an instruction of its own/);
+    expect(row(res.out, fragment)).toMatch(/\[DONE\s*\]/);
+    // The refused proof is withdrawable, so it does not hold the requirement open for ever.
+    expect(cli('withdraw', cont, '--reason', 'a heading proof does not test this instruction').code).toBe(0);
+  });
+
+  it('a requirement proven only by tests on an unmerged branch is not done: it takes MERGE\'s state until the merge (0f65e2ad R13-R21)', () => {
+    assign(GATE_1154);
+    sh('git checkout -qb claude/dreamy-carson-x06mto && mkdir -p .claude/hooks docs && echo "export const gate = 1" > .claude/hooks/gate.mjs && echo "# gate" > docs/GATE.md && git add -A && git commit -qm gate && git push -q origin claude/dreamy-carson-x06mto');
+    fs.writeFileSync(path.join(dir, 'bin/npx'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+    // The session's own proof, verbatim from the claim record: one test run closing the gate's requirements.
+    const proof = 'npx vitest run tests/finishJob.test.ts -t "the owner is asked only when the forge shows it is necessary"';
+    const apply = idOf('Apply this immediately');
+    const selfCertify = idOf('The implementing agent must not');
+    const convert = idOf('Convert the owner-intervention');
+    expect(cli('evidence', apply, '--cmd', proof).code).toBe(0);
+    expect(cli('evidence', selfCertify, '--file', 'docs/GATE.md').code).toBe(0);
+    expect(cli('evidence', convert, '--cmd', proof).code).toBe(0);
+    cli('block', 'MERGE', '--code', 'MISSING_AUTHORITY', '--detail', 'PR #1591 changes owner-only .claude/hooks; only the owner can merge it');
+
+    // Before: [DONE] apply, selfCertify and convert beside a blocked MERGE — and the judge found them NOT_MET.
+    let res = cli('check');
+    expect(row(res.out, 'MERGE')).toMatch(/\[BLOCKED\]/);
+    for (const id of [apply, selfCertify, convert]) expect(row(res.out, id)).toMatch(/\[BLOCKED\].*proven only on the unmerged branch claude\/dreamy-carson-x06mto/);
+    expect(res.out).not.toMatch(/\[DONE\s*\] R\d+/);
+
+    // Without a block on the merge, the requirement is actionable — merge it — not done.
+    cli('clear', 'MERGE');
+    res = cli('check');
+    expect(row(res.out, apply)).toMatch(/\[OPEN\s*\].*proven only on the unmerged branch/);
+
+    // Merged, the same proof is the outcome's, and the requirement is done.
+    sh('git checkout -q production && git merge -q --no-ff claude/dreamy-carson-x06mto -m merge && git push -q origin production && git checkout -q claude/dreamy-carson-x06mto && git fetch -q origin');
+    res = cli('check');
+    expect(row(res.out, 'MERGE')).toMatch(/\[DONE\s*\]/);
+    for (const id of [apply, selfCertify, convert]) expect(row(res.out, id)).toMatch(/\[DONE\s*\]/);
+  });
+});
