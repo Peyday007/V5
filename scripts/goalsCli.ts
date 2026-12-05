@@ -642,7 +642,8 @@ async function printPlan(reading: PlanReading): Promise<void> {
   if (reading.basisNote) console.log(`  basis       ${reading.basisNote}`);
   console.log(`  chance      ${reading.measuredChance ? `${Math.round(reading.measuredChance.estimate * 100)}% (${Math.round(reading.measuredChance.lowerBound * 100)}–${Math.round(reading.measuredChance.upperBound * 100)}%, n=${reading.measuredChance.sampleSize}, ${reading.measuredChance.cohort})` : 'not stated: this Brain has too few finished recommended plans to measure one'}`);
   for (const s of reading.strategies) {
-    console.log(`  strategy    ${s.key} ${s.verdict}  ${s.label}`);
+    // The selection of record is marked by the reading's own `chosen`, never by rank (glass ball M4).
+    console.log(`  strategy    ${s.key} ${s.verdict}  ${s.label}${s.key === reading.chosen ? '  (the plan held)' : ''}`);
     const sw = s.sweep;
     if (sw.goalMetShare !== null) console.log(`    sweep     reaches target in ${Math.round(sw.goalMetShare * 100)}% of tested conditions${sw.probabilistic ? ' (probability)' : ' (coverage, not a probability)'}; settled p50 ${Math.round(sw.settledP50 ?? 0)} p90 ${Math.round(sw.settledP90 ?? 0)}; infeasible ${Math.round((sw.infeasibleShare ?? 0) * 100)}%`);
     console.log(`    cautious  ${s.conservativeSettled === null ? 'cannot be computed: an input it needs is unknown' : `${Math.round(s.conservativeSettled)} ${t.currency} settled in time`}`);

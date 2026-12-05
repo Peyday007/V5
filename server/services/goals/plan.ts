@@ -2388,6 +2388,25 @@ export function strategyOfSelection<T extends Pick<StrategyReading, 'opportunity
 }
 
 /**
+ * The strategy reading that names the selection of record (glass ball M4): the strategy holding exactly the plan held —
+ * the accepted plan, else the candidate (after adoption), including the candidate's own reading (`candidate:<source>`)
+ * when no ranked strategy holds it. The ranking's head names the plan only when nothing is held — no candidate, or a
+ * goal judged infeasible as stated (NOT_SUPPORTED), where the candidate is kept as information and no plan is held or
+ * stepped. `reading.chosen`, the stored `chosen_strategy`, its forecast and the summary's "qualified candidate" line
+ * all read this one. Pure.
+ */
+export function selectionOfRecord<T extends Pick<StrategyReading, 'opportunityIds' | 'arrangementIds'>>(
+  acceptance: Pick<PlanAcceptance, 'status' | 'accepted' | 'candidate'>,
+  strategies: readonly T[],
+  rankedFirst: T | null,
+): T | null {
+  if (acceptance.status === 'NOT_SUPPORTED') return rankedFirst;
+  const ids = acceptance.accepted?.opportunityIds.length ? acceptance.accepted.opportunityIds : (acceptance.candidate?.opportunityIds ?? []);
+  if (ids.length === 0) return rankedFirst;
+  return strategyOfSelection(ids, strategies);
+}
+
+/**
  * A selection's strength on its own evidence, strongest first: executable (every leg supported and admitted), then the
  * share of its legs supported, then the fewest things a leg lacks. Null when no leg was judged.
  */
@@ -3685,6 +3704,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const priceVariables = (model.estimates ?? []).flatMap((one) => (one.priceVariable ? [one.priceVariable] : []));
   const candidateStrategy = candidateStrategyReading(acceptance, strategies, priceVariables);
   if (candidateStrategy) strategies.push(candidateStrategy);
+  // The strategy that names the plan held (glass ball M4): read by `reading.chosen`, the stored record and the summary.
+  const ofRecord = selectionOfRecord(acceptance, strategies, rankedFirst);
   const superseded = !infeasible && openingsVerdict === 'NOT_VIABLE' && candidateStrategy !== null && (candidateStrategy.sweep.goalMetShare ?? 0) > 0;
   const verdict: PlanVerdict = superseded ? 'NEEDS_EVIDENCE' : openingsVerdict;
   // The header names the leg the steps are written for, so a hypothetical reconstruction's own legs are never read as the plan's (§77).
@@ -3704,8 +3725,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
           ? `The plan is the reconstruction: ${acceptance.candidate!.label.slice(0, 200)} — ${plan.adoption.reason}. First step: ${steps[0] ? `${steps[0].label} (${steps[0].owner})` : 'sell'}. ${acceptance.sentence}`
           : superseded
             ? `${candidateStrategy!.basis}; the openings found cannot reach the target at prices buyers are shown to pay (at most ${Math.round(bestReach)} ${target.currency}). ${acceptance.sentence}${hypotheticalNote}`
-            : chosen?.chainComplete
-            ? `"${chosen.label}" is a qualified candidate, not an accepted plan: ${acceptance.sentence}${hypotheticalNote}`
+            : ofRecord?.chainComplete
+            ? `"${ofRecord.label}" is a qualified candidate, not an accepted plan: ${acceptance.sentence}${hypotheticalNote}`
             : verdict === 'NOT_VIABLE'
               ? `No modelled strategy can work under the current limits: ${chosen?.constraintsFailed[0] ?? 'every one fails a limit'}.${hypotheticalNote}`
               : `${unprovenHead(acceptance, summaryRanked(acceptance.candidate, chosen, legacyNext))}${hypotheticalNote}`;
@@ -3755,8 +3776,9 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     verdict,
     summary,
     acceptance,
-    // The evidence gate's choice among the found openings' strategies; the candidate stands beside it in `strategies`.
-    chosen: chosen?.key ?? null,
+    // The selection of record (glass ball M4): the strategy holding the plan held, the candidate's own reading when no
+    // ranked strategy holds it, and the ranking's head only when nothing is held.
+    chosen: ofRecord?.key ?? null,
     strategies,
     priceVariables,
     // A SQUEEZE goal's next step is a sale when one can be offered; evidence work runs beside it.
@@ -3834,7 +3856,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     // The committee's specialists are asked in the background when due; the next read binds their recorded answer.
     armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
     await recordDegraded(goal.id, target.projectId, degraded);
-    await persistReading(goal, reading, chosen);
+    await persistReading(goal, reading, ofRecord);
     await pursueSales(goal, reading);
   }
   return reading;

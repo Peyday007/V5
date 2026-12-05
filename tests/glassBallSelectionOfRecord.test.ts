@@ -22,10 +22,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   adoptionRefusal,
+  candidateStrategyReading,
   countedLegs,
   judgeAcceptance,
   planSteps,
   resolveSelection,
+  selectionOfRecord,
   selectionStrength,
   strategyOfSelection,
   strongerSelection,
@@ -283,6 +285,56 @@ describe('D (novel, AU construction subcontractors, AUD): with no executable str
     expect(countedLegs(provisional.candidate)).toEqual([]);
     expect(countedLegs(r.acceptance.candidate)).toEqual([swms]);
     expect(countedLegs(null)).toBeNull();
+  });
+
+  it('reading.chosen names the held pathway (its own candidate reading), never the ranking\'s head', () => {
+    // As readGoalPlanUnscoped composes it: the candidate's reading joins the strategies, then the record is read once.
+    const strategies: StrategyReading[] = [...ranked];
+    const own = candidateStrategyReading(r.acceptance, strategies);
+    expect(own).not.toBeNull();
+    strategies.push(own!);
+    const record = selectionOfRecord(r.acceptance, strategies, ranked[0]!);
+    expect(record!.key).toBe('candidate:pathways');
+    expect(record!.label).toBe('SWMS safety document drafting for NSW subcontractors');
+    expect(record!.opportunityIds).toEqual([swms]);
+    expect(record!.key).not.toBe(ranked[0]!.key);
+    // Before: the plan's chosen strategy was the ranking's head, a strategy over a leg the plan does not hold.
+    expect(ranked[0]!.opportunityIds).not.toContain(swms);
+  });
+});
+
+describe('selection of record: what reading.chosen names', () => {
+  const a = 'cop_nz_a';
+  const b = 'cop_nz_b';
+  const c = 'cop_nz_c';
+  const head = strat('only_o1', 'Only: Farm-gate dairy cold-chain audits', [a]);
+  const pair = strat('pair_o2_o3', 'Both: Kiwifruit packhouse labour sourcing + Orchard spray records', [b, c]);
+  const cand = (ids: string[], source: 'QUANT_PORTFOLIO' | 'STRATEGY' = 'QUANT_PORTFOLIO'): PlanAcceptance['candidate'] => ({ label: 'Portfolio: Kiwifruit packhouse labour sourcing + Orchard spray records + Farm-gate audits', opportunityIds: ids, source, settledP50: 4_000, reach: 0.7, reachBasis: 'COVERAGE' });
+
+  it('a held portfolio no ranked strategy holds is named by its own candidate reading', () => {
+    const acceptance = { status: 'CANDIDATE_ONLY', accepted: null, candidate: cand([a, b, c]) } as unknown as PlanAcceptance;
+    const strategies = [head, pair];
+    strategies.push(candidateStrategyReading(acceptance, strategies)!);
+    const record = selectionOfRecord(acceptance, strategies, head);
+    expect(record!.key).toBe('candidate:quant_portfolio');
+    expect(record!.label).toMatch(/^Portfolio: /);
+  });
+
+  it('a held selection a ranked strategy holds is named by that strategy, even below the head', () => {
+    const acceptance = { status: 'CANDIDATE_ONLY', accepted: null, candidate: cand([c, b], 'STRATEGY') } as unknown as PlanAcceptance;
+    expect(candidateStrategyReading(acceptance, [head, pair])).toBeNull();
+    expect(selectionOfRecord(acceptance, [head, pair], head)!.key).toBe('pair_o2_o3');
+  });
+
+  it('an accepted plan is named by the strategy holding it; an accepted portfolio no strategy holds names none', () => {
+    expect(selectionOfRecord({ status: 'ACCEPTED', accepted: { label: 'x', opportunityIds: [b, c] }, candidate: null }, [head, pair], head)!.key).toBe('pair_o2_o3');
+    expect(selectionOfRecord({ status: 'ACCEPTED', accepted: { label: 'x', opportunityIds: [a, b] }, candidate: null }, [head, pair], head)).toBeNull();
+  });
+
+  it('only when nothing is held does the ranking\'s head name the plan: no candidate, or a goal infeasible as stated', () => {
+    expect(selectionOfRecord({ status: 'CANDIDATE_ONLY', accepted: null, candidate: null }, [head, pair], head)!.key).toBe('only_o1');
+    // NOT_SUPPORTED keeps its candidate as information; no plan is held or stepped, so the gate's strategy is reported.
+    expect(selectionOfRecord({ status: 'NOT_SUPPORTED', accepted: null, candidate: cand([a, b, c]) }, [head, pair], head)!.key).toBe('only_o1');
   });
 });
 
