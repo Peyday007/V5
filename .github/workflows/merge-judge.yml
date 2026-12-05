@@ -142,7 +142,7 @@ jobs:
           done
           [ "$page" -lt 30 ] || echo "FILE LIST TRUNCATED at 3000 files." > case/truncated.txt
           sort -u -o case/files.txt case/files.txt
-          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt > case/protected.txt
+          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head > case/protected.txt
           echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
 
       - name: Judge

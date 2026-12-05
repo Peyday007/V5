@@ -3,7 +3,9 @@
  * The merge judge's plumbing (.github/workflows/merge-judge.yml). Plain Node, no dependencies, because it runs from
  * the trusted checkout before anything is installed.
  *
- *   protected <CODEOWNERS> <files.txt>        print the changed files an owner must review (CODEOWNERS semantics)
+ *   protected <CODEOWNERS> <files.txt> [<base-dir> <head-dir>]
+ *                                             print the changed files an owner must review (CODEOWNERS semantics,
+ *                                             the oversight core, and any workflow that holds credentials)
  *   schema                                    the JSON schema the judge's answer must satisfy
  *   verdict <claude-result.json>              extract the judge's structured answer; anything malformed is ERROR
  *   review <verdict.json> <protected.txt> <judge-step-outcome>
@@ -11,6 +13,7 @@
  *                                             blocking finding, no owner-reviewed path and a successful judge step
  */
 import fs from 'node:fs';
+import path from 'node:path';
 
 /** CODEOWNERS patterns are gitignore-style: anchored with a leading slash, a trailing slash means a directory. */
 export function patternToRegExp(pattern) {
@@ -44,17 +47,66 @@ export function ownerRules(codeowners) {
 export const OWNER = '@Peyday007';
 
 /**
- * The changed files whose last matching CODEOWNERS rule names only the owner (GitHub: the last match wins). Every
- * other file is the judge's to approve.
+ * Independent oversight itself, which the judge never approves whatever CODEOWNERS says: a CODEOWNERS that delegated
+ * one of these by mistake still leaves it to the owner. The judge (this file, its workflow and tests), its criteria
+ * (`docs/engineering-trial/`, which holds the brief, the rulesets and the trial's records), CODEOWNERS, and every
+ * composite action under `.github/actions/` (each runs inside jobs that hold secrets).
  */
-export function protectedFiles(codeowners, files) {
+export const OVERSIGHT_CORE = [
+  /^\.github\/CODEOWNERS$/,
+  /^CODEOWNERS$/,
+  /^docs\/CODEOWNERS$/,
+  /^\.github\/workflows\/merge-judge\.ya?ml$/,
+  /^\.github\/actions\//,
+  /^scripts\/merge-judge\.mjs$/,
+  /^tests\/mergeJudge\.test\.ts$/,
+  /^docs\/engineering-trial\/admin\//,
+  /^docs\/engineering-trial\/(MERGE-JUDGE-BRIEF|JUDGE-BRIEF|ADJUDICATOR-BRIEF|LABELER|ACCEPTANCE|REVIEW-[^/]*)\.md$/,
+];
+
+/**
+ * Whether a workflow's text reaches a credential or runs untrusted code with privilege: it names `secrets`, declares
+ * an `environment` (whose secrets include the judge's own token), or runs on `pull_request_target`. Comments are not
+ * read, so a workflow that only mentions them is not one.
+ */
+export function workflowHoldsCredentials(text) {
+  const code = String(text ?? '').split('\n').map((l) => l.replace(/(^|\s)#.*$/, '')).join('\n');
+  return /\bsecrets\b/.test(code) || /^\s*environment\s*:/m.test(code) || /\bpull_request_target\b/.test(code);
+}
+
+const isWorkflow = (f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f);
+
+/**
+ * The changed files the owner must review: those whose last matching CODEOWNERS rule names only the owner (GitHub:
+ * the last match wins), the oversight core whatever CODEOWNERS says, and a workflow whose text — as `production` has
+ * it or as the pull request leaves it — holds credentials. `read(side, file)` returns a file's text on side 'base' or
+ * 'head', or null when it does not exist there; without it every workflow is the owner's, since it cannot be read.
+ * Every other file is the judge's to approve.
+ */
+export function protectedFiles(codeowners, files, read = null) {
   const rules = ownerRules(codeowners);
   return files.filter((f) => {
     if (!f) return false;
+    if (OVERSIGHT_CORE.some((re) => re.test(f))) return true;
+    if (isWorkflow(f) && (!read || workflowHoldsCredentials(read('base', f)) || workflowHoldsCredentials(read('head', f)))) return true;
     let last = null;
     for (const r of rules) if (r.re.test(f)) last = r;
     return !!last && last.owners.every((o) => o.toLowerCase() === OWNER.toLowerCase());
   });
+}
+
+/** A reader of files under two checkouts, for `protectedFiles`: a path that escapes its checkout reads as absent. */
+export function checkoutReader(baseDir, headDir) {
+  return (side, file) => {
+    const root = path.resolve(side === 'base' ? baseDir : headDir);
+    const p = path.resolve(root, file);
+    if (!p.startsWith(`${root}${path.sep}`)) return null;
+    try {
+      return fs.lstatSync(p).isFile() ? fs.readFileSync(p, 'utf8') : null;
+    } catch {
+      return null;
+    }
+  };
 }
 
 export const SCHEMA = {
@@ -116,10 +168,11 @@ export function reviewFor(v, protectedList, judgeOutcome) {
 }
 
 function main(argv) {
-  const [cmd, a, b, c] = argv;
+  const [cmd, a, b, c, d] = argv;
   if (cmd === 'protected') {
     const files = fs.readFileSync(b, 'utf8').split('\n').map((s) => s.trim());
-    return protectedFiles(fs.readFileSync(a, 'utf8'), files).join('\n');
+    // With both checkouts (production, then the head) a workflow is read on each side; without them every one is the owner's.
+    return protectedFiles(fs.readFileSync(a, 'utf8'), files, c && d ? checkoutReader(c, d) : null).join('\n');
   }
   if (cmd === 'schema') return JSON.stringify(SCHEMA);
   if (cmd === 'verdict') {
