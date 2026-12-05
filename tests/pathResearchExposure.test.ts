@@ -25,7 +25,7 @@ import { createFragments, createOrchestration, currentFragments, decideClaim, in
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { parseBlockerKey, type Layer } from '../server/domain/types.ts';
 import { questionKey } from '../server/services/cash/conditions.ts';
-import { exposureQuestionUnanswerable, reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
+import { exposureQuestionUnanswerable, reconcileDiscoverableGaps, startNeedWork } from '../server/services/cash/operate.ts';
 import {
   RESEARCH_ATTEMPT_EVENT,
   askFor,
@@ -515,5 +515,106 @@ describe('a paid-for-work opening has one answer to its exposure question, and p
     ]) {
       expect(exposureQuestionUnanswerable(opening(title))).toMatch(/definition or a market statistic/);
     }
+  });
+});
+
+/*
+ * Review finding repair-F3-untested-rule: `exposureQuestionUnanswerable` decides which openings lose their exposure
+ * question, and the reconcile (withdraw) and the launch (`needQuestionUnanswerable`, through `startNeedWork`) act on it.
+ * These pin every branch of the rule — the MONEY_GOES_OUT carve-out, both DEFINITION forms, the BARE_STATISTIC form and
+ * its payer/buyer-spend exceptions — against the recorded failure texts verbatim, and both effects it drives.
+ */
+describe('the exposure rule, branch by branch, against the recorded failure texts (repair-F3-untested-rule)', () => {
+  const rule = (title: string, peakFundingCents: number | null = null) => exposureQuestionUnanswerable({ title, peakFundingCents });
+  const WITHDRAWN = /definition or a market statistic/;
+  const SHARED_SERVICES =
+    'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole org';
+  const GPO = 'The United States has over 600 active group purchasing organizations.';
+
+  it('reads each recorded failure text the way the objective requires', () => {
+    // Recorded verbatim in the objective (their "…" truncation kept): two name no transaction, the rest pay for work.
+    expect(rule(SHARED_SERVICES)).toMatch(WITHDRAWN);
+    expect(rule(GPO)).toMatch(WITHDRAWN);
+    for (const title of [
+      'Vertical Mechanical Group is a top-rated commercial mechanical construction, repositioning, and service firm in Washington DC, Maryland, and Virg…',
+      'Bardel Entertainment itself (Vancouver) is the named payer/employer for the Traditional 2D Animator (Hand drawn) role in its 2D Animation departm…',
+      'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers; submissions go through HackerOne (hackerone.com/github). …',
+      "Not closed (Ohio, this opening): no closing date, expiry or listing-status end is published for puzzle submissions. The Writers page says 'it's N…",
+    ]) {
+      expect(rule(title), title).toBeNull();
+    }
+  });
+
+  it('keeps the question when the fact also names money going out first (MONEY_GOES_OUT)', () => {
+    expect(rule(`${SHARED_SERVICES}; the provider carries payroll and equipment before the first invoice.`)).toBeNull();
+    expect(rule('The United States has over 600 active group purchasing organizations, most requiring a deposit.')).toBeNull();
+    expect(rule('There are over 3,000 independent pharmacies in Ohio that buy inventory monthly.')).toBeNull();
+  });
+
+  it('withdraws both definition forms and a "there are N" statistic', () => {
+    expect(rule('Factoring is defined as the sale of receivables to a third party at a discount.')).toMatch(WITHDRAWN);
+    expect(rule('Net-30 refers to a payment term under which the invoice is due thirty days after it is issued.')).toMatch(WITHDRAWN);
+    expect(rule('Revenue cycle management is the process of tracking claims from registration to payment.')).toMatch(WITHDRAWN);
+    expect(rule('There are over 3,000 independent pharmacies in Ohio.')).toMatch(WITHDRAWN);
+  });
+
+  it('keeps a statistic that names a payer or a buyer who spends (NAMES_A_PAYER, BUYER_SPEND)', () => {
+    expect(rule('The United States has over 600 hospitals.')).toMatch(WITHDRAWN);
+    expect(rule('The United States has over 600 hospitals seeking medical coders.')).toBeNull();
+    expect(rule('The United States has over 600 hospitals that outsource medical coding.')).toBeNull();
+  });
+
+  it('never withdraws a question the card already answered, a zero included', () => {
+    expect(rule(SHARED_SERVICES, 0)).toBeNull();
+    expect(rule(GPO, 125_000)).toBeNull();
+  });
+
+  describe('the effects it drives', () => {
+    const CARD_TASK = 'State the maximum cash out before the money is usable.';
+    let projectId = '';
+    let userId = '';
+    let cashModeId = '';
+
+    beforeEach(async () => {
+      projectId = (await freshProject()).project.id;
+      userId = (await createUser({ email: `rule-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+      expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+      cashModeId = (await getCashMode(projectId))!.id;
+    });
+
+    async function openingWithCardQuestion(title: string): Promise<{ id: string; needId: string }> {
+      const id = (await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' })).id;
+      const need = await raiseNeed({ projectId, opportunityId: id, actorRef: 'BRAIN', blockedAction: `Exposure for "${title}"`, whyItMatters: 'This card cannot be tested without it.', recommendedPath: CARD_TASK, setupEffort: 'One bounded look.', nextStep: CARD_TASK, completionCondition: 'The exposure is recorded on this card.', blocksState: 'EXECUTING', requestKey: questionKey(id, 'exposure'), blockerKey: parseBlockerKey('FIELD:exposure') });
+      if (!need.ok) throw new Error(need.reason);
+      return { id, needId: need.value.id };
+    }
+    const stateOf = async (needId: string) => (await listNeeds({ projectId })).find((n) => n.id === needId)!;
+
+    it('withdraws an open exposure question on a definition, resolving nothing, and leaves the carve-outs open', async () => {
+      const definition = await openingWithCardQuestion(SHARED_SERVICES);
+      const outflow = await openingWithCardQuestion(`${SHARED_SERVICES}; the provider carries payroll before the first invoice.`);
+      const bounty = await openingWithCardQuestion('GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers');
+
+      await reconcileDiscoverableGaps(projectId);
+
+      const withdrawn = await stateOf(definition.needId);
+      expect(withdrawn.state).toBe('WITHDRAWN');
+      expect(withdrawn.resolution).toMatch(/Not researched: it is a definition or a market statistic/);
+      expect(withdrawn.resolution).toContain('Nothing was established');
+      expect((await getOpportunity(definition.id))!.peakFundingCents).toBeNull();
+      expect((await stateOf(outflow.needId)).state).toBe('OPEN');
+      expect((await stateOf(bounty.needId)).state).toBe('OPEN');
+      expect(await listNeeds({ projectId, states: ['RESOLVED'] })).toEqual([]);
+    }, 30_000);
+
+    it('refuses to launch an exposure question the rule rules out, and only that one (needQuestionUnanswerable)', async () => {
+      const statistic = await openingWithCardQuestion(GPO);
+      const refused = await startNeedWork((await stateOf(statistic.needId)), 'RESEARCH');
+      expect(refused).toMatchObject({ kind: 'REFUSED', reason: expect.stringMatching(/its question has no answer to find: it is a definition or a market statistic/) });
+
+      const outflow = await openingWithCardQuestion('The United States has over 600 active group purchasing organizations, most requiring a deposit.');
+      const work = await startNeedWork((await stateOf(outflow.needId)), 'RESEARCH');
+      expect(work.kind === 'REFUSED' ? work.reason : '').not.toMatch(/no answer to find/);
+    }, 30_000);
   });
 });
