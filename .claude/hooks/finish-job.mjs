@@ -877,7 +877,7 @@ function unpublished(g) {
 export const EXECUTABLE = /\.(ya?ml|[cm]?[jt]sx?|sh|py)$/;
 /** A workflow that can reach production's credentials is not an isolated test of anything. */
 const NOT_ISOLATED = /environment:\s*['"]?production\b|secrets\.(?!GITHUB_TOKEN\b)[A-Z0-9_]+/;
-const PR_REF = /(?:#|\bPR\s*#?)(\d{1,6})\b/gi;
+const PR_REF = /(?:#|\bPR\s*#?|\/pull\/)(\d{1,6})\b/gi;
 
 function ghAll(apiPath, key = null) {
   const out = [];
@@ -1066,8 +1066,10 @@ function askFaults(l, id, detail, gate, g, done, seen) {
       const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
       // Only the pull request the gate judged: an open PR on this branch must not carry a merge ask for another one
       // (found in operation 2026-12-05: with #1639 open and passing, "the owner must merge PR #1640" was accepted).
-      if (gate() && named.every((n) => n === gate().pr)) continue;
-      reasons.push(`LANDING ("${f.matched}"): a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${named.length ? `, and #${named.join(', #')} is not one it passed` : ', and none has'} — merge it yourself through the merge judge, or check out its branch and run \`npm run finish -- owner-gate\``);
+      // The ask must name that PR: one naming none would let a passing gate cover any merge (merge judge, #1655).
+      const passed = gate();
+      if (passed && named.length && named.every((n) => n === passed.pr)) continue;
+      reasons.push(`LANDING ("${f.matched}"): a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${named.length ? `, and #${named.join(', #')} is not one it passed` : passed ? `, and this ask names no pull request — name #${passed.pr}, the one it passed` : ', and none has'} — merge it yourself through the merge judge, or check out its branch and run \`npm run finish -- owner-gate\``);
       continue;
     }
     if (f.kind === 'CREDENTIAL_CLAIM' && forgeShowsAuthFailure(g, detail)) continue;

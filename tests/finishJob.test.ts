@@ -866,6 +866,13 @@ esac
     const other = cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #10');
     expect(other.out).toContain('BLOCK REFUSED');
     expect(other.out).toContain('#10 is not one it passed');
+    // An ask naming no pull request cannot ride the gate either, and a pull URL is read as the PR it names (merge
+    // judge on #1655).
+    const unnamed = cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge it');
+    expect(unnamed.out).toContain('BLOCK REFUSED');
+    expect(unnamed.out).toContain('names no pull request — name #9');
+    const url = cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge https://github.com/o/r/pull/11');
+    expect(url.out).toContain('#11 is not one it passed');
   });
 
   it('a run of the workflow itself executed it, though the workflow never names its own file', () => {
