@@ -78,6 +78,18 @@ describe('a session runs the canonical branch\'s enforcement, not its branch\'s 
     expect(run(clone, ['hook'], 'e').stdout).toBe('OLD e');
   });
 
+  it('the copy is cached privately in the repository\'s git directory, and a cache others can write is not trusted', () => {
+    const { clone } = world('private');
+    const dir = canonicalHooks(clone);
+    expect(dir).toBe(path.join(fs.realpathSync(path.join(clone, '.git')), 'brain-canonical-hooks', path.basename(dir!)));
+    expect(fs.statSync(path.dirname(dir!)).mode & 0o077).toBe(0);
+    // A pre-created cache another user could write (the shared-temp-directory attack) runs the local hooks instead.
+    const open = path.join(tmp, 'open-cache');
+    fs.mkdirSync(open);
+    fs.chmodSync(open, 0o777);
+    expect(canonicalHooks(clone, open)).toBeNull();
+  });
+
   it('the closure holds every file the hooks import', () => {
     const inClosure = (p: string) => CLOSURE.some((c: string) => p === c || p.startsWith(`${c}/`));
     const seen = new Set<string>();

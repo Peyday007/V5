@@ -11,7 +11,7 @@
  * So each hook entry point first asks `canonicalHooks()` for the canonical branch's copy of the hooks' import closure
  * (`CLOSURE`), and runs that instead of itself when (a) the local `origin/<canonical>` holds a different closure and
  * (b) this branch did not change the closure itself (a session developing the hooks runs its own). The copy is
- * extracted once per canonical closure into a cache under the temp directory and reused. Only `origin/<canonical>` is
+ * extracted once per canonical closure into a private cache in the repository's git directory and reused. Only `origin/<canonical>` is
  * ever run, which is the reviewed, merged code; the ledger and every other path stay the project's (`CLAUDE_PROJECT_DIR`).
  *
  * It fails open: any error, a missing ref or a shallow checkout runs the local hooks, exactly as before. Which hooks are
@@ -20,7 +20,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 /** Every file the hooks import, transitively (a test checks that nothing they import lies outside it). */
@@ -35,12 +34,31 @@ const git = (root, ...args) => {
 };
 
 /**
+ * Where the extracted copies live: inside the repository's own git directory, which only its owner can write. Not the
+ * shared temp directory, where another user on the host could pre-create the predictable path with altered hooks that
+ * would then run as this session (merge judge on #1645).
+ */
+const defaultCacheRoot = (root) => {
+  const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  return common ? path.join(common, 'brain-canonical-hooks') : null;
+};
+
+/** The cache is used only when this user owns it and nobody else can write it. */
+const privateDir = (dir) => {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = fs.statSync(dir);
+  const uid = typeof process.getuid === 'function' ? process.getuid() : st.uid;
+  return st.isDirectory() && st.uid === uid && (st.mode & 0o022) === 0;
+};
+
+/**
  * The directory holding the canonical branch's hook closure, when it should run instead of this checkout's; else null.
  * `cacheRoot` is for the tests.
  */
-export function canonicalHooks(root, cacheRoot = path.join(os.tmpdir(), 'brain-canonical-hooks')) {
+export function canonicalHooks(root, cacheRoot = defaultCacheRoot(root)) {
   try {
     if (process.env[RUNNING_CANONICAL]) return null;
+    if (!cacheRoot || !privateDir(cacheRoot)) return null;
     let canonical = 'main';
     try { canonical = fs.readFileSync(path.join(root, '.github/CANONICAL_BRANCH'), 'utf8').trim() || 'main'; } catch { /* default */ }
     const ref = `origin/${canonical}`;
@@ -58,7 +76,6 @@ export function canonicalHooks(root, cacheRoot = path.join(os.tmpdir(), 'brain-c
     if (dirty === null || dirty !== '') return null;
     const dir = path.join(cacheRoot, createHash('sha256').update(theirs).digest('hex').slice(0, 16));
     if (!fs.existsSync(path.join(dir, '.claude/hooks/finish-job.mjs'))) {
-      fs.mkdirSync(cacheRoot, { recursive: true });
       const tmp = fs.mkdtempSync(path.join(cacheRoot, 'x-'));
       // Only the paths the ref holds: `git archive` refuses a pathspec that matches nothing.
       const present = CLOSURE.filter((_, i) => theirs.split(' ')[i] !== '-');
