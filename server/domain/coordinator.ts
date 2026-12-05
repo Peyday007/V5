@@ -971,6 +971,13 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
   const groupOf = (x: FailureReading) => byKey.get(`${x.goalId ?? '-'}|${x.failureCode}`) ?? [x];
   const cycleCls = (cycle: string): ObjectiveClass => (cycle === 'RESEARCH' ? 'RESEARCH_SYSTEM' : cycle === 'PLANNING' ? 'PLANNING_SYSTEM' : 'SUPPORT_INFRASTRUCTURE');
   const verifiedFor = (cycle: string) => failuresOf(null, ['VERIFIED']).filter((x) => x.failureCode && classOfGroup(groupOf(x)) === cycleCls(cycle) && minutesBetween(x.lastAt, now) <= day).map((x) => `repair of ${x.failureCode} verified ${x.lastAt}${x.goalId ? ` on ${x.goalId}` : ''}`);
+  /*
+   * The referee's ACCEPTED verdicts in the window, for the glass ball whose governing intent they were judged under.
+   * Planning counted its own; research's (judged under INT-RESEARCH-SYSTEM since research-system release 03) were read
+   * and dropped, so the owner's hourly report said research had no verified progress while the referee was accepting it.
+   */
+  const refereeAccepted = (cls: ObjectiveClass) =>
+    r.verdicts.filter((v) => v.verdict === 'ACCEPTED' && minutesBetween(v.at, now) <= day && objectiveClassOf(v.intentId ?? '') === cls).map((v) => `referee ACCEPTED ${v.subjectRef} ${v.at}`);
   const handoffState = (id: string, missedCodes: FindingCode[], cls?: ObjectiveClass): ObjectiveView['handoffs'][number] => {
     const h = HANDOFFS.find((x) => x.id === id)!;
     const missed = ordered.filter((f) => f.handoff === id && missedCodes.includes(f.code) && (!cls || f.objectiveClass === cls));
@@ -987,7 +994,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     goals: planningRows,
     teams: ['PLANNING', 'RESEARCH', 'REFEREE', 'FAILURE_MEMORY', 'IMPROVEMENT', 'EXECUTION'],
     handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'], 'PLANNING_SYSTEM'), handoffState('H-PLANNING-REFEREE', ['PUBLISHED_UNREFEREED', 'REFEREE_REJECTED'], 'PLANNING_SYSTEM'), handoffState('H-REPAIR-RESUME', ['REPAIR_NOT_RESUMED'], 'PLANNING_SYSTEM'), handoffState('H-RESUME-VERIFY', ['VERIFICATION_PENDING'], 'PLANNING_SYSTEM')],
-    verifiedProgress: [...verifiedFor('PLANNING'), ...r.verdicts.filter((v) => v.verdict === 'ACCEPTED' && minutesBetween(v.at, now) <= day && objectiveClassOf(v.intentId ?? '') === 'PLANNING_SYSTEM').map((v) => `referee ACCEPTED ${v.subjectRef} ${v.at}`)],
+    verifiedProgress: [...verifiedFor('PLANNING'), ...refereeAccepted('PLANNING_SYSTEM')],
     findings: planFindings,
     nextTransition: planFindings[0] ? `${planFindings[0].owner ?? 'NO OWNER'}: ${planFindings[0].nextAction}` : planningRows.length ? 'planning continues on its live goals; the next outcome-bearing event is a revision, check, review or final' : 'no live goal carries a planning contract',
     counts: count(planningRows),
@@ -1002,7 +1009,7 @@ export function deriveView(r: CoordinatorReadings): CoordinatorView {
     goals: researchRows,
     teams: ['RESEARCH', 'PLANNING', 'REFEREE', 'FAILURE_MEMORY', 'EXECUTION'],
     handoffs: [handoffState('H-RESEARCH-PLANNING', ['MISSED_HANDOFF'], 'RESEARCH_SYSTEM')],
-    verifiedProgress: verifiedFor('RESEARCH'),
+    verifiedProgress: [...verifiedFor('RESEARCH'), ...refereeAccepted('RESEARCH_SYSTEM')],
     screening: r.researchScreens ? summarizeScreens(r.researchScreens, now) : null,
     findings: resFindings,
     nextTransition: resFindings[0] ? `${resFindings[0].owner ?? 'NO OWNER'}: ${resFindings[0].nextAction}` : 'the research funnel continues its passes',
