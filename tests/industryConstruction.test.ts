@@ -582,3 +582,18 @@ describe('W-13: each flow on the map says who pays and who supplies', () => {
     expect(roleQualifier('Broker Agent @ Clinics')).toEqual({ roleId: 'broker_agent', buyer: 'Clinics' });
   });
 });
+
+describe('the no-physical-work requirement reads as §91 records it', () => {
+  it('stated: others do the physical work, the operator may sell, broker, contract and coordinate it, and no hired manager is named', () => {
+    const r = interpretIntent('Build a cleaning business with no physical work from me.').requirements.find((one) => one.id === 'no_physical_work');
+    expect(r?.from).toBe('OPERATOR');
+    expect(r?.statement).toBe('The operator does no physical work (stated, and Brain’s standing rule, §91): independent operators, contractors or employees do it, and the operator may still sell, broker, contract and coordinate it.');
+    expect(r?.statement).not.toMatch(/hired manager/);
+  });
+
+  it('unstated: the standing rule, in the same terms', () => {
+    const r = interpretIntent('Build a cleaning business.').requirements.find((one) => one.id === 'no_physical_work');
+    expect(r?.from).toBe('STANDING_RULE');
+    expect(r?.statement).toBe('Brain’s standing rule (§91): the owner does no physical work; independent operators, contractors or employees do it, and the owner may still sell, broker, contract and coordinate it.');
+  });
+});

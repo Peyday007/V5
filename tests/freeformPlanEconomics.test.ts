@@ -187,4 +187,12 @@ describe('an absent measure is not a restriction, and a first sale is a success 
     expect(i.constraints.some((c) => c.kind === 'EXCLUSION' || /Upwork/.test(c.statement))).toBe(true);
     expect(i.constraints.some((c) => /deadline extensions/.test(c.statement))).toBe(true);
   });
+  it('states the no-physical-work rule as §91 does: no hired manager, and selling or arranging stays the owner\'s', () => {
+    const b3f2 = 'Produce a starter plan to resell refurbished lab equipment from university surplus auctions to small biotech startups, with the owner doing no physical handling.';
+    const rule = interpretObjective({ title: b3f2.slice(0, 60), intent: b3f2, outcome: null, dueAt: null }, now).constraints.find((c) => c.id === 'rule_no_physical_work');
+    expect(rule?.statement).toContain('"with the owner doing no physical handling"');
+    expect(rule?.statement).not.toMatch(/managed by a hired manager/);
+    expect(rule?.statement).toMatch(/no hired manager is required/);
+    expect(rule?.statement).toMatch(/broker, contract, schedule/);
+  });
 });

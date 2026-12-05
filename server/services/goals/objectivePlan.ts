@@ -46,6 +46,10 @@ import { daysLeftOf } from '../../domain/executionWindow.ts';
 import { sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
 
+/** §91 in the critic's terms: what the rule forbids, and the selling, brokering and coordination it leaves the owner. */
+export const NO_PHYSICAL_WORK =
+  'the owner does no physical work: someone else picks up, handles, ships, installs or performs it; the owner may still buy, sell, broker, contract, schedule and pay for that work remotely, and no hired manager is required';
+
 export const OBJECTIVE_REFRESH_MS = 6 * 3_600_000;
 export const OBJECTIVE_MIN_STRATEGIES = 4;
 export const OBJECTIVE_CALL_TIMEOUT_MS = 60_000;
@@ -196,7 +200,14 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   for (const r of intent.requirements.filter((one) => one.from === 'OPERATOR' && one.kind === 'HARD' && one.id !== 'capital').slice(0, 4)) {
     const said = r.id === 'no_physical_work' ? clauseWith(/\bphysical|\bhandl|\bpersonally\b|\bmyself\b|\bdeliver/i) : null;
     if (said) covered.add(said);
-    const statement = said ? `the owner does no physical work (the owner's words: "${said}"); independent operators or employees managed by a hired manager do it` : r.statement;
+    /*
+     * The owner's rule as the owner stated it (§91: "My restriction is against ME performing physical work, not against
+     * selling or brokering services fulfilled by other people"). It carried Brain's own elaboration, "independent
+     * operators or employees managed by a hired manager do it", and the critic read the hired manager as a requirement:
+     * every strategy of wst_b3f2 was rejected for "no step to hire a manager", and arranging freight or bidding online
+     * was called physical work (independent evaluation 2026-12-05).
+     */
+    const statement = said ? `${NO_PHYSICAL_WORK} (the owner's words: "${said}")` : r.statement;
     constraints.push({ id: `rule_${r.id}`.slice(0, 40), kind: 'STATED_RULE', statement, value: null, unit: null });
   }
   // A channel or play the owner left out ("no Upwork/Fiverr"), in the vocabulary every other planner reads.
