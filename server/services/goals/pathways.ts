@@ -83,6 +83,8 @@ export interface PathFact {
   high: number | null;
   status: FactStatus;
   basis: string;
+  /** Conversion only: every rate it multiplies was read from a published measurement (point or range). */
+  measured?: boolean;
   /**
    * The card's own evidence contests this fact (`ModelledOpportunity.contested`, glass balls N1): the words that say
    * its source does not fit the opening. A contested fact is never PROVEN, and is shown as CONTESTED.
@@ -481,6 +483,9 @@ function statusOf(input: ModelInput): FactStatus {
   return 'UNKNOWN';
 }
 
+/** A rate read from evidence or history — a published measurement — whether it is a point or a sized range. */
+const MEASURED = (input: ModelInput): boolean => input.provenance === 'EVIDENCE' || input.provenance === 'HISTORICAL';
+
 function factOf(input: ModelInput): PathFact {
   const status = statusOf(input);
   const value = input.value ?? (input.inferred ? input.inferred.p50 : null);
@@ -776,6 +781,9 @@ export function pathwayOf(
     high: highOf(respond) !== null && highOf(close) !== null ? highOf(respond)! * highOf(close)! : null,
     status: conversionStatus,
     basis: `reply ${respond.status.toLowerCase()} × close ${close.status.toLowerCase()}: ${close.basis.slice(0, 120)}`,
+    // Both rates read from a published measurement (a sized funnel), even where the measurement is a range rather
+    // than a point, so its status is ESTIMATED: the committee's proven rebuild may count buyers × this conversion.
+    measured: MEASURED(one.respond) && MEASURED(one.close) && highOf(respond) !== null && highOf(close) !== null,
   };
   const volume = factOf(one.volume);
   const frequency: PathFact = one.repeatable

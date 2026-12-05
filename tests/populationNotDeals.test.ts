@@ -170,6 +170,20 @@ describe('a counted population bounds the prospects asked, never the deals', () 
     expect(rebuilt.byLeg[0]!.deals).toBe(18);
   });
 
+  it('a measured funnel held as a range counts like a measured point; an unmeasured estimate does not (release gate, 2026-12-05)', async () => {
+    const modelled = await model(SHAPES[3]!);
+    const pathway = pathwayOf(modelled, null, ctx);
+    const leg = (conversion: typeof pathway.conversion, volumeHigh: number) => evidencedReach([{ opportunityId: modelled.opportunity.id, scope: 'COUNTED', pathway: { ...pathway, conversion, volume: { ...pathway.volume, value: volumeHigh, low: volumeHigh, high: volumeHigh, status: 'PROVEN' } }, demand: null }], 'GROSS_RECEIPTS').byLeg[0]!.deals;
+    // A sized funnel (reply × close read from a published measurement) is a range, so its status is ESTIMATED.
+    const range = { value: 0.03, low: 0.02, high: 0.04, status: 'ESTIMATED' as const, basis: 'reply estimated × close estimated: a published funnel', measured: true };
+    expect(leg(range, 900)).toBe(Math.floor(900 * 0.04));
+    // The volume (the deals the window holds) caps the buyers' share; the conversion is not applied to it again.
+    expect(leg(range, 10)).toBe(10);
+    // An unmeasured estimate (a convention range nobody published) is still only the one deal the buyer proves.
+    expect(leg({ ...range, measured: false }, 900)).toBeLessThanOrEqual(1);
+    expect(leg({ ...range, measured: undefined }, 900)).toBeLessThanOrEqual(1);
+  });
+
   it('the conservative reading offers no more buyers than the population holds', async () => {
     const modelled = await model(SHAPES[2]!);
     // No `prospects` (the established-list cap): the population alone must bound who is offered.
