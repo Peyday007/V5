@@ -17,7 +17,10 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund
       - name: The Admin command, as the deployed image runs it
-        run: npx tsx scripts/admin.ts engineering demonstrate | tee out.txt && grep -q '^ADMIN: OK' out.txt && grep -q 'held on 4/4' out.txt
+        run: |
+          npx tsx scripts/admin.ts engineering demonstrate | tee out.txt
+          grep -q '^ADMIN: OK' out.txt
+          grep -q 'held on 4/4' out.txt
       - name: admin.yml allows exactly this command
         run: |
           python3 -c "import yaml; s=yaml.safe_load(open('.github/workflows/admin.yml')); print('parsed')"
