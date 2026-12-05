@@ -73,5 +73,7 @@ then a table grouping all defects by mechanism with counts. No percentages beyon
   L4 quantitative reasoning, L5 executable decomposition, L6 whole-plan validation.
 - GB2: G1 discovery, G2 investigation, G3 verification, G4 quantification, G5 prioritization, G6 combination.
 
-A defect that only inherits an upstream error names that upstream defect in `consequenceOf` and is not counted again.
+A defect that only inherits an upstream error is still listed and still decides the verdict exactly as above (any
+critical defect makes the plan DEFECTIVE or the goal REJECT); it names that upstream defect in `consequenceOf`, and only
+the per-layer and per-mechanism origin counts skip it.
 End with a table that gives, per layer, the goals in which a defect originates (k/n over the goals that exercise it).
