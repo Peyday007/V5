@@ -36,7 +36,9 @@ G1 discovery ─► G2 investigation ─► G3 verification   L1 objective & con
 
 ## Shared mechanisms by origin layer
 
-Goals are counted from the 06:45 evaluation (7 goals). Status reflects the 12:10 evaluation and the merges since.
+The "goals" column is counted from the 06:45 evaluation (all 7 goals) unless the cell names another evaluation; the
+cash counts (x/3) and the free-form counts (x/4) are separate populations and are never added. Status reflects the latest
+evaluation that names it and the merges since.
 
 | # | origin layer | mechanism | downstream consequences | goals | status |
 |---|---|---|---|---|---|
@@ -44,7 +46,8 @@ Goals are counted from the 06:45 evaluation (7 goals). Status reflects the 12:10
 | M2 | G1 discovery | near-identical offerings are not merged | O1 → O5 one buyer counted twice, O4 ranking | 2/3 cash (12:10: 3/3) | open |
 | M3 | G6 combination | the provisional portfolio admits legs that are unsupported or that the allocator excluded | D2, D3, O2, O4, O5 → L3 chooses an unexecutable plan | 3/3 cash | partly repaired (#1630: no refused leg held); unexecutable or duplicate legs still admitted at 12:10 |
 | M4 | L3 strategy (selection of record) | the chosen strategy, allocator, steps, variables pass and committee read different selections | D8 | 3/3 cash | summary repaired (#1642); the variables pass still reads another plan |
-| M5 | L5 decomposition | fulfiller taken from claim text, or "owner delivers" when FULFILMENT is lacking | D6 | 3/3 cash | repaired (#1630), verified at 12:10 |
+| M5 | G2/L5 investigation, decomposition | fulfiller taken from claim text (a software tool named as fulfiller), or "owner delivers" when FULFILMENT is lacking | D6, D3 | 3/3 cash | repaired (#1630), verified at 12:10; **regressed** at 17:00 (2/3); lane open with N1 |
+| N1 | G3 verification | a buyer, price, cash or fulfiller graded PROVEN while the opening's own card says the source contradicts the offer (population, mode, closed RFP, different offer shape) | O2 → D2 SUPPORTED outcome, committee PASS | 3/3 cash (17:00) | open (found 17:00) |
 | M6 | L6 validation (free-form) | the critic does not check the economics arithmetic: gross counted as payout, cost lines missing | D2, D3 | 3/4 free-form | open |
 | M7 | L6 validation (free-form) | the critic does not check the step chain for a producer, buyer, collection and acquisition step | D1, D4, D6, D7 | 3/4 free-form | open |
 | M8 | L1 comprehension | a constraint is misread, or the same assumption is graded at different severities | D1, D8 | 2/4 free-form | no-physical-work misreading repaired (#1642) |
@@ -67,6 +70,10 @@ Ordered by downstream reach, i.e. how many later layers and goals inherit each m
 4. **M4, one selection of record (L3):** after 2, because the portfolio decides what the selection is.
 5. **M11, M12:** single-goal; taken when 1–4 are measured.
 
+17:00 revision: N1 (G3) sits upstream of everything that reads a PROVEN grade and appears in 3/3 cash goals, so it
+runs now beside M4, together with the M5 regression (same evidence path). M12 joins M4 (the step builder reads the
+selection of record).
+
 Lanes 1, 2 and 3 touch disjoint code and run in parallel, on existing workers, each through the merge judge.
 
 ## Acceptance per layer
@@ -87,3 +94,8 @@ GB1 and GB2 verdicts, which remain the acceptance requirement.
 |---|---|---|---|---|
 | 06:45 | 1212b15 and earlier (pre-#1623) | 0/7 | 0/3 | G4 3, G1 2, G6 3, L3 3, L5 3, L6 3, L1 2, L2 2, G3 1 |
 | 12:10 | fbe04c0 | 0/4 (3 free-form STALE) | 0/3 | G4 3, G1 3, G6 3, L3 3 (variables pass), L1 1 (b3f2) |
+| 17:00 | cash only: b85f4cd (a532), 240ce15 (2e93), f06ec9c (5e3a) — all contain #1642, none #1653/#1654/#1656 | 0/3 cash | 0/3 | of 3 cash goals: G1 3, G3 3, G4 3, G6 3, L3 3, G5 2, L5 2, G2 1, L1 1, L4 1, L6 1, L2 0. 30 originating defects, 10 inherited. By mechanism: M4 7, M1 6, M3 4, M2 3, N1 3 (new), M5 2 (regressed), M11 2, M8 1, M9 1, N3 1 (held leg's cost range reaches its price) |
+
+The 17:00 reading measures #1642 alone: M1 (census volume), M2 and M3 were repaired by #1656 and #1654 after these
+readings were taken, so their persistence here is expected and is re-measured on the release containing a30cb87. Next
+lanes, opened 17:00: N1 + M5 (G2/G3) and M4 + M12 (L3/L5), on disjoint code.
