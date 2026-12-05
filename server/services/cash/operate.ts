@@ -699,18 +699,23 @@ export function signalQuestionsUnanswerable(
  * Why the exposure question has no figure research can find for this opening,
  * or null when it may still have one.
  *
- * ORIGINATED:UNMET_NEED:field-exposure (attempt 3, finding F1): the exposure
- * question was already raised under `question:<opp>:exposure` with a column to
- * land on (answers.ts `COLUMN.exposure`), and 86 of them stayed open because
- * the openings they were asked of carry no money figure for `figureFor` to
- * accept. Production's recorded classes, verbatim in the finding: a named
- * employer's role (Bardel), a bug bounty (GitHub), puzzle submissions, a
- * definition ("Shared services is the consolidation of …") and a bare market
- * statistic ("The United States has over 600 active group purchasing
- * organizations."). In the first three the payer pays for work done, so no
- * cash goes out before the money is usable; in the last two there is no
- * transaction at all. Asking again returns prose, never a figure, and holds a
- * research slot for ever.
+ * ORIGINATED:UNMET_NEED:field-exposure (attempt 3, finding F1, repair F2):
+ * the exposure question was already raised under `question:<opp>:exposure`
+ * with a column to land on (answers.ts `COLUMN.exposure`). Two of production's
+ * recorded classes carry no transaction at all — a definition ("Shared
+ * services is the consolidation of …") and a bare market statistic ("The
+ * United States has over 600 active group purchasing organizations.") — so
+ * asking again returns prose, never a figure, and holds a research slot for
+ * ever. Those are withdrawn here.
+ *
+ * An opening whose payer pays for work done (a named employer's role, a bug
+ * bounty, paid submissions) is NOT withdrawn. Its question has an answer —
+ * a sourced zero, "nothing is paid up front" — and the owner of how that
+ * question is put to research is path research (goals/pathResearch.ts, the
+ * exposure ask), which asks for exactly that zero and lands it on
+ * `peak_funding_cents`. Withdrawing those here was a second, contradictory
+ * answer to the same class (repair F2): it left the card null and the opening
+ * blocked on the very need path research resolves.
  *
  * The rule withdraws the question; it never answers it. The exposure stays
  * null on the card, so readiness, the margin and every gate that needs a
@@ -718,8 +723,6 @@ export function signalQuestionsUnanswerable(
  * also names money going out first (materials, inventory, a fee, a deposit, a
  * bond …) keeps its question, because that outflow is a figure to find. Pure.
  */
-const PAID_FOR_WORK =
-  /\b(?:employer|employee|salar(?:y|ied)|hourly (?:wage|rate)|job (?:opening|posting|listing)|vacanc(?:y|ies)|bug bount(?:y|ies)|bounty program|pays researchers|(?:puzzle|story|manuscript|article|pitch|photo|essay|poem|design)s? submissions?|accepts? submissions|submissions? (?:are|is) (?:open|accepted|paid))\b/i;
 const DEFINITION =
   /(?:^|[.;]\s+)[A-Z][^.;:]{0,80}?\s(?:is|are)\s+(?:defined as\b|the\s+(?:consolidation|practice|process|act|use|study|discipline)\s+of\b)|\brefers to\b/;
 const BARE_STATISTIC =
@@ -733,9 +736,6 @@ export function exposureQuestionUnanswerable(
   if (opportunity.peakFundingCents !== null) return null;
   const text = opportunity.title;
   if (MONEY_GOES_OUT.test(text)) return null;
-  if (PAID_FOR_WORK.test(text)) {
-    return 'its payer pays for work done (a role, a bounty or a paid submission), so no cash goes out before the money is usable and there is no figure to find';
-  }
   if (DEFINITION.test(text) || (BARE_STATISTIC.test(text) && !NAMES_A_PAYER.test(text) && !BUYER_SPEND.test(text))) {
     return 'it is a definition or a market statistic, which names no transaction with money going out';
   }

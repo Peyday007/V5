@@ -25,6 +25,7 @@ import { createFragments, createOrchestration, currentFragments, decideClaim, in
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { parseBlockerKey, type Layer } from '../server/domain/types.ts';
 import { questionKey } from '../server/services/cash/conditions.ts';
+import { exposureQuestionUnanswerable } from '../server/services/cash/operate.ts';
 import {
   RESEARCH_ATTEMPT_EVENT,
   askFor,
@@ -430,5 +431,36 @@ describe('the exposure ask admits a sourced zero, and is the question the need c
       expect(figureFor('exposure', answer, 'USD')).toBe(0);
     }
     expect(figureFor('exposure', 'CAD 0 — no entry fee for puzzle submissions.', 'CAD')).toBe(0);
+  });
+});
+
+/*
+ * Repair F2: one owner decides the exposure of an opening whose payer pays for work done. Path research asks it and
+ * accepts a sourced zero (F4); operate.ts's withdrawal rule (F1) used to call the same openings "no figure to find" and
+ * withdraw the question, leaving them blocked on the need path research resolves. The recorded failure classes,
+ * verbatim from production: a paid-for-work opening keeps its question (path research answers it with a zero); a
+ * definition or a bare market statistic — no transaction at all — is still withdrawn.
+ */
+describe('a paid-for-work opening has one answer to its exposure question, and path research owns it (F2)', () => {
+  const opening = (title: string) => ({ title, peakFundingCents: null });
+  const paidForWork = [
+    'Bardel Entertainment itself (Vancouver) is the named payer/employer for the Traditional 2D Animator (Hand drawn) role in its 2D Animation department.',
+    'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers; submissions go through HackerOne (hackerone.com/github).',
+    "Not closed (Ohio, this opening): no closing date, expiry or listing-status end is published for puzzle submissions.",
+  ];
+
+  it('does not withdraw the exposure question path research answers with a sourced zero', () => {
+    const ask = askFor('exposure')!;
+    expect(ask).toMatch(/an employer hiring, a bounty or submission paid on acceptance/);
+    for (const title of paidForWork) expect(exposureQuestionUnanswerable(opening(title))).toBeNull();
+  });
+
+  it('still withdraws the question for a definition or a bare market statistic, which name no transaction', () => {
+    for (const title of [
+      'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole organization.',
+      'The United States has over 600 active group purchasing organizations.',
+    ]) {
+      expect(exposureQuestionUnanswerable(opening(title))).toMatch(/definition or a market statistic/);
+    }
   });
 });
