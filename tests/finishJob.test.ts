@@ -1271,3 +1271,31 @@ describe('the stop is not released while authorized work remains (engineering cl
     expect(ralph()).toBeNull();
   });
 });
+
+describe('a subagent stop is refused while it announces a step still to come (REPORT-2026-12-05, the dedup worker)', () => {
+  const stop = (agent: string, text: string) => hook({ hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: agent, agent_type: 'general-purpose', last_assistant_message: text });
+
+  it('sends the dedup worker\'s real last message back, naming the pending step', () => {
+    const r = stop('a-dedup', 'Waiting for the test run.');
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.out);
+    expect(out.decision).toBe('block');
+    expect(out.reason).toContain('Waiting for');
+    expect(out.reason).toMatch(/foreground/);
+  });
+
+  it('refuses announced next steps, and lets a report stop', () => {
+    const pending = ['Pushed the branch. Next, I\'ll check the CI run.', 'The suite is still running.', 'Once the deploy finishes I will verify production.', 'Let me now run the impacted tests.'];
+    pending.forEach((t, i) => expect(JSON.parse(stop(`a-pending-${i}`, t).out).decision).toBe('block'));
+    const reports = ['DONE. Merged #12 (abc123); impacted tests 40/40 passed; production serves abc123.', 'BLOCKED: the Square login is the owner\'s alone; nothing else remains.', 'Found 3 call sites: a.ts:10, b.ts:20, c.ts:30.'];
+    for (const t of reports) expect(stop('a-report', t).out).toBe('');
+  });
+
+  it('holds a subagent at most three times, so a genuine report is never held for ever', () => {
+    const verdicts = [1, 2, 3, 4].map(() => stop('a-cap', 'Waiting on the workflow run.').out);
+    expect(verdicts.slice(0, 3).every((o) => JSON.parse(o).decision === 'block')).toBe(true);
+    expect(verdicts[3]).toBe('');
+    const seen = JSON.parse(fs.readFileSync(path.join(work, '.claude', 'finish-job', 'subagent-stops.json'), 'utf8'));
+    expect(seen['a-cap'].refused).toBe(4);
+  });
+});

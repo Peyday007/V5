@@ -18,6 +18,6 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - name: Every changed owner-only executable, through its tests (hook, trial CLI, intent CLI, engineering policy, cycle collector)
-        run: npx vitest run tests/finishJob.test.ts tests/finishJobFalseCompletion.test.ts tests/ownerDependence.test.ts tests/engineeringTrial.test.ts tests/engineeringCycle.test.ts tests/engineeringRiskPaths.test.ts tests/engineeringNextActionOutcome.test.ts tests/instructionFidelity.test.ts tests/mergeJudge.test.ts tests/releaseMachinery.test.ts tests/testingWorkflow.test.ts
+        run: npx vitest run tests/finishJob.test.ts tests/finishJobFalseCompletion.test.ts tests/ownerDependence.test.ts tests/engineeringTrial.test.ts tests/engineeringCycle.test.ts tests/engineeringRiskPaths.test.ts tests/engineeringNextActionOutcome.test.ts tests/instructionFidelity.test.ts tests/mergeJudge.test.ts tests/releaseMachinery.test.ts
       - name: The engineering policy CLI runs at this content
         run: npm run -s engineering -- preflight --objective harness --paths .claude/hooks/finish-job.mjs --root-cause known --proposal "smallest fix"

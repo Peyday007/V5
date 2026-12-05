@@ -2166,8 +2166,52 @@ function ensureRalphInstalled() {
   return child.status;
 }
 
+// ---------------------------------------------------------------- subagent stops
+// REPORT-2026-12-05: the opening-dedup subagent ended its run on "Waiting for the test run." with its work uncommitted
+// and nothing armed; its parent received that sentence as the result, and only a person noticed. A subagent has no
+// ledger and no Ralph, so its stop was the one stop nothing refused. A subagent's last message IS its result: one that
+// announces a step still to come, or a wait, is a stop despite an available action. It is sent back to do that step
+// (in the foreground, to the end) or to report what stops it — at most SUBAGENT_STOP_LIMIT times per subagent, so a
+// genuine report is never held for ever.
+export const SUBAGENT_STOP_LIMIT = 3;
+const PENDING_TAIL = new RegExp([
+  String.raw`\bwaiting (for|on|until)\b`,
+  String.raw`\b(still|now) (running|in progress)\b`,
+  String.raw`\bonce (the|it|this|that)\b[^.]{0,60}\b(finish|finishes|complete|completes|pass|passes|land|lands|return|returns|done)\b`,
+  String.raw`\b(i'll|i will|i'm going to|let me|next,? i(?:'ll| will)?)\s+(now |then |next )?(run|re-?run|check|verify|wait|watch|monitor|continue|push|commit|merge|finish|fix|look|poll|try)\b`,
+  String.raw`\bcheck (back|again) (in|later|after)\b`,
+].join('|'), 'i');
+
+export function subagentPending(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const tail = text.trim().slice(-400);
+  const m = tail.match(PENDING_TAIL);
+  return m ? m[0] : null;
+}
+
+function subagentStop(e) {
+  const pending = subagentPending(e.last_assistant_message);
+  if (!pending) return {};
+  const file = path.join(root(), LEDGER_DIR, 'subagent-stops.json');
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  const key = String(e.agent_id ?? 'unknown');
+  const n = (seen[key]?.refused ?? 0) + 1;
+  const record = { refused: n, at: new Date().toISOString(), session: e.session_id ?? null, type: e.agent_type ?? null, pending };
+  seen[key] = record;
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(seen, null, 2)); } catch { /* a hook never fails the session */ }
+  if (n > SUBAGENT_STOP_LIMIT) return {};
+  return {
+    out: JSON.stringify({
+      decision: 'block',
+      reason: `FINISH-JOB (subagent stop ${n}/${SUBAGENT_STOP_LIMIT}): your last message ends on a step still to come ("${pending}"). Your parent receives that message as your result and nothing will wake you. Do the step now — run it in the foreground and wait for it to end, commit what you changed — then report its outcome. If something outside your reach stops it, say exactly what and why.`,
+    }),
+  };
+}
+
 export function hook(e) {
   const name = e.hook_event_name;
+  if (name === 'SubagentStop') return subagentStop(e);
   if (name === 'UserPromptSubmit') {
     const back = returnRejected(e.session_id);
     const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
