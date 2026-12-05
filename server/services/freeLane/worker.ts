@@ -3093,6 +3093,56 @@ const CLAIM_SCAN_TTL_MS = 3_000;
 const claimScans = new Map<string, { settledAt: number | null; value: Promise<unknown> }>();
 let claimScanCount = 0;
 
+/*
+ * What the claim scans put on the database, measured, so a saturation reading can
+ * say whether they caused it (review F3 against attempt 3). The diagnosis above was
+ * argued from the mechanism; no row recorded which input of `databaseSaturation`
+ * fired on 2026-12-05 or what held the workload connections then, and capacity.ts
+ * records an earlier day when the lane halved while workload checkouts waited 0 ms.
+ * Every aggregate read issued here is counted from issue to settle (waiting for a
+ * connection included), and the controller reads it beside the pool's own waits
+ * (`claimScanLoad`, `saturationAttribution` in capacity.ts), so each "Brain database
+ * saturated" reading names its input and whether these statements could have filled
+ * the pool — confirming the diagnosis in production, or refuting it.
+ */
+let claimScansInFlight = 0;
+let claimScanPeak = 0;
+const claimScanSpans: { startedAt: number; endedAt: number }[] = [];
+const CLAIM_SCAN_SPANS = 2_000;
+
+function noteClaimScanSpan(startedAt: number, endedAt: number): void {
+  claimScanSpans.push({ startedAt, endedAt });
+  if (claimScanSpans.length > CLAIM_SCAN_SPANS) claimScanSpans.splice(0, claimScanSpans.length - CLAIM_SCAN_SPANS);
+}
+
+/** The claim scans' database load since a moment: reads finished, the most in flight at once, their longest and total time (ms). */
+export interface ClaimScanLoad {
+  reads: number;
+  peakInFlight: number;
+  longestMs: number;
+  totalMs: number;
+}
+
+/**
+ * The claim scans' load since `sinceMs`, and the in-flight peak reset to what is in flight
+ * now, so consecutive controller steps read disjoint windows (as `peakWaiting` does).
+ */
+export function claimScanLoad(sinceMs: number): ClaimScanLoad {
+  let reads = 0;
+  let longestMs = 0;
+  let totalMs = 0;
+  for (let i = claimScanSpans.length - 1; i >= 0 && claimScanSpans[i]!.endedAt >= sinceMs; i--) {
+    const span = claimScanSpans[i]!;
+    const ms = span.endedAt - Math.max(span.startedAt, sinceMs);
+    reads += 1;
+    longestMs = Math.max(longestMs, span.endedAt - span.startedAt);
+    totalMs += Math.max(0, ms);
+  }
+  const peakInFlight = claimScanPeak;
+  claimScanPeak = claimScansInFlight;
+  return { reads, peakInFlight, longestMs, totalMs };
+}
+
 /**
  * A shared aggregate read; `fresh` skips a settled answer but still joins one in flight.
  * A fresh read given `since` also takes an answer settled at or after that moment: it is
@@ -3110,12 +3160,21 @@ function sharedClaimScan<T>(key: string, fresh: boolean, read: () => Promise<T>,
   if (claimScans.size > 500) claimScans.clear();
   claimScanCount += 1;
   const entry: { settledAt: number | null; value: Promise<unknown> } = { settledAt: null, value: Promise.resolve() };
+  const started = Date.now();
+  claimScansInFlight += 1;
+  claimScanPeak = Math.max(claimScanPeak, claimScansInFlight);
+  const settled = (): void => {
+    claimScansInFlight -= 1;
+    noteClaimScanSpan(started, Date.now());
+  };
   const value = read().then(
     (result) => {
+      settled();
       entry.settledAt = Date.now();
       return result;
     },
     (error: unknown) => {
+      settled();
       if (claimScans.get(key) === entry) claimScans.delete(key);
       throw error;
     },
@@ -3133,6 +3192,8 @@ function claimScanKey(kind: string, projectIds: readonly string[], types: readon
 export function resetClaimScans(): void {
   claimScans.clear();
   claimScanCount = 0;
+  claimScanPeak = claimScansInFlight;
+  claimScanSpans.length = 0;
 }
 
 /** How many claim-scan reads were actually issued since the last reset (tests). */
