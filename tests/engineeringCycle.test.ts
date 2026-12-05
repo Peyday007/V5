@@ -368,6 +368,7 @@ describe('the other engineering execution failures reach the failure memory (own
     const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
     expect(sh).toContain('application/vnd.github.raw');
     expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
+    expect(sh).toContain('assignment: ($o[0][$c.sessionId] // $c.sessionId)');
     expect(sh).toMatch(/\{number, title, created_at, merged_at/);
     expect(sh).toContain('startswith("[Request interrupted")');
   });
