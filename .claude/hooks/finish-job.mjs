@@ -43,6 +43,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { delegateToCanonical } from './canonical.mjs';
 import { humanMessages } from './restore-objective.mjs';
 // The one deadline arithmetic (§113), shared with the server: plain node strips its types.
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
@@ -2468,10 +2469,12 @@ function continuationRecords(sid) {
 
 function main() {
   const argv = process.argv.slice(2);
+  // The canonical branch's enforcement, when this branch did not change it (canonical.mjs).
+  const local = delegateToCanonical('finish-job.mjs', { readStdin: argv[0] === 'hook' });
   if (argv[0] === 'hook') {
     let res = {};
     try {
-      res = hook(JSON.parse(fs.readFileSync(0, 'utf8')));
+      res = hook(JSON.parse(local?.stdin ?? fs.readFileSync(0, 'utf8')));
     } catch {
       /* a hook never fails the session */
     }

@@ -24,6 +24,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { delegateToCanonical } from './canonical.mjs';
 import { sessionContext } from './finish-job.mjs';
 
 export const FIRST_LIMIT = 6_000;
@@ -149,8 +150,10 @@ export function run(event) {
 }
 
 function main() {
+  // The canonical branch's version, when this branch did not change it (canonical.mjs).
+  const local = delegateToCanonical('restore-objective.mjs', { readStdin: true });
   try {
-    const out = run(JSON.parse(readFileSync(0, 'utf8')));
+    const out = run(JSON.parse(local?.stdin ?? readFileSync(0, 'utf8')));
     if (out) process.stdout.write(out);
   } catch {
     /* never fail a session over a reminder */
