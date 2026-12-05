@@ -267,6 +267,11 @@ export async function queueRepairs(
   };
 
   for (const finding of findings) {
+    if (isAffirmationFinding(finding)) {
+      await settleAsAffirmation(campaign.id, finding);
+      result.skipped.push({ findingId: finding.id, reason: 'AFFIRMATION' });
+      continue;
+    }
     if (isPlatformProcessFinding(finding)) {
       await settleAsPlatformOwed(campaign.id, finding, 'it is about how the factory ran this campaign, not about the work it built');
       result.skipped.push({ findingId: finding.id, reason: 'PLATFORM_PROCESS' });
@@ -709,6 +714,10 @@ export async function settleProgramOwedRepairs(campaignId: string): Promise<stri
     if (!finding.repairUnitId) continue;
     const unit = await getUnit(finding.repairUnitId);
     if (!unit || unit.state !== 'FAILED' || unit.attempt < unit.maxAttempts) continue;
+    if (isAffirmationFinding(finding)) {
+      if (await settleAsAffirmation(campaignId, finding)) settled.push(finding.id);
+      continue;
+    }
     if (isPlatformProcessFinding(finding)) {
       if (await settleAsPlatformOwed(campaignId, finding, `${unit.unitKey} spent every attempt on the factory's own machinery`)) settled.push(finding.id);
       continue;
@@ -790,4 +799,37 @@ async function settleAsPlatformOwed(campaignId: string, finding: FactoryFinding,
 /** A finding that a program's acceptance probe is missing or unregistered, by its own key or category. */
 export function isProbeFinding(finding: Pick<FactoryFinding, 'findingKey' | 'category'>): boolean {
   return /probe/i.test(finding.findingKey) || /probe/i.test(finding.category ?? '');
+}
+
+/**
+ * A reviewer's statement that an acceptance condition holds, recorded as a
+ * finding (production 2026-12-04, fcp_ff0f359f repair-F5: "A02 holds on the
+ * reviewed SHA.", evidence every command exiting 0). The repair assignment is
+ * "make it untrue" while its acceptance is "A02 is satisfied", so no worker can
+ * ever meet it, and the unit was re-dealt attempt after attempt (a6, a7…) while
+ * the idle-capacity defect it sat beside went unrepaired. A statement that a
+ * named condition holds, with nothing in it saying otherwise, is the review's
+ * PASS for that condition and not a defect: it is settled, never repaired. A
+ * statement with any negation ("A02 does not hold", "A02 holds except…") is a
+ * finding and is repaired as one — no defect is ever settled by this.
+ */
+const AFFIRMED_CONDITION =
+  /^\s*(?:acceptance\s+condition\s+)?[A-Z]{1,3}-?\d{1,4}\s+(?:holds|passes|is\s+(?:satisfied|met|true))\b[^.;]*\.?\s*$/i;
+const DISSENT = /\b(?:not|no|never|fails?|failed|failing|broken|missing|except|but|however|unless|only|partial(?:ly)?|violat\w*|regress\w*)\b|n't/i;
+
+export function isAffirmationFinding(finding: Pick<FactoryFinding, 'statement'>): boolean {
+  const statement = finding.statement ?? '';
+  return AFFIRMED_CONDITION.test(statement) && !DISSENT.test(statement);
+}
+
+async function settleAsAffirmation(campaignId: string, finding: FactoryFinding): Promise<boolean> {
+  const note = `not a defect: the reviewer affirmed that ${finding.acceptanceConditionId ?? 'the condition'} holds ("${finding.statement.slice(0, 200)}"); recorded as that condition's pass, not repaired`;
+  if (!(await resolveFinding(finding.id, 'REJECTED', note))) return false;
+  await recordFactoryEvent({
+    campaignId,
+    kind: FACTORY_EVENT_KINDS.repairOwnershipBlocked,
+    evidenceClass: 'DERIVED',
+    detail: { findingId: finding.id, findingKey: finding.findingKey, reason: 'AFFIRMATION', detail: note },
+  });
+  return true;
 }

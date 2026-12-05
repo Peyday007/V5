@@ -32,6 +32,20 @@
  *     installed. The rewrite is returned beside the plan and recorded as an
  *     event when the plan is installed, so a reader can see what the factory
  *     changed and why.
+ *
+ * What this module does not own: which worker may claim queued work. It
+ * validates and installs a campaign's units and nothing it decides reaches the
+ * work queue's claim predicates, so an idle pool beside waiting items
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:cb2275f23a4f3ba9, "B-1: ROUTINES pool
+ * idle with 42 waiting items, 0 running, capacity 12") cannot be repaired here.
+ * That failure was a claimability gap: `planningCycle` routes PLAN_VERIFY to the
+ * free lane, `purposeAdmitsSql` (repos/bins.ts) keeps Claude routines off a
+ * non-owner-directed PLAY_RESEARCH bin, and the free lane did not claim the
+ * type. Its owner is the lane that drains the work — `FREE_LANE_WORK_TYPES` and
+ * `planningAsks` in `services/freeLane/worker.ts` — and the fix extends that
+ * owner rather than adding routing to the plan validator. A routing objective
+ * that names this file because "planner" matched "planning" is aimed at the
+ * wrong mechanism; extend the claimer of the stranded work type instead.
  */
 import { minimumModelClassOf } from '../../domain/engineeringDirector.ts';
 import type {
