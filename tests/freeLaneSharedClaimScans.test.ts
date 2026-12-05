@@ -4,14 +4,15 @@
  * `brain_operator_capacity` reporting the FREE_LANE pool held by "Brain database saturated"
  * with 6,275 items waiting).
  *
- * Every slot of a wave takes at the same instant, and each take opened with the same scan of
- * `work_items` on a pooled connection of its own. This reproduces that load against a pool of a
- * fixed size and reads it through the lane's own saturation rule: before the change N slots
- * queued N identical scans, waited past `SATURATION_WAIT_MS`, and the lane halved itself.
- *
- * The first case drives the take itself — `takeOne`, every statement it issues on the way to a
- * claim and after it — for a production-sized wave through a production-sized pool. The cases
- * after it pin the sharing primitive's own contract.
+ * Every take opened with the same scan of `work_items` on a pooled connection of its own. The
+ * lane's slots are independent loops (`capacity.ts` `slot`): they start together when `fill` opens
+ * them — a restart, or every cached reading expiring at once — and then drift apart, so the load is
+ * both a simultaneous burst and a steady stream of identical scans whose rate grows with the slot
+ * count. The first cases reproduce the burst against a pool of a fixed size and read it through the
+ * lane's own saturation rule (before the change N slots queued N scans, waited past
+ * `SATURATION_WAIT_MS`, and the lane halved itself); the spaced case reproduces the stream, where
+ * only a held answer, not a shared in-flight read, keeps the scans to one per window. The cases
+ * after them pin the sharing primitive's own contract.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
@@ -23,8 +24,11 @@ import { workType } from '../server/services/queue/workTypes.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import { databaseSaturation, SATURATION_WAIT_MS, SLOTS_PER_DB_CONNECTION } from '../server/services/freeLane/capacity.ts';
 import {
+  CLAIM_READ_HOLD_MS,
   claimReadsPending,
   ensureFreeWorkers,
+  resetClaimReads,
+  useClaimReadClock,
   resetFreeLaneFitness,
   resetFreeLaneMemberships,
   resetResearchShifts,
@@ -159,9 +163,12 @@ async function seed(n: number): Promise<void> {
 describe('free-lane claim discovery under a wave of slots', () => {
   beforeEach(async () => {
     play = await freshProject();
+    resetClaimReads();
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    useClaimReadClock(null);
+    resetClaimReads();
   });
 
   it('a production-sized wave of real takes, every statement through a production-sized pool, does not read as "Brain database saturated"', async () => {
@@ -266,11 +273,42 @@ describe('free-lane claim discovery under a wave of slots', () => {
     }
   });
 
-  it('keeps nothing once a read settles, so work enqueued since is seen by the next take', async () => {
+  it('answers slots whose takes are spread out, not simultaneous, with one scan per hold window', async () => {
+    // Each slot is its own loop (capacity.ts `slot`): after the first take the slots drift apart, so their
+    // takes arrive one after another, never in flight together. Joining only an in-flight read answered none
+    // of them: on 7814299 these 48 spaced asks issued 48 scans. The held answer bounds it by the window.
+    await seed(12);
+    let now = 1_000_000;
+    useClaimReadClock(() => now);
+    const asks = 48;
+    const spacingMs = 100;
+    const { reading, restore } = pool(4, 150);
+    try {
+      for (let k = 0; k < asks; k += 1) {
+        const answer = await waitingTypes([play.project.id]);
+        expect(answer.get('RESEARCH_VERIFY')).toBe(4);
+        now += spacingMs;
+      }
+    } finally {
+      restore();
+    }
+    // 48 asks spread over 4.8 s read at most once per CLAIM_READ_HOLD_MS window.
+    expect(reading.scans).toBeLessThanOrEqual(Math.ceil((asks * spacingMs) / CLAIM_READ_HOLD_MS));
+    expect(reading.scans).toBeGreaterThanOrEqual(2);
+  });
+
+  it('holds a settled answer only for the window, so work enqueued since is seen once it passes', async () => {
+    let now = 1_000_000;
+    useClaimReadClock(() => now);
     expect((await waitingTypes([play.project.id])).has('RESEARCH_VERIFY')).toBe(false);
     await seed(1);
-    expect((await waitingTypes([play.project.id])).has('RESEARCH_VERIFY')).toBe(true);
     expect(claimReadsPending()).toBe(0);
+    // Inside the window the held answer stands; the claim itself is still claimWork's guarded statement.
+    now += CLAIM_READ_HOLD_MS - 1;
+    expect((await waitingTypes([play.project.id])).has('RESEARCH_VERIFY')).toBe(false);
+    // Past it, the next take reads afresh and sees the new work.
+    now += 1;
+    expect((await waitingTypes([play.project.id])).has('RESEARCH_VERIFY')).toBe(true);
   });
 
   it('does not hand a failed read to the next take', async () => {

@@ -2903,6 +2903,7 @@ let fitness: { at: number; unfit: Set<string> } | null = null;
 /** Tests: forget the cached fitness reading. */
 export function resetFreeLaneFitness(): void {
   fitness = null;
+  resetClaimReads();
   pairProbes.clear();
   resetRouteHealth();
   resetProvenance();
@@ -2910,7 +2911,7 @@ export function resetFreeLaneFitness(): void {
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
   if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
-  // Every slot of a wave misses an expired reading at once: one read answers them (`sharedClaimRead`).
+  // Every slot that finds the reading expired joins one read, and its answer is held briefly (`sharedClaimRead`).
   return sharedClaimRead(`fitness|${models.join(',')}|${fallbackModel ?? ''}`, () => readFitness(models, now, fallbackModel));
 }
 
@@ -3051,31 +3052,50 @@ export function claimAsks(
 const CLAIM_WINDOW = 56;
 
 /**
- * One claim-discovery read shared by every slot that asks the same question while it is in flight.
+ * One claim-discovery read shared by every slot that asks the same question within `CLAIM_READ_HOLD_MS`.
  *
  * Production 2026-12-05 08:47Z (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93,
  * inventory finding DB-CONN-BOTTLENECK): `brain_operator_capacity` reported the FREE_LANE pool held
- * by "Brain database saturated" with 6,275 items waiting. Every slot of a wave takes at once
- * (`takeWave`), and each take opened with the same GROUP BY over `work_items` (`waitingTypes`) — and,
- * past a declined claim window, the same per-packet scans (`waitingPackets`, `allocatedPackets`) —
- * each on a pooled connection of its own. N slots meant N identical scans queued on the pool at the
- * same instant, which is the measured wait `databaseSaturation` halves the lane on, so the lane's own
- * discovery reads shrank the lane. A slot that asks what a read already in flight is answering now
- * joins it: one connection checkout answers all of them.
+ * by "Brain database saturated" with 6,275 items waiting. Each of the lane's slots is its own loop
+ * (`capacity.ts` `slot`: take, work the item, take again), and every take opens with the same GROUP BY
+ * over `work_items` (`waitingTypes`) — and, past a declined claim window, the same per-packet scans
+ * (`waitingPackets`, `allocatedPackets`) — each on a pooled connection of its own. The slots start
+ * together only when `fill` opens them; after the first item they drift apart, because items take
+ * different times. So the load is not one wave: it is a stream of identical scans whose rate grows with
+ * the number of slots — S slots each taking every T seconds ask S/T scans a second — and that stream is
+ * what queued past the wait `databaseSaturation` halves the lane on.
+ *
+ * Joining only a read still in flight covers the slots that happen to ask at the same instant, which
+ * after the first take is rarely any. A settled answer is therefore also kept for `CLAIM_READ_HOLD_MS`,
+ * and a slot that asks inside that window takes it. Each question is then read at most once per window
+ * however many slots ask it and however their takes are spaced: the scan rate is bounded by
+ * 1 / CLAIM_READ_HOLD_MS per question, not by the slot count.
  *
  * The same holds for the take's other reads that every slot repeats: its worker's memberships
  * (`projectsFor`), the models' fitness (`unfitNow`) and the research allocation in force
- * (`researchShiftsInForce`). Each is cached for a minute or five, so a wave's slots all miss an
- * expired reading at the same instant, and each then issued its own aggregate over `work_items`,
- * `bins` or `bin_events`. They join one read in flight too.
+ * (`researchShiftsInForce`). Each is cached for a minute or five; at expiry they join one read too.
  *
  * Only the discovery reads are shared. The claim stays `claimWork`'s guarded statement (§19, invariant
- * 24), so a shared list can at most cost a declined ask, never a second lease on one item. Nothing is
- * kept once a read settles — the next take reads afresh, so work enqueued since is never hidden — and
- * a read that failed is dropped with it, so the next take asks again rather than inheriting the error.
+ * 24), so a shared list can at most cost a declined ask, never a second lease on one item. A held answer
+ * is at most `CLAIM_READ_HOLD_MS` old, so work enqueued since is asked for by the first take after that
+ * — a delay of seconds on a lane whose items take tens of seconds each. A read that failed is never
+ * held, so the next take asks again rather than inheriting the error.
  */
+export const CLAIM_READ_HOLD_MS = 2_000;
 const claimReadsInFlight = new Map<string, Promise<unknown>>();
+const claimReadsHeld = new Map<string, { at: number; value: unknown }>();
+let claimReadClock: () => number = () => Date.now();
+/** Tests: read the hold window against this clock instead of the wall clock (null restores it). */
+export function useClaimReadClock(clock: (() => number) | null): void {
+  claimReadClock = clock ?? (() => Date.now());
+}
+/** Forget every held answer, so the next take reads afresh (tests, and the lane's restart). */
+export function resetClaimReads(): void {
+  claimReadsHeld.clear();
+}
 export function sharedClaimRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const held = claimReadsHeld.get(key);
+  if (held && claimReadClock() - held.at < CLAIM_READ_HOLD_MS) return Promise.resolve(held.value as T);
   const inFlight = claimReadsInFlight.get(key);
   if (inFlight) return inFlight as Promise<T>;
   const started = read();
@@ -3083,7 +3103,17 @@ export function sharedClaimRead<T>(key: string, read: () => Promise<T>): Promise
   const forget = () => {
     if (claimReadsInFlight.get(key) === started) claimReadsInFlight.delete(key);
   };
-  started.then(forget, forget);
+  started.then(
+    (value) => {
+      forget();
+      if (claimReadsHeld.size > 1000) claimReadsHeld.clear();
+      claimReadsHeld.set(key, { at: claimReadClock(), value });
+    },
+    () => {
+      forget();
+      claimReadsHeld.delete(key);
+    },
+  );
   return started;
 }
 
@@ -3171,7 +3201,7 @@ async function readWaitingPackets(projectIds: string[], types: readonly string[]
 let shiftsRead: { at: number; shifts: Record<string, number> | null } | null = null;
 async function researchShiftsInForce(): Promise<Record<string, number> | null> {
   if (shiftsRead && Date.now() - shiftsRead.at < 60_000) return shiftsRead.shifts;
-  // Every slot of a wave misses an expired reading at once: one read answers them (`sharedClaimRead`).
+  // Every slot that finds the reading expired joins one read, and its answer is held briefly (`sharedClaimRead`).
   return sharedClaimRead('shifts', readResearchShifts);
 }
 
@@ -3195,6 +3225,7 @@ async function readResearchShifts(): Promise<Record<string, number> | null> {
 /** Forget the decision read, so the next take re-reads it (tests, and a new decision). */
 export function resetResearchShifts(): void {
   shiftsRead = null;
+  resetClaimReads();
 }
 
 /**
@@ -3266,6 +3297,7 @@ const membershipCache = new Map<string, { at: number; projects: string[] }>();
 /** Forget the memberships read, so the next job re-reads and re-grants them (the activation's recovery). */
 export function resetFreeLaneMemberships(): void {
   membershipCache.clear();
+  resetClaimReads();
 }
 async function projectsFor(worker: FreeWorker): Promise<string[]> {
   const cached = membershipCache.get(worker.workerId);
@@ -3881,7 +3913,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     one = await ask(types, null);
     if (one) break;
   }
-  if (!one) return { claimed: null, ok: false, ms: 0 };
+  if (!one) {
+    // A take that found nothing may have read a held answer from before work arrived: the next take reads afresh.
+    resetClaimReads();
+    return { claimed: null, ok: false, ms: 0 };
+  }
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
   if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
   const started = Date.now();
@@ -4069,6 +4105,8 @@ export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeL
   const tick: FreeLaneTick = { configured: Boolean(config), workers: 0, claimed: 0, submitted: 0, failed: 0, byType: {}, closed: 0 };
   if (!config || running) return tick;
   running = true;
+  // A one-shot tick reads discovery afresh; the hold is for the slot loops' stream of takes (`sharedClaimRead`).
+  resetClaimReads();
   try {
     const all = await ensureFreeWorkers(config);
     // After a restart, each route's breaker resumes from the lane's recorded outcomes (CAP-16-3).
