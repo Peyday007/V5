@@ -94,6 +94,12 @@ export interface ObjectiveInterpretation {
   geography: string | null;
   questions: string[];
   /**
+   * The money the objective is measured by, when its words name one in dollars: the amount and whether it is read net
+   * of costs (settled cash or contribution — what reaches the owner after suppliers, fees and spend are paid) or gross
+   * (cash collected from customers). Absent on a reading stored before it existed.
+   */
+  target?: { amountUsd: number; metric: 'SETTLED_CASH' | 'COLLECTED_CASH' | 'CONTRIBUTION'; net: boolean } | null;
+  /**
    * Whether the objective is commercial — money to bring in, an industry, a
    * limit before the first customer pays, or a sale in the words — so every
    * strategy must name its commercial chain (buyer, price, volume, settlement,
@@ -250,6 +256,10 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     industry: objectiveIndustry(text),
     geography: intent.geography ?? readGeography(text),
     questions,
+    target:
+      reading.kind === 'CASH' && reading.amount !== null && reading.amount > 0 && (reading.currency === null || reading.currency === 'USD')
+        ? { amountUsd: reading.amount, metric: reading.metric ?? 'SETTLED_CASH', net: reading.metric !== 'COLLECTED_CASH' }
+        : null,
     commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text),
   };
 }
@@ -301,6 +311,13 @@ export interface StrategyEconomics {
    * never said what the equipment or its refurbisher costs, and passed the chain check). Zero is a statement.
    */
   directCostUsd: { low: number; high: number } | null;
+  /**
+   * What lands with the owner after every cost: price × volume, less direct cost × volume, less every cost line. Null
+   * when unstated; code computes what it can and never reads an unstated payout as met (invariant 39).
+   */
+  payoutUsd?: { low: number; high: number } | null;
+  /** Each cost the strategy incurs, by item: per sale (part of the direct cost) or once over the plan (ads, fees, tools). */
+  costLines?: { item: string; usd: { low: number; high: number }; perSale: boolean }[];
 }
 
 export const COMMERCIAL_LINKS = ['buyer', 'price', 'volume', 'settlement', 'performer', 'directCost'] as const;
@@ -319,11 +336,25 @@ export interface ObjectiveStrategy {
   assumptions: StrategyAssumption[];
   wouldChange: string[];
   killCriteria: string[];
+  /** Each legal, licensing, refund, privacy or employment duty the offer creates and how the plan handles it. */
+  obligations?: string[];
   /** Absent on a strategy the model gave no chain for: every link is then missing. */
   economics?: StrategyEconomics;
 }
 
-export const FINDING_KINDS = ['UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'MISSING_COMMERCIAL_LINK', 'LOSS_MAKING', 'OTHER'] as const;
+export const FINDING_KINDS = [
+  'UNSUPPORTED_ASSUMPTION',
+  'MISSING_DEPENDENCY',
+  'INFEASIBLE_TIMING',
+  'CONSTRAINT_CONFLICT',
+  'MISSING_COMMERCIAL_LINK',
+  'LOSS_MAKING',
+  'INCOMPLETE_ECONOMICS',
+  'INCONSISTENT_CALCULATION',
+  'BROKEN_TRANSACTION_CHAIN',
+  'UNHANDLED_OBLIGATION',
+  'OTHER',
+] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export const SEVERITIES = ['CRITICAL', 'MAJOR', 'MINOR'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -336,6 +367,10 @@ export interface CritiqueFinding {
   /** The stated constraint the finding is about, when it is about one. */
   constraint: string | null;
   by: 'MODEL' | 'CODE';
+  /** Which of code's structural checks (`structuralFindings`) found it; absent on the model's and the older checks'. */
+  check?: StructuralCheck;
+  /** The check could not be made because the plan does not state what it needs: an UNKNOWN, never a pass (invariant 39). */
+  unknown?: boolean;
 }
 
 function jsonBody(text: string): Record<string, unknown> | null {
@@ -400,6 +435,16 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     performer: str(e?.['performer'], 200) || null,
     spendBeforePaymentUsd: range(e?.['spendBeforePaymentUsd']),
     directCostUsd: range(e?.['directCostUsd']),
+    payoutUsd: range(e?.['payoutUsd']),
+    costLines: (Array.isArray(e?.['costLines']) ? (e!['costLines'] as unknown[]) : [])
+      .map((one) => {
+        const x = one as Record<string, unknown> | null;
+        const usd = range(x?.['usd']);
+        const item = str(x?.['item'], 120);
+        return item && usd ? { item, usd, perSale: x?.['perSale'] === true } : null;
+      })
+      .filter((one): one is { item: string; usd: { low: number; high: number }; perSale: boolean } => one !== null)
+      .slice(0, 16),
   };
   return {
     key,
@@ -414,6 +459,7 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     assumptions,
     wouldChange: strList(r['wouldChange']),
     killCriteria,
+    obligations: strList(r['obligations'], 10),
     economics,
   };
 }
@@ -573,8 +619,224 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
     else if (cost.high >= price.low)
       out.push({ strategy: s.key, kind: 'LOSS_MAKING', severity: 'MAJOR', detail: `a sale may cost up to ${usd(cost.high)} to deliver against a price as low as ${usd(price.low)}: the margin is not shown to be positive`, constraint: null, by: 'CODE' });
   }
+  out.push(...structuralFindings(s, interp));
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Whole-plan structural validation (L6): arithmetic, transaction chain, obligations
+// ---------------------------------------------------------------------------
+
+/*
+ * Independent evaluation, 2026-12-05 (glass balls M6, M7, M9; wst_c5fd, wst_b3f2, wst_df34, wst_ac38): the free-form
+ * critic judged prose and ran no structural check, so strategies passed with gross sales counted as the owner's payout
+ * and cost lines missing (D2, D3), with no step that reaches the buyer or collects the money (D1, D4, D6, D7), and with a
+ * refund, privacy or licensing duty nobody handled (D9). These are code's checks over the strategy's structured fields,
+ * run in every critique round beside the model's: a model finding never removes one, and a revision is checked again.
+ * What the strategy does not state is reported as UNKNOWN — never as a pass.
+ */
+
+export const STRUCTURAL_CHECKS = ['ARITHMETIC', 'TRANSACTION_CHAIN', 'OBLIGATION'] as const;
+export type StructuralCheck = (typeof STRUCTURAL_CHECKS)[number];
+
+/** The cost categories a strategy's own steps incur, and the words a cost line covering each uses. */
+export const COST_CATEGORIES: readonly { id: string; label: string; incurred: RegExp; covered: RegExp }[] = [
+  {
+    id: 'goods',
+    label: 'goods, inventory or data bought for resale',
+    incurred: /\b(?:buy|buys|bought|purchas\w*|wholesal\w*|inventory|stock\s+up|source\s+(?:the\s+)?(?:goods|units|items|products|equipment|inventory))\b/i,
+    covered: /\b(?:goods|units?|inventory|stock|wholesale|purchase\w*|products?|equipment|items?|leads?|lists?|data|cogs|cost of (?:goods|sales)|supplier|acquisition cost|licen[cs]e)\b/i,
+  },
+  {
+    id: 'advertising',
+    label: 'advertising',
+    incurred: /\b(?:ads?|advertis\w*|promoted\s+listings?|sponsored|boosted\s+posts?|ppc|paid\s+(?:social|search))\b/i,
+    covered: /\b(?:ads?|advert\w*|promot\w*|marketing|campaign|sponsored|ppc|boost\w*)\b/i,
+  },
+  {
+    id: 'platform_fees',
+    label: 'platform and payment fees',
+    incurred: /\b(?:ebay|etsy|amazon|shopify|gumroad|stripe|paypal|square|woocommerce|marketplace|escrow|payment\s+(?:gateway|processor))\b/i,
+    covered: /\b(?:fees?|commission|processing|stripe|paypal|ebay|etsy|amazon|shopify|gumroad|square|platform|marketplace|escrow|gateway)\b/i,
+  },
+  {
+    id: 'shipping',
+    label: 'shipping',
+    incurred: /\b(?:ship|ships|shipped|shipping|shipper|freight|courier|postage|drop-?ship\w*)\b/i,
+    covered: /\b(?:ship\w*|freight|postage|courier|delivery|carrier|logistics)\b/i,
+  },
+  {
+    id: 'labour',
+    label: 'hired or subcontracted labour',
+    incurred: /\b(?:hire|hires|hired|hiring|subcontract\w*|freelancers?|contractors?|outsourc\w*|recruit\w*)\b/i,
+    covered: /\b(?:freelanc\w*|contract\w*|labou?r|wages?|writers?|designers?|crews?|hire\w*|staff|fulfil\w*|subcontract\w*|consult\w*|manager|fee to|payment to|outsourc\w*)\b/i,
+  },
+  {
+    id: 'tools',
+    label: 'software, hosting and licences',
+    incurred: /\b(?:licen[cs]es?|licensing|subscriptions?|software|hosting|wordpress|zoom|canva|tracking\s+tool|crm)\b/i,
+    covered: /\b(?:licen[cs]\w*|subscriptions?|software|hosting|tools?|plan|wordpress|zoom|canva|crm|saas)\b/i,
+  },
+];
+
+/** The regulated activities an offer can be in, what triggers each, and the words that show the plan handles it. */
+export const OBLIGATION_CLASSES: readonly { id: string; duty: string; triggers: RegExp; handled: RegExp }[] = [
+  {
+    id: 'CONSUMER_REFUNDS',
+    duty: 'consumer refund, returns and chargeback terms (consumer-protection law)',
+    triggers: /\b(?:consumers?|shoppers?|households?|homeowners?|individuals|students|learners|online\s+(?:buyers|art\s+buyers|customers)|retail\s+customers|ebay|etsy|amazon|shopify|gumroad|e-?commerce|online\s+store)\b/i,
+    handled: /\b(?:refunds?|returns?\s+(?:policy|window|terms)|chargebacks?|money-back|guarantee|warranty|terms\s+(?:of\s+sale|and\s+conditions))\b/i,
+  },
+  {
+    id: 'DATA_PRIVACY',
+    duty: 'personal-data, consent and commercial-email rules (privacy law, CAN-SPAM, GDPR/CCPA)',
+    triggers: /\b(?:leads|lead\s+lists?|email\s+lists?|mailing\s+lists?|contact\s+(?:lists?|data)|personal\s+data|customer\s+data|data\s+brokers?|cold\s+(?:emails?|calls?|outreach)|scrap(?:e|es|ed|ing))\b/i,
+    handled: /\b(?:consent\w*|opt-?in|opt-?out|unsubscribe|gdpr|ccpa|can-?spam|tcpa|privacy\s+(?:policy|notice)|data\s+processing\s+agreement|lawful\s+basis|suppression\s+list)\b/i,
+  },
+  {
+    id: 'LICENSING',
+    duty: 'an occupational or activity licence or permit',
+    triggers: /\b(?:real\s+estate|realtor|property\s+management|insurance\s+(?:sales|policies|agency|broker\w*)|electrician|plumb\w*|hvac|roofing|general\s+contractor|alcohol|liquor|firearms?|cannabis|food\s+(?:sales|service|products?)|catering|childcare|daycare|tax\s+preparation|legal\s+(?:services|advice)|immigration|security\s+guards?|pest\s+control|moving\s+company|towing|cosmetolog\w*|massage|pharmac\w*)\b/i,
+    handled: /\b(?:licen[cs]ed|licen[cs]e\s+(?:holder|number|is\s+held)|permits?|registered|registration|certified|certification|bonded)\b/i,
+  },
+  {
+    id: 'RESALE_RIGHTS',
+    duty: 'the right to resell another creator\'s content or software (copyright and licence terms)',
+    triggers: /\b(?:resell\w*|resale|reseller|bulk\s+licen[cs]e|licen[cs]e\s+(?:digital\s+)?(?:art\w*|work|content|courses?))\b[^.]{0,80}\b(?:courses?|art\w*|prints?|software|templates?|e-?books?|music|photos?|content|designs?|digital)\b|\b(?:courses?|art\w*|prints?|software|templates?|e-?books?|music|photos?|content|designs?)\b[^.]{0,40}\b(?:resell\w*|resale|reseller)\b/i,
+    handled: /\b(?:reseller\s+(?:agreement|rights|program|licen[cs]e)|resale\s+rights|written\s+(?:licen[cs]e|permission)|licen[cs]e\s+agreement|private\s+label\s+rights|plr|commercial(?:\s+use)?\s+licen[cs]e)\b/i,
+  },
+  {
+    id: 'FINANCIAL',
+    duty: 'financial-services regulation (lending, securities, money transmission)',
+    triggers: /\b(?:loans?|lending|lender|credit\s+(?:repair|lines?|products?)|securities|crypto\w*|nfts?|money\s+transmi\w*|debt\s+collection|investment\s+(?:advice|products?)|investors?)\b/i,
+    handled: /\b(?:licen[cs]ed|registered|sec|finra|fincen|kyc|aml|money\s+transmitter\s+licen[cs]e|(?:legal|compliance|regulatory)\s+(?:review|counsel|approval)|exempt(?:ion)?)\b/i,
+  },
+  {
+    id: 'HEALTH',
+    duty: 'health regulation (HIPAA, FDA, licensed practitioners)',
+    triggers: /\b(?:healthcare|health\s+(?:services?|products?|care)|medical|clinics?|clinical|patients?|supplements?|pharma\w*|therapy|therapist|telehealth|diagnos\w*|cosmetics?)\b/i,
+    handled: /\b(?:hipaa|fda|licensed\s+(?:clinician|practitioner|provider|physician|nurse|therapist)|business\s+associate\s+agreement|baa|(?:legal|compliance|regulatory)\s+(?:review|counsel|approval)|cleared|disclaimer)\b/i,
+  },
+  {
+    id: 'EMPLOYMENT',
+    duty: 'employment and worker-classification law for the people it hires',
+    triggers: /\b(?:hire|hires|hired|hiring|recruit\w*|employ(?:s|ed|ee|ees|ing|ment)?|staff(?:ing)?|crews?|subcontract\w*|contractors?|freelancers?|payroll)\b/i,
+    handled: /\b(?:independent[- ]contractor\s+(?:agreement|contract)|(?:sub)?contract(?:or)?\s+agreement|written\s+(?:subcontract|contract|agreement)|1099|w-?2|payroll\s+(?:service|provider)|worker\s+classification|classif(?:y|ied|ication)|statement\s+of\s+work|sow|workers'?\s+comp\w*|employment\s+(?:law|agreement|contract)|signed\s+(?:contract|agreement)|staffing\s+agency|(?:through|via|on)\s+(?:toptal|a\s+(?:vetted\s+)?(?:freelance\s+)?platform|the\s+platform))\b/i,
+  },
+];
+
+const ACQUIRES = /\b(?:outreach|reach\s+out|contact\w*|pitch\w*|cold[- ]?(?:email|call)\w*|(?:e-?mail\w*|call(?:s|ing)?|phone|messag\w*|dm|visit\w*)\s+[^.;]{0,80}?\b(?:buyers?|clients?|customers?|prospects?|managers?|owners?|directors?|executives?|founders?|startups?|companies|firms|businesses|nonprofits?|consultants?|labs?|restaurants?|stores?|shops?|schools?|agencies|practices|landlords?|operators?)|send\w*\s+(?:\w+\s+){0,2}(?:offer|proposal|quote|pitch)|advertis\w*|ads?|promot\w*|market(?:s|ing)?\b|list(?:s|ing|ed)?\s+(?:\w+\s+){0,3}(?:on|for\s+(?:sale|resale))|listings?|referr\w*|refer\b|prospect\w*|campaign\w*|linkedin|seo|introduc\w*|network\w*|approach\w*|demo\w*|webinar\w*|sell\w*\s+to|publish\w*|offer\w*\s+to|quote\w*\s+to|bid\w*\s+on\s+(?:rfps?|tenders?|contracts?))\b/i;
+const COLLECTS =
+  /\b(?:collect\w*|invoic\w*|bill(?:s|ed|ing)?\b|charg(?:e|es|ed|ing)\b|receiv\w*\s+(?:\w+\s+){0,2}(?:payments?|funds|deposits?|wires?|transfers?|payouts?|money|cash)|tak\w*\s+(?:\w+\s+){0,2}(?:orders?|payments?|deposits?)|clos\w*\s+(?:\w+\s+){0,2}(?:sales?|deals?|orders?)|checkout|paid|pays|payouts?|settle\w*|escrow\s+release|accept\w*\s+(?:\w+\s+){0,2}payments?)\b/i;
+const FULFILS = /\b(?:deliver\w*|fulfil\w*|ship\w*|produc\w*|perform\w*|install\w*|write|writes|draft\w*|build\w*|print\w*|distribut\w*|hand\s+over|provid\w*\s+the\s+service)\b/i;
+
+const dollars = (n: number) => `${n < 0 ? '-' : ''}$${Math.round(Math.abs(n)).toLocaleString('en-US')}`;
+const span = (r: { low: number; high: number }) => (r.low === r.high ? dollars(r.low) : `${dollars(r.low)}–${dollars(r.high)}`);
+
+/**
+ * Code's structural checks of one strategy (L6). Run only on a commercial objective; a strategy that counts no revenue
+ * line (no price and volume) gets one UNKNOWN finding saying what could not be checked.
+ *
+ *  - ARITHMETIC: revenue is price × volume. A stated payout must equal revenue less direct cost × volume less every
+ *    cost line; a payout above that is CRITICAL (gross presented as net when it is the gross). Against a net target
+ *    (settled cash, contribution) a strategy whose gross reaches the target but whose best-case net does not counts
+ *    gross as payout: CRITICAL. A cost category the steps incur (ads, fees, goods, shipping, labour, tools) that no
+ *    cost line names, and an unstated direct cost or cost lines, leave the payout UNKNOWN (MAJOR, never a pass).
+ *  - TRANSACTION_CHAIN: a counted revenue line needs a buyer, a producer, a step that reaches the buyer before the
+ *    money is collected, and a step that collects it. Each missing link is CRITICAL, named.
+ *  - OBLIGATION: an offer in a regulated activity (consumer refunds, data and privacy, licensing, resale rights,
+ *    financial, health, employment) must name in its steps, resources or obligations how the duty is handled; a duty
+ *    only listed as a risk is not handled. Each unhandled one is CRITICAL.
+ */
+export function structuralFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretation): CritiqueFinding[] {
+  if (!interp.commercial) return [];
+  const out: CritiqueFinding[] = [];
+  const add = (check: StructuralCheck, kind: FindingKind, severity: Severity, detail: string, unknown = false) =>
+    out.push({ strategy: s.key, kind, severity, detail, constraint: null, by: 'CODE', check, ...(unknown ? { unknown: true } : {}) });
+  const e = s.economics;
+  const price = e?.priceUsd && e.priceUsd.high > 0 ? e.priceUsd : null;
+  const volume = e?.volume && e.volume.high > 0 ? e.volume : null;
+  if (!price || !volume) {
+    add(
+      'ARITHMETIC',
+      'INCOMPLETE_ECONOMICS',
+      'MAJOR',
+      `it counts no revenue line (its economics state no ${[price ? null : 'price', volume ? null : 'volume'].filter(Boolean).join(' or ')}), so its payout, transaction chain and obligations are UNKNOWN, not checked`,
+      true,
+    );
+    return out;
+  }
+
+  // ARITHMETIC
+  const gross = { low: price.low * volume.low, high: price.high * volume.high };
+  const lines = e?.costLines ?? [];
+  const perSaleLines = lines.filter((l) => l.perSale);
+  const perSaleSum = perSaleLines.length ? { low: perSaleLines.reduce((a, l) => a + l.usd.low, 0), high: perSaleLines.reduce((a, l) => a + l.usd.high, 0) } : null;
+  const tol = Math.max(1, gross.high * 0.01);
+  const direct = e?.directCostUsd ?? perSaleSum;
+  if (e?.directCostUsd && perSaleSum && (Math.abs(perSaleSum.low - e.directCostUsd.low) > tol || Math.abs(perSaleSum.high - e.directCostUsd.high) > tol))
+    add('ARITHMETIC', 'INCONSISTENT_CALCULATION', 'CRITICAL', `its per-sale cost lines sum to ${span(perSaleSum)} but its direct cost per sale is ${span(e.directCostUsd)}: the figures contradict each other`);
+  const overhead = { low: lines.filter((l) => !l.perSale).reduce((a, l) => a + l.usd.low, 0), high: lines.filter((l) => !l.perSale).reduce((a, l) => a + l.usd.high, 0) };
+  // Every cost the strategy states is a floor on what it spends: its own lowest cost, and its direct cost on every sale.
+  const costFloor = Math.max(s.costUsd.low, (direct?.low ?? 0) * volume.high + overhead.low);
+  const netCeiling = gross.high - costFloor;
+  const text = [s.name, s.mechanism, s.summary, ...s.steps.map((one) => one.action), ...s.resources, e?.settlement ?? '', e?.performer ?? ''].join('. ');
+  const missingCategories = lines.length ? COST_CATEGORIES.filter((c) => c.incurred.test(text) && !lines.some((l) => c.covered.test(l.item))) : [];
+  for (const c of missingCategories)
+    add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'MAJOR', `its steps incur ${c.label}, but none of its cost lines names it: the payout omits a cost, so it is UNKNOWN`, true);
+  const incurred = COST_CATEGORIES.filter((c) => c.incurred.test(text));
+  const complete = !!direct && (lines.length > 0 || incurred.length === 0) && missingCategories.length === 0;
+  if (!complete) {
+    const unstated = [!direct ? 'its direct cost per sale' : null, lines.length === 0 ? `its cost lines${incurred.length ? ` (its steps incur ${incurred.map((c) => c.label).join(', ')})` : ''}` : null].filter(Boolean);
+    if (unstated.length) add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'MAJOR', `it does not state ${unstated.join(' or ')}, so its payout cannot be computed: UNKNOWN, at most ${dollars(netCeiling)} on its own figures`, true);
+  }
+  const netHigh = complete ? Math.min(netCeiling, gross.high - direct!.low * volume.high - overhead.low) : null;
+  const net = netHigh !== null ? { low: Math.min(netHigh, gross.low - direct!.high * volume.low - overhead.high), high: netHigh } : null;
+  const payout = e?.payoutUsd ?? null;
+  const costsStated = costFloor > 0;
+  if (payout) {
+    const ceiling = net ? net.high : netCeiling;
+    if (payout.high > ceiling + tol) {
+      if (costsStated && Math.abs(payout.high - gross.high) <= tol)
+        add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'CRITICAL', `gross presented as net: its payout of ${span(payout)} is its gross sales (${span(gross)}) with none of its stated costs (at least ${dollars(costFloor)}) taken off`);
+      else
+        add('ARITHMETIC', 'INCONSISTENT_CALCULATION', 'CRITICAL', `its payout reaches ${dollars(payout.high)}, but its revenue less its stated costs is at most ${dollars(ceiling)}`);
+    } else if (net && (Math.abs(payout.low - net.low) > tol || Math.abs(payout.high - net.high) > tol))
+      add('ARITHMETIC', 'INCONSISTENT_CALCULATION', 'MAJOR', `its payout of ${span(payout)} does not equal its revenue less its costs, ${span(net)}`);
+  }
+  const target = interp.target ?? null;
+  if (target) {
+    const goal = dollars(target.amountUsd);
+    if (target.net && netCeiling < target.amountUsd) {
+      if (gross.high >= target.amountUsd)
+        add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'CRITICAL', `gross counted as payout: its gross sales reach ${dollars(gross.high)} against the ${goal} the objective requires the owner to keep, but after its own stated costs (at least ${dollars(costFloor)}) at most ${dollars(netCeiling)} is left`);
+      else add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'CRITICAL', `even its best case leaves at most ${dollars(netCeiling)} after its stated costs, below the ${goal} the objective requires`);
+    } else if (!target.net && gross.high < target.amountUsd)
+      add('ARITHMETIC', 'INCOMPLETE_ECONOMICS', 'CRITICAL', `even its best case collects ${dollars(gross.high)}, below the ${goal} the objective requires`);
+  }
+
+  // TRANSACTION_CHAIN
+  const missingLinks: string[] = [];
+  if (!e?.buyer) missingLinks.push('a buyer: it counts revenue nobody is named to pay');
+  if (!e?.performer && !s.steps.some((one) => FULFILS.test(one.action))) missingLinks.push('a producer or fulfiller: no one is named to make or deliver what is sold');
+  const acquire = s.steps.findIndex((one) => ACQUIRES.test(one.action));
+  const collect = s.steps.map((one, i) => (COLLECTS.test(one.action) ? i : -1)).filter((i) => i >= 0);
+  if (acquire < 0) missingLinks.push('an acquisition step: no step reaches the buyer (outreach, listing, ads, referral)');
+  if (collect.length === 0) missingLinks.push('a collection step: no step takes the order or collects the payment');
+  else if (acquire >= 0 && !collect.some((i) => i > acquire)) missingLinks.push('an acquisition step before collection: the money is collected before any step reaches the buyer');
+  for (const link of missingLinks) add('TRANSACTION_CHAIN', 'BROKEN_TRANSACTION_CHAIN', 'CRITICAL', `its counted revenue (${span(gross)}) is missing ${link}`);
+
+  // OBLIGATION
+  const offer = [text, e?.buyer ?? ''].join('. ');
+  const handling = [...s.steps.map((one) => one.action), ...s.resources, ...(s.obligations ?? [])].join('. ');
+  for (const o of OBLIGATION_CLASSES)
+    if (o.triggers.test(offer) && !o.handled.test(handling))
+      add('OBLIGATION', 'UNHANDLED_OBLIGATION', 'CRITICAL', `its offer creates a duty of ${o.duty} (${o.id}), and no step, resource or stated obligation handles it`);
+  return out;
+}
+
+/** The structural findings that leave a strategy's figures UNKNOWN; a plan measured in money is not ready on one. */
+export const structuralUnknowns = (findings: CritiqueFinding[]): CritiqueFinding[] => findings.filter((f) => f.by === 'CODE' && f.unknown === true);
 
 // ---------------------------------------------------------------------------
 // 5. The decision (code)
@@ -651,6 +913,12 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   const gaps = interp.commercial ? missingLinks(best.j.strategy) : [];
   if (gaps.length) reasons.push(`The leading strategy's commercial chain names no ${gaps.join(', ')}; each is a question before it can be executed.`);
   const chainQuestions = gaps.map((link) => linkQuestion(best.j.strategy, link));
+  // What code's structural checks could not compute is a question, never a pass (invariant 39).
+  const unknowns = structuralUnknowns(best.j.findings);
+  if (unknowns.length) {
+    reasons.push(`The leading strategy's structural checks leave ${unknowns.length} figure(s) UNKNOWN: ${unknowns.map((f) => f.detail).join('; ')}.`);
+    chainQuestions.push(...unknowns.map((f) => `${best.j.strategy.name}: state what decides this — ${f.detail}?`));
+  }
   if (best.share > 0.5) {
     reasons.push('The leading strategy rests mainly on assumptions, so the plan is not ready until they are decided.');
     return {
@@ -671,6 +939,11 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   if (!interp.successMeasure) {
     reasons.push('No success measure is stated, so the plan cannot be judged ready (invariant 39).');
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...chainQuestions, ...extraQuestions]), failedConstraint: null };
+  }
+  // An objective measured in money is not met by a plan whose payout code could not compute.
+  if (interp.target && unknowns.some((f) => f.check === 'ARITHMETIC')) {
+    reasons.push(`The objective is measured in money (${dollars(interp.target.amountUsd)}), and the leading strategy's payout is UNKNOWN, so the plan is not ready (invariant 39).`);
+    return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   return { verdict: 'PLAN_READY', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
 }
@@ -722,6 +995,8 @@ const CRITIC =
   '(6) broken handoffs — a step that needs an output no earlier step produces; ' +
   '(7) inconsistent calculations; ' +
   '(8) unhandled obligations — licences, disclosures, safety, refunds, warranties or regulations the offer creates; ' +
+  'code separately recomputes each strategy\'s payout from its own figures, checks its chain for a buyer, a producer, an acquisition step and a collection step, ' +
+  'and checks its regulated duties; your findings never cancel one of those; ' +
   'and timing that cannot fit. Judge the same assumption or gap with the same severity in every strategy that has it. ' +
   'Mark a finding CRITICAL only when it makes the strategy fail as written. Answer ONLY with a JSON object.';
 
@@ -733,7 +1008,8 @@ const STRATEGY_SHAPE =
   '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"],' +
   '"economics":{"buyer":"who pays (a named kind of buyer)","priceUsd":{"low":<n>,"high":<n>},"volume":{"low":<n>,"high":<n>,"unit":"sales within the deadline"},' +
   '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>},' +
-  '"directCostUsd":{"low":<n>,"high":<n>}}}';
+  '"directCostUsd":{"low":<n>,"high":<n>},"costLines":[{"item":"what is paid for (goods, ads, platform fees, shipping, labour, tools)","usd":{"low":<n>,"high":<n>},"perSale":<true when paid on every sale>}],' +
+  '"payoutUsd":{"low":<n>,"high":<n>}},"obligations":["each legal, licensing, refund, privacy or employment duty the offer creates: how a step handles it"]}';
 
 export interface ObjectiveEvidence {
   ref: string;
@@ -758,7 +1034,7 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
     '',
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
-    interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, what one sale costs to deliver (goods, supplier or subcontractor, fees), and what is spent before the first customer pays. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
+    interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, what one sale costs to deliver (goods, supplier or subcontractor, fees), what is spent before the first customer pays, every cost line its steps incur, and the payout — price × volume less direct cost × volume less every cost line. Give the steps that reach the buyer and that collect the payment, and the obligations the offer creates with how each is handled. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
     `Reply exactly: {"strategies":[${STRATEGY_SHAPE}]}`,
   ]
     .filter(Boolean)
