@@ -207,7 +207,24 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
   ],
   ECONOMICS: [
     { field: 'directCosts', ask: 'Find the published costs of delivering one sale: tools, materials, fees, subcontracted work, shipping — and the recurring costs that continue while the offer runs (subscriptions, platform fees, service still owed to the buyer).' },
-    { field: 'requiredCapital', ask: 'State the most money that goes out before any comes back for one sale, and when it goes out.' },
+    /*
+     * The peak cash out is asked as `exposure`, the card's load-bearing field (card.ts, owner BRAIN_RESEARCH), whose answer
+     * lands on `peak_funding_cents` (answers.ts COLUMN). It was asked as `requiredCapital` — a field Brain *proposes* from
+     * the published direct costs (validation.ts) and that has no column — so no research answer could ever reach the
+     * exposure, every FIELD:exposure need stayed open, and attemptHistory (keyed on FIELD:<field>) never saw those needs
+     * (ORIGINATED:UNMET_NEED:field-exposure, 85 of 356 openings blocked on it). The wording is the peak-financing measure:
+     * the most negative point of the cumulative cash curve, set by the outflows' timing and the payment terms (Lehmann) —
+     * and without published payment terms the peak cannot be estimated, so the answer says so rather than reading zero.
+     */
+    {
+      field: 'exposure',
+      ask:
+        'State the maximum cash out before the money is usable for one sale or engagement: list each payment that must go out ' +
+        'first (materials or stock, subcontractors, tools, platform or listing fees, acquisition spend) and when it leaves, and ' +
+        'the published payment terms that decide when money comes in (deposit, milestone or progress payments, net days, payout ' +
+        'holds, retention) — each with its source and date — then give the peak as one figure in the opening’s currency. If the ' +
+        'payment terms are not published, say so: the peak cannot be read without them, and an absence of costs is not zero.',
+    },
   ],
   MARKET_VOLUME: [
     {
@@ -259,6 +276,23 @@ export function linkOfField(field: string): ChainLink | null {
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
 
 /**
+ * A field a plan reading may name that research answers under another field: the plan's capital condition
+ * (`requiredCapital`, revisionForecast.ts CARD_FIELD) is the peak cash out, which research asks — once per opening — as
+ * `exposure`.
+ */
+const ASKED_AS: Readonly<Record<string, string>> = Object.freeze({ requiredCapital: 'exposure' });
+
+/** The field research asks for a field a plan, a pathway or a priority names (pure). */
+export function askedField(field: string): string {
+  return ASKED_AS[field] ?? field;
+}
+
+/** Every field this pass can ask, with the link it establishes (pure): what its answers must be able to land on. */
+export function researchFields(): { link: ChainLink; field: string }[] {
+  return Object.entries(FIELDS_FOR).flatMap(([link, asks]) => (asks ?? []).map((a) => ({ link: link as ChainLink, field: a.field })));
+}
+
+/**
  * The card fields the adopted plan's research priority asks of one opening
  * (C-9): its `plan:` conditions decided RESEARCH_FIRST. Each goes through the
  * ordinary question door below, keyed per opening and field as every path
@@ -268,8 +302,8 @@ export function planFieldsFor(reading: Pick<PlanReading, 'researchPriority'>, op
   return [
     ...new Set(
       (reading.researchPriority ?? [])
-        .filter((one) => one.variable.startsWith('plan:') && one.opportunityId === opportunityId && one.decision === 'RESEARCH_FIRST' && one.field && ASK_BY_FIELD.has(one.field))
-        .map((one) => one.field!),
+        .filter((one) => one.variable.startsWith('plan:') && one.opportunityId === opportunityId && one.decision === 'RESEARCH_FIRST' && one.field && ASK_BY_FIELD.has(askedField(one.field)))
+        .map((one) => askedField(one.field!)),
     ),
   ];
 }
@@ -384,7 +418,7 @@ export async function researchGoalPaths(input: {
    * change the choice go first, largest value first.
    */
   const priority = new Map<string, NonNullable<PlanReading['researchPriority']>[number]>();
-  for (const one of input.reading.researchPriority ?? []) if (one.opportunityId && one.field) priority.set(`${one.opportunityId}:${one.field}`, one);
+  for (const one of input.reading.researchPriority ?? []) if (one.opportunityId && one.field) priority.set(`${one.opportunityId}:${askedField(one.field)}`, one);
   const valueOf = (id: string) => Math.max(0, ...[...priority.values()].filter((one) => one.opportunityId === id && one.decision === 'RESEARCH_FIRST').map((one) => one.value));
   /*
    * The reasoning loop (§93): pathways whose unknowns could move the plan go
@@ -400,7 +434,7 @@ export async function researchGoalPaths(input: {
   }
   const movesOf = new Map<string, { field: string; mustHit: string }[]>();
   for (const pathway of input.reading.pathways?.pathways ?? []) {
-    const asks = pathway.moves.filter((move) => move.action === 'RESEARCH' && move.field && move.mustHit).map((move) => ({ field: move.field!, mustHit: move.mustHit! }));
+    const asks = pathway.moves.filter((move) => move.action === 'RESEARCH' && move.field && move.mustHit).map((move) => ({ field: askedField(move.field!), mustHit: move.mustHit! }));
     if (asks.length > 0) movesOf.set(pathway.opportunityId, asks);
   }
   if (swing.size > 0 || priority.size > 0) {
