@@ -36,7 +36,7 @@ import { httpCompleter, laneConfig, type Completer, type LaneConfig } from '../c
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
-import { getObjectiveReadingByKey, insertObjectiveReading, type ObjectiveReadingRecord, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
+import { insertObjectiveReading, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
 import { interpretIntent, readGeography, readObjective } from '../industry/construction/intent.ts';
 import { EXCLUSION_CLASSES, exclusionsIn, type ExclusionClass } from '../cash/exclusions.ts';
 import { clauseBefore, NEGATORS } from '../russell/negation.ts';
@@ -53,7 +53,28 @@ export const NO_PHYSICAL_WORK =
 
 export const OBJECTIVE_REFRESH_MS = 6 * 3_600_000;
 export const OBJECTIVE_MIN_STRATEGIES = 4;
-export const OBJECTIVE_CALL_TIMEOUT_MS = 60_000;
+/*
+ * One model call's ceiling, and the reading's. Production 2026-12-05 09:33 (wst_c5fd): the first critique of five
+ * strategies answered inside 60 s and the re-critique of fewer did not ("The operation was aborted due to timeout"),
+ * so the cut was the free lane's latency tail, not the prompt. That tail is on record past 60 s more than once: the
+ * cash planner's model calls failed 4 of 4 at INVENT_TIMEOUT_MS = 90 s (audit 2026-11-23), and the lane's gateway cut
+ * calls with HTTP 524 at about 125 s on 2 of 3 runs (INTELLIGENCE-TEST-30Q 2026-11-26). A call is therefore allowed
+ * 120 s — under the gateway's own cut, past which waiting buys nothing — and an availability failure is asked once
+ * more with what is left of the reading's budget. The budget bounds the whole reading, because the goal-plans pass
+ * waits on it (`russell/loop.ts` startGoalPlans): five calls at their ceiling, with room for one retry.
+ */
+export const OBJECTIVE_CALL_TIMEOUT_MS = 120_000;
+export const OBJECTIVE_READING_BUDGET_MS = 12 * 60_000;
+/** A retry is not started with less than this left: a call that short is a timeout already decided. */
+export const OBJECTIVE_RETRY_MIN_MS = 20_000;
+/** Attempts per model call: the call, and one retry on an availability failure (timeout, transport error, refused answer). */
+export const OBJECTIVE_CALL_ATTEMPTS = 2;
+/**
+ * The background pass re-reads a DEGRADED reading on its next pass, but not sooner than this after it, so a lane that
+ * is down is not asked continuously; the cash planner re-asks its model on the same interval (INVENT_EVERY_MS).
+ * `goals plan <id>` re-reads one at once.
+ */
+export const OBJECTIVE_DEGRADED_RETRY_MS = 15 * 60_000;
 const MAX_STRATEGIES = 8;
 const MAX_STEPS = 12;
 
@@ -851,6 +872,11 @@ export interface JudgedStrategy {
   /** The findings of the last critique this strategy received. */
   findings: CritiqueFinding[];
   rejectedBecause: string[];
+  /**
+   * A revision the re-critique never judged because the critic was unavailable: kept for the record, never read as
+   * the strategy. The strategy stays the original, rejected on its own first-critique defects.
+   */
+  uncritiquedRevision?: ObjectiveStrategy;
 }
 
 export interface ObjectiveDecision {
@@ -954,8 +980,8 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 // ---------------------------------------------------------------------------
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
-/** One call to Brain's free-lane models. Injected in tests. */
-export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string) => Promise<string>;
+/** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
+export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: { timeoutMs?: number }) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
 export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: LaneConfig | null; completer?: Completer } = {}): ObjectiveModel | null {
@@ -964,11 +990,12 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
   const config = options.config === undefined ? laneConfig(env) : options.config;
   if (!config || config.models.length === 0) return null;
   const complete = options.completer ?? httpCompleter;
-  return (role, system, prompt) => {
+  return (role, system, prompt, options) => {
     const model = role === 'CRITIC' ? config.models[1 % config.models.length]! : config.models[0]!;
+    const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
     return Promise.race([
-      complete({ ...config, timeoutMs: OBJECTIVE_CALL_TIMEOUT_MS }, model, system, prompt, { maxTokens: 4000 }),
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), OBJECTIVE_CALL_TIMEOUT_MS + 2_000).unref()),
+      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000 }),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
   };
 }
@@ -1080,6 +1107,8 @@ export interface ObjectivePlanOptions {
   claimsAnsweringScope?: typeof claimsAnsweringScope;
   /** The revision of the code reading the plan; defaults to the image's BRAIN_REVISION. */
   revision?: string | null;
+  /** The whole reading's budget for model calls; defaults to OBJECTIVE_READING_BUDGET_MS. */
+  budgetMs?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -1216,32 +1245,88 @@ interface CallLog {
   refused: number;
   duplicate: number;
   errors: string[];
+  /** Calls asked again after an availability failure. */
+  retries?: number;
+  /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED' }[];
 }
 
-async function call(model: ObjectiveModel, log: CallLog, role: ObjectiveRole, system: string, prompt: string): Promise<string | null> {
-  if (role === 'STRATEGIST') log.strategist += 1;
-  else if (role === 'CRITIC') log.critic += 1;
-  else log.reviser += 1;
-  try {
-    return await model(role, system, prompt);
-  } catch (error) {
-    log.errors.push(`${role}: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
-    return null;
-  }
+/** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
+export interface ModelUnavailable {
+  role: ObjectiveRole;
+  attempts: number;
+  reason: string;
 }
 
-/** Critique strategies: the model's findings plus code's. Null when the critic's answer is refused. */
-async function critique(model: ObjectiveModel, log: CallLog, interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], strategies: ObjectiveStrategy[]): Promise<Map<string, CritiqueFinding[]> | null> {
-  const answer = await call(model, log, 'CRITIC', CRITIC, critiquePrompt(interp, evidence, strategies));
-  const parsed = answer === null ? null : parseCritique(answer, new Set(strategies.map((s) => s.key)), new Set(interp.constraints.map((c) => c.id)));
-  if (!parsed) {
-    if (answer !== null) log.errors.push('CRITIC: answer refused (off-shape)');
-    return null;
+/**
+ * Ask one role, and ask once more when the answer could not be had: a timeout, an abort, a transport error, or an
+ * answer `accept` refuses (empty or off-shape — the model did not answer the question). The retry gets what is left of
+ * the reading's budget, and is not started with less than OBJECTIVE_RETRY_MIN_MS. An availability failure is never a
+ * judgement about what was asked: the caller degrades the reading with it (production 2026-12-05, wst_c5fd: a
+ * re-critique timeout rejected all five strategies and the reading said NEEDS_EVIDENCE).
+ */
+async function ask<T>(
+  model: ObjectiveModel,
+  log: CallLog,
+  deadline: number,
+  role: ObjectiveRole,
+  system: string,
+  prompt: string,
+  accept: (answer: string) => T | null,
+): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
+  let reason = 'the reading spent its budget before the call';
+  let attempts = 0;
+  for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
+    const left = deadline - Date.now();
+    if (left < (attempt === 0 ? 1 : OBJECTIVE_RETRY_MIN_MS)) break;
+    if (attempt > 0) log.retries = (log.retries ?? 0) + 1;
+    attempts += 1;
+    if (role === 'STRATEGIST') log.strategist += 1;
+    else if (role === 'CRITIC') log.critic += 1;
+    else log.reviser += 1;
+    const started = Date.now();
+    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') => (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome });
+    let answer: string;
+    try {
+      answer = await model(role, system, prompt, { timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left) });
+    } catch (error) {
+      record('FAILED');
+      reason = String((error as Error)?.message ?? error).slice(0, 160);
+      log.errors.push(`${role}: ${reason}`);
+      continue;
+    }
+    const value = accept(answer);
+    if (value !== null) {
+      record('ANSWERED');
+      return { ok: true, value };
+    }
+    record('REFUSED');
+    reason = 'answer refused (off-shape)';
+    log.errors.push(`${role}: ${reason}`);
   }
-  log.refused += parsed.refused;
+  return { ok: false, unavailable: { role, attempts, reason } };
+}
+
+const unavailableText = (u: ModelUnavailable, stage: string): string =>
+  `${u.role} unavailable on ${stage} after ${u.attempts} attempt${u.attempts === 1 ? '' : 's'} (${u.reason})`;
+
+/** Critique strategies: the model's findings plus code's, or why the critic could not be had. */
+async function critique(
+  model: ObjectiveModel,
+  log: CallLog,
+  deadline: number,
+  interp: ObjectiveInterpretation,
+  evidence: ObjectiveEvidence[],
+  strategies: ObjectiveStrategy[],
+): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]> } | { ok: false; unavailable: ModelUnavailable }> {
+  const keys = new Set(strategies.map((s) => s.key));
+  const ids = new Set(interp.constraints.map((c) => c.id));
+  const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, critiquePrompt(interp, evidence, strategies), (text) => parseCritique(text, keys, ids));
+  if (!answer.ok) return answer;
+  log.refused += answer.value.refused;
   const out = new Map<string, CritiqueFinding[]>();
-  for (const s of strategies) out.set(s.key, [...codeFindings(s, interp), ...parsed.findings.filter((f) => f.strategy === s.key)]);
-  return out;
+  for (const s of strategies) out.set(s.key, [...codeFindings(s, interp), ...answer.value.findings.filter((f) => f.strategy === s.key)]);
+  return { ok: true, findings: out };
 }
 
 const critical = (findings: CritiqueFinding[]) => findings.filter((f) => f.severity === 'CRITICAL');
@@ -1261,48 +1346,83 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
-  const held = await getObjectiveReadingByKey(goal.id, inputs.readingKey);
-  if (held) return { reading: held, created: false };
-  const { interp, evidence: base } = inputs;
+  const base = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+  // A DEGRADED reading is a failure to read, not a plan: it is never held, and the key is read again as `<key>~<n>`.
+  const stored = await objectiveReadingsForKey(goal.id, base.readingKey);
+  if (stored.latest && stored.latest.verdict !== 'DEGRADED') return { reading: stored.latest, created: false };
+  const inputs: Inputs = stored.count ? { ...base, readingKey: `${base.readingKey}~${stored.count}` } : base;
+  const { interp, evidence: given } = inputs;
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
-  const evidence = [...base, ...construction.evidence];
+  const evidence = [...given, ...construction.evidence];
   const sources = new Set(evidence.map((e) => e.ref));
-  const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [] };
+  const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [] };
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
+  const deadline = Date.now() + (options.budgetMs ?? OBJECTIVE_READING_BUDGET_MS);
 
-  const degraded = (error: string, strategies: unknown[] = [], critiqueRounds: unknown[] = []) =>
-    persist(inputs, now, { verdict: 'DEGRADED', chosen: null, strategies, critique: critiqueRounds, decision: { constructionNote: construction.note }, log, error });
+  const degraded = (error: string, strategies: unknown[] = [], critiqueRounds: unknown[] = [], unavailable: ModelUnavailable | null = null) =>
+    persist(inputs, now, {
+      verdict: 'DEGRADED',
+      chosen: null,
+      strategies,
+      critique: critiqueRounds,
+      decision: { constructionNote: construction.note, ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}) },
+      log,
+      error,
+    });
 
   if (!model) return degraded('no model lane configured');
 
   // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
   let strategies: ObjectiveStrategy[] = [];
+  let generationUnavailable: ModelUnavailable | null = null;
   for (let round = 0; round < 2 && strategies.length < OBJECTIVE_MIN_STRATEGIES; round++) {
-    const answer = await call(model, log, 'STRATEGIST', STRATEGIST, generatePrompt(interp, evidence, strategies, OBJECTIVE_MIN_STRATEGIES - strategies.length));
-    if (answer === null) continue;
-    const parsed = parseStrategies(answer, sources, strategies);
+    const answer = await ask(model, log, deadline, 'STRATEGIST', STRATEGIST, generatePrompt(interp, evidence, strategies, OBJECTIVE_MIN_STRATEGIES - strategies.length), (text) => (text.trim() ? text : null));
+    if (!answer.ok) {
+      generationUnavailable = answer.unavailable;
+      continue;
+    }
+    const parsed = parseStrategies(answer.value, sources, strategies);
     log.refused += parsed.refused;
     log.duplicate += parsed.duplicate;
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
     strategies = [...strategies, ...parsed.strategies].slice(0, MAX_STRATEGIES);
   }
   if (strategies.length < OBJECTIVE_MIN_STRATEGIES)
-    return degraded(`${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${OBJECTIVE_MIN_STRATEGIES} are required before anything is judged`, strategies);
+    return degraded(
+      `${strategies.length} valid, distinct strateg${strategies.length === 1 ? 'y' : 'ies'} from the model; ${OBJECTIVE_MIN_STRATEGIES} are required before anything is judged${generationUnavailable ? `; ${unavailableText(generationUnavailable, 'generation')}` : ''}`,
+      strategies,
+      [],
+      generationUnavailable,
+    );
 
   // 3. Independent critique.
-  const first = await critique(model, log, interp, evidence, strategies);
-  if (!first) return degraded('the critique was refused; no plan is judged without an independent critique', strategies);
-  const rounds: { round: number; findings: CritiqueFinding[] }[] = [{ round: 1, findings: [...first.values()].flat() }];
+  const first = await critique(model, log, deadline, interp, evidence, strategies);
+  if (!first.ok)
+    return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable);
+  const rounds: { round: number; findings: CritiqueFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat() }];
 
   // 4. Revise once what was critical, critique the revisions, reject what is still critical.
-  const judged: JudgedStrategy[] = strategies.map((s) => ({ strategy: s, original: null, status: 'SURVIVED', findings: first.get(s.key) ?? [], rejectedBecause: [] }));
+  const judged: JudgedStrategy[] = strategies.map((s) => ({ strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [], rejectedBecause: [] }));
   const toRevise = judged.filter((j) => critical(j.findings).length > 0);
+  /*
+   * A strategy the first critique found critical is rejected on those defects — by code or by the model — whenever no
+   * critiqued revision answers them. When the reviser or the re-critique could not be had, that is the whole reason
+   * given: the availability failure is the reading's (DEGRADED, named), never a strategy's.
+   */
+  const rejectOnFirst = (j: JudgedStrategy) => {
+    j.status = 'REJECTED';
+    j.rejectedBecause = critical(j.findings).map((f) => `[${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail} (${f.by === 'CODE' ? 'code' : 'critic'}, first critique)`);
+  };
   if (toRevise.length) {
-    const answer = await call(model, log, 'REVISER', STRATEGIST, revisePrompt(interp, evidence, toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings) }))));
-    const body = answer === null ? null : jsonBody(answer);
-    const list = Array.isArray(body?.['strategies']) ? (body!['strategies'] as unknown[]) : [];
-    if (answer !== null && !Array.isArray(body?.['strategies'])) log.errors.push('REVISER: answer refused (off-shape)');
+    const answer = await ask(model, log, deadline, 'REVISER', STRATEGIST, revisePrompt(interp, evidence, toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings) }))), (text) => {
+      const body = jsonBody(text);
+      return Array.isArray(body?.['strategies']) ? (body!['strategies'] as unknown[]) : null;
+    });
+    if (!answer.ok) {
+      for (const j of toRevise) rejectOnFirst(j);
+      return degraded(`${unavailableText(answer.unavailable, 'the revision')}: no revision was made, so no plan is judged`, judged, rounds, answer.unavailable);
+    }
+    const list = answer.value;
     const revised: ObjectiveStrategy[] = [];
     for (const j of toRevise) {
       const raw = list.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === j.strategy.key);
@@ -1318,15 +1438,26 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
       revised.push(parsed);
     }
     if (revised.length) {
-      const second = await critique(model, log, interp, evidence, revised);
-      rounds.push({ round: 2, findings: second ? [...second.values()].flat() : [] });
-      for (const j of toRevise.filter((one) => one.original)) {
-        if (!second) {
-          j.status = 'REJECTED';
-          j.rejectedBecause = ['the re-critique was refused; a revision nobody critiqued is not accepted'];
-          continue;
+      const second = await critique(model, log, deadline, interp, evidence, revised);
+      if (!second.ok) {
+        // The revisions were never judged: each strategy stands as it was critiqued, rejected on its own defects.
+        const pending = toRevise.filter((one) => one.original);
+        for (const j of pending) {
+          j.uncritiquedRevision = j.strategy;
+          j.strategy = j.original!;
+          j.original = null;
+          rejectOnFirst(j);
         }
-        j.findings = second.get(j.strategy.key) ?? [];
+        return degraded(
+          `${unavailableText(second.unavailable, 'the re-critique')}: the revisions of ${pending.map((j) => j.strategy.key).join(', ')} were not critiqued, so no plan is judged`,
+          judged,
+          rounds,
+          second.unavailable,
+        );
+      }
+      rounds.push({ round: 2, findings: [...second.findings.values()].flat() });
+      for (const j of toRevise.filter((one) => one.original)) {
+        j.findings = second.findings.get(j.strategy.key) ?? [];
         const still = critical(j.findings);
         if (still.length) {
           j.status = 'REJECTED';
@@ -1430,7 +1561,9 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
       const goal = await getWorkstream(row.id);
       if (!goal || goal.target) continue;
       const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
-      if (await getObjectiveReadingByKey(goal.id, inputs.readingKey)) continue;
+      // A plan on these inputs is held; a DEGRADED reading is due again on the next pass once its retry interval passed.
+      const stored = await objectiveReadingsForKey(goal.id, inputs.readingKey);
+      if (stored.latest && (stored.latest.verdict !== 'DEGRADED' || now.getTime() - Date.parse(stored.latest.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS)) continue;
       const planned = await planObjective(goal.id, { ...options, model, now });
       if (!planned) continue;
       return { read: planned.created ? 1 : 0, goalId: goal.id, verdict: planned.reading.verdict, skipped: null };
