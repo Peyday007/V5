@@ -8,8 +8,17 @@ owner's words verbatim. The carrier (`CARRIER.md`) has a fresh judge rule on it.
 
 An assignment is **unfinished** when its newest judged claim was not accepted, meaning the verdict is `REJECT` or
 `INSUFFICIENT_EVIDENCE`, or the claim was `BLOCKED` and the stop was not legitimate. After a rejection, the original
-session gets two hours to correct it itself. After that, a fresh session takes the assignment over, holding a
-six-hour lease that only one session can hold. When that lease lapses, another session may take it.
+session gets two hours from the rejection (the verdict, not the claim) to correct it itself. After that, a fresh
+session takes the assignment over, holding a six-hour lease that only one session can hold. When that lease lapses,
+another session may take it.
+
+The rejection reaches the session that made the claim by itself (`.claude/hooks/finish-job.mjs`, "the correction
+loop"): on its next prompt, tool call or check, the ledger reads the verdict on its own newest claim from the records,
+reopens (even a DONE ledger), re-arms the stop with the judge's findings, and holds each named requirement open until
+its evidence, wait or block changes. The next claim gets a fingerprint of its own, so it is recorded and judged afresh.
+A continuation ledger reads the claim it took over the same way, so the findings are in every check, not only in the
+`judgeFindings` file. No session that is party to the assignment (its origin or any lease holder) judges or labels a
+claim on it: `due` routes those as `PARTY_TO_THE_ASSIGNMENT`.
 
 The assignment stays unfinished until a claim made by any session working on it is accepted. Each continuing
 session's own claims are recorded and judged the same way, so a takeover does not end the loop.
@@ -62,4 +71,5 @@ A scheduled task starts a fresh session in environment V1 every six hours.
 - Do not narrow the assignment to what is easy. The ledger holds every owner requirement.
 - The owner's words are the ones in `ownerWords`, unchanged. Do not restate them.
 - If the lease is about to lapse and the work is still going, run `npm run -s trial -- continue <origin>` again. It
-  renews only a lease this session already holds.
+  renews only a lease this session already holds. The finish check does this by itself while the continuation ledger
+  is open, once the lease is within two hours of lapsing (or has lapsed and nobody else took it).
