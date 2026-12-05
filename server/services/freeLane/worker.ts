@@ -2907,6 +2907,7 @@ export function resetFreeLaneFitness(): void {
   resetRouteHealth();
   resetProvenance();
   failedBy.clear();
+  packetRounds.clear();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
   if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
@@ -3240,6 +3241,34 @@ export const ADMISSION_BUDGET = 2 * CLAIM_WINDOW;
 
 /** The reason a take stopped re-asking packets because its admission budget was spent. */
 export const ADMISSION_BUDGET_SPENT = 'admission budget of this pass spent; the remaining packets are asked next tick';
+// (They are: `inRoundOrder` puts the packets this round has not asked ahead of the ones it has.)
+
+/**
+ * The packets each worker has already asked in the current round, per kind of ask. A budget cut used to stop a pass at
+ * the same prefix of a fixed order (best priority first) every tick: with the global window plus the first packets'
+ * windows spending the budget on rows Brain declines, a packet further down — an admissible commercial one at lower
+ * priority — was never asked, tick after tick (review F1 of 09c81ed684bccc93). Now a pass asks the packets not yet asked
+ * this round first, in the same order, then the ones already asked; when every listed packet has been asked the round
+ * starts again. Order within a round is unchanged, and no check or budget is relaxed: a backlog of N packets is asked
+ * end to end within about N passes instead of never. Per process, like the rest of the lane's memory.
+ */
+const packetRounds = new Map<string, Set<string>>();
+/** `ids` in round order for `key`: not yet asked this round first, then already asked; a fully asked list starts a new round. */
+function inRoundOrder(key: string, ids: readonly string[]): string[] {
+  let asked = packetRounds.get(key);
+  if (!asked || ids.every((id) => asked!.has(id))) {
+    asked = new Set();
+    packetRounds.set(key, asked);
+  }
+  const seen = asked;
+  return [...ids.filter((id) => !seen.has(id)), ...ids.filter((id) => seen.has(id))];
+}
+/** Record that `id` was asked in `key`'s current round. */
+function askedInRound(key: string, id: string): void {
+  const asked = packetRounds.get(key) ?? new Set<string>();
+  asked.add(id);
+  packetRounds.set(key, asked);
+}
 
 /** What the last take judged: fresh admissions (each may read the database) and declines answered from its memo. */
 let lastAdmissions = { evaluated: 0, remembered: 0 };
@@ -3830,9 +3859,12 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
+    // Packets this round has not yet asked go first, so a budget cut resumes where the last pass stopped.
     if (orchestrationId === null && skipped >= CLAIM_WINDOW) {
-      for (const id of await waitingPackets(projectIds, types)) {
+      const round = `${worker.workerId}|waiting|${types.join(',')}`;
+      for (const id of inRoundOrder(round, await waitingPackets(projectIds, types))) {
         if (budgetSpent()) break;
+        askedInRound(round, id);
         const inPacket = await ask(types, id);
         if (inPacket) return inPacket;
       }
@@ -3856,8 +3888,10 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     .filter((types) => types.length > 0);
   for (const types of asksByPriority(asks, waiting)) {
     if (shifts) {
-      for (const id of await allocatedPackets(projectIds, types, shifts)) {
+      const round = `${worker.workerId}|allocated|${types.join(',')}`;
+      for (const id of inRoundOrder(round, await allocatedPackets(projectIds, types, shifts))) {
         if (budgetSpent()) break;
+        askedInRound(round, id);
         one = await ask(types, id);
         if (one) break;
       }

@@ -8,6 +8,11 @@
  * declines it already judged (never an admission) and stops re-asking packets once it has judged `ADMISSION_BUDGET`
  * rows, counted as a skip. The test reproduces the recorded class — a backlog of declined rows spread over many
  * packets — through the worker's real admission path and counts the database reads it issues.
+ *
+ * Review F1: a budget cut stopped every pass at the same prefix of the packets' fixed order, so an admissible packet
+ * behind large declined ones was never asked, tick after tick. A pass now asks the packets its round has not yet asked
+ * first; the last test reproduces the reviewer's backlog (three Brain-owned packets of 60 rows, one commercial row at
+ * lower priority), which at 88250ad claimed nothing on any pass.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
@@ -196,5 +201,39 @@ describe('a claim pass over a backlog of declined rows (database saturation, 09c
     const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
     const taken = await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true });
     expect(taken.claimed?.workItemId).toBe(play1);
+  });
+
+  it('a budget cut resumes where the last pass stopped: an admissible packet behind large declined ones is reached', async () => {
+    // The reviewer's backlog: the global window plus one packet's window spend the whole budget on declined rows.
+    const declinedIds: string[] = [];
+    for (let p = 0; p < 3; p += 1) declinedIds.push(...(await packet(`Brain packet ${p}`, 60, 7, true)));
+    const [commercial] = await packet('Commercial packet', 1, 3, false);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
+    let claimed: string | null = null;
+    let passes = 0;
+    let budgetCuts = 0;
+    // Three declined packets ahead of it: each pass asks at least one packet its round has not asked, so it is reached
+    // within one pass per packet ahead of it (plus the pass that asks it), never "next tick" for ever.
+    while (claimed === null && passes < 4) {
+      passes += 1;
+      const before = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
+      const taken = await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true });
+      const after = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
+      if (after > before) budgetCuts += 1;
+      // The budget still binds every pass: no pass judges more than it did before (one window past the budget at most).
+      expect(lastTakeAdmissions().evaluated).toBeLessThanOrEqual(ADMISSION_BUDGET);
+      claimed = taken.claimed?.workItemId ?? null;
+    }
+    // The class reproduced: at least one pass was cut by the budget before the commercial row was asked.
+    expect(budgetCuts).toBeGreaterThan(0);
+    expect(claimed).toBe(commercial);
+    expect(passes).toBeLessThanOrEqual(4);
+    // The decision for Brain's rows is unchanged: declined, still queued, no attempt spent.
+    for (const id of declinedIds) {
+      const item = await getWorkItem(id);
+      expect(item?.state).toBe('QUEUED');
+      expect(item?.attemptCount).toBe(0);
+    }
   });
 });
