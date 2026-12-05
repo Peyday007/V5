@@ -35,6 +35,7 @@ import {
   quantityFields,
   researchFields,
   researchGoalPaths,
+  noExposureToAsk,
   rewordQueuedQuestions,
   type PathResearchReading,
 } from '../server/services/goals/pathResearch.ts';
@@ -42,6 +43,7 @@ import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 import { COLUMN, applyResearchAnswers, figureFor } from '../server/services/cash/answers.ts';
 import { evidenceCard, fieldOwner } from '../server/services/cash/card.ts';
 import type { CashOpportunity } from '../server/domain/types.ts';
+import { exposureQuestionUnanswerable, reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
 import type { PlanReading } from '../server/services/goals/plan.ts';
 
 /**
@@ -196,6 +198,57 @@ describe('the path question reaches every opening blocked on the card exposure q
     const recorded = (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
     expect(recorded[recorded.length - 1]).toMatchObject({ needId: open[0]!.id, field: 'exposure', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
   }, 30_000);
+
+  /*
+   * Review finding F1-raise-withdraw-loop: path research asked the exposure of an opening whose own fact says there is
+   * none to find, and reconcileDiscoverableGaps withdrew it, every pass, without end — one more WITHDRAWN need and one
+   * more RESEARCH_ATTEMPT_EVENT each time. Both passes now read one rule (exposureQuestionUnanswerable).
+   */
+  it('does not raise again, pass after pass, an exposure question the reconcile withdraws (F1-raise-withdraw-loop)', async () => {
+    const id = await opening('GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers');
+    await cardQuestion(id);
+    for (let pass = 0; pass < 4; pass++) {
+      await researchGoalPaths({ reading: reading([id]), projectId, now: new Date(t0 + pass * 2 * DAY) });
+      await reconcileDiscoverableGaps(projectId);
+    }
+    // Only the card question ever existed, and the reconcile withdrew it: nothing was raised in its place.
+    const all = await exposureNeeds(id);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.state).toBe('WITHDRAWN');
+    expect((await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).filter((e) => (e.detail as { field?: unknown }).field === 'exposure')).toHaveLength(0);
+  }, 30_000);
+
+  it('still asks the exposure of an opening where money goes out first', async () => {
+    const id = await opening('Commercial mechanical service contracts; materials and subcontractors paid before the invoice');
+    expect(noExposureToAsk((await getOpportunity(id))!, 'exposure')).toBeNull();
+    await researchGoalPaths({ reading: reading([id]), projectId, now: new Date(t0) });
+    await reconcileDiscoverableGaps(projectId);
+    await researchGoalPaths({ reading: reading([id]), projectId, now: new Date(t0 + 2 * DAY) });
+    expect(await openExposure(id)).toHaveLength(1);
+  }, 30_000);
+});
+
+describe('the exposure rule path research and the reconcile share reads the recorded openings (field-exposure)', () => {
+  // The opening texts quoted verbatim in the recorded failure reasons (truncated where production truncated them).
+  const RECORDED = [
+    'Bardel Entertainment itself (Vancouver) is the named payer/employer for the Traditional 2D Animator (Hand drawn) role in its 2D Animation department',
+    'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers; submissions go through HackerOne (hackerone.com/github).',
+    'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole organization',
+    'The United States has over 600 active group purchasing organizations.',
+  ];
+  it('names no exposure to find for each, and path research declines to ask it under either key', () => {
+    for (const title of RECORDED) {
+      const opportunity = { title, peakFundingCents: null };
+      expect(exposureQuestionUnanswerable(opportunity), title).not.toBeNull();
+      expect(noExposureToAsk(opportunity, 'exposure'), title).not.toBeNull();
+      expect(noExposureToAsk(opportunity, 'requiredCapital'), title).not.toBeNull();
+      expect(noExposureToAsk(opportunity, 'directCosts'), title).toBeNull();
+    }
+  });
+  it('keeps the question where an outflow is named or the exposure is already recorded', () => {
+    expect(noExposureToAsk({ title: 'A bug bounty program that requires a paid equipment purchase first', peakFundingCents: null }, 'exposure')).toBeNull();
+    expect(noExposureToAsk({ title: RECORDED[1]!, peakFundingCents: 0 }, 'exposure')).toBeNull();
+  });
 });
 
 /*

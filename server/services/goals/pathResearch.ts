@@ -36,7 +36,7 @@ import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getCandidate } from '../../repos/russellCandidates.ts';
 import { latestMissionForCandidate } from '../../repos/russellMissions.ts';
 import { estimateQuestionKey, questionKey } from '../cash/conditions.ts';
-import { diveOwnsItsQuestions } from '../cash/operate.ts';
+import { diveOwnsItsQuestions, exposureQuestionUnanswerable } from '../cash/operate.ts';
 import { parseBlockerKey } from '../../domain/types.ts';
 import type { ChainLink, PlanReading } from './plan.ts';
 
@@ -390,6 +390,12 @@ export async function rewordQueuedQuestions(input: { projectId: string; dryRun?:
     if (history.attempts.some((a) => a.needId === need.id && a.byThisPass)) continue;
     const opportunity = await getOpportunity(need.opportunityId);
     if (!opportunity || diveOwnsItsQuestions(opportunity)) continue;
+    // The question reconcileDiscoverableGaps withdraws is not raised again here (noExposureToAsk).
+    const noExposure = noExposureToAsk(opportunity, field);
+    if (noExposure) {
+      note(`${opportunity.title.slice(0, 60)} ${field}: not reworded — ${noExposure}`);
+      continue;
+    }
     // Already on the card under any key the quantity is recorded as (an evidenced `requiredCapital` is the exposure): nothing to ask.
     if (await establishedFact(opportunity.id, field)) continue;
     const approach = nextApproach(history.attempts, history.evidence);
@@ -674,6 +680,11 @@ export async function researchGoalPaths(input: {
         note(`${one.title.slice(0, 60)} ${field}: not asked — ${measured.decision.toLowerCase().replace(/_/g, ' ')}: ${measured.reason}`);
         continue;
       }
+      const noExposure = noExposureToAsk(opportunity, field);
+      if (noExposure) {
+        note(`${one.title.slice(0, 60)} ${field}: not asked — ${noExposure}`);
+        continue;
+      }
       let key = questionKey(opportunity.id, field);
       let nextStep = ask;
       // Already established from a source or by a person: asking again would
@@ -870,6 +881,17 @@ async function endedWithoutAnswer(candidateId: string | null, now: Date): Promis
   if (!ending) return null;
   if (now.getTime() - Date.parse(ending.at) < REASK_AFTER_MS) return null;
   return { reason: ending.reason };
+}
+
+/**
+ * Why this pass must not ask an opening's exposure, or null (pure). operate.ts `reconcileDiscoverableGaps` withdraws an
+ * exposure question whose opening's own fact says there is no figure to find (`exposureQuestionUnanswerable`); asking
+ * it here regardless raised a fresh need and a RESEARCH_ATTEMPT_EVENT on every pass, each withdrawn by the next
+ * reconcile, without end (field-exposure attempt 3, review finding F1-raise-withdraw-loop). One rule decides both.
+ */
+export function noExposureToAsk(opportunity: Parameters<typeof exposureQuestionUnanswerable>[0], field: string): string | null {
+  if (askedField(field) !== 'exposure') return null;
+  return exposureQuestionUnanswerable(opportunity);
 }
 
 /** The words of an asking: the plain step for a first or newly evidenced attempt, otherwise the changed method (pure). */
