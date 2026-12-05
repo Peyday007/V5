@@ -265,7 +265,9 @@ export type PriceDirection =
   /** Worded evidence that shows no buyer paying a supplier for anything. */
   | 'NO_EXCHANGE_SHOWN'
   /** Other sellers' asking or list prices: an offer to sell, with no buyer shown paying it (release 02). */
-  | 'ASKING_PRICE';
+  | 'ASKING_PRICE'
+  /** A total over many purchases or a whole contract's life: a contract's or award's total, obligated or ceiling value, a budget, a market's size. */
+  | 'AGGREGATE_VALUE';
 
 export interface PriceReading {
   direction: PriceDirection;
@@ -379,6 +381,47 @@ export function wrongWayPrice(evidence: string | null | undefined, payer: string
   return reading.direction === 'PAYOUT' || reading.direction === 'PAID_BY_SELLER' || reading.direction === 'SUPPLIER_COST' ? reading : null;
 }
 
+/*
+ * A total read as a price (independent evaluation of production plans,
+ * 2026-12-05): a federal award's "total obligated amount $4,499,536" was filed
+ * as the opening's price, so QUANT rebuilt "1 × 4,499,536" against a $10,000
+ * goal "from proven facts alone". A figure its own words call a total — a
+ * contract's or award's total, potential, obligated or ceiling value, a
+ * multi-year or IDIQ vehicle, a budget, a market's size — is what many purchases
+ * or a whole contract's life add up to, never what one sale pays. A single
+ * contract's price ("awarded a $48,000 contract") and a per-sale figure
+ * ("average contract value", "per contract") are not totals and still count.
+ */
+const AGGREGATE_VALUE = new RegExp(
+  [
+    String.raw`\btotal\s+(?:(?:contract|award|obligated|obligation|potential|current|estimated|program(?:me)?|project|annual|aggregate)\s+){0,3}(?:value|amount|obligations?|spend(?:ing)?|budget|outlays?|funding)\b`,
+    String.raw`\b(?:potential|current|cumulative|lifetime|aggregate|combined)\s+(?:total\s+)?(?:contract|award)\s+(?:value|amount)\b`,
+    String.raw`\bobligated\s+(?:amount|value|to date)\b|\bamount\s+obligated\b|\bobligations?\s+(?:of|totall?ing)\b`,
+    String.raw`\b(?:contract|award|program(?:me)?|idiq|bpa|vehicle)\s+ceiling\b|\bceiling\s+(?:value|amount|of)\b`,
+    String.raw`\bbase\s+(?:period\s+)?(?:and|plus)\s+(?:all\s+)?options?\b`,
+    String.raw`\b(?:idiq|indefinite[- ]delivery|indefinite[- ]quantity|multiple[- ]award|blanket purchase agreement)\b`,
+    String.raw`\bmulti-?year\s+(?:contract|award|agreement|value)\b|\bover\s+(?:a\s+|the\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten)[- ](?:years?|year period)\b`,
+    String.raw`\b(?:annual|yearly|operating|program(?:me)?|departmental|agency|fiscal[- ]year|fy\s?\d{2,4})\s+budgets?\b`,
+    String.raw`\bmarket\s+(?:size|value|worth)\b|\bmarket\s+(?:is|was)\s+(?:worth|valued)\b|\b(?:total\s+)?addressable\s+market\b|\bindustry\s+(?:size|revenue)\b`,
+  ].join('|'),
+  'i',
+);
+/** Words that make a figure one sale's however it is named: "average total contract value", "per contract". */
+const PER_SALE = /\b(?:average|avg\.?|typical|median|mean)\s+(?:\w+\s+){0,2}$|\bper\s+(?:deal|sale|order|engagement|contract|project|job|customer|client|unit|award)\b/i;
+
+/**
+ * The words that make a money figure's evidence a total over many purchases or
+ * a whole contract's life, or null. Read from the evidence alone. Pure.
+ */
+export function aggregateValueCue(evidence: string | null | undefined): string | null {
+  const t = (evidence ?? '').replace(/\s+/g, ' ');
+  const m = AGGREGATE_VALUE.exec(t);
+  if (!m) return null;
+  // A per-sale qualifier just before the cue, or a figure stated per sale anywhere, keeps it one sale's price.
+  if (PER_SALE.test(t.slice(Math.max(0, m.index - 30), m.index)) || /\bper\s+(?:deal|sale|order|engagement|contract|project|job|customer|client)\b/i.test(t)) return null;
+  return m[0];
+}
+
 function readTransaction(evidence: string | null | undefined, arrangement: ArrangementFields, opening: boolean): PriceReading {
   const t = (evidence ?? '').replace(/\s+/g, ' ').trim();
   const sale: PriceReading = { direction: 'SALE', counts: true, cue: null, why: null };
@@ -389,6 +432,10 @@ function readTransaction(evidence: string | null | undefined, arrangement: Arran
   // 1. What the money is called: a reward, grant, rebate, settlement or wage.
   const nature = paymentNatureOf(t);
   if (nature.nature !== 'PURCHASE') return not('PAYOUT', nature.cue ?? nature.nature, nonPurchaseSentence(nature));
+
+  // 1b. What the figure totals: a contract's or award's whole value, a budget or a market, never one sale's price.
+  const total = aggregateValueCue(t);
+  if (total) return not('AGGREGATE_VALUE', total, `a total, not a price per sale ("${total}"): what a whole contract, award, budget or market adds up to, which no one purchase is shown to pay`);
 
   // 2. The selling side pays: a bid, application, listing or entry fee, or a platform's cut of a seller's sale. Brain would pay it, never be paid it.
   const gate = t.match(GATE_FEE)?.[0];
