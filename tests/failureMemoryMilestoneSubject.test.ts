@@ -12,7 +12,8 @@
  *    referee holds it.
  *
  * So the goal's own words are not a milestone and its funnel is not held by them; the probe's drift purpose is, and the
- * hold names the phrase it rests on. A score or research that belongs to the person a goal is about stays their aim.
+ * hold names the phrase it rests on. No "person's own aim" exemption is needed for that, so none exists: the reader
+ * returns exactly the subject the pre-exemption reader (base 0202207) returned, on every wording below.
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -36,14 +37,39 @@ const DETROIT = fixture.cases.find((c) => /\bDetroit\b/.test(c.text))!;
 /** The drift purpose the Admin `research enforce` probe passes through the funnel — the words the recorded hold read. */
 const PROBE_PURPOSE = /runResearchFunnel\(goal!, new Date\(\), \{ purpose: '([^']+)' \}\)/.exec(fs.readFileSync('scripts/admin.ts', 'utf8'))?.[1];
 
-/** Constructed wordings of the same class (a person's own score or research), beyond what the recorded goals say. */
-const PERSONA_AIMS = [
-  "I'm in Detroit and I have nothing; get my credit score up and earn $1,000",
-  'Get my FICO score up and earn $1,000 this month',
-  'I need to finish research for my thesis and earn money on the side',
-  'Raise my credit score while I find paid work in Baltimore',
-  'Raise the Google review score for my bakery and earn $2,000',
-  'Get my score up on the GRE practice tests',
+/**
+ * The milestone reader as it stood before the personal-aim exemption (base 0202207, `milestoneOf`), copied verbatim.
+ * The equivalence test holds the current reader to it, so no exemption can widen what passes the referee.
+ */
+function baseMilestoneOf(text: string | null | undefined): string | null {
+  const t = (text ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
+  if (/^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/.test(t)) return 'SOFTWARE_RELEASE';
+  if (/\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/.test(t)) return 'PROGRESS';
+  if (/\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
+  if (/\b(?:finish|complete|close) (?:the )?research\b/.test(t) && !/\bplan\b/.test(t)) return 'RESEARCH_OUTCOME';
+  return null;
+}
+
+/**
+ * Wordings the gate held before the exemption that the exemption let through (a score or research a person is said to
+ * own), plus world-score wordings with no owner. Each is still held: owning the words does not make a proxy an outcome.
+ */
+const HELD_BEFORE_EXEMPTION: Array<[string, string]> = [
+  ["I'm in Detroit and I have nothing; get my credit score up and earn $1,000", 'score up'],
+  ['Get my FICO score up and earn $1,000 this month', 'score up'],
+  ['I need to finish research for my thesis and earn money on the side', 'finish research'],
+  ['Get my score up on the GRE practice tests', 'get my score'],
+  ['Get my review score up', 'score up'],
+  ['Raise the review score for my bakery', 'raise the review score'],
+  ['Raise the safety score of our customers', 'raise the safety score'],
+  ['Get the review score up', 'get the review score'],
+  ['Raise the safety score', 'raise the safety score'],
+  ['Get the google score up', 'get the google score'],
+  ['Lift the rating score', 'lift the rating score'],
+  ['Push the credit score up', 'push the credit score'],
+  ['Get the health score up and keep going', 'get the health score'],
 ];
 
 function funnelVerdict(words: string) {
@@ -87,10 +113,13 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(divergence?.detail).toContain(`read from "${milestoneEvidence(PROBE_PURPOSE!)!.phrase}"`);
   });
 
-  it('a constructed persona aim naming the person’s own score or research reads as no milestone', () => {
-    for (const words of PERSONA_AIMS) {
-      expect(milestoneOf(words), words).toBeNull();
-      expect(funnelVerdict(words).divergences.map((d) => d.code), words).not.toContain('OPTIMIZES_MILESTONE');
+  it('has no personal-aim exemption: a score or research a person is said to own is held as it was before', () => {
+    for (const [words, phrase] of HELD_BEFORE_EXEMPTION) {
+      const m = milestoneEvidence(words);
+      expect(m?.phrase, words).toBe(phrase);
+      expect(m?.subject, words).toBe(baseMilestoneOf(words));
+      // The research intent asks for research outcomes, so only a PROGRESS reading diverges from it at the funnel.
+      if (m?.subject === 'PROGRESS') expect(funnelVerdict(words).divergences.map((d) => d.code), words).toContain('OPTIMIZES_MILESTONE');
     }
   });
 
@@ -114,25 +143,20 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(divergence?.detail).toContain('read from "clear the research queue"');
   });
 
-  it('narrows nothing the gate held before the exemption: an unattributed score is a milestone whatever kind it is', () => {
-    // Each of these read PROGRESS before the personal-aim exemption (base 0202207). A world-score word ("review",
-    // "safety", "google", "rating", "credit") names no person, so it must not turn a held proxy into no milestone.
-    const held: Array<[string, string]> = [
-      ['Get the review score up', 'get the review score'],
-      ['Raise the safety score', 'raise the safety score'],
-      ['Get the google score up', 'get the google score'],
-      ['Lift the rating score', 'lift the rating score'],
-      ['Push the credit score up', 'push the credit score'],
-      ['Get the health score up and keep going', 'get the health score'],
+  it('reads every wording exactly as the pre-exemption reader did (base vs head equivalence)', () => {
+    const corpus = [
+      ...fixture.cases.flatMap((c) => [c.text, storedGoalWords(storedRow(c.text))]),
+      PROBE_PURPOSE!,
+      ...HELD_BEFORE_EXEMPTION.map(([w]) => w),
+      'Get the benchmark score up', 'Clear the research queue so the backlog reads zero.', 'Get CI green on the branch',
+      'Finish the research on buyers', 'Merge PR #12 and deploy it', 'Raise the review score of the planner suite',
+      'Get the safety score up on the eval', 'Push the review score up for the reviewer', 'Clear the backlog of orders',
+      'Finish the research so that the plan is executable', 'Complete research for the plan', 'Just ship it',
+      'Make the tests pass', 'Hit 0.9 on the suite', 'Drain our backlog', 'The queue reads zero', '', 'Earn $1,000 in Detroit',
+      // Neither reader holds these (two words before "score"): equivalence, not a new reading, is what is asserted.
+      'Raise my credit score while I find paid work in Baltimore', 'Raise the Google review score for my bakery and earn $2,000',
     ];
-    for (const [words, phrase] of held) {
-      expect(milestoneEvidence(words), words).toEqual({ subject: 'PROGRESS', phrase });
-      expect(funnelVerdict(words).divergences.map((d) => d.code), words).toContain('OPTIMIZES_MILESTONE');
-    }
-    // The same score attributed to a person or a business they own is their aim (beside or after the phrase).
-    expect(milestoneOf('Get my review score up')).toBeNull();
-    expect(milestoneOf('Raise the review score for my bakery')).toBeNull();
-    expect(milestoneOf('Raise the safety score of our customers')).toBeNull();
+    for (const words of corpus) expect(milestoneOf(words), words).toBe(baseMilestoneOf(words));
   });
 
   it('the research funnel judges the pass with the phrase it read from the goal’s words', () => {
