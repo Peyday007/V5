@@ -135,6 +135,27 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(milestoneOf('Raise the safety score of our customers')).toBeNull();
   });
 
+  it('narrows nothing the gate held before the exemption: research for an unattributed someone is a research milestone', () => {
+    // Each of these read RESEARCH_OUTCOME before the research exemption (base 0202207). A generic determiner names no
+    // person, so "finish the research for the project" is the research-completion proxy, not someone's own aim.
+    const held: Array<[string, string]> = [
+      ['Finish the research for the project', 'finish the research'],
+      ['Complete research for the client', 'complete research'],
+      ['Close the research for a case', 'close the research'],
+      ['Finish research for the grant', 'finish research'],
+      ['Complete the research on behalf of an applicant', 'complete the research'],
+      ['Finish the research for the thesis', 'finish the research'],
+    ];
+    for (const [words, phrase] of held) {
+      expect(milestoneEvidence(words), words).toEqual({ subject: 'RESEARCH_OUTCOME', phrase });
+      expect(milestoneOf(words), words).toBe('RESEARCH_OUTCOME');
+    }
+    // The same research attributed to a person is their aim.
+    expect(milestoneOf('Finish the research for my thesis')).toBeNull();
+    expect(milestoneOf('Complete research for her client')).toBeNull();
+    expect(milestoneOf('Finish research on behalf of our clients')).toBeNull();
+  });
+
   it('the research funnel judges the pass with the phrase it read from the goal’s words', () => {
     const src = fs.readFileSync('server/services/research/researchOperation.ts', 'utf8');
     expect(src).toContain('const milestone = milestoneEvidence(purpose);');
