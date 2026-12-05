@@ -27,7 +27,7 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { getDb } from '../../db/database.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { databasePoolReadings } from '../../db/database.ts';
-import { longestCheckoutSince, recentInfraFailures } from '../../db/infra.ts';
+import { connectionHolds, longestCheckoutSince, recentInfraFailures, statementCosts, type CostReading } from '../../db/infra.ts';
 import { httpCompleter, laneConfig, routeLabel, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { isRunpodSlot, runpodCallWindow, runpodLatency, RUNPOD_PREFIX } from '../cheap/runpod.ts';
 import { superviseRunpodPod } from '../cheap/runpodPod.ts';
@@ -80,6 +80,11 @@ export interface Pressure {
   db: boolean;
   /** Contended: callers waited for a connection since the last step. Holds growth; does not shrink. */
   dbContended?: boolean;
+  /**
+   * What held pooled connections during this step, heaviest first (`databaseHolders`): the statements and
+   * transaction sites whose wait plus response grew most since the last step. Empty where nothing is measured.
+   */
+  dbHolders?: readonly DatabaseHolder[];
   lagMs: number;
   /** The busier of the server's own loop and the whole machine, 0–1 (`brainCpu`). */
   cpu: number;
@@ -158,7 +163,7 @@ function decideCore(input: Parameters<typeof decideTarget>[0]): Decision & { bel
   const transientRate = samples > 0 ? window.transient / samples : 0;
   const okRate = samples > 0 ? window.ok / samples : 1;
   const half = Math.max(MIN_TARGET, Math.floor(target / 2));
-  if (pressure.db) return { target: half, reason: 'Brain database saturated', stable: false, belowFloor: true };
+  if (pressure.db) return { target: half, reason: `Brain database saturated${holdersReason(pressure.dbHolders)}`, stable: false, belowFloor: true };
   // The lane's slots wait on HTTP; the mean lag that should shrink them is Brain's own stall,
   // not a busy loop. At 300 ms the lane sat at one slot through ordinary bursts (production
   // 2026-11-14: halved at 474–974 ms with highest stable targets of 19–26).
@@ -440,9 +445,84 @@ function readPressure(): Pressure {
   });
   peakWaiting = 0;
   peakControlWaiting = 0;
-  return { db, dbContended, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
+  // Read every step so the next step's share starts here; named only where the pool was a queue.
+  const holders = stepHolders();
+  const dbHolders = db || dbContended ? holders : [];
+  return { db, dbContended, dbHolders, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
 }
 let lastPressureAt = Date.now();
+
+/**
+ * What held the database's connections in one step, by statement (OPERATOR:RECURRING_OPERATIONAL_FAILURE:
+ * 09c81ed684bccc93, review finding F3).
+ *
+ * The saturation rule reads waits per pool (`longestCheckoutSince`), never per statement, so "Brain database
+ * saturated" said the pool was the queue and could not say what was holding it. A fix chosen from that reading
+ * is a guess: production 2026-12-05 08:47Z recorded the lane held at 6,275 items waiting, and nothing tied the
+ * waits to any statement. The connection reports already keep each statement's count, wait and response, and
+ * how long each transaction site held its connection (`statementCosts`, `connectionHolds`, both cumulative for
+ * the process). The step's share is the difference between two of those readings, and it is what a saturated
+ * or contended step records beside its verdict.
+ */
+export interface DatabaseHolder {
+  /** `statement <parameterised text>` or `transaction <site>`, as the connection reports key them. */
+  key: string;
+  /** Statements finished, or transactions closed, in the step. */
+  count: number;
+  /** Time holding a connection (response, or the transaction held open) in the step, ms. */
+  heldMs: number;
+  /** Time waiting to check a connection out in the step, ms. */
+  waitMs: number;
+}
+
+/** The holders a step names: enough to see the shape, few enough to fit the event's reason. */
+export const HOLDERS_NAMED = 5;
+const HOLDER_KEYS = 300;
+
+type CostSnapshot = Map<string, { count: number; totalMs: number; waitTotalMs: number }>;
+
+export function costSnapshot(statements: readonly CostReading[], holds: readonly CostReading[]): CostSnapshot {
+  const out: CostSnapshot = new Map();
+  for (const r of statements) out.set(`statement ${r.key}`, { count: r.count, totalMs: r.totalMs, waitTotalMs: r.waitTotalMs });
+  // The adapter already keys a hold `transaction <site>`; a key without that prefix is still a hold.
+  for (const r of holds) out.set(r.key.startsWith('transaction ') ? r.key : `hold ${r.key}`, { count: r.count, totalMs: r.totalMs, waitTotalMs: r.waitTotalMs });
+  return out;
+}
+
+/**
+ * The step's holders: each key's growth between two cumulative readings, heaviest (held plus waited) first.
+ * Pure. A key absent before, or one that was evicted and re-entered (its count fell), counts whole.
+ */
+export function databaseHolders(before: CostSnapshot, after: CostSnapshot, n = HOLDERS_NAMED): DatabaseHolder[] {
+  const out: DatabaseHolder[] = [];
+  for (const [key, now] of after) {
+    const was = before.get(key);
+    const fresh = !was || now.count < was.count;
+    const count = fresh ? now.count : now.count - was.count;
+    if (count <= 0) continue;
+    const heldMs = Math.max(0, Math.round(fresh ? now.totalMs : now.totalMs - was.totalMs));
+    const waitMs = Math.max(0, Math.round(fresh ? now.waitTotalMs : now.waitTotalMs - was.waitTotalMs));
+    if (heldMs + waitMs <= 0) continue;
+    out.push({ key, count, heldMs, waitMs });
+  }
+  return out.sort((a, b) => b.heldMs + b.waitMs - (a.heldMs + a.waitMs)).slice(0, n);
+}
+
+let lastCosts: CostSnapshot = new Map();
+
+/** The holders since the previous call, read from the process's own connection reports. */
+export function stepHolders(n = HOLDERS_NAMED): DatabaseHolder[] {
+  const now = costSnapshot(statementCosts(HOLDER_KEYS), connectionHolds(HOLDER_KEYS));
+  const holders = databaseHolders(lastCosts, now, n);
+  lastCosts = now;
+  return holders;
+}
+
+/** The holders as a reason's tail: what a saturated step's record names, so the fix is chosen from it. */
+export function holdersReason(holders: readonly DatabaseHolder[] | undefined): string {
+  if (!holders?.length) return '';
+  return `; held by ${holders.map((h) => `${h.key.slice(0, 80)} (${h.count}x, ${h.heldMs} ms held, ${h.waitMs} ms waited)`).join('; ')}`;
+}
 
 /**
  * How long a caller must have waited for a pooled connection inside one step before a
@@ -883,7 +963,7 @@ export async function controlStep(): Promise<ControlReading | null> {
         workloadClass: pool.worker.model,
         outcome: decision.target > pool.target ? 'GROW' : 'SHRINK',
         reason: `${pool.target} -> ${decision.target}: ${decision.reason}`.slice(0, 340) + (granted.applied && !decision.reason.includes(`(allocation ${grant!.fingerprint})`) ? ` (allocation ${grant!.fingerprint})` : ''),
-        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false },
+        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false, ...(pressure.dbHolders?.length ? { dbHolders: pressure.dbHolders.map((h) => ({ ...h, key: h.key.slice(0, 160) })) } : {}) },
         evidenceClass: 'MEASURED',
       });
     }
