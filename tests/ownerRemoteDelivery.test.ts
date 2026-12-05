@@ -40,6 +40,10 @@ describe('owner no-physical-work term', () => {
     // The remote word must sit in the clause that delivers (merge judge, PR #1631).
     expect(withOwnerDelivery('Deliver the boxes to each pharmacy and email the receipt').problems.join(' ')).toContain(PHYSICAL);
     expect(withOwnerDelivery('Bring the boxes to the store, then email the receipt').problems.join(' ')).toContain(PHYSICAL);
+    expect(withOwnerDelivery('Email the receipt, then bring the boxes to the pharmacy').problems.join(' ')).toContain(PHYSICAL);
+    // A word describing the goods is not the delivery channel.
+    expect(withOwnerDelivery("Deliver the online orders to each customer's door").problems.join(' ')).toContain(PHYSICAL);
+    expect(withOwnerDelivery('Deliver the digital-print posters to the shops').problems.join(' ')).toContain(PHYSICAL);
   });
 
   it('classifies steps directly', () => {
@@ -48,7 +52,9 @@ describe('owner no-physical-work term', () => {
     expect(stepIsPhysicalWork('Pick up the lot from the seller', 'OTHER')).toBe(true);
     expect(stepIsPhysicalWork('Owner takes scoping calls by video', 'OTHER')).toBe(false);
     // Word-bounded: a drop folder, a dropbox, an upload or a relationship is not physical work.
-    expect(stepIsPhysicalWork('Upload the files to the client Dropbox remotely', 'DELIVER')).toBe(false);
+    expect(stepIsPhysicalWork('Upload the files to the client Dropbox', 'DELIVER')).toBe(false);
+    expect(stepIsPhysicalWork('Deliver the report by email', 'DELIVER')).toBe(false);
+    expect(stepIsPhysicalWork('Deliver the findings over video call', 'DELIVER')).toBe(false);
     expect(stepIsPhysicalWork('Build the relationship with the funder', 'OTHER')).toBe(false);
     expect(stepIsPhysicalWork('Drop off the samples', 'OTHER')).toBe(true);
     expect(stepIsPhysicalWork('Ship the order', 'OTHER')).toBe(true);

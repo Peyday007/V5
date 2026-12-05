@@ -940,21 +940,27 @@ export const STRUCTURAL_REVIEW_CASES = [
 
 /** Work that needs a body somewhere: no remote wording makes these anything else. Word-bounded, so "dropbox" or "upload" is not. */
 const PHYSICAL_WORK = /\binstall(?:s|ed|ing|ation)?\b|\bdrop(?:s|ped|ping)?(?:[- ]?off)?\b|\bship(?:s|ped|ping|ment)?\b|\bvisit(?:s|ed|ing)?\b|\bdriv(?:e|es|ing)\b|\bon[- ]site\b|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ed|ing)?\b|\bcourier\b|\bhand[- ]deliver/i;
-/** A delivery the clause itself says happens at a distance (written, sent, uploaded, on a call). */
-const REMOTE_DELIVERY = /\bremote(?:ly)?\b|\bonline\b|\bdigital(?:ly)?\b|\bvirtual(?:ly)?\b|\belectronic(?:ally)?\b|\be-?mail(?:s|ed|ing)?\b|\bupload(?:s|ed|ing)?\b|\bvideo call\b|\bzoom\b|\bpdf\b/i;
+/**
+ * A clause that says how it is delivered at a distance: "remotely", "by/via/over email, upload, video call or a portal",
+ * or a clause whose verb is email or upload. A word describing the goods ("online orders", "digital-print posters") is
+ * not the delivery channel and does not count.
+ */
+const REMOTE_DELIVERY = /\bremotely\b|\b(?:by|via|over|through)\s+(?:e-?mail|upload|video(?:\s+call)?|zoom|(?:an?\s+|the\s+)?(?:client\s+|online\s+)?portal)\b|^(?:e-?mail|upload)\b/i;
 
 /**
- * Whether a step gives its performer physical work. Installs, drives, pick-ups, on-site and in-person work are physical
- * whatever else the step says. A delivery is physical unless the clause that delivers says it is remote: the step kind
- * DELIVER alone used to match, so "write and deliver the grant proposal remotely" was refused under an owner's
- * no-physical-work term (goal wst_ac38f085, 2026-12-03) while the owner's words allowed exactly that. The remote word
- * must sit in the delivering clause, so "deliver the boxes to each pharmacy and email the receipt" stays physical.
+ * Whether a step gives its performer physical work. Installs, drives, pick-ups, drop-offs, shipping, on-site and
+ * in-person work are physical whatever else the step says. A delivery is physical unless every clause that delivers
+ * names a remote channel: the step kind DELIVER alone used to match, so "write and deliver the grant proposal
+ * remotely" was refused under an owner's no-physical-work term (goal wst_ac38f085, 2026-12-03) while the owner's words
+ * allowed exactly that. "Deliver the boxes to each pharmacy and email the receipt" and "deliver the online orders to
+ * each customer" stay physical (merge judge, PR #1631).
  */
 export function stepIsPhysicalWork(label: string, kind: string): boolean {
   if (PHYSICAL_WORK.test(label)) return true;
   const clauses = label.split(/[,;]|\band\b|\bthen\b/i).map((c) => c.trim()).filter(Boolean);
   const delivering = clauses.filter((c) => /deliver/i.test(c));
-  if (delivering.length === 0 && kind === 'DELIVER') delivering.push(clauses[0] ?? '');
+  // A DELIVER step that never says "deliver" is remote only if every clause is: the physical part may be any of them.
+  if (delivering.length === 0) return kind === 'DELIVER' && !clauses.every((c) => REMOTE_DELIVERY.test(c));
   return delivering.some((c) => !REMOTE_DELIVERY.test(c));
 }
 
