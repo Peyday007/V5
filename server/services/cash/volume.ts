@@ -662,6 +662,17 @@ function readFlow(text: string, window: number): VolumeReading | null {
  */
 const CENSUS_SOURCE = /\b(?:census|economic census|county business patterns|CBP|SUSB|statistics of (?:US|u\.s\.) businesses|NAICS|SIC code|employer establishments|nonemployer|business register|QCEW|bureau of labor statistics|BLS|establishments as published)\b/i;
 const WHOLE_SCOPE = /\b(?:in|across|throughout)\s+(?:the\s+)?(?:US|USA|United States|America|nation|country|UK|United Kingdom|Canada|Australia|EU|European Union|Europe|world)\b|\b(?:nationwide|nationally|countrywide|worldwide|globally|US-wide)\b|\btotal\s+(?:number|count|population|market|universe)\s+of\b|\bmarket\s+(?:size\s+)?of\s+(?:about\s+|around\s+|roughly\s+|some\s+|over\s+)?\d|\buniverse\s+of\b|\ball\s+(?:[A-Za-z&'’-]+\s+){0,4}?(?:in|across)\s+(?:the\s+)?[A-Z]/i;
+/*
+ * A whole state is a region too (2026-12-05, goal wst_a532): "Florida has about
+ * 27,537 condominium associations" is everyone of a kind in a region, and with
+ * only countries in WHOLE_SCOPE it read as 27,537 reachable buyers, PROVEN on
+ * evidence, so QUANT rebuilt 27,537 × $2,186 "from proven facts alone". A state
+ * named as the place counted ("in Florida", "across Texas", "statewide", "in
+ * the state of Ohio", "Florida has …") is a census scope; the county or city a
+ * plan works in is not, and a list the plan can reach still is not a census.
+ */
+const US_STATE = String.raw`(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York State|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington State|West Virginia|Wisconsin|Wyoming)`;
+const STATE_SCOPE = new RegExp(String.raw`\b(?:in|across|throughout)\s+(?:the\s+)?(?:state\s+of\s+)?${US_STATE}\b|\b[Ss]tate-?wide\b|\b${US_STATE}\s+(?:has|had|is home to|counts?|counted)\b`);
 const REACHABLE = /\b(?:listed|lists?|directory|directories|database of contacts|reachable|contactable|licensed|licenced|registered|members?|subscribers?|our|signed up|opted in|on (?:a|the|our) list|we can reach|can be reached)\b/i;
 
 /**
@@ -681,7 +692,7 @@ function censusAt(text: string, at: number): string | null {
   const stretch = sentence.text.slice(before ? (before.index ?? 0) + before[0].length : 0, after ? after.index : undefined);
   const source = CENSUS_SOURCE.exec(stretch);
   if (source) return source[0];
-  const scope = WHOLE_SCOPE.exec(stretch);
+  const scope = WHOLE_SCOPE.exec(stretch) ?? STATE_SCOPE.exec(stretch);
   if (scope && !REACHABLE.test(stretch)) return scope[0].trim();
   return null;
 }
