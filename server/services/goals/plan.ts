@@ -2147,6 +2147,25 @@ export function heldDistribution(acceptance: Pick<PlanAcceptance, 'accepted' | '
  * nothing. Null when there is no candidate or a strategy already holds exactly
  * its openings. Pure.
  */
+/**
+ * The head of an unproven reading's summary: the plan the acceptance holds, by name, and what stops it first (glass
+ * ball 1, independent evaluation 2026-12-05). It named the best-ranked strategy instead, so one reading presented two
+ * plans: wst_a532 "the closest plan is 'Only: GBP Optimization via Paige'" while its acceptance held "Community Card Ad
+ * Slot Resale"; wst_2e93 "Only: CCPA ADMT" beside "HVAC AI Chatbot Resell". The ranked strategy is named only when the
+ * acceptance holds nothing, and named as not the plan when it differs from what is held. Pure.
+ */
+export function unprovenHead(
+  acceptance: Pick<PlanAcceptance, 'candidate' | 'shortfalls'>,
+  ranked: { label: string; missingFirst: string; research: string | null } | null,
+): string {
+  const held = acceptance.candidate;
+  if (!held) return `Not yet proven. The closest plan is "${ranked?.label}", and what it is missing first is ${ranked?.missingFirst ?? CHAIN_LABEL.OFFER_AND_PRICE}.${ranked?.research ? ` ${ranked.research}` : ''}`;
+  // A shortfall naming legs by id is for the record, not for a person's sentence (NO_INTERNAL_KEYS): the first one that names none.
+  const first = acceptance.shortfalls.find((one) => !internalKeyIn(one)) ?? null;
+  const other = ranked && ranked.label !== held.label ? ` The best-ranked strategy, "${ranked.label}", is not the plan held.` : '';
+  return `Not yet proven. The plan held is "${held.label}"${first ? `, and what stops it first is that ${first}` : ''}.${other}`;
+}
+
 export function candidateStrategyReading(acceptance: PlanAcceptance, strategies: readonly StrategyReading[], priceVariables: readonly PriceVariable[] = []): StrategyReading | null {
   const c = acceptance.candidate;
   if (!c || acceptance.status === 'ACCEPTED') return null;
@@ -3264,7 +3283,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
             ? `"${chosen.label}" is a qualified candidate, not an accepted plan: ${acceptance.sentence}${hypotheticalNote}`
             : verdict === 'NOT_VIABLE'
               ? `No modelled strategy can work under the current limits: ${chosen?.constraintsFailed[0] ?? 'every one fails a limit'}.${hypotheticalNote}`
-              : `Not yet proven. The closest plan is "${chosen?.label}", and what it is missing first is ${CHAIN_LABEL[(chosen?.nextTest ?? legacyNext)?.link ?? 'OFFER_AND_PRICE']}.${chosen?.nextTest?.test.startsWith('Research first:') ? ` ${chosen.nextTest.test}` : ''}${hypotheticalNote}`;
+              : `${unprovenHead(acceptance, chosen ? { label: chosen.label, missingFirst: CHAIN_LABEL[(chosen.nextTest ?? legacyNext)?.link ?? 'OFFER_AND_PRICE'], research: chosen.nextTest?.test.startsWith('Research first:') ? chosen.nextTest.test : null } : null)}${hypotheticalNote}`;
   const summary = `${summaryHead}${presentedNote}`;
   // The adopted plan's first step is the goal's next step, unless an owner's own decision about the goal comes first.
   const ownerDecision = chosen?.nextTest && chosen.nextTest.by === 'PERSON' && chosen.nextTest.link === 'ECONOMICS' ? chosen.nextTest : null;
