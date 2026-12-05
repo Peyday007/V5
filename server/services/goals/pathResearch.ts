@@ -129,9 +129,11 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
+  // One quantity, every key it is raised under: a question on the capital alias is an attempt on the exposure, and back.
+  const fields = quantityFields(field);
   const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
-    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
-    [opportunityId, key, `FIELD:${field}`],
+    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key IN (${fields.map(() => '?').join(', ')}))`,
+    [opportunityId, key, ...fields.map((f) => `FIELD:${f}`)],
   );
   const recorded = new Map<string, ResearchMethod>();
   for (const e of await cashEventsOfKind(opportunityId, RESEARCH_ATTEMPT_EVENT)) {
@@ -158,8 +160,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
         )
       ).map((c) => ({ id: c.id, at: c.created_at }))
     : [];
-  const fact = await cardFact(opportunityId, field);
-  if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  for (const f of fields) {
+    const fact = await cardFact(opportunityId, f);
+    if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  }
   return { attempts, evidence };
 }
 
@@ -285,6 +289,31 @@ const ASKED_AS: Readonly<Record<string, string>> = Object.freeze({ requiredCapit
 /** The field research asks for a field a plan, a pathway or a priority names (pure). */
 export function askedField(field: string): string {
   return ASKED_AS[field] ?? field;
+}
+
+/**
+ * Every card key one quantity is recorded under, the asked field first (pure). The peak cash out is asked as `exposure`,
+ * but other paths still raise it — and research still answers it — as `requiredCapital` (revisionForecast.ts CARD_FIELD,
+ * researchOperation.ts's funnel, pathways.ts, the engine card's researchable fields), and goalScenario.ts reads an
+ * evidenced `requiredCapital` as research's capital over a route's own unevidenced `peak_funding_cents`. Read through one
+ * key, a question under the other was a second open attempt on the same quantity, and an answer under the other was
+ * asked again as if nothing had established it (finding F5, field-exposure attempt 3).
+ */
+export function quantityFields(field: string): string[] {
+  const asked = askedField(field);
+  return [asked, ...Object.keys(ASKED_AS).filter((alias) => ASKED_AS[alias] === asked)];
+}
+
+/**
+ * The fact that establishes a field's quantity under any of its keys — a source's or a person's, never Brain's own
+ * proposal — or null (reads the card). The asked key is preferred; an alias counts only when the asked key holds none.
+ */
+export async function establishedFact(opportunityId: string, field: string) {
+  for (const f of quantityFields(field)) {
+    const fact = await cardFact(opportunityId, f);
+    if (fact && fact.value !== null && fact.kind !== 'RECOMMENDATION') return { field: f, fact };
+  }
+  return null;
 }
 
 /** Every field this pass can ask, with the link it establishes (pure): what its answers must be able to land on. */
@@ -542,8 +571,10 @@ export async function researchGoalPaths(input: {
       let nextStep = ask;
       // Already established from a source or by a person: asking again would
       // be settled the instant it was raised and re-raised on the next read.
-      const known = await cardFact(opportunity.id, field);
-      if (known && known.value !== null && known.kind !== 'RECOMMENDATION') {
+      // Under any key the quantity is recorded as: an evidenced `requiredCapital` is the exposure research already answered.
+      const established = await establishedFact(opportunity.id, field);
+      const known = established?.fact ?? null;
+      if (known) {
         /*
          * …unless the plan under review still estimates a quantity this field stands for: then the recorded fact did
          * not establish that quantity (it is broader, or about another population, place or time), and the exact
