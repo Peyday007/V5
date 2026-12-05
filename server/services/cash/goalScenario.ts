@@ -32,7 +32,9 @@ import { excludedBy, exclusionLabel, goalExclusions, type ExclusionClass } from 
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
 import { cardFactMap } from '../../repos/cashCardFacts.ts';
 import { agreementsFor } from '../../repos/cashJourney.ts';
-import { readMoneyFigures, readSettlementDays } from './figures.ts';
+import { isOneTimeCost, perDealCostFigures, readMoneyFigures, readSettlementDays, withoutExampleBases } from './figures.ts';
+// The cost reader moved beside the figure reader so card readiness can share it (`engineCard.ts`); still exported here.
+export { withoutExampleBases };
 import { cashOutcomeLessons, INBOUND_MIN_VISITORS, LESSON_MIN_SAMPLE } from './journey/learning.ts';
 import { isTestFirstPlay } from './tier.ts';
 import { readTrialVolume, readVolume } from './volume.ts';
@@ -2547,8 +2549,8 @@ export async function modelOpportunity(
    * read as each $400 deal losing money). It is read as the capital when no
    * capital is published, and the per-deal cost stays what research says.
    */
-  const oneTimeCost = !!costFact && ONE_TIME_COST.test(costFact.value) && !PER_DEAL_COST.test(costFact.value);
-  const costFigures = costFact && !oneTimeCost ? readMoneyFigures(withoutExampleBases(costFact.value), currency).filter((one) => !one.perUnit) : [];
+  const oneTimeCost = !!costFact && isOneTimeCost(costFact.value);
+  const costFigures = costFact && !oneTimeCost ? perDealCostFigures(costFact.value, currency) : [];
   if (oneTimeCost && opportunity.peakFundingCents === null && capitalFigures.length === 0) {
     const setup = readMoneyFigures(costFact.value, currency).filter((one) => !one.perUnit);
     if (setup.length > 0) capital = known(Math.max(...setup.map((one) => one.cents)) / 100, kindToProvenance(costFact).provenance, kindToProvenance(costFact).source, 'a one-time setup cost paid before the first deal');
@@ -2862,18 +2864,6 @@ export function recurringRevenue(priceStatement: string | null | undefined, titl
 }
 
 const NAMING_STOP = new Set(['and', 'the', 'for', 'with', 'from', 'into', 'per', 'service', 'services', 'business', 'company', 'local', 'small', 'monthly']);
-/**
- * A cost text without the figures it only names as the base of an example: in "Stripe costs
- * 2.9% + $0.30 per card payment (about $7.55 on a $250 order)" the cost is $7.55 and the
- * $250 is the order it was worked out on (integration owner, 2026-11-25: the highest figure
- * was taken, so a $99 offer read as costing $250 a deal and losing money). A figure
- * introduced as the sale, order or payment a cost falls "on", is taken "of" or "from", or
- * is quoted "for", is that base, never the cost. Pure.
- */
-const EXAMPLE_BASE = /\b(?:on|of|from|for|per)\s+(?:a|an|each|every|one|the|any|your)?\s*(?:[$€£]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:usd|dollars?|eur|gbp))\s+(?:[a-z-]+\s+){0,2}?(?:orders?|sales?|purchases?|transactions?|deals?|invoices?|payments?|bookings?|tickets?|baskets?|carts?|charges?|checkouts?|subscriptions?|contracts?)\b/gi;
-export function withoutExampleBases(text: string): string {
-  return text.replace(EXAMPLE_BASE, ' ');
-}
 
 /**
  * Whether the goal's own words name this opening's business: every content word of its
@@ -3592,10 +3582,6 @@ export function statesNoCost(text: string): boolean {
   return /\b(?:no|zero|without)\s+(?:[\w-]+\s+){0,2}?(?:fees?|costs?|charges?|commissions?|subscriptions?|investment|upfront payment)\b|\bfree (?:to (?:join|sign up|register|apply|list|use)|of charge)\b|\b(?:costs?|charges?) nothing\b|\bis free\b/i.test(t);
 }
 
-/** A cost the source says is paid once, not per deal. */
-const ONE_TIME_COST = /\b(?:one[- ]time|one[- ]off|set[- ]?up (?:cost|fee)|start[- ]?up cost|upfront (?:cost|fee)|initial (?:cost|investment|fee))\b/i;
-/** A cost the source says recurs with every deal or period. */
-const PER_DEAL_COST = /\bper (?:deal|order|job|project|sale|unit|item|lead|call|client|customer|month|year|hour)\b|\beach (?:deal|order|job|project|sale|month)\b/i;
 
 /** A price per thing a buyer holds, per period: "$29 per truck per month". */
 const PER_HELD_PER_PERIOD = /(?:\$|usd\s?)\d[\d,]*(?:\.\d{1,2})?\s+(?:per|a|each)\s+(?:truck|driver|vehicle|seat|user|location|employee|member|device|unit|property|site|store|account)\s+(?:per|a|each)\s+(?:month|year|week|quarter)\b/gi;

@@ -66,12 +66,14 @@ type OpeningRow = OpportunityRow & {
   economicsNote: string | null;
   paymentTerms: string | null;
   peakFundingCents: number | null;
+  /** The currency its price and costs are stated in: what the unit-economics reading reads figures in. */
+  currency: string | null;
 };
 
 async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
   const rows = await getDb().all<Record<string, unknown>>(
     `SELECT id, title, state, mechanism, industry, source, source_claim_id, duplicate_of_id, created_at, payer, price_cents, expires_at,
-            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents
+            offer_scope, fulfillment_owner, delivery_method, economics_note, payment_terms, peak_funding_cents, currency
        FROM cash_opportunities WHERE project_id = ? ORDER BY created_at DESC LIMIT 2000`,
     [projectId],
   );
@@ -95,6 +97,7 @@ async function opportunitiesOf(projectId: string): Promise<OpeningRow[]> {
     economicsNote: text(r['economics_note']),
     paymentTerms: text(r['payment_terms']),
     peakFundingCents: r['peak_funding_cents'] === null || r['peak_funding_cents'] === undefined ? null : n(r['peak_funding_cents']),
+    currency: text(r['currency']),
   }));
 }
 
@@ -485,7 +488,9 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
   // Bounded to this pass's live openings and to the fields a proposal can ask (never the project's whole card history).
   const proposable = Object.keys(PROPOSED_ASKS);
   const { CORE_LINK_FIELDS, readinessStage } = await import('../../domain/openingReadiness.ts');
-  const coreFields = Object.values(CORE_LINK_FIELDS).flatMap((groups) => groups.flatMap((g) => [...g.fields]));
+  const { unitLoss } = await import('../cash/engineCard.ts');
+  // The core chain's fields, and the direct cost its unit economics is read against (`unitLoss`).
+  const coreFields = [...Object.values(CORE_LINK_FIELDS).flatMap((groups) => groups.flatMap((g) => [...g.fields])), 'directCosts'];
   const readFields = [...new Set([...proposable, ...coreFields])];
   // One read serves both: which proposable fields are established, and each opening's core chain from its card facts.
   const factRows = await perIdChunk<{ opportunity_id: string; field: string; kind: string; value: string | null }>(liveIds, (m) => `SELECT opportunity_id, field, kind, value FROM cash_card_facts WHERE project_id = ? AND field IN (${readFields.map(() => '?').join(', ')}) AND opportunity_id IN (${m})`, [projectId, ...readFields]).catch(() => []);
@@ -504,10 +509,16 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
    * lets an opening with nothing left to ask go to planning instead of being deferred for a lower bound only a plan
    * supplies. The offer is Brain's own choice (`ownChoice`), so the opening's own offer scope answers it.
    */
-  const coreOf = (o: OpeningRow): 'SUPPORTED' | 'EXPLORATORY' => {
+  /*
+   * And its unit economics, read from the same sourced facts: an established direct cost at or above an established
+   * price loses money on every deal, which the planner refuses from every combination, so it is neither SUPPORTED
+   * nor fit to hand to planning (independent evaluation, 2026-12-05). An unknown cost or price changes nothing.
+   */
+  const coreOf = (o: OpeningRow): { stage: 'SUPPORTED' | 'EXPLORATORY'; losesMoney: string | null } => {
     const entries = [...(coreFacts.get(o.id)?.values() ?? [])];
     if (o.offerScope?.trim() && !coreFacts.get(o.id)?.has('offer')) entries.push({ key: 'offer', kind: 'RECOMMENDATION', value: o.offerScope });
-    return readinessStage(entries).stage;
+    const losesMoney = unitLoss(entries, o.currency);
+    return { stage: readinessStage(entries, { losesMoney }).stage, losesMoney };
   };
   const { closingInstant } = await import('../cash/worthResearching.ts');
   const { MAX_ASKINGS, attemptHistory, nextApproach } = await import('../goals/pathResearch.ts');
@@ -530,8 +541,9 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
     const value = boundByTarget(b ? { low: b.low, high: b.high } : { low: null, high: o.priceCents }, terms.targetCents);
     const goalFit = await goalFitOf(o, terms);
     const screened: FunnelCandidate['fit'] = d?.verdict === 'REJECT' ? 'UNFIT' : d?.verdict === 'PRIORITIZE' ? 'FITS' : READY.has(o.state) ? 'FITS' : 'UNKNOWN';
-    const fit: FunnelCandidate['fit'] = screened === 'UNFIT' || goalFit?.fit === 'UNFIT' ? 'UNFIT' : goalFit?.fit === 'STRETCH' ? 'STRETCH' : screened;
-    const unfitBecause = d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : goalFit?.fit === 'UNFIT' ? goalFit.because : null;
+    const core = coreOf(o);
+    const fit: FunnelCandidate['fit'] = screened === 'UNFIT' || goalFit?.fit === 'UNFIT' || core.losesMoney ? 'UNFIT' : goalFit?.fit === 'STRETCH' ? 'STRETCH' : screened;
+    const unfitBecause = d?.verdict === 'REJECT' ? `${d.reason}${d.detail ? `: ${d.detail.slice(0, 160)}` : ''}` : goalFit?.fit === 'UNFIT' ? goalFit.because : core.losesMoney;
     // Exhaustion holds only on unchanged evidence: a change recorded after planning exhausted it lifts it.
     const lifted = exhaustedByPlanning.at ? changesAfter(changes, o.id, exhaustedByPlanning.at) : [];
     const questions: FunnelQuestion[] = openNeeds
@@ -587,7 +599,7 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       familiar: provenMechanisms.has(o.mechanism ?? ''),
       method: o.source ?? 'UNKNOWN',
       stage: READY.has(o.state) ? 'READY_FOR_PLANNING' : o.state === 'EVIDENCE_CARD' ? 'MODELED' : questions.length > 0 ? 'INVESTIGATING' : d ? 'SCREENED' : 'SIGNAL',
-      core: coreOf(o),
+      core: core.stage,
       ...(exhausted ? { exhausted } : {}),
     } satisfies FunnelCandidate);
   }
@@ -1346,7 +1358,7 @@ async function modelsFor(ids: readonly string[], reading: PlanReadingRecord | nu
   const { cardFactsForMany } = await import('../../repos/cashCardFacts.ts');
   const { cashEngineCard } = await import('../cash/engineCard.ts');
   const { opportunityModelOf } = await import('../../domain/opportunityModel.ts');
-  const { readinessStage } = await import('../../domain/openingReadiness.ts');
+  const { engineCardReadiness } = await import('../cash/engineCard.ts');
   const facts = await cardFactsForMany([...ids]);
   const levels = new Map(((reading?.allocation?.['levels'] as Array<{ id: string; level: number; units: number; value: { low: number; high: number }; curve: string; limitedBy: string }> | undefined) ?? []).map((l) => [l.id, l]));
   const out = [];
@@ -1355,7 +1367,7 @@ async function modelsFor(ids: readonly string[], reading: PlanReadingRecord | nu
     if (!opportunity) continue;
     const card = cashEngineCard({ opportunity, facts: facts.get(id) ?? [] });
     // The readiness stage from the same card entries planning reads (`readinessOfCard`): one definition (F-05).
-    out.push({ title: opportunity.title, ...opportunityModelOf(id, card.entries, levels.get(id) ?? null), readiness: readinessStage(card.entries) });
+    out.push({ title: opportunity.title, ...opportunityModelOf(id, card.entries, levels.get(id) ?? null), readiness: engineCardReadiness(card, opportunity.currency) });
   }
   return out;
 }

@@ -318,3 +318,36 @@ export function readSettlementDays(text: string): number | null {
   }
   return null;
 }
+
+/**
+ * A cost text without the figures it only names as the base of an example: in "Stripe costs
+ * 2.9% + $0.30 per card payment (about $7.55 on a $250 order)" the cost is $7.55 and the
+ * $250 is the order it was worked out on (integration owner, 2026-11-25: the highest figure
+ * was taken, so a $99 offer read as costing $250 a deal and losing money). A figure
+ * introduced as the sale, order or payment a cost falls "on", is taken "of" or "from", or
+ * is quoted "for", is that base, never the cost. Pure.
+ */
+const EXAMPLE_BASE = /\b(?:on|of|from|for|per)\s+(?:a|an|each|every|one|the|any|your)?\s*(?:[$€£]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:usd|dollars?|eur|gbp))\s+(?:[a-z-]+\s+){0,2}?(?:orders?|sales?|purchases?|transactions?|deals?|invoices?|payments?|bookings?|tickets?|baskets?|carts?|charges?|checkouts?|subscriptions?|contracts?)\b/gi;
+export function withoutExampleBases(text: string): string {
+  return text.replace(EXAMPLE_BASE, ' ');
+}
+
+/** A cost the source says is paid once, not per deal. */
+const ONE_TIME_COST = /\b(?:one[- ]time|one[- ]off|set[- ]?up (?:cost|fee)|start[- ]?up cost|upfront (?:cost|fee)|initial (?:cost|investment|fee))\b/i;
+/** A cost the source says recurs with every deal or period. */
+const PER_DEAL_COST = /\bper (?:deal|order|job|project|sale|unit|item|lead|call|client|customer|month|year|hour)\b|\beach (?:deal|order|job|project|sale|month)\b/i;
+
+/** Whether a stated cost is paid once (a setup, a licence) rather than with every deal. Pure. */
+export function isOneTimeCost(text: string): boolean {
+  return ONE_TIME_COST.test(text) && !PER_DEAL_COST.test(text);
+}
+
+/**
+ * The figures a stated direct cost names for one deal: every figure in this currency that is not a per-unit rate,
+ * with the figures it only names as an example's base removed. The planner's reading (`modelOpportunity` takes the
+ * highest) and card readiness (`unitLoss` in engineCard.ts) share it, so the two cannot read one cost differently.
+ * A one-time cost is not a per-deal cost: check `isOneTimeCost` first. Pure.
+ */
+export function perDealCostFigures(text: string, currency: string): MoneyFigure[] {
+  return readMoneyFigures(withoutExampleBases(text), currency).filter((one) => !one.perUnit);
+}

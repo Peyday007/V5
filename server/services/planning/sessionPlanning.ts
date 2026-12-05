@@ -30,10 +30,10 @@ import type { CashAgreement } from '../../domain/cashJourney.ts';
 import { cardFactsFor, cardFactsForMany } from '../../repos/cashCardFacts.ts';
 import { getOpportunitiesByIds, getOpportunity, opportunitiesWithRecordPrefix } from '../../repos/cashPortfolio.ts';
 import { routeRecordId } from '../../domain/routeOrigin.ts';
-import { CORE_CHAIN_LINK, readinessStage, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
+import { CORE_CHAIN_LINK, unestablishedChainLinks, type OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { handedOver, handoffDecisions, type HandoffDecision } from '../../domain/planningHandoff.ts';
 import { compareArrangements } from '../../domain/planningAlternatives.ts';
-import { cashEngineCard } from '../cash/engineCard.ts';
+import { cashEngineCard, engineCardReadiness } from '../cash/engineCard.ts';
 import {
   checkProblem,
   checkRevision,
@@ -705,7 +705,7 @@ async function openingRecords(opportunityIds: readonly string[]): Promise<Map<st
 
 /** An opening's readiness stage read off its engine card (F-05): never SUPPORTED while a core link rests on an estimate. */
 function readinessOfCard(opening: CashOpportunity, facts: CashCardFact[]): OpeningReadiness {
-  return readinessStage(cashEngineCard({ opportunity: opening, facts }).entries);
+  return engineCardReadiness(cashEngineCard({ opportunity: opening, facts }), opening.currency);
 }
 
 /** The readiness stage of each opening, in the form the revision check reads (`BrainFacts.readiness`). */

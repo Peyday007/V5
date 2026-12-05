@@ -204,7 +204,14 @@ export function liveGoalWorkItemSql(): string {
  * priority, never an eligibility rule, so a packet linked a few seconds ago taking its tier a few seconds late
  * costs nothing a claim depends on. A list too long to bind falls back to the sub-select.
  */
-const LIVE_PACKETS_MAX_BOUND = 2000;
+/*
+ * Production 2026-12-05 00:08–00:16Z (heap-sources, after #1612 deployed): the claim scan still ran the sub-select —
+ * 5,633 calls, 112 MB a call — because the live goals reach more than 2,000 packets, not the few hundred assumed
+ * above, so every window fell back. The bound is now what one statement can carry: Postgres binds at most 65,535
+ * parameters and SQLite 32,766, and a claim statement adds only its project and type ids to this list. Past it the
+ * fallback still holds, and says so once a window.
+ */
+const LIVE_PACKETS_MAX_BOUND = 20_000;
 let livePackets: { at: number; ids: string[] | null } | null = null;
 const livePacketsTtlMs = () => {
   const configured = Number(process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS);
@@ -223,6 +230,7 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
     const rows = await getDb().all<{ ref: string }>(`SELECT ref FROM (${liveGoalPacketIdsSql()}) live_packets LIMIT ${LIVE_PACKETS_MAX_BOUND + 1}`);
     const ids = rows.map((r) => r.ref).filter((x): x is string => typeof x === 'string');
     livePackets = { at: Date.now(), ids: ids.length > LIVE_PACKETS_MAX_BOUND ? null : ids };
+    if (livePackets.ids === null) console.warn(`[goal-work] live goals reach more than ${LIVE_PACKETS_MAX_BOUND} packets; the claim tier falls back to its sub-select`);
   }
   const ids = livePackets.ids;
   if (ids === null) return { sql: liveGoalWorkItemSql(), params: [] };
