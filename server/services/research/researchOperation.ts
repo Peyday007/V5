@@ -846,15 +846,17 @@ export async function runResearchFunnel(
    * is an intermediate milestone (clear a queue, finish research, a score) is held rather than optimized.
    */
   const gate = await import('../intent/gate.ts');
-  const { milestoneOf } = await import('../../domain/instructionFidelity.ts');
+  const { milestoneEvidence } = await import('../../domain/instructionFidelity.ts');
   const intentId = deps.intentId ?? gate.RESEARCH_INTENT;
   const purpose = deps.purpose ?? (await goalWords(goalId));
+  // What the pass optimizes, and the goal's own words it was read from, so a hold names the phrase it rests on.
+  const milestone = milestoneEvidence(purpose);
   const ctx = { cycle: 'RESEARCH' as const, entryPoint: 'ASSIGNMENT' as const, stage: 'BEFORE_WORK' as const, operation: 'research_funnel', goalId, projectId };
   const dispatch = await gate.transition(
     ctx,
     { kind: 'DISPATCH', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'SOURCED_FACT', ref: `goal ${goalId}: its stored words and terms` }], producer: 'research funnel', ...(deps.carries !== undefined ? { intent: deps.carries } : {}) },
     intentId,
-    { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestoneOf(purpose), ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
+    { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestone?.subject ?? null, optimizesBecause: milestone?.phrase ?? null, ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
   );
   if (!dispatch.allowed) return held(goalId, dispatch, intentId);
   const header = dispatch.intent!;
