@@ -938,7 +938,20 @@ export const STRUCTURAL_REVIEW_CASES = [
   { id: 'SA-3', check: 'no opening set aside is better than the one built on in price, cost, capital or settlement on its own card, and the reason it was set aside is what its card shows' },
 ] as const;
 
-const PHYSICAL_WORK = /deliver|install|drop|ship|visit|drive|on[- ]site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ing)?\b|\bcourier\b/i;
+/** Work that needs a body somewhere: no remote wording makes these anything else. */
+const PHYSICAL_WORK = /install|drop|ship|visit|drive|on[- ]site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ing)?\b|\bcourier\b|\bhand[- ]deliver/i;
+/** A delivery the step itself says happens at a distance (written, sent, uploaded, on a call). */
+const REMOTE_DELIVERY = /\bremote(?:ly)?\b|\bonline\b|\bdigital(?:ly)?\b|\bvirtual(?:ly)?\b|\belectronic(?:ally)?\b|\be-?mail(?:s|ed|ing)?\b|\bupload(?:s|ed|ing)?\b|\bvideo call\b|\bzoom\b|\bpdf\b/i;
+
+/**
+ * Whether a step gives its performer physical work. A delivery is physical unless the step says it is remote: the step
+ * kind DELIVER alone used to match, so "write and deliver the grant proposal remotely" was refused under an owner's
+ * no-physical-work term (goal wst_ac38f085, 2026-12-03) while the owner's words allowed exactly that.
+ */
+export function stepIsPhysicalWork(label: string, kind: string): boolean {
+  if (PHYSICAL_WORK.test(label)) return true;
+  return (kind === 'DELIVER' || /deliver/i.test(label)) && !REMOTE_DELIVERY.test(label);
+}
 
 const CHAIN: { need: StepKind[]; label: string }[] = [
   { need: ['REACH', 'OFFER', 'SELL'], label: 'reaching buyers (REACH/OFFER/SELL)' },
@@ -1176,7 +1189,7 @@ export function checkRevision(contract: GoalContract, r: PlanRevisionInput, brai
       if (s.evidence.length === 0) add('STEP_FIELD_ABSENT', 'the step names no evidence or quantity it rests on', s.id);
       if (s.costCents === null && r.stance === 'EXECUTABLE') add('UNKNOWN_IN_EXECUTABLE', 'the step cost is unknown; a plan resting on an unknown cost is CONDITIONAL, not EXECUTABLE', s.id);
       if (s.costCents !== null && (!Number.isFinite(s.costCents) || s.costCents < 0)) add('STEP_FIELD_ABSENT', 'the step cost must be a non-negative number or null (unknown)', s.id);
-      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && PHYSICAL_WORK.test(`${s.label} ${s.kind}`)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id, 'OWNER_CONSTRAINT');
+      if (t.ownerPhysicalWork === 'FORBIDDEN' && s.performer === 'OWNER' && stepIsPhysicalWork(s.label, s.kind)) add('STEP_FIELD_ABSENT', 'the owner may do no physical work; this step gives it to the owner', s.id, 'OWNER_CONSTRAINT');
     }
     if (r.stance === 'CONDITIONAL' && (!r.validation || !r.validation.proof.trim() || r.validation.stop.length === 0)) add('CONDITIONAL_WITHOUT_VALIDATION', 'a conditional plan must state the proof condition it tests and when it stops');
     /*
