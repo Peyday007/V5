@@ -401,6 +401,12 @@ export function allocate(problem: AllocationProblem, options: { budgetMs?: numbe
   };
 }
 
+/**
+ * The allocator's exclusion of an opportunity on value: not one of its tranches is worth anything at the pessimistic
+ * end, so no arrangement should run it. A plan reads this to refuse a combination that still counts it.
+ */
+export const NO_POSITIVE_TRANCHE = 'no tranche has positive pessimistic value';
+
 function allocationOf(problem: AllocationProblem, o: OpportunityModel, best: Arrangement): OpportunityAllocation {
   const level = best.levels[o.id] ?? 0;
   const marginal = o.tranches.map((t) => t.netPerUnit.low);
@@ -410,7 +416,7 @@ function allocationOf(problem: AllocationProblem, o: OpportunityModel, best: Arr
     marginal.length <= 1 ? 'LINEAR_ONLY' : marginal.every((m, i) => i === 0 || m <= marginal[i - 1]! + 1e-9) ? (marginal.every((m) => Math.abs(m - marginal[0]!) < 1e-9) ? 'CONSTANT' : 'DIMINISHING') : 'INCREASING';
   let limitedBy: string;
   if (level === o.tranches.length) limitedBy = o.tranches.length === 1 ? 'its only modelled tranche is taken' : 'its whole modelled curve is taken (saturation)';
-  else if (level >= attractiveLevel) limitedBy = level === 0 && attractiveLevel === 0 ? 'no tranche has positive pessimistic value' : 'the next tranche’s pessimistic marginal value is not positive (diminishing returns)';
+  else if (level >= attractiveLevel) limitedBy = level === 0 && attractiveLevel === 0 ? NO_POSITIVE_TRANCHE : 'the next tranche’s pessimistic marginal value is not positive (diminishing returns)';
   else {
     const next = evaluateArrangement(problem, { ...best.levels, [o.id]: level + 1 });
     limitedBy = next.feasible ? 'a stronger use of the shared resources exists' : next.infeasibleBecause!;

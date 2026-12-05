@@ -83,6 +83,7 @@ import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
+import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
 import { constructArrangements, lastConstructionReport, nextInputQuestion, type ConstructedArrangement } from '../cash/construct.ts';
@@ -1681,11 +1682,31 @@ const TRANSACT_LINKS: ReadonlySet<ChainLink> = new Set(['REACHABLE_BUYER', 'OFFE
  * A candidate holding a member that cannot transact states no reach: the engine's figure for it is coverage over the
  * assumption that the missing link holds, so it moves to `untransactableReach` and the member is listed unsupported. Pure.
  */
-export function withoutUntransactableReach(candidate: PlanAcceptance['candidate'], considered: readonly Pick<ConsideredOpening, 'opportunityId' | 'missing'>[]): PlanAcceptance['candidate'] {
+export function withoutUntransactableReach(
+  candidate: PlanAcceptance['candidate'],
+  considered: readonly Pick<ConsideredOpening, 'opportunityId' | 'missing'>[],
+  /** Members the allocator excluded on value (`allocatorExcluded`): no tranche of theirs is worth running. */
+  excluded: ReadonlySet<string> = new Set(),
+): PlanAcceptance['candidate'] {
   if (!candidate || candidate.reach === null) return candidate;
-  const broken = candidate.opportunityIds.filter((id) => (considered.find((c) => c.opportunityId === id)?.missing ?? []).some((l) => TRANSACT_LINKS.has(l)));
+  const broken = candidate.opportunityIds.filter((id) => excluded.has(id) || (considered.find((c) => c.opportunityId === id)?.missing ?? []).some((l) => TRANSACT_LINKS.has(l)));
   if (broken.length === 0) return candidate;
   return { ...candidate, reach: null, reachBasis: null, untransactableReach: candidate.reach, unsupported: [...new Set([...(candidate.unsupported ?? []), ...broken])] };
+}
+
+/**
+ * The openings the portfolio's own marginal allocation excluded on value (`quant/allocation.ts`): run at no level,
+ * because no tranche of theirs has positive pessimistic value. Read from the allocation summary the portfolio carries
+ * (`allocationSummary`'s `notRun`); a portfolio without one excludes nothing. Pure.
+ */
+export function allocatorExcluded(portfolio: Pick<GoalPortfolio, 'allocation'> | null | undefined): Set<string> {
+  const notRun = (portfolio?.allocation as { notRun?: unknown } | null | undefined)?.notRun;
+  if (!Array.isArray(notRun)) return new Set();
+  return new Set(
+    notRun
+      .filter((one): one is { id: string; limitedBy: string } => !!one && typeof one === 'object' && typeof (one as { id?: unknown }).id === 'string' && (one as { limitedBy?: unknown }).limitedBy === NO_POSITIVE_TRANCHE)
+      .map((one) => one.id),
+  );
 }
 
 /** The one named blocker of legs that lack nothing structural: the permissions and providers they wait on. Pure. */
@@ -1785,8 +1806,16 @@ export function judgeAcceptance(input: {
    * deliver work nobody specified, at no established cost. It is broken
    * unless the qualified strategy itself counts it.
    */
+  /*
+   * A member the allocator itself refused to run is such a member too (glass ball 2, 2026-12-05): the one-unit-at-a-
+   * time allocation over the same openings found that not one tranche of it is worth anything at the pessimistic end
+   * ("no tranche has positive pessimistic value"), yet the combination still counted it (production cop_257f5b63). A
+   * leg the allocator excluded on value is broken, exactly as a leg missing a link is.
+   */
+  const excludedByAllocator = allocatorExcluded(input.portfolio);
   const constructedOutside = (id: string) => isArrangementId(id) && !(input.chosen?.arrangementIds ?? []).includes(id);
-  const brokenIn = (ids: string[]) => ids.filter((id) => constructedOutside(id) || (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 0) > 0);
+  const brokenIn = (ids: string[]) =>
+    ids.filter((id) => constructedOutside(id) || excludedByAllocator.has(id) || (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 0) > 0);
   const qualifiedOver = (ids: string[]) =>
     !!input.chosen?.chainComplete && input.chosen.verdict !== 'NOT_VIABLE' && input.chosen.opportunityIds.length > 0 && brokenIn(ids).some((id) => !input.chosen!.opportunityIds.includes(id));
   const held = pricedHeld && qualifiedOver([...new Set(pricedHeld.members.map((m) => m.opportunityId))]) ? null : pricedHeld;
@@ -1827,7 +1856,7 @@ export function judgeAcceptance(input: {
               reachBasis: leadingRun ? input.portfolio!.basis : null,
             }
           : null;
-  const candidate = withoutUntransactableReach(withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null), input.considered);
+  const candidate = withoutUntransactableReach(withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null), input.considered, excludedByAllocator);
   const bestLegs = judge(bestIds);
   // An alternative's construction is not the best combination's: the engine's assurance and interval are the best one's.
   // The priced combination's construction is its own when the portfolio carries its assurance.
@@ -1880,7 +1909,8 @@ export function judgeAcceptance(input: {
     const interval = assurance?.parameterInterval ?? null;
     const missingLinks = judgedIds.flatMap((id) => {
       const c = input.considered.find((one) => one.opportunityId === id);
-      return c ? c.missing.map((link) => `${id}: ${CHAIN_LABEL[link]}`) : [`${id}: not judged on its chain`];
+      const links = c ? c.missing.map((link) => `${id}: ${CHAIN_LABEL[link]}`) : [`${id}: not judged on its chain`];
+      return excludedByAllocator.has(id) ? [...links, `${id}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`] : links;
     });
     if (judgedUnpriced.length > 0) {
       shortfalls.push(`the best combination counts money from ${judgedUnpriced.slice(0, 4).join(', ')}, whose price nobody has established; an unknown price is not evidence of reach`);
@@ -1966,7 +1996,7 @@ export function judgeAcceptance(input: {
    * is stated as an interval under parameter uncertainty. Anything else names
    * what to improve: the inputs, the links, or — with no candidate — openings.
    */
-  const missingAny = judgedIds.some((id) => (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
+  const missingAny = judgedIds.some((id) => excludedByAllocator.has(id) || (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
   const evidencedInterval = !!construction?.interval && construction.interval.basis === 'EVIDENCE';
   const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported;
   const out: PlanAcceptance = {
