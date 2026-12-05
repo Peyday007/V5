@@ -48,6 +48,8 @@ import { humanMessages } from './restore-objective.mjs';
 import { estimateKind, schedule, staffing } from '../../server/domain/deadlinePlan.ts';
 // CODEOWNERS semantics, the same ones the merge judge applies.
 import { protectedFiles } from '../../scripts/merge-judge.mjs';
+// What an owner ask may name (rule 11), shared with the engineering connector's blocker policy.
+import { AUTH_FAILURE, citedRuns, dependsOn, ownerAskFindings } from '../../server/domain/ownerAsk.ts';
 
 export const RALPH_FILE = '.claude/ralph-loop.local.md';
 export const LEDGER_DIR = '.claude/finish-job';
@@ -111,6 +113,10 @@ export function requirementsFrom(text) {
   let gap = false;
   let heading = null;
   let itemTitle = false;
+  // A sentence lead-in ("Do not stop merely because:") heads only the list it introduces; once that list ends, the
+  // prose after it is back under the section it sits in (instruction compliance, 2026-12-04: "Continue independent,
+  // authorized work …" was filed as "Do not stop merely because: Continue …", which reads as its opposite).
+  let lead = null;
   for (const line of text.split('\n')) {
     const t = line.trim();
     if (!t) {
@@ -123,24 +129,34 @@ export function requirementsFrom(text) {
       // which its items restate; only an opening set apart by a blank line stands on its own.
       if (!items.length && para && !gap) opening.pop();
       items.push((cur = { text: t }));
+      if (lead) lead.listed = true;
       // A numbered section title ("3. PROTECT THE EXISTING SYSTEM") names the paragraphs under it (2026-12-03: its
       // prose was filed under the previous section's "Reviewers must actively identify"). The next ordinary item ends it.
       const bare = t.replace(/^(?:\d+[.)]|[-*•])\s+/, '');
       if (/^[^a-z]+$/.test(bare) && /[A-Z]{3}/.test(bare) && bare.length <= 80) {
         heading = bare;
         itemTitle = true;
+        lead = null;
       } else if (itemTitle && /^\d+[.)]\s/.test(t)) {
         heading = null;
         itemTitle = false;
       }
     } else if (cur && (!gap || /^\s{2,}/.test(line))) {
       cur.text += `\n${t}`;
-    } else if (HEADING(t)) {
+    } else if (HEADING(t) && !(para && !gap)) {
+      // A line ending in ':' that continues a paragraph is that sentence's end, not a heading (2026-12-04 11:54Z:
+      // "A protected production change must not advance / to an owner approval request unless:" became the fragment
+      // R23 and a false heading on R17-R21).
+      lead = /[a-z]/.test(t) && /:$/.test(t) ? { outer: heading, listed: false } : null;
       heading = t.replace(/:$/, '');
       itemTitle = false;
       cur = null;
       para = null;
     } else if (items.length > 0) {
+      if (lead?.listed) {
+        heading = lead.outer;
+        lead = null;
+      }
       items.push((cur = { text: heading ? `${heading}: ${t}` : t }));
     } else if (para && !gap) {
       para.text += `\n${t}`;
@@ -153,6 +169,59 @@ export function requirementsFrom(text) {
   // their numbering holds. 2026-12-03: "Proceed with the original implementation assignment … Do not repeat or expand
   // that experiment" opened the owner's message and never reached the ledger.
   return items.length ? [...items, ...opening.filter((o) => !PLEASANTRY.test(o.text.trim()))].map((i) => i.text) : [];
+}
+
+/**
+ * The paragraphs of a message with no list: each is a requirement of its own. A label line ("PRIORITY 1:", "SUCCESS:")
+ * heads the paragraphs after it; a sentence lead-in ("… exists on production at:") only the one paragraph it
+ * introduces. 2026-12-04: the 08:42Z message held seven paragraphs (verify the workflow, do not investigate unrelated
+ * integrations, report whether the migration is safe) and became one requirement, closed by one script.
+ */
+export function paragraphsFrom(text) {
+  const out = [];
+  let label = null;
+  let lead = null;
+  let cur = null;
+  for (const line of String(text).split('\n')) {
+    const t = line.trim();
+    if (!t) {
+      cur = null;
+      continue;
+    }
+    if (cur) {
+      cur.text += `\n${t}`;
+      continue;
+    }
+    if (HEADING(t)) {
+      if (/[a-z]/.test(t)) lead = t.replace(/:$/, '');
+      else label = t.replace(/:$/, '');
+      continue;
+    }
+    const prefix = lead ?? label;
+    lead = null;
+    out.push((cur = { text: prefix ? `${prefix}: ${t}` : t }));
+  }
+  return out.map((p) => p.text).filter((p) => !PLEASANTRY.test(p.trim()));
+}
+
+/** A sentence that tells the session to do something. */
+const DIRECTIVE =
+  /(?:^|[.!;:]\s+|\n\s*)(?:please\s+)?(?:do not|don't|never|always|stop|start|merge|deploy|ship|fix|build|implement|verify|confirm|validate|test|run|add|remove|make|create|update|finish|complete|continue|use|apply|integrate|preserve|ensure|give|report|send|keep|proceed|investigate|check|write|delete|revert|install|enable|disable|convert|establish|prepare|correct|defer|include|exclude|move|rename|push|release|restore|retry|rerun|re-run|only)\b/i;
+/** "Continue.", "ok, go ahead", "thanks": a resume or an acknowledgement, which states no new requirement. */
+const BARE = /^(?:(?:please|thanks?|thank you|ok(?:ay)?|great|good|yes|sure|continue|go on|go ahead|proceed|keep going|resume|carry on)\b[\s,.!]*)+$/i;
+
+/**
+ * A later owner message with no list that still instructs. 2026-12-04 11:11Z: eight prose instructions ("Stop requiring
+ * individual owner merges …", "Test installation, authentication, model execution …", "The owner should not be your
+ * debugging operator.") never reached the ledger, because a later message was added only when it had two list items;
+ * the 20:53Z message ("Verify mandatory enforcement …") was then re-typed by the session as R24-R27 in its own words.
+ */
+export function laterInstruction(text) {
+  const t = String(text).trim();
+  if (!t || BARE.test(t) || /^\[[^\]\n]*\]$/.test(t)) return false;
+  // One question is a question; a question among instructions does not make them one.
+  if (/\?\s*$/.test(t) && !/\n\s*\n/.test(t)) return false;
+  return isAssignment(t) || DIRECTIVE.test(t);
 }
 
 /** A message that asks for work, as opposed to a question or a "continue". */
@@ -178,20 +247,23 @@ export const isScheduledLedger = (l) => !!l && (l.ownerDigests ?? []).length ===
  */
 export function addOwnerMessage(l, text, at) {
   const items = requirementsFrom(text);
-  if (items.length < 2) return false;
+  if (items.length < 2 && !laterInstruction(text)) return false;
+  const parts = items.length ? items : paragraphsFrom(text);
+  if (!parts.length) return false;
   const digest = createHash('sha256').update(text.trim()).digest('hex');
   l.ownerDigests ??= [];
   if (l.ownerDigests.includes(digest)) return false;
   const known = new Set(l.requirements.filter((r) => String(r.source).startsWith('owner ')).map((r) => r.text));
   l.ownerDigests.push(digest);
-  if (items.every((t) => known.has(t))) return false;
+  if (parts.every((t) => known.has(t))) return false;
   l.requirements.push(...makeReqs(text, nextReqNumber(l), `owner ${at}`));
   return true;
 }
 
 function makeReqs(text, start, source) {
   const items = requirementsFrom(text);
-  return (items.length ? items : [text.trim()]).map((t, i) => ({
+  const paras = items.length ? items : paragraphsFrom(text);
+  return (paras.length ? paras : [text.trim()]).map((t, i) => ({
     id: `R${start + i}`, text: t, source, evidence: [], wait: null, block: null,
   }));
 }
@@ -350,7 +422,7 @@ function workflowPassed(g, workflow, target) {
 export function repoChecks(g, since = null) {
   if (!g.ok) return [];
   const items = [{ id: 'GIT-COMMIT', text: 'Every change is committed', ok: !g.dirty, detail: g.dirty ? `uncommitted: ${short(g.dirty, 160)}` : 'clean' }];
-  if (g.branch === g.canonical || g.branch === 'HEAD' || !g.canonicalHead) return items;
+  if (g.branch === g.canonical || g.branch === 'HEAD' || !g.canonicalHead) return [...items, ...unpublished(g)];
   // The assignment's own work: since the canonical head it started from, so a merge does not hide it.
   const base = since && contains(since, g.head) ? since : git('merge-base', 'HEAD', `origin/${g.canonical}`).out;
   const files = base ? git('diff', '--name-only', base, 'HEAD').out.split('\n').filter(Boolean) : [];
@@ -374,15 +446,88 @@ export function repoChecks(g, since = null) {
   return items;
 }
 
+// ---------------------------------------------------------------- a proof must test the requirement's own words
+
+const LIST_MARKER = /^\s*(?:\d+[.)]|[-*•])\s+/;
+const normReq = (s) => String(s).replace(LIST_MARKER, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** At most this many words, a requirement is a fragment of the list it sits in ("- A test passes."), not an instruction. */
+export const COVERABLE_WORDS = 5;
+
+/**
+ * Whether a requirement may be closed by other requirements' proofs (`--covered`) instead of a proof of its own: only a
+ * title ("1. CONTINUOUS EXECUTION"), a lead-in ending in ':', a fragment of at most COVERABLE_WORDS words, or a duplicate
+ * of a coverer. Everything else states an instruction of its own and needs a proof that tests it.
+ *
+ * Measured on the engineering trial's nine judged claims (2026-12-03/04): requirements closed by `--covered` were
+ * NOT_MET 25 times against 43 MET; under this rule 21 of those 25 are refused and 4 remain coverable. The session
+ * covered "Continue independent, authorized work wherever a useful next action exists" (R8), "Continue all feasible
+ * authorized work …" (R124) and three more with the heading "1. CONTINUOUS EXECUTION", itself closed by a merged PR;
+ * and "Convert the owner-intervention minimization requirement … into a mechanically enforced prerequisite" (R22) with
+ * nine items proven only on an unmerged branch.
+ */
+export function coverable(text, coverers = []) {
+  const body = String(text).replace(LIST_MARKER, '').trim();
+  const n = normReq(text);
+  const duplicate = coverers.some((c) => {
+    const m = normReq(c);
+    return m === n || n.endsWith(`: ${m}`) || m.endsWith(`: ${n}`);
+  });
+  if (duplicate) return true;
+  return !/[a-z]/.test(body) || /:$/.test(body) || (body.match(/[A-Za-z0-9][\w'-]*/g) ?? []).length <= COVERABLE_WORDS;
+}
+
+/** Test runners and type checks read the checkout: on a branch that is not merged they prove the branch, not the outcome. */
+const BRANCH_LOCAL = /\b(?:vitest|jest|mocha|tsc|node\s+--test|npm\s+(?:run\s+(?:-s\s+)?)?(?:test|typecheck)[\w:-]*|npx\s+tsx\s+tests\/)/;
+/** A command that reads something beyond the checkout: the forge, a URL, the canonical branch, a remote. */
+const BEYOND_CHECKOUT = /\bgh\s|\bcurl\b|\bwget\b|https?:\/\/|ls-remote|origin\/|FETCH_HEAD|\bflyctl\b|\bfly\s/;
+export const branchOnly = (ev) => ev.kind === 'file' || (ev.kind === 'cmd' && BRANCH_LOCAL.test(ev.run) && !BEYOND_CHECKOUT.test(ev.run));
+
+/**
+ * A requirement proven only by tests, type checks or files of an unmerged branch is not done: it is done when the
+ * branch is merged, so it takes MERGE's state (open, waiting or blocked) and says so. CLAUDE.md rule 5: a green test is
+ * not done when the outcome is production working.
+ *
+ * 2026-12-04 (claims …9971261ade93, …ae8b7c6b8206, …bf7f93d0246e, …a5b2a1b319b4): R13-R21 — "Apply this immediately to
+ * the current judge implementation", "The implementing agent must not be able to self-certify …" — were each [DONE] on
+ * one `npx vitest run tests/finishJob.test.ts -t …` while the gate lived only in the open PR 1591. The judge found 7-8
+ * of the 8 NOT_MET in every claim: "the gate condition exists only in open, unmerged PR 1591".
+ */
+export function holdUnmerged(l, rows, done, g = {}) {
+  const merge = rows.find((r) => r.id === 'MERGE');
+  if (!merge || merge.status === 'done') return [];
+  const byId = new Map(l.requirements.map((r) => [r.id, r]));
+  const held = new Set();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const row of rows) {
+      const r = byId.get(row.id);
+      if (!r || row.status !== 'done' || held.has(row.id) || !r.evidence.length) continue;
+      if (!r.evidence.every((e) => branchOnly(e) || (e.kind === 'covered' && e.ids.some((x) => held.has(x))))) continue;
+      held.add(row.id);
+      done.delete(row.id);
+      row.status = merge.status === 'blocked' || merge.status === 'waiting' ? merge.status : 'open';
+      row.detail = `proven only on the unmerged branch${g.branch ? ` ${g.branch}` : ''} (${short(row.detail, 120)}); done when MERGE is — MERGE: ${short(merge.detail, 160)}`;
+      changed = true;
+    }
+  }
+  return [...held];
+}
+
 /** Runs one piece of evidence. Results are cached on the tree they ran against, pass or fail. */
 function verify(ev, l, g, done) {
   switch (ev.kind) {
     case 'cmd': {
-      const key = sha(`${ev.run}\0${g.head ?? ''}\0${sha(g.dirty ?? '')}`);
-      if (l.cache[key]) return { ...l.cache[key], detail: `${l.cache[key].detail} (cached for this tree)` };
+      // Judged before it runs and before any cache: evidence attached before this rule, or around the CLI, gets no pass.
+      const judged = commandEvidence(ev.run, { root: root(), sessionFiles: sessionFiles(l, g) });
+      if (judged.refuse) return { ok: false, detail: `\`${short(ev.run, 80)}\` refused as evidence — ${judged.refuse}` };
+      const note = judged.kind === 'ARTIFACT' ? ` [artifact evidence: reads only ${judged.files.join(', ')}, which this assignment wrote — not a test of behaviour]` : '';
+      // The world outside the tree is read afresh every check; a tree is keyed by its content, not its status lines.
+      const world = READS_WORLD.test(ev.run);
+      const key = sha(`${ev.run}\0${treeKey(g)}`);
+      if (!world && l.cache[key]) return { ...l.cache[key], detail: `${l.cache[key].detail} (cached for this tree)` };
       const r = run('bash', ['-c', ev.run], { timeout: (ev.timeoutSec ?? 1200) * 1000, both: true });
-      const res = { ok: r.ok, detail: `\`${short(ev.run, 80)}\` exit ${r.status ?? 'timeout'}: ${short(r.out.slice(-200), 200)}` };
-      l.cache[key] = res;
+      const res = { ok: r.ok, detail: `\`${short(ev.run, 80)}\` exit ${r.status ?? 'timeout'}: ${short(r.out.slice(-200), 200)}${note}` };
+      if (!world) l.cache[key] = res;
       return res;
     }
     case 'pr': {
@@ -395,6 +540,7 @@ function verify(ev, l, g, done) {
       return target ? workflowPassed(g, ev.workflow, target) : { ok: false, detail: `no commit for ${ev.workflow} (PR not merged?)` };
     }
     case 'http': {
+      if (VACUOUS_EXPECT(ev.expect)) return { ok: false, detail: `${ev.url} refused as evidence — --expect "${ev.expect ?? ''}" is found in any page; name text only the outcome produces` };
       const r = run('curl', ['-fsS', '-m', '30', ev.url], { timeout: 40_000 });
       return { ok: r.ok && r.out.includes(ev.expect), detail: `${ev.url} ${r.ok ? (r.out.includes(ev.expect) ? 'contains' : 'lacks') : 'unreachable;'} "${short(ev.expect, 40)}"` };
     }
@@ -404,6 +550,11 @@ function verify(ev, l, g, done) {
       return { ok, detail: `${ev.path} ${ok ? 'present' : 'missing or lacks text'}` };
     }
     case 'covered': {
+      const owner = l.requirements.find((r) => r.evidence.includes(ev));
+      const texts = ev.ids.map((id) => l.requirements.find((r) => r.id === id)?.text ?? '');
+      if (owner && !coverable(owner.text, texts)) {
+        return { ok: false, detail: `refused: ${owner.id} states an instruction of its own, and a covered-by proof closes only a title, a lead-in, a fragment of ≤${COVERABLE_WORDS} words or a duplicate — attach a proof that tests ${owner.id}'s own words (and withdraw this one)` };
+      }
       const missing = ev.ids.filter((id) => !done.has(id));
       return { ok: missing.length === 0, detail: missing.length ? `waits on ${missing.join(', ')}` : `covered by ${ev.ids.join(', ')}` };
     }
@@ -419,6 +570,304 @@ function waitLive(w, g) {
   if (m[1].toLowerCase() === 'pr') return gh(`repos/${g.slug}/pulls/${m[2]}`)?.state !== 'closed';
   const runInfo = gh(`repos/${g.slug}/actions/runs/${m[2]}`);
   return !runInfo || runInfo.status !== 'completed';
+}
+
+// ---------------------------------------------------------------- evidence that establishes nothing
+
+/*
+ * A `--cmd` proves only what its exit status depends on. The diagnosis of 2026-12-03 (docs/ENGINEERING-PROCESS-
+ * DIAGNOSIS-2026-12-03.md, "The premises, checked") found that any command that cannot meaningfully fail passed — `ls`,
+ * `test -n x`, a grep over a file the session wrote — and the trial's claim records show the same shapes closing real
+ * requirements on 2026-12-04 (claim 0f65e2ad…-bf7f93d0246e): `/tmp/…/scratchpad/verify-migration.sh` (a script outside
+ * the repository that no checker or judge can read, and whose edits no cache key sees) and `git ls-remote --exit-code
+ * origin refs/heads/production` for "V1 has repository access" (it passes in any clone). The exit status is judged by
+ * what bash actually returns: the last list of a `;` sequence, `&&`/`||` folded left to right, the last stage of a
+ * pipeline (every stage under `pipefail`). Unknown programs are assumed to assert; only commands known to pass
+ * whatever the world says are refused, so the rule cannot refuse a real test.
+ */
+
+/** Commands whose exit status says only that something exists, was read or was fetched. */
+const READERS = new Set([
+  'ls', 'cat', 'head', 'tail', 'wc', 'stat', 'find', 'file', 'du', 'df', 'tree', 'pwd', 'date', 'which', 'type', 'whoami',
+  'hostname', 'printenv', 'realpath', 'readlink', 'basename', 'dirname', 'sort', 'uniq', 'tee', 'cut', 'tr', 'column',
+  'paste', 'nl', 'tac', 'rev', 'fold', 'xxd', 'od', 'base64', 'sha256sum', 'sha1sum', 'md5sum', 'shasum', 'sed', 'curl',
+  'wget', 'cd', 'export', 'set', 'unset', 'sleep', 'echo', 'printf', 'true', ':', 'mkdir', 'touch', 'cp', 'mv', 'ln', 'rm',
+]);
+/** Commands that judge the contents of the files they are given. */
+const FILE_READERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'cat', 'head', 'tail', 'wc', 'jq', 'sed', 'awk', 'gawk', 'sort', 'uniq', 'diff', 'cmp', 'test', '[', '[[', 'ls', 'stat', 'file', 'nl', 'tac']);
+const INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'node', 'python', 'python3', 'tsx', 'ts-node', 'deno', 'bun', 'ruby', 'perl', 'source', '.']);
+const WRAPPERS = new Set(['env', 'time', 'nice', 'nohup', 'command', 'exec', 'stdbuf', 'xargs', 'sudo']);
+const COMPARE = new Set(['=', '==', '!=', '-eq', '-ne', '-lt', '-le', '-gt', '-ge', '=~', '-nt', '-ot', '<', '>']);
+const SHELL_KEYWORD = /(?:^|[\s;&|(])(?:if|then|elif|for|while|until|do|done|case|esac|fi|function)(?=[\s;]|$)/;
+/** A command that reads the world outside the tree: its result is not a function of the tree, so it is never cached. */
+export const READS_WORLD = /(?:^|[\s|;&(`$])(?:gh|curl|wget|fly|flyctl|ssh|scp|psql|dig|nslookup|nc)(?=\s)|https?:\/\/|\bgit\s+(?:-C\s+\S+\s+)?(?:fetch|ls-remote|pull)\b/;
+const KIND_RANK = { NOTHING: 0, ARTIFACT: 1, PROVES: 2 };
+
+/** Splits at top-level separators — outside quotes, `$( … )`, backticks and parentheses. */
+function topSplit(text, mode) {
+  const parts = [];
+  const ops = [];
+  let cur = '';
+  let q = null;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (q) {
+      if (c === '\\' && q === '"') { cur += c + (n ?? ''); i += 1; continue; }
+      if (c === q) q = null;
+      cur += c;
+      continue;
+    }
+    if (c === '\\') { cur += c + (n ?? ''); i += 1; continue; }
+    if (c === "'" || c === '"' || c === '`') { q = c; cur += c; continue; }
+    if (c === '(') depth += 1;
+    if (c === ')' && depth > 0) depth -= 1;
+    if (depth === 0) {
+      const prev = text[i - 1];
+      if (mode === 'list' && (c === ';' || c === '\n')) { parts.push(cur); cur = ''; continue; }
+      if (mode === 'andor' && ((c === '&' && n === '&') || (c === '|' && n === '|'))) { parts.push(cur); ops.push(c + n); cur = ''; i += 1; continue; }
+      if (mode === 'pipe' && c === '|' && n !== '|' && prev !== '|' && prev !== '>') { parts.push(cur); cur = ''; continue; }
+    }
+    cur += c;
+  }
+  parts.push(cur);
+  return { parts: parts.map((p) => p.trim()), ops };
+}
+
+/** A stage's words, quotes removed; `sub` marks a word with an expansion (`$…` outside single quotes). */
+function shellWords(stage) {
+  const out = [];
+  let cur = null;
+  let q = null;
+  let depth = 0;
+  const add = (ch, sub = false) => {
+    cur ??= { s: '', sub: false };
+    cur.s += ch;
+    if (sub) cur.sub = true;
+  };
+  for (let i = 0; i < stage.length; i += 1) {
+    const c = stage[i];
+    if (q === "'") { if (c === "'") q = null; else add(c); continue; }
+    if (depth > 0) {
+      if (c === '(') depth += 1;
+      if (c === ')') depth -= 1;
+      add(c, true);
+      continue;
+    }
+    if (q === '"') {
+      if (c === '"') q = null;
+      else if (c === '$' && stage[i + 1] === '(') { depth = 1; add('$(', true); i += 1; } else add(c, c === '$' || c === '`');
+      continue;
+    }
+    if (c === "'" || c === '"') { q = c; cur ??= { s: '', sub: false }; continue; }
+    if (c === '$' && stage[i + 1] === '(') { depth = 1; add('$(', true); i += 1; continue; }
+    if (/\s/.test(c)) { if (cur) out.push(cur); cur = null; continue; }
+    add(c, c === '$' || c === '`');
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** A path the command names, relative to the repository, when it is a file inside it. */
+function fileIn(word, ctx) {
+  if (!word || word.startsWith('-') || word.startsWith('~')) return null;
+  const abs = path.resolve(ctx.root, word);
+  const rel = path.relative(ctx.root, abs);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  try {
+    return fs.statSync(abs).isFile() ? rel.split(path.sep).join('/') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A script the command runs from outside the repository: a scratchpad, /tmp, a home directory. */
+function outsideTree(word, ctx, asScript) {
+  if (!word || word.startsWith('-') || (!asScript && !word.includes('/'))) return false;
+  const abs = word.startsWith('~/') ? path.join(os.homedir(), word.slice(2)) : path.resolve(ctx.root, word);
+  const rel = path.relative(ctx.root, abs);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) return false;
+  if (/^\/(?:usr|bin|sbin|opt|nix|snap|lib|etc|proc|dev)\//.test(abs)) return false;
+  if (/(?:^|\/)(?:tmp|scratchpad)\//.test(abs) || word.startsWith('~/')) return true;
+  try {
+    return fs.statSync(abs).isFile() && (asScript || /^#!/.test(fs.readFileSync(abs, 'utf8').slice(0, 2)));
+  } catch {
+    return false;
+  }
+}
+
+function judgeStage(text, ctx, depth) {
+  const raw = shellWords(text);
+  const ws = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const x = raw[i].s;
+    if (/^\d*(?:>>?|<<?|>&|&>>?)$/.test(x)) { i += 1; continue; }
+    if (/^\d*(?:>>?|<|&>)\S/.test(x)) continue;
+    ws.push(raw[i]);
+  }
+  while (ws.length) {
+    const h = ws[0].s;
+    if (/^[A-Za-z_]\w*=/.test(h) || h === '!' || h === '{' || h === '(') { ws.shift(); continue; }
+    if (h === 'timeout') {
+      ws.shift();
+      while (ws.length && (/^-/.test(ws[0].s) || /^\d+(?:\.\d+)?[smhd]?$/.test(ws[0].s))) ws.shift();
+      continue;
+    }
+    if (WRAPPERS.has(h)) {
+      ws.shift();
+      while (ws.length && (/^-/.test(ws[0].s) || /^[A-Za-z_]\w*=/.test(ws[0].s))) ws.shift();
+      continue;
+    }
+    break;
+  }
+  if (!ws.length) return { neutral: true };
+  const cmd = ws[0].s;
+  const name = path.basename(cmd);
+  const args = ws.slice(1);
+  const words = args.map((a) => a.s);
+  const files = words.map((w) => fileIn(w, ctx)).filter(Boolean);
+  if (['bash', 'sh', 'zsh', 'dash'].includes(name)) {
+    const ci = words.indexOf('-c');
+    if (ci >= 0 && words[ci + 1] !== undefined) return depth > 3 ? { kind: 'PROVES' } : { ...analyseCommand(words[ci + 1], ctx, depth + 1) };
+  }
+  if (INTERPRETERS.has(name)) {
+    const script = words.find((w) => !w.startsWith('-'));
+    return script && outsideTree(script, ctx, true) ? { outOfTree: script } : { kind: 'PROVES' };
+  }
+  if (name === 'npx') {
+    const rest = words.filter((w) => !w.startsWith('-'));
+    if (['tsx', 'ts-node', 'node'].includes(rest[0]) && rest[1] && outsideTree(rest[1], ctx, true)) return { outOfTree: rest[1] };
+    return { kind: 'PROVES' };
+  }
+  if (outsideTree(cmd, ctx, false)) return { outOfTree: cmd };
+  const reader = (proves) => ({ kind: proves ? (FILE_READERS.has(name) ? 'FILES' : 'PROVES') : 'NOTHING', files, fileReader: FILE_READERS.has(name) });
+  if (name === 'test' || name === '[' || name === '[[') {
+    const a = args.filter((x) => ![']', ']]', '!'].includes(x.s));
+    if (a.some((x) => COMPARE.has(x.s))) return reader(a.some((x) => x.sub));
+    if (a.length === 2 && (a[0].s === '-n' || a[0].s === '-z')) return reader(a[1].sub);
+    return reader(false);
+  }
+  if (name === 'jq') return reader(words.some((w) => /^-[a-zA-Z]*e[a-zA-Z]*$|^--exit-status$/.test(w)));
+  if (name === 'awk' || name === 'gawk') return reader(/\bexit\b/.test(words.join(' ')));
+  if (name === 'gh') return { kind: words.includes('--exit-status') || (words[0] === 'pr' && words[1] === 'checks') ? 'PROVES' : 'NOTHING' };
+  if (name === 'git') {
+    const g = words.filter((w, i) => w !== '-C' && words[i - 1] !== '-C');
+    const sub = g.find((w) => !w.startsWith('-'));
+    const asserts =
+      (['diff', 'diff-index', 'diff-files'].includes(sub) && g.some((w) => w === '--quiet' || w === '--exit-code')) ||
+      (sub === 'merge-base' && g.includes('--is-ancestor')) || (sub === 'apply' && g.includes('--check')) ||
+      ['grep', 'verify-commit', 'verify-tag', 'fsck'].includes(sub);
+    return { kind: asserts ? 'PROVES' : 'NOTHING' };
+  }
+  if (READERS.has(name)) return reader(false);
+  if (FILE_READERS.has(name)) return reader(true);
+  return { kind: 'PROVES' };
+}
+
+function judgePipeline(text, ctx, depth) {
+  const inner = /^\s*[({]([\s\S]*?)[)}]\s*$/.exec(text);
+  if (inner && depth <= 3) return analyseCommand(inner[1].replace(/;\s*$/, ''), ctx, depth + 1);
+  const stages = topSplit(text, 'pipe').parts.filter(Boolean).map((s) => judgeStage(s, ctx, depth));
+  const out = stages.find((s) => s.outOfTree);
+  if (out) return out;
+  const live = stages.filter((s) => !s.neutral);
+  if (!live.length) return { kind: 'NOTHING' };
+  // An assertion over files is the session's own when every file the pipeline reads is one this session wrote.
+  const fileKind = (s) => {
+    if (s.kind !== 'FILES') return s.kind;
+    const fed = live.every((x) => x.fileReader);
+    const all = live.flatMap((x) => x.files ?? []);
+    return fed && all.length && all.every((f) => ctx.sessionFiles.has(f)) ? 'ARTIFACT' : 'PROVES';
+  };
+  const kinds = live.map((s) => ({ ...s, kind: fileKind(s) }));
+  const pick = ctx.pipefail ? kinds.reduce((a, b) => (KIND_RANK[b.kind] > KIND_RANK[a.kind] ? b : a)) : kinds.at(-1);
+  return { kind: pick.kind, files: pick.kind === 'ARTIFACT' ? [...new Set(live.flatMap((x) => x.files ?? []))] : [] };
+}
+
+/** What a command's exit status can establish: PROVES, ARTIFACT (only text this session wrote), or NOTHING. */
+function analyseCommand(text, ctx, depth = 0) {
+  if (SHELL_KEYWORD.test(text)) return { kind: 'PROVES' };
+  const lists = topSplit(text, 'list').parts.filter(Boolean);
+  if (!lists.length) return { kind: 'NOTHING' };
+  const judgeList = (list) => {
+    const { parts, ops } = topSplit(list, 'andor');
+    let acc = judgePipeline(parts[0], ctx, depth);
+    for (let i = 1; i < parts.length && !acc.outOfTree; i += 1) {
+      const next = judgePipeline(parts[i], ctx, depth);
+      if (next.outOfTree) return next;
+      // `a && b` passes only if both do, so it proves what either proves; `a || b` passes on either, so the weaker.
+      const better = ops[i - 1] === '&&' ? KIND_RANK[next.kind] > KIND_RANK[acc.kind] : KIND_RANK[next.kind] < KIND_RANK[acc.kind];
+      acc = better ? next : acc;
+    }
+    return acc;
+  };
+  const judged = lists.map(judgeList);
+  const out = judged.find((j) => j.outOfTree);
+  if (out) return out;
+  // Without `set -e`, a `;` sequence exits with its last list's status: what came before proves nothing.
+  if (!/(?:^|[\s;])set\s+-[a-zA-Z]*e/.test(text)) return judged.at(-1);
+  return judged.reduce((a, b) => (KIND_RANK[b.kind] > KIND_RANK[a.kind] ? b : a));
+}
+
+/** The files this assignment wrote: changed since the ledger's base, and every uncommitted or untracked file. */
+function sessionFiles(l, g) {
+  if (g._sessionFiles) return g._sessionFiles;
+  const set = new Set();
+  if (g.ok) {
+    const base = l?.base && contains(l.base, g.head) ? l.base : g.canonicalHead ? git('merge-base', 'HEAD', `origin/${g.canonical}`).out : '';
+    const add = (out) => out.split('\n').filter(Boolean).forEach((f) => set.add(f));
+    if (base) add(git('diff', '--name-only', base, 'HEAD').out);
+    add(git('diff', '--name-only', 'HEAD').out);
+    add(git('ls-files', '-o', '--exclude-standard').out);
+  }
+  return (g._sessionFiles = set);
+}
+
+/**
+ * The verdict on one `--cmd` before it is run: `refuse` names why its exit status cannot establish any outcome; an
+ * ARTIFACT kind means it only reads text this session wrote — accepted as artifact evidence, exactly as `--file` is,
+ * and never as a test of behaviour (the INTENT gate sees it as a file).
+ */
+export function commandEvidence(run, ctx) {
+  const pipefail = /\bpipefail\b/.test(run);
+  const a = analyseCommand(run, { ...ctx, pipefail });
+  if (a.outOfTree) return { kind: 'NOTHING', refuse: `OUT_OF_TREE: it runs ${a.outOfTree}, a script outside the repository — no checker or judge can read what it ran, and editing it invalidates no cached result. Commit the probe under scripts/ or write it inline.` };
+  if (a.kind === 'NOTHING') return { kind: 'NOTHING', refuse: 'NO_ASSERTION: its exit status depends only on something existing, being listed or being fetched, not on the outcome — end it in an assertion on what it read (grep -q, test "$(…)" = …, jq -e) or run the behaviour itself.' };
+  return { kind: a.kind, files: a.files ?? [] };
+}
+
+/** Tracked changes by content, untracked files by size and time: `git status` lines stay the same when a modified file changes again. */
+function treeKey(g) {
+  if (g._treeKey) return g._treeKey;
+  const diff = run('git', ['diff', 'HEAD', '--binary']).out;
+  const untracked = git('ls-files', '-o', '--exclude-standard').out.split('\n').filter(Boolean).slice(0, 5000).map((f) => {
+    try {
+      const s = fs.statSync(path.join(root(), f));
+      return `${f}:${s.size}:${s.mtimeMs}`;
+    } catch {
+      return f;
+    }
+  });
+  return (g._treeKey = sha(`${g.head ?? ''}\0${sha(diff)}\0${sha(untracked.join('\n'))}`));
+}
+
+/** An `--expect` too short to be anything but a substring of whatever the page returns. */
+export const VACUOUS_EXPECT = (expect) => typeof expect !== 'string' || expect.trim().length < 3;
+
+/**
+ * Commits the session made on the canonical branch or a detached HEAD that no remote has: with no feature branch the
+ * MERGE, CI and DEPLOY rows never appear, so before this a local commit checked DONE having published nothing.
+ */
+function unpublished(g) {
+  if (!g.canonicalHead || !g.head) return [];
+  const ahead = Number(git('rev-list', '--count', `origin/${g.canonical}..HEAD`).out || 0);
+  if (!ahead) return [];
+  const mb = git('merge-base', 'HEAD', `origin/${g.canonical}`).out;
+  const files = mb ? git('diff', '--name-only', mb, 'HEAD').out.split('\n').filter(Boolean) : [];
+  if (files.length && git('diff', '--quiet', `origin/${g.canonical}`, 'HEAD', '--', ...files).ok) return [];
+  const where = g.branch === 'HEAD' ? 'a detached HEAD' : `local ${g.canonical}`;
+  return [{ id: 'GIT-PUSH', text: `The work on ${where} reaches origin/${g.canonical}`, ok: false, detail: `${ahead} commit(s) at ${g.head.slice(0, 7)} are on no remote: nothing is published, merged or deployed` }];
 }
 
 // ---------------------------------------------------------------- the owner is not a debugging operator
@@ -561,6 +1010,99 @@ export function ownerRequestGate(l, g) {
     : { pr: pr.number, ok: true, detail: `owner request verified for PR #${pr.number}: owner-only ${ownerOnly.join(', ')}; ${notes.join('; ')}` };
 }
 
+/** Whether a run the ask cites failed, and one of its failed jobs' logs shows a credential refused. */
+function forgeShowsAuthFailure(g, text) {
+  if (!g.slug) return false;
+  for (const id of citedRuns(text)) {
+    if (gh(`repos/${g.slug}/actions/runs/${id}`)?.conclusion !== 'failure') continue;
+    const jobs = gh(`repos/${g.slug}/actions/runs/${id}/jobs`)?.jobs ?? [];
+    for (const job of jobs.filter((j) => j?.conclusion === 'failure')) {
+      if (AUTH_FAILURE.test(run('gh', ['api', `repos/${g.slug}/actions/jobs/${job.id}/logs`], { timeout: 30_000 }).out)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The one decision on a MISSING_AUTHORITY block, made where it is asked (`block`) and again at every `check` (owner's
+ * objective, 2026-12-04: "Eliminate unnecessary owner intervention, avoidable handoffs, repeated approval requests, and
+ * externalization of operational responsibility"). `ownerRequestGate` judges an ask to land this branch's open pull
+ * request; every other MISSING_AUTHORITY was honoured on its words, and the claim trial rejected all of them (claims
+ * 0f65e2ad-*, 63517c4b-*; engineering-trial-records, 2026-12-03/04): a merge with no pull request the gate could judge
+ * (ac1ba316a087, ae8b7c6b8206), a "401-shaped" token fault the forge contradicted, a Settings change to a scheduled
+ * carrier's environment (1708d3cc54ee), an acceptance rule to decide (1357a350b7f1), a duplicate of such a block, and a
+ * report ("Give me the exact activation commands").
+ *
+ * It reads the ask as the engineering connector does (server/domain/ownerAsk.ts: LANDING, CHORE, DECISION, SPECULATIVE,
+ * CREDENTIAL_CLAIM) and adds what only the ledger and the forge can answer:
+ *   - REPORT     the requirement asks for a report, and a report needs no authority;
+ *   - LANDING    a merge is left to `ownerRequestGate` while this branch has an open pull request; with none, every
+ *                pull request the ask names is one the gate did not pass;
+ *   - CREDENTIAL a credential fault stands only on a cited run whose log shows it;
+ *   - DEPENDENCY a block that names another requirement is as good as that requirement's: not when it is done, not
+ *                blocked, blocked in a cycle, or blocked on something that is not the owner's;
+ *   - UNNAMED    with none of the above, it must name what only the owner holds (a secret, credential, login, account,
+ *                payment, signature or admin permission).
+ * The reason it is not the owner's, or null when it is a privilege only the owner holds.
+ */
+export function ownerAskRefusal(l, id, detail, gate, g, done = new Set()) {
+  const reasons = askFaults(l, id, String(detail ?? ''), gate, g, done, new Set());
+  return reasons.length ? `RETURNED FOR CORRECTION — not an authority only the owner holds (CLAUDE.md rule 11): ${[...new Set(reasons)].join(' | ')}` : null;
+}
+
+function askFaults(l, id, detail, gate, g, done, seen) {
+  const reasons = [];
+  const req = l.requirements.find((r) => r.id === id);
+  const instruction = String(req?.text ?? '').replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/^[^:\n]{1,80}:\s+/, '');
+  if (req && REPORT_ASK.test(instruction)) {
+    reasons.push(`REPORT: ${id} asks for a report, and a report needs no authority: write it now — what is known, what is not and why — and attach its proof`);
+  }
+  const findings = ownerAskFindings(detail);
+  for (const f of findings) {
+    if (f.kind === 'LANDING') {
+      // A pull request from this branch is judged by the owner-request gate (§131), which holds the row while it fails.
+      if (gate()) continue;
+      const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
+      reasons.push(`LANDING ("${f.matched}"): a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${named.length ? `, and #${named.join(', #')} is not one it passed` : ', and none has'} — merge it yourself through the merge judge, or check out its branch and run \`npm run finish -- owner-gate\``);
+      continue;
+    }
+    if (f.kind === 'CREDENTIAL_CLAIM' && forgeShowsAuthFailure(g, detail)) continue;
+    reasons.push(`${f.kind} ("${f.matched}"): ${f.reason}`);
+  }
+  // Every requirement the ask names, not only "needs R1": "OWNER-STEPS.md section 1, R1" defers to R1 as surely.
+  const refs = [...new Set([...dependsOn(detail), ...[...detail.matchAll(/\bR(\d+)\b/g)].map((m) => `R${m[1]}`)])].filter((r) => r !== id && l.requirements.some((x) => x.id === r));
+  for (const r of refs) {
+    const dep = l.requirements.find((x) => x.id === r);
+    if (done.has(r)) reasons.push(`DEPENDENCY: ${id} is blocked on ${r}, which is done: ${id} is actionable`);
+    else if (seen.has(r)) reasons.push(`DEPENDENCY: ${id}'s block and ${r}'s depend on each other: neither names what only the owner holds`);
+    else if (!dep.block) reasons.push(`DEPENDENCY: ${id} is blocked on ${r}, which is not blocked${dep.wait ? ` (it waits on ${dep.wait.wake}: wait on that instead)` : ''} — work on ${r}`);
+    else if (dep.block.code === 'MISSING_AUTHORITY') {
+      const inner = askFaults(l, r, String(dep.block.detail ?? ''), gate, g, done, new Set([...seen, id]));
+      if (inner.length) reasons.push(`DEPENDENCY: it defers to ${r}, which is not the owner's either — ${id} rests on ${r}'s block, which does not hold: ${inner.join(' | ')}`);
+    }
+  }
+  // A merge is judged above (by the gate or as LANDING), and a dependency by what it depends on; anything else that
+  // names no owner-only privilege is refused on that alone, beside whatever else it is.
+  if (!findings.some((f) => f.kind === 'LANDING') && !refs.length && !OWNER_ONLY.test(detail)) {
+    reasons.push(`UNNAMED: MISSING_AUTHORITY must name what only the owner holds — a secret, credential, token, login, account, payment, signature or admin permission (rule 11); "${short(detail, 140)}" names none. A Settings change, an approval, an earlier instruction, a merge or a wait is not one: do the work, or put the change to the owner through a tool that asks him directly`);
+  }
+  return reasons;
+}
+
+/**
+ * One request to the owner, never several (CONSOLIDATED, outside a pull request too): the distinct asks behind the
+ * blocked rows, each once with every requirement it holds. The final report's YOU DO is exactly this and nothing else.
+ */
+export function ownerRequest(rows) {
+  const asks = new Map();
+  for (const r of rows.filter((x) => x.status === 'blocked')) {
+    const ask = r.detail.replace(/ \[owner request verified[^\]]*\]$/, '');
+    asks.set(ask, [...(asks.get(ask) ?? []), r.id]);
+  }
+  if (!asks.size) return null;
+  return [`OWNER REQUEST (one message; the final report's YOU DO is exactly this — never a merge, deploy, setting, scheduled task, branch, worker or decision):`, ...[...asks].map(([ask, ids]) => `  - ${short(ask, 300)} (${ids.join(', ')})`)].join('\n');
+}
+
 // ---------------------------------------------------------------- instruction fidelity
 
 /**
@@ -569,11 +1111,21 @@ export function ownerRequestGate(l, g) {
  * governing version and digest, and no requirement asking for a production or live outcome is closed only by tests, a
  * PR, a deploy run or a file. Absent in a repository without the control plane.
  */
+/** Evidence as the gate must see it: a command that only reads text this assignment wrote is a file, not a test or a probe. */
+function gateEvidence(evidence, l) {
+  const ctx = { root: root(), sessionFiles: sessionFiles(l, gitInfo(false)) };
+  return evidence.map((e) => {
+    if (e.kind !== 'cmd') return e;
+    const j = commandEvidence(e.run ?? '', ctx);
+    return j.refuse ? { kind: 'refused', run: e.run } : j.kind === 'ARTIFACT' ? { kind: 'file', path: j.files.join(','), run: e.run } : e;
+  });
+}
+
 export function intentGate(l) {
   if (!fs.existsSync(path.join(root(), 'scripts/intent.ts'))) return null;
   const tmp = path.join(os.tmpdir(), `finish-intent-${process.pid}-${Date.now()}.json`);
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ sessionId: l.sessionId ?? null, requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: r.evidence })), intent: l.intent ?? null }));
+    fs.writeFileSync(tmp, JSON.stringify({ sessionId: l.sessionId ?? null, requirements: l.requirements.map((r) => ({ id: r.id, text: r.text, evidence: gateEvidence(r.evidence, l) })), intent: l.intent ?? null }));
     const r = spawnSync('npx', ['tsx', 'scripts/intent.ts', 'finish-gate', '--ledger', tmp], { cwd: root(), encoding: 'utf8', timeout: 120_000 });
     let out = null;
     try {
@@ -589,11 +1141,84 @@ export function intentGate(l) {
   }
 }
 
+// ---------------------------------------------------------------- premature stopping
+
+/*
+ * The stop is released by WAITING, BLOCKED or STALLED. Each was reachable while authorized work remained (engineering
+ * claim trial, engineering-trial-records, 2026-12-03/04): MISSING_AUTHORITY on a merge the session may make itself
+ * (ac1ba316a087 R8-R11, ae8b7c6b8206 R8-R11), on a Settings change (1708d3cc54ee R35/R36/R117), on a superseded
+ * instruction (1357a350b7f1 R58-R112), on a duplicate of such a block (R91/R92) and on a report (R11 "Give me the exact
+ * activation commands"); a wait accepted on any `trigger:`/`task:`/`monitor:` text, on a PR or run that does not exist,
+ * and on a background task that had already finished; STALLED reached by re-running `check` with nothing attempted
+ * between. These refuse each at the check, so the stop stays refused and the requirement is returned as actionable.
+ */
+
+/** What only the owner holds (rule 11, MISSING_AUTHORITY): a secret, a credential, a login, an account, a payment, a signature. */
+const OWNER_ONLY = /\b(?:secrets?|credentials?|tokens?|api[ -]?keys?|passwords?|passphrases?|log ?ins?|logins?|sign(?:ed|ing)?[ -]?(?:in|up|on)|signups?|accounts?|oauth|2fa|mfa|otp|one[- ]time codes?|verification codes?|payments?|pay|cards?|billing|bank\w*|purchases?|kyc|identity|passports?|signatures?|contracts?|admin(?:istrator)?s?)\b/i;
+/** A requirement whose instruction is a report: answering it needs no authority. */
+const REPORT_ASK = /^(?:(?:give|tell|send|show) me\b|(?:report|explain|describe|summari[sz]e|answer)\b)/i;
+/** Wakes the forge can confirm exist. */
+const FORGE_WAKE = /^(run|workflow|pr)[:\s]+#?(\d+)/i;
+
+const activityPath = (sid) => path.join(root(), LEDGER_DIR, `${sid}.activity.jsonl`);
+/** What the hook saw this session do: `act` (a tool call), `wake` (a call that arms a wake), `check`, `ended` (a task finished). Null before the hook saw anything. */
+export function activity(sid) {
+  let text;
+  try {
+    text = fs.readFileSync(activityPath(sid), 'utf8');
+  } catch {
+    return null;
+  }
+  return text.split('\n').flatMap((line) => {
+    try {
+      return line ? [JSON.parse(line)] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+function noteActivity(sid, entry) {
+  try {
+    fs.mkdirSync(path.dirname(activityPath(sid)), { recursive: true });
+    fs.appendFileSync(activityPath(sid), `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
+  } catch { /* a hook never fails the session */ }
+}
+/** A harness notice that a background task finished: a wait on it can no longer be woken by it. */
+function noteEndedTasks(sid, prompt) {
+  for (const n of prompt.split(/<\/task-notification>/)) {
+    const task = n.match(/<task-id>\s*([^<\s]+)\s*<\/task-id>/)?.[1];
+    if (task && /<status>\s*(completed|failed|killed|stopped|cancell?ed|error)\s*<\/status>/i.test(n)) noteActivity(sid, { kind: 'ended', task });
+  }
+}
+
+/** Why a wait cannot wake the session for this item, or null when it can. */
+export function waitFault(w, g, l) {
+  const m = String(w.wake).match(FORGE_WAKE);
+  if (m) {
+    if (!g?.slug) return null;
+    const pr = m[1].toLowerCase() === 'pr';
+    if (gh(pr ? `repos/${g.slug}/pulls/${m[2]}` : `repos/${g.slug}/actions/runs/${m[2]}`)) return null;
+    // Unreadable is not absent: only when the repository itself reads does a missing item mean "no such".
+    return gh(`repos/${g.slug}`) ? `${w.wake} names no ${pr ? 'pull request' : 'run'} in ${g.slug}: a wake that does not exist never fires` : null;
+  }
+  const seen = activity(l.sessionId) ?? [];
+  const task = String(w.wake).match(/^task[:\s]+(\S+)/i)?.[1];
+  if (task && seen.some((a) => a.kind === 'ended' && a.task === task)) {
+    return `task ${task} has already finished, so it will not wake this session again — act on its result`;
+  }
+  if (!seen.some((a) => a.kind === 'wake' && String(a.at) <= String(w.at ?? ''))) {
+    return `no wake was armed in this session before this wait was recorded (send_later, a scheduled task, a Monitor, a background task or a PR subscription), so ${w.wake} cannot fire — arm it first, then wait on it`;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- check
 
 export function check(l, { fetch = true } = {}) {
   const g = gitInfo(fetch);
   l.checks += 1;
+  pullReturned(l, { force: true });
+  keepLease(l);
   const rows = [];
   const done = new Set();
   // Asked at most once a check, and only when something would put a question to the owner.
@@ -606,8 +1231,15 @@ export function check(l, { fetch = true } = {}) {
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
     const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
+    // One decision on an owner ask: the same `ownerAskRefusal` that refused it at `block`, now with what is done.
+    const refused = !held && !ok && mark?.block?.code === 'MISSING_AUTHORITY' ? ownerAskRefusal(l, id, mark.block.detail, ownerGate, g, done) : null;
+    let fault = null;
     if (held) {
       detail = ownerGate().detail;
+    } else if (refused) {
+      detail = `BLOCK REFUSED — ${refused}. ${detail}`;
+    } else if (!ok && mark?.wait && !mark?.block && (fault = waitFault(mark.wait, g, l))) {
+      detail = `WAIT REFUSED — ${fault}. ${detail}`;
     } else if (!ok && mark?.block) {
       status = 'blocked';
       detail = `${mark.block.code}: ${mark.block.detail}${mark.block.code === 'MISSING_AUTHORITY' && ownerGate()?.ok ? ` [${ownerGate().detail}]` : ''}`;
@@ -640,8 +1272,10 @@ export function check(l, { fetch = true } = {}) {
     const hint = a.pending ? ` — watch it (Monitor) and \`npm run finish -- wait ${a.id} --on "${a.pending}" --wake ${a.pending}\`` : '';
     judge(a.id, a.text, [{ ok: a.ok, detail: `${a.detail}${hint}` }], l.autoMarks[a.id]);
   }
+  holdUnmerged(l, rows, done, g);
   const intent = intentGate(l);
   if (intent) judge('INTENT', 'The DONE claim answers the governing owner intent: current version and digest, and no live or production outcome closed by proxy evidence (§128)', [intent], l.autoMarks?.INTENT);
+  applyReturned(l, rows, done);
   stampItems(l, rows);
   const dl = deadlineState(l, clock(), done);
   if (dl && dl.phase !== 'DELIVERED') {
@@ -662,6 +1296,8 @@ export function check(l, { fetch = true } = {}) {
   const due = dl?.phase === 'DUE' && word !== 'DONE';
   if (due) word = 'DELIVER';
   const fp = sha(JSON.stringify([g.head, sha(g.dirty ?? ''), rows.map((r) => [r.id, r.status, r.detail.replace(/ \(cached for this tree\)/g, '')])]));
+  // Tool calls the hook saw since the session began; null where it saw none (the CLI run outside a session).
+  const attempts = activity(l.sessionId)?.filter((a) => a.kind === 'act' || a.kind === 'wake').length ?? null;
   // Progress (a requirement newly verified) renews the loop's budget: the
   // iteration limit bounds unproductive stops, never a long objective that keeps
   // moving, and an objective that moved earns its strategy changes back.
@@ -671,6 +1307,11 @@ export function check(l, { fetch = true } = {}) {
   let shift = false;
   if (word === 'CONTINUE' || word === 'DELIVER') {
     l.same = fp === l.lastFp ? l.same + 1 : 0;
+    // STALLED counts failed attempts, not checks: a re-check with no tool call since the last one attempted nothing.
+    if (fp === l.lastFp && attempts !== null && attempts === l.lastAttempts) {
+      l.same -= 1;
+      l.unattemptedChecks = (l.unattemptedChecks ?? 0) + 1;
+    } else l.unattemptedChecks = 0;
     if (l.same >= STALL_LIMIT - 1) {
       // A repeated identical failure is first a demand for a different approach,
       // and only after that has also failed a reason to release the stop.
@@ -682,6 +1323,7 @@ export function check(l, { fetch = true } = {}) {
     }
   } else l.same = 0;
   l.lastFp = fp;
+  l.lastAttempts = attempts;
   if (word === 'WAITING') {
     l.unchangedParks = fp === l.lastParkFp ? l.unchangedParks + 1 : 0;
     l.lastParkFp = fp;
@@ -709,7 +1351,7 @@ export function check(l, { fetch = true } = {}) {
  */
 function captureClaim(l, g) {
   try {
-    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status])]));
+    const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
     l.trial ??= { captured: [] };
     l.trial.attempts ??= {};
     if (l.trial.captured.includes(fp)) return;
@@ -762,6 +1404,169 @@ function captureClaim(l, g) {
   }
 }
 
+// ---------------------------------------------------------------- the correction loop
+
+/**
+ * Rejected work returns to the session that can correct it (owner, 2026-12-04: "Ensure rejected work automatically
+ * returns for correction, undergoes independent re-verification, and continues across interruptions and sessions").
+ *
+ * Until this, a verdict was the end of the line: it was written to engineering-trial-records and nothing carried it
+ * back. Session 0f65e2ad claimed BLOCKED six times on 2026-12-04, every claim rejected; its 21:46Z claim repeated the
+ * R13 deficiency the 21:26Z verdict had named twenty minutes earlier (the gate only in unmerged PR 1591), because the
+ * session never saw that verdict. A continuing session got the findings only as a temp file `trial continue` wrote,
+ * gone with its container and absent from every check.
+ *
+ * Now the ledger reads the verdict of its own newest claim (this session's, or the claim a continuation took over)
+ * from the records, and an unaccepted one comes back as the judge's findings: each named requirement is held open,
+ * with the finding as its detail, until its evidence, wait or block changes; the stop is re-armed; and the next claim
+ * gets a fingerprint of its own, so it is recorded and judged afresh by a session that is not party to it.
+ */
+export const RETURN_POLL_MS = 10 * 60_000;
+/** A continuation lease is renewed while the session works, this long before it would lapse. */
+export const LEASE_RENEW_BEFORE_MS = 2 * 3_600_000;
+const ACCEPTED_WORDS = new Set(['ACCEPT', 'BLOCKED_LEGITIMATE']);
+const reqState = (r) => sha(JSON.stringify([r?.evidence ?? [], r?.wait ?? null, r?.block ?? null]));
+
+/** The trial's records as this checkout reads them: the store `ENGINEERING_TRIAL_STORE` names, else the data branch. */
+function trialRecords(sid) {
+  const base = process.env.ENGINEERING_TRIAL_STORE;
+  if (base) {
+    const readRec = (p) => { try { return JSON.parse(fs.readFileSync(path.join(base, p), 'utf8')); } catch { return null; } };
+    const list = (dir) => (fs.existsSync(path.join(base, dir)) ? fs.readdirSync(path.join(base, dir)) : []);
+    return { readRec, list };
+  }
+  const rec = continuationRecords(sid);
+  return rec.readRec ? rec : null;
+}
+
+/** The ledger's own claims, newest first: this session's on this assignment, and the claim a continuation took over. */
+function ownClaims(l, rec) {
+  const digests = new Set(l.ownerDigests ?? []);
+  const fullSha = (t) => createHash('sha256').update(String(t).trim()).digest('hex');
+  // This assignment's: made since the ledger opened, or (a ledger rebuilt after a restart) carrying its owner words.
+  const created = Date.parse(l.createdAt) - 10 * 60_000;
+  return rec.list('claims')
+    .filter((id) => id.startsWith(`${l.sessionId}-`) || id === l.continuation?.claimId)
+    .map((id) => rec.readRec(`claims/${id}/claim.json`))
+    .filter((c) => c && typeof c.claimedAt === 'string' && (c.id === l.continuation?.claimId
+      || Date.parse(c.claimedAt) >= created
+      || (Array.isArray(c.owner) && c.owner.some((m) => m && digests.has(fullSha(m.text))))))
+    .sort((a, b) => b.claimedAt.localeCompare(a.claimedAt));
+}
+
+/**
+ * Reads the verdict on this ledger's newest claim. Returns the return it newly records (an unaccepted verdict not seen
+ * before), or null. `force` skips the poll interval (a check); hooks poll at most every RETURN_POLL_MS.
+ */
+export function pullReturned(l, { force = false } = {}) {
+  if (!l?.trial?.captured?.length && !l?.continuation) return null;
+  const now = clock();
+  if (!force && l.trial?.returnPolledAt && now - Date.parse(l.trial.returnPolledAt) < RETURN_POLL_MS) return null;
+  const rec = trialRecords(l.sessionId);
+  l.trial ??= { captured: [] };
+  l.trial.returnPolledAt = new Date(now).toISOString();
+  if (!rec) return null;
+  const newest = ownClaims(l, rec)[0];
+  if (!newest) return null;
+  const v = rec.readRec(`claims/${newest.id}/verdict.json`);
+  // Not judged yet: the claim awaits its independent verdict, and an older rejection is superseded by it.
+  if (!v || typeof v.word !== 'string') return null;
+  if (ACCEPTED_WORDS.has(v.word)) {
+    if (l.trial.returned) (l.trial.returnsClosed ??= []).push({ claimId: l.trial.returned.claimId, by: newest.id, word: v.word });
+    l.trial.returned = null;
+    return null;
+  }
+  if (l.trial.returned?.claimId === newest.id) return null;
+  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
+    .map((f) => ({ requirementId: String(f.requirementId), status: String(f.status), why: short(String(f.why ?? ''), 400) }));
+  const byId = new Map(l.requirements.map((r) => [r.id, r]));
+  l.trial.returned = {
+    claimId: newest.id, word: v.word, judgedAt: v.at ?? null, returnedAt: new Date(now).toISOString(),
+    firstDivergence: short(String(v.firstDivergence ?? ''), 400), findings,
+    state: Object.fromEntries(findings.map((f) => [f.requirementId, reqState(byId.get(f.requirementId))])),
+  };
+  return l.trial.returned;
+}
+
+/** Holds each returned finding's requirement open, with the judge's words, until the session changes it. */
+function applyReturned(l, rows, done) {
+  const ret = l.trial?.returned;
+  if (!ret) return;
+  for (const f of ret.findings) {
+    const row = rows.find((r) => r.id === f.requirementId);
+    const r = l.requirements.find((x) => x.id === f.requirementId);
+    if (!row || !r || reqState(r) !== ret.state[f.requirementId]) continue;
+    row.status = 'open';
+    done.delete(row.id);
+    row.detail = `RETURNED FOR CORRECTION — the independent judge's ${ret.word} of claim ${ret.claimId}: ${f.status}: ${f.why} (held open until its evidence, wait or block changes; the next claim is judged afresh)`;
+  }
+}
+
+function correctionPrompt(l, ret) {
+  return [
+    `RETURNED FOR CORRECTION — an independent judge did not accept claim ${ret.claimId} (${ret.word}${ret.judgedAt ? `, ${ret.judgedAt}` : ''}).`,
+    ...(ret.firstDivergence ? [`First divergence: ${ret.firstDivergence}`] : []),
+    'Each finding is a deficiency to correct, not a point to argue:',
+    ...ret.findings.map((f) => `- ${f.requirementId} ${f.status}: ${f.why}`),
+    '',
+    continuePrompt(l, null),
+  ].join('\n');
+}
+
+/**
+ * Brings an unaccepted verdict back to the session whose ledger made the claim — on its next prompt or tool call,
+ * whichever comes first, and after a restart or compaction too (the records are on origin, not in the container).
+ * The ledger is reopened (even a DONE one) and the stop re-armed with the findings.
+ */
+export function returnRejected(sid) {
+  try {
+    const l = sid && loadLedger(sid);
+    if (!l || ['CANCELLED', 'DISMISSED', 'DELIVERED'].includes(l.status)) return '';
+    const polledBefore = l.trial?.returnPolledAt;
+    const ret = pullReturned(l);
+    if (!ret) {
+      if (l.trial?.returnPolledAt !== polledBefore) saveLedger(l);
+      return '';
+    }
+    l.status = 'ACTIVE';
+    const prompt = correctionPrompt(l, ret);
+    arm(l, prompt);
+    saveLedger(l);
+    return prompt;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Keeps a continuation's lease while the session is still working on it. Session bbe9ab2c's lease on 63517c4b lapsed
+ * at 2026-12-04T14:09Z mid-work and was re-taken only at 18:38Z: for 4.5 h the assignment was open to a second
+ * session. Renewal is `trial continue <origin>` (the one lease writer), run from the check, at most every 10 minutes,
+ * once the lease is within LEASE_RENEW_BEFORE_MS of lapsing.
+ */
+function keepLease(l) {
+  try {
+    if (!l.continuation?.origin || !isOpen(l)) return;
+    const now = clock();
+    if (l.continuation.renewTriedAt && now - Date.parse(l.continuation.renewTriedAt) < RETURN_POLL_MS) return;
+    if (!fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) return;
+    const rec = trialRecords(l.sessionId);
+    if (!rec) return;
+    const last = rec.readRec(`continuations/${l.continuation.origin}.json`)?.leases?.at?.(-1);
+    if (last && last.session === l.sessionId && Date.parse(last.until) - now > LEASE_RENEW_BEFORE_MS) return;
+    if (last && last.session !== l.sessionId && Date.parse(last.until) > now) {
+      l.continuation.lostTo = last.session;
+      return;
+    }
+    l.continuation.renewTriedAt = new Date(now).toISOString();
+    const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'continue', l.continuation.origin],
+      { cwd: root(), encoding: 'utf8', timeout: 90_000, env: { ...process.env, CLAUDE_CODE_SESSION_ID: l.sessionId } });
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch { /* a refusal, or nothing to continue */ }
+    l.continuation.lease = out?.leaseUntil ? { until: out.leaseUntil } : { refused: short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 200) };
+  } catch { /* the check's own result never depends on the lease write */ }
+}
+
 export function report(l, res) {
   const say = {
     CONTINUE: res.shift
@@ -774,7 +1579,10 @@ export function report(l, res) {
     DELIVER: 'The deadline has passed. Deliver now: `npm run finish -- deadline deliver`, and send its report as the final message. No extension, no further engineering.',
   }[res.word];
   const lines = [`FINISH-JOB ${res.word} — ${say}`];
+  if (res.word === 'CONTINUE' && l.unattemptedChecks) lines.push(`  Nothing was attempted since the last check (${l.unattemptedChecks}x): a re-check is not an attempt and does not count toward STALLED. Work an open item.`);
   for (const r of res.rows) lines.push(`  [${r.status.toUpperCase().padEnd(7)}] ${r.id}: ${short(r.text, 70)} — ${short(r.detail, 200)}`);
+  const ask = ownerRequest(res.rows);
+  if (ask) lines.push(ask);
   const { cache, ...portable } = l;
   lines.push(`FINISH-JOB-LEDGER ${Buffer.from(JSON.stringify(portable)).toString('base64')}`);
   return lines.join('\n');
@@ -1246,6 +2054,7 @@ function hookUserPrompt(e) {
   // A harness notice (a finished background task or subagent, a reminder) arrives as a
   // prompt but is not the owner's words: 2026-11-04 a subagent's report became R8-R72,
   // and 2026-11-11 a subagent hand-back (`<agent-message …>`) became R18-R33.
+  if (HARNESS_NOTICE.test(prompt)) noteEndedTasks(sid, prompt);
   if (HARNESS_NOTICE.test(prompt)) return isOpen(loadLedger(sid)) ? brief(loadLedger(sid)) : '';
   let l = loadLedger(sid);
   if (isOpen(l) && /^\s*(stop|cancel|abort|abandon)\b/i.test(prompt) && prompt.length < 120) {
@@ -1334,6 +2143,8 @@ function hookPreTool(e) {
       return `FINISH-THE-JOB: nothing changed since the last wait (${l.unchangedParks}x). A further check-in must be at least ${minDelay(l)} minutes out — or watch the real event (a run, a PR) instead of polling.`;
     }
   }
+  // What the session did, for the wait and stall checks: arming a wake, checking, or anything else (an attempt).
+  noteActivity(sid, { kind: WAKE_TOOLS.test(tool) || input.run_in_background === true ? 'wake' : tool === 'Bash' && FINISH_CLI.test(command) ? 'check' : 'act', tool });
   // A background subagent's tool call reaches this hook under the parent's session_id, with
   // `agent_id` set (observed 2026-12-03: the main thread's calls carry no agent_id). The
   // subagent acting is not the session waking: re-arming on it un-parked a genuine wait.
@@ -1355,14 +2166,60 @@ function ensureRalphInstalled() {
   return child.status;
 }
 
+// ---------------------------------------------------------------- subagent stops
+// REPORT-2026-12-05: the opening-dedup subagent ended its run on "Waiting for the test run." with its work uncommitted
+// and nothing armed; its parent received that sentence as the result, and only a person noticed. A subagent has no
+// ledger and no Ralph, so its stop was the one stop nothing refused. A subagent's last message IS its result: one that
+// announces a step still to come, or a wait, is a stop despite an available action. It is sent back to do that step
+// (in the foreground, to the end) or to report what stops it — at most SUBAGENT_STOP_LIMIT times per subagent, so a
+// genuine report is never held for ever.
+export const SUBAGENT_STOP_LIMIT = 3;
+const PENDING_TAIL = new RegExp([
+  String.raw`\bwaiting (for|on|until)\b`,
+  String.raw`\b(still|now) (running|in progress)\b`,
+  String.raw`\bonce (the|it|this|that)\b[^.]{0,60}\b(finish|finishes|complete|completes|pass|passes|land|lands|return|returns|done)\b`,
+  String.raw`\b(i'll|i will|i'm going to|let me|next,? i(?:'ll| will)?)\s+(now |then |next )?(run|re-?run|check|verify|wait|watch|monitor|continue|push|commit|merge|finish|fix|look|poll|try)\b`,
+  String.raw`\bcheck (back|again) (in|later|after)\b`,
+].join('|'), 'i');
+
+export function subagentPending(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const tail = text.trim().slice(-400);
+  const m = tail.match(PENDING_TAIL);
+  return m ? m[0] : null;
+}
+
+function subagentStop(e) {
+  const pending = subagentPending(e.last_assistant_message);
+  if (!pending) return {};
+  const file = path.join(root(), LEDGER_DIR, 'subagent-stops.json');
+  let seen = {};
+  try { seen = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  const key = String(e.agent_id ?? 'unknown');
+  const n = (seen[key]?.refused ?? 0) + 1;
+  const record = { refused: n, at: new Date().toISOString(), session: e.session_id ?? null, type: e.agent_type ?? null, pending };
+  seen[key] = record;
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(seen, null, 2)); } catch { /* a hook never fails the session */ }
+  if (n > SUBAGENT_STOP_LIMIT) return {};
+  return {
+    out: JSON.stringify({
+      decision: 'block',
+      reason: `FINISH-JOB (subagent stop ${n}/${SUBAGENT_STOP_LIMIT}): your last message ends on a step still to come ("${pending}"). Your parent receives that message as your result and nothing will wake you. Do the step now — run it in the foreground and wait for it to end, commit what you changed — then report its outcome. If something outside your reach stops it, say exactly what and why.`,
+    }),
+  };
+}
+
 export function hook(e) {
   const name = e.hook_event_name;
+  if (name === 'SubagentStop') return subagentStop(e);
   if (name === 'UserPromptSubmit') {
-    const ctx = hookUserPrompt(e);
+    const back = returnRejected(e.session_id);
+    const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
     return { out: ctx ? JSON.stringify({ hookSpecificOutput: { hookEventName: name, additionalContext: ctx } }) : '' };
   }
   if (name === 'PreToolUse') {
     const refusal = hookPreTool(e);
+    if (!refusal) returnRejected(e.session_id);
     return refusal ? { err: refusal, code: 2 } : {};
   }
   if (name === 'SessionStart' && e.source === 'startup') ensureRalphInstalled();
@@ -1534,14 +2391,22 @@ export function cli(argv) {
     let ev;
     if (typeof flags.cmd === 'string') {
       if (TRIVIAL.test(flags.cmd) || !/[a-z]/i.test(flags.cmd)) return fail('that command passes whatever the world looks like; give one that can fail.');
+      const judged = commandEvidence(flags.cmd, { root: root(), sessionFiles: sessionFiles(l, gitInfo(false)) });
+      if (judged.refuse) return fail(`that command cannot establish the outcome. ${judged.refuse}`);
       ev = { kind: 'cmd', run: flags.cmd, ...(flags.timeout ? { timeoutSec: Number(flags.timeout) } : {}) };
     } else if (typeof flags.workflow === 'string') ev = { kind: 'workflow', workflow: flags.workflow, pr: flags.pr ? Number(flags.pr) : undefined, sha: flags.sha };
     else if (flags.pr) ev = { kind: 'pr', pr: Number(flags.pr) };
-    else if (typeof flags.http === 'string' && typeof flags.expect === 'string') ev = { kind: 'http', url: flags.http, expect: flags.expect };
+    else if (typeof flags.http === 'string' && typeof flags.expect === 'string') {
+      if (VACUOUS_EXPECT(flags.expect)) return fail('--expect must name text only the outcome produces (3 characters or more); an empty or tiny one is in every page.');
+      ev = { kind: 'http', url: flags.http, expect: flags.expect };
+    }
     else if (typeof flags.file === 'string') ev = { kind: 'file', path: flags.file, contains: flags.contains };
     else if (typeof flags.covered === 'string') {
       const ids = flags.covered.split(',').map((s) => s.trim()).filter(Boolean);
       if (!ids.length || ids.includes(id) || ids.some((x) => !l.requirements.some((r) => r.id === x))) return fail('--covered takes other existing requirement ids.');
+      if (!coverable(req.text, ids.map((x) => l.requirements.find((r) => r.id === x).text))) {
+        return fail(`${id} states an instruction of its own ("${short(req.text, 100)}"). --covered closes only a title, a lead-in, a fragment of ≤${COVERABLE_WORDS} words or a duplicate; attach a proof that tests ${id}'s own words.`);
+      }
       ev = { kind: 'covered', ids };
     } else return fail('evidence needs --cmd, --pr, --workflow, --http with --expect, --file or --covered.');
     req.evidence.push(ev);
@@ -1552,6 +2417,13 @@ export function cli(argv) {
     mark.wait = { on: flags.on, wake: flags.wake, at: new Date().toISOString() };
   } else if (cmd === 'block') {
     if (!RULE11.includes(flags.code) || typeof flags.detail !== 'string') return fail(`block needs --code one of ${RULE11.join(', ')} and --detail.`);
+    if (flags.code === 'MISSING_AUTHORITY') {
+      // Refused where it is asked, not only at the next check: the session hears at once that the work is its own.
+      const g = gitInfo(false);
+      let gate;
+      const why = ownerAskRefusal(l, id, flags.detail, () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate), g);
+      if (why) return fail(`BLOCK REFUSED — ${why}. Not recorded: do it, or name only the secret, login, payment or admin permission the owner alone holds.`);
+    }
     mark.block = { code: flags.code, detail: flags.detail };
   } else if (cmd === 'withdraw') {
     // A proof attached by mistake (the wrong range, the wrong file) would hold the

@@ -586,7 +586,10 @@ const blockerTool: McpTool = {
     'first (repo, git_history, database, brain_records, github, workflow_logs, configuration) — a question ' +
     'Brain can answer from its own records is not a person\'s. HUMAN_DECISION and AMBIGUOUS_REQUIREMENT are also ' +
     'refused unless stop_reason names one of SPEND_OVER_CEILING, IRREVERSIBLE_PRODUCTION_LOSS, LEGAL_RISK, ' +
-    'SECRET_EXPOSED or MAJOR_NEWS (rule 11: decide, don\'t ask — record the call under DECIDED instead).',
+    'SECRET_EXPOSED or MAJOR_NEWS (rule 11: decide, don\'t ask — record the call under DECIDED instead). ' +
+    'MISSING_AUTHORITY is a secret, login, payment or admin permission only the owner holds: it is refused when the ' +
+    'statement or remedy asks for a merge, review or deploy, an environment, scheduled-task, branch or session chore, ' +
+    'a decision, or a credential fault without the failing run it cites.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -609,7 +612,7 @@ const blockerTool: McpTool = {
     const statement = requiredString(args, 'statement');
     const checked = stringList(args, 'checked');
     const taskRef = optionalString(args, 'task_ref');
-    const verdict = classifyBlocker({ kind, statement, checked, stopReason: optionalString(args, 'stop_reason') });
+    const verdict = classifyBlocker({ kind, statement, checked, stopReason: optionalString(args, 'stop_reason'), remedy: optionalString(args, 'remedy') });
     if (!verdict.accepted) {
       await recordIntervention({
         projectId,
