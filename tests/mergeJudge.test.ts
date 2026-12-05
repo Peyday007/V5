@@ -5,14 +5,14 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain JavaScript module without type declarations
-import { extractVerdict, protectedFiles, reviewFor } from '../scripts/merge-judge.mjs';
+import { checkoutReader, extractVerdict, OVERSIGHT_CORE, protectedFiles, reviewFor, workflowHoldsCredentials } from '../scripts/merge-judge.mjs';
 
 const OWNERS = fs.readFileSync('.github/CODEOWNERS', 'utf8');
 
 describe('the merge judge never approves a change the owner must review', () => {
   it('finds code-owned paths with CODEOWNERS semantics', () => {
     const files = ['.github/workflows/deploy.yml', '.github/CODEOWNERS', 'scripts/merge-judge.mjs', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'server/domain/engineeringTrial.ts', 'server/services/intent/x.ts', 'package-lock.json', 'server/domain/planner.ts', 'web/src/App.tsx', 'docs/other.md', 'scripts/admin.ts'];
-    expect(protectedFiles(OWNERS, files)).toEqual(['.github/workflows/deploy.yml', '.github/CODEOWNERS', 'scripts/merge-judge.mjs', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'server/domain/engineeringTrial.ts', 'server/services/intent/x.ts', 'package-lock.json', 'scripts/admin.ts']);
+    expect(protectedFiles(OWNERS, files)).toEqual(['.github/workflows/deploy.yml', '.github/CODEOWNERS', 'scripts/merge-judge.mjs', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'server/domain/engineeringTrial.ts', 'server/services/intent/x.ts', 'scripts/admin.ts']);
   });
   it('every CODEOWNERS line names an owner (a pattern glued to its owner protects nothing)', () => {
     const bad = OWNERS.split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean).filter((l) => l.split(/\s+/).length < 2);
@@ -59,8 +59,9 @@ describe('review 8: the judge is the required code owner, confined, and never po
   it('a catch-all names the judge; owner-only lines override it, last match wins', async () => {
     // @ts-expect-error plain JavaScript module
     const { protectedFiles: pf } = await import('../scripts/merge-judge.mjs');
-    const rules = '*  @brain-merge-judge @Peyday007\n/docs/engineering-trial/  @Peyday007\n/docs/engineering-trial/notes/  @brain-merge-judge @Peyday007\n';
-    expect(pf(rules, ['docs/a.md', 'docs/engineering-trial/x.md', 'docs/engineering-trial/notes/n.md'])).toEqual(['docs/engineering-trial/x.md']);
+    // (Paths outside the oversight core, which is the owner's whatever the rules say.)
+    const rules = '*  @brain-merge-judge @Peyday007\n/docs/area/  @Peyday007\n/docs/area/notes/  @brain-merge-judge @Peyday007\n';
+    expect(pf(rules, ['docs/a.md', 'docs/area/x.md', 'docs/area/notes/n.md'])).toEqual(['docs/area/x.md']);
     expect(OWNERS.split('\n').find((l) => l && !l.startsWith('#'))).toMatch(/^\*\s+@tonycapecod @Peyday007$/);
   });
   it('the judge step is restricted to its directories and runs only for this repository\'s own pull requests', () => {
@@ -84,5 +85,67 @@ describe('review 8: the judge is the required code owner, confined, and never po
     const wf = fs.readFileSync('.github/workflows/secrets-to-environment.yml', 'utf8');
     expect(wf).toMatch(/'secret', 'delete', 'SECRETS_ADMIN_TOKEN', '--env', 'production'/);
     expect(fs.readFileSync('docs/engineering-trial/admin/OWNER-STEPS.md', 'utf8')).toMatch(/gh secret set SECRETS_ADMIN_TOKEN --env production/);
+  });
+});
+
+describe('owner, 2026-12-05: the judge reviews enforcement improvements; independent oversight stays the owner\'s', () => {
+  const repo = checkoutReader('.', '.');
+  const workflows = fs.readdirSync('.github/workflows').filter((f) => /\.ya?ml$/.test(f)).map((f) => `.github/workflows/${f}`);
+
+  it('ordinary enforcement and engineering changes are the judge\'s to approve', () => {
+    const delegated = ['CLAUDE.md', '.claude/settings.json', '.claude/hooks/engineering-guard.mjs', '.claude/skills/finish-the-job/SKILL.md', 'scripts/finish.ts', 'scripts/test-impacted.mjs', 'scripts/engineering.ts', 'scripts/factory-release.ts', 'scripts/release-scan.ts', 'server/domain/engineering.ts', 'server/domain/instructionFidelity.ts', 'server/domain/deadlinePlan.ts', 'tests/finishJob.test.ts', 'tests/testingWorkflow.test.ts', 'package.json', 'package-lock.json', 'fly.toml', 'Dockerfile', 'objectives/programs/coordinator/LEDGER.md', 'docs/engineering-trial/REPORT-2026-12-05.md', 'docs/engineering-trial/CARRIER.md', 'docs/engineering-trial/CONTINUATION.md', 'docs/engineering-trial/README.md', '.github/workflows/postgres-suite.yml', '.github/workflows/postgres-impacted.yml', '.github/workflows/release-on-push.yml', '.github/workflows/production-guard.yml', '.github/workflows/bench.yml'];
+    expect(protectedFiles(OWNERS, delegated, repo)).toEqual([]);
+  });
+
+  it('the judge itself, its criteria, CODEOWNERS, credentials, the owner\'s intents and the trial stay the owner\'s', () => {
+    const kept = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'tests/mergeJudge.test.ts', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'docs/engineering-trial/admin/ruleset-production.json', 'docs/engineering-trial/ACCEPTANCE.md', 'docs/engineering-trial/JUDGE-BRIEF.md', 'docs/engineering-trial/REVIEW-3.md', '.github/actions/await-release/action.yml', '.github/workflows/deploy.yml', '.github/workflows/secrets-to-environment.yml', '.github/workflows/admin.yml', '.npmrc', '.mcp.json', 'scripts/admin.ts', 'scripts/fleet.sh', 'objectives/intents/registry.json', 'server/services/intent/registry.ts', 'scripts/intent.ts', 'scripts/engineering-trial.ts', 'server/domain/engineeringTrial.ts', 'tests/engineeringTrial.test.ts'];
+    expect(protectedFiles(OWNERS, kept, repo)).toEqual(kept);
+  });
+
+  it('the oversight core stays the owner\'s even under a CODEOWNERS that delegated everything', () => {
+    const core = ['.github/CODEOWNERS', '.github/workflows/merge-judge.yml', 'scripts/merge-judge.mjs', 'tests/mergeJudge.test.ts', 'docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'docs/engineering-trial/ACCEPTANCE.md', 'docs/engineering-trial/REVIEW-7.md', 'docs/engineering-trial/admin/OWNER-STEPS.md', '.github/actions/await-release/action.yml'];
+    expect(protectedFiles('*  @tonycapecod @Peyday007\n', [...core, 'server/x.ts'], repo)).toEqual(core);
+    expect(OVERSIGHT_CORE.length).toBeGreaterThan(0);
+  });
+
+  it('a delegated workflow becomes the owner\'s the moment either side would hold a credential', () => {
+    const plain = 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi # production secrets are not read here\n';
+    const f = '.github/workflows/postgres-suite.yml';
+    const reader = (base: string | null, head: string | null) => (side: string) => (side === 'base' ? base : head);
+    expect(protectedFiles(OWNERS, [f], reader(plain, plain))).toEqual([]);
+    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('echo hi', 'echo ${{ secrets.MERGE_JUDGE_TOKEN }}')))).toEqual([f]);
+    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('    runs-on', '    environment: production\n    runs-on')))).toEqual([f]);
+    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('on: push', 'on: pull_request_target')))).toEqual([f]);
+    expect(protectedFiles(OWNERS, [f], reader(plain, plain.replace('echo hi', 'echo hi\n    secrets: inherit')))).toEqual([f]);
+    // Removing a credential from a workflow that held one is the owner's too.
+    expect(protectedFiles(OWNERS, [f], reader('jobs:\n  a:\n    environment: production\n', plain))).toEqual([f]);
+    // A new workflow (absent on production) with a secret, and any workflow the judge cannot read, are the owner's.
+    expect(protectedFiles(OWNERS, ['.github/workflows/new.yml'], reader(null, 'x: ${{ secrets.FLY_API_TOKEN }}'))).toEqual(['.github/workflows/new.yml']);
+    expect(protectedFiles(OWNERS, [f])).toEqual([f]);
+  });
+
+  it('CODEOWNERS delegates no workflow that holds a credential, and every one it delegates holds none', () => {
+    const delegatedNow = workflows.filter((w) => protectedFiles(OWNERS, [w], () => '').length === 0);
+    expect(delegatedNow.sort()).toEqual(['.github/workflows/bench.yml', '.github/workflows/postgres-impacted.yml', '.github/workflows/postgres-suite.yml', '.github/workflows/production-guard.yml', '.github/workflows/release-on-push.yml']);
+    for (const w of delegatedNow) expect(workflowHoldsCredentials(fs.readFileSync(w, 'utf8')), w).toBe(false);
+    for (const w of workflows.filter((x) => !delegatedNow.includes(x))) expect(protectedFiles(OWNERS, [w], repo), w).toEqual([w]);
+  });
+
+  it('a path that escapes its checkout reads as absent', () => {
+    expect(repo('head', '../../etc/passwd')).toBeNull();
+    expect(repo('base', '.github/CODEOWNERS')).toContain('@tonycapecod');
+  });
+
+  it('the judge runs no delegated code: its script imports only Node built-ins, and it reads both checkouts for workflows', () => {
+    const src = fs.readFileSync('scripts/merge-judge.mjs', 'utf8');
+    const imports = [...src.matchAll(/^\s*import\s[^'"]*['"]([^'"]+)['"]/gm), ...src.matchAll(/import\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+    expect(imports.every((m) => !!m && m.startsWith('node:')), imports.join(', ')).toBe(true);
+    expect(fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8')).toMatch(/merge-judge\.mjs protected trusted\/\.github\/CODEOWNERS case\/files\.txt trusted head > case\/protected\.txt/);
+  });
+
+  it('the brief\'s criteria cannot be widened from CLAUDE.md or the change, and weakening a check is blocking', () => {
+    const brief = fs.readFileSync('docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
+    expect(brief).toMatch(/These criteria are this brief's alone/);
+    expect(brief).toMatch(/A change that lets less work count as done is blocking/);
   });
 });

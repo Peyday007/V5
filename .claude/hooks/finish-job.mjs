@@ -927,13 +927,6 @@ export function ownerRequestGate(l, g) {
   const files = (ghAll(`repos/${g.slug}/pulls/${pr.number}/files`) ?? []).map((f) => f.filename);
   if (!files.length) return { pr: pr.number, ok: false, detail: `PR #${pr.number}: its changed files could not be read from GitHub` };
 
-  // 3. NECESSARY — from the canonical branch's CODEOWNERS, never the pull request's own.
-  const codeowners = git('show', `origin/${g.canonical}:.github/CODEOWNERS`).out;
-  const ownerOnly = codeowners ? protectedFiles(codeowners, files) : [];
-  if (!ownerOnly.length) {
-    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge approves it and this session merges it — do not ask the owner (ask for the judgment: gh workflow run merge-judge.yml --ref production -f pr=${pr.number}; then release-wait and merge)`);
-  }
-
   // 1 + 2. VALIDATED and EXHAUSTED — runs on this branch, read from the forge.
   const blobs = new Map();
   const blobAt = (file, ref) => {
@@ -950,6 +943,14 @@ export function ownerRequestGate(l, g) {
     }
     return texts.get(k);
   };
+  // 3. NECESSARY — from the canonical branch's CODEOWNERS, never the pull request's own, with the judge's own reading
+  // of a workflow on both sides (a secret-free workflow is the judge's, one that holds a credential is the owner's).
+  const codeowners = git('show', `origin/${g.canonical}:.github/CODEOWNERS`).out;
+  const ownerOnly = codeowners ? protectedFiles(codeowners, files, (side, file) => textAt(file, side === 'base' ? g.canonical : pr.head.sha)) : [];
+  if (!ownerOnly.length) {
+    failures.push(`NECESSARY: no changed path is the owner's alone under ${g.canonical}'s CODEOWNERS, so the merge judge approves it and this session merges it — do not ask the owner (ask for the judgment: gh workflow run merge-judge.yml --ref production -f pr=${pr.number}; then release-wait and merge)`);
+  }
+
   /** What a run executed: its workflow file and every script or test file that file names, at the run's commit. */
   const corpus = new Map();
   const runCorpus = (r) => {
