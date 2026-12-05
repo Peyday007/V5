@@ -25,7 +25,25 @@ function withOwnerDelivery(label: string): { problems: string[] } {
   return { problems };
 }
 
+// The pattern this check used before the fix, kept here so the new one is tested against it.
+const OLD_PHYSICAL = /deliver|install|drop|ship|visit|drive|on[- ]site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ing)?\b|\bcourier\b/i;
+
 describe('owner no-physical-work term', () => {
+  it('refuses everything the old pattern refused, except deliveries the step says are remote and words that are not physical', () => {
+    const corpus = [
+      'Install the shelving', 'Reinstall the unit', 'Uninstall the rack', 'Drop off the samples', 'Dropship the order', 'Ship the order',
+      'Book the shipper', 'Visit the client', 'Revisit the site', 'Drive to the store', 'Hire a driver', 'Work on-site', 'Pick up the lot',
+      'Meet in person', 'Stock the warehouse', 'Carry the boxes', 'Load the van', 'Loading the truck', 'Book a courier', 'Deliver the boxes',
+      'Upload the files', 'Save to Dropbox', 'Build the relationship', 'Renew the membership', 'Deliver the report by email', 'Write and deliver the proposal remotely',
+    ];
+    const exempt = (l: string) => /deliver/i.test(l) || /upload|dropbox|relationship|membership/i.test(l);
+    for (const label of corpus) {
+      if (OLD_PHYSICAL.test(label) && !exempt(label)) expect(stepIsPhysicalWork(label, 'OTHER'), label).toBe(true);
+    }
+    expect(stepIsPhysicalWork('Deliver the boxes', 'DELIVER')).toBe(true);
+    for (const label of ['Upload the files', 'Save to Dropbox', 'Build the relationship', 'Renew the membership']) expect(stepIsPhysicalWork(label, 'OTHER'), label).toBe(false);
+  });
+
   it('passes an owner delivery the step says is remote', () => {
     expect(withOwnerDelivery('Write and deliver the grant proposal remotely').problems.join(' ')).not.toContain(PHYSICAL);
     expect(withOwnerDelivery('Email the finished audit PDF to the client').problems.join(' ')).not.toContain(PHYSICAL);
@@ -58,7 +76,7 @@ describe('owner no-physical-work term', () => {
     expect(stepIsPhysicalWork('Build the relationship with the funder', 'OTHER')).toBe(false);
     expect(stepIsPhysicalWork('Drop off the samples', 'OTHER')).toBe(true);
     // Every form the old substring pattern caught is still physical (merge judge, PR #1631).
-    for (const label of ['Unload the pallets', 'Reinstall the unit', 'Uninstall the old rack', 'Hire a driver', 'Drove the stock over', 'Book the shipper', 'Dropship the order', 'Revisit the site', 'Offload the truck', 'Hand deliver the report by email', 'Hand-deliver the binder'])
+    for (const label of ['Hire couriers', 'Stock the warehouses', 'Brief the couriers', 'Work onsite', 'Carried the boxes', 'Unload the pallets', 'Reinstall the unit', 'Uninstall the old rack', 'Hire a driver', 'Drove the stock over', 'Book the shipper', 'Dropship the order', 'Revisit the site', 'Offload the truck', 'Hand deliver the report by email', 'Hand-deliver the binder'])
       expect(stepIsPhysicalWork(label, 'OTHER'), label).toBe(true);
     // Remote wording in a different clause from the delivery does not clear it: the split is read conservatively.
     expect(stepIsPhysicalWork('Deliver the report, via the client portal', 'DELIVER')).toBe(true);

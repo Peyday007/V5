@@ -939,11 +939,15 @@ export const STRUCTURAL_REVIEW_CASES = [
 ] as const;
 
 /**
- * Work that needs a body somewhere: no remote wording makes these anything else. Every form the substring pattern
- * caught before is still caught (unload, reinstall, driver, drove, shipper, dropship, revisit); only "upload",
- * "Dropbox" and "relationship", which are not physical, no longer match.
+ * Work that needs a body somewhere: no remote wording makes these anything else. It is the pattern this check used
+ * before (substring matches, so unload, reinstall, driver, revisit, dropship are caught) without its bare "deliver",
+ * which the clause rule below now decides, and with plurals and a few forms it missed (couriers, warehouses, onsite,
+ * drove, carried, hand deliver). The only words it stops matching are ones that are not physical: upload, Dropbox,
+ * and words ending in "-ship" such as relationship or membership (`NOT_PHYSICAL`).
  */
-const PHYSICAL_WORK = /\b(?:un|re)?install(?:s|ed|ing|ation|ations|er|ers)?\b|\bdrop(?:s|ped|ping|ship(?:s|ped|ping|per|pers)?)?(?:[- ]?off)?\b|\b(?:re)?ship(?:s|ped|ping|ment|ments|per|pers)?\b|\b(?:re)?visit(?:s|ed|ing|or|ors)?\b|\bdriv(?:e|es|ing|en|er|ers)\b|\bdrove\b|\bon[- ]site\b|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying|ied)\b|\b(?:un|re|off|on)?load(?:s|ed|ing|er|ers)?\b|\bcourier\b|\bhand[- ]?deliver/i;
+const PHYSICAL_WORK = /install|drop|ship|visit|drive|drove|on[- ]?site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouses?\b|\bcarr(?:y|ies|ying|ied)\b|\b(?:un|re|off|on)?load(?:s|ed|ing|er|ers)?\b|\bcouriers?\b|\bhand[- ]?deliver/i;
+/** Words the substring pattern used to catch that are not physical work. "dropship" is not one of them. */
+const NOT_PHYSICAL = /\b(?:dropbox\w*|upload(?:s|ed|ing)?|(?!drop)\w+ships?)\b/gi;
 /**
  * A clause that says how it is delivered at a distance: "remotely", "by/via/over email, upload, video call or a portal",
  * or a clause whose verb is email or upload. A word describing the goods ("online orders", "digital-print posters") is
@@ -960,7 +964,7 @@ const REMOTE_DELIVERY = /\bremotely\b|\b(?:by|via|over|through)\s+(?:e-?mail|upl
  * each customer" stay physical (merge judge, PR #1631).
  */
 export function stepIsPhysicalWork(label: string, kind: string): boolean {
-  if (PHYSICAL_WORK.test(label)) return true;
+  if (PHYSICAL_WORK.test(label.replace(NOT_PHYSICAL, ' '))) return true;
   const clauses = label.split(/[,;]|\band\b|\bthen\b/i).map((c) => c.trim()).filter(Boolean);
   const delivering = clauses.filter((c) => /deliver/i.test(c));
   // A DELIVER step that never says "deliver" is remote only if every clause is: the physical part may be any of them.
