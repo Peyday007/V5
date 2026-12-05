@@ -3247,10 +3247,15 @@ export const ADMISSION_BUDGET_SPENT = 'admission budget of this pass spent; the 
  * The packets each worker has already asked in the current round, per kind of ask. A budget cut used to stop a pass at
  * the same prefix of a fixed order (best priority first) every tick: with the global window plus the first packets'
  * windows spending the budget on rows Brain declines, a packet further down — an admissible commercial one at lower
- * priority — was never asked, tick after tick (review F1 of 09c81ed684bccc93). Now a pass asks the packets not yet asked
- * this round first, in the same order, then the ones already asked; when every listed packet has been asked the round
- * starts again. Order within a round is unchanged, and no check or budget is relaxed: a backlog of N packets is asked
- * end to end within about N passes instead of never. Per process, like the rest of the lane's memory.
+ * priority — was never asked, tick after tick (review F1 of 09c81ed684bccc93). Now a pass cut by the budget is resumed:
+ * the next pass asks the packets the round has not yet asked first, in the same order, then the ones already asked.
+ *
+ * A round exists only to resume a cut, so it is kept only while passes are cut (review F2 of 09c81ed684bccc93). A packet
+ * is recorded as asked only when its ask came back empty — a packet that yielded a claim is never sent to the back — and
+ * a pass that claims, or that reaches the end of its list without a cut, ends the round, so the next pass asks in the
+ * order the caller gave: the research allocation's (§78/§83) on the allocated path, the waiting order otherwise. With no
+ * budget cut the order is exactly the caller's, every pass. No check or budget is relaxed: a backlog of N packets is
+ * asked end to end within about N cut passes instead of never. Per process, like the rest of the lane's memory.
  */
 const packetRounds = new Map<string, Set<string>>();
 /** `ids` in round order for `key`: not yet asked this round first, then already asked; a fully asked list starts a new round. */
@@ -3268,6 +3273,30 @@ function askedInRound(key: string, id: string): void {
   const asked = packetRounds.get(key) ?? new Set<string>();
   asked.add(id);
   packetRounds.set(key, asked);
+}
+
+/**
+ * Ask `ids` one packet at a time in round order for `key` until one yields a claim or `spent()` says the pass's budget
+ * is gone. Only an empty ask is recorded; a claim, or a list asked to its end without a cut, ends the round, so only a
+ * budget cut carries order into the next pass. Both packet paths of a take go through it. Exported for tests.
+ */
+export async function askPacketsInRound<T>(
+  key: string,
+  ids: readonly string[],
+  spent: () => boolean,
+  askOne: (id: string) => Promise<T | undefined>,
+): Promise<T | undefined> {
+  for (const id of inRoundOrder(key, ids)) {
+    if (spent()) return undefined;
+    const got = await askOne(id);
+    if (got !== undefined) {
+      packetRounds.delete(key);
+      return got;
+    }
+    askedInRound(key, id);
+  }
+  packetRounds.delete(key);
+  return undefined;
 }
 
 /** What the last take judged: fresh admissions (each may read the database) and declines answered from its memo. */
@@ -3859,15 +3888,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
-    // Packets this round has not yet asked go first, so a budget cut resumes where the last pass stopped.
+    // After a budget cut, packets that round has not yet asked go first, so the cut resumes where it stopped.
     if (orchestrationId === null && skipped >= CLAIM_WINDOW) {
       const round = `${worker.workerId}|waiting|${types.join(',')}`;
-      for (const id of inRoundOrder(round, await waitingPackets(projectIds, types))) {
-        if (budgetSpent()) break;
-        askedInRound(round, id);
-        const inPacket = await ask(types, id);
-        if (inPacket) return inPacket;
-      }
+      const inPacket = await askPacketsInRound(round, await waitingPackets(projectIds, types), budgetSpent, (id) => ask(types, id));
+      if (inPacket) return inPacket;
     }
     return undefined;
   };
@@ -3889,12 +3914,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   for (const types of asksByPriority(asks, waiting)) {
     if (shifts) {
       const round = `${worker.workerId}|allocated|${types.join(',')}`;
-      for (const id of inRoundOrder(round, await allocatedPackets(projectIds, types, shifts))) {
-        if (budgetSpent()) break;
-        askedInRound(round, id);
-        one = await ask(types, id);
-        if (one) break;
-      }
+      one = await askPacketsInRound(round, await allocatedPackets(projectIds, types, shifts), budgetSpent, (id) => ask(types, id));
       if (one) break;
     }
     one = await ask(types, null);
