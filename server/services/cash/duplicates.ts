@@ -274,10 +274,52 @@ async function markSameDocument(projectId: string): Promise<string[]> {
  * alone names a market, not an offering.
  */
 export function offeringTokens(card: { payer: string | null; offerScope: string | null }): { payer: string[]; offer: string[] } | null {
-  const words = (text: string | null) => (text && text.trim() ? canonical(text).split(' ').filter(Boolean) : []);
-  const payer = words(card.payer);
-  const offer = words(card.offerScope);
+  const payer = cardWords(card.payer);
+  const offer = cardWords(card.offerScope === null ? null : withoutRoute(card.offerScope));
   return payer.length >= 2 && offer.length >= 2 ? { payer, offer } : null;
+}
+
+/**
+ * One name for one thing (glass ball M2, 2026-12-05). Route proposals are worded by a model, so one offering arrived
+ * as "GBP optimization", "Google Business Profile optimization" and "Google My Business optimisation", and one buyer
+ * population as "Philly landlords" and "Philadelphia landlords": containment cannot see an abbreviation. This is a
+ * fixed, listed table — each entry a spelling of one name, never a judgment that two different things are alike —
+ * so a person can check a join from the two rows and this list.
+ */
+const SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bgoogle my business\b/gi, 'google business profile'],
+  [/\b(?:gbp|gmb)\b/gi, 'google business profile'],
+  [/\bphilly\b/gi, 'philadelphia'],
+  [/\bnyc\b/gi, 'new york city'],
+  [/\bccrs?\b/gi, 'consumer confidence report'],
+  [/\bseo\b/gi, 'search engine optimization'],
+  [/\bhoa\b/gi, 'homeowners association'],
+  [/\boptimisation\b/gi, 'optimization'],
+];
+
+/**
+ * How many or how often, never what: "one report", "one-time GBP optimization" and "monthly report" name the same
+ * deliverable as "report" and "GBP optimization", so a count or a cadence neither makes two offerings different nor,
+ * alone beside one word, makes a card name an offering at all ("one report" is a market of reports, like "bookkeeping").
+ */
+const QUANTITY = new Set(['one', 'single', 'time', 'each', 'per', 'new', 'monthly', 'weekly', 'daily', 'annual', 'yearly', 'quarterly']);
+
+/** A card column's words as identity reads them: spelled out, canonical, without counts and cadences. */
+function cardWords(text: string | null): string[] {
+  return text && text.trim() ? canonical(spelledOut(text)).split(' ').filter((w) => w.length > 0 && !QUANTITY.has(w)) : [];
+}
+
+function spelledOut(text: string): string {
+  return SPELLINGS.reduce((out, [pattern, name]) => out.replace(pattern, name), text);
+}
+
+/**
+ * The deliverable without the route it is sold or fulfilled through: "GBP optimization via Paige" and "GBP
+ * optimization via Upwork" are one offering reached two ways — the channel is a link of the plan, not what the buyer
+ * pays for. Only an explicit "via" or "through" ends the deliverable; anything else is read as written.
+ */
+function withoutRoute(offer: string): string {
+  return offer.replace(/\s+(?:via|through)\s.*$/i, '');
 }
 
 function within(a: readonly string[], b: ReadonlySet<string>): boolean {
@@ -302,11 +344,24 @@ export function sameOffering(
   const x = offeringTokens(a);
   const y = offeringTokens(b);
   if (!x || !y) return false;
-  const contained = (p: readonly string[], q: readonly string[]) => {
-    const [small, large] = p.length <= q.length ? [p, q] : [q, p];
-    return within(small, new Set(large));
-  };
   return contained(x.payer, y.payer) && contained(x.offer, y.offer);
+}
+
+function contained(p: readonly string[], q: readonly string[]): boolean {
+  const [small, large] = p.length <= q.length ? [p, q] : [q, p];
+  return within(small, new Set(large));
+}
+
+/**
+ * Whether two cards sell to one buyer population, whatever each sells it (`sameOffering`'s buyer half): two legs that
+ * do are not independent — one refusal, one saturated inbox, one market that does not buy takes both — so a
+ * combination that keeps both states it (glass ball M3). Pure.
+ */
+export function sameBuyers(a: { payer: string | null; offerScope: string | null; currency: string }, b: { payer: string | null; offerScope: string | null; currency: string }): boolean {
+  if (a.currency !== b.currency) return false;
+  const x = cardWords(a.payer);
+  const y = cardWords(b.payer);
+  return x.length >= 2 && y.length >= 2 && contained(x, y);
 }
 
 /** The groups of live, unlinked openings that state one offering (`sameOffering`, closed transitively). Pure. */
@@ -333,9 +388,50 @@ export function offeringGroups<T extends { id: string; payer: string | null; off
   return [...groups.values()].filter((g) => g.length > 1);
 }
 
+/**
+ * One offering, one opening, in the plan's own read (glass ball M2, 2026-12-05). `markSameOffering` links records on
+ * the discovery tick, and its guarded write refuses some (a dive running, a person's word, a record already past its
+ * card), so the 12:10 evaluation still found one offering planned as several openings in all three cash goals — each
+ * counted, ranked and combined as if it were a different buyer. The plan therefore reads each group of live, unlinked
+ * records of one offering (`offeringGroups`) as one: the first record in `order` carries it, and every other record
+ * the caller allows to fold (`foldable`) is returned with the record it folds into. Nothing is deleted or written: a
+ * folded record keeps its row and its evidence, the caller lists it with its survivor, and its price contests the
+ * survivor's (invariant 17). A record that may not fold is kept as its own opening. Pure.
+ */
+export function foldSameOffering<T extends { id: string; payer: string | null; offerScope: string | null; currency: string }>(
+  openings: readonly T[],
+  order: (a: T, b: T) => number,
+  foldable: (one: T) => boolean,
+): { kept: T[]; folded: { one: T; into: T }[] } {
+  const folded: { one: T; into: T }[] = [];
+  const out = new Set<string>();
+  for (const group of offeringGroups(openings)) {
+    const [survivor, ...rest] = [...group].sort(order);
+    for (const one of rest) {
+      if (!foldable(one)) continue;
+      folded.push({ one, into: survivor! });
+      out.add(one.id);
+    }
+  }
+  return { kept: openings.filter((one) => !out.has(one.id)), folded };
+}
+
 const OFFERING_STATES = new Set(['DISCOVERED', 'EVIDENCE_CARD', 'READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
 /** A record somebody has taken past its evidence card carries the offering whatever else was researched. */
 const TAKEN = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+
+/**
+ * Which record of one offering carries it: one somebody took past its card first, then the most researched, then a
+ * priced one, then the oldest (`survivorFirst`). The tick's link and the plan's read choose the same survivor.
+ */
+export function offeringSurvivorFirst(a: CashOpportunity, b: CashOpportunity): number {
+  return Number(TAKEN.has(b.state)) - Number(TAKEN.has(a.state)) || survivorFirst({ opportunity: a, hasWork: a.priceCents !== null }, { opportunity: b, hasWork: b.priceCents !== null });
+}
+
+/** A record the tick's guarded write (`markOpportunitySameOffering`) could link, read from the row alone. */
+export function offeringRecordFoldable(one: Pick<CashOpportunity, 'state' | 'validationState' | 'duplicateOfId'>): boolean {
+  return !one.duplicateOfId && (one.state === 'DISCOVERED' || one.state === 'EVIDENCE_CARD') && one.validationState !== 'RUNNING' && one.validationState !== 'NEEDS_PERSON';
+}
 
 /**
  * Link every further record of one offering to the record that carries it.
@@ -359,10 +455,7 @@ export async function markSameOffering(projectId: string): Promise<string[]> {
   const live = all.filter((one) => OFFERING_STATES.has(one.state) && !one.duplicateOfId);
   const marked: string[] = [];
   for (const group of offeringGroups(live)) {
-    const ordered = group
-      .map((opportunity) => ({ opportunity, hasWork: opportunity.priceCents !== null }))
-      .sort((a, b) => Number(TAKEN.has(b.opportunity.state)) - Number(TAKEN.has(a.opportunity.state)) || survivorFirst(a, b))
-      .map((one) => one.opportunity);
+    const ordered = [...group].sort(offeringSurvivorFirst);
     const survivor = ordered[0]!;
     const figures = ordered.map((one) => ({ id: one.id, price: one.priceCents === null ? null : one.priceCents / 100, payer: one.payer, offer: one.offerScope }));
     const prices = [...new Set(figures.map((f) => f.price).filter((p): p is number => p !== null))].sort((a, b) => a - b);
