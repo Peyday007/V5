@@ -232,7 +232,7 @@ export interface CommitteeLeg {
   opportunityId: string;
   /** Counted by the plan (accepted or candidate), or only presented in a figure a person reads. */
   scope: 'COUNTED' | 'PRESENTED';
-  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'population' | 'agreed' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'conversion'>> | null;
+  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'population' | 'agreed' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'conversion' | 'contested'>> | null;
   demand: Pick<DemandEstimate, 'deals' | 'price' | 'unestablished' | 'capitalAtStart' | 'repeatable'> | null;
 }
 
@@ -470,6 +470,11 @@ function skeptic(input: CommitteeInput): Bench {
     const stated = EVIDENCED(price) ? num(price.value) : null;
     if (held !== null && stated !== null && held > 0 && stated > 0 && Math.max(held, stated) > 2 * Math.min(held, stated)) {
       b.fail({ claim: `"${titleOf(leg)}" has one established price`, evidenceRef: refOf(leg, 'price', price), why: `the transaction model holds ${stated} a deal and the simulation draws ${Math.round(held)}: two readings of one price more than twofold apart`, critical: true, opportunityId: leg.opportunityId, fact: 'price' });
+    }
+    // Its own evidence says the source does not fit the offer (glass balls N1): nothing that source states establishes this leg.
+    if (leg.scope === 'COUNTED' && has(leg, 'SOURCE_CONTRADICTS')) {
+      const said = (p.contested ?? []).map((c) => `${c.field}: "${c.quote}"`).join('; ').slice(0, 240) || 'the source does not fit this offer';
+      b.fail({ claim: `the plan counts "${titleOf(leg)}" on its evidence`, evidenceRef: `${leg.opportunityId}#evidence: ${quote(said)}`, why: `its own evidence contradicts it (${said})`, critical: true, opportunityId: leg.opportunityId, fact: 'mechanism' });
     }
     // An invented market: a constructed design counted in the plan with no buyer of its kind found.
     if (leg.scope === 'COUNTED' && p.origin === 'CONSTRUCTED' && !EVIDENCED(p.buyer)) {
