@@ -1292,7 +1292,8 @@ export function check(l, { fetch = true } = {}) {
   }
   const by = (s) => rows.filter((r) => r.status === s);
   const verdict = { open: by('open'), waiting: by('waiting'), blocked: by('blocked'), done: by('done') };
-  let word = verdict.open.length ? 'CONTINUE' : verdict.waiting.length ? 'WAITING' : verdict.blocked.length ? 'BLOCKED' : 'DONE';
+  // Nothing actionable is left once no item is open: what waits on an armed wake is already in hand.
+  let word = verdict.open.length ? 'CONTINUE' : verdict.blocked.length ? 'BLOCKED' : 'DONE';
   // Past the deadline the only next act is the delivery, whatever else is open.
   const due = dl?.phase === 'DUE' && word !== 'DONE';
   if (due) word = 'DELIVER';
