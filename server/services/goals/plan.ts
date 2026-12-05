@@ -289,10 +289,17 @@ export interface PlanAcceptance {
      */
     sharedFailures?: string[];
     /**
-     * Legs of the engine's strongest combination the plan does not hold, each with why (glass ball M3): unsupported,
-     * or a second leg of one offering to one buyer population. Kept here, never discarded (invariant 47).
+     * Legs of the engine's strongest combination the combination gate did not admit, each with why (glass ball M3):
+     * unsupported, or a second leg of one offering to one buyer population. On a replaced combination they are not
+     * held; on a `provisional` one they are held only provisionally and no step executes them. Kept here, never
+     * discarded (invariant 47).
      */
     heldOut?: { opportunityId: string; reason: string }[];
+    /**
+     * No executable combination exists (glass ball M3, case c): this is the strongest combination, kept so the reading
+     * names what to construct, never the plan held, a leading strategy or anything to execute. Absent otherwise.
+     */
+    provisional?: true;
   } | null;
   /** Why the candidate is not accepted, each a thing work can change. */
   shortfalls: string[];
@@ -1741,6 +1748,16 @@ export function legOfferings(modelled: readonly Pick<ModelledOpportunity, 'oppor
   return modelled.map(({ opportunity: o }) => ({ opportunityId: o.id, payer: o.payer, offerScope: o.offerScope, currency: o.currency }));
 }
 
+/**
+ * The sales a plan's steps may execute (glass ball M3): a provisional candidate is no plan, so no step sells, delivers
+ * or collects for a leg the combination gate did not admit; the reading's own sales still list it. Pure.
+ */
+export function executableSales<T extends { opportunityId: string }>(sales: readonly T[], candidate: PlanAcceptance['candidate']): T[] {
+  if (!candidate?.provisional) return [...sales];
+  const out = new Set((candidate.heldOut ?? []).map((one) => one.opportunityId));
+  return sales.filter((one) => !out.has(one.opportunityId));
+}
+
 /** What the unsupported legs lack, in words, each leg by title. Pure. */
 export function lacksSentence(legs: readonly LegFeasibility[], titles: ReadonlyMap<string, string> = new Map()): string {
   return legs
@@ -1982,8 +1999,9 @@ export function judgeAcceptance(input: {
   const supportedCandidate = withoutUntransactableReach(withLegSupport(proposed, proposed ? judge(proposed.opportunityIds) : null), input.considered, excludedByAllocator);
   const shared = supportedCandidate?.source === 'QUANT_PORTFOLIO' ? admit(supportedCandidate.opportunityIds).sharedFailures : [];
   const notHeld = substituted ? engineAdmission!.heldOut : [];
+  const notAdmitted = refusedByGate ? engineAdmission!.heldOut : [];
   const candidate: PlanAcceptance['candidate'] = supportedCandidate
-    ? { ...supportedCandidate, ...(shared.length > 0 ? { sharedFailures: shared } : {}), ...(notHeld.length > 0 ? { heldOut: notHeld } : {}) }
+    ? { ...supportedCandidate, ...(shared.length > 0 ? { sharedFailures: shared } : {}), ...(notAdmitted.length > 0 ? { heldOut: notAdmitted } : {}), ...(provisional && supportedCandidate.source === 'QUANT_PORTFOLIO' ? { provisional: true as const } : {}) }
     : null;
   const bestLegs = judge(bestIds);
   // An alternative's construction is not the best combination's: the engine's assurance and interval are the best one's.
@@ -2023,7 +2041,7 @@ export function judgeAcceptance(input: {
   const judgedTwins = judged ? combinationAdmission(judgedIds, null, offeringOf, titles).heldOut : [];
   const judgedUnpriced = judgePriced ? [] : unpriced;
   const judgedBasis = judgePriced ? input.portfolio!.pricedBasis! : input.portfolio?.basis;
-  const judgedName = pricedHeldAsIs ? 'the priced combination the plan holds' : judgePriced ? 'the priced combination' : 'the best combination';
+  const judgedName = pricedHeldAsIs && !provisional ? 'the priced combination the plan holds' : judgePriced ? 'the priced combination' : 'the best combination';
   // 2. The evidenced portfolio.
   if (judged && input.portfolio) {
     const worlds = Math.max(1, input.portfolio.worlds);
@@ -2111,7 +2129,7 @@ export function judgeAcceptance(input: {
   }
   if (provisional) {
     shortfalls.push(
-      `no combination the engine simulated, and no fallback strategy, admits every leg, so the strongest combination is held provisionally and is not executable as it stands: ${engineAdmission!.heldOut.slice(0, 4).map((one) => `${one.opportunityId}: ${one.reason}`).join('; ')}`,
+      `no executable combination exists: no combination the engine simulated, and no fallback strategy, admits every leg, so the strongest combination is kept provisionally to name what to construct, and is not the plan: ${engineAdmission!.heldOut.slice(0, 4).map((one) => `${one.opportunityId}: ${one.reason}`).join('; ')}`,
     );
   }
   // 3. This Brain's own record.
@@ -2151,7 +2169,7 @@ export function judgeAcceptance(input: {
    */
   const missingAny = judgedIds.some((id) => excludedByAllocator.has(id) || (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
   const evidencedInterval = !!construction?.interval && construction.interval.basis === 'EVIDENCE';
-  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported;
+  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && !candidate.provisional && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported;
   const out: PlanAcceptance = {
     status: candidate ? 'CANDIDATE_ONLY' : 'NO_CANDIDATE',
     required,
@@ -2211,6 +2229,13 @@ export function verdictOf(acceptance: PlanAcceptance): AcceptanceVerdict {
 export function candidateSentence(candidate: PlanAcceptance['candidate'], required: number | null): string {
   const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
   if (!candidate) return 'NOT ACCEPTED: no candidate plan yet; Brain keeps constructing and comparing strategies.';
+  if (candidate.provisional) {
+    return (
+      `NOT ACCEPTED: no executable combination exists. "${candidate.label.slice(0, 160)}" is kept only provisionally, to name what must be constructed — it is not the plan and is not executed` +
+      (candidate.unsupported?.length ? ` (${candidate.unsupported.length} of ${new Set(candidate.opportunityIds).size} leg(s) have no reachable channel, offer, fulfiller or settled cash yet)` : '') +
+      '; Brain keeps constructing, combining and comparing strategies.'
+    );
+  }
   return (
     (required === null
       ? 'NOT ACCEPTED: no plan yet rests on evidence at every input, link and leg (the goal requires no likelihood; a probability is reported, never required). '
@@ -3384,7 +3409,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const lead = leadingArrangement(inGoalScope(arrangements, model), { portfolio: model.portfolio, candidateIds: acceptance.candidate?.opportunityIds ?? [] });
   const steps = infeasible || target.achieved
     ? []
-    : planSteps({ adoption: plan.adoption, reconstruction, sales, nextTest: legacyNext, permissionsMissing, arrangement: lead ? { arrangement: lead, context: { ...arrangementStepContext(target, models.get(lead.key) ?? null, { key: lead.key, portfolio: model.portfolio }), unestimated: unestimatedLead(lead, arrangements.length, models), reachCost: arrangementReachCost(models.get(lead.key), pathways.pathways) } } : null, capital: capitalOf(target), measuredReply: measuredReplyOf(model.portfolio), titles: titlesOf(model), cashDays: cashDaysOf(model), daysLeft: target.daysLeft, capabilities: await readCapabilityInventory(), members: openingMembers(planOpenings(model), pathways.pathways, model.portfolio?.demand ?? []), lead: leadIdsOf({ acceptance, portfolio: model.portfolio }), ...(adopted ? { adoptedIds: adopted } : {}) });
+    : planSteps({ adoption: plan.adoption, reconstruction, sales: executableSales(sales, acceptance.candidate), nextTest: legacyNext, permissionsMissing, arrangement: lead ? { arrangement: lead, context: { ...arrangementStepContext(target, models.get(lead.key) ?? null, { key: lead.key, portfolio: model.portfolio }), unestimated: unestimatedLead(lead, arrangements.length, models), reachCost: arrangementReachCost(models.get(lead.key), pathways.pathways) } } : null, capital: capitalOf(target), measuredReply: measuredReplyOf(model.portfolio), titles: titlesOf(model), cashDays: cashDaysOf(model), daysLeft: target.daysLeft, capabilities: await readCapabilityInventory(), members: openingMembers(planOpenings(model), pathways.pathways, model.portfolio?.demand ?? []), lead: leadIdsOf({ acceptance, portfolio: model.portfolio }), ...(adopted ? { adoptedIds: adopted } : {}) });
   /*
    * A plan whose every collection lands after the deadline is not presented as
    * the plan (production baseline, 2026-11-24): it is excluded, with its reason,

@@ -274,8 +274,8 @@ async function markSameDocument(projectId: string): Promise<string[]> {
  * alone names a market, not an offering.
  */
 export function offeringTokens(card: { payer: string | null; offerScope: string | null }): { payer: string[]; offer: string[] } | null {
-  const payer = cardWords(card.payer);
-  const offer = cardWords(card.offerScope === null ? null : withoutRoute(card.offerScope));
+  const payer = cardWords(card.payer, false);
+  const offer = cardWords(card.offerScope === null ? null : withoutRoute(card.offerScope), true);
   return payer.length >= 2 && offer.length >= 2 ? { payer, offer } : null;
 }
 
@@ -289,8 +289,8 @@ export function offeringTokens(card: { payer: string | null; offerScope: string 
 const SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bgoogle my business\b/gi, 'google business profile'],
   [/\b(?:gbp|gmb)\b/gi, 'google business profile'],
-  [/\bphilly\b/gi, 'philadelphia'],
-  [/\bnyc\b/gi, 'new york city'],
+  [/\bphilly\b/gi, 'Philadelphia'],
+  [/\bnyc\b/gi, 'New York City'],
   [/\bccrs?\b/gi, 'consumer confidence report'],
   [/\bseo\b/gi, 'search engine optimization'],
   [/\bhoa\b/gi, 'homeowners association'],
@@ -298,15 +298,40 @@ const SPELLINGS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 /**
- * How many or how often, never what: "one report", "one-time GBP optimization" and "monthly report" name the same
- * deliverable as "report" and "GBP optimization", so a count or a cadence neither makes two offerings different nor,
- * alone beside one word, makes a card name an offering at all ("one report" is a market of reports, like "bookkeeping").
+ * How many or how often, never what: read on the OFFER only. "One report", "one-time GBP optimization" and "monthly
+ * report" name the same deliverable as "report" and "GBP optimization", so a count or a cadence neither makes two
+ * offerings different nor, alone beside one word, makes a card name an offering ("one report" is a market of reports,
+ * like "bookkeeping"). Stripped as phrases where they are a count or a cadence, never as bare words: "one-time"
+ * anywhere, a leading "one", "a single" or "each", and a cadence adjective. The payer is never stripped: it carries
+ * places and names ("New York", "New Jersey", "One Medical", "Time Warner", "Monthly Review"), and "new", "per" or
+ * "time" alone is never read as a count (merge judge on #1654: "New York landlords" must not join "York landlords").
  */
-const QUANTITY = new Set(['one', 'single', 'time', 'each', 'per', 'new', 'monthly', 'weekly', 'daily', 'annual', 'yearly', 'quarterly']);
+const OFFER_QUANTITY: ReadonlyArray<RegExp> = [/\bone[\s-]+time\b/gi, /^\s*(?:one|a\s+single|single|each)\b/i, /\b(?:monthly|weekly|daily|annual|yearly|quarterly)\b/gi];
 
-/** A card column's words as identity reads them: spelled out, canonical, without counts and cadences. */
-function cardWords(text: string | null): string[] {
-  return text && text.trim() ? canonical(spelledOut(text)).split(' ').filter((w) => w.length > 0 && !QUANTITY.has(w)) : [];
+/**
+ * A place or a name is one word to identity (merge judge on #1654). Containment reads a narrower wording as the same
+ * buyers ("Philadelphia landlords" within "Philadelphia rental landlords"), so a name split into words would let a
+ * part of it stand for the whole: "York landlords" inside "New York landlords", "Jersey" inside "New Jersey",
+ * "Medical clinics" inside "One Medical clinics". In a payer, a run of two or more capitalised words ("New York",
+ * "Time Warner", "One Medical", "Per Scholas") and a place prefix with the word after it, in any case ("new york",
+ * "san diego", "st louis"), are joined into one token, so neither half matches anything but the whole.
+ */
+const PLACE_PREFIX = /\b(new|north|south|east|west|san|santa|los|las|st|saint|fort|port|el|la|le|des|baton|grand|palm|salt|sioux|cedar|rhode)\s+([a-z][a-z'-]*)/gi;
+const CAPITALISED_RUN = /\b[A-Z][\w'&.-]*(?:\s+[A-Z][\w'&.-]*)+/g;
+
+function namesJoined(text: string): string {
+  return text.replace(CAPITALISED_RUN, (run) => run.replace(/[^A-Za-z0-9]+/g, '').toLowerCase()).replace(PLACE_PREFIX, (_, a: string, b: string) => `${a}${b}`.toLowerCase());
+}
+
+/**
+ * A card column's words as identity reads them: spelled out and canonical. An offer is also read without its count
+ * and cadence (`OFFER_QUANTITY`); a payer never is, and its places and names are single tokens (`namesJoined`).
+ */
+function cardWords(text: string | null, offer: boolean): string[] {
+  if (!text || !text.trim()) return [];
+  const spelled = spelledOut(text);
+  const read = offer ? OFFER_QUANTITY.reduce((out, pattern) => out.replace(pattern, ' '), spelled) : namesJoined(spelled);
+  return canonical(read).split(' ').filter((w) => w.length > 0);
 }
 
 function spelledOut(text: string): string {
@@ -359,8 +384,8 @@ function contained(p: readonly string[], q: readonly string[]): boolean {
  */
 export function sameBuyers(a: { payer: string | null; offerScope: string | null; currency: string }, b: { payer: string | null; offerScope: string | null; currency: string }): boolean {
   if (a.currency !== b.currency) return false;
-  const x = cardWords(a.payer);
-  const y = cardWords(b.payer);
+  const x = cardWords(a.payer, false);
+  const y = cardWords(b.payer, false);
   return x.length >= 2 && y.length >= 2 && contained(x, y);
 }
 

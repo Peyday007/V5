@@ -17,7 +17,7 @@
  *   D. novel: Australian construction subcontractors, AUD, a referral commission next to a document service.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { combinationAdmission, judgeAcceptance, legOfferings, type LegOffering, type StrategyReading } from '../server/services/goals/plan.ts';
+import { candidateSentence, combinationAdmission, executableSales, judgeAcceptance, legOfferings, type LegOffering, type StrategyReading } from '../server/services/goals/plan.ts';
 import { foldSameOffering, offeringRecordFoldable, offeringSurvivorFirst, sameBuyers, sameOffering } from '../server/services/cash/duplicates.ts';
 import type { PathwayReading } from '../server/services/goals/pathways.ts';
 import type { GoalPortfolio, PortfolioCombination } from '../server/services/goals/portfolio.ts';
@@ -87,6 +87,25 @@ describe('G1 sameOffering: abbreviations and the route an offering is sold throu
 
   it('A (production): Philly and Philadelphia landlords buying lead-safe certification are one buyer population', () => {
     expect(sameOffering(card('Philly landlords', 'lead-safe certification booking'), card('Philadelphia rental landlords', 'lead-safe certification'))).toBe(true);
+  });
+
+  it('merge judge #1654: a place or a name that holds a count word is never stripped from the payer', () => {
+    expect(sameOffering(card('New York landlords', 'lead-safe certification'), card('York landlords', 'lead-safe certification'))).toBe(false);
+    expect(sameBuyers(card('New York landlords', 'x y'), card('York landlords', 'x y'))).toBe(false);
+    expect(sameOffering(card('New Jersey restaurants', 'menu translation'), card('Jersey restaurants', 'menu translation'))).toBe(false);
+    expect(sameOffering(card('New Mexico clinics', 'billing audit'), card('Mexico clinics', 'billing audit'))).toBe(false);
+    // Written in lower case too: a place prefix holds its place together.
+    expect(sameOffering(card('new jersey restaurants', 'menu translation'), card('jersey restaurants', 'menu translation'))).toBe(false);
+    expect(sameOffering(card('new york rental landlords', 'lead-safe certification'), card('New York landlords', 'lead-safe certification'))).toBe(true);
+    // A named business carrying a count or cadence word is that business, not another one.
+    expect(sameOffering(card('One Medical clinics', 'patient intake forms'), card('Medical clinics', 'patient intake forms'))).toBe(false);
+    expect(sameOffering(card('Time Warner subcontractors', 'cable install scheduling'), card('Warner subcontractors', 'cable install scheduling'))).toBe(false);
+    expect(sameBuyers(card('Monthly Review subscribers', 'x y'), card('Review subscribers', 'x y'))).toBe(false);
+    expect(sameBuyers(card('Per Scholas graduates', 'x y'), card('Scholas graduates', 'x y'))).toBe(false);
+    // The same place written two ways still joins (a spelling, not a stripped word).
+    expect(sameOffering(card('NYC landlords', 'lead-safe certification'), card('New York City landlords', 'lead-safe certification'))).toBe(true);
+    // And the production fold still happens.
+    expect(sameOffering(card('small businesses in Maine', 'GBP optimization via Paige'), card('Maine small businesses', 'one-time Google Business Profile optimisation through Upwork'))).toBe(true);
   });
 
   it('keeps a different buyer, a different deliverable and a different geography apart', () => {
@@ -215,6 +234,7 @@ describe('G6 combinationAdmission (pure)', () => {
       ['cop_reviews', offering('cop_reviews', 'Zahnarztpraxen in München', 'Google review reply writing', 'EUR')],
     ]);
     const out = combinationAdmission(['cop_recall', 'cop_reviews'], null, munich);
+    expect(candidateSentence({ label: 'x', opportunityIds: ['cop_recall', 'cop_reviews'], source: 'QUANT_PORTFOLIO', settledP50: null, reach: null, reachBasis: null, sharedFailures: out.sharedFailures }, null)).toContain('legs that fail together, not independently');
     expect(out.admitted).toEqual(['cop_recall', 'cop_reviews']);
     expect(out.heldOut).toEqual([]);
     expect(out.sharedFailures).toHaveLength(1);
@@ -267,8 +287,15 @@ describe('G6 judgeAcceptance: the held combination admits only supported, distin
       const a = judgeAcceptance({ achieved: false, chosen, portfolio: portfolioOf(combo([HVAC, ASIN], 0.97)), measuredChance: null, considered, pathways, required: null });
       expect(a.candidate).toMatchObject({ source: 'QUANT_PORTFOLIO', opportunityIds: [HVAC, ASIN] });
       expect(a.candidate?.unsupported?.sort()).toEqual([ASIN, HVAC].sort());
-      expect(a.candidate?.heldOut).toBeUndefined();
-      expect(a.shortfalls.join(' ')).toContain('no combination the engine simulated, and no fallback strategy, admits every leg, so the strongest combination is held provisionally and is not executable as it stands');
+      // Explicitly no plan: marked provisional, said so in the reading, never constructed, and no step executes its legs.
+      expect(a.candidate?.provisional).toBe(true);
+      expect(a.candidate?.heldOut?.map((one) => one.opportunityId).sort()).toEqual([ASIN, HVAC].sort());
+      expect(a.shortfalls.join(' ')).toContain('no executable combination exists: no combination the engine simulated, and no fallback strategy, admits every leg');
+      expect(a.sentence).toMatch(/^NOT ACCEPTED: no executable combination exists\. .* is kept only provisionally, to name what must be constructed — it is not the plan/);
+      expect(a.sentence).not.toMatch(/The strongest candidate is/);
+      expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+      const sales = [{ opportunityId: HVAC }, { opportunityId: ASIN }, { opportunityId: DOCS }];
+      expect(executableSales(sales, a.candidate)).toEqual([{ opportunityId: DOCS }]);
       expect(a.status).not.toBe('ACCEPTED');
     }
   });
