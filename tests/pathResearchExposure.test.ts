@@ -25,7 +25,7 @@ import { createFragments, createOrchestration, currentFragments, decideClaim, in
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { parseBlockerKey, type Layer } from '../server/domain/types.ts';
 import { questionKey } from '../server/services/cash/conditions.ts';
-import { exposureQuestionUnanswerable } from '../server/services/cash/operate.ts';
+import { exposureQuestionUnanswerable, reconcileDiscoverableGaps } from '../server/services/cash/operate.ts';
 import {
   RESEARCH_ATTEMPT_EVENT,
   askFor,
@@ -36,6 +36,7 @@ import {
   quantityFields,
   researchFields,
   researchGoalPaths,
+  noExposureToAsk,
   rewordQueuedQuestions,
   type PathResearchReading,
 } from '../server/services/goals/pathResearch.ts';
@@ -197,6 +198,58 @@ describe('the path question reaches every opening blocked on the card exposure q
     const recorded = (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
     expect(recorded[recorded.length - 1]).toMatchObject({ needId: open[0]!.id, field: 'exposure', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
   }, 30_000);
+
+  /*
+   * Review finding F1-raise-withdraw-loop: path research asked the exposure of an opening the reconcile's rule
+   * (exposureQuestionUnanswerable) says has none to find, and reconcileDiscoverableGaps withdrew it — every pass, without
+   * end, one more WITHDRAWN need and one more RESEARCH_ATTEMPT_EVENT each time. Both passes now read the one rule.
+   */
+  const attemptsOn = async (id: string) => (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).filter((e) => (e.detail as { field?: unknown }).field === 'exposure');
+
+  it('does not raise again, pass after pass, an exposure question the reconcile withdraws (F1-raise-withdraw-loop)', async () => {
+    const id = await opening('The United States has over 600 active group purchasing organizations.');
+    await cardQuestion(id);
+    for (let pass = 0; pass < 4; pass++) {
+      await researchGoalPaths({ reading: reading([id]), projectId, now: new Date(t0 + pass * 2 * DAY) });
+      await rewordQueuedQuestions({ projectId });
+      await reconcileDiscoverableGaps(projectId);
+    }
+    // Only the card question ever existed and the reconcile withdrew it: nothing was raised in its place, nothing recorded.
+    const all = await exposureNeeds(id);
+    expect(all).toHaveLength(1);
+    expect(all[0]!.state).toBe('WITHDRAWN');
+    expect(await attemptsOn(id)).toHaveLength(0);
+  }, 30_000);
+
+  it('keeps one question, not a growing pile, on a paid-for-work opening path research answers with a sourced zero', async () => {
+    const id = await opening('GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers');
+    await cardQuestion(id);
+    for (let pass = 0; pass < 4; pass++) {
+      await researchGoalPaths({ reading: reading([id]), projectId, now: new Date(t0 + pass * 2 * DAY) });
+      await reconcileDiscoverableGaps(projectId);
+    }
+    expect(await openExposure(id)).toHaveLength(1);
+    expect(await exposureNeeds(id)).toHaveLength(2);
+    expect(await attemptsOn(id)).toHaveLength(1);
+  }, 30_000);
+});
+
+describe('path research and the reconcile read one exposure rule (F1-raise-withdraw-loop)', () => {
+  it('declines, under either key of the quantity, exactly what the reconcile withdraws', () => {
+    for (const title of [
+      'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole organization',
+      'The United States has over 600 active group purchasing organizations.',
+    ]) {
+      const opportunity = { title, peakFundingCents: null };
+      expect(exposureQuestionUnanswerable(opportunity), title).not.toBeNull();
+      expect(noExposureToAsk(opportunity, 'exposure'), title).toBe(exposureQuestionUnanswerable(opportunity));
+      expect(noExposureToAsk(opportunity, 'requiredCapital'), title).not.toBeNull();
+      expect(noExposureToAsk(opportunity, 'directCosts'), title).toBeNull();
+    }
+    const bounty = { title: 'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers', peakFundingCents: null };
+    expect(noExposureToAsk(bounty, 'exposure')).toBeNull();
+    expect(noExposureToAsk({ title: 'The United States has over 600 active group purchasing organizations.', peakFundingCents: 0 }, 'exposure')).toBeNull();
+  });
 });
 
 /*
