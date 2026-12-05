@@ -82,6 +82,7 @@ import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
 import { sameBuyers, sameOffering } from '../cash/duplicates.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
+import { contactsWithin } from '../cash/volume.ts';
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
@@ -1524,7 +1525,9 @@ export function conservative(
     const taking = deals > 0 && volume > 0;
     if (taking && (close === null || price === null)) return none;
     // A measured rate wins at most its share of the prospects the market holds (`prospectsAsked`).
-    const reachable = one.prospects !== null && one.prospects !== undefined && conversion.state === 'HISTORICAL' ? Math.min(deals, one.prospects) : deals;
+    // A counted market's buyers bound who can be offered at all (`contactsWithin`), whatever the conversion's state.
+    const offered = contactsWithin(one, deals);
+    const reachable = one.prospects !== null && one.prospects !== undefined && conversion.state === 'HISTORICAL' ? Math.min(offered, one.prospects) : offered;
     const won = taking ? Math.min(reachable * close!, volume) : 0;
     // Under the owner's ceiling the lots are recycled, and only those that settle in time count (`lotsUnderCeiling`); agreed lots run first.
     const ceiling = target.capitalCeilingCents === null || target.capitalCeilingCents === undefined ? null : target.capitalCeilingCents / 100;
@@ -1919,6 +1922,17 @@ export function judgeAcceptance(input: {
   const judge = (ids: readonly string[]) => legsOf(ids, pathwayRows, input.portfolio);
   const titles = new Map<string, string>([...(input.portfolio?.demand ?? []).map((d) => [d.opportunityId, d.title] as const), ...(pathwayRows ?? []).filter((p) => !!p.title).map((p) => [p.opportunityId, p.title] as const)]);
   /*
+   * A strategy is no candidate when it counts a member the portfolio refused or held out of every combination on the
+   * goal's own limits (`DemandEstimate.refused` / `heldOut`: it ties up more at its start than the goal allows, with no
+   * cash structure that carries it). Glass balls M1, 2026-12-05: once a counted market stopped reading as its whole
+   * population of deals, no combination held a pessimistic deal, and the fallback "every modelled opening" strategy
+   * became the candidate with both of the portfolio's over-limit openings in it — a plan the integrity check refuses
+   * (WITHIN_LIMITS). The fallback then reads the pathways' leading combination, as with no strategy at all, without
+   * any such member either: the pathway portfolio ranks contributions and never read the goal's limits.
+   */
+  const outOfEveryCombination = new Set((input.portfolio?.demand ?? []).filter((d) => !!d.refused || !!d.heldOut).map((d) => d.opportunityId));
+  const leadingMembers = (input.pathways?.portfolio.leading?.members ?? []).filter((id) => !outOfEveryCombination.has(id));
+  /*
    * The combination gate (glass ball M3, 2026-12-05): the plan holds a combination only when every leg is admitted —
    * supported, and no second leg of one offering to one buyer population (`combinationAdmission`). #1630 kept
    * allocator-refused legs out; the 12:10 evaluation still found every cash goal holding a leg its own `legs[]` read
@@ -1938,11 +1952,16 @@ export function judgeAcceptance(input: {
     engineHeld && engineAdmission && engineAdmission.heldOut.length > 0
       ? ([input.portfolio?.pricedBest ?? null, input.portfolio?.best ?? null, ...(input.portfolio?.alternatives ?? [])]
           .filter((c): c is PortfolioCombination => !!c && c !== engineHeld && c.members.length > 0)
-          .filter((c) => ineligibleIn(idsOf(c)).length === 0 && !qualifiedOver(idsOf(c)) && admit(idsOf(c)).heldOut.length === 0)
+          .filter((c) => ineligibleIn(idsOf(c)).length === 0 && !qualifiedOver(idsOf(c)) && !idsOf(c).some((id) => outOfEveryCombination.has(id)) && admit(idsOf(c)).heldOut.length === 0)
           .sort((a, b) => b.reach - a.reach)[0] ?? null)
       : null;
   const refusedByGate = !!engineAdmission && engineAdmission.heldOut.length > 0;
-  const fallbackIds = input.chosen && input.chosen.verdict !== 'NOT_VIABLE' ? input.chosen.opportunityIds : (input.pathways?.portfolio.leading?.members ?? null);
+  /*
+   * The fallback the candidate chain below would read, exactly: the strategy unless it counts a member out of every
+   * combination on the goal's limits (#1656), then the pathways' leading combination without such members.
+   */
+  const strategyFallback = !!input.chosen && input.chosen.verdict !== 'NOT_VIABLE' && !input.chosen.opportunityIds.some((id) => outOfEveryCombination.has(id));
+  const fallbackIds = strategyFallback ? input.chosen!.opportunityIds : leadingMembers.length > 0 ? leadingMembers : null;
   const fallbackAdmitted = !!fallbackIds && fallbackIds.length > 0 && admit(fallbackIds).heldOut.length === 0;
   const held = !refusedByGate ? engineHeld : admittedAlternative ?? (fallbackAdmitted ? null : engineHeld);
   /** The engine's combination was refused by the gate and another (or the fallback) is held in its place. */
@@ -1970,16 +1989,16 @@ export function judgeAcceptance(input: {
         : 'COVERAGE'
       : input.portfolio?.basis;
   // The engine's own run of exactly the pathways' leading members, when it made one: the source of both its median and its reach.
-  const leadingRun = input.pathways?.portfolio.leading ? simulatedCombination(input.pathways.portfolio.leading.members, input.portfolio ?? null) : null;
+  const leadingRun = leadingMembers.length > 0 ? simulatedCombination(leadingMembers, input.portfolio ?? null) : null;
   const proposed: PlanAcceptance['candidate'] =
     held && heldIds.length > 0
       ? { label: held.members.map((m) => m.title.slice(0, 60)).join(' + '), opportunityIds: heldIds, source: 'QUANT_PORTFOLIO', settledP50: held.settledP50, reach: held.reach, reachBasis: heldBasis! }
-      : input.chosen && input.chosen.verdict !== 'NOT_VIABLE'
+      : strategyFallback && input.chosen
         ? { label: input.chosen.label, opportunityIds: input.chosen.opportunityIds, source: 'STRATEGY', settledP50: input.chosen.conservativeSettled ?? input.chosen.sweep.settledP50, reach: input.chosen.sweep.goalMetShare, reachBasis: input.chosen.sweep.goalMetShare === null ? null : input.chosen.sweep.probabilistic ? 'PROBABILITY' : 'COVERAGE' }
-        : input.pathways?.portfolio.leading
+        : input.pathways?.portfolio.leading && leadingMembers.length > 0
           ? {
-              label: pathwayLabel(input.pathways.portfolio.leading.members, input.pathways.pathways ?? [], input.portfolio ?? null),
-              opportunityIds: input.pathways.portfolio.leading.members,
+              label: pathwayLabel(leadingMembers, input.pathways.pathways ?? [], input.portfolio ?? null),
+              opportunityIds: leadingMembers,
               source: 'PATHWAYS',
               /*
                * One source for a plan's settled figures: the simulated worlds. The leading

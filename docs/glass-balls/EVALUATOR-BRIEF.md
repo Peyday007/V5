@@ -65,5 +65,15 @@ field, mechanism).
 
 ## Output
 
-One JSON object per goal: `{ goalId, readAt, gb1: { verdict, defects: [{code, field, evidence, mechanism}] }, gb2: { verdict, defects: [...] } }`,
+One JSON object per goal: `{ goalId, readAt, gb1: { verdict, defects: [{code, field, evidence, mechanism, layer, consequenceOf}] }, gb2: { verdict, defects: [...] } }`,
 then a table grouping all defects by mechanism with counts. No percentages beyond k/n.
+
+`layer` is the **first** functional layer whose output is wrong (`LAYER-MAP.md`):
+- GB1: L1 objective and constraint comprehension, L2 world understanding and evidence, L3 strategy construction,
+  L4 quantitative reasoning, L5 executable decomposition, L6 whole-plan validation.
+- GB2: G1 discovery, G2 investigation, G3 verification, G4 quantification, G5 prioritization, G6 combination.
+
+A defect that only inherits an upstream error is still listed and still decides the verdict exactly as above (any
+critical defect makes the plan DEFECTIVE or the goal REJECT); it names that upstream defect in `consequenceOf`, and only
+the per-layer and per-mechanism origin counts skip it.
+End with a table that gives, per layer, the goals in which a defect originates (k/n over the goals that exercise it).

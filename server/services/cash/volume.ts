@@ -171,6 +171,19 @@ export interface VolumeReading {
   census?: string;
 }
 
+/**
+ * The prospects outreach can actually ask: the contacts a strategy would make,
+ * bounded by the buyers a counted market holds (`population`). Every reader that
+ * turns contacts into deals applies its conversion to this, so a counted market
+ * yields population × reply × close and never the population itself: the deal
+ * cap (`volume`) was the population, and contacts nothing bounded made the cap
+ * bind in nearly every world (glass balls M1). Pure.
+ */
+export function contactsWithin(one: { population?: number | null }, contacts: number): number {
+  const population = one.population;
+  return population === null || population === undefined ? contacts : Math.min(contacts, Math.max(0, population));
+}
+
 /** Words that name a buyer by what they own or run: "boat owners" own boats, "fleet operators" run fleets. */
 const HOLDER_WORDS = /\b((?:[a-z-]{3,}\s+){0,2}[a-z]{3,})\s+(?:owners?|operators?|managers?|proprietors?|holders?|keepers?|buyers?|purchasers?)\b/gi;
 
