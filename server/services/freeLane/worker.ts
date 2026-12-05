@@ -3045,8 +3045,48 @@ export function claimAsks(
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
 const CLAIM_WINDOW = 56;
 
+/**
+ * One claim-discovery read shared by every slot that asks the same question while it is in flight.
+ *
+ * Production 2026-12-05 08:47Z (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93,
+ * inventory finding DB-CONN-BOTTLENECK): `brain_operator_capacity` reported the FREE_LANE pool held
+ * by "Brain database saturated" with 6,275 items waiting. Every slot of a wave takes at once
+ * (`takeWave`), and each take opened with the same GROUP BY over `work_items` (`waitingTypes`) — and,
+ * past a declined claim window, the same per-packet scans (`waitingPackets`, `allocatedPackets`) —
+ * each on a pooled connection of its own. N slots meant N identical scans queued on the pool at the
+ * same instant, which is the measured wait `databaseSaturation` halves the lane on, so the lane's own
+ * discovery reads shrank the lane. A slot that asks what a read already in flight is answering now
+ * joins it: one connection checkout answers all of them.
+ *
+ * Only the discovery reads are shared. The claim stays `claimWork`'s guarded statement (§19, invariant
+ * 24), so a shared list can at most cost a declined ask, never a second lease on one item. Nothing is
+ * kept once a read settles — the next take reads afresh, so work enqueued since is never hidden — and
+ * a read that failed is dropped with it, so the next take asks again rather than inheriting the error.
+ */
+const claimReadsInFlight = new Map<string, Promise<unknown>>();
+export function sharedClaimRead<T>(key: string, read: () => Promise<T>): Promise<T> {
+  const inFlight = claimReadsInFlight.get(key);
+  if (inFlight) return inFlight as Promise<T>;
+  const started = read();
+  claimReadsInFlight.set(key, started);
+  const forget = () => {
+    if (claimReadsInFlight.get(key) === started) claimReadsInFlight.delete(key);
+  };
+  started.then(forget, forget);
+  return started;
+}
+
+/** How many claim-discovery reads are in flight now (tests). */
+export function claimReadsPending(): number {
+  return claimReadsInFlight.size;
+}
+
 /** The work types with at least one claimable row in these projects. */
-async function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+export function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
+  return sharedClaimRead(`types|${projectIds.join(',')}`, () => readWaitingTypes(projectIds));
+}
+
+async function readWaitingTypes(projectIds: string[]): Promise<Map<string, number>> {
   const now = queueNow();
   const rows = await getDb().all<{ work_type: string; top: number | string }>(
     `SELECT work_type, MAX(priority) AS top FROM work_items
@@ -3078,7 +3118,11 @@ export function asksByPriority(
 }
 
 /** Packets holding claimable rows of these types, best priority first, bounded. */
-async function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
+  return sharedClaimRead(`packets|${projectIds.join(',')}|${types.join(',')}`, () => readWaitingPackets(projectIds, types));
+}
+
+async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
   const now = queueNow();
   const tier = await liveGoalWorkItemClause();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
@@ -3170,7 +3214,12 @@ export function packetsByAllocation(packets: readonly { id: string; top: number;
 const ALLOCATED_PACKETS = 5;
 
 /** Packets holding claimable rows of these types, ordered by the decision in force, bounded. */
-async function allocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
+export function allocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
+  const stepped = Object.keys(shifts).sort().map((purpose) => `${purpose}=${shifts[purpose]}`).join(',');
+  return sharedClaimRead(`allocated|${projectIds.join(',')}|${types.join(',')}|${stepped}`, () => readAllocatedPackets(projectIds, types, shifts));
+}
+
+async function readAllocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
   const now = queueNow();
   const rows = await getDb().all<{ orchestration_id: string; project_id: string; top: number | string; oldest: string }>(
     `SELECT orchestration_id, MIN(project_id) AS project_id, MAX(priority) AS top, MIN(available_at) AS oldest FROM work_items
