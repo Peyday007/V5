@@ -11,9 +11,10 @@
  * pass asks is one research owns and one an answer can land on.
  */
 import { describe, expect, it } from 'vitest';
-import { askedField, linkOfField, planFieldsFor, researchFields } from '../server/services/goals/pathResearch.ts';
-import { COLUMN } from '../server/services/cash/answers.ts';
-import { fieldOwner } from '../server/services/cash/card.ts';
+import { askFor, askedField, linkOfField, planFieldsFor, researchFields } from '../server/services/goals/pathResearch.ts';
+import { COLUMN, figureFor } from '../server/services/cash/answers.ts';
+import { evidenceCard, fieldOwner } from '../server/services/cash/card.ts';
+import type { CashOpportunity } from '../server/domain/types.ts';
 import type { PlanReading } from '../server/services/goals/plan.ts';
 
 /**
@@ -51,5 +52,39 @@ describe('path research asks the peak cash out where an answer can land (field-e
     expect(planFieldsFor(priority('requiredCapital'), 'opp_1')).toEqual(['exposure']);
     expect(askedField('requiredCapital')).toBe('exposure');
     expect(askedField('payer')).toBe('payer');
+  });
+});
+
+/*
+ * Finding F4: the recorded blocked openings are mostly ones where nothing goes out before payment — an employer's role
+ * (Bardel Entertainment), a bug bounty (GitHub via HackerOne), a puzzle submission. The ask told research that "an
+ * absence of costs is not zero" and that the peak "cannot be read without" published payment terms, steering it away
+ * from the one answer that settles those cards: 0, with the page showing no upfront cost.
+ */
+describe('the exposure ask admits a sourced zero, and is the question the need carries (F4)', () => {
+  const ask = askFor('exposure')!;
+
+  it('opens with the card question every FIELD:exposure need carries', () => {
+    const card = evidenceCard({ currency: 'USD', peakFundingCents: null } as unknown as CashOpportunity);
+    const task = card.fields.find((f) => f.key === 'exposure')!.task;
+    expect(task).toBe('State the maximum cash out before the money is usable.');
+    expect(ask.startsWith(task)).toBe(true);
+    expect(askFor('requiredCapital')).toBe(ask);
+  });
+
+  it('names a sourced zero as the answer where nothing is paid up front, and does not discourage it', () => {
+    expect(ask).toMatch(/the answer is 0 in the opening’s currency/);
+    expect(ask).toMatch(/quote the page that shows no fee or purchase is required/);
+    expect(ask).not.toMatch(/absence of costs is not zero/i);
+    expect(ask).not.toMatch(/cannot be read without/i);
+    // Payment terms are asked for only where money goes out first.
+    expect(ask).toMatch(/If money does go out first[^.]*published payment terms/);
+  });
+
+  it('a zero answered in the form the ask names lands on the exposure column', () => {
+    for (const answer of ['USD 0 — Bardel publishes no fee to apply.', 'The peak is $0: HackerOne submissions are free.']) {
+      expect(figureFor('exposure', answer, 'USD')).toBe(0);
+    }
+    expect(figureFor('exposure', 'CAD 0 — no entry fee for puzzle submissions.', 'CAD')).toBe(0);
   });
 });

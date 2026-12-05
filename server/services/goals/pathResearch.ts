@@ -212,18 +212,28 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
      * lands on `peak_funding_cents` (answers.ts COLUMN). It was asked as `requiredCapital` — a field Brain *proposes* from
      * the published direct costs (validation.ts) and that has no column — so no research answer could ever reach the
      * exposure, every FIELD:exposure need stayed open, and attemptHistory (keyed on FIELD:<field>) never saw those needs
-     * (ORIGINATED:UNMET_NEED:field-exposure, 85 of 356 openings blocked on it). The wording is the peak-financing measure:
-     * the most negative point of the cumulative cash curve, set by the outflows' timing and the payment terms (Lehmann) —
-     * and without published payment terms the peak cannot be estimated, so the answer says so rather than reading zero.
+     * (ORIGINATED:UNMET_NEED:field-exposure, 85 of 356 openings blocked on it).
+     *
+     * The ask opens with the card's own question verbatim (card.ts `exposure.task`, the text every FIELD:exposure need
+     * carries), so the need and the research put to it are one question. Most openings blocked on it are ones where
+     * nothing goes out before payment — an employment role, a bug bounty, a submission paid on acceptance — and the
+     * answer that settles those is a sourced zero: a published page showing the seller pays nothing to apply, submit or
+     * take part (answers.ts `figureFor` reads "USD 0" as 0 cents). The ask therefore names zero as an answer, sourced
+     * like any other figure, and never asks for payment terms where nothing goes out — the peak is the most negative
+     * point of the cumulative cash curve (Lehmann), and with no outflow there is no negative point to time. Where money
+     * does go out first, the terms that decide when it comes back are what set the peak, so they are asked for then.
+     * A zero must still rest on a source that shows there is no upfront cost; an unsourced zero is not an answer.
      */
     {
       field: 'exposure',
       ask:
-        'State the maximum cash out before the money is usable for one sale or engagement: list each payment that must go out ' +
-        'first (materials or stock, subcontractors, tools, platform or listing fees, acquisition spend) and when it leaves, and ' +
-        'the published payment terms that decide when money comes in (deposit, milestone or progress payments, net days, payout ' +
-        'holds, retention) — each with its source and date — then give the peak as one figure in the opening’s currency. If the ' +
-        'payment terms are not published, say so: the peak cannot be read without them, and an absence of costs is not zero.',
+        'State the maximum cash out before the money is usable. For one sale, engagement, application or submission, find ' +
+        'what the seller must pay before being paid — materials or stock, subcontractors, tools, entry, listing, platform or ' +
+        'application fees, acquisition spend — each with its source and date. If the published terms show nothing is paid ' +
+        'up front (an employer hiring, a bounty or submission paid on acceptance, a free listing), the answer is 0 in the ' +
+        'opening’s currency: quote the page that shows no fee or purchase is required. If money does go out first, say when ' +
+        'it leaves and the published payment terms that decide when money comes back (deposit, milestone or progress payments, ' +
+        'net days, payout holds, retention), then give the peak as one figure in the opening’s currency.',
     },
   ],
   MARKET_VOLUME: [
@@ -274,6 +284,11 @@ export function linkOfField(field: string): ChainLink | null {
   return null;
 }
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
+
+/** The question research is put for a field, or null for a field this pass never asks (pure). */
+export function askFor(field: string): string | null {
+  return ASK_BY_FIELD.get(askedField(field))?.ask ?? null;
+}
 
 /**
  * A field a plan reading may name that research answers under another field: the plan's capital condition
