@@ -25,6 +25,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { delegateToCanonical } from './canonical.mjs';
 
 /** Tokens a command can be run through without changing what it runs. */
 const LAUNCHERS = new Set(['npx', 'pnpm', 'yarn', 'bunx', 'exec', 'time', 'nohup', 'env', 'nice']);
@@ -146,9 +147,11 @@ function refuse(message) {
 }
 
 function main() {
+  // The canonical branch's policy, when this branch did not change it (canonical.mjs).
+  const local = delegateToCanonical('engineering-guard.mjs', { readStdin: true });
   let event;
   try {
-    event = JSON.parse(readFileSync(0, 'utf8'));
+    event = JSON.parse(local?.stdin ?? readFileSync(0, 'utf8'));
   } catch {
     process.exit(0);
   }
