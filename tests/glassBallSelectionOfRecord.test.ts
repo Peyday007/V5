@@ -44,7 +44,7 @@ import { sweepVariables } from '../server/services/goals/reasoning/variables.ts'
 import { buildOperators, type StrategyState } from '../server/services/goals/reconstruction.ts';
 import { evaluateGoalPortfolio } from '../server/services/goals/portfolio.ts';
 import type { ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
-import { NO_POSITIVE_TRANCHE } from '../server/services/goals/allocationReading.ts';
+import { NO_POSITIVE_TRANCHE } from '../server/services/quant/allocation.ts';
 
 const member = (id: string, title = id) => ({ opportunityId: id, title, share: 1 });
 const combo = (ids: Array<[string, string]>, reach: number): PortfolioCombination => ({ members: ids.map(([id, t]) => member(id, t)), reach, settledP10: 100, settledP50: 900, settledP90: 2_000, capitalShort: 0, overSpend: 0 });
@@ -105,7 +105,7 @@ describe('A (wst_a532 shape): an executable ranked strategy is the selection whe
     { id: ccr, title: 'CCR Preparation Resale for Small Community Water Systems', gaps: [] },
     { id: gbp, title: 'GBP Optimization via Paige', gaps: [] },
   ]);
-  const portfolio = portfolioOf(combo([[card, 'Community Card Ad Slot Resale'], [ccr, 'CCR Preparation Resale for Small Community Water Systems']], 0.998), { excluded: [ccr] });
+  const portfolio = portfolioOf(combo([[card, 'Community Card Ad Slot Resale'], [ccr, 'CCR Preparation Resale for Small Community Water Systems']], 0.998));
   // The ranking's head counts the unexecutable card; the executable GBP strategy ranks below it.
   const ranked = [strat('only_o1', 'Only: Community Card Ad Slot Resale', [card]), strat('only_o4', 'Only: GBP Optimization via Paige', [gbp], { sweep: { goalMetShare: 1, settledP50: 1_200, settledP90: 2_400, infeasibleShare: 0, probabilistic: false } })];
   const offers = offerings([[card, 'Maine small businesses', 'community card ad slot'], [ccr, 'small community water systems', 'consumer confidence report preparation'], [gbp, 'Maine small businesses', 'GBP optimization via Paige']]);
