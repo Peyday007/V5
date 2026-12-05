@@ -2703,6 +2703,9 @@ export async function modelOpportunity(
     ? known(1, 'ASSUMPTION', ref, onePayer ? (wonOnce ? 'a reward or grant is won once' : `one named buyer ("${(opportunity.payer ?? '').slice(0, 60)}") is one deal until evidence shows it buys again`) : 'a one-off opening is one deal')
     : estimatedRepeat
       ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead!.deals), `estimated, not established: ${volumeRead!.basis}; swept from 1 deal to the estimate`)
+    : volumeRead?.census
+      // A census is the market's size, an upper bound: never a proven count of buyers reachable and buying in the window.
+      ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; swept from 1 deal to that bound`)
     : volumeRead && volumeFact
       ? known(volumeRead.deals, kindToProvenance(volumeFact).provenance, kindToProvenance(volumeFact).source, volumeRead.basis)
       : unknown(1, MAX_BUYERS_OFFERED, volumeFact
