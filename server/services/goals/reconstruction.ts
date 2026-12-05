@@ -782,6 +782,29 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   };
 }
 
+/**
+ * How many times what remains a figure may stand before it is no plan's reach on
+ * inputs not all established (production baseline, 2026-11-24, independent judge:
+ * "$3,161,954 toward $1,500"). Two orders of magnitude: a plan whose established
+ * inputs carry it there keeps its figure; one that gets there on swept inputs does not.
+ * Read by the plan's figure withholding (`withholdImplausibleFigures`) and QUANT's rebuild.
+ */
+export const IMPLAUSIBLE_MULTIPLE = 100;
+
+/**
+ * Why the reconstruction's strongest plan is implausible, or null: its key is
+ * among the readings the plausibility critic flagged (`Reconstruction.flags`),
+ * or the reading itself carries flags. The one reading of the critic's verdict
+ * the plan's adoption and the committee's QUANT both use. Pure.
+ */
+export function reconstructionImplausibility(r: Pick<Reconstruction, 'flags' | 'best'> | null | undefined): string | null {
+  if (!r?.best) return null;
+  const row = (r.flags ?? []).find((one) => one.key === r.best.key);
+  const flags = row?.flags ?? r.best.implausible ?? [];
+  if (!row && flags.length === 0) return null;
+  return flags.map((x) => `${x.kind}: ${x.detail}`).join('; ') || 'flagged implausible';
+}
+
 /** Every flagged reading, strongest first: what the critic kept out of the conclusion. */
 function flagged(readings: Iterable<VariantReading>, exploration: Exploration | null): Reconstruction['flags'] {
   const rows = new Map<string, Reconstruction['flags'][number]>();

@@ -61,6 +61,7 @@ import type { Need } from '../quant/needs.ts';
 import type { GapKind, PathFact, TransactionPathway } from './pathways.ts';
 import type { PlanReading } from './plan.ts';
 import type { DemandEstimate } from './portfolio.ts';
+import { IMPLAUSIBLE_MULTIPLE, reconstructionImplausibility } from './reconstruction.ts';
 
 export const COMMITTEE_ROLES = ['SKEPTIC', 'INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY'] as const;
 export type CommitteeRole = (typeof COMMITTEE_ROLES)[number];
@@ -264,6 +265,11 @@ export interface CommitteeInput {
     pathwayP10: number | null;
     keptP50: number | null;
     modelChallenge: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean; from?: string } | null;
+    /**
+     * What the plausibility critic found wrong with the reading's own reconstruction
+     * (`reconstructionImplausibility`), when it flagged it. Absent when it did not.
+     */
+    implausible?: string;
   };
   /** FULL for a final commercial plan or a material commitment (`committeeTier`). */
   tier: 'ROUTINE' | 'FULL';
@@ -598,6 +604,22 @@ function quant(input: CommitteeInput): Bench {
       opportunityId: null,
       fact: 'reach',
     });
+  } else if (c.implausible && remaining > 0 && rebuilt.total > remaining * IMPLAUSIBLE_MULTIPLE) {
+    /*
+     * A rebuild that "reaches" the goal is no pass when it is itself past the bound the reading withholds figures at
+     * (`IMPLAUSIBLE_MULTIPLE` × what remains) and the plausibility critic already flagged the same reading's
+     * reconstruction (independent evaluation, 2026-12-05: "83×" its basis, and QUANT passed a $34,742,994 rebuild
+     * against $10,000). Either alone is not enough: a no-capital plan's reconstruction is flagged against $1 of
+     * capital, and an accepted plan on a proven list rebuilds far past its goal with nothing flagged.
+     */
+    b.fail({
+      claim: `the reading's figures toward ${money(remaining, currency)}, which the evidence is rebuilt to ${money(rebuilt.total, currency)}`,
+      evidenceRef: `reconstruction.flags: ${c.implausible.slice(0, 240)}`,
+      why: `the rebuild is ${Math.round(rebuilt.total / remaining)}× what remains, past the ${IMPLAUSIBLE_MULTIPLE}× bound a reading withholds figures at, and the plausibility critic flags the reading's own reconstruction implausible: a rebuild that size confirms nothing, so it does not pass the plan's figures`,
+      critical: true,
+      opportunityId: null,
+      fact: 'reach',
+    });
   } else if (remaining > 0) b.cite(`proven facts alone support ${money(rebuilt.total, currency)} (a proven price × a proven deal count − cost); any larger figure in the reading assumes the rest`);
   // 2. A probability only from evidence: a coverage figure is never one.
   const unestablished = input.evidence.legs.filter((l) => l.scope === 'COUNTED' && (l.demand?.unestablished.length ?? 1) > 0);
@@ -827,7 +849,7 @@ export function committeeLines(c: CommitteeReading): string[] {
  * verdict and sentences are not read — only whether it is a final plan, which
  * sets the tier. Pure.
  */
-export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' | 'acceptance' | 'portfolio' | 'pathways' | 'objective'>): CommitteeInput {
+export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' | 'acceptance' | 'portfolio' | 'pathways' | 'objective' | 'reconstruction'>): CommitteeInput {
   const a = reading.acceptance;
   // A reading built by hand may carry only part of the record: what it lacks is read as nothing, never as favourable.
   const t = reading.target ?? { metricLabel: 'the goal', remainingCents: 0, daysLeft: null, capitalCeilingCents: null, currency: 'USD' };
@@ -855,6 +877,7 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
   const mc = ((pricedJudged ? reading.portfolio?.pricedAssurance : reading.portfolio?.assurance) as { challenge?: { modelChallenge?: { required: boolean; verdict: 'PROCEED' | 'REVISE' | null; due: boolean } } } | null | undefined)?.challenge?.modelChallenge ?? null;
   const legs = [...counted.map((id) => legOf(id, 'COUNTED')), ...presented.map((id) => legOf(id, 'PRESENTED'))];
   const capitalCommitted = legs.filter((l) => l.scope === 'COUNTED').reduce((s, l) => s + (l.demand?.capitalAtStart ?? 0), 0);
+  const implausible = reconstructionImplausibility(reading.reconstruction);
   return {
     evidence: {
       goalId: reading.goalId,
@@ -876,6 +899,8 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
       pathwayP10: leading?.net ? leading.net.p10 : null,
       keptP50: (pricedJudged ? reading.portfolio?.pricedBest?.keptP50 : best?.keptP50) ?? null,
       modelChallenge: mc ? { required: !!mc.required, verdict: mc.verdict ?? null, due: !!mc.due, from: pricedJudged ? 'portfolio.pricedAssurance.challenge.modelChallenge' : 'portfolio.assurance.challenge.modelChallenge' } : null,
+      // Only when flagged, so an unflagged reading's fingerprint is what it was.
+      ...(implausible ? { implausible } : {}),
     },
     tier: committeeTier({ accepted: a?.status === 'ACCEPTED', targetMet: a?.probability?.basis === 'TARGET_MET', capitalCommitted, remaining }),
   };

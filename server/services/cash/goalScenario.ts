@@ -2478,7 +2478,7 @@ export async function modelOpportunity(
     // Read as a transaction against this opening: who pays whom, for what, and which way the money runs relative to Brain (Task E, 2026-11-24).
     const reading = priceFact && typeof priceFact.value === 'string' ? readPriceEvidence(priceFact.value, opportunity) : null;
     if (reading && !reading.counts) {
-      const lead = reading.direction === 'PAYOUT' ? 'not a price' : reading.direction === 'OFF_MARKET' ? "not these buyers' price" : reading.direction === 'NO_EXCHANGE_SHOWN' ? 'not shown to be a purchase' : "not this buyer's price for this deliverable";
+      const lead = reading.direction === 'PAYOUT' ? 'not a price' : reading.direction === 'AGGREGATE_VALUE' ? 'not a price per sale' : reading.direction === 'OFF_MARKET' ? "not these buyers' price" : reading.direction === 'NO_EXCHANGE_SHOWN' ? 'not shown to be a purchase' : "not this buyer's price for this deliverable";
       price = { ...price, value: null, low: price.low ?? price.value, high: price.high ?? price.value, provenance: 'UNKNOWN', note: `${lead}: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established` };
     }
   } else {

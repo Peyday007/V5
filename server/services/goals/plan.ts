@@ -113,7 +113,7 @@ import { diagnoseGoalResearch, diagnosisInstructions, recentGoalRounds, type Res
 import type { EvidenceTier } from '../../domain/quant.ts';
 import { namesABuyerPopulation } from '../../domain/industry.ts';
 import { LEG_LABEL, legFeasibility, readPathways, requiredStructures, type BrainCapabilities, type GoalStructures, type LegFeasibility, type PathwayReading, type TransactionPathway } from './pathways.ts';
-import { MATERIAL_P50, MATERIAL_REACH, reconstructPlan, type Factor, type Reconstruction, type StrategyChange, type VariantReading } from './reconstruction.ts';
+import { IMPLAUSIBLE_MULTIPLE, MATERIAL_P50, MATERIAL_REACH, reconstructPlan, reconstructionImplausibility, type Factor, type Reconstruction, type StrategyChange, type VariantReading } from './reconstruction.ts';
 import { recordEvent } from '../../repos/events.ts';
 import { sharedEvaluator } from './reasoning/evaluatorPool.ts';
 import { inventDirections, inventEnabled } from './reasoning/invent.ts';
@@ -3903,10 +3903,7 @@ const moneyOf = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
  * or the reading itself carries flags.
  */
 function implausibility(r: Reconstruction): string | null {
-  const row = (r.flags ?? []).find((one) => one.key === r.best.key);
-  const flags = row?.flags ?? r.best.implausible ?? [];
-  if (!row && flags.length === 0) return null;
-  return flags.map((x) => `${x.kind}: ${x.detail}`).join('; ') || 'flagged implausible';
+  return reconstructionImplausibility(r);
 }
 
 /**
@@ -5048,13 +5045,8 @@ export function missingTransactionStages(steps: readonly Pick<PlanStep, 'stage' 
   return out;
 }
 
-/**
- * How many times what remains a figure may stand before it is no plan's reach on
- * inputs not all established (production baseline, 2026-11-24, independent judge:
- * "$3,161,954 toward $1,500"). Two orders of magnitude: a plan whose established
- * inputs carry it there keeps its figure; one that gets there on swept inputs does not.
- */
-export const IMPLAUSIBLE_MULTIPLE = 100;
+/** How many times what remains a figure may stand (`IMPLAUSIBLE_MULTIPLE`, reconstruction.ts, which owns the critic's bounds). */
+export { IMPLAUSIBLE_MULTIPLE };
 
 /** Money figures in a text, withheld: a flag says what is wrong without presenting the figure it doubts. Pure. */
 export function withoutFigures(text: string): string {
