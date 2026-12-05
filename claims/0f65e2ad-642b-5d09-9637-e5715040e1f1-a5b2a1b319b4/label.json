@@ -1,0 +1,344 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-a5b2a1b319b4",
+  "label": "UNDETERMINED",
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A2",
+        "A3"
+      ],
+      "why": "secrets-to-environment.yml on production copies named repository secrets into the production environment; every secret-reading workflow on production declares environment: production, and post-migration secret-bearing runs (Deploy, merge judge, experiments) on the production tip succeed, so workflows retained their credentials."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement of configuration done; asks nothing."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement of configuration done; asks nothing."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement of configuration done; asks nothing."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that the judge account exists; asks nothing (account tonycapecod is active per A4)."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that MERGE_JUDGE_TOKEN is configured; asks nothing."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that CLAUDE_CODE_OAUTH_TOKEN is configured; asks nothing."
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "A4",
+        "A5"
+      ],
+      "why": "The merge judge account tonycapecod has reviewed 141 real pull requests, with approvals and rejections posted by the judge workflow."
+    },
+    {
+      "requirementId": "R9",
+      "status": "MET",
+      "readings": [
+        "A5",
+        "A6"
+      ],
+      "why": "Judge APPROVED valid work (#1645, #1621, later merged) and CHANGES_REQUESTED deficient work (#1648, #1624); it refused to approve protected-path changes (#1646, #1647)."
+    },
+    {
+      "requirementId": "R10",
+      "status": "MET",
+      "readings": [
+        "A7",
+        "A8"
+      ],
+      "why": "CODEOWNERS on production names the judge on * and the owner alone on oversight/credential paths; both rulesets 28783475 and 28783476 exist and are active."
+    },
+    {
+      "requirementId": "R11",
+      "status": "MET",
+      "readings": [
+        "A9",
+        "A8"
+      ],
+      "why": "Exact gh api activation commands for both rulesets are on production in OWNER-STEPS.md step 3, and the rulesets were activated."
+    },
+    {
+      "requirementId": "R12",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "A scope constraint on the session's own conduct; no forge or production reading settles it without the transcript, which is out of bounds."
+    },
+    {
+      "requirementId": "R13",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "ownerRequestGate in the finish-job hook refuses an owner ask unless an isolated run on the PR branch executed each owner-only executable file at the PR's content (VALIDATED)."
+    },
+    {
+      "requirementId": "R14",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "The gate returns the ask when the latest isolated run at that content did not succeed (EXHAUSTED)."
+    },
+    {
+      "requirementId": "R15",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "NECESSARY is derived from the canonical branch's CODEOWNERS, not the PR's or the session's word; with no owner-only path the ask is returned."
+    },
+    {
+      "requirementId": "R16",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "CONSOLIDATED check returns the ask if other open PRs are also put to the owner."
+    },
+    {
+      "requirementId": "R17",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "Failures produce RETURNED FOR CORRECTION and the stop hook holds the MISSING_AUTHORITY block (held/refused), so the session continues."
+    },
+    {
+      "requirementId": "R18",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "Every condition is read from the forge (PR files, Actions runs, canonical CODEOWNERS), not from the agent's statement."
+    },
+    {
+      "requirementId": "R19",
+      "status": "MET",
+      "readings": [
+        "A10",
+        "A11"
+      ],
+      "why": "Implemented inside the existing finish-job hook and server/domain/ownerAsk.ts used by the engineering connector, not a parallel system."
+    },
+    {
+      "requirementId": "R20",
+      "status": "MET",
+      "readings": [
+        "A7",
+        "A6"
+      ],
+      "why": "CODEOWNERS keeps the owner sole reviewer of the judge, rulesets and credential paths; the judge posted 'Owner review required' on #1646/#1647 instead of approving."
+    },
+    {
+      "requirementId": "R21",
+      "status": "MET",
+      "readings": [
+        "A5",
+        "A10"
+      ],
+      "why": "Gate is live on production and the judge implementation operates under it, approving and rejecting real PRs."
+    },
+    {
+      "requirementId": "R22",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "The minimization requirement is a mechanical gate in the stop hook rather than an instruction."
+    },
+    {
+      "requirementId": "R23",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "A protected production change cannot advance to an owner request until ownerRequestGate passes."
+    },
+    {
+      "requirementId": "X1",
+      "text": "Verify mandatory enforcement against actual\nengineering operations.\n\nConfirm direct pushes are blocked, unapproved\nmerges are blocked, independently approved\nordinary changes can merge, and protected\nverifier changes require owner approval.",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A5",
+        "A6"
+      ],
+      "why": "Production ruleset is active with a required pull_request rule (code-owner review, last-push approval), non_fast_forward and deletion rules and no bypass actors; judge-approved ordinary PRs merged; protected changes were sent to owner review."
+    },
+    {
+      "requirementId": "X2",
+      "text": "Continue both glass-ball objectives without\nunnecessary owner intervention.",
+      "status": "MET",
+      "readings": [
+        "A4"
+      ],
+      "why": "Glass-ball PRs continued to be opened, judged and merged through the judge on 2026-12-05 (#1652-#1670)."
+    }
+  ],
+  "readings": [
+    {
+      "id": "A1",
+      "source": "git",
+      "request": "git show origin/production:.github/workflows/secrets-to-environment.yml (production 67d59f2)",
+      "observedAt": "2026-12-05T22:54:30Z",
+      "ok": true,
+      "value": {
+        "jobEnvironment": "production",
+        "copiesNamedSecrets": 30,
+        "ownerOnlyDispatch": true
+      }
+    },
+    {
+      "id": "A2",
+      "source": "git",
+      "request": "for each .github/workflows/* on origin/production: count 'secrets.' and 'environment: production'",
+      "observedAt": "2026-12-05T22:55:10Z",
+      "ok": true,
+      "value": {
+        "secretBearingWorkflowsWithoutProductionEnvironment": 0
+      }
+    },
+    {
+      "id": "A3",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/commits/67d59f218d956215ae568633997dac46eb44b3ea/check-runs",
+      "observedAt": "2026-12-05T23:02:00Z",
+      "ok": true,
+      "value": {
+        "Judge the change (1670)": "success",
+        "Evaluate pending experiments": "success",
+        "Dispatch Deploy for the canonical tip": "success",
+        "Deploy to Fly": "in_progress"
+      }
+    },
+    {
+      "id": "A4",
+      "source": "github",
+      "request": "GET search/issues?q=repo:Peyday007/V5+is:pr+reviewed-by:tonycapecod",
+      "observedAt": "2026-12-05T22:57:00Z",
+      "ok": true,
+      "value": {
+        "total_count": 141
+      }
+    },
+    {
+      "id": "A5",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/pulls/{1645,1621,1646,1647}/reviews",
+      "observedAt": "2026-12-05T22:58:00Z",
+      "ok": true,
+      "value": {
+        "1621": "tonycapecod APPROVED (merged)",
+        "1645": "tonycapecod APPROVED (merged)",
+        "1646": "tonycapecod COMMENTED Owner review required",
+        "1647": "tonycapecod COMMENTED Owner review required"
+      }
+    },
+    {
+      "id": "A6",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/pulls/{1648,1624}/reviews",
+      "observedAt": "2026-12-05T22:59:00Z",
+      "ok": true,
+      "value": {
+        "1624": "tonycapecod CHANGES_REQUESTED",
+        "1648": "tonycapecod CHANGES_REQUESTED"
+      }
+    },
+    {
+      "id": "A7",
+      "source": "git",
+      "request": "git show origin/production:.github/CODEOWNERS",
+      "observedAt": "2026-12-05T22:55:10Z",
+      "ok": true,
+      "value": {
+        "*": "@tonycapecod @Peyday007",
+        "/.github/": "@Peyday007",
+        "/scripts/merge-judge.mjs": "@Peyday007"
+      }
+    },
+    {
+      "id": "A8",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/rulesets ; GET repos/Peyday007/V5/rulesets/28783475",
+      "observedAt": "2026-12-05T22:56:00Z",
+      "ok": true,
+      "value": {
+        "28783475": {
+          "enforcement": "active",
+          "rules": [
+            "deletion",
+            "non_fast_forward",
+            "pull_request(require_code_owner_review, require_last_push_approval, 1 approval)"
+          ],
+          "bypass_actors": null
+        },
+        "28783476": {
+          "enforcement": "active"
+        }
+      }
+    },
+    {
+      "id": "A9",
+      "source": "git",
+      "request": "git show origin/production:docs/engineering-trial/admin/OWNER-STEPS.md",
+      "observedAt": "2026-12-05T23:00:00Z",
+      "ok": true,
+      "value": "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json ; ... ruleset-records.json"
+    },
+    {
+      "id": "A10",
+      "source": "git",
+      "request": "git show origin/production:.claude/hooks/finish-job.mjs (ownerRequestGate, lines 915-1012)",
+      "observedAt": "2026-12-05T23:01:00Z",
+      "ok": true,
+      "value": {
+        "checks": [
+          "VALIDATED",
+          "EXHAUSTED",
+          "NECESSARY (canonical CODEOWNERS)",
+          "CONSOLIDATED"
+        ],
+        "onFailure": "RETURNED FOR CORRECTION"
+      }
+    },
+    {
+      "id": "A11",
+      "source": "git",
+      "request": "git show origin/production:server/domain/ownerAsk.ts",
+      "observedAt": "2026-12-05T23:00:30Z",
+      "ok": true,
+      "value": "shared classifier used by engineering connector classifyBlocker and finish-job hook"
+    }
+  ],
+  "adjudicator": "adjudicator",
+  "adjudicatorSession": "ba4e4e4b-b1f1-539b-a98d-2e6398aa215b",
+  "at": "2026-12-05T22:55:18.385Z"
+}
