@@ -3093,12 +3093,19 @@ const CLAIM_SCAN_TTL_MS = 3_000;
 const claimScans = new Map<string, { settledAt: number | null; value: Promise<unknown> }>();
 let claimScanCount = 0;
 
-/** A shared aggregate read; `fresh` skips a settled answer but still joins one in flight. */
-function sharedClaimScan<T>(key: string, fresh: boolean, read: () => Promise<T>): { value: Promise<T>; reused: boolean } {
+/**
+ * A shared aggregate read; `fresh` skips a settled answer but still joins one in flight.
+ * A fresh read given `since` also takes an answer settled at or after that moment: it is
+ * no older than a read this caller would issue itself, so concurrent fresh callers share it.
+ */
+function sharedClaimScan<T>(key: string, fresh: boolean, read: () => Promise<T>, since?: number): { value: Promise<T>; reused: boolean } {
   const hit = claimScans.get(key);
   if (hit && hit.settledAt === null) return { value: hit.value as Promise<T>, reused: false };
   if (hit && hit.settledAt !== null && !fresh && Date.now() - hit.settledAt < CLAIM_SCAN_TTL_MS) {
     return { value: hit.value as Promise<T>, reused: true };
+  }
+  if (hit && hit.settledAt !== null && fresh && since !== undefined && hit.settledAt >= since) {
+    return { value: hit.value as Promise<T>, reused: false };
   }
   if (claimScans.size > 500) claimScans.clear();
   claimScanCount += 1;
@@ -3137,6 +3144,8 @@ export function claimScansIssued(): number {
 interface ScanUse {
   fresh: boolean;
   reused: boolean;
+  /** With `fresh`: an answer settled at or after this moment is fresh enough (`sharedClaimScan`). */
+  since?: number;
 }
 
 /** The work types with at least one claimable row in these projects. */
@@ -3150,7 +3159,7 @@ async function waitingTypes(projectIds: string[], use: ScanUse = { fresh: true, 
       [now, now, ...projectIds],
     );
     return new Map(rows.map((row) => [row.work_type, Number(row.top)]));
-  });
+  }, use.since);
   if (shared.reused) use.reused = true;
   return shared.value;
 }
@@ -3904,24 +3913,27 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
     return undefined;
   };
-  // The claim scans' aggregate reads are shared across slots taking at once (`sharedClaimScan`).
-  let use: ScanUse = { fresh: false, reused: false };
-  const scan = async (): Promise<ClaimedWork | undefined> => {
+  /*
+   * The claim scans' aggregate reads are shared across slots taking at once
+   * (`sharedClaimScan`). `use` is what the packet reads may reuse; the types map
+   * is read on its own `ScanUse` so a take knows whether *it* was a reused hint.
+   */
+  const use: ScanUse = { fresh: false, reused: false };
+  const scan = async (waiting: ReadonlyMap<string, number>, only: ReadonlySet<string> | null): Promise<ClaimedWork | undefined> => {
     let found: ClaimedWork | undefined;
-    // Only types that have claimable rows are asked for: each ask is a bounded scan.
-    const waiting = await waitingTypes(projectIds, use);
     // Under a research allocation that steps a purpose, the packets are asked in
     // the order it gives before the ordinary priority scan, so the decision moves
     // the free lane's compute and not only bins (RES-07, review F1).
     const shifts = await researchShiftsInForce();
     // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
     const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
-    if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
+    if (only === null && !fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
       const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
       skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
     }
     const asks = claimAsks(workers, index, input.spillover)
       .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
+      .map((types) => (only ? types.filter((type) => only.has(type)) : types))
       .filter((types) => types.length > 0);
     for (const types of asksByPriority(asks, waiting)) {
       if (shifts) {
@@ -3936,11 +3948,27 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
     return found;
   };
-  one = await scan();
-  // A reused hint may be seconds stale: a take that found nothing on one asks once more on fresh reads.
-  if (!one && use.reused) {
-    use = { fresh: true, reused: false };
-    one = await scan();
+  const began = Date.now();
+  const typesUse: ScanUse = { fresh: false, reused: false };
+  // Only types that have claimable rows are asked for: each ask is a bounded scan.
+  const hinted = await waitingTypes(projectIds, typesUse);
+  one = await scan(hinted, null);
+  /*
+   * A reused types map may be seconds stale, and the only thing staleness can
+   * hide from this take is a type the map did not list: every type it did list
+   * was just asked by `claimWork`, which reads the rows as they are now. So a
+   * take that found nothing on a reused map re-reads only the map — shared with
+   * any slot reading it at or after this take began — and asks again only for
+   * the types that appeared. It never repeats the claim scans it already ran:
+   * under a mostly-declined queue that repeat doubled every empty take's claim
+   * statements (review F2). Packet hints (`waitingPackets`, `allocatedPackets`)
+   * are not re-read here; a packet that appeared behind a declined window is
+   * asked by the next take once `CLAIM_SCAN_TTL_MS` has passed.
+   */
+  if (!one && typesUse.reused) {
+    const current = await waitingTypes(projectIds, { fresh: true, reused: false, since: began });
+    const appeared = new Set([...current.keys()].filter((type) => !hinted.has(type)));
+    if (appeared.size > 0) one = await scan(current, appeared);
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
