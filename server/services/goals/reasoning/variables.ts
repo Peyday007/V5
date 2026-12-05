@@ -286,6 +286,12 @@ export interface VariableSweep {
   stopped: 'COMPLETE' | 'VARIATIONS' | 'TIME';
   approaches: Array<{ approach: string; evaluated: number; improved: number; best: number }>;
   baseline: FastReading;
+  /**
+   * The selection of record (M4, glass balls 2026-12-05): the plan's held legs alone, read the same way. "As held" names
+   * this, never every opening at once (`baseline`): production wst_5e3a read "as held … reach 100.0%" for every opening
+   * at current terms beside a held plan of one leg. Absent when the sweep was given no selection.
+   */
+  held?: FastReading | null;
   greedy: FastReading;
   bestSupported: Strategy | null;
   bestMathematical: Strategy | null;
@@ -314,6 +320,20 @@ export interface SweepContext {
   /** The outreach a day the plan starts with. */
   contactsPerDay: ModelInput;
   limits: { beforeProof: number | null; perWeek: number | null; capitalCeiling: number | null };
+  /** The selection of record's legs (`resolveSelection`): the plan as held. */
+  held?: readonly string[] | null;
+  /**
+   * The legs that can be executed (every link of their pathway supported): a strategy is `supported` only when it sells
+   * from these alone. Production wst_a532: the "strongest supported" sold from cop_19049af, a leg the allocator refused and
+   * no plan held. Absent, a strategy is supported on its decision levels alone, as before.
+   */
+  executable?: readonly string[] | null;
+  /**
+   * What the plan itself grades not established, per opening (`DemandEstimate.unestablished`): a condition is SUPPORTED
+   * only where the plan grades every in-scope input established (production: reply, close and market graded SUPPORTED
+   * while the plan listed each "not established").
+   */
+  unestablished?: ReadonlyMap<string, readonly string[]> | null;
   maxMs?: number;
   maxVariations?: number;
   now?: () => number;
@@ -853,13 +873,16 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   const assumptionsOf = (levels: number[]) => variables.flatMap((v, i) => (levels[i] && v.levels[levels[i]!]!.assumed ? [v.levels[levels[i]!]!.label] : []));
   const assumedCount = (levels: number[]) => levels.reduce((n, l, i) => n + (l && variables[i]!.levels[l]!.assumed ? 1 : 0), 0);
 
+  const executable = ctx.executable ? new Set(ctx.executable) : null;
+  /** Every leg a plan sells from (agreed money and refused rows aside) is executable, or no executable set was given. */
+  const sellsFromExecutable = (rows: readonly Compiled[]) => !executable || rows.every((r) => r.kind === 'AGREED' || r.refused || executable.has(r.id.split('~')[0]!));
   const evalLevels = (levels: number[], approach: string): (Strategy & { sigHash: number }) | null => {
     const f = finish(levels);
     if (!f) return null;
     const reading = fastReading(f.rows, f.L, f.committed);
     const challenged = fastReading(f.rows, f.L, f.committed, challengeAdj);
     const n = assumedCount(levels);
-    return { approach, levels: [...levels], conditions: {}, reading, challenged, score: fastScore(reading, challenged, n, ctx.remaining), supported: n === 0, assumptions: [], label: '', sigHash: hash(f.sig) };
+    return { approach, levels: [...levels], conditions: {}, reading, challenged, score: fastScore(reading, challenged, n, ctx.remaining), supported: n === 0 && sellsFromExecutable(f.rows), assumptions: [], label: '', sigHash: hash(f.sig) };
   };
   const materialize = (s: Strategy): Strategy => ({ ...s, label: s.label || labelOf(s.levels), assumptions: s.assumptions.length ? s.assumptions : assumptionsOf(s.levels) });
 
@@ -922,6 +945,15 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
 
   const zero = variables.map(() => 0);
   const baseline = read(zero, 'BASELINE')!;
+  // The selection of record at current terms: its legs alone (and agreed money, which is held whatever the plan).
+  const heldIds = ctx.held && ctx.held.length > 0 ? new Set(ctx.held.map((id) => id.split('~')[0]!)) : null;
+  const heldReading = (() => {
+    if (!heldIds) return null;
+    const f = finish(zero);
+    if (!f) return null;
+    const rows = f.rows.filter((r) => r.kind === 'AGREED' || heldIds.has(r.id.split('~')[0]!));
+    return rows.length > 0 ? fastReading(rows, f.L, f.committed) : null;
+  })();
   // §99's plan in the variable space: each of its changes matched to the level that makes it.
   const greedyLevels = variables.map((v) => {
     const idx = v.levels.findIndex((l, j) => j > 0 && l.transforms.length > 0 && l.transforms.every((t) => t.op === 'OPERATOR' && !t.target && ctx.greedy.changes.some((c) => (c.op ? c.op === t.key : t.key.endsWith(`:${c.label}`) || t.key.split(':')[1] === c.label))));
@@ -1138,6 +1170,30 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
       const ratios = xs.map((o) => (isEstablished(o[key] as ModelInput) ? evidenceMultiple(o[key] as ModelInput, inverse(c)) : 1));
       return ratios.length ? Math.min(...ratios) : 1;
     };
+    /*
+     * A condition is inside evidence only where every in-scope input is established — by the input itself and by the plan's
+     * own grading (`ctx.unestablished`). A needed multiple of ×1 sat "inside" an unestablished range's ×1 top, so reply,
+     * close and market read SUPPORTED while the plan listed each "not established" (production wst_a532, 2026-12-05).
+     */
+    const PLAN_NAME: Partial<Record<Condition['field'], string>> = {
+      respond: 'reply rate',
+      close: 'close rate',
+      volume: 'deals the market can take',
+      price: 'price',
+      directCost: 'direct cost',
+      daysToCash: 'days to usable cash',
+      contacts: 'outreach a day',
+    };
+    const established = (c: Condition): boolean => {
+      if (c.field === 'days') return true;
+      const rows = af.rows.filter((r) => r.kind !== 'AGREED');
+      const named = PLAN_NAME[c.field];
+      const xs = ctx.base.openings.filter((o) => o.agreedValue === 0 && rows.some((r) => r.id === o.opportunity.id) && (c.scope === 'ALL' || o.opportunity.id === c.scope));
+      const planGrades = (id: string) => !named || !(ctx.unestablished?.get(id.split('~')[0]!) ?? []).includes(named);
+      if (c.field === 'contacts') return isEstablished(ctx.contactsPerDay) && xs.every((o) => planGrades(o.opportunity.id));
+      if (xs.length === 0) return false;
+      return xs.every((o) => isEstablished(o[c.field as keyof ModelledOpportunity] as ModelInput) && planGrades(o.opportunity.id));
+    };
     for (const c of globalConds) {
       const at = (m: number) => {
         conditionReads++;
@@ -1157,7 +1213,7 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
         needed = b;
       }
       const top = evidencedTop(c);
-      requirements.push({ condition: c.key, family: c.family, needed, evidencedTop: top, inEvidence: needed !== null && needed <= top + 1e-9 });
+      requirements.push({ condition: c.key, family: c.family, needed, evidencedTop: top, inEvidence: needed !== null && needed <= top + 1e-9 && established(c) });
     }
     // Per-opening conditions: the swing between the bottom and top of each evidenced range.
     for (const c of conditions.filter((x) => x.scope !== 'ALL')) {
@@ -1222,8 +1278,10 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
   const stopped: VariableSweep['stopped'] = variations >= maxVar ? 'VARIATIONS' : timeCut ? 'TIME' : 'COMPLETE';
   const sentence =
     `${variations.toLocaleString('en-US')} variation(s) of ${variables.length} decision variable(s) (space ${space.toLocaleString('en-US')}) and ${conditions.length} condition(s), ${equivalent.toLocaleString('en-US')} equivalent combination(s) not re-read; ` +
-    `fast reading: as held mean ${money(baseline.reading.mean)}, reach ${pct(baseline.reading.reach)}; §99's plan ${money(greedy.reading.mean)}, ${pct(greedy.reading.reach)}; ` +
-    `strongest supported ${bestSupported ? `${money(bestSupported.reading.mean)}, ${pct(bestSupported.reading.reach)} (${bestSupported.label})` : 'none'}; ` +
+    (heldIds
+      ? `fast reading: as held (the plan's ${heldIds.size} selected leg(s)) ${heldReading ? `mean ${money(heldReading.mean)}, reach ${pct(heldReading.reach)}` : 'not read: none of its legs is among the openings swept'}; every opening swept at current terms mean ${money(baseline.reading.mean)}, reach ${pct(baseline.reading.reach)}; §99's plan ${money(greedy.reading.mean)}, ${pct(greedy.reading.reach)}; `
+      : `fast reading: as held mean ${money(baseline.reading.mean)}, reach ${pct(baseline.reading.reach)}; §99's plan ${money(greedy.reading.mean)}, ${pct(greedy.reading.reach)}; `) +
+    `strongest supported${executable ? ' (executable legs only)' : ''} ${bestSupported ? `${money(bestSupported.reading.mean)}, ${pct(bestSupported.reading.reach)} (${bestSupported.label})` : 'none'}; ` +
     `strongest overall (fast ranking, before the engine) ${bestDecision ? `${money(bestDecision.reading.mean)}, ${pct(bestDecision.reading.reach)}, ${bestDecision.assumptions.length} assumption(s)` : 'none'}; ` +
     `${bottleneck.toLowerCase()} binds; ${requirements.filter((r) => r.inEvidence).length}/${requirements.length} condition(s) could carry the requirement inside evidence.`;
   return {
@@ -1240,6 +1298,7 @@ export async function sweepVariables(ctx: SweepContext): Promise<VariableSweep> 
     stopped,
     approaches: [...yieldOf.entries()].map(([approach, y]) => ({ approach, ...y })),
     baseline: baseline.reading,
+    ...(heldIds ? { held: heldReading } : {}),
     greedy: greedy.reading,
     bestSupported,
     bestMathematical,
