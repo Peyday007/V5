@@ -906,19 +906,26 @@ export const GAP_LABEL: Record<GapKind, string> = {
  */
 export const LEG_REQUIREMENTS = ['MECHANISM', 'ACQUISITION', 'OFFER', 'FULFILMENT', 'PAYMENT'] as const;
 export type LegRequirement = (typeof LEG_REQUIREMENTS)[number];
+/**
+ * What a leg can lack: a structural requirement, or — read from the quant allocation rather than the leg's own
+ * pathway — a tranche worth running at all (`POSITIVE_VALUE`: the allocator excluded it, "no tranche has positive
+ * pessimistic value"). Not a structural requirement, so a leg with no pathway is not said to lack it.
+ */
+export type LegLack = LegRequirement | 'POSITIVE_VALUE';
 
-export const LEG_LABEL: Record<LegRequirement, string> = {
+export const LEG_LABEL: Record<LegLack, string> = {
   MECHANISM: 'a real purchase by a valid buyer population at an evidenced volume',
   ACQUISITION: 'a reachable channel to a named buyer',
   OFFER: 'a specific offer at an established price',
   FULFILMENT: 'a named fulfiller or a Brain capability',
   PAYMENT: 'cash that is shown to settle before the deadline',
+  POSITIVE_VALUE: 'a tranche with positive pessimistic value (the allocator excluded it)',
 };
 
 export interface LegFeasibility {
   opportunityId: string;
-  /** What is structurally missing; empty means the leg is supported. */
-  lacks: LegRequirement[];
+  /** What is missing; empty means the leg is supported. */
+  lacks: LegLack[];
   /** Permissions and providers not yet granted: never structural, named as the blocker. */
   permissions: string[];
   supported: boolean;

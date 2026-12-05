@@ -10,7 +10,8 @@
 import { describe, expect, it } from 'vitest';
 import { allocate, NO_POSITIVE_TRANCHE } from '../server/services/quant/allocation.ts';
 import { allocationSummary } from '../server/services/goals/allocationReading.ts';
-import { allocatorExcluded, judgeAcceptance, type StrategyReading } from '../server/services/goals/plan.ts';
+import { allocatorExcluded, judgeAcceptance, legsOf, type StrategyReading } from '../server/services/goals/plan.ts';
+import type { PathwayReading } from '../server/services/goals/pathways.ts';
 import type { GoalPortfolio } from '../server/services/goals/portfolio.ts';
 
 const EXCLUDED = 'cop_257f5b63';
@@ -115,5 +116,81 @@ describe('judgeAcceptance: a combination member the allocator excluded is broken
     });
     expect(a.candidate?.source).toBe('QUANT_PORTFOLIO');
     expect(a.candidate?.reach).toBe(0.95);
+  });
+});
+
+/*
+ * Production wst_a5329340d2314da7b898 (plan read 2026-12-05T04:17Z): the candidate was the priced combination the
+ * plan held (QUANT_PORTFOLIO, judged on its own COVERAGE basis because the best combination counted an unpriced member),
+ * and the allocation of the same pass listed cop_257f5b63 "no tranche has positive pessimistic value". The exclusion
+ * reached `unsupported`, but no shortfall named it — it lived only in the chain-incomplete branch, which a coverage
+ * reading never reaches — and `legs[]` read the excluded leg "lacks nothing, supported".
+ */
+describe('production shape: the priced QUANT_PORTFOLIO candidate on coverage, with the allocation of the same pass', () => {
+  const UNPRICED = 'cop_unpriced';
+  const OTHER = 'cop_aa5ab4c3';
+  const tranche = { units: 1, capitalPerUnit: 0, ownerHoursPerUnit: 0, daysToCash: 5 };
+  const result = allocate({
+    opportunities: [
+      { id: OTHER, title: 'other', tranches: [{ ...tranche, netPerUnit: { low: 3_000, high: 4_000 } }] },
+      { id: EXCLUDED, title: 'excluded', tranches: [{ ...tranche, netPerUnit: { low: -200, high: 900 } }] },
+    ],
+    target: 5_000,
+    horizonDays: 30,
+    startingCapital: 10_000,
+    ownerHours: null,
+  });
+  const allocation = allocationSummary({ result, unmodelled: [], unit: 'MAJOR' });
+  const member = (id: string) => ({ opportunityId: id, title: id, share: 1 });
+  const priced = { members: [member(OTHER), member(EXCLUDED)], reach: 0.998, settledP10: 1, settledP50: 4_750, settledP90: 9_000, capitalShort: 0, overSpend: 0 };
+  const held: GoalPortfolio = {
+    ...portfolio([UNPRICED, OTHER, EXCLUDED], []),
+    demand: [{ opportunityId: UNPRICED, title: UNPRICED, unestablished: ['price'], justified: false } as unknown as GoalPortfolio['demand'][number]],
+    pricedBest: priced,
+    pricedBasis: 'COVERAGE',
+    pricedAssurance: { status: 'RANGE', claimsAtLeast90: false, range: null, coverage: 0.998, validationProblems: [], tailSettledP10: null, sample: null, reason: 'samples are not evidence-backed' } as unknown as GoalPortfolio['pricedAssurance'],
+    allocation,
+  };
+  const pathways = {
+    portfolio: { leading: null },
+    pathways: [
+      { opportunityId: OTHER, title: 'Community Card Ad Slot Resale', gaps: ['NO_CHANNEL', 'NO_SUPPLIER'], permissionsMissing: [] },
+      { opportunityId: EXCLUDED, title: 'CCR Preparation Resale', gaps: [], permissionsMissing: ['CONTACT_BUYER'] },
+    ],
+  } as unknown as PathwayReading;
+  const read = () =>
+    judgeAcceptance({
+      achieved: false,
+      chosen: null,
+      portfolio: held,
+      measuredChance: null,
+      considered: [UNPRICED, OTHER, EXCLUDED].map((opportunityId) => ({ opportunityId, missing: [] as never[] })),
+      pathways,
+      required: null,
+    });
+
+  it('the allocation of the same pass excludes the leg', () => {
+    expect([...allocatorExcluded(held)]).toEqual([EXCLUDED]);
+  });
+
+  it('holds the priced combination, names the exclusion as a shortfall, and counts the leg neither supported nor executable', () => {
+    const a = read();
+    expect(a.candidate?.source).toBe('QUANT_PORTFOLIO');
+    expect(a.candidate?.opportunityIds).toEqual([OTHER, EXCLUDED]);
+    expect(a.shortfalls.join(' ')).toMatch(/coverage of assumed inputs/);
+    expect(a.shortfalls.join(' ')).toContain(`${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
+    expect(a.candidate?.unsupported).toContain(EXCLUDED);
+    expect(a.candidate?.reach).toBeNull();
+    const leg = a.legs?.find((l) => l.opportunityId === EXCLUDED);
+    expect(leg?.supported).toBe(false);
+    expect(leg?.lacks).toContain('POSITIVE_VALUE');
+    expect(leg?.permissions).toEqual(['CONTACT_BUYER']);
+    expect(a.status).not.toBe('ACCEPTED');
+  });
+
+  it('every leg reading of the plan reads the exclusion (legsOf)', () => {
+    const legs = legsOf([OTHER, EXCLUDED], pathways.pathways, held);
+    expect(legs?.find((l) => l.opportunityId === EXCLUDED)).toMatchObject({ supported: false, lacks: ['POSITIVE_VALUE'] });
+    expect(legsOf([EXCLUDED], pathways.pathways, { demand: [] })?.[0]?.supported).toBe(true);
   });
 });

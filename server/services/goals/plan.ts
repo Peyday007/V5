@@ -1651,12 +1651,21 @@ export function pathwayLabel(members: readonly string[], pathways: ReadonlyArray
 export function legsOf(
   ids: readonly string[],
   pathways: ReadonlyArray<Pick<TransactionPathway, 'opportunityId' | 'gaps' | 'permissionsMissing'>> | null | undefined,
-  portfolio: Pick<GoalPortfolio, 'demand'> | null | undefined,
+  portfolio: (Pick<GoalPortfolio, 'demand'> & Partial<Pick<GoalPortfolio, 'allocation'>>) | null | undefined,
 ): LegFeasibility[] | null {
   if (!pathways) return null;
   const by = new Map(pathways.map((p) => [p.opportunityId, p]));
   const unpriced = (id: string) => !!(portfolio?.demand ?? []).find((d) => d.opportunityId === id)?.unestablished.includes('price');
-  return [...new Set(ids)].map((id) => legFeasibility(id, by.get(id), !unpriced(id)));
+  /*
+   * A leg the portfolio's own allocation excluded on value is not executable, whatever its pathway lacks (production
+   * wst_a5329340d2314da7b898, 2026-12-05: cop_257f5b63 read "lacks nothing, supported" beside the allocator's "no tranche
+   * has positive pessimistic value", and its reach was reported as the supported reach).
+   */
+  const excluded = allocatorExcluded(portfolio);
+  return [...new Set(ids)].map((id) => {
+    const leg = legFeasibility(id, by.get(id), !unpriced(id));
+    return excluded.has(id) ? { ...leg, lacks: [...leg.lacks, 'POSITIVE_VALUE'], supported: false } : leg;
+  });
 }
 
 /** What the unsupported legs lack, in words, each leg by title. Pure. */
@@ -1699,7 +1708,7 @@ export function withoutUntransactableReach(
  * because no tranche of theirs has positive pessimistic value. Read from the allocation summary the portfolio carries
  * (`allocationSummary`'s `notRun`); a portfolio without one excludes nothing. Pure.
  */
-export function allocatorExcluded(portfolio: Pick<GoalPortfolio, 'allocation'> | null | undefined): Set<string> {
+export function allocatorExcluded(portfolio: Partial<Pick<GoalPortfolio, 'allocation'>> | null | undefined): Set<string> {
   const notRun = (portfolio?.allocation as { notRun?: unknown } | null | undefined)?.notRun;
   if (!Array.isArray(notRun)) return new Set();
   return new Set(
@@ -1961,6 +1970,16 @@ export function judgeAcceptance(input: {
   } else {
     shortfalls.push('no combination of the openings held can run inside the limits');
   }
+  /*
+   * The allocator's exclusion is stated whichever shortfall the chain above stopped at (production
+   * wst_a5329340d2314da7b898, 2026-12-05): it lived only in the chain-incomplete branch, which a combination on
+   * coverage or with an unpriced member never reaches, so the plan held a leg the allocator refused with no word of it.
+   */
+  const excludedNamed = [...new Set([...judgedIds, ...(candidate?.opportunityIds ?? [])])]
+    .filter((id) => excludedByAllocator.has(id))
+    .map((id) => `${id}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`)
+    .filter((line) => !shortfalls.some((one) => one.includes(line)));
+  if (excludedNamed.length > 0) shortfalls.push(`the plan counts legs the allocator refused to run: ${excludedNamed.slice(0, 4).join('; ')}`);
   // 3. This Brain's own record.
   const m = input.measuredChance;
   const chosenLegs = input.chosen ? judge([...input.chosen.opportunityIds, ...(input.chosen.arrangementIds ?? [])]) : null;
