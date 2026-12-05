@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditIntent, currentVersion, headerOf, judgeClaim, nextIntentVersion, refereeVerdict, type Claim, type EvidenceKind, type IntentHeader, type OwnerIntent } from '../server/domain/instructionFidelity.ts';
 import { runCorpus } from '../server/domain/instructionFidelityCorpus.ts';
-import { FIDELITY_INTENT, PLANNER_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from '../server/services/intent/registry.ts';
+import { DISCOVERY_INTENT, FIDELITY_INTENT, PLANNER_INTENT, PLANNING_LOOP_INTENT, REGISTRY_PATH, chainsFromRegistry, readRegistry } from '../server/services/intent/registry.ts';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0] ?? 'verify';
@@ -41,7 +41,8 @@ export function moneyGoalFixture(): OwnerIntent {
 
 export function registryIntents(root = process.cwd()) {
   const { intents, problems } = chainsFromRegistry(readRegistry(root), root);
-  return { intents, problems, planner: intents.filter((i) => i.intentId === PLANNER_INTENT), fidelity: intents.find((i) => i.intentId === FIDELITY_INTENT) ?? null };
+  const last = (id: string) => currentVersion(intents.filter((i) => i.intentId === id));
+  return { intents, problems, planner: intents.filter((i) => i.intentId === PLANNER_INTENT), fidelity: intents.find((i) => i.intentId === FIDELITY_INTENT) ?? null, planningLoop: last(PLANNING_LOOP_INTENT), discovery: last(DISCOVERY_INTENT) };
 }
 
 /** The finish checker's evidence kinds, mapped to the gate's: only a production probe demonstrates a live outcome. */
@@ -234,7 +235,7 @@ function main(): number {
     console.log(`${REGISTRY_PATH}: digests recomputed`);
     return 0;
   }
-  const { intents, problems, planner, fidelity } = registryIntents(root);
+  const { intents, problems, planner, fidelity, planningLoop, discovery } = registryIntents(root);
   if (cmd === 'verify') {
     for (const i of intents) console.log(`${i.intentId} v${i.version} ${i.digest}${currentVersion(intents.filter((x) => x.intentId === i.intentId))!.version === i.version ? ' (governing)' : ' (superseded)'}`);
     for (const p of problems) console.log(`PROBLEM ${p}`);
@@ -245,7 +246,7 @@ function main(): number {
       console.log(`registry does not verify: ${problems.join('; ')}`);
       return 1;
     }
-    const rows = runCorpus({ planner, fidelity, moneyGoal: moneyGoalFixture() });
+    const rows = runCorpus({ planner, fidelity, moneyGoal: moneyGoalFixture(), planningLoop, discovery });
     for (const r of rows) console.log(`${r.ok ? 'ok  ' : 'MISS'} ${r.id} expect ${r.expect} got ${r.got} — ${r.title}${r.codes.length ? ` [${r.codes.join(', ')}]` : ''}`);
     return rows.every((r) => r.ok) ? 0 : 1;
   }

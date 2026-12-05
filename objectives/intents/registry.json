@@ -193,6 +193,50 @@
           "digest": "d4479ad717f17af2aaae60ca9235c1daf5958dd613c2c84a086f94cedc558354"
         }
       ]
+    },
+    {
+      "intentId": "INT-PLANNING-LOOP",
+      "versions": [
+        {
+          "source": "objectives/programs/planning-system/release-05.md",
+          "sourceSha256": "fc21afce0cb30849a82d2fca18e42568930e32f8e8804e10443b6599e0605330",
+          "actor": "owner",
+          "createdAt": "2026-12-05T22:40:00.000Z",
+          "sourceLocator": "objectives/programs/planning-system/release-05.md (owner, 2026-12-05 ~22:05Z and ~22:40Z, session_01QF5Tk95hXNNvFid1qLiWDe)",
+          "observableOutcome": "Brain’s own planning loop, with no session or person driving it, constructs plans, breaks them down, identifies their deficiencies, repairs and reconstructs rejected plans, and re-evaluates them until they are structurally sound and executable, across unfamiliar objectives; initial plans may fail; measured per iteration (defects found, fixed and introduced) from operation; no collection of accepted plans, Claude-written or session-dispatched plan, or cash goal stands in for the loop",
+          "scope": {
+            "cycles": [
+              "PLANNING",
+              "RESEARCH",
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "verbatim": "GB1 is not a collection of accepted plans.\n\nIt is an autonomous iterative planning mechanism\nthat constructs plans, breaks them down, identifies\ntheir deficiencies, repairs and reconstructs them,\nand repeatedly evaluates them until they become\nstructurally sound and executable.\n\nInitial plans are explicitly allowed to fail.",
+          "digest": "3ad1f1afe2ab7b7fe7fcbdc0fcaf1877052734dfb3d3705a17c8042249d45dd5"
+        }
+      ]
+    },
+    {
+      "intentId": "INT-RESEARCH-DISCOVERY-ENGINE",
+      "versions": [
+        {
+          "source": "objectives/programs/research-system/release-07.md",
+          "sourceSha256": "89969cab551d1e9266bb62306d068f7a98f3247f3b55cfea1b620789c21061c3",
+          "actor": "owner",
+          "createdAt": "2026-12-05T22:40:00.000Z",
+          "sourceLocator": "objectives/programs/research-system/release-07.md (owner, 2026-12-05 ~22:05Z and ~22:40Z, session_01QF5Tk95hXNNvFid1qLiWDe)",
+          "observableOutcome": "Brain, with no predetermined financial goal, industry, geography, business model or strategy, independently explores commercial systems, discovers where money can be made, investigates the underlying mechanisms, verifies legitimacy, quantifies value and prioritizes further exploration, measured Brain-wide from operation and judged independently of GB1; no accepted cash-goal plan or GB1 verdict stands in for the discovery capability",
+          "scope": {
+            "cycles": [
+              "RESEARCH"
+            ],
+            "goalId": null
+          },
+          "verbatim": "GB2 is fundamentally an independent commercial\nopportunity discovery engine.\n\nIts purpose is to find where money can be made,\nwithout requiring a predetermined financial goal,\nindustry, geography, business model, or strategy.\n\nIt must independently explore commercial systems,\ndiscover opportunities, investigate their underlying\nmechanisms, verify their legitimacy, quantify their\nvalue, and prioritize further exploration.\n\nDo not make producing an accepted cash-goal plan\nthe primary acceptance criterion for GB2.",
+          "digest": "a6c1b50af8fd025a1d6f2e491185e6aceed7b96090db826434444da6dfb64051"
+        }
+      ]
     }
   ],
   "bindings": [
