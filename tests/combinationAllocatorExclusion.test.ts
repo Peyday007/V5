@@ -9,8 +9,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { allocate, NO_POSITIVE_TRANCHE } from '../server/services/quant/allocation.ts';
-import { allocationSummary } from '../server/services/goals/allocationReading.ts';
-import { allocatorExcluded, judgeAcceptance, legsOf, type StrategyReading } from '../server/services/goals/plan.ts';
+import { allocationSummary, allocatorExcluded } from '../server/services/goals/allocationReading.ts';
+import { judgeAcceptance, legsOf, type StrategyReading } from '../server/services/goals/plan.ts';
 import type { PathwayReading } from '../server/services/goals/pathways.ts';
 import type { GoalPortfolio } from '../server/services/goals/portfolio.ts';
 
@@ -78,7 +78,12 @@ describe('judgeAcceptance: a combination member the allocator excluded is broken
     expect(a.candidate?.opportunityIds).toEqual([KEPT]);
   });
 
-  it('without a qualified strategy, keeps the combination but states no reach on it and lists the leg unsupported', () => {
+  /*
+   * Production wst_5e3a85b8 (2026-12-05T06:5xZ, after #1627): without a qualified strategy the combination was still
+   * held, refused leg and all, and the plan wrote sale, delivery and collection steps for cop_257f5b63. A refused leg is
+   * now ineligible for the held combination exactly as an unpriced one is: the plan holds no combination counting it.
+   */
+  it('without a qualified strategy, holds no combination that counts the refused leg', () => {
     const a = judgeAcceptance({
       achieved: false,
       chosen: { ...qualified, chainComplete: false },
@@ -86,11 +91,25 @@ describe('judgeAcceptance: a combination member the allocator excluded is broken
       measuredChance: null,
       considered,
     });
-    expect(a.candidate?.source).toBe('QUANT_PORTFOLIO');
-    expect(a.candidate?.reach).toBeNull();
-    expect(a.candidate?.untransactableReach).toBe(0.95);
-    expect(a.candidate?.unsupported).toContain(EXCLUDED);
-    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.candidate).toMatchObject({ source: 'STRATEGY', opportunityIds: [KEPT], label: 'Only: the kept opening' });
+    expect(a.status).toBe('CANDIDATE_ONLY');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+    expect(a.shortfalls).toContain(`the best combination counts legs, which the plan does not hold, the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
+    expect(a.shortfalls.join(' ')).toMatch(/coverage of assumed inputs/);
+  });
+
+  it('holds the engine\'s eligible combination when the best one counts the refused leg', () => {
+    const eligible = { members: [{ opportunityId: KEPT, title: KEPT, share: 1 }], reach: 0.6, settledP10: 2_000, settledP50: 4_000, settledP90: 6_000, capitalShort: 0, overSpend: 0 };
+    const a = judgeAcceptance({
+      achieved: false,
+      chosen: { ...qualified, chainComplete: false },
+      portfolio: { ...portfolio([KEPT, EXCLUDED], [{ id: EXCLUDED, limitedBy: NO_POSITIVE_TRANCHE }]), pricedBest: eligible },
+      measuredChance: null,
+      considered,
+    });
+    expect(a.candidate).toMatchObject({ source: 'QUANT_PORTFOLIO', opportunityIds: [KEPT], reach: 0.6 });
+    expect(a.candidate?.unsupported ?? []).not.toContain(EXCLUDED);
+    expect(a.status).toBe('CANDIDATE_ONLY');
     expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
   });
 
@@ -173,24 +192,28 @@ describe('production shape: the priced QUANT_PORTFOLIO candidate on coverage, wi
     expect([...allocatorExcluded(held)]).toEqual([EXCLUDED]);
   });
 
-  it('holds the priced combination, names the exclusion as a shortfall, and counts the leg neither supported nor executable', () => {
-    const a = read();
-    expect(a.candidate?.source).toBe('QUANT_PORTFOLIO');
-    expect(a.candidate?.opportunityIds).toEqual([OTHER, EXCLUDED]);
-    expect(a.shortfalls.join(' ')).toMatch(/coverage of assumed inputs/);
-    expect(a.shortfalls.join(' ')).toContain(`${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
+  it('a qualified strategy that itself counts the refused leg is named as the plan counting it', () => {
+    const counting = { ...qualified, opportunityIds: [KEPT, EXCLUDED] };
+    const a = judgeAcceptance({ achieved: false, chosen: counting, portfolio: portfolio([KEPT, EXCLUDED], [{ id: EXCLUDED, limitedBy: NO_POSITIVE_TRANCHE }]), measuredChance: null, considered });
+    expect(a.candidate?.opportunityIds).toContain(EXCLUDED);
     expect(a.candidate?.unsupported).toContain(EXCLUDED);
     expect(a.candidate?.reach).toBeNull();
-    const leg = a.legs?.find((l) => l.opportunityId === EXCLUDED);
-    expect(leg?.supported).toBe(false);
-    expect(leg?.lacks).toContain('POSITIVE_VALUE');
-    expect(leg?.permissions).toEqual(['CONTACT_BUYER']);
+    expect(a.shortfalls.join(' ')).toContain(`the plan counts legs the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
     expect(a.status).not.toBe('ACCEPTED');
+  });
+
+  it('a priced combination read before the engine excluded the leg is not held, and nothing counts the leg', () => {
+    const a = read();
+    // The engine's priced combination counts the refused leg (read before the engine excluded it), so nothing is held.
+    expect(a.candidate).toBeNull();
+    expect(a.status).toBe('NO_CANDIDATE');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+    expect(a.shortfalls).toContain(`the best combination counts legs, which the plan does not hold, the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
   });
 
   it('every leg reading of the plan reads the exclusion (legsOf)', () => {
     const legs = legsOf([OTHER, EXCLUDED], pathways.pathways, held);
-    expect(legs?.find((l) => l.opportunityId === EXCLUDED)).toMatchObject({ supported: false, lacks: ['POSITIVE_VALUE'] });
+    expect(legs?.find((l) => l.opportunityId === EXCLUDED)).toMatchObject({ supported: false, lacks: ['POSITIVE_VALUE'], permissions: ['CONTACT_BUYER'] });
     expect(legsOf([EXCLUDED], pathways.pathways, { demand: [] })?.[0]?.supported).toBe(true);
   });
 });

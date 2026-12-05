@@ -84,6 +84,7 @@ import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, comp
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
+import { allocatorExcluded } from './allocationReading.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
 import { constructArrangements, lastConstructionReport, nextInputQuestion, type ConstructedArrangement } from '../cash/construct.ts';
@@ -1703,20 +1704,6 @@ export function withoutUntransactableReach(
   return { ...candidate, reach: null, reachBasis: null, untransactableReach: candidate.reach, unsupported: [...new Set([...(candidate.unsupported ?? []), ...broken])] };
 }
 
-/**
- * The openings the portfolio's own marginal allocation excluded on value (`quant/allocation.ts`): run at no level,
- * because no tranche of theirs has positive pessimistic value. Read from the allocation summary the portfolio carries
- * (`allocationSummary`'s `notRun`); a portfolio without one excludes nothing. Pure.
- */
-export function allocatorExcluded(portfolio: Partial<Pick<GoalPortfolio, 'allocation'>> | null | undefined): Set<string> {
-  const notRun = (portfolio?.allocation as { notRun?: unknown } | null | undefined)?.notRun;
-  if (!Array.isArray(notRun)) return new Set();
-  return new Set(
-    notRun
-      .filter((one): one is { id: string; limitedBy: string } => !!one && typeof one === 'object' && typeof (one as { id?: unknown }).id === 'string' && (one as { limitedBy?: unknown }).limitedBy === NO_POSITIVE_TRANCHE)
-      .map((one) => one.id),
-  );
-}
 
 /** The one named blocker of legs that lack nothing structural: the permissions and providers they wait on. Pure. */
 export function permissionBlocker(legs: readonly LegFeasibility[] | null): string | null {
@@ -1775,6 +1762,15 @@ export function judgeAcceptance(input: {
   const unpricedIn = (ids: string[]) => ids.filter((id) => (input.portfolio?.demand ?? []).find((d) => d.opportunityId === id)?.unestablished.includes('price'));
   const unpriced = unpricedIn(bestIds);
   /*
+   * A member the allocator refused to run is no more holdable than an unpriced one (glass ball 2, 2026-12-05): the
+   * held combination is the engine's eligible search, which excludes both (`evaluateGoalPortfolio`'s `pricedBest`).
+   * Before, a best combination whose members were all priced was held as it stood, refused leg and all, and the
+   * plan's steps sold, delivered and collected for it (production wst_5e3a85b8, cop_257f5b63).
+   */
+  const refused = allocatorExcluded(input.portfolio);
+  const ineligibleIn = (ids: string[]) => [...new Set([...unpricedIn(ids), ...ids.filter((id) => refused.has(id))])];
+  const ineligible = ineligibleIn(bestIds);
+  /*
    * The held combination: the best one, or — when it counts an unpriced member —
    * the best-ranked alternative whose members all have a price, so the
    * candidate keeps the portfolio's own measure of reach. Swapping to another
@@ -1791,12 +1787,12 @@ export function judgeAcceptance(input: {
    * `pricedBest` existed still reads the alternatives.
    */
   const pricedAlternative =
-    best && unpriced.length > 0
+    best && ineligible.length > 0
       ? input.portfolio && input.portfolio.pricedBest !== undefined
-        ? (input.portfolio.pricedBest && input.portfolio.pricedBest.members.length > 0 && unpricedIn([...new Set(input.portfolio.pricedBest.members.map((m) => m.opportunityId))]).length === 0 ? input.portfolio.pricedBest : null)
-        : ([...(input.portfolio?.alternatives ?? [])].sort((a, b) => b.reach - a.reach).find((alt) => alt.members.length > 0 && unpricedIn([...new Set(alt.members.map((m) => m.opportunityId))]).length === 0) ?? null)
+        ? (input.portfolio.pricedBest && input.portfolio.pricedBest.members.length > 0 && ineligibleIn([...new Set(input.portfolio.pricedBest.members.map((m) => m.opportunityId))]).length === 0 ? input.portfolio.pricedBest : null)
+        : ([...(input.portfolio?.alternatives ?? [])].sort((a, b) => b.reach - a.reach).find((alt) => alt.members.length > 0 && ineligibleIn([...new Set(alt.members.map((m) => m.opportunityId))]).length === 0) ?? null)
       : null;
-  const pricedHeld = unpriced.length === 0 ? best : pricedAlternative;
+  const pricedHeld = ineligible.length === 0 ? best : pricedAlternative;
   /*
    * A combination resting on a member whose own chain is incomplete is not
    * held over a strategy whose every link is established (planningReliability
@@ -1833,7 +1829,7 @@ export function judgeAcceptance(input: {
    * Whether the plan holds exactly the priced combination the portfolio carries its own assurance for: identity, not
    * a match of member ids, so an assurance is never read for a combination it was not computed on.
    */
-  const judgePriced = unpriced.length > 0 && !!held && heldIds.length > 0 && held === input.portfolio?.pricedBest && !!input.portfolio.pricedAssurance && !!input.portfolio.pricedBasis;
+  const judgePriced = ineligible.length > 0 && !!held && heldIds.length > 0 && held === input.portfolio?.pricedBest && !!input.portfolio.pricedAssurance && !!input.portfolio.pricedBasis;
   const heldBasis = judgePriced ? input.portfolio!.pricedBasis! : input.portfolio?.basis;
   const pathwayRows = input.pathways?.pathways;
   const judge = (ids: readonly string[]) => legsOf(ids, pathwayRows, input.portfolio);
@@ -1979,7 +1975,9 @@ export function judgeAcceptance(input: {
     .filter((id) => excludedByAllocator.has(id))
     .map((id) => `${id}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`)
     .filter((line) => !shortfalls.some((one) => one.includes(line)));
-  if (excludedNamed.length > 0) shortfalls.push(`the plan counts legs the allocator refused to run: ${excludedNamed.slice(0, 4).join('; ')}`);
+  // Whether the plan itself counts the refused leg, or only the combination it was judged against does (the plan holds the eligible one).
+  const heldRefused = excludedNamed.length > 0 && (candidate?.opportunityIds ?? []).some((id) => excludedByAllocator.has(id));
+  if (excludedNamed.length > 0) shortfalls.push(`${heldRefused ? 'the plan counts legs' : `${judgedName} counts legs, which the plan does not hold,`} the allocator refused to run: ${excludedNamed.slice(0, 4).join('; ')}`);
   // 3. This Brain's own record.
   const m = input.measuredChance;
   const chosenLegs = input.chosen ? judge([...input.chosen.opportunityIds, ...(input.chosen.arrangementIds ?? [])]) : null;

@@ -15,7 +15,7 @@
  *   * Owner hours bind only when the goal states them; capital is the goal's ceiling (or unbounded when none).
  *   * With no target (a starter plan), the objective is the arrangement's pessimistic value — no number is inserted.
  */
-import { allocate, type AllocationResult, type OpportunityModel, type Tranche } from '../quant/allocation.ts';
+import { allocate, NO_POSITIVE_TRANCHE, type AllocationResult, type OpportunityModel, type Tranche } from '../quant/allocation.ts';
 import type { PlannedOpening } from './portfolio.ts';
 import type { ModelInput } from '../cash/goalScenario.ts';
 
@@ -151,4 +151,19 @@ export function allocationSummary(r: AllocationReading): Record<string, unknown>
     examined: x.examined,
     unmodelled: r.unmodelled,
   };
+}
+
+/**
+ * The openings the portfolio's own marginal allocation excluded on value (`quant/allocation.ts`): run at no level,
+ * because no tranche of theirs has positive pessimistic value. Read from the allocation summary the portfolio carries
+ * (`allocationSummary`'s `notRun`); a portfolio without one excludes nothing. Pure.
+ */
+export function allocatorExcluded(portfolio: { allocation?: Record<string, unknown> | null } | null | undefined): Set<string> {
+  const notRun = (portfolio?.allocation as { notRun?: unknown } | null | undefined)?.notRun;
+  if (!Array.isArray(notRun)) return new Set();
+  return new Set(
+    notRun
+      .filter((one): one is { id: string; limitedBy: string } => !!one && typeof one === 'object' && typeof (one as { id?: unknown }).id === 'string' && (one as { limitedBy?: unknown }).limitedBy === NO_POSITIVE_TRANCHE)
+      .map((one) => one.id),
+  );
 }

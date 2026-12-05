@@ -678,6 +678,34 @@ const refOf = (input: { source: { ref: string } | null } | null | undefined): st
 const ids = (...xs: (string | null | undefined)[]) => [...new Set(xs.filter((x): x is string => typeof x === 'string' && x.length > 0))];
 const valueOf = (m: ModelInput | null | undefined): number | null => (m ? (m.value ?? m.high ?? m.low ?? null) : null);
 
+/** A card's preface that says the fulfiller is a tool somebody operates, not a supplier who does the work. */
+const TOOL_PREFACE = /^\s*(?:an?\s+)?(?:self[- ]serve|self[- ]service|off[- ]the[- ]shelf)\s+(?:tool|platform|service|app|product)\b[^:]{0,80}:\s*/i;
+/** The verb that turns a supplier's name into a sentence about it ("Klaviyo publishes a free plan …"). */
+// Generic verbs count only before an article, so a name holding one ("Jones Is Right Printing") is not cut.
+const CLAIM_VERB = /\s(?:publishes|offers|provides|sells|charges|lists|advertises|markets|costs|delivers|operates|(?:is|are|was|has|have|runs)\s+(?:a|an|the)\s)/i;
+
+/**
+ * The name of the supplier a card's fulfiller field states (glass ball 1, 2026-12-05). The field is written from a
+ * research claim, so it often holds the claim's sentence rather than the supplier: production plans read "performed by
+ * \"Klaviyo publishes a free plan (up to 250 active profiles …\"" and "performed by \"A self-serve tool that could fulfil
+ * the work: Hyperleap publishes an HVAC AI website front desk at $40/month …\"", so the delivery step named a sentence as
+ * its performer (independent evaluation D6). A short text with no claim verb is already a name and is kept; otherwise
+ * the name is the sentence's subject, and a tool is said to be one. A text with no recognisable subject of at most eight
+ * words is returned as it was, cut at 120 characters. Pure.
+ */
+export function fulfillerName(text: string): string {
+  const raw = text.trim();
+  const tool = TOOL_PREFACE.test(raw);
+  // A short text with no claim verb is already a name, qualifiers and all ("A named subcontractor (quoted)").
+  if (!tool && raw.length <= 80 && raw.search(CLAIM_VERB) < 0) return raw;
+  const rest = raw.replace(TOOL_PREFACE, '');
+  const verb = rest.search(CLAIM_VERB);
+  const subject = (verb > 0 ? rest.slice(0, verb) : rest).split(/[,;(]|\s[–—-]\s/)[0]!.trim().replace(/[.:]+$/, '');
+  const named = subject.length > 0 && subject.length <= 80 && subject.split(/\s+/).length <= 8 && (verb > 0 || subject.length < rest.length || tool);
+  if (!named) return raw.slice(0, 120);
+  return tool ? `${subject} (a self-serve tool)` : subject;
+}
+
 /**
  * Who fulfils an opening from its own record alone — `openingMember`'s rule without a modelled
  * pathway: a named fulfiller who is the owner is the owner; another named fulfiller is a provider;
@@ -689,7 +717,7 @@ export function recordFulfiller(o: { fulfillmentOwner: string | null; requiredCa
   const named = (o.fulfillmentOwner ?? '').trim();
   const capability = o.requiredCapabilities.find((c) => DELIVERABLE_IDS.has(c)) ?? null;
   if (named && fulfillerIsOwner(named)) return { by: 'OWNER', hours: null };
-  if (named) return { by: 'PROVIDER', name: named.slice(0, 120) };
+  if (named) return { by: 'PROVIDER', name: fulfillerName(named) };
   if (capability) return { by: 'BRAIN', capability };
   return { by: 'NOBODY', why: 'nobody is named to fulfil it and it requires no deliverable Brain produces' };
 }
@@ -709,7 +737,7 @@ export function openingMember(
       : pathway?.producedBy
         ? { by: 'BRAIN', capability: pathway.producedBy }
         : named && pathway?.fulfiller.status !== 'UNKNOWN'
-          ? { by: 'PROVIDER', name: named.slice(0, 120) }
+          ? { by: 'PROVIDER', name: fulfillerName(named) }
           : !named && capability
             ? { by: 'BRAIN', capability }
             : { by: 'NOBODY', why: pathway?.fulfiller.basis ?? 'nobody is named to fulfil it' };

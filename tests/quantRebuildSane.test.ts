@@ -35,12 +35,19 @@ const TOTALS = [
   'An IDIQ with a ceiling of $4,499,536 for facility support.',
   'The district’s annual budget for custodial supplies is $4,499,536.',
   'The janitorial services market size is $4,499,536 in the county.',
+  // Production cop_30489605 (2026-12-05): a cooperative contract's stated worth filed as one sale's price.
+  'Washington DES cooperative contract 02024 for document remediation took effect May 1, 2026, with a stated annual worth of $4,500,000 and 45 bids received.',
+  'The aggregator lists a value band of $500,000-$2,000,000 for the remediation contract.',
+  'The janitorial contract is worth $4.5 million a year to the county.',
 ];
 
 const SALES = [
   'The district awarded a $48,000 contract for custodial supplies last year, payable net 30.',
   'Average contract value is $3,000 for a janitorial clean-out.',
   'Facilities managers paid $750 per engagement for a janitorial clean-out.',
+  'A clean-out worth $750 to the facilities manager was paid on delivery.',
+  'Under the state cooperative contract, units pay $5.50 per page for simple documents.',
+  'The district awarded a contract worth $48,000 for custodial supplies last year.',
 ];
 
 const district = { title: 'Janitorial services for a county facility', payer: 'County facilities department', offerScope: 'Janitorial services' };
