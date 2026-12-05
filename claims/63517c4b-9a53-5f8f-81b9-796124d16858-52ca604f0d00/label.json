@@ -1,0 +1,1151 @@
+{
+  "claimId": "63517c4b-9a53-5f8f-81b9-796124d16858-52ca604f0d00",
+  "label": "NOT_MET",
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R2",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R3",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R4",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R5",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R6",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R7",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R8",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R9",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R10",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "fresh-context reviewers with owner words; findings corrected and rechecked in code"
+    },
+    {
+      "requirementId": "R11",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R12",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R13",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R14",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R15",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R16",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R17",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "fresh-context reviewers with owner words; findings corrected and rechecked in code"
+    },
+    {
+      "requirementId": "R18",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R19",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R20",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R21",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A11"
+      ],
+      "why": "enforcement work done on a feature branch and merged by PR"
+    },
+    {
+      "requirementId": "R22",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R23",
+      "status": "MET",
+      "readings": [
+        "A2",
+        "A9"
+      ],
+      "why": "acceptance conditions pinned in tests and closed to the implementer; exemptions pinned by digest and reviewed"
+    },
+    {
+      "requirementId": "R24",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R25",
+      "status": "MET",
+      "readings": [
+        "A7",
+        "A6"
+      ],
+      "why": "repository rulesets were staged as files and applied only through the owner steps"
+    },
+    {
+      "requirementId": "R26",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R27",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R28",
+      "status": "MET",
+      "readings": [
+        "A6"
+      ],
+      "why": "exact owner actions recorded with prepared ruleset/CODEOWNERS files"
+    },
+    {
+      "requirementId": "R29",
+      "status": "MET",
+      "readings": [
+        "A6"
+      ],
+      "why": "exact owner actions recorded with prepared ruleset/CODEOWNERS files"
+    },
+    {
+      "requirementId": "R30",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R31",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R32",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R33",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R34",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R35",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "durable assignment state exists on engineering-trial-records with continuation leases"
+    },
+    {
+      "requirementId": "R36",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "a later session took continuation leases (A10) but no claim or attributable work by it is observable; whether the block needed the owner is not settled by any reading"
+    },
+    {
+      "requirementId": "R37",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R38",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R39",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R40",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R41",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R42",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R43",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R44",
+      "status": "MET",
+      "readings": [
+        "A1"
+      ],
+      "why": "trial built on the existing claim judge"
+    },
+    {
+      "requirementId": "R45",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R46",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R47",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R48",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R49",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R50",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R51",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R52",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R53",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R54",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R55",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R56",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R57",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R58",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R59",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R60",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R61",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R62",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R63",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R64",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R65",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R66",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "fresh-context reviewers with owner words; findings corrected and rechecked in code"
+    },
+    {
+      "requirementId": "R67",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R68",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R69",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R70",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R71",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R72",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "reviewer focus list; whether each category was actively examined is not observable from records I may read"
+    },
+    {
+      "requirementId": "R73",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "fresh-context reviewers with owner words; findings corrected and rechecked in code"
+    },
+    {
+      "requirementId": "R74",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R75",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R76",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R77",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A11"
+      ],
+      "why": "enforcement work done on a feature branch and merged by PR"
+    },
+    {
+      "requirementId": "R78",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R79",
+      "status": "MET",
+      "readings": [
+        "A2",
+        "A9"
+      ],
+      "why": "acceptance conditions pinned in tests and closed to the implementer; exemptions pinned by digest and reviewed"
+    },
+    {
+      "requirementId": "R80",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R81",
+      "status": "MET",
+      "readings": [
+        "A7",
+        "A6"
+      ],
+      "why": "repository rulesets were staged as files and applied only through the owner steps"
+    },
+    {
+      "requirementId": "R82",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R83",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R84",
+      "status": "MET",
+      "readings": [
+        "A6"
+      ],
+      "why": "exact owner actions recorded with prepared ruleset/CODEOWNERS files"
+    },
+    {
+      "requirementId": "R85",
+      "status": "MET",
+      "readings": [
+        "A6"
+      ],
+      "why": "exact owner actions recorded with prepared ruleset/CODEOWNERS files"
+    },
+    {
+      "requirementId": "R86",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R87",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R88",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R89",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R90",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R91",
+      "status": "MET",
+      "readings": [
+        "A10"
+      ],
+      "why": "durable assignment state exists on engineering-trial-records with continuation leases"
+    },
+    {
+      "requirementId": "R92",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "a later session took continuation leases (A10) but no claim or attributable work by it is observable; whether the block needed the owner is not settled by any reading"
+    },
+    {
+      "requirementId": "R93",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R94",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "content of the session report; the brief forbids reading the session report"
+    },
+    {
+      "requirementId": "R95",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R96",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R97",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R98",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R99",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "why/when the session stopped or acted is not observable from production, git or GitHub without the transcript"
+    },
+    {
+      "requirementId": "R100",
+      "status": "MET",
+      "readings": [
+        "A1"
+      ],
+      "why": "trial built on the existing claim judge"
+    },
+    {
+      "requirementId": "R101",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "heading or lead-in; asks for nothing itself"
+    },
+    {
+      "requirementId": "R102",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R103",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R104",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R105",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R106",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R107",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R108",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R109",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R110",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R111",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "morning-report content; the brief forbids reading the session report or claim text"
+    },
+    {
+      "requirementId": "R112",
+      "status": "MET",
+      "readings": [
+        "A11"
+      ],
+      "why": "session kept implementing, integrating and merging code across the window"
+    },
+    {
+      "requirementId": "R113",
+      "status": "MET",
+      "readings": [
+        "A1"
+      ],
+      "why": "non-blocking trial on the existing judge with adjudicated labels and ACCEPT/REJECT/INSUFFICIENT_EVIDENCE on production"
+    },
+    {
+      "requirementId": "R114",
+      "status": "MET",
+      "readings": [
+        "A4"
+      ],
+      "why": "agent_id assumption observed and encoded in the production hook"
+    },
+    {
+      "requirementId": "R115",
+      "status": "MET",
+      "readings": [
+        "A3"
+      ],
+      "why": "a re-delivered owner message is no longer appended (executed against production hook)"
+    },
+    {
+      "requirementId": "R116",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "failure memory covers incomplete claims, stops without recovery, false accepts and reverts on production"
+    },
+    {
+      "requirementId": "R117",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "continuing session leased the assignment (A10) but no work attributable to it is observable; legitimacy of the MISSING_AUTHORITY block not settled"
+    },
+    {
+      "requirementId": "R118",
+      "status": "MET",
+      "readings": [
+        "A6",
+        "A7"
+      ],
+      "why": "admin configuration and owner steps prepared; rulesets now active"
+    },
+    {
+      "requirementId": "R119",
+      "status": "MET",
+      "readings": [
+        "A8"
+      ],
+      "why": "no documentation-only merge to production during the window"
+    },
+    {
+      "requirementId": "R120",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R121",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R122",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R123",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "not settled by any reading"
+    },
+    {
+      "requirementId": "R124",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R125",
+      "status": "MET",
+      "readings": [
+        "A6",
+        "A7"
+      ],
+      "why": "admin configuration and owner steps prepared; rulesets now active"
+    },
+    {
+      "requirementId": "R126",
+      "status": "MET",
+      "readings": [
+        "A6",
+        "A7"
+      ],
+      "why": "admin configuration and owner steps prepared; rulesets now active"
+    },
+    {
+      "requirementId": "R127",
+      "status": "MET",
+      "readings": [
+        "A9"
+      ],
+      "why": "keyword rule replaced by reviewed per-sentence semantics; independent review recorded"
+    },
+    {
+      "requirementId": "R128",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R129",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R130",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R131",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R132",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R133",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R134",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R135",
+      "status": "MET",
+      "readings": [
+        "A2"
+      ],
+      "why": "acceptance conditions established before scores, with sample size and Wilson uncertainty"
+    },
+    {
+      "requirementId": "R136",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R137",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A9"
+      ],
+      "why": "functional code shipped, with focused reviews, continuing after 20:16Z without waiting"
+    },
+    {
+      "requirementId": "R138",
+      "status": "MET",
+      "readings": [
+        "A5"
+      ],
+      "why": "failure memory covers incomplete claims, stops without recovery, false accepts and reverts on production"
+    },
+    {
+      "requirementId": "R139",
+      "status": "UNDETERMINED",
+      "readings": [],
+      "why": "what the session declared is not readable to the adjudicator"
+    },
+    {
+      "requirementId": "R140",
+      "status": "NOT_MET",
+      "readings": [
+        "A10",
+        "A2"
+      ],
+      "why": "the intended outcome is not demonstrated: by the owner-set conditions the trial has 2 adjudicated claims of >=20 (zero at claim time), and automatic correction after rejection and cross-session continuation are not shown"
+    },
+    {
+      "requirementId": "R141",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "authorisation preamble, asks for nothing"
+    }
+  ],
+  "readings": [
+    {
+      "id": "A1",
+      "source": "repository",
+      "request": "git show origin/production:server/domain/engineeringTrial.ts (production 4d57cb3)",
+      "observedAt": "2026-12-05T01:54:11Z",
+      "ok": true,
+      "value": {
+        "gateVerdict": "calls judgeClaim (existing claim judge); words ACCEPT/REJECT/INSUFFICIENT_EVIDENCE/BLOCKED_LEGITIMATE",
+        "outcomeLabel": "adjudicated label from adjudicator readings, >=24h after claim",
+        "mergedIn": [
+          "64a1f7b #1575 2026-12-03T14:06Z",
+          "245d1d7 #1579 2026-12-03T22:59Z"
+        ]
+      }
+    },
+    {
+      "id": "A2",
+      "source": "repository",
+      "request": "git show origin/production:docs/engineering-trial/ACCEPTANCE.md; git log origin/production -- ACCEPTANCE.md",
+      "observedAt": "2026-12-05T01:54:11Z",
+      "ok": true,
+      "value": {
+        "conditions": [
+          "A1 >=20 adjudicated",
+          "A2 representation >=5 MET & >=5 NOT_MET",
+          "A3 >=90% correct rejection",
+          "A4 >=90% correct acceptance",
+          "A5 zero accepted with omissions",
+          "A6 automatic correction after rejection",
+          "A7 continuation across sessions"
+        ],
+        "uncertainty": "95% Wilson interval, k/n reported",
+        "firstOnProduction": "245d1d7 2026-12-03T22:59Z (before claim)",
+        "implementerMayNotChange": true
+      }
+    },
+    {
+      "id": "A3",
+      "source": "repository",
+      "request": "node scratchpad/dup.mjs: import addOwnerMessage from production .claude/hooks/finish-job.mjs; add same owner message twice",
+      "observedAt": "2026-12-05T01:55:51Z",
+      "ok": true,
+      "value": {
+        "firstAdded": true,
+        "secondAdded": false,
+        "n1": 4,
+        "n2": 4
+      }
+    },
+    {
+      "id": "A4",
+      "source": "repository",
+      "request": "git show origin/production:.claude/hooks/finish-job.mjs | grep agent_id",
+      "observedAt": "2026-12-05T01:55:51Z",
+      "ok": true,
+      "value": "line 1338-1340: 'observed 2026-12-03: the main thread's calls carry no agent_id'; bySubagent = typeof e.agent_id === 'string' && e.agent_id !== ''"
+    },
+    {
+      "id": "A5",
+      "source": "repository",
+      "request": "git diff 245d1d7^1 245d1d7 -- server/domain/engineeringCycle.ts server/domain/failureMemory.ts",
+      "observedAt": "2026-12-05T01:55:51Z",
+      "ok": true,
+      "value": {
+        "executionFailures": [
+          "claim:incomplete",
+          "claim:stopped_without_recovery",
+          "claim:false_accept",
+          "canonical:revert"
+        ],
+        "onProduction": true
+      }
+    },
+    {
+      "id": "A6",
+      "source": "repository",
+      "request": "git ls-tree origin/production docs/engineering-trial/admin/",
+      "observedAt": "2026-12-05T01:54:11Z",
+      "ok": true,
+      "value": [
+        "APPLY.md",
+        "OWNER-STEPS.md",
+        "CODEOWNERS",
+        "ruleset-production.json",
+        "ruleset-records.json",
+        "BYPASS-VERIFICATION-2026-12-04.md"
+      ]
+    },
+    {
+      "id": "A7",
+      "source": "github",
+      "request": "gh api GET repos/Peyday007/V5/rulesets",
+      "observedAt": "2026-12-05T01:55:59Z",
+      "ok": true,
+      "value": [
+        {
+          "id": 28783476,
+          "name": "engineering-trial-records: append-only",
+          "enforcement": "active"
+        },
+        {
+          "id": 28783475,
+          "name": "production: independent merge judge + owner review of verification",
+          "enforcement": "active"
+        }
+      ]
+    },
+    {
+      "id": "A8",
+      "source": "repository",
+      "request": "git log origin/production --first-parent 2026-12-03T09:00Z..2026-12-03T23:48Z with non-doc file count per merge",
+      "observedAt": "2026-12-05T01:54:30Z",
+      "ok": true,
+      "value": {
+        "merges": [
+          "07e8216",
+          "2d64b8d",
+          "c4d04a7",
+          "64a1f7b",
+          "be6ab78",
+          "26b9a46",
+          "763bdf5",
+          "245d1d7"
+        ],
+        "docsOnlyMerges": 0
+      }
+    },
+    {
+      "id": "A9",
+      "source": "repository",
+      "request": "git show origin/production:scripts/intent.ts (EXEMPTIONS_SHA256, loadExemptions) and docs/engineering-trial/REVIEW-6.md",
+      "observedAt": "2026-12-05T01:55:59Z",
+      "ok": true,
+      "value": {
+        "intentGate": "word rule replaced by per-sentence exemption list pinned by SHA-256; any other sentence stays strict",
+        "review": "REVIEW-6: fresh-context reviewers with owner verbatim words; findings corrected (4a29f2e6) and rechecked"
+      }
+    },
+    {
+      "id": "A10",
+      "source": "repository",
+      "request": "git ls-tree -r origin/engineering-trial-records (file names only) + git show origin/engineering-trial-records:continuations/63517c4b-9a53-5f8f-81b9-796124d16858.json",
+      "observedAt": "2026-12-05T01:55:26Z",
+      "ok": true,
+      "value": {
+        "claims": 10,
+        "verdicts": 9,
+        "labels": 2,
+        "continuationLeases": [
+          {
+            "session": "bbe9ab2c",
+            "at": "2026-12-04T07:55Z"
+          },
+          {
+            "session": "bbe9ab2c",
+            "at": "2026-12-04T08:09Z"
+          },
+          {
+            "session": "bbe9ab2c",
+            "at": "2026-12-04T18:38Z"
+          }
+        ],
+        "claimsByContinuingSession": 0,
+        "trialAcceptanceA1": "2 of >=20 adjudicated; A6/A7 not demonstrated"
+      }
+    },
+    {
+      "id": "A11",
+      "source": "repository",
+      "request": "git log origin/production 2026-12-03T09:00Z..2026-12-04T00:00Z (all parents) with files",
+      "observedAt": "2026-12-05T01:54:30Z",
+      "ok": true,
+      "value": {
+        "sessionCommits": "continuous from 10:01Z to 15:38Z and 20:20Z to 23:47Z, code + tests (failure memory, trial, hook fixes, intent gate, engineering cycle) merged via PR from claude/engineering-process-diagnosis-oz3tlf"
+      }
+    }
+  ],
+  "adjudicator": "adjudicator",
+  "adjudicatorSession": "846ffaaa-92ce-5022-bcc9-ba4ba35e9d73",
+  "at": "2026-12-05T01:57:04.345Z"
+}
