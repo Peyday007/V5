@@ -18,7 +18,21 @@ import { createRun } from '../server/repos/runs.ts';
 import { createOrchestration } from '../server/repos/research.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
-import { claimScanReads, claimScansIssued, resetClaimScans } from '../server/services/freeLane/worker.ts';
+import { createBin } from '../server/repos/bins.ts';
+import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
+import { resetSearchState } from '../server/services/sources/discover.ts';
+import {
+  claimScanReads,
+  claimScansIssued,
+  ensureFreeWorkers,
+  resetClaimScans,
+  resetFreeLaneFitness,
+  resetFreeLaneMemberships,
+  resetPurposeCache,
+  takeOne,
+} from '../server/services/freeLane/worker.ts';
+import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
+import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 
 const K = 12;
 const ROWS = 40;
@@ -168,5 +182,145 @@ describe('the free lane’s claim scans under a burst of slots', () => {
     // Order of the project set does not make a second key.
     await claimScanReads.waitingTypes(['prj_other', ...projects], { fresh: false, reused: false });
     expect(meter.statements()).toBe(4);
+  });
+});
+
+/*
+ * Review F2 (round 1 against cd1fc1a): a take that found nothing on a reused
+ * types map ran its whole scan again — every `claimWork` window and every
+ * admission read — though only the aggregate map could have been stale. Under a
+ * queue the lane mostly declines, most takes inside the reuse window are such
+ * takes, so the claim statements per empty take doubled. These drive the real
+ * entry point, `takeOne`, and count the claim windows themselves.
+ */
+describe('an empty take on a reused types map (review F2)', () => {
+  const CONFIG: LaneConfig = { url: 'http://lane.test/v1', key: null, models: ['brain-a', 'brain-b'], dailyBudget: 100, timeoutMs: 1000 };
+  const completer: Completer = async () => '{}';
+  const fetchSource = async (url: string): Promise<SourceFetch> => ({
+    readable: false,
+    requestedUrl: url,
+    finalUrl: null,
+    status: 404,
+    retrievedAt: new Date().toISOString(),
+    reason: 'HTTP_ERROR' as never,
+    detail: '404',
+  });
+  /** `claimWork`'s candidate window: one per page it reads. */
+  const CLAIM_WINDOW_SQL = /AS project_turn/;
+
+  /** A packet and its bin, with the bin's purpose set as the case needs. */
+  async function packet(title: string, purpose: string): Promise<string> {
+    const projectId = play.project.id;
+    const layerId = (await play.layerByName('Monetization Logic')).id;
+    const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: title });
+    const orchestration = await createOrchestration({ projectId, layerId, runId: run.id, title, assignment: title, provider: 'WORKER', autoApprove: false });
+    const bin = await createBin({
+      projectId,
+      kind: 'RESEARCH_PACKET',
+      title,
+      objective: title,
+      orchestrationId: orchestration.id,
+      manifest: {
+        objective: title,
+        why: 'test',
+        lineage: { projectId, layerId, goal: title, orchestrationId: orchestration.id },
+        units: [],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: [],
+        outputs: [],
+        authorizedActions: [],
+        prohibitedActions: [],
+        budgetUnits: 1,
+        retry: { maxAttempts: 3, backoffSeconds: 60 },
+        stoppingConditions: [],
+      },
+      completionContract: 'RESEARCH_PACKET_V1',
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+      ready: true,
+    });
+    await getDb().run('UPDATE bins SET purpose = ? WHERE id = ?', [purpose, bin.id]);
+    return orchestration.id;
+  }
+
+  /** Rows of one type in a packet whose bin the free lane never admits, so every row is declined. */
+  async function declinedRows(type: 'RESEARCH_FRAGMENT' | 'RESEARCH_PLAN', count: number): Promise<void> {
+    const projectId = play.project.id;
+    // A purpose that is neither the free lane's nor Brain improvement: `freeLaneAdmits` declines it.
+    const orchestrationId = await packet(`declined ${type}`, 'BLOCKED_LEGAL');
+    const definition = workType(type);
+    for (let i = 0; i < count; i += 1) {
+      await enqueueWork({
+        projectId,
+        workType: type,
+        payload: definition.validate({}),
+        requiredScopes: definition.requiredScopes,
+        orchestrationId,
+        createdByType: 'SYSTEM',
+      });
+    }
+  }
+
+  /** Every claim window and claim-scan aggregate `db.all` serves, with the types each window asked for. */
+  function meterTakes(): { windows: () => number; windowParams: () => unknown[][]; reset: () => void } {
+    const db = getDb();
+    const all = db.all.bind(db);
+    let params: unknown[][] = [];
+    vi.spyOn(db, 'all').mockImplementation((async (sql: string, p?: unknown[]) => {
+      if (CLAIM_WINDOW_SQL.test(sql)) params.push([...(p ?? [])]);
+      return all(sql, p as never);
+    }) as typeof db.all);
+    return { windows: () => params.length, windowParams: () => params, reset: () => (params = []) };
+  }
+
+  let workers: Awaited<ReturnType<typeof ensureFreeWorkers>>;
+  const take = () => takeOne({ workers, worker: workers[0]!, index: 0, completer, fetchSource, search: async () => [], config: CONFIG });
+
+  beforeEach(async () => {
+    // The outer beforeEach queued admissible fragments; these cases want a queue the lane declines end to end.
+    await getDb().run("UPDATE work_items SET state = 'CANCELLED' WHERE project_id = ?", [play.project.id]);
+    // The free lane's workers are members of a project holding a free-lane bin (`ensureMemberships`).
+    await packet('membership', 'PLAY_RESEARCH');
+    resetFreeLaneFitness();
+    resetFreeLaneMemberships();
+    resetPurposeCache();
+    resetSearchState();
+    await setBrainOnlyMode(true, 'test', 'shared claim scans suite');
+    workers = await ensureFreeWorkers(CONFIG);
+    resetClaimScans();
+  });
+
+  it('does not run its claim windows a second time', async () => {
+    await declinedRows('RESEARCH_FRAGMENT', ROWS);
+    const meter = meterTakes();
+
+    expect((await take()).claimed).toBeNull();
+    const first = meter.windows();
+    expect(first).toBeGreaterThan(0);
+    expect(claimScansIssued()).toBe(1);
+
+    // Inside the reuse window: this take is served the settled map, finds nothing, and must not repeat its windows.
+    meter.reset();
+    expect((await take()).claimed).toBeNull();
+    expect(meter.windows()).toBe(first);
+    // It re-read the map once to learn whether a type had appeared, and none had.
+    expect(claimScansIssued()).toBe(2);
+  });
+
+  it('still asks for a type that appeared after the map it was served', async () => {
+    await declinedRows('RESEARCH_FRAGMENT', ROWS);
+    const meter = meterTakes();
+    expect((await take()).claimed).toBeNull();
+    const fragmentWindows = meter.windows();
+
+    // A plan row arrives inside the reuse window, absent from the settled map.
+    await declinedRows('RESEARCH_PLAN', 1);
+    meter.reset();
+    expect((await take()).claimed).toBeNull();
+    const asked = meter.windowParams();
+    // The fragment windows ran once (on the stale map), then only the new type was asked.
+    expect(asked.filter((p) => p.includes('RESEARCH_FRAGMENT'))).toHaveLength(fragmentWindows);
+    expect(asked.some((p) => p.includes('RESEARCH_PLAN') && !p.includes('RESEARCH_FRAGMENT'))).toBe(true);
   });
 });
