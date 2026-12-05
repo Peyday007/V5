@@ -43,6 +43,8 @@ import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
+import { sendNeeds, type Need } from '../quant/needs.ts';
+import { claimsAnsweringScope } from '../../repos/research.ts';
 
 export const OBJECTIVE_REFRESH_MS = 6 * 3_600_000;
 export const OBJECTIVE_MIN_STRATEGIES = 4;
@@ -737,6 +739,77 @@ export interface ObjectivePlanOptions {
   model?: ObjectiveModel | null;
   /** Off by default in tests that do not want §92's construction read. */
   construction?: boolean;
+  /** The research entrance a NEEDS_EVIDENCE reading's unknowns are sent through; injected in tests. */
+  sendNeeds?: typeof sendNeeds;
+  /** Where the answers to those questions are read back; injected in tests. */
+  claimsAnsweringScope?: typeof claimsAnsweringScope;
+}
+
+// ---------------------------------------------------------------------------
+// Research the unknowns (INT-PLANNING-SYSTEM: "research important unknowns")
+// ---------------------------------------------------------------------------
+
+/*
+ * Independent evaluation, 2026-12-05 (GB1 0/7): every free-form reading was NEEDS_EVIDENCE with 100% of the leading
+ * strategy's assumptions unsupported, and could never be anything else — the only evidence a reading was given was the
+ * owner's own words and the goal's links, and the questions it asked ("Is it true that …?") went nowhere. The loop is
+ * closed through the owners the cash planner's restructuring questions already use: a NEEDS_EVIDENCE reading sends the
+ * leading strategy's unsupported assumptions to research (`sendNeeds`, keyed by the goal and the assumption — never its
+ * figures — so a re-read asks nothing new), and the next reading is given the accepted, sourced answers as evidence it
+ * can cite (`claimsAnsweringScope`). An answer that arrives changes the reading's key, so the plan is re-read then and
+ * not only when the refresh window turns.
+ */
+
+/** The scope a free-form goal's research questions are opened under (`For causal graph <scope>, …`). */
+export function objectiveScope(goalId: string): string {
+  return `goal:${goalId}:objective`;
+}
+
+/** At most this many questions are sent per reading; the rest wait for the next. */
+export const OBJECTIVE_ASKS_PER_READ = 3;
+/** At most this many answers are given to a reading as evidence. */
+const OBJECTIVE_ANSWERS_MAX = 20;
+
+/** The research needs a reading's decision leaves: the leading strategy's unsupported assumptions, or — with none leading — the critical unsupported findings. Pure. */
+export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>): Need[] {
+  if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
+  const lead = judged.find((j) => j.strategy.key === decision.chosen);
+  const unknowns = lead
+    ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
+    : judged.flatMap((j) => j.findings.filter((f) => f.severity === 'CRITICAL' && f.kind === 'UNSUPPORTED_ASSUMPTION').map((f) => f.detail));
+  const objective = interp.objective.slice(0, 300);
+  const seen = new Set<string>();
+  const out: Need[] = [];
+  for (const raw of unknowns) {
+    const statement = raw.replace(/\s+/g, ' ').replace(/[.?]+$/, '').trim();
+    const key = statement.toLowerCase();
+    if (!statement || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      subject: `whether ${statement}`.slice(0, 180),
+      question:
+        `A plan for the objective "${objective}" rests on this unverified assumption: "${statement}". ` +
+        'Establish from published sources whether it is true: name the specific providers, buyers, listings, prices, terms or rules that confirm or refute it, with each source.',
+      route: 'RESEARCH',
+      permissions: [],
+    });
+    if (out.length >= OBJECTIVE_ASKS_PER_READ) break;
+  }
+  return out;
+}
+
+/** The accepted, sourced answers to this goal's questions, as evidence a reading can cite. */
+async function objectiveAnswers(goal: Workstream, read: typeof claimsAnsweringScope): Promise<ObjectiveEvidence[]> {
+  if (!goal.projectId) return [];
+  try {
+    const rows = await read(goal.projectId, objectiveScope(goal.id));
+    return rows.slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
+      ref: `claim:${claim.id}`,
+      text: `answer to "${idea.title.replace(/^Causal unknown: /, '')}": ${claim.claim} (source: ${claim.sourceUrl})`,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 interface Inputs {
@@ -747,14 +820,27 @@ interface Inputs {
   readingKey: string;
 }
 
-async function readInputs(goal: Workstream, now: Date): Promise<Inputs> {
+async function readInputs(goal: Workstream, now: Date, read: typeof claimsAnsweringScope = claimsAnsweringScope): Promise<Inputs> {
   const interp = interpretObjective(goal, now);
   const links = await listLinks(goal.id);
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
   for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
+  const answers = await objectiveAnswers(goal, read);
+  evidence.push(...answers);
   const digest = createHash('sha256')
-    .update(JSON.stringify({ t: goal.title, i: goal.intent, o: goal.outcome, d: goal.dueAt, p: goal.projectId, l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort() }))
+    .update(
+      JSON.stringify({
+        t: goal.title,
+        i: goal.intent,
+        o: goal.outcome,
+        d: goal.dueAt,
+        p: goal.projectId,
+        l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
+        // Only when answers exist, so a goal with none keeps the key it was read under.
+        ...(answers.length ? { a: answers.map((a) => a.ref).sort() } : {}),
+      }),
+    )
     .digest('hex');
   const window = Math.floor(now.getTime() / OBJECTIVE_REFRESH_MS);
   return { goal, interp, evidence, digest, readingKey: `${digest.slice(0, 32)}:${window}` };
@@ -829,7 +915,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const inputs = await readInputs(goal, now);
+  const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
   const held = await getObjectiveReadingByKey(goal.id, inputs.readingKey);
   if (held) return { reading: held, created: false };
   const { interp, evidence: base } = inputs;
@@ -906,12 +992,29 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
 
   // 5. Decide.
   const decision = decideObjective(interp, judged, construction.questions);
+
+  // 6. Send what the decision does not know to research; its answers are the next reading's evidence.
+  const research = { asked: 0, opened: 0, answers: evidence.filter((e) => e.ref.startsWith('claim:')).length, refused: [] as string[] };
+  const needs = objectiveNeeds(interp, judged, decision);
+  if (needs.length && goal.projectId) {
+    try {
+      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
+      for (const d of delivered) {
+        if (d.sent) {
+          research.asked += 1;
+          if (d.created) research.opened += 1;
+        } else research.refused.push(`${d.subject}: ${d.reason}`.slice(0, 200));
+      }
+    } catch (error) {
+      research.refused.push(`research entrance failed: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
+    }
+  }
   return persist(inputs, now, {
     verdict: decision.verdict,
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, constructionNote: construction.note },
+    decision: { ...decision, constructionNote: construction.note, research },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
@@ -980,7 +1083,7 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
     for (const row of rows) {
       const goal = await getWorkstream(row.id);
       if (!goal || goal.target) continue;
-      const inputs = await readInputs(goal, now);
+      const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
       if (await getObjectiveReadingByKey(goal.id, inputs.readingKey)) continue;
       const planned = await planObjective(goal.id, { ...options, model, now });
       if (!planned) continue;

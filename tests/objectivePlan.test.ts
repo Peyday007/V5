@@ -229,6 +229,51 @@ describe('planObjective', () => {
   });
 });
 
+describe('a NEEDS_EVIDENCE reading researches its unknowns (independent evaluation 2026-12-05: GB1 0/7, every free-form plan 100% unsupported)', () => {
+  it('sends the leading strategy\'s unsupported assumptions to research, and the next reading cites the answers', async () => {
+    const id = await goal('Launch a product with three dependent workstreams', 'The product is live with its three workstreams delivered');
+    const sent: { graphScope: string; subjects: string[] }[] = [];
+    const sendNeeds = async (input: { graphScope: string; needs: readonly { subject: string }[] }) => {
+      sent.push({ graphScope: input.graphScope, subjects: input.needs.map((n) => n.subject) });
+      return input.needs.map((n, i) => ({ subject: n.subject, sent: true as const, to: 'RESEARCH_CANDIDATE' as const, ref: `rc_${i}`, created: true }));
+    };
+    let answers: Array<{ claim: { id: string; claim: string; sourceUrl: string }; idea: { candidateId: string; title: string; statement: string } }> = [];
+    const claimsAnsweringScope = async () => answers as never;
+    // The strategist cites an answer when one is given to it, as a real model would.
+    const generate = (ref: string, prompt?: string) => {
+      const answer = /(claim:[a-z0-9_]+)/i.exec(prompt ?? '')?.[1];
+      return JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy({ ...s, brokenDependency: false, evidence: answer ? 2 : 0, guesses: answer ? 0 : 3 }, answer ?? ref)) });
+    };
+    const calls: string[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      calls.push(role);
+      if (role === 'STRATEGIST') return generate('none', prompt);
+      if (role === 'CRITIC') return '{"findings":[]}';
+      return '{"strategies":[]}';
+    };
+
+    const first = (await planObjective(id, { now, model, construction: false, sendNeeds: sendNeeds as never, claimsAnsweringScope: claimsAnsweringScope as never }))!.reading;
+    expect(first.verdict).toBe('NEEDS_EVIDENCE');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.graphScope).toBe(`goal:${id}:objective`);
+    expect(sent[0]!.subjects.length).toBeGreaterThan(0);
+    expect(sent[0]!.subjects.length).toBeLessThanOrEqual(3);
+    expect(sent[0]!.subjects[0]).toMatch(/^whether customers will pay a market rate/);
+    expect((first.decision as { research: { asked: number } }).research.asked).toBe(sent[0]!.subjects.length);
+
+    // Unchanged inputs: the same window's key is held, nothing is re-read or re-asked.
+    expect(await planObjective(id, { now, model, construction: false, sendNeeds: sendNeeds as never, claimsAnsweringScope: claimsAnsweringScope as never })).toMatchObject({ created: false });
+    expect(sent).toHaveLength(1);
+
+    // An answer arrives: the key moves inside the same window, and the reading rests on it.
+    answers = [{ claim: { id: 'clm_rate', claim: 'Three Harrisburg buyers publish a rate of $40/hour', sourceUrl: 'https://example.org/rates' }, idea: { candidateId: 'rc_0', title: 'Causal unknown: whether customers will pay a market rate (0)', statement: `For causal graph goal:${id}:objective, establish from sourced evidence: …` } }];
+    const second = await planObjective(id, { now, model, construction: false, sendNeeds: sendNeeds as never, claimsAnsweringScope: claimsAnsweringScope as never });
+    expect(second).toMatchObject({ created: true });
+    expect(second!.reading.verdict).toBe('PLAN_READY');
+    expect(sent).toHaveLength(1);
+  });
+});
+
 describe('advanceObjectivePlans', () => {
   it('plans one due goal per call, and a restart on the same inputs writes no duplicate and calls no model', async () => {
     const a = await goal('Launch a product with three dependent workstreams', 'Live product');
