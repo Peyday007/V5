@@ -402,7 +402,8 @@ function samplePools(): void {
   peakControlWaiting = Math.max(peakControlWaiting, pools.control?.waiting ?? 0);
 }
 
-function readPressure(): Pressure {
+/** Exported so a test can drive the real reading from `noteInfraFailure` (repair-F1). */
+export function readPressure(): Pressure {
   const lagMs = lag.mean / 1e6;
   lag.reset();
   const now = Date.now();
