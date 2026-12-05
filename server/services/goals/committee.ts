@@ -585,17 +585,20 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
        * A volume read from a count of buyers (a list, a register, a census: `population`) proves the buyers exist,
        * never that they buy (glass balls M1, 2026-12-05: "12 reachable buyers" rebuilt as 12 proven deals, and the
        * owner's proxy passed the plan on it). Its proven deals are its buyers × a measured conversion at its
-       * favourable end; with no measured conversion only the one deal its buyer proves.
+       * favourable end; with no measured conversion only the one deal its buyer proves. A measured funnel counts
+       * whether it is a point or a sized range (`conversion.measured`): a range is ESTIMATED, never PROVEN, and the
+       * rebuild read every sized funnel as no conversion. The conversion applies to the buyers, and the volume (the
+       * deals the window holds) caps the result; it is not applied to the volume a second time.
        */
       const population = num(p.population ?? null);
-      const conversionHigh = p.conversion && EVIDENCED(p.conversion) ? (num(p.conversion.high) ?? num(p.conversion.value)) : null;
+      const conversionHigh = p.conversion && (EVIDENCED(p.conversion) || p.conversion.measured === true) ? (num(p.conversion.high) ?? num(p.conversion.value)) : null;
       const deals = !EVIDENCED(p.volume) || has(leg, 'ONE_PAYER_REPEATS')
         ? oneBuyer
         : population === null
           ? volumeHigh
           : conversionHigh === null
             ? oneBuyer
-            : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(Math.min(population, volumeHigh) * conversionHigh)));
+            : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(population * conversionHigh)));
       const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
       /*
        * Written agreements are proven money whatever the volume says: before a population stopped reading as proven
