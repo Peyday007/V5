@@ -913,8 +913,12 @@ export async function reconcileDiscoverableGaps(projectId: string): Promise<Disc
      */
     const noExposure = exposureQuestionUnanswerable(opportunity);
     if (noExposure) {
+      // Recorded only where the question would have been asked: a signal never asks it (CAPTURE_INPUTS).
+      const wouldAsk = asking.some((one) => one.key === 'exposure' && one.value === null);
       asking = asking.filter((one) => one.key !== 'exposure');
-      await recordQuestionsSkipped({ projectId, opportunityId: opportunity.id, fields: ['exposure'], why: `No exposure to state: ${noExposure}.` });
+      if (wouldAsk) {
+        await recordQuestionsSkipped({ projectId, opportunityId: opportunity.id, fields: ['exposure'], why: `No exposure to state: ${noExposure}.` });
+      }
       const stale = openByKey.get(questionKey(opportunity.id, 'exposure'));
       if (stale) {
         const closed = await closeNeed({
