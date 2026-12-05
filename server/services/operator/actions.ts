@@ -150,11 +150,14 @@ export async function readGoalPlanSummary(goalId: string): Promise<Record<string
     }
   };
   const strategies = parse(row.strategies);
+  // The plan held, named (glass ball M4): the candidate's own reading may sit past the eight strategies listed below.
+  const held = Array.isArray(strategies) ? (strategies as Array<Record<string, unknown>>).find((one) => one && one['key'] === row.chosen_strategy) : undefined;
   return {
     goalId,
     readAt: row.created_at,
     verdict: row.verdict,
     chosenStrategy: row.chosen_strategy,
+    chosenStrategyLabel: typeof held?.['label'] === 'string' ? held['label'] : null,
     strategies: Array.isArray(strategies)
       ? strategies.slice(0, 8).map((one: Record<string, unknown>) => ({
           key: one['key'], label: one['label'], verdict: one['verdict'],

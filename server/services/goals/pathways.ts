@@ -59,7 +59,8 @@
  */
 import { commercialRealityOf } from './commercialReality.ts';
 import { fulfillerParty } from '../../domain/operatingModel.ts';
-import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
+import type { CardContest, ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
+import { namesOnlyATool } from '../cash/sourceFit.ts';
 import { agreedToward } from '../cash/towardTarget.ts';
 import { contactsWithin, payerNounWords } from '../cash/volume.ts';
 import type { VariableProvenance } from '../../domain/scenario.ts';
@@ -84,6 +85,11 @@ export interface PathFact {
   basis: string;
   /** Conversion only: every rate it multiplies was read from a published measurement (point or range). */
   measured?: boolean;
+  /**
+   * The card's own evidence contests this fact (`ModelledOpportunity.contested`, glass balls N1): the words that say
+   * its source does not fit the opening. A contested fact is never PROVEN, and is shown as CONTESTED.
+   */
+  contested?: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -315,6 +321,8 @@ export const GAP_KINDS = [
   'NOT_A_PURCHASE',
   'ONE_PAYER_REPEATS',
   'VOLUME_UNEVIDENCED',
+  // Glass balls N1: the card's own evidence says its source does not fit the opening.
+  'SOURCE_CONTRADICTS',
 ] as const;
 export type GapKind = (typeof GAP_KINDS)[number];
 
@@ -464,6 +472,8 @@ export interface TransactionPathway {
   correlationGroup: string;
   /** Tally of the fourteen commercial facts; `rights` and `capacity` are marked on their own and read beside it. */
   counts: { proven: number; estimated: number; unknown: number };
+  /** What the card's own evidence says against this opening (`ModelledOpportunity.contested`); absent when nothing does. */
+  contested?: CardContest[];
 }
 
 function statusOf(input: ModelInput): FactStatus {
@@ -711,6 +721,12 @@ export function pathwayOf(
   const named: PathFact = one.fulfilledBy
     ? { value: one.fulfilledBy.value.slice(0, 240), low: null, high: null, status: (one.fulfilledBy.provenance === 'EVIDENCE' || one.fulfilledBy.provenance === 'HISTORICAL' ? 'PROVEN' : 'ESTIMATED') as FactStatus, basis: 'the card names who does the work' }
     : textFact(o.fulfillmentOwner, 'who does the work', columnStatus(one.columns?.fulfillmentOwner));
+  // A tool is not a fulfiller: "Klaviyo publishes a free plan …" names software the buyer operates, nobody who does the work (glass balls M5).
+  if (named.status !== 'UNKNOWN' && namesOnlyATool(String(named.value))) {
+    named.basis = `the card names a tool ("${String(named.value).slice(0, 80)}"), not a person or firm who does the work`;
+    named.value = null;
+    named.status = 'UNKNOWN';
+  }
   // The buyer is never its own fulfiller: a card naming the payer as who does the work names nobody (production, 2026-11-08).
   if (named.status !== 'UNKNOWN' && namesThePayer(String(named.value), o.payer)) {
     named.value = null;
@@ -819,6 +835,25 @@ export function pathwayOf(
     else if (f.requirement === 'BUYER_POPULATION') gaps.push('ONE_PAYER_REPEATS');
     else if (f.requirement === 'VOLUME' && !gaps.includes('SMALL_TICKET_VOLUME_UNKNOWN')) gaps.push('VOLUME_UNEVIDENCED');
   }
+  // The card's own evidence says its source does not fit this opening (glass balls N1): each fact it reaches is contested, never proven.
+  const contests = one.contested ?? [];
+  if (contests.length > 0) {
+    gaps.push('SOURCE_CONTRADICTS');
+    const reached: Record<string, PathFact[]> = {
+      payer: [buyer], buyingEvidence: [motivation], access: [channel], offer: [offer], fulfillment: [fulfiller], delivery: [fulfiller], hours: [fulfiller],
+      price: [revenuePerDeal], revenueRange: [revenuePerDeal], directCosts: [fulfilmentCost], timeToFirstCash: [daysToCash], buyerVolume: [volume],
+      requiredCapital: [capital], exposure: [capital], conversionRates: [conversion],
+    };
+    const whole = contests.find((c) => c.scope === 'OPENING');
+    const mark = (f: PathFact, quote: string) => {
+      if (f.status === 'UNKNOWN' || f.contested) return;
+      f.contested = quote;
+      if (f.status === 'PROVEN') f.status = 'ESTIMATED';
+      f.basis = `contested: ${quote}`.slice(0, 200);
+    };
+    for (const c of contests) for (const f of reached[c.field] ?? []) mark(f, c.quote);
+    if (whole) for (const f of [buyer, motivation, channel, offer, fulfiller, revenuePerDeal, daysToCash, volume]) mark(f, whole.quote);
+  }
 
   const fit = fitOf({ net: quantNet, conversion, volume, daysToCash, repeatable: one.repeatable, remaining: input.remaining, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, competitiveAward: !!judged?.competitiveAward, outreachBound: acquisition.method === 'COLD_OUTREACH' || acquisition.method === 'DIRECTORY' || acquisition.method === 'UNKNOWN' });
   // The quantity transforms the strategy (§93): a share that needs more prospects a day than the channel reaches is a channel problem, so the channel is what changes.
@@ -831,7 +866,7 @@ export function pathwayOf(
   const contribution = withAgreed(contributionOf({ net: quantNet, conversion, volume, population: one.population ?? null, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.net);
   const gross = withAgreed(contributionOf({ net: revenuePerDeal, conversion, volume, population: one.population ?? null, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.gross);
   const notExecutable: string[] = [];
-  const blocking: GapKind[] = ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED', 'NOT_A_PURCHASE', 'ONE_PAYER_REPEATS'];
+  const blocking: GapKind[] = ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED', 'NOT_A_PURCHASE', 'ONE_PAYER_REPEATS', 'SOURCE_CONTRADICTS'];
   for (const gap of gaps) if (blocking.includes(gap)) notExecutable.push(GAP_LABEL[gap]);
   if (constructed) notExecutable.push('constructed: no buyer of this kind has been found yet');
   if (daysToCash.status !== 'UNKNOWN' && settleLow !== null && settleLow > input.daysLeft - MIN_SALES_CYCLE_DAYS) notExecutable.push('settles after the deadline');
@@ -875,6 +910,7 @@ export function pathwayOf(
     notExecutable,
     correlationGroup: correlationGroupOf(one),
     counts,
+    ...(contests.length > 0 ? { contested: contests } : {}),
   };
   /*
    * One rule over every fact the pathway publishes: an UNKNOWN states no value (OPP-04, §39).
@@ -917,6 +953,7 @@ export const GAP_LABEL: Record<GapKind, string> = {
   NOT_A_PURCHASE: 'its money is not a purchase (a reward, prize, grant, rebate or wage)',
   ONE_PAYER_REPEATS: 'one organisation counted as many buyers',
   VOLUME_UNEVIDENCED: 'more than one deal counted with no evidence of the volume',
+  SOURCE_CONTRADICTS: 'its own evidence says the source does not fit this offer',
 };
 
 /*
@@ -962,7 +999,7 @@ export interface LegFeasibility {
  * with no pathway is read as lacking everything: nothing showed otherwise
  * (invariant 39). Pure.
  */
-export function legFeasibility(opportunityId: string, p: Pick<TransactionPathway, 'gaps' | 'permissionsMissing'> | null | undefined, priceEstablished = true): LegFeasibility {
+export function legFeasibility(opportunityId: string, p: Pick<TransactionPathway, 'gaps' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'contested'>> | null | undefined, priceEstablished = true): LegFeasibility {
   if (!p || !Array.isArray(p.gaps)) return { opportunityId, lacks: [...LEG_REQUIREMENTS], permissions: [...(p?.permissionsMissing ?? [])], supported: false };
   const has = (...kinds: GapKind[]) => kinds.some((k) => p.gaps.includes(k));
   const lacks: LegRequirement[] = [];
@@ -971,7 +1008,37 @@ export function legFeasibility(opportunityId: string, p: Pick<TransactionPathway
   if (has('NO_OFFER', 'NO_PRICE', 'NO_MARGIN') || !priceEstablished) lacks.push('OFFER');
   if (has('NO_SUPPLIER')) lacks.push('FULFILMENT');
   if (has('SLOW_OR_UNKNOWN_CASH', 'CLOSED')) lacks.push('PAYMENT');
+  // The card's own evidence contradicts it (glass balls N1): what it contests is not established, whatever else the card holds.
+  if (has('SOURCE_CONTRADICTS')) for (const need of contestedRequirements(p.contested ?? [])) if (!lacks.includes(need)) lacks.push(need);
+  lacks.sort((a, b) => LEG_REQUIREMENTS.indexOf(a) - LEG_REQUIREMENTS.indexOf(b));
   return { opportunityId, lacks, permissions: [...(p.permissionsMissing ?? [])], supported: lacks.length === 0 };
+}
+
+/** The card fields a contest reaches, as the leg requirement each establishes. */
+const CONTESTED_REQUIREMENT: Readonly<Record<string, LegRequirement>> = {
+  payer: 'ACQUISITION', buyingEvidence: 'ACQUISITION', access: 'ACQUISITION',
+  offer: 'OFFER', price: 'OFFER', revenueRange: 'OFFER',
+  fulfillment: 'FULFILMENT', delivery: 'FULFILMENT', hours: 'FULFILMENT', directCosts: 'FULFILMENT',
+  timeToFirstCash: 'PAYMENT', requiredCapital: 'PAYMENT', exposure: 'PAYMENT',
+  buyerVolume: 'MECHANISM', conversionRates: 'MECHANISM',
+};
+
+/**
+ * What a leg lacks because its card's own evidence contests it: a whole-opening contradiction (another offer shape,
+ * population or mode, a closed request) leaves no valid purchase and no established offer, and each contested field
+ * leaves its own requirement unmet. With nothing said of which, the purchase itself. Pure.
+ */
+export function contestedRequirements(contests: readonly Pick<CardContest, 'field' | 'scope'>[]): LegRequirement[] {
+  const out = new Set<LegRequirement>();
+  for (const c of contests) {
+    if (c.scope === 'OPENING') {
+      out.add('MECHANISM');
+      out.add('OFFER');
+    }
+    out.add(CONTESTED_REQUIREMENT[c.field] ?? 'MECHANISM');
+  }
+  if (out.size === 0) out.add('MECHANISM');
+  return LEG_REQUIREMENTS.filter((r) => out.has(r));
 }
 
 /** The buyer kind, or the supplier, a pathway's failure is shared with. */
@@ -1188,8 +1255,8 @@ function constructMoves(input: {
     }
   }
   // Sell what can be sold: a missing permission blocks the send, never the rest.
-  // Nobody named to fulfil it is not an offer anyone can responsibly make.
-  const sellable = !gaps.some((gap) => ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED'].includes(gap)) && !input.constructed;
+  // Nobody named to fulfil it is not an offer anyone can responsibly make, and nor is one its own evidence contradicts.
+  const sellable = !gaps.some((gap) => ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED', 'SOURCE_CONTRADICTS'].includes(gap)) && !input.constructed;
   if (sellable) {
     moves.unshift({
       gap: 'NO_BUYER',
@@ -1585,7 +1652,7 @@ const REPEATED_FIX: Record<GapKind, string> = {
   NO_CHANNEL: 'report the place a buyer is reached together with the buyer.',
   NO_OFFER: 'state the exact deliverable a buyer would receive.',
   NO_PRICE: 'state what buyers pay for the exact deliverable, from completed sales or a competitor\'s price to the same buyers.',
-  NO_SUPPLIER: 'name the independent provider or tool that performs the work with its rate.',
+  NO_SUPPLIER: 'name the independent person or firm that performs the work, with its rate; a tool somebody would operate is not who performs it.',
   NO_MARGIN: 'report the end buyer\'s price, not an intermediary\'s rate.',
   SLOW_OR_UNKNOWN_CASH: 'report the payment terms with every opening.',
   OVER_CAPITAL: 'prefer arrangements paid before the supplier is.',
@@ -1597,6 +1664,7 @@ const REPEATED_FIX: Record<GapKind, string> = {
   NOT_A_PURCHASE: 'report what buyers pay a supplier for the deliverable, never a reward, prize, grant or rebate paid out.',
   ONE_PAYER_REPEATS: 'report whether this one organisation buys again, or the population of buyers like it.',
   VOLUME_UNEVIDENCED: 'report how many buyers of this kind exist and how often each buys, with the source.',
+  SOURCE_CONTRADICTS: 'report only a source that describes this offer, these buyers and this way of delivering it; a source about another offer, population or mode is not evidence for this one.',
 };
 
 /* ------------------------------------------------------------------ */
@@ -1731,10 +1799,12 @@ export function readPathways(input: {
 /* Rendering, for the terminal and the Goals workflow                  */
 /* ------------------------------------------------------------------ */
 
-const S = (f: PathFact) => (f.status === 'PROVEN' ? 'P' : f.status === 'ESTIMATED' ? 'E' : '?');
+const S = (f: PathFact) => (f.contested ? 'C' : f.status === 'PROVEN' ? 'P' : f.status === 'ESTIMATED' ? 'E' : '?');
+/** A fact's standing as the ready line says it: CONTESTED where the card's own evidence contests it. */
+const STANDING = (f: PathFact) => (f.contested ? 'CONTESTED' : f.status);
 const V = (f: PathFact) => (f.value === null ? (f.low !== null && f.high !== null ? `${money(f.low)}–${money(f.high)}` : '—') : typeof f.value === 'number' ? money(f.value) : String(f.value).slice(0, 60));
 
-/** The reading as lines. Pure. P = proven, E = estimated, ? = unknown. */
+/** The reading as lines. Pure. P = proven, E = estimated, C = contested by its own evidence, ? = unknown. */
 export function renderPathways(
   reading: PathwayReading,
   limit = 12,
@@ -1775,7 +1845,7 @@ export function renderPathways(
   for (const f of reading.failures) out.push(`    method    ${f.cause}: ${f.evidence}`);
   // The exact sale each ready pathway proposes, and only what stops it (owner, 2026-11-08).
   for (const p of reading.pathways.filter((one) => one.moves.some((m) => m.action === 'SELL'))) {
-    out.push(`    ready     ${p.opportunityId} SELL "${V(p.offer)}" to ${V(p.buyer)} via ${V(p.channel)} [${p.acquisition.method}] at ${V(p.revenuePerDeal)} ${''}(${p.revenuePerDeal.status}), fulfilled by ${V(p.fulfiller)} (${p.fulfiller.status}), cash ${V(p.daysToCash)}d (${p.daysToCash.status}) · needs only: ${p.permissionsMissing.join(', ') || 'nothing'}`);
+    out.push(`    ready     ${p.opportunityId} SELL "${V(p.offer)}" to ${V(p.buyer)} via ${V(p.channel)} [${p.acquisition.method}] at ${V(p.revenuePerDeal)} ${''}(${STANDING(p.revenuePerDeal)}), fulfilled by ${V(p.fulfiller)} (${STANDING(p.fulfiller)}), cash ${V(p.daysToCash)}d (${STANDING(p.daysToCash)}) · needs only: ${p.permissionsMissing.join(', ') || 'nothing'}${p.contested?.length ? ` · CONTESTED by its own evidence: ${p.contested.map((c) => `${c.field}: "${c.quote}"`).join('; ').slice(0, 240)}` : ''}`);
   }
   for (const a of reading.nextActions) out.push(`    next      ${a.action} ${a.opportunityId} ${a.what.slice(0, 120)}${a.blockedBy.length ? ` (blocked only by ${a.blockedBy.join(', ')})` : ''}`);
   return out;

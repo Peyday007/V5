@@ -33,6 +33,7 @@ import { licensedActIn } from '../../domain/operatingModel.ts';
 import type { ConstructedArrangement } from '../cash/construct.ts';
 import { PART_ASK, provedDeliverable } from '../cash/construct.ts';
 import { fulfillerIsOwner, type ModelInput, type ModelledOpportunity } from '../cash/goalScenario.ts';
+import { namesOnlyATool } from '../cash/sourceFit.ts';
 import { DELIVERABLE_CAPABILITIES } from '../cash/capabilities.ts';
 import type { TransactionPathway } from './pathways.ts';
 import type { DemandEstimate } from './portfolio.ts';
@@ -714,11 +715,14 @@ export function fulfillerName(text: string): string {
  * would give it. Pure.
  */
 export function recordFulfiller(o: { fulfillmentOwner: string | null; requiredCapabilities: readonly string[] }): OpeningFulfiller {
-  const named = (o.fulfillmentOwner ?? '').trim();
+  const stated = (o.fulfillmentOwner ?? '').trim();
+  // A tool somebody would operate names nobody who does the work (glass balls M5).
+  const named = namesOnlyATool(stated) ? '' : stated;
   const capability = o.requiredCapabilities.find((c) => DELIVERABLE_IDS.has(c)) ?? null;
   if (named && fulfillerIsOwner(named)) return { by: 'OWNER', hours: null };
   if (named) return { by: 'PROVIDER', name: fulfillerName(named) };
   if (capability) return { by: 'BRAIN', capability };
+  if (stated) return { by: 'NOBODY', why: `the card names a tool ("${stated.slice(0, 80)}"), not a person or firm who does the work` };
   return { by: 'NOBODY', why: 'nobody is named to fulfil it and it requires no deliverable Brain produces' };
 }
 
@@ -729,18 +733,31 @@ export function openingMember(
   demand: Pick<DemandEstimate, 'price' | 'costHeld'> | null,
 ): OpeningChainMember {
   const o = one.opportunity;
-  const named = (one.fulfilledBy?.value ?? o.fulfillmentOwner ?? '').trim();
+  const stated = (one.fulfilledBy?.value ?? o.fulfillmentOwner ?? '').trim();
+  // A tool somebody would operate names nobody who does the work (glass balls M5).
+  const named = namesOnlyATool(stated) ? '' : stated;
   const capability = pathway?.producedBy ?? o.requiredCapabilities.find((c) => DELIVERABLE_IDS.has(c)) ?? null;
+  /*
+   * The pathway's own fulfiller reading decides whether anybody is named (glass balls M5, 2026-12-05): where it found
+   * nobody — the card names the payer, a tool, or nothing — or no pathway was read, the leg lacks FULFILMENT
+   * (`legFeasibility`), and the owner is never given the delivery in its place. Before, the owner test ran first, so a card naming "the water system owner" (the payer)
+   * read as the goal's owner delivering personally while the same leg lacked FULFILMENT (production wst_a532).
+   */
+  const somebodyFound = pathway !== null && pathway.fulfiller.status !== 'UNKNOWN';
   const fulfils: OpeningFulfiller =
     named && fulfillerIsOwner(named)
-      ? { by: 'OWNER', hours: valueOf(one.hours) }
+      ? somebodyFound
+        ? { by: 'OWNER', hours: valueOf(one.hours) }
+        : pathway?.producedBy
+          ? { by: 'BRAIN', capability: pathway.producedBy }
+          : { by: 'NOBODY', why: pathway?.fulfiller.basis ?? 'no transaction record establishes who fulfils it, so the owner is not given the delivery' }
       : pathway?.producedBy
         ? { by: 'BRAIN', capability: pathway.producedBy }
         : named && pathway?.fulfiller.status !== 'UNKNOWN'
           ? { by: 'PROVIDER', name: fulfillerName(named) }
           : !named && capability
             ? { by: 'BRAIN', capability }
-            : { by: 'NOBODY', why: pathway?.fulfiller.basis ?? 'nobody is named to fulfil it' };
+            : { by: 'NOBODY', why: pathway?.fulfiller.basis ?? (stated && !named ? `the card names a tool ("${stated.slice(0, 80)}"), not a person or firm who does the work` : 'nobody is named to fulfil it') };
   const held = demand?.costHeld ?? (one.directCost.value !== null ? { low: one.directCost.value, high: one.directCost.value, own: one.directCost.provenance === 'EVIDENCE' } : null);
   const reach = pathway && typeof pathway.acquisitionCost.value === 'number' ? { amount: pathway.acquisitionCost.value, basis: pathway.acquisitionCost.basis } : null;
   const agreed = one.agreedDeals > 0 ? `${o.id}:agreements` : null;

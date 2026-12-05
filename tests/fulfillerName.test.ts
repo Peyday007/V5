@@ -37,8 +37,10 @@ describe('fulfillerName: a supplier is named, not described', () => {
     expect(fulfillerName(long)).toBe(long.slice(0, 120));
   });
 
-  it('the record reading names the provider by its name', () => {
-    expect(recordFulfiller({ fulfillmentOwner: 'Klaviyo publishes a free plan', requiredCapabilities: [] })).toEqual({ by: 'PROVIDER', name: 'Klaviyo' });
+  it('the record reading names the provider by its name, and a tool as nobody (glass balls M5)', () => {
+    expect(recordFulfiller({ fulfillmentOwner: 'Jones Is Right Printing is a print shop in Dayton that prints and mails postcards for local businesses', requiredCapabilities: [] })).toEqual({ by: 'PROVIDER', name: 'Jones Is Right Printing' });
+    // A software product the buyer operates is not who does the work: "Klaviyo" was named as the performer (17:00Z evaluation).
+    expect(recordFulfiller({ fulfillmentOwner: 'Klaviyo publishes a free plan', requiredCapabilities: [] }).by).toBe('NOBODY');
     expect(recordFulfiller({ fulfillmentOwner: 'The owner, personally', requiredCapabilities: [] }).by).toBe('OWNER');
   });
 });

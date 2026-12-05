@@ -289,6 +289,28 @@ describe('the critic is asked for the owner\'s structural defects, one by one (I
   });
 });
 
+describe('a release re-reads a no-target goal', () => {
+  it('a reading made by another revision is not held: the same inputs and window are read again once per revision', async () => {
+    const id = await goal('Broker one service between two local businesses in Leeds', 'One paid introduction');
+    const { model, calls } = fakeModel({ generate: (ref) => JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy({ ...s, brokenDependency: false }, ref)) }) });
+    const at = (revision: string | null) => planObjective(id, { now, model, construction: false, revision });
+
+    expect(await at('aaaaaaaaaaaa1111')).toMatchObject({ created: true });
+    const afterFirst = calls.length;
+    // Same revision, same inputs, same window: held, no model call.
+    expect(await at('aaaaaaaaaaaa1111')).toMatchObject({ created: false });
+    expect(calls.length).toBe(afterFirst);
+    // A new release: read again, and its key names the revision.
+    const next = await at('bbbbbbbbbbbb2222');
+    expect(next).toMatchObject({ created: true });
+    expect(next?.reading.readingKey.endsWith(':bbbbbbbbbbbb')).toBe(true);
+    expect(calls.length).toBeGreaterThan(afterFirst);
+    // A process with no revision keeps the key it always had (digest:window).
+    const bare = await at(null);
+    expect(bare?.reading.readingKey).toMatch(/^[0-9a-f]{32}:\d+$/);
+  });
+});
+
 describe('advanceObjectivePlans', () => {
   it('plans one due goal per call, and a restart on the same inputs writes no duplicate and calls no model', async () => {
     const a = await goal('Launch a product with three dependent workstreams', 'Live product');

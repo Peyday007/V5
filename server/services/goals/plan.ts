@@ -121,7 +121,7 @@ import { IMPLAUSIBLE_MULTIPLE, MATERIAL_P50, MATERIAL_REACH, reconstructPlan, re
 import { recordEvent } from '../../repos/events.ts';
 import { sharedEvaluator } from './reasoning/evaluatorPool.ts';
 import { inventDirections, inventEnabled } from './reasoning/invent.ts';
-import { assumedMovesOf, scopeWords, type ExploreContext, type Scope } from './reasoning/directions.ts';
+import { assumedMovesOf, explorationAdoption, scopeWords, type ExploreContext, type Scope } from './reasoning/directions.ts';
 import { loadLibrary, loadStancePrior, recordExploration } from './reasoning/learning.ts';
 import { implementedFormats } from '../puzzle/formats/index.ts';
 import { readTimelines, type TimelineReading } from './timelines.ts';
@@ -301,6 +301,12 @@ export interface PlanAcceptance {
      * names what to construct, never the plan held, a leading strategy or anything to execute. Absent otherwise.
      */
     provisional?: true;
+    /**
+     * The hold this selection replaced (`resolveSelection`, glass ball M4): the combination the acceptance first held,
+     * and why the selection of record is not it — it could not be executed, or was weaker on its own evidence than a
+     * ranked strategy. Absent when the first hold stands.
+     */
+    selectedOver?: { label: string; opportunityIds: string[]; reason: string };
   } | null;
   /** Why the candidate is not accepted, each a thing work can change. */
   shortfalls: string[];
@@ -2340,6 +2346,237 @@ export function unprovenHead(
 }
 
 /**
+ * What the summary's head reads of the ranking (`unprovenHead`), resolved through the selection of record (glass ball
+ * M4): the plan held is named by its own label, never beside a differently ranked strategy — the selection already
+ * resolved the ranking against the hold (`resolveSelection`). The research the reading waits on is still named, but only
+ * when it is about a leg the plan holds (production wst_2e93: the only step researched another opening). Pure.
+ */
+export function summaryRanked(
+  held: PlanAcceptance['candidate'],
+  chosen: Pick<StrategyReading, 'label' | 'opportunityIds' | 'arrangementIds' | 'nextTest'> | null,
+  fallback: NextTest | null,
+): { label: string; missingFirst: string; research: string | null } | null {
+  if (!chosen) return null;
+  const missingFirst = CHAIN_LABEL[(chosen.nextTest ?? fallback)?.link ?? 'OFFER_AND_PRICE'];
+  const research = chosen.nextTest?.test.startsWith('Research first:') ? chosen.nextTest.test : null;
+  if (!held) return { label: chosen.label, missingFirst, research };
+  const ids = [...chosen.opportunityIds, ...(chosen.arrangementIds ?? [])];
+  const overlaps = ids.some((id) => held.opportunityIds.includes(id));
+  return { label: held.label, missingFirst, research: overlaps ? research : null };
+}
+
+/**
+ * The legs the plan's steps must transact (glass ball M12): every leg the selection of record counts, less those a
+ * provisional candidate only names and never executes (`heldOut`). Null with no candidate. Pure.
+ */
+export function countedLegs(candidate: PlanAcceptance['candidate']): string[] | null {
+  if (!candidate) return null;
+  const out = new Set(candidate.provisional ? (candidate.heldOut ?? []).map((one) => one.opportunityId) : []);
+  return [...new Set(candidate.opportunityIds)].filter((id) => !out.has(id));
+}
+
+/** A selection's members, as a set key: its found openings and its constructed arrangements. */
+function selectionKey(ids: readonly string[]): string {
+  return [...new Set(ids)].sort().join('|');
+}
+
+/** The strategy that holds exactly these legs, or null. Pure. */
+export function strategyOfSelection<T extends Pick<StrategyReading, 'opportunityIds' | 'arrangementIds'>>(ids: readonly string[], strategies: readonly T[]): T | null {
+  if (ids.length === 0) return null;
+  const key = selectionKey(ids);
+  return strategies.find((s) => selectionKey([...s.opportunityIds, ...(s.arrangementIds ?? [])]) === key) ?? null;
+}
+
+/**
+ * The strategy reading that names the selection of record (glass ball M4): the strategy holding exactly the plan held —
+ * the accepted plan, else the candidate (after adoption), including the candidate's own reading (`candidate:<source>`)
+ * when no ranked strategy holds it. The ranking's head names the plan only when nothing is held — no candidate, or a
+ * goal judged infeasible as stated (NOT_SUPPORTED), where the candidate is kept as information and no plan is held or
+ * stepped. `reading.chosen`, the stored `chosen_strategy`, its forecast and the summary's "qualified candidate" line
+ * all read this one. Pure.
+ */
+export function selectionOfRecord<T extends Pick<StrategyReading, 'opportunityIds' | 'arrangementIds'>>(
+  acceptance: Pick<PlanAcceptance, 'status' | 'accepted' | 'candidate'>,
+  strategies: readonly T[],
+  rankedFirst: T | null,
+): T | null {
+  if (acceptance.status === 'NOT_SUPPORTED') return rankedFirst;
+  const ids = acceptance.accepted?.opportunityIds.length ? acceptance.accepted.opportunityIds : (acceptance.candidate?.opportunityIds ?? []);
+  if (ids.length === 0) return rankedFirst;
+  return strategyOfSelection(ids, strategies);
+}
+
+/**
+ * A selection's strength on its own evidence, strongest first: executable (every leg supported and admitted), then the
+ * share of its legs supported, then the fewest things a leg lacks. Null when no leg was judged.
+ */
+export function selectionStrength(legs: readonly LegFeasibility[] | null, admitted: boolean): [number, number, number] | null {
+  if (!legs || legs.length === 0) return null;
+  const supported = legs.filter((l) => l.supported).length;
+  return [supported === legs.length && admitted ? 1 : 0, supported / legs.length, -legs.reduce((n, l) => n + l.lacks.length, 0) / legs.length];
+}
+
+/** Whether strength `a` is strictly stronger than `b`. Pure. */
+export function strongerSelection(a: readonly number[] | null, b: readonly number[] | null): boolean {
+  if (!a) return false;
+  if (!b) return true;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]! > b[i]! + 1e-9) return true;
+    if (a[i]! < b[i]! - 1e-9) return false;
+  }
+  return false;
+}
+
+/**
+ * The selection of record (glass ball M4, L3/G5, independent evaluation 2026-12-05 17:00Z): ONE plan, computed once, that
+ * the verdict, the candidate, the outcome, the steps, the variables pass, the exploration and the committee all read.
+ * In 3 of 3 cash goals they read different selections: wst_a532 held a combination whose every leg lacked a mechanism,
+ * offer, fulfiller and payment while 22 executable pathways and an executable best-ranked strategy existed; wst_2e93 held
+ * a leg at 0% assumption-only reach under two stronger ranked strategies, and its steps researched another opening.
+ *
+ * The acceptance's candidate stands unless a ranked strategy (not NOT_VIABLE, no member out of every combination on the
+ * goal's limits) is strictly stronger on its own evidence (`selectionStrength`): executable where the hold is not, or more
+ * of its legs supported, or fewer things lacking. Then the strongest such strategy, first in the ranking among equals, is
+ * the selection, with the hold it replaced and why on `selectedOver` and in the shortfalls. An accepted plan, a reading with
+ * no candidate, or one whose legs were not judged is unchanged. Returns the acceptance and the strategy holding exactly
+ * the selection's legs (null when none does). Pure.
+ */
+export function resolveSelection(input: {
+  acceptance: PlanAcceptance;
+  /** The strategies in ranking order (strongest first). */
+  ranked: readonly StrategyReading[];
+  pathways: ReadonlyArray<Pick<TransactionPathway, 'opportunityId' | 'gaps' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'title' | 'executable' | 'contribution'>>> | null | undefined;
+  portfolio: GoalPortfolio | null;
+  considered: readonly Pick<ConsideredOpening, 'opportunityId' | 'missing'>[];
+  offerings?: readonly LegOffering[] | null;
+}): { acceptance: PlanAcceptance; strategy: StrategyReading | null } {
+  const a = input.acceptance;
+  const held = a.candidate;
+  const matchOf = (ids: readonly string[]) => strategyOfSelection(ids, input.ranked);
+  if (a.status !== 'CANDIDATE_ONLY' || !held || held.opportunityIds.length === 0 || !input.pathways) {
+    const ids = a.accepted?.opportunityIds.length ? a.accepted.opportunityIds : (held?.opportunityIds ?? []);
+    return { acceptance: a, strategy: matchOf(ids) };
+  }
+  const offeringOf = new Map((input.offerings ?? []).map((o) => [o.opportunityId, o]));
+  const titles = new Map<string, string>([...(input.portfolio?.demand ?? []).map((d) => [d.opportunityId, d.title] as const), ...input.pathways.filter((p) => !!p.title).map((p) => [p.opportunityId, p.title!] as const)]);
+  const judge = (ids: readonly string[]) => legsOf(ids, input.pathways, input.portfolio);
+  const strengthOf = (ids: readonly string[]) => {
+    const legs = judge(ids);
+    return { legs, strength: selectionStrength(legs, combinationAdmission(ids, legs, offeringOf, titles).heldOut.length === 0) };
+  };
+  const heldRead = strengthOf(held.opportunityIds);
+  const outOfEveryCombination = new Set((input.portfolio?.demand ?? []).filter((d) => !!d.refused || !!d.heldOut).map((d) => d.opportunityId));
+  let best: { s: StrategyReading; ids: string[]; legs: LegFeasibility[] | null; strength: [number, number, number] | null } | null = null;
+  for (const s of input.ranked) {
+    const ids = [...s.opportunityIds, ...(s.arrangementIds ?? [])];
+    if (s.verdict === 'NOT_VIABLE' || ids.length === 0 || ids.some((id) => outOfEveryCombination.has(id))) continue;
+    if (selectionKey(ids) === selectionKey(held.opportunityIds)) continue;
+    const read = strengthOf(ids);
+    if (strongerSelection(read.strength, best ? best.strength : heldRead.strength)) best = { s, ids, ...read };
+  }
+  /*
+   * No ranked strategy is executable and the hold is not: an executable pathway is (production wst_a532: 22 executable
+   * pathways, none of them in the hold). The strongest by its own net contribution, on the engine's figures for exactly
+   * that leg when it simulated one, otherwise none.
+   */
+  let pathwayPick: { id: string; legs: LegFeasibility[] | null; strength: [number, number, number] | null } | null = null;
+  if (heldRead.strength?.[0] !== 1 && best?.strength?.[0] !== 1) {
+    const rows = input.pathways
+      .filter((p) => p.executable === true && !outOfEveryCombination.has(p.opportunityId) && selectionKey([p.opportunityId]) !== selectionKey(held.opportunityIds))
+      .sort((x, y) => (y.contribution?.p50 ?? 0) - (x.contribution?.p50 ?? 0));
+    for (const p of rows) {
+      const read = strengthOf([p.opportunityId]);
+      if (read.strength?.[0] === 1) {
+        pathwayPick = { id: p.opportunityId, ...read };
+        break;
+      }
+    }
+  }
+  if (!best && !pathwayPick) return { acceptance: a, strategy: matchOf(held.opportunityIds) };
+  const pick = pathwayPick
+    ? (() => {
+        const run = simulatedCombination([pathwayPick.id], input.portfolio);
+        const s = matchOf([pathwayPick.id]);
+        return {
+          s,
+          ids: [pathwayPick.id],
+          legs: pathwayPick.legs,
+          strength: pathwayPick.strength,
+          proposed: {
+            label: s?.label ?? pathwayLabel([pathwayPick.id], input.pathways.map((p) => ({ opportunityId: p.opportunityId, title: p.title ?? '' })).filter((p) => !!p.title), input.portfolio),
+            opportunityIds: [pathwayPick.id],
+            source: 'PATHWAYS' as const,
+            settledP50: run?.settledP50 ?? null,
+            reach: run?.reach ?? null,
+            reachBasis: run ? (input.portfolio?.basis ?? null) : null,
+          },
+        };
+      })()
+    : {
+        s: best!.s,
+        ids: best!.ids,
+        legs: best!.legs,
+        strength: best!.strength,
+        proposed: {
+          label: best!.s.label,
+          opportunityIds: best!.ids,
+          source: 'STRATEGY' as const,
+          settledP50: best!.s.conservativeSettled ?? best!.s.sweep.settledP50,
+          reach: best!.s.sweep.goalMetShare,
+          reachBasis: best!.s.sweep.goalMetShare === null ? null : best!.s.sweep.probabilistic ? ('PROBABILITY' as const) : ('COVERAGE' as const),
+        },
+      };
+  const label = pick.proposed.label;
+  const heldLacks = heldRead.legs ? lacksSentence(heldRead.legs, titles) : '';
+  const reason =
+    heldRead.strength?.[0] !== 1 && pick.strength?.[0] === 1
+      ? `"${held.label.slice(0, 120)}" cannot be executed${heldLacks ? ` (${heldLacks})` : ' (it counts one buyer population twice)'}, and "${label.slice(0, 120)}" can: every leg of it is supported`
+      : `"${label.slice(0, 120)}" is stronger on its own evidence than "${held.label.slice(0, 120)}"${heldLacks ? ` (${heldLacks})` : ''}: more of its legs are supported, or they lack less`;
+  const proposed: NonNullable<PlanAcceptance['candidate']> = pick.proposed;
+  const excluded = allocatorExcluded(input.portfolio);
+  const supported = withoutUntransactableReach(withLegSupport(proposed, pick.legs), input.considered, excluded)!;
+  const candidate: NonNullable<PlanAcceptance['candidate']> = { ...supported, selectedOver: { label: held.label, opportunityIds: [...held.opportunityIds], reason } };
+  const executable = pick.strength?.[0] === 1;
+  const shortfalls = [
+    `the plan holds "${label.slice(0, 120)}" in place of the combination first held: ${reason}`,
+    ...a.shortfalls
+      // The provisional hold's own sentence is false once an executable selection is held.
+      .filter((one) => !(executable && one.startsWith('no executable combination exists')))
+      .map((one) => (one.startsWith('the plan counts legs') && !candidate.opportunityIds.some((id) => excluded.has(id)) ? one.replace('the plan counts legs', 'the combination the plan replaced counts legs') : one)),
+  ];
+  const acceptance: PlanAcceptance = {
+    ...a,
+    candidate,
+    shortfalls,
+    ...(pick.legs ? { legs: pick.legs } : {}),
+    sentence: candidateSentence(candidate, a.required),
+    verdict: 'IMPROVEMENT_REQUIRED',
+    construction: constructionOf(candidate, null, []),
+  };
+  return { acceptance, strategy: pick.s };
+}
+
+/**
+ * Whether the reconstruction the plan would adopt may replace the selection of record (glass ball M4): not when it counts
+ * a leg that cannot be executed while the selection can be. Null when it may; otherwise the reason it is not the plan. Pure.
+ */
+export function adoptionRefusal(
+  adopted: PlanAcceptance['candidate'],
+  selection: PlanAcceptance['candidate'],
+  judge: (ids: readonly string[]) => LegFeasibility[] | null,
+  titles: ReadonlyMap<string, string> = new Map(),
+): string | null {
+  if (!adopted || !selection || adopted.source !== 'RECONSTRUCTED') return null;
+  const mine = judge(adopted.opportunityIds);
+  const theirs = judge(selection.opportunityIds);
+  if (!mine || !theirs) return null;
+  const adoptedRuns = mine.every((l) => l.supported);
+  const selectionRuns = theirs.every((l) => l.supported) && !selection.provisional;
+  if (adoptedRuns || !selectionRuns) return null;
+  return `the reconstruction's strongest plan counts legs that cannot be executed yet (${lacksSentence(mine, titles)}), while "${selection.label.slice(0, 120)}" can be, so it is not the plan`;
+}
+
+/**
  * The adopted candidate as a strategy of the reading (P5, production
  * 2026-11-18, goal wst_7b4fcbb5f2384f31b6c3): the found openings' strategies
  * read NOT_VIABLE ("at most 265") while the acceptance's candidate — two
@@ -3316,7 +3553,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
       a.links.filter((one) => !one.ok).length - b.links.filter((one) => !one.ok).length ||
       (b.sweep.goalMetShare ?? 0) - (a.sweep.goalMetShare ?? 0),
   );
-  const chosen = ordered[0] ?? null;
+  /** The ranking's head: what the acceptance falls back to. The plan's own strategy is the selection of record's (below). */
+  const rankedFirst = ordered[0] ?? null;
   /*
    * The bounded tests the ladder allows now. A plan whose held openings cannot
    * reach the goal is still NOT_VIABLE — a test changes no verdict — but its next
@@ -3358,7 +3596,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
    * one. Until then the candidate keeps its sale and its pursuit, and its next
    * step is to raise that probability.
    */
-  let acceptance = judgeAcceptance({ achieved: target.achieved, chosen, portfolio: model.portfolio, measuredChance, considered, pathways, objective, offerings: legOfferings([...model.considered, ...(model.estimates ?? [])]) });
+  const offerings = legOfferings([...model.considered, ...(model.estimates ?? [])]);
+  let acceptance = judgeAcceptance({ achieved: target.achieved, chosen: rankedFirst, portfolio: model.portfolio, measuredChance, considered, pathways, objective, offerings });
   if (acceptance.status !== 'ACCEPTED') {
     for (const s of strategies) {
       if (s.verdict !== 'RECOMMENDABLE') continue;
@@ -3373,8 +3612,22 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
       };
     }
   }
+  /*
+   * The selection of record (glass ball M4): one plan, resolved here once, that every later part of the reading reads —
+   * the reconstruction's variables pass and exploration (as `held`), the adoption, the verdict, the steps, the summary and
+   * the committee. The strategy the plan reports as chosen is the one holding exactly the selection's legs, or, when none
+   * does, the ranking's head as before.
+   */
+  const selection = resolveSelection({ acceptance, ranked: ordered, pathways: pathways.pathways, portfolio: model.portfolio, considered, offerings });
+  acceptance = selection.acceptance;
+  const chosen = selection.strategy ?? rankedFirst;
+  const pathwayIds = pathways.pathways.map((p) => p.opportunityId);
+  const executableLegs = (legsOf(pathwayIds, pathways.pathways, model.portfolio) ?? []).filter((l) => l.supported).map((l) => l.opportunityId);
   // A plan short of its requirement is reconstructed, not just re-read (§99).
-  const reconstruction = acceptance.status !== 'ACCEPTED' ? await reconstructionFor(model, searchAim(acceptance.required), { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now) }) : null;
+  let reconstruction =
+    acceptance.status !== 'ACCEPTED'
+      ? await reconstructionFor(model, searchAim(acceptance.required), { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now), held: acceptance.candidate?.opportunityIds ?? null, executable: executableLegs })
+      : null;
   trace('reconstruction');
   /*
    * One plan (C-6). The reconstruction's strongest plan, when it beats the plan
@@ -3382,7 +3635,12 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
    * and the sales order; otherwise the plan as held is, and the reading says
    * the reconstruction is hypothetical.
    */
-  const plan = adoptReconstruction({ reconstruction, baseline: model.portfolio, openings: planOpenings(model) });
+  let plan = adoptReconstruction({ reconstruction, baseline: model.portfolio, openings: planOpenings(model) });
+  // Never in place of an executable selection by a plan that cannot be executed (glass ball M4).
+  const refusedAdoption = acceptance.status !== 'ACCEPTED' ? adoptionRefusal(plan.candidate, acceptance.candidate, (ids) => legsOf(ids, pathways.pathways, model.portfolio), titlesOf(model)) : null;
+  if (refusedAdoption) plan = { adoption: { source: 'BASELINE', hypothetical: true, reason: refusedAdoption, ...(plan.adoption.upside ? { upside: plan.adoption.upside } : {}) }, candidate: null };
+  // The exploration says what the plan did with its winner: adopted, or not the plan held (never "replaced" an unchanged plan).
+  if (reconstruction?.exploration) reconstruction = { ...reconstruction, exploration: explorationAdoption(reconstruction.exploration, plan.adoption.source === 'RECONSTRUCTED', plan.adoption.reason) };
   if (plan.candidate && acceptance.status !== 'ACCEPTED') {
     const adoptedLegs = legsOf(plan.candidate.opportunityIds, pathways.pathways, model.portfolio);
     const adoptedCandidate = withLegSupport(plan.candidate, adoptedLegs);
@@ -3430,7 +3688,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const lead = leadingArrangement(inGoalScope(arrangements, model), { portfolio: model.portfolio, candidateIds: acceptance.candidate?.opportunityIds ?? [] });
   const steps = infeasible || target.achieved
     ? []
-    : planSteps({ adoption: plan.adoption, reconstruction, sales: executableSales(sales, acceptance.candidate), nextTest: legacyNext, permissionsMissing, arrangement: lead ? { arrangement: lead, context: { ...arrangementStepContext(target, models.get(lead.key) ?? null, { key: lead.key, portfolio: model.portfolio }), unestimated: unestimatedLead(lead, arrangements.length, models), reachCost: arrangementReachCost(models.get(lead.key), pathways.pathways) } } : null, capital: capitalOf(target), measuredReply: measuredReplyOf(model.portfolio), titles: titlesOf(model), cashDays: cashDaysOf(model), daysLeft: target.daysLeft, capabilities: await readCapabilityInventory(), members: openingMembers(planOpenings(model), pathways.pathways, model.portfolio?.demand ?? []), lead: leadIdsOf({ acceptance, portfolio: model.portfolio }), ...(adopted ? { adoptedIds: adopted } : {}) });
+    : planSteps({ adoption: plan.adoption, reconstruction, sales: executableSales(sales, acceptance.candidate), nextTest: legacyNext, permissionsMissing, arrangement: lead ? { arrangement: lead, context: { ...arrangementStepContext(target, models.get(lead.key) ?? null, { key: lead.key, portfolio: model.portfolio }), unestimated: unestimatedLead(lead, arrangements.length, models), reachCost: arrangementReachCost(models.get(lead.key), pathways.pathways) } } : null, capital: capitalOf(target), measuredReply: measuredReplyOf(model.portfolio), titles: titlesOf(model), cashDays: cashDaysOf(model), daysLeft: target.daysLeft, capabilities: await readCapabilityInventory(), members: openingMembers(planOpenings(model), pathways.pathways, model.portfolio?.demand ?? []), lead: leadIdsOf({ acceptance, portfolio: model.portfolio }), counted: countedLegs(acceptance.candidate), ...(adopted ? { adoptedIds: adopted } : {}) });
   /*
    * A plan whose every collection lands after the deadline is not presented as
    * the plan (production baseline, 2026-11-24): it is excluded, with its reason,
@@ -3446,6 +3704,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   const priceVariables = (model.estimates ?? []).flatMap((one) => (one.priceVariable ? [one.priceVariable] : []));
   const candidateStrategy = candidateStrategyReading(acceptance, strategies, priceVariables);
   if (candidateStrategy) strategies.push(candidateStrategy);
+  // The strategy that names the plan held (glass ball M4): read by `reading.chosen`, the stored record and the summary.
+  const ofRecord = selectionOfRecord(acceptance, strategies, rankedFirst);
   const superseded = !infeasible && openingsVerdict === 'NOT_VIABLE' && candidateStrategy !== null && (candidateStrategy.sweep.goalMetShare ?? 0) > 0;
   const verdict: PlanVerdict = superseded ? 'NEEDS_EVIDENCE' : openingsVerdict;
   // The header names the leg the steps are written for, so a hypothetical reconstruction's own legs are never read as the plan's (§77).
@@ -3465,11 +3725,11 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
           ? `The plan is the reconstruction: ${acceptance.candidate!.label.slice(0, 200)} — ${plan.adoption.reason}. First step: ${steps[0] ? `${steps[0].label} (${steps[0].owner})` : 'sell'}. ${acceptance.sentence}`
           : superseded
             ? `${candidateStrategy!.basis}; the openings found cannot reach the target at prices buyers are shown to pay (at most ${Math.round(bestReach)} ${target.currency}). ${acceptance.sentence}${hypotheticalNote}`
-            : chosen?.chainComplete
-            ? `"${chosen.label}" is a qualified candidate, not an accepted plan: ${acceptance.sentence}${hypotheticalNote}`
+            : ofRecord?.chainComplete
+            ? `"${ofRecord.label}" is a qualified candidate, not an accepted plan: ${acceptance.sentence}${hypotheticalNote}`
             : verdict === 'NOT_VIABLE'
               ? `No modelled strategy can work under the current limits: ${chosen?.constraintsFailed[0] ?? 'every one fails a limit'}.${hypotheticalNote}`
-              : `${unprovenHead(acceptance, chosen ? { label: chosen.label, missingFirst: CHAIN_LABEL[(chosen.nextTest ?? legacyNext)?.link ?? 'OFFER_AND_PRICE'], research: chosen.nextTest?.test.startsWith('Research first:') ? chosen.nextTest.test : null } : null)}${hypotheticalNote}`;
+              : `${unprovenHead(acceptance, summaryRanked(acceptance.candidate, chosen, legacyNext))}${hypotheticalNote}`;
   const summary = `${summaryHead}${presentedNote}`;
   // The adopted plan's first step is the goal's next step, unless an owner's own decision about the goal comes first.
   const ownerDecision = chosen?.nextTest && chosen.nextTest.by === 'PERSON' && chosen.nextTest.link === 'ECONOMICS' ? chosen.nextTest : null;
@@ -3516,8 +3776,9 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     verdict,
     summary,
     acceptance,
-    // The evidence gate's choice among the found openings' strategies; the candidate stands beside it in `strategies`.
-    chosen: chosen?.key ?? null,
+    // The selection of record (glass ball M4): the strategy holding the plan held, the candidate's own reading when no
+    // ranked strategy holds it, and the ranking's head only when nothing is held.
+    chosen: ofRecord?.key ?? null,
     strategies,
     priceVariables,
     // A SQUEEZE goal's next step is a sale when one can be offered; evidence work runs beside it.
@@ -3595,7 +3856,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     // The committee's specialists are asked in the background when due; the next read binds their recorded answer.
     armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
     await recordDegraded(goal.id, target.projectId, degraded);
-    await persistReading(goal, reading, chosen);
+    await persistReading(goal, reading, ofRecord);
     await pursueSales(goal, reading);
   }
   return reading;
@@ -3983,14 +4244,28 @@ export function inventDue(goalId: string | undefined, now = Date.now()): boolean
 export async function reconstructionFor(
   model: { portfolio: GoalPortfolio | null; portfolioInput?: Parameters<typeof reconstructPlan>[0]['portfolio'] & { openings: Parameters<typeof reconstructPlan>[0]['openings'] } | null },
   required: number,
-  context: { goalId?: string; persist?: boolean; degraded?: string[]; reconstruct?: typeof reconstructPlan; library?: typeof loadLibrary; stancePrior?: typeof loadStancePrior; designer?: () => Promise<NonNullable<ExploreContext['design']>> } = {},
+  context: {
+    goalId?: string;
+    persist?: boolean;
+    degraded?: string[];
+    reconstruct?: typeof reconstructPlan;
+    library?: typeof loadLibrary;
+    stancePrior?: typeof loadStancePrior;
+    designer?: () => Promise<NonNullable<ExploreContext['design']>>;
+    /** The selection of record's legs, and the executable legs (`resolveSelection`): what the variables pass reads as held and as supported. */
+    held?: readonly string[] | null;
+    executable?: readonly string[] | null;
+  } = {},
 ): Promise<Reconstruction | null> {
   if (!model.portfolio || !model.portfolioInput || model.portfolioInput.openings.length === 0) return null;
   const degraded = context.degraded ?? [];
   const reconstruct = context.reconstruct ?? reconstructPlan;
   const { openings, ...portfolio } = model.portfolioInput;
+  const heldLegs = context.held && context.held.length > 0 ? [...context.held] : null;
+  const executable = context.executable ? [...context.executable].sort() : null;
   // Unchanged inputs are not re-explored: the same plan reads the same, and the CPU goes to goals whose inputs moved.
-  const inputsKey = sha256(JSON.stringify({ openings, portfolio, required }));
+  // The selection is an input: a different plan held is read again.
+  const inputsKey = sha256(JSON.stringify({ openings, portfolio, required, ...(heldLegs ? { held: [...heldLegs].sort() } : {}), ...(executable ? { executable } : {}) }));
   const held = context.goalId ? explored.get(context.goalId) : undefined;
   if (held && held.key === inputsKey && Date.now() - held.at < EXPLORATION_HELD_MS) return held.reconstruction;
   const evaluator = sharedEvaluator();
@@ -4019,6 +4294,8 @@ export async function reconstructionFor(
       baseline: model.portfolio,
       required,
       evaluator,
+      ...(heldLegs ? { held: heldLegs } : {}),
+      ...(executable ? { executable } : {}),
       // The model is asked at most every INVENT_EVERY_MS per goal; between, the library carries what it invented.
       // When it is asked, it may also invent designs for new buyers, composed by construction (S-11).
       explore: { library, stancePrior, ...(due ? { invent: (brief) => inventDirections(brief), ...(design ? { design } : {}) } : {}) },
@@ -4954,6 +5231,11 @@ export function planSteps(input: {
    * (STEPS_BELONG_TO_PLAN) — the reading's sales still hold it.
    */
   lead?: readonly string[] | null;
+  /**
+   * The legs the selection of record counts and executes (`countedLegs`): each is given its sell, deliver and collect
+   * steps even with no sale of its own (glass ball M12). Absent, only sales are sequenced, as before.
+   */
+  counted?: readonly string[] | null;
 }): PlanStep[] {
   const measured = input.measuredReply ?? null;
   const inventory = input.capabilities ?? undefined;
@@ -5147,6 +5429,27 @@ export function planSteps(input: {
     // Only a sale of a member of the selected strategy is a step of it (STEPS_BELONG_TO_PLAN); with no lead named, every sale is the plan.
     const lead = new Set((input.lead ?? []).map(openingOfMember));
     for (const sale of input.sales.filter((one) => lead.size === 0 || lead.has(one.opportunityId))) steps.push(...sellSteps(sale, sale.test.test, replyKill(r, measured), [...send, ...collect]));
+    /*
+     * Every leg the selection of record counts is its whole transaction (glass ball M12, independent evaluation
+     * 2026-12-05): a counted leg with no sale of its own was dropped, so wst_2e93's held leg had no sell, deliver or
+     * collect step and the plan's only step researched another opening. Such a leg is offered, delivered and collected
+     * from the facts the plan holds for it (`openingSteps`); a leg whose facts the plan does not hold is left to the
+     * missing-stage statement below.
+     */
+    const transacted = new Set(steps.flatMap((one) => one.openings ?? []));
+    for (const id of (input.counted ?? []).map(openingOfMember)) {
+      if (transacted.has(id) || isArrangementId(id)) continue;
+      const member = input.members?.get(id);
+      if (!member) continue;
+      const sale: MarketTest = {
+        opportunityId: id,
+        title: member.title,
+        potentialReach: null,
+        test: { link: 'CONVERSION', test: `Offer "${member.title.slice(0, 80)}" to its buyers for an actual sale or deposit, and record every reply and sale as the plan's measurements.`, by: 'BRAIN', blocker: null },
+      };
+      steps.push(...sellSteps(sale, sale.test.test, replyKill(r, measured), [...send, ...collect]));
+      transacted.add(id);
+    }
     const arrangementOf = (startAt: number) => (input.arrangement ? arrangementSteps(input.arrangement.arrangement, { ...input.arrangement.context, send, collect, ...(inventory ? { capabilities: inventory } : {}) }, startAt) : []);
     /*
      * The leading arrangement is sequenced when nothing else is, and beside
