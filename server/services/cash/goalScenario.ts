@@ -2485,7 +2485,13 @@ export async function modelOpportunity(
     const reading = priceFact && typeof priceFact.value === 'string' ? readPriceEvidence(priceFact.value, opportunity) : null;
     if (reading && !reading.counts) {
       const lead = reading.direction === 'PAYOUT' ? 'not a price' : reading.direction === 'AGGREGATE_VALUE' ? 'not a price per sale' : reading.direction === 'OFF_MARKET' ? "not these buyers' price" : reading.direction === 'NO_EXCHANGE_SHOWN' ? 'not shown to be a purchase' : "not this buyer's price for this deliverable";
-      price = { ...price, value: null, low: price.low ?? price.value, high: price.high ?? price.value, provenance: 'UNKNOWN', note: `${lead}: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established` };
+      /*
+       * A total keeps no bounds (glass ball 2, 2026-12-05): a contract's stated annual worth is what every purchase under
+       * it adds up to, not a range one sale falls in. Kept as low and high, $4,500,000 still drove the pathway's net to
+       * $31,000,580 at its middle (production wst_2e93, cop_30489605) after the price itself was held unknown.
+       */
+      const bounded = reading.direction !== 'AGGREGATE_VALUE';
+      price = { ...price, value: null, low: bounded ? (price.low ?? price.value) : null, high: bounded ? (price.high ?? price.value) : null, provenance: 'UNKNOWN', note: `${lead}: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established` };
     }
     const disagree = twinPrices.filter((one) => one > 0 && (one > card * PRICE_CONTRADICTION_RATIO || one * PRICE_CONTRADICTION_RATIO < card));
     if (disagree.length > 0 && !price.contested) {
