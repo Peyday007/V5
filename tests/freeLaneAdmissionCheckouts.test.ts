@@ -13,6 +13,14 @@
  * behind large declined ones was never asked, tick after tick. A pass now asks the packets its round has not yet asked
  * first; the last test reproduces the reviewer's backlog (three Brain-owned packets of 60 rows, one commercial row at
  * lower priority), which at 88250ad claimed nothing on any pass.
+ *
+ * Review finding F3: the reproduction uses only exports the pre-change worker already had (`takeOne`,
+ * `ensureFreeWorkers`, `freeLaneSkips`), so it runs against 7f6243b and fails there, and its ceilings are concrete:
+ * the per-row routing judgment (`claudeCannotRoute`, the statement naming DISPATCH_UNROUTED) is read at most once per
+ * declined row — 64 here, where the pre-change worker read it 120 times — and the whole pass reads fewer than two
+ * statements per declined row (128), where the pre-change worker read 166. The new seams (`lastTakeAdmissions`,
+ * `ADMISSION_BUDGET`) are read through the module namespace in the cases that test the new budget, so their absence
+ * at base fails those cases and never stops the reproduction from loading.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
@@ -24,15 +32,13 @@ import { enqueueWork, getWorkItem } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
 import {
-  ADMISSION_BUDGET,
-  ADMISSION_BUDGET_SPENT,
   ensureFreeWorkers,
   freeLaneSkips,
-  lastTakeAdmissions,
   resetFreeLaneFitness,
   resetPurposeCache,
   takeOne,
 } from '../server/services/freeLane/worker.ts';
+import * as freeLane from '../server/services/freeLane/worker.ts';
 import { resetSearchState } from '../server/services/sources/discover.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
@@ -133,13 +139,23 @@ async function membershipAnchor(): Promise<void> {
   await getDb().run("UPDATE work_items SET available_at = '2999-01-01T00:00:00.000Z' WHERE id = ?", [id]);
 }
 
-/** Count every statement the database adapter is asked while `fn` runs. */
-async function countingReads<T>(fn: () => Promise<T>): Promise<{ result: T; reads: number }> {
+/**
+ * Count every statement the database adapter is asked while `fn` runs, and separately the per-row routing judgment
+ * (`claudeCannotRoute`): the one read every judgment of a declined Brain-owned row issues, identified by the event it
+ * reads (the bin-keyed statement naming DISPATCH_UNROUTED).
+ */
+async function countingReads<T>(fn: () => Promise<T>): Promise<{ result: T; reads: number; judgments: number }> {
   const db = getDb() as unknown as Record<string, (...args: unknown[]) => unknown>;
   const spies = (['get', 'all'] as const).map((method) => vi.spyOn(db, method));
   try {
     const result = await fn();
-    return { result, reads: spies.reduce((n, spy) => n + spy.mock.calls.length, 0) };
+    const calls = spies.flatMap((spy) => spy.mock.calls);
+    // Per row: the bin-keyed statement, not the once-per-pass membership scan that names the same event.
+    const judgments = calls.filter((call) => {
+      const sql = String(call[0]);
+      return sql.includes("'DISPATCH_UNROUTED'") && /WHERE\s+b\.id\s*=\s*\?/.test(sql);
+    }).length;
+    return { result, reads: calls.length, judgments };
   } finally {
     for (const spy of spies) spy.mockRestore();
   }
@@ -163,14 +179,16 @@ describe('a claim pass over a backlog of declined rows (database saturation, 09c
     for (let p = 0; p < 8; p += 1) declinedIds.push(...(await packet(`Brain packet ${p}`, 8, 7, true)));
     const workers = await ensureFreeWorkers(CONFIG);
     const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
-    const { result, reads } = await countingReads(() => takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true }));
+    const { result, reads, judgments } = await countingReads(() =>
+      takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true }),
+    );
     expect(result.claimed).toBeNull();
-    const { evaluated, remembered } = lastTakeAdmissions();
-    // Every row is judged at most once: the per-packet re-asks were answered from the pass's own declines.
-    expect(evaluated).toBeLessThanOrEqual(declinedIds.length);
-    expect(remembered).toBeGreaterThan(0);
-    // Reads are bounded by the rows judged, not by window × packets.
-    expect(reads).toBeLessThan((evaluated + remembered) * 2);
+    // Every declined row was judged, and none twice: the per-packet re-asks were answered from the pass's own
+    // declines. The pre-change worker issued this read 120 times for these 64 rows.
+    expect(judgments).toBeGreaterThan(0);
+    expect(judgments).toBeLessThanOrEqual(declinedIds.length);
+    // The whole pass reads fewer than two statements per declined row (128); the pre-change worker read 166.
+    expect(reads).toBeLessThan(declinedIds.length * 2);
     // The decision is unchanged: every row declined, none leased, no attempt spent.
     for (const id of declinedIds) {
       const item = await getWorkItem(id);
@@ -180,18 +198,30 @@ describe('a claim pass over a backlog of declined rows (database saturation, 09c
     expect(Object.keys(freeLaneSkips()).some((key) => key.startsWith('brain-a: not free-lane work'))).toBe(true);
   });
 
+  it('says how many of its judgments were answered from its own declines', async () => {
+    await membershipAnchor();
+    const declinedIds: string[] = [];
+    for (let p = 0; p < 8; p += 1) declinedIds.push(...(await packet(`Brain packet ${p}`, 8, 7, true)));
+    const workers = await ensureFreeWorkers(CONFIG);
+    const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
+    await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true });
+    const { evaluated, remembered } = freeLane.lastTakeAdmissions();
+    expect(evaluated).toBeLessThanOrEqual(declinedIds.length);
+    expect(remembered).toBeGreaterThan(0);
+  });
+
   it('stops re-asking packets once the pass has judged its budget, and says so', async () => {
     await membershipAnchor();
     for (let p = 0; p < 10; p += 1) await packet(`Brain packet ${p}`, 12, 7, true);
     const workers = await ensureFreeWorkers(CONFIG);
     const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
     await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true, admissionBudget: 60 });
-    const { evaluated } = lastTakeAdmissions();
+    const { evaluated } = freeLane.lastTakeAdmissions();
     // One window (56) is always judged; past the budget no further packet is asked, so at most one more window.
     expect(evaluated).toBeGreaterThanOrEqual(56);
     expect(evaluated).toBeLessThanOrEqual(60 + 56);
-    expect(Object.keys(freeLaneSkips()).some((key) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40)))).toBe(true);
-    expect(ADMISSION_BUDGET).toBe(112);
+    expect(Object.keys(freeLaneSkips()).some((key) => key.includes(freeLane.ADMISSION_BUDGET_SPENT.slice(0, 40)))).toBe(true);
+    expect(freeLane.ADMISSION_BUDGET).toBe(112);
   });
 
   it('still claims an admissible row behind the declined window: a decline is remembered, an admission never is', async () => {
@@ -217,12 +247,12 @@ describe('a claim pass over a backlog of declined rows (database saturation, 09c
     // within one pass per packet ahead of it (plus the pass that asks it), never "next tick" for ever.
     while (claimed === null && passes < 4) {
       passes += 1;
-      const before = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
+      const before = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(freeLane.ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
       const taken = await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true });
-      const after = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
+      const after = Object.entries(freeLaneSkips()).filter(([key]) => key.includes(freeLane.ADMISSION_BUDGET_SPENT.slice(0, 40))).reduce((n, [, v]) => n + Number(v), 0);
       if (after > before) budgetCuts += 1;
       // The budget still binds every pass: no pass judges more than it did before (one window past the budget at most).
-      expect(lastTakeAdmissions().evaluated).toBeLessThanOrEqual(ADMISSION_BUDGET);
+      expect(freeLane.lastTakeAdmissions().evaluated).toBeLessThanOrEqual(freeLane.ADMISSION_BUDGET);
       claimed = taken.claimed?.workItemId ?? null;
     }
     // The class reproduced: at least one pass was cut by the budget before the commercial row was asked.
