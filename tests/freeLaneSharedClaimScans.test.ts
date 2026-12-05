@@ -8,15 +8,34 @@
  * `work_items` on a pooled connection of its own. This reproduces that load against a pool of a
  * fixed size and reads it through the lane's own saturation rule: before the change N slots
  * queued N identical scans, waited past `SATURATION_WAIT_MS`, and the lane halved itself.
+ *
+ * The first case drives the take itself — `takeOne`, every statement it issues on the way to a
+ * claim and after it — for a production-sized wave through a production-sized pool. The cases
+ * after it pin the sharing primitive's own contract.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject, type TestProject } from './helpers.ts';
-import { getDb } from '../server/db/database.ts';
+import { getDb, inTransaction } from '../server/db/database.ts';
+import { controlPlaneShare } from '../server/db/infra.ts';
+import { createBin } from '../server/repos/bins.ts';
 import { claimWork, enqueueWork } from '../server/repos/workQueue.ts';
-import { databaseSaturation, SATURATION_WAIT_MS } from '../server/services/freeLane/capacity.ts';
-import { claimReadsPending, sharedClaimRead, waitingPackets, waitingTypes } from '../server/services/freeLane/worker.ts';
+import { workType } from '../server/services/queue/workTypes.ts';
+import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
+import { databaseSaturation, SATURATION_WAIT_MS, SLOTS_PER_DB_CONNECTION } from '../server/services/freeLane/capacity.ts';
+import {
+  claimReadsPending,
+  ensureFreeWorkers,
+  resetFreeLaneFitness,
+  resetFreeLaneMemberships,
+  resetResearchShifts,
+  sharedClaimRead,
+  takeOne,
+  waitingPackets,
+  waitingTypes,
+} from '../server/services/freeLane/worker.ts';
 import { CONNECTOR_SCOPES } from '../server/domain/types.ts';
 import { createWorker } from '../server/repos/identity.ts';
+import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 
 let play: TestProject;
 
@@ -49,6 +68,88 @@ function pool(max: number, holdMs: number) {
   return { reading, restore: () => spy.mockRestore() };
 }
 
+/**
+ * Every statement the application issues, through a pool of `max` workload connections — `all`,
+ * `get`, `run`, and a transaction holding its connection until it settles (statements inside it use
+ * that connection and do not check out another). A statement holds its connection for what it
+ * costs: an aggregate reads the whole set it groups (`GROUP BY`, `SELECT DISTINCT`, a join over a
+ * day of `bin_events`) and holds it for `aggregateMs`; an indexed lookup, a bounded claim scan or a
+ * write holds it for `pointMs`. The wait recorded is the checkout's, which is what `databaseSaturation`
+ * reads in production (`longestCheckoutSince`).
+ */
+const AGGREGATE = /\bGROUP BY\b|\bSELECT DISTINCT\b|FROM bin_events e\s+JOIN/i;
+function workloadPool(max: number, aggregateMs: number, pointMs: number) {
+  const db = getDb();
+  let busy = 0;
+  const queue: Array<() => void> = [];
+  const reading = { aggregates: new Map<string, number>(), peakWaiting: 0, longestWaitMs: 0 };
+  const checkout = async <T>(holdMs: number, run: () => Promise<T>): Promise<T> => {
+    const asked = Date.now();
+    if (busy >= max) {
+      await new Promise<void>((resolve) => {
+        queue.push(resolve);
+        reading.peakWaiting = Math.max(reading.peakWaiting, queue.length);
+      });
+    }
+    busy += 1;
+    reading.longestWaitMs = Math.max(reading.longestWaitMs, Date.now() - asked);
+    try {
+      if (holdMs > 0) await new Promise((resolve) => setTimeout(resolve, holdMs));
+      return await run();
+    } finally {
+      busy -= 1;
+      queue.shift()?.();
+    }
+  };
+  for (const method of ['all', 'get', 'run'] as const) {
+    const real = (db[method] as (sql: string, params?: unknown[]) => Promise<unknown>).bind(db);
+    vi.spyOn(db, method).mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (inTransaction()) return real(sql, params);
+      const aggregate = AGGREGATE.test(sql);
+      if (aggregate) {
+        const key = sql.replace(/\s+/g, ' ').trim().slice(0, 60);
+        reading.aggregates.set(key, (reading.aggregates.get(key) ?? 0) + 1);
+      }
+      return checkout(aggregate ? aggregateMs : pointMs, () => real(sql, params));
+    }) as never);
+  }
+  const realTransaction = db.transaction.bind(db);
+  vi.spyOn(db, 'transaction').mockImplementation((<T>(fn: () => Promise<T>) =>
+    inTransaction() ? realTransaction(fn) : checkout(pointMs, () => realTransaction(fn))) as never);
+  return reading;
+}
+
+const LANE: LaneConfig = { url: 'http://lane.test/v1', key: null, models: ['brain-a', 'brain-b'], dailyBudget: 100, timeoutMs: 1000 };
+
+/** A research bin in the project, so the free lane's workers are members of it (`ensureMemberships`). */
+async function researchBin(): Promise<void> {
+  await createBin({
+    projectId: play.project.id,
+    kind: 'RESEARCH_PACKET',
+    title: 'wave',
+    objective: 'wave',
+    manifest: {
+      objective: 'wave',
+      why: 'test',
+      lineage: { projectId: play.project.id, layerId: null, goal: 'wave', orchestrationId: null },
+      units: [],
+      acceptableSources: [],
+      excludedSources: [],
+      evidence: [],
+      outputs: [],
+      authorizedActions: [],
+      prohibitedActions: [],
+      budgetUnits: 1,
+      retry: { maxAttempts: 3, backoffSeconds: 60 },
+      stoppingConditions: [],
+    },
+    completionContract: 'RESEARCH_PACKET_V1',
+    createdByType: 'SYSTEM',
+    createdById: 'test',
+    ready: true,
+  } as never);
+}
+
 async function seed(n: number): Promise<void> {
   for (let i = 0; i < n; i += 1) {
     await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_VERIFY', priority: i % 5, createdByType: 'SYSTEM' });
@@ -62,6 +163,67 @@ describe('free-lane claim discovery under a wave of slots', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
+
+  it('a production-sized wave of real takes, every statement through a production-sized pool, does not read as "Brain database saturated"', async () => {
+    // Production's pool: BRAIN_DATABASE_POOL_SIZE defaults to 10, the control plane keeps its share, and
+    // the lane may hold SLOTS_PER_DB_CONNECTION slots per workload connection across its two models.
+    const workloadMax = 10 - controlPlaneShare(10);
+    const slots = workloadMax * SLOTS_PER_DB_CONNECTION;
+    await setBrainOnlyMode(true, 'test', 'free-lane wave');
+    await researchBin();
+    for (let i = 0; i < slots * 2; i += 1) {
+      const definition = workType('RESEARCH_VERIFY');
+      await enqueueWork({ projectId: play.project.id, workType: 'RESEARCH_VERIFY', payload: definition.validate({}), requiredScopes: definition.requiredScopes, priority: i % 5, createdByType: 'SYSTEM' });
+    }
+    const workers = await ensureFreeWorkers(LANE);
+    // The instant every slot's cached readings have expired together: a restart, or the minute turning.
+    resetFreeLaneMemberships();
+    resetFreeLaneFitness();
+    resetResearchShifts();
+    const unanswered: Completer = async () => {
+      throw new Error('model call failed: not reached in this test');
+    };
+    const reading = workloadPool(workloadMax, 500, 20);
+    let results: Awaited<ReturnType<typeof takeOne>>[] = [];
+    try {
+      results = await Promise.all(
+        Array.from({ length: slots }, (_, k) =>
+          takeOne({
+            workers,
+            worker: workers[k % 2]!,
+            index: k % 2,
+            completer: unanswered,
+            fetchSource: async () => {
+              throw new Error('not reached in this test');
+            },
+            search: async () => [],
+            config: LANE,
+          }),
+        ),
+      );
+    } finally {
+      vi.restoreAllMocks();
+    }
+    // The wave took real work: the verifying worker's slots each leased a distinct item.
+    const claimed = results.map((one) => one.claimed?.workItemId).filter((id): id is string => !!id);
+    expect(claimed.length).toBe(slots / 2);
+    expect(new Set(claimed).size).toBe(claimed.length);
+    // Each aggregate the take reads was read once per question for the whole wave — per worker where
+    // the question is the worker's (its memberships) — never once per slot. On the commit before this
+    // one the wave issued 24 membership reads (and 24 racing grants), 23 fitness scans over a day of
+    // bin_events and 24 allocation reads, which is what queued past SATURATION_WAIT_MS.
+    for (const [statement, times] of reading.aggregates) expect(times, statement).toBeLessThanOrEqual(workers.length);
+    const verdict = databaseSaturation({
+      failures: 0,
+      peakWaiting: reading.peakWaiting,
+      peakControlWaiting: 0,
+      workloadMax,
+      longestWorkloadWaitMs: reading.longestWaitMs,
+      longestControlWaitMs: 0,
+    });
+    expect(reading.longestWaitMs).toBeLessThan(SATURATION_WAIT_MS);
+    expect(verdict.db).toBe(false);
+  }, 60_000);
 
   it('answers N concurrent slots with one scan, so the lane no longer reads its own wave as "Brain database saturated"', async () => {
     await seed(12);

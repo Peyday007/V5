@@ -2910,6 +2910,11 @@ export function resetFreeLaneFitness(): void {
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
   if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
+  // Every slot of a wave misses an expired reading at once: one read answers them (`sharedClaimRead`).
+  return sharedClaimRead(`fitness|${models.join(',')}|${fallbackModel ?? ''}`, () => readFitness(models, now, fallbackModel));
+}
+
+async function readFitness(models: readonly string[], now: number, fallbackModel: string | null): Promise<Set<string>> {
   const rows = await answerRows(now);
   // The RunPod slot is its own model only while the GPU is answering.
   const alias: Record<string, string> = {};
@@ -3058,6 +3063,12 @@ const CLAIM_WINDOW = 56;
  * discovery reads shrank the lane. A slot that asks what a read already in flight is answering now
  * joins it: one connection checkout answers all of them.
  *
+ * The same holds for the take's other reads that every slot repeats: its worker's memberships
+ * (`projectsFor`), the models' fitness (`unfitNow`) and the research allocation in force
+ * (`researchShiftsInForce`). Each is cached for a minute or five, so a wave's slots all miss an
+ * expired reading at the same instant, and each then issued its own aggregate over `work_items`,
+ * `bins` or `bin_events`. They join one read in flight too.
+ *
  * Only the discovery reads are shared. The claim stays `claimWork`'s guarded statement (§19, invariant
  * 24), so a shared list can at most cost a declined ask, never a second lease on one item. Nothing is
  * kept once a read settles — the next take reads afresh, so work enqueued since is never hidden — and
@@ -3160,6 +3171,11 @@ async function readWaitingPackets(projectIds: string[], types: readonly string[]
 let shiftsRead: { at: number; shifts: Record<string, number> | null } | null = null;
 async function researchShiftsInForce(): Promise<Record<string, number> | null> {
   if (shiftsRead && Date.now() - shiftsRead.at < 60_000) return shiftsRead.shifts;
+  // Every slot of a wave misses an expired reading at once: one read answers them (`sharedClaimRead`).
+  return sharedClaimRead('shifts', readResearchShifts);
+}
+
+async function readResearchShifts(): Promise<Record<string, number> | null> {
   let shifts: Record<string, number> | null = null;
   try {
     const tick = await import('../goals/tick.ts');
@@ -3254,9 +3270,12 @@ export function resetFreeLaneMemberships(): void {
 async function projectsFor(worker: FreeWorker): Promise<string[]> {
   const cached = membershipCache.get(worker.workerId);
   if (cached && Date.now() - cached.at < 60_000) return cached.projects;
-  const projects = await ensureMemberships(worker);
-  membershipCache.set(worker.workerId, { at: Date.now(), projects });
-  return projects;
+  // Every slot of this worker misses an expired reading at once: one read (and one grant) answers them.
+  return sharedClaimRead(`members|${worker.workerId}`, async () => {
+    const projects = await ensureMemberships(worker);
+    membershipCache.set(worker.workerId, { at: Date.now(), projects });
+    return projects;
+  });
 }
 
 export interface TakeInput {
