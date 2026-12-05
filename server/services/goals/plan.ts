@@ -2135,19 +2135,6 @@ export function heldDistribution(acceptance: Pick<PlanAcceptance, 'accepted' | '
 }
 
 /**
- * The adopted candidate as a strategy of the reading (P5, production
- * 2026-11-18, goal wst_7b4fcbb5f2384f31b6c3): the found openings' strategies
- * read NOT_VIABLE ("at most 265") while the acceptance's candidate — two
- * constructed arrangements on ASSUMED prices — reported 55.85% coverage and a
- * p50 of $27,410, and nothing in the reading related the two. The candidate
- * now stands in the strategies list with its basis stated: which inputs of
- * its members are assumed, that its reach is coverage (never a probability
- * unless the acceptance says so), and, for an arrangement whose price is the
- * decision variable, its break-even. NEEDS_EVIDENCE, never more: it certifies
- * nothing. Null when there is no candidate or a strategy already holds exactly
- * its openings. Pure.
- */
-/**
  * The head of an unproven reading's summary: the plan the acceptance holds, by name, and what stops it first (glass
  * ball 1, independent evaluation 2026-12-05). It named the best-ranked strategy instead, so one reading presented two
  * plans: wst_a532 "the closest plan is 'Only: GBP Optimization via Paige'" while its acceptance held "Community Card Ad
@@ -2163,9 +2150,23 @@ export function unprovenHead(
   // A shortfall naming legs by id is for the record, not for a person's sentence (NO_INTERNAL_KEYS): the first one that names none.
   const first = acceptance.shortfalls.find((one) => !internalKeyIn(one)) ?? null;
   const other = ranked && ranked.label !== held.label ? ` The best-ranked strategy, "${ranked.label}", is not the plan held.` : '';
-  return `Not yet proven. The plan held is "${held.label}"${first ? `, and what stops it first is that ${first}` : ''}.${other}`;
+  // The research the reading waits on is still the next action, whichever plan is held (routeAwaitingDive).
+  return `Not yet proven. The plan held is "${held.label}"${first ? `, and what stops it first is that ${first}` : ''}.${ranked?.research ? ` ${ranked.research}` : ''}${other}`;
 }
 
+/**
+ * The adopted candidate as a strategy of the reading (P5, production
+ * 2026-11-18, goal wst_7b4fcbb5f2384f31b6c3): the found openings' strategies
+ * read NOT_VIABLE ("at most 265") while the acceptance's candidate — two
+ * constructed arrangements on ASSUMED prices — reported 55.85% coverage and a
+ * p50 of $27,410, and nothing in the reading related the two. The candidate
+ * now stands in the strategies list with its basis stated: which inputs of
+ * its members are assumed, that its reach is coverage (never a probability
+ * unless the acceptance says so), and, for an arrangement whose price is the
+ * decision variable, its break-even. NEEDS_EVIDENCE, never more: it certifies
+ * nothing. Null when there is no candidate or a strategy already holds exactly
+ * its openings. Pure.
+ */
 export function candidateStrategyReading(acceptance: PlanAcceptance, strategies: readonly StrategyReading[], priceVariables: readonly PriceVariable[] = []): StrategyReading | null {
   const c = acceptance.candidate;
   if (!c || acceptance.status === 'ACCEPTED') return null;

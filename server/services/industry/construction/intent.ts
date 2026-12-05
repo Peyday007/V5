@@ -1122,8 +1122,8 @@ export function interpretIntent(text: string, overrides: IntentOverrides = {}): 
   requirements.push({
     id: 'no_physical_work',
     statement: statedNoPhysicalWork
-      ? 'The operator does no physical work (stated, and Brain’s standing rule): independent operators or employees managed by a hired manager do it.'
-      : 'Brain’s standing rule: the owner does no physical work; independent operators or employees managed by a hired manager do it.',
+      ? 'The operator does no physical work (stated, and Brain’s standing rule, §91): independent operators, contractors or employees do it, and the operator may still sell, broker, contract and coordinate it.'
+      : 'Brain’s standing rule (§91): the owner does no physical work; independent operators, contractors or employees do it, and the owner may still sell, broker, contract and coordinate it.',
     kind: 'HARD',
     from: statedNoPhysicalWork ? 'OPERATOR' : 'STANDING_RULE',
   });
