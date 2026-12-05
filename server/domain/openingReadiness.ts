@@ -11,10 +11,15 @@
  *  - SUPPORTED — every core link (payer, offer and price, fulfilment, payment) is established by evidence (a sourced
  *    fact) or by a decision a person recorded. Only then may an opening be presented as supported or executable.
  *
- * An opening is never SUPPORTED while a core link rests on an ESTIMATE. Pure.
+ * An opening is never SUPPORTED while a core link rests on an ESTIMATE, and never while its established direct cost
+ * per deal is at or above its established price: every deal it adds loses money, which the planner refuses from every
+ * combination (`portfolio.ts`), so presenting it to planning as supported hands over a chain planning cannot use
+ * (independent evaluation, 2026-12-05: cop_239bf8e5 SUPPORTED at a direct cost of 37 against a price of 5). The
+ * caller reads the card's figures (`unitLoss` in engineCard.ts) and passes the reason; an unknown cost or price is no
+ * reason and changes nothing (invariant 39). Pure.
  */
 /** The plan-revision chain links (`CHAIN_LINKS` in `sessionPlanning.ts`) a core link maps onto. */
-type ChainLink = 'REACHABLE_BUYER' | 'OFFER_AND_PRICE' | 'FULFILMENT' | 'SETTLES_IN_TIME';
+type ChainLink = 'REACHABLE_BUYER' | 'OFFER_AND_PRICE' | 'FULFILMENT' | 'SETTLES_IN_TIME' | 'ECONOMICS';
 
 export type LinkEvidence = 'ESTABLISHED' | 'ESTIMATE' | 'UNKNOWN';
 export type ReadinessStage = 'EXPLORATORY' | 'SUPPORTED';
@@ -50,6 +55,8 @@ export interface OpeningReadiness {
   estimates: CoreLink[];
   /** Core links nobody has answered. */
   unknowns: CoreLink[];
+  /** Why each deal loses money on established figures (the plan's ECONOMICS link fails), or null. */
+  losesMoney?: string | null;
   /** One line a person reads. */
   summary: string;
 }
@@ -77,7 +84,7 @@ export function entryEvidence(kind: string | null | undefined, answered: boolean
  * The stage an opening's card supports. `entries` are its card entries (`cashEngineCard(...).entries`, or any
  * `{ key, kind, value }`); a missing entry is UNKNOWN.
  */
-export function readinessStage(entries: ReadonlyArray<{ key: string; kind: string | null; value: string | null }>): OpeningReadiness {
+export function readinessStage(entries: ReadonlyArray<{ key: string; kind: string | null; value: string | null }>, opts: { losesMoney?: string | null } = {}): OpeningReadiness {
   const byKey = new Map(entries.map((e) => [e.key, e]));
   const links = CORE_LINKS.map((link) => {
     const groups = CORE_LINK_FIELDS[link];
@@ -97,16 +104,18 @@ export function readinessStage(entries: ReadonlyArray<{ key: string; kind: strin
   });
   const estimates = links.filter((l) => l.evidence === 'ESTIMATE').map((l) => l.link);
   const unknowns = links.filter((l) => l.evidence === 'UNKNOWN').map((l) => l.link);
-  const stage: ReadinessStage = estimates.length === 0 && unknowns.length === 0 ? 'SUPPORTED' : 'EXPLORATORY';
+  const losesMoney = opts.losesMoney?.trim() ? opts.losesMoney.trim() : null;
+  const stage: ReadinessStage = estimates.length === 0 && unknowns.length === 0 && !losesMoney ? 'SUPPORTED' : 'EXPLORATORY';
   const lower = (xs: CoreLink[]) => xs.map((x) => x.toLowerCase().replace(/_/g, ' ')).join(', ');
-  const summary =
-    stage === 'SUPPORTED'
+  const summary = losesMoney
+    ? `EXPLORATORY: not supported for planning — ${losesMoney}${estimates.length + unknowns.length ? `; ${[estimates.length ? `${lower(estimates)} rest${estimates.length === 1 ? 's' : ''} on an estimate` : '', unknowns.length ? `${lower(unknowns)} ${unknowns.length === 1 ? 'is' : 'are'} unknown` : ''].filter(Boolean).join('; ')}` : ''}; a plan carries its economics as unestablished until the price or the cost changes`
+    : stage === 'SUPPORTED'
       ? 'SUPPORTED: payer, offer and price, fulfilment and payment are each established by evidence or a recorded decision'
       : `EXPLORATORY: ready for exploratory planning only — ${[estimates.length ? `${lower(estimates)} rest${estimates.length === 1 ? 's' : ''} on an estimate` : '', unknowns.length ? `${lower(unknowns)} ${unknowns.length === 1 ? 'is' : 'are'} unknown` : ''].filter(Boolean).join('; ')}; a plan carries ${estimates.length + unknowns.length === 1 ? 'it' : 'them'} as unknowns until evidence establishes ${estimates.length + unknowns.length === 1 ? 'it' : 'them'}`;
-  return { stage, links, estimates, unknowns, summary };
+  return { stage, links, estimates, unknowns, ...(losesMoney ? { losesMoney } : {}), summary };
 }
 
-/** The revision chain links an EXPLORATORY opening must carry as missing: its estimated and unknown core links. */
-export function unestablishedChainLinks(r: Pick<OpeningReadiness, 'estimates' | 'unknowns'>): ChainLink[] {
-  return [...new Set([...r.estimates, ...r.unknowns].map((l) => CORE_CHAIN_LINK[l]))];
+/** The revision chain links an EXPLORATORY opening must carry as missing: its estimated and unknown core links, and ECONOMICS when each deal loses money. */
+export function unestablishedChainLinks(r: Pick<OpeningReadiness, 'estimates' | 'unknowns' | 'losesMoney'>): ChainLink[] {
+  return [...new Set([...[...r.estimates, ...r.unknowns].map((l) => CORE_CHAIN_LINK[l]), ...(r.losesMoney ? (['ECONOMICS'] as const) : [])])];
 }

@@ -70,9 +70,9 @@ import {
   isCommercialAction,
 } from './authority.ts';
 import { evidenceCard } from './card.ts';
-import { cashEngineCard, ENGINE_FIELDS } from './engineCard.ts';
+import { cashEngineCard, engineCardReadiness, ENGINE_FIELDS } from './engineCard.ts';
 import { cashTier } from './tier.ts';
-import { readinessStage, type OpeningReadiness } from '../../domain/openingReadiness.ts';
+import type { OpeningReadiness } from '../../domain/openingReadiness.ts';
 import { discoveryAllowed } from './lifecycle.ts';
 import { cashPosition, checkMoneyEntry } from './money.ts';
 import { goalSpendingRefusal } from '../goals/spending.ts';
@@ -451,7 +451,7 @@ export async function markReady(input: {
    * and payment are each established; otherwise EXPLORATORY, with every estimated or unknown core link listed. READY
    * admits an opening to exploratory planning; it never presents an estimate as established.
    */
-  const stage = readinessStage(engine.entries);
+  const stage = engineCardReadiness(engine, opportunity.currency);
   const reading = cashTier({
     opportunity,
     card: engine,
