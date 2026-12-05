@@ -1,42 +1,48 @@
 # Every pull request into production needs a code owner's approval (ruleset-production.json):
-# - the first line makes the merge judge (or the owner) the reviewer of every path;
-# - the lines after it, which override it (last match wins), make the owner alone the reviewer of the paths that
-#   decide whether work counts as done (governing requirements, verification mechanisms, verdicts), of what holds or
-#   changes credentials, and of this file. The merge judge never approves those.
+# - the first line makes the merge judge (or the owner) the reviewer of every path, enforcement and verification
+#   improvements included: the judge's brief refuses any change that weakens a check (MERGE-JUDGE-BRIEF.md, rule 3);
+# - the lines after it, which override it (last match wins), keep the owner alone as reviewer of independent
+#   oversight itself — the judge, its criteria, the rulesets and this file — of credential access (workflows and
+#   configuration that hold or move secrets, owner-only credential commands), and of the record of what the owner
+#   asked for and the independent trial that measures it. The merge judge never approves those, and
+#   `scripts/merge-judge.mjs` refuses the same core and any secret-bearing workflow whatever this file says.
 # The judge account is @tonycapecod (OWNER-STEPS.md step 2); if it changes, change it on the first line.
 *                                            @tonycapecod @Peyday007
+
+# Independent oversight: the judge, every judge's and the trial's criteria, the reviews they recorded, the rulesets, and
+# this file. The trial's reports and operating notes (README, CARRIER, CONTINUATION, REPORT-*) are ordinary docs.
 /.github/                                    @Peyday007
-/CLAUDE.md                                   @Peyday007
-/package.json                                @Peyday007
-/package-lock.json                           @Peyday007
-/fly.toml                                    @Peyday007
-/Dockerfile                                  @Peyday007
-/objectives/intents/                         @Peyday007
-/docs/engineering-trial/                     @Peyday007
-/scripts/intent.ts                           @Peyday007
-/scripts/intent-live-proof.mjs               @Peyday007
-/scripts/engineering-trial.ts                @Peyday007
-/scripts/engineering.ts                      @Peyday007
-/scripts/test-impacted.mjs                   @Peyday007
-/scripts/factory-release.ts                  @Peyday007
-/scripts/release-scan.ts                     @Peyday007
-/scripts/diagnose-readings.ts                @Peyday007
+/docs/engineering-trial/admin/               @Peyday007
+/docs/engineering-trial/MERGE-JUDGE-BRIEF.md @Peyday007
+/docs/engineering-trial/JUDGE-BRIEF.md       @Peyday007
+/docs/engineering-trial/ADJUDICATOR-BRIEF.md @Peyday007
+/docs/engineering-trial/LABELER.md           @Peyday007
+/docs/engineering-trial/ACCEPTANCE.md        @Peyday007
+/docs/engineering-trial/REVIEW-*.md          @Peyday007
+/scripts/merge-judge.mjs                     @Peyday007
+/tests/mergeJudge.test.ts                    @Peyday007
+
+# Credential access: what holds, configures or moves a secret.
+/.npmrc                                      @Peyday007
+/.mcp.json                                   @Peyday007
 /scripts/admin.ts                            @Peyday007
 /scripts/admin.sh                            @Peyday007
 /scripts/fleet.ts                            @Peyday007
 /scripts/fleet.sh                            @Peyday007
-/server/domain/instructionFidelity.ts        @Peyday007
-/server/domain/instructionFidelityCorpus.ts  @Peyday007
-/server/domain/engineeringTrial.ts           @Peyday007
-/server/domain/engineering.ts                @Peyday007
-/server/domain/deadlinePlan.ts               @Peyday007
+
+# What the owner asked for, and the independent trial that measures it.
+/objectives/intents/                         @Peyday007
+/scripts/intent.ts                           @Peyday007
+/scripts/intent-live-proof.mjs               @Peyday007
 /server/services/intent/                     @Peyday007
-/tests/finishJob.test.ts                     @Peyday007
+/scripts/engineering-trial.ts                @Peyday007
+/server/domain/engineeringTrial.ts           @Peyday007
 /tests/engineeringTrial.test.ts              @Peyday007
-/tests/testingWorkflow.test.ts               @Peyday007
-/scripts/merge-judge.mjs                     @Peyday007
-/objectives/                                 @Peyday007
-/.claude/                                    @Peyday007
-/.npmrc                                      @Peyday007
-/.mcp.json                                   @Peyday007
-/tests/mergeJudge.test.ts                    @Peyday007
+
+# Workflows that hold no secret, use no environment and run on no privileged trigger are ordinary engineering: the
+# judge reviews them, and refuses one whose old or new text would hold a secret (`scripts/merge-judge.mjs`).
+/.github/workflows/bench.yml                 @tonycapecod @Peyday007
+/.github/workflows/postgres-impacted.yml     @tonycapecod @Peyday007
+/.github/workflows/postgres-suite.yml        @tonycapecod @Peyday007
+/.github/workflows/production-guard.yml      @tonycapecod @Peyday007
+/.github/workflows/release-on-push.yml       @tonycapecod @Peyday007
