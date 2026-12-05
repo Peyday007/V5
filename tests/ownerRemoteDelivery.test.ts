@@ -57,6 +57,12 @@ describe('owner no-physical-work term', () => {
     expect(stepIsPhysicalWork('Deliver the findings over video call', 'DELIVER')).toBe(false);
     expect(stepIsPhysicalWork('Build the relationship with the funder', 'OTHER')).toBe(false);
     expect(stepIsPhysicalWork('Drop off the samples', 'OTHER')).toBe(true);
+    // Every form the old substring pattern caught is still physical (merge judge, PR #1631).
+    for (const label of ['Unload the pallets', 'Reinstall the unit', 'Uninstall the old rack', 'Hire a driver', 'Drove the stock over', 'Book the shipper', 'Dropship the order', 'Revisit the site', 'Offload the truck', 'Hand deliver the report by email', 'Hand-deliver the binder'])
+      expect(stepIsPhysicalWork(label, 'OTHER'), label).toBe(true);
+    // Remote wording in a different clause from the delivery does not clear it: the split is read conservatively.
+    expect(stepIsPhysicalWork('Deliver the report, via the client portal', 'DELIVER')).toBe(true);
+    expect(stepIsPhysicalWork('Deliver the report via the client portal', 'DELIVER')).toBe(false);
     expect(stepIsPhysicalWork('Ship the order', 'OTHER')).toBe(true);
   });
 });

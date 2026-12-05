@@ -938,8 +938,12 @@ export const STRUCTURAL_REVIEW_CASES = [
   { id: 'SA-3', check: 'no opening set aside is better than the one built on in price, cost, capital or settlement on its own card, and the reason it was set aside is what its card shows' },
 ] as const;
 
-/** Work that needs a body somewhere: no remote wording makes these anything else. Word-bounded, so "dropbox" or "upload" is not. */
-const PHYSICAL_WORK = /\binstall(?:s|ed|ing|ation)?\b|\bdrop(?:s|ped|ping)?(?:[- ]?off)?\b|\bship(?:s|ped|ping|ment)?\b|\bvisit(?:s|ed|ing)?\b|\bdriv(?:e|es|ing)\b|\bon[- ]site\b|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ed|ing)?\b|\bcourier\b|\bhand[- ]deliver/i;
+/**
+ * Work that needs a body somewhere: no remote wording makes these anything else. Every form the substring pattern
+ * caught before is still caught (unload, reinstall, driver, drove, shipper, dropship, revisit); only "upload",
+ * "Dropbox" and "relationship", which are not physical, no longer match.
+ */
+const PHYSICAL_WORK = /\b(?:un|re)?install(?:s|ed|ing|ation|ations|er|ers)?\b|\bdrop(?:s|ped|ping|ship(?:s|ped|ping|per|pers)?)?(?:[- ]?off)?\b|\b(?:re)?ship(?:s|ped|ping|ment|ments|per|pers)?\b|\b(?:re)?visit(?:s|ed|ing|or|ors)?\b|\bdriv(?:e|es|ing|en|er|ers)\b|\bdrove\b|\bon[- ]site\b|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying|ied)\b|\b(?:un|re|off|on)?load(?:s|ed|ing|er|ers)?\b|\bcourier\b|\bhand[- ]?deliver/i;
 /**
  * A clause that says how it is delivered at a distance: "remotely", "by/via/over email, upload, video call or a portal",
  * or a clause whose verb is email or upload. A word describing the goods ("online orders", "digital-print posters") is
