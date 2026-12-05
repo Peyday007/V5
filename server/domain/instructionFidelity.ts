@@ -984,7 +984,12 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
  * milestone it was before the exemption existed — the exemption may narrow nothing the gate held without it.
  */
 const PERSONAL_OWNER = /\b(?:my|his|her|their|your)\b|\bour (?:customers?|clients?|patients?|students?)\b/;
-const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:my|his|her|their|your|a|an|the) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)\b/;
+/**
+ * Research is someone's own only when it is attributed to a person, as a score is (PERSONAL_OWNER): "research for my
+ * thesis", "research for our client". A generic determiner ("for the project", "for a client", "for the grant") names
+ * no person — those wordings read RESEARCH_OUTCOME before the exemption existed, and the exemption may narrow nothing.
+ */
+const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:(?:my|his|her|their|your) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)s?|our (?:clients?|customers?|patients?|students?))\b/;
 
 /** The rest of the clause after a match: a proxy's qualifier often follows it ("raise the review score of the planner suite"). */
 function clauseAfter(after: string): string {
