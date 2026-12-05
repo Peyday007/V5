@@ -2146,7 +2146,8 @@ export function unprovenHead(
   ranked: { label: string; missingFirst: string; research: string | null } | null,
 ): string {
   const held = acceptance.candidate;
-  if (!held) return `Not yet proven. The closest plan is "${ranked?.label}", and what it is missing first is ${ranked?.missingFirst ?? CHAIN_LABEL.OFFER_AND_PRICE}.${ranked?.research ? ` ${ranked.research}` : ''}`;
+  if (!held && !ranked) return 'Not yet proven. No plan is held and no strategy is ranked yet.';
+  if (!held) return `Not yet proven. The closest plan is "${ranked!.label}", and what it is missing first is ${ranked!.missingFirst}.${ranked!.research ? ` ${ranked!.research}` : ''}`;
   // A shortfall naming legs by id is for the record, not for a person's sentence (NO_INTERNAL_KEYS): the first one that names none.
   const first = acceptance.shortfalls.find((one) => !internalKeyIn(one)) ?? null;
   const other = ranked && ranked.label !== held.label ? ` The best-ranked strategy, "${ranked.label}", is not the plan held.` : '';

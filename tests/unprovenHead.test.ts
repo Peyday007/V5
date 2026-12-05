@@ -30,4 +30,7 @@ describe('unprovenHead', () => {
     expect(head).toBe('Not yet proven. The plan held is "Done-for-you campaigns", and what stops it first is that reply rate not established.');
     expect(unprovenHead(held('Done-for-you campaigns', ['legs cop_257f5b63f7024b6894ee']), null)).toBe('Not yet proven. The plan held is "Done-for-you campaigns".');
   });
+  it('says plainly that nothing is held or ranked, never "undefined"', () => {
+    expect(unprovenHead(held(null), null)).toBe('Not yet proven. No plan is held and no strategy is ranked yet.');
+  });
 });
