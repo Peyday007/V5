@@ -3,7 +3,7 @@
 Owner's methodology directive, 2026-12-05 ~14:10Z: repair by layer and shared cause rather than defect by defect, and
 keep the original acceptance (`EVALUATOR-BRIEF.md`). These layers are analytical divisions of code that already exists,
 not new components. The map is updated after each independent evaluation. Evidence comes from
-`docs/execution-repair/FAILURE-CLASSES.md` (10:51 and 12:10 measurement rows) and the evaluator outputs they cite.
+`docs/execution-repair/FAILURE-CLASSES.md` (06:45 and 12:10 measurement rows) and the evaluator outputs they cite.
 
 ## Layers and their dependencies
 
@@ -36,7 +36,7 @@ G1 discovery ─► G2 investigation ─► G3 verification   L1 objective & con
 
 ## Shared mechanisms by origin layer
 
-Goals are counted from the 10:51 evaluation (7 goals). Status reflects the 12:10 evaluation and the merges since.
+Goals are counted from the 06:45 evaluation (7 goals). Status reflects the 12:10 evaluation and the merges since.
 
 | # | origin layer | mechanism | downstream consequences | goals | status |
 |---|---|---|---|---|---|
@@ -85,5 +85,5 @@ GB1 and GB2 verdicts, which remain the acceptance requirement.
 
 | when | revision | GB1 sound | GB2 accept | layers with an originating defect (goals) |
 |---|---|---|---|---|
-| 10:51 | pre-#1630 | 0/7 | 0/3 | G4 3, G1 2, G6 3, L3 3, L5 3, L6 3, L1 2, L2 2, G3 1 |
+| 06:45 | 1212b15 and earlier (pre-#1623) | 0/7 | 0/3 | G4 3, G1 2, G6 3, L3 3, L5 3, L6 3, L1 2, L2 2, G3 1 |
 | 12:10 | fbe04c0 | 0/4 (3 free-form STALE) | 0/3 | G4 3, G1 3, G6 3, L3 3 (variables pass), L1 1 (b3f2) |
