@@ -375,6 +375,7 @@ async function owningPurpose(item: Pick<WorkItemRow, 'bin_id' | 'orchestration_i
 
 export function resetPurposeCache(): void {
   purposeCache.clear();
+  claimScans.clear();
   brainProjectCache.clear();
 }
 
@@ -3045,16 +3046,90 @@ export function claimAsks(
 /** Rows one claim reads in all (8 + 16 + 32): a claim that declined this many saw no more. */
 const CLAIM_WINDOW = 56;
 
-/** The work types with at least one claimable row in these projects. */
-async function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
-  const now = queueNow();
-  const rows = await getDb().all<{ work_type: string; top: number | string }>(
-    `SELECT work_type, MAX(priority) AS top FROM work_items
-      WHERE ${CLAIMABLE_SQL} AND project_id IN (${projectIds.map(() => '?').join(', ')})
-      GROUP BY work_type`,
-    [now, now, ...projectIds],
+/**
+ * The claim scans' aggregate reads, shared by every slot that takes at once
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93).
+ *
+ * Every take ran `waitingTypes` — a GROUP BY over every claimable row in the
+ * worker's projects — and, after a declined window, the packet groupings, each
+ * on its own. With ~6,275 claimable rows and every idle slot taking at once the
+ * lane issued N identical aggregate scans together, each holding a WORKLOAD
+ * connection; checkout waits passed `SATURATION_WAIT_MS`, `databaseSaturation`
+ * read 'Brain database saturated', and the controller halved the lane — the
+ * lane's own read load causing the saturation that shrank it.
+ *
+ * Concurrent callers of one key now await the one read in flight, and a settled
+ * answer is reused for `CLAIM_SCAN_TTL_MS`, well under one controller step. A
+ * rejected read is forgotten, so the next caller asks again. These reads only
+ * choose which types and packets to ask for; the claim itself stays
+ * `claimWork`'s guarded single-statement lease (§19, invariant 24), so a hint a
+ * few seconds stale can cost at most an empty ask — and a take that found
+ * nothing on a reused hint asks once more on fresh reads (`takeOneWith`).
+ */
+const CLAIM_SCAN_TTL_MS = 3_000;
+const claimScans = new Map<string, { settledAt: number | null; value: Promise<unknown> }>();
+let claimScanCount = 0;
+
+/** A shared aggregate read; `fresh` skips a settled answer but still joins one in flight. */
+function sharedClaimScan<T>(key: string, fresh: boolean, read: () => Promise<T>): { value: Promise<T>; reused: boolean } {
+  const hit = claimScans.get(key);
+  if (hit && hit.settledAt === null) return { value: hit.value as Promise<T>, reused: false };
+  if (hit && hit.settledAt !== null && !fresh && Date.now() - hit.settledAt < CLAIM_SCAN_TTL_MS) {
+    return { value: hit.value as Promise<T>, reused: true };
+  }
+  if (claimScans.size > 500) claimScans.clear();
+  claimScanCount += 1;
+  const entry: { settledAt: number | null; value: Promise<unknown> } = { settledAt: null, value: Promise.resolve() };
+  const value = read().then(
+    (result) => {
+      entry.settledAt = Date.now();
+      return result;
+    },
+    (error: unknown) => {
+      if (claimScans.get(key) === entry) claimScans.delete(key);
+      throw error;
+    },
   );
-  return new Map(rows.map((row) => [row.work_type, Number(row.top)]));
+  entry.value = value;
+  claimScans.set(key, entry);
+  return { value, reused: false };
+}
+
+function claimScanKey(kind: string, projectIds: readonly string[], types: readonly string[], extra: readonly unknown[] = []): string {
+  return JSON.stringify([kind, [...projectIds].sort(), [...types].sort(), extra]);
+}
+
+/** Forget every shared claim-scan read (tests, and anything that must see the queue as it is now). */
+export function resetClaimScans(): void {
+  claimScans.clear();
+  claimScanCount = 0;
+}
+
+/** How many claim-scan reads were actually issued since the last reset (tests). */
+export function claimScansIssued(): number {
+  return claimScanCount;
+}
+
+/** Whether a take may reuse a settled hint, and whether it was served one. */
+interface ScanUse {
+  fresh: boolean;
+  reused: boolean;
+}
+
+/** The work types with at least one claimable row in these projects. */
+async function waitingTypes(projectIds: string[], use: ScanUse = { fresh: true, reused: false }): Promise<Map<string, number>> {
+  const shared = sharedClaimScan(claimScanKey('types', projectIds, []), use.fresh, async () => {
+    const now = queueNow();
+    const rows = await getDb().all<{ work_type: string; top: number | string }>(
+      `SELECT work_type, MAX(priority) AS top FROM work_items
+        WHERE ${CLAIMABLE_SQL} AND project_id IN (${projectIds.map(() => '?').join(', ')})
+        GROUP BY work_type`,
+      [now, now, ...projectIds],
+    );
+    return new Map(rows.map((row) => [row.work_type, Number(row.top)]));
+  });
+  if (shared.reused) use.reused = true;
+  return shared.value;
 }
 
 /**
@@ -3078,11 +3153,23 @@ export function asksByPriority(
 }
 
 /** Packets holding claimable rows of these types, best priority first, bounded. */
-async function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
-  const now = queueNow();
+async function waitingPackets(projectIds: string[], types: readonly string[], use: ScanUse = { fresh: true, reused: false }): Promise<string[]> {
   const tier = await liveGoalWorkItemClause();
+  const key = claimScanKey('packets', projectIds, types, [tier.sql, ...tier.params]);
+  const shared = sharedClaimScan(key, use.fresh, () => waitingPacketRows(projectIds, types, tier));
+  if (shared.reused) use.reused = true;
+  const rows = await shared.value;
+  return packetsByAllocation(
+    rows.map((row) => ({ id: row.orchestration_id, top: Number(row.top) - Number(row.live) / 2, shift: 0, projectId: row.project_id, oldest: row.oldest })),
+  ).slice(0, 10);
+}
+
+type PacketRow = { orchestration_id: string; project_id: string; top: number | string; oldest: string; live: number | string };
+
+async function waitingPacketRows(projectIds: string[], types: readonly string[], tier: { sql: string; params: string[] }): Promise<PacketRow[]> {
+  const now = queueNow();
   // Each project's best packet before any project's second, as the claim scan orders rows (`claimWork`).
-  const rows = await getDb().all<{ orchestration_id: string; project_id: string; top: number | string; oldest: string; live: number | string }>(
+  return getDb().all<PacketRow>(
     `SELECT orchestration_id, MIN(project_id) AS project_id, MAX(priority) AS top, MIN(available_at) AS oldest,
             MIN(CASE WHEN ${tier.sql} THEN 0 ELSE 1 END) AS live
        FROM work_items
@@ -3093,9 +3180,6 @@ async function waitingPackets(projectIds: string[], types: readonly string[]): P
       ORDER BY MAX(priority) DESC, live, MIN(available_at), orchestration_id LIMIT 50`,
     [...tier.params, now, now, ...projectIds, ...types],
   );
-  return packetsByAllocation(
-    rows.map((row) => ({ id: row.orchestration_id, top: Number(row.top) - Number(row.live) / 2, shift: 0, projectId: row.project_id, oldest: row.oldest })),
-  ).slice(0, 10);
 }
 
 /**
@@ -3135,6 +3219,7 @@ async function researchShiftsInForce(): Promise<Record<string, number> | null> {
 /** Forget the decision read, so the next take re-reads it (tests, and a new decision). */
 export function resetResearchShifts(): void {
   shiftsRead = null;
+  claimScans.clear();
 }
 
 /**
@@ -3170,16 +3255,25 @@ export function packetsByAllocation(packets: readonly { id: string; top: number;
 const ALLOCATED_PACKETS = 5;
 
 /** Packets holding claimable rows of these types, ordered by the decision in force, bounded. */
-async function allocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
-  const now = queueNow();
-  const rows = await getDb().all<{ orchestration_id: string; project_id: string; top: number | string; oldest: string }>(
-    `SELECT orchestration_id, MIN(project_id) AS project_id, MAX(priority) AS top, MIN(available_at) AS oldest FROM work_items
-      WHERE ${CLAIMABLE_SQL} AND orchestration_id IS NOT NULL
-        AND project_id IN (${projectIds.map(() => '?').join(', ')})
-        AND work_type IN (${types.map(() => '?').join(', ')})
-      GROUP BY orchestration_id ORDER BY MAX(priority) DESC, MIN(available_at), orchestration_id LIMIT 50`,
-    [now, now, ...projectIds, ...types],
-  );
+async function allocatedPackets(
+  projectIds: string[],
+  types: readonly string[],
+  shifts: Record<string, number>,
+  use: ScanUse = { fresh: true, reused: false },
+): Promise<string[]> {
+  const shared = sharedClaimScan(claimScanKey('allocated', projectIds, types), use.fresh, async () => {
+    const now = queueNow();
+    return getDb().all<{ orchestration_id: string; project_id: string; top: number | string; oldest: string }>(
+      `SELECT orchestration_id, MIN(project_id) AS project_id, MAX(priority) AS top, MIN(available_at) AS oldest FROM work_items
+        WHERE ${CLAIMABLE_SQL} AND orchestration_id IS NOT NULL
+          AND project_id IN (${projectIds.map(() => '?').join(', ')})
+          AND work_type IN (${types.map(() => '?').join(', ')})
+        GROUP BY orchestration_id ORDER BY MAX(priority) DESC, MIN(available_at), orchestration_id LIMIT 50`,
+      [now, now, ...projectIds, ...types],
+    );
+  });
+  if (shared.reused) use.reused = true;
+  const rows = await shared.value;
   if (rows.length === 0) return [];
   const { purposesOfBins } = await import('../goals/researchYield.ts');
   const { binPriorityShift } = await import('../goals/researchAllocation.ts');
@@ -3780,38 +3874,50 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
     if (orchestrationId === null && declined >= CLAIM_WINDOW) {
-      for (const id of await waitingPackets(projectIds, types)) {
+      for (const id of await waitingPackets(projectIds, types, use)) {
         const inPacket = await ask(types, id);
         if (inPacket) return inPacket;
       }
     }
     return undefined;
   };
-  // Only types that have claimable rows are asked for: each ask is a bounded scan.
-  const waiting = await waitingTypes(projectIds);
-  // Under a research allocation that steps a purpose, the packets are asked in
-  // the order it gives before the ordinary priority scan, so the decision moves
-  // the free lane's compute and not only bins (RES-07, review F1).
-  const shifts = await researchShiftsInForce();
-  // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
-  const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
-  if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
-    const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
-    skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
-  }
-  const asks = claimAsks(workers, index, input.spillover)
-    .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
-    .filter((types) => types.length > 0);
-  for (const types of asksByPriority(asks, waiting)) {
-    if (shifts) {
-      for (const id of await allocatedPackets(projectIds, types, shifts)) {
-        one = await ask(types, id);
-        if (one) break;
-      }
-      if (one) break;
+  // The claim scans' aggregate reads are shared across slots taking at once (`sharedClaimScan`).
+  let use: ScanUse = { fresh: false, reused: false };
+  const scan = async (): Promise<ClaimedWork | undefined> => {
+    let found: ClaimedWork | undefined;
+    // Only types that have claimable rows are asked for: each ask is a bounded scan.
+    const waiting = await waitingTypes(projectIds, use);
+    // Under a research allocation that steps a purpose, the packets are asked in
+    // the order it gives before the ordinary priority scan, so the decision moves
+    // the free lane's compute and not only bins (RES-07, review F1).
+    const shifts = await researchShiftsInForce();
+    // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
+    const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+    if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
+      const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
+      skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
     }
-    one = await ask(types, null);
-    if (one) break;
+    const asks = claimAsks(workers, index, input.spillover)
+      .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
+      .filter((types) => types.length > 0);
+    for (const types of asksByPriority(asks, waiting)) {
+      if (shifts) {
+        for (const id of await allocatedPackets(projectIds, types, shifts, use)) {
+          found = await ask(types, id);
+          if (found) break;
+        }
+        if (found) break;
+      }
+      found = await ask(types, null);
+      if (found) break;
+    }
+    return found;
+  };
+  one = await scan();
+  // A reused hint may be seconds stale: a take that found nothing on one asks once more on fresh reads.
+  if (!one && use.reused) {
+    use = { fresh: true, reused: false };
+    one = await scan();
   }
   if (!one) return { claimed: null, ok: false, ms: 0 };
   // The reservation was for a fragment; another kind of item does not hold it while it is worked.
@@ -4131,3 +4237,6 @@ export function stopFreeLaneLoop(): void {
   timer = null;
   stageTimer = null;
 }
+
+/** The claim scans' shared reads, as `takeOneWith` calls them (tests). */
+export const claimScanReads = { waitingTypes, waitingPackets, allocatedPackets };
