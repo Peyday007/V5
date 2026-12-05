@@ -707,7 +707,8 @@ describe('rejected work returns to the session that made the claim, is re-claime
     expect(again).toContain('RETURNED FOR CORRECTION');
     expect(t.claims()).toEqual([first]);
     // The correction changes R1; the next claim has the same rows as the first, yet is recorded as a new claim.
-    t.cli('evidence', 'R1', '--cmd', 'test -s gate.txt');
+    // (An existence test such as `test -s gate.txt` is refused as evidence: it asserts nothing about what the file says.)
+    expect(t.cli('evidence', 'R1', '--cmd', 'grep -qx gate gate.txt')).toContain('evidence recorded on R1');
     expect(t.cli('check')).toMatch(/^FINISH-JOB DONE/);
     const second = t.claims().find((id) => id !== first)!;
     expect(second).toBeTruthy();

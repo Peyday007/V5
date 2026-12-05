@@ -1024,31 +1024,69 @@ function forgeShowsAuthFailure(g, text) {
 }
 
 /**
- * The owner-ask gate outside a pull request (owner's objective, 2026-12-04: "Eliminate unnecessary owner intervention,
- * avoidable handoffs, repeated approval requests, and externalization of operational responsibility"). `ownerRequestGate`
- * judges an ask to land this branch's open pull request; every other MISSING_AUTHORITY was honoured on its words, and the
- * claim trial rejected all of them (claims 0f65e2ad-*, 63517c4b-*): a merge with no pull request the gate could judge, a
- * "401-shaped" token fault the forge contradicted, a Settings change to a scheduled carrier's environment, an acceptance
- * rule to decide. The reason it is not the owner's, or null when it is a privilege only the owner holds. A merge is left
- * to `ownerRequestGate` while one is open; a credential fault stands only on a cited run whose log shows it; a block that
- * defers to another requirement ("needs R1") is as good as that requirement's.
+ * The one decision on a MISSING_AUTHORITY block, made where it is asked (`block`) and again at every `check` (owner's
+ * objective, 2026-12-04: "Eliminate unnecessary owner intervention, avoidable handoffs, repeated approval requests, and
+ * externalization of operational responsibility"). `ownerRequestGate` judges an ask to land this branch's open pull
+ * request; every other MISSING_AUTHORITY was honoured on its words, and the claim trial rejected all of them (claims
+ * 0f65e2ad-*, 63517c4b-*; engineering-trial-records, 2026-12-03/04): a merge with no pull request the gate could judge
+ * (ac1ba316a087, ae8b7c6b8206), a "401-shaped" token fault the forge contradicted, a Settings change to a scheduled
+ * carrier's environment (1708d3cc54ee), an acceptance rule to decide (1357a350b7f1), a duplicate of such a block, and a
+ * report ("Give me the exact activation commands").
+ *
+ * It reads the ask as the engineering connector does (server/domain/ownerAsk.ts: LANDING, CHORE, DECISION, SPECULATIVE,
+ * CREDENTIAL_CLAIM) and adds what only the ledger and the forge can answer:
+ *   - REPORT     the requirement asks for a report, and a report needs no authority;
+ *   - LANDING    a merge is left to `ownerRequestGate` while this branch has an open pull request; with none, every
+ *                pull request the ask names is one the gate did not pass;
+ *   - CREDENTIAL a credential fault stands only on a cited run whose log shows it;
+ *   - DEPENDENCY a block that names another requirement is as good as that requirement's: not when it is done, not
+ *                blocked, blocked in a cycle, or blocked on something that is not the owner's;
+ *   - UNNAMED    with none of the above, it must name what only the owner holds (a secret, credential, login, account,
+ *                payment, signature or admin permission).
+ * The reason it is not the owner's, or null when it is a privilege only the owner holds.
  */
-export function ownerAskRefusal(l, detail, gate, g, seen = new Set()) {
+export function ownerAskRefusal(l, id, detail, gate, g, done = new Set()) {
+  const reasons = askFaults(l, id, String(detail ?? ''), gate, g, done, new Set());
+  return reasons.length ? `RETURNED FOR CORRECTION — not an authority only the owner holds (CLAUDE.md rule 11): ${[...new Set(reasons)].join(' | ')}` : null;
+}
+
+function askFaults(l, id, detail, gate, g, done, seen) {
   const reasons = [];
-  for (const f of ownerAskFindings(detail)) {
-    if (f.kind === 'LANDING' && gate()) continue;
+  const req = l.requirements.find((r) => r.id === id);
+  const instruction = String(req?.text ?? '').replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/^[^:\n]{1,80}:\s+/, '');
+  if (req && REPORT_ASK.test(instruction)) {
+    reasons.push(`REPORT: ${id} asks for a report, and a report needs no authority: write it now — what is known, what is not and why — and attach its proof`);
+  }
+  const findings = ownerAskFindings(detail);
+  for (const f of findings) {
+    if (f.kind === 'LANDING') {
+      // A pull request from this branch is judged by the owner-request gate (§131), which holds the row while it fails.
+      if (gate()) continue;
+      const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
+      reasons.push(`LANDING ("${f.matched}"): a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${named.length ? `, and #${named.join(', #')} is not one it passed` : ', and none has'} — merge it yourself through the merge judge, or check out its branch and run \`npm run finish -- owner-gate\``);
+      continue;
+    }
     if (f.kind === 'CREDENTIAL_CLAIM' && forgeShowsAuthFailure(g, detail)) continue;
     reasons.push(`${f.kind} ("${f.matched}"): ${f.reason}`);
   }
-  for (const id of dependsOn(detail)) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const dep = l.requirements.find((r) => r.id === id);
-    if (dep?.block?.code !== 'MISSING_AUTHORITY') continue;
-    const why = ownerAskRefusal(l, dep.block.detail, gate, g, seen);
-    if (why) reasons.push(`it defers to ${id}, which is not the owner's either`);
+  // Every requirement the ask names, not only "needs R1": "OWNER-STEPS.md section 1, R1" defers to R1 as surely.
+  const refs = [...new Set([...dependsOn(detail), ...[...detail.matchAll(/\bR(\d+)\b/g)].map((m) => `R${m[1]}`)])].filter((r) => r !== id && l.requirements.some((x) => x.id === r));
+  for (const r of refs) {
+    const dep = l.requirements.find((x) => x.id === r);
+    if (done.has(r)) reasons.push(`DEPENDENCY: ${id} is blocked on ${r}, which is done: ${id} is actionable`);
+    else if (seen.has(r)) reasons.push(`DEPENDENCY: ${id}'s block and ${r}'s depend on each other: neither names what only the owner holds`);
+    else if (!dep.block) reasons.push(`DEPENDENCY: ${id} is blocked on ${r}, which is not blocked${dep.wait ? ` (it waits on ${dep.wait.wake}: wait on that instead)` : ''} — work on ${r}`);
+    else if (dep.block.code === 'MISSING_AUTHORITY') {
+      const inner = askFaults(l, r, String(dep.block.detail ?? ''), gate, g, done, new Set([...seen, id]));
+      if (inner.length) reasons.push(`DEPENDENCY: it defers to ${r}, which is not the owner's either — ${id} rests on ${r}'s block, which does not hold: ${inner.join(' | ')}`);
+    }
   }
-  return reasons.length ? `RETURNED FOR CORRECTION — not an authority only the owner holds (CLAUDE.md rule 11): ${[...new Set(reasons)].join(' | ')}` : null;
+  // A merge is judged above (by the gate or as LANDING), and a dependency by what it depends on; anything else that
+  // names no owner-only privilege is refused on that alone, beside whatever else it is.
+  if (!findings.some((f) => f.kind === 'LANDING') && !refs.length && !OWNER_ONLY.test(detail)) {
+    reasons.push(`UNNAMED: MISSING_AUTHORITY must name what only the owner holds — a secret, credential, token, login, account, payment, signature or admin permission (rule 11); "${short(detail, 140)}" names none. A Settings change, an approval, an earlier instruction, a merge or a wait is not one: do the work, or put the change to the owner through a tool that asks him directly`);
+  }
+  return reasons;
 }
 
 /**
@@ -1116,9 +1154,7 @@ export function intentGate(l) {
  */
 
 /** What only the owner holds (rule 11, MISSING_AUTHORITY): a secret, a credential, a login, an account, a payment, a signature. */
-const OWNER_ONLY = /\b(?:secrets?|credentials?|tokens?|api[ -]?keys?|passwords?|passphrases?|log ?ins?|logins?|sign(?:ed|ing)?[ -]?(?:in|up|on)|signups?|accounts?|oauth|2fa|mfa|otp|one[- ]time codes?|verification codes?|payments?|pay|cards?|billing|bank\w*|purchases?|kyc|identity|passports?|signatures?|contracts?)\b/i;
-/** A block that asks the owner to land a change. */
-const MERGE_ASK = /\bmerg(?:e|es|ed|ing)\b|\bpull requests?\b|\bPR\s*#?\d+|#\d+/i;
+const OWNER_ONLY = /\b(?:secrets?|credentials?|tokens?|api[ -]?keys?|passwords?|passphrases?|log ?ins?|logins?|sign(?:ed|ing)?[ -]?(?:in|up|on)|signups?|accounts?|oauth|2fa|mfa|otp|one[- ]time codes?|verification codes?|payments?|pay|cards?|billing|bank\w*|purchases?|kyc|identity|passports?|signatures?|contracts?|admin(?:istrator)?s?)\b/i;
 /** A requirement whose instruction is a report: answering it needs no authority. */
 const REPORT_ASK = /^(?:(?:give|tell|send|show) me\b|(?:report|explain|describe|summari[sz]e|answer)\b)/i;
 /** Wakes the forge can confirm exist. */
@@ -1153,43 +1189,6 @@ function noteEndedTasks(sid, prompt) {
     const task = n.match(/<task-id>\s*([^<\s]+)\s*<\/task-id>/)?.[1];
     if (task && /<status>\s*(completed|failed|killed|stopped|cancell?ed|error)\s*<\/status>/i.test(n)) noteActivity(sid, { kind: 'ended', task });
   }
-}
-
-/**
- * Why a MISSING_AUTHORITY block does not release the stop, or null when it may. A merge is the session's own unless the
- * owner-request gate passed for exactly the pull request named (§131); a report needs no authority; a dependency holds
- * only while what it depends on is itself legitimately blocked; anything else must name what only the owner holds.
- */
-export function blockFault(l, id, mark, ownerGate = () => null, done = new Set(), seen = new Set()) {
-  const b = mark?.block;
-  if (!b || b.code !== 'MISSING_AUTHORITY') return null;
-  const detail = String(b.detail ?? '');
-  const req = l.requirements.find((r) => r.id === id);
-  const instruction = String(req?.text ?? '').replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/^[^:\n]{1,80}:\s+/, '');
-  if (req && REPORT_ASK.test(instruction)) {
-    return `${id} asks for a report, and a report needs no authority: write it now — what is known, what is not and why — and attach its proof`;
-  }
-  if (MERGE_ASK.test(detail)) {
-    const gate = ownerGate();
-    const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
-    const stray = gate?.ok ? named.filter((n) => n !== gate.pr) : named;
-    if (gate?.ok && !stray.length) return null;
-    return `a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${stray.length ? `, and #${stray.join(', #')} is not one it passed` : ', and none has'} — merge it yourself, or check out its branch and run \`npm run finish -- owner-gate\``;
-  }
-  if (OWNER_ONLY.test(detail)) return null;
-  const refs = [...new Set([...detail.matchAll(/\bR(\d+)\b/g)].map((m) => `R${m[1]}`))].filter((r) => r !== id && l.requirements.some((x) => x.id === r));
-  if (refs.length) {
-    for (const r of refs) {
-      const dep = l.requirements.find((x) => x.id === r);
-      if (done.has(r)) return `${id} is blocked on ${r}, which is done: ${id} is actionable`;
-      if (seen.has(r)) return `${id}'s block and ${r}'s depend on each other: neither names what only the owner holds`;
-      if (!dep.block) return `${id} is blocked on ${r}, which is not blocked${dep.wait ? ` (it waits on ${dep.wait.wake}: wait on that instead)` : ''} — work on ${r}`;
-      const f = blockFault(l, r, dep, ownerGate, done, new Set([...seen, id]));
-      if (f) return `${id} rests on ${r}'s block, which does not hold: ${f}`;
-    }
-    return null;
-  }
-  return `MISSING_AUTHORITY must name what only the owner holds — a secret, credential, token, login, account, payment or signature (rule 11); "${short(detail, 140)}" names none. A Settings change, an approval, an earlier instruction, a merge or a wait is not one: do the work, or put the change to the owner through a tool that asks him directly`;
 }
 
 /** Why a wait cannot wake the session for this item, or null when it can. */
@@ -1227,21 +1226,18 @@ export function check(l, { fetch = true } = {}) {
   const ownerGate = () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate);
   const asksOwner = (mark) =>
     mark?.block?.code === 'MISSING_AUTHORITY' || (mark?.wait && /^pr[:\s]+#?\d+/i.test(mark.wait.wake) && Number(mark.wait.wake.match(/\d+/)[0]) === ownerGate()?.pr);
-  const refusals = new Map();
-  const askRefusal = (d) => (refusals.has(d) ? refusals.get(d) : refusals.set(d, ownerAskRefusal(l, d, ownerGate, g)).get(d));
   const judge = (id, text, results, mark) => {
     const ok = results.length > 0 && results.every((r) => r.ok);
     let status = ok ? 'done' : 'open';
     let detail = results.map((r) => r.detail).join('; ') || 'no evidence attached';
     const held = !ok && asksOwner(mark) && ownerGate()?.ok === false;
-    const refused = !held && !ok && mark?.block?.code === 'MISSING_AUTHORITY' ? askRefusal(mark.block.detail) : null;
+    // One decision on an owner ask: the same `ownerAskRefusal` that refused it at `block`, now with what is done.
+    const refused = !held && !ok && mark?.block?.code === 'MISSING_AUTHORITY' ? ownerAskRefusal(l, id, mark.block.detail, ownerGate, g, done) : null;
     let fault = null;
     if (held) {
       detail = ownerGate().detail;
     } else if (refused) {
-      detail = refused;
-    } else if (!ok && mark?.block && (fault = blockFault(l, id, mark, ownerGate, done))) {
-      detail = `BLOCK REFUSED — ${fault}. ${detail}`;
+      detail = `BLOCK REFUSED — ${refused}. ${detail}`;
     } else if (!ok && mark?.wait && !mark?.block && (fault = waitFault(mark.wait, g, l))) {
       detail = `WAIT REFUSED — ${fault}. ${detail}`;
     } else if (!ok && mark?.block) {
@@ -2381,8 +2377,8 @@ export function cli(argv) {
       // Refused where it is asked, not only at the next check: the session hears at once that the work is its own.
       const g = gitInfo(false);
       let gate;
-      const why = ownerAskRefusal(l, flags.detail, () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate), g);
-      if (why) return fail(`${why}. Not recorded: do it, or name only the secret, login, payment or admin permission the owner alone holds.`);
+      const why = ownerAskRefusal(l, id, flags.detail, () => (gate === undefined ? (gate = ownerRequestGate(l, g)) : gate), g);
+      if (why) return fail(`BLOCK REFUSED — ${why}. Not recorded: do it, or name only the secret, login, payment or admin permission the owner alone holds.`);
     }
     mark.block = { code: flags.code, detail: flags.detail };
   } else if (cmd === 'withdraw') {

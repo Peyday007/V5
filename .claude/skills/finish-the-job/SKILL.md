@@ -103,7 +103,9 @@ Only the rule-11 reasons (`SPEND_OVER_CEILING`, `IRREVERSIBLE_PRODUCTION_LOSS`,
 `LEGAL_RISK`, `SECRET_EXPOSED`, `MAJOR_NEWS`, `MISSING_AUTHORITY`):
 `npm run finish -- block R9 --code MISSING_AUTHORITY --detail "needs the Square login"`.
 A merge, a deploy or a routine decision is never a blocker — it is yours.
-The check refuses (`BLOCK REFUSED — …`, the item stays actionable) a `MISSING_AUTHORITY` whose detail names no
+One decision (`ownerAskRefusal`) refuses it where you record it and again at every check (`BLOCK REFUSED — …`, the
+item stays actionable): a `MISSING_AUTHORITY` that is a merge, a chore, a decision or an unproven credential fault
+(server/domain/ownerAsk.ts), or whose detail names no
 secret, credential, token, login, account, payment or signature (a Settings change, an approval, an earlier
 instruction or a wait is not one); one that asks for a merge the gate below did not pass for that PR; one on a
 requirement that asks for a report; and one resting on another requirement (`needs R3`) that is not itself
