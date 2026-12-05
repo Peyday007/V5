@@ -156,6 +156,30 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(milestoneOf('Finish research on behalf of our clients')).toBeNull();
   });
 
+  it('a possessive elsewhere in the clause is not a person owning the score: the proxy stays held (finding F2-3)', () => {
+    // Each read null at fb12401: any my/his/her/their/your anywhere in the clause exempted the score. None of them
+    // attributes the score to a person — "your" addresses Brain, "their review" / "my boss" / "my team tracks" name who
+    // the proxy is for, and a queue beside it is Brain's own measure.
+    const held: Array<[string, string]> = [
+      ['Get the score up for their review', 'get the score'],
+      ['Raise your score', 'raise your score'],
+      ['Get their test score up so the queue drains', 'score up'],
+      ['Hit the score for my boss', 'hit the score'],
+      ['Raise the score my team tracks', 'raise the score'],
+      ['Push the score up for her manager', 'push the score'],
+      ['Lift the review score so their dashboard looks good', 'lift the review score'],
+    ];
+    for (const [words, phrase] of held) {
+      expect(milestoneEvidence(words), words).toEqual({ subject: 'PROGRESS', phrase });
+      expect(funnelVerdict(words).divergences.map((d) => d.code), words).toContain('OPTIMIZES_MILESTONE');
+    }
+    // Attribution that owns the score still exempts it: the possessive determines the score, or the score is of a
+    // business or the people the person serves.
+    for (const words of ['Get his credit score up', 'Raise their GRE score before the deadline', 'Raise the review score for my own salon', 'Get the score up for her bakery']) {
+      expect(milestoneOf(words), words).toBeNull();
+    }
+  });
+
   it('the research funnel judges the pass with the phrase it read from the goal’s words', () => {
     const src = fs.readFileSync('server/services/research/researchOperation.ts', 'utf8');
     expect(src).toContain('const milestone = milestoneEvidence(purpose);');
