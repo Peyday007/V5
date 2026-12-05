@@ -3046,44 +3046,85 @@ export function claimAsks(
 const CLAIM_WINDOW = 56;
 
 /**
- * One claim-discovery read shared by every slot that asks the same question while it is in flight.
+ * How long one claim-discovery reading answers every slot that asks the same question (ms).
+ *
+ * Bounded well under the idle slot's sleep (`IDLE_SLEEP_MS`, 20 s): work enqueued or come due since a
+ * reading is seen by a take at most this much later, which no slot that found nothing would have
+ * asked sooner anyway.
+ */
+export const CLAIM_READ_WINDOW_MS = 5_000;
+
+/**
+ * One claim-discovery reading shared by every slot that asks the same question within
+ * `CLAIM_READ_WINDOW_MS` of it.
  *
  * Production 2026-12-05 08:47Z (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93,
  * inventory finding DB-CONN-BOTTLENECK): `brain_operator_capacity` reported the FREE_LANE pool held
- * by "Brain database saturated" with 6,275 items waiting. Every slot of a wave takes at once
- * (`takeWave`), and each take opened with the same GROUP BY over `work_items` (`waitingTypes`) — and,
- * past a declined claim window, the same per-packet scans (`waitingPackets`, `allocatedPackets`) —
- * each on a pooled connection of its own. N slots meant N identical scans queued on the pool at the
- * same instant, which is the measured wait `databaseSaturation` halves the lane on, so the lane's own
- * discovery reads shrank the lane. A slot that asks what a read already in flight is answering now
- * joins it: one connection checkout answers all of them.
+ * by "Brain database saturated" with 6,275 items waiting. Every take of every slot opened with the
+ * same GROUP BY over `work_items` (`waitingTypes`) — and, past a declined claim window, the same
+ * per-packet scans (`waitingPackets`, `allocatedPackets`) — each on a pooled connection of its own,
+ * so the lane's discovery load grew with its slot count: with up to `poolMax × SLOTS_PER_DB_CONNECTION`
+ * slots, each looping `takeOne` on its own clock, the identical scans queued on the pool into the
+ * measured wait `databaseSaturation` halves the lane on, and the lane's own reads shrank the lane.
+ *
+ * Slots are independent loops (`slot` in capacity.ts): they start together only when `fill` opens
+ * them and drift apart after the first take, as each works an item for its own length of time. So
+ * sharing only a read still in flight (the first attempt at this) rarely coalesced in production —
+ * a slot arriving after the read settled issued the scan again. A reading is therefore held for a
+ * bounded window, and the discovery load is at most one scan per question per window however many
+ * slots ask and whenever they ask it.
  *
  * Only the discovery reads are shared. The claim stays `claimWork`'s guarded statement (§19, invariant
- * 24), so a shared list can at most cost a declined ask, never a second lease on one item. Nothing is
- * kept once a read settles — the next take reads afresh, so work enqueued since is never hidden — and
- * a read that failed is dropped with it, so the next take asks again rather than inheriting the error.
+ * 24), so a reading a window old can at most cost a declined or empty ask, never a second lease on one
+ * item, and never hides work for longer than the window. A read that failed is dropped at once, so the
+ * next take asks again rather than inheriting the error.
  */
-const claimReadsInFlight = new Map<string, Promise<unknown>>();
-export function sharedClaimRead<T>(key: string, read: () => Promise<T>): Promise<T> {
-  const inFlight = claimReadsInFlight.get(key);
-  if (inFlight) return inFlight as Promise<T>;
+const claimReadings = new Map<string, { at: number; read: Promise<unknown> }>();
+
+/**
+ * What one take's discovery may reuse, and what it did reuse. `since`: only a reading begun at or
+ * after this instant answers (a take that found nothing re-asks with its own start, so it never goes
+ * idle on a reading older than itself). `oldest`: the start of the oldest reading that answered it.
+ */
+export interface ClaimReading {
+  since: number;
+  oldest: number;
+}
+
+export function sharedClaimRead<T>(key: string, read: () => Promise<T>, reading?: ClaimReading): Promise<T> {
+  const now = Date.now();
+  const held = claimReadings.get(key);
+  if (held && now - held.at < CLAIM_READ_WINDOW_MS && held.at >= (reading?.since ?? -Infinity)) {
+    if (reading) reading.oldest = Math.min(reading.oldest, held.at);
+    return held.read as Promise<T>;
+  }
+  if (reading) reading.oldest = Math.min(reading.oldest, now);
+  // Questions are keyed by project and type sets, so the map stays small; expired readings go with each new one.
+  for (const [k, one] of claimReadings) if (now - one.at >= CLAIM_READ_WINDOW_MS) claimReadings.delete(k);
   const started = read();
-  claimReadsInFlight.set(key, started);
-  const forget = () => {
-    if (claimReadsInFlight.get(key) === started) claimReadsInFlight.delete(key);
-  };
-  started.then(forget, forget);
+  const entry = { at: now, read: started };
+  claimReadings.set(key, entry);
+  started.catch(() => {
+    if (claimReadings.get(key) === entry) claimReadings.delete(key);
+  });
   return started;
 }
 
-/** How many claim-discovery reads are in flight now (tests). */
-export function claimReadsPending(): number {
-  return claimReadsInFlight.size;
+/** How many claim-discovery readings are held now, in flight or within their window (tests). */
+export function claimReadsPending(now = Date.now()): number {
+  let held = 0;
+  for (const one of claimReadings.values()) if (now - one.at < CLAIM_READ_WINDOW_MS) held += 1;
+  return held;
+}
+
+/** Drop every held reading (tests: each case starts from an unread queue). */
+export function forgetClaimReads(): void {
+  claimReadings.clear();
 }
 
 /** The work types with at least one claimable row in these projects. */
-export function waitingTypes(projectIds: string[]): Promise<Map<string, number>> {
-  return sharedClaimRead(`types|${projectIds.join(',')}`, () => readWaitingTypes(projectIds));
+export function waitingTypes(projectIds: string[], reading?: ClaimReading): Promise<Map<string, number>> {
+  return sharedClaimRead(`types|${projectIds.join(',')}`, () => readWaitingTypes(projectIds), reading);
 }
 
 async function readWaitingTypes(projectIds: string[]): Promise<Map<string, number>> {
@@ -3118,8 +3159,8 @@ export function asksByPriority(
 }
 
 /** Packets holding claimable rows of these types, best priority first, bounded. */
-export function waitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
-  return sharedClaimRead(`packets|${projectIds.join(',')}|${types.join(',')}`, () => readWaitingPackets(projectIds, types));
+export function waitingPackets(projectIds: string[], types: readonly string[], reading?: ClaimReading): Promise<string[]> {
+  return sharedClaimRead(`packets|${projectIds.join(',')}|${types.join(',')}`, () => readWaitingPackets(projectIds, types), reading);
 }
 
 async function readWaitingPackets(projectIds: string[], types: readonly string[]): Promise<string[]> {
@@ -3214,9 +3255,14 @@ export function packetsByAllocation(packets: readonly { id: string; top: number;
 const ALLOCATED_PACKETS = 5;
 
 /** Packets holding claimable rows of these types, ordered by the decision in force, bounded. */
-export function allocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
+export function allocatedPackets(
+  projectIds: string[],
+  types: readonly string[],
+  shifts: Record<string, number>,
+  reading?: ClaimReading,
+): Promise<string[]> {
   const stepped = Object.keys(shifts).sort().map((purpose) => `${purpose}=${shifts[purpose]}`).join(',');
-  return sharedClaimRead(`allocated|${projectIds.join(',')}|${types.join(',')}|${stepped}`, () => readAllocatedPackets(projectIds, types, shifts));
+  return sharedClaimRead(`allocated|${projectIds.join(',')}|${types.join(',')}|${stepped}`, () => readAllocatedPackets(projectIds, types, shifts), reading);
 }
 
 async function readAllocatedPackets(projectIds: string[], types: readonly string[], shifts: Record<string, number>): Promise<string[]> {
@@ -3807,7 +3853,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
     return admitted;
   };
-  const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
+  const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null, reading: ClaimReading): Promise<ClaimedWork | undefined> => {
     let declined = 0;
     const claimed = await claimWork({
       workerId: worker.workerId,
@@ -3829,220 +3875,239 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
     if (orchestrationId === null && declined >= CLAIM_WINDOW) {
-      for (const id of await waitingPackets(projectIds, types)) {
-        const inPacket = await ask(types, id);
+      for (const id of await waitingPackets(projectIds, types, reading)) {
+        const inPacket = await ask(types, id, reading);
         if (inPacket) return inPacket;
       }
     }
     return undefined;
   };
-  // Only types that have claimable rows are asked for: each ask is a bounded scan.
-  const waiting = await waitingTypes(projectIds);
-  // Under a research allocation that steps a purpose, the packets are asked in
-  // the order it gives before the ordinary priority scan, so the decision moves
-  // the free lane's compute and not only bins (RES-07, review F1).
-  const shifts = await researchShiftsInForce();
-  // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
-  const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
-  if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
-    const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
-    skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
-  }
-  const asks = claimAsks(workers, index, input.spillover)
-    .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
-    .filter((types) => types.length > 0);
-  for (const types of asksByPriority(asks, waiting)) {
-    if (shifts) {
-      for (const id of await allocatedPackets(projectIds, types, shifts)) {
-        one = await ask(types, id);
+  /*
+   * Only types that have claimable rows are asked for: each ask is a bounded scan. The discovery reads
+   * are shared readings (`sharedClaimRead`), so a busy slot asks the database what is waiting at most
+   * once a window rather than once a take. A take that found nothing through a reading older than
+   * itself asks once more over fresh readings before its slot goes idle, so work queued since — the
+   * verification a fragment this lane just finished queued, say — is never left behind an idle sleep.
+   */
+  const asked = Date.now();
+  const first: ClaimReading = { since: -Infinity, oldest: Infinity };
+  one = await discover(first);
+  if (!one && first.oldest < asked) one = await discover({ since: asked, oldest: Infinity });
+  if (!one) return { claimed: null, ok: false, ms: 0 };
+  return await work(one);
+
+  async function discover(reading: ClaimReading): Promise<ClaimedWork | undefined> {
+    let one: ClaimedWork | undefined;
+    const waiting = await waitingTypes(projectIds, reading);
+    // Under a research allocation that steps a purpose, the packets are asked in
+    // the order it gives before the ordinary priority scan, so the decision moves
+    // the free lane's compute and not only bins (RES-07, review F1).
+    const shifts = await researchShiftsInForce();
+    // With no room for another fragment, fragments are not asked for at all: each ask is a bounded scan.
+    const fragmentsFed = fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom());
+    if (!fragmentsFed && waiting.has('RESEARCH_FRAGMENT')) {
+      const key = `${worker.model}: ${SEARCH_CANNOT_FEED.slice(0, 80)}`;
+      skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+    }
+    const asks = claimAsks(workers, index, input.spillover)
+      .map((types) => (fragmentsFed ? types : types.filter((type) => type !== 'RESEARCH_FRAGMENT')))
+      .filter((types) => types.length > 0);
+    for (const types of asksByPriority(asks, waiting)) {
+      if (shifts) {
+        for (const id of await allocatedPackets(projectIds, types, shifts, reading)) {
+          one = await ask(types, id, reading);
+          if (one) break;
+        }
         if (one) break;
       }
+      one = await ask(types, null, reading);
       if (one) break;
     }
-    one = await ask(types, null);
-    if (one) break;
+    return one;
   }
-  if (!one) return { claimed: null, ok: false, ms: 0 };
-  // The reservation was for a fragment; another kind of item does not hold it while it is worked.
-  if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
-  const started = Date.now();
-  const meterKey = `${one.workItemId}:${one.leaseId}`;
-  const usage = itemMeters.open(meterKey);
-  const route = routes.get(one.workItemId) ?? worker.model;
-  const producers = producersOf.get(one.workItemId) ?? null;
-  // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
-  const servedBy = new Set<string>();
-  const io = meteredIo(usage, { completer: input.completer, fetchSource: input.fetchSource, search: input.search }, (model) => {
-    servedBy.add(model);
-    if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
-  });
-  const ctx: Ctx = {
-    worker,
-    principal: principalFor(worker, projectIds, session),
-    claimed: one,
-    completer: io.completer,
-    fetchSource: io.fetchSource,
-    search: io.search,
-    config,
-    why: 'the model returned no usable JSON',
-    usage,
-    ...(route !== worker.model ? { route } : {}),
-  };
-  const held: HeldLease = { ctx, touched: false, state: 'working' };
-  ctx.held = held;
-  heldLeases.set(meterKey, held);
-  // Claimed while the shutdown was handing leases back: hand this one back too.
-  if (draining) {
-    await handBack(held, 'free lane: claimed as Brain shut down; handed back unworked');
-    heldLeases.delete(meterKey);
-    itemMeters.close(meterKey);
-    return { claimed: one, ok: false, ms: 0 };
-  }
-  let ok = false;
-  // The lease is renewed for as long as the item is worked, not sized to a guess
-  // at how long a model takes (see `keepLeaseAlive`).
-  const stopHeartbeat = keepLeaseAlive(
-    () => call(ctx, 'brain_heartbeat_work', { ...proof(ctx), lease_ms: LEASE_MS }),
-    input.heartbeatMs ?? HEARTBEAT_MS,
-  );
-  try {
-    ok = await answerItem(ctx);
-  } catch (error) {
-    // The failure is the exception, not the default "no usable JSON" (2026-11-05: every
-    // failed audit read that way and the cause was unreadable from the rows), with where it came from.
-    ctx.why = thrownReason(error);
-    console.warn(`[free-lane] ${one.workType} ${one.workItemId}`, ctx.why);
-  } finally {
-    stopHeartbeat();
-    // From here the item's own path settles its lease; the shutdown no longer may.
-    heldLeases.delete(meterKey);
-  }
-  /*
-   * The shutdown handed this lease back (`returnInFlightLeases`): the queue has
-   * the item again with its attempt refunded. Nothing below applies — a fail
-   * would match no lease, and the model did not fail: the process stopped.
-   */
-  if (held.state === 'returned' || held.state === 'returning') {
-    itemMeters.close(meterKey);
-    return { claimed: one, ok: false, ms: Date.now() - started };
-  }
-  ctx.held = undefined;
-  /*
-   * A verification the model answered in words, and answered again in words when
-   * told what was wrong, is that model's answer to this item: asking it again
-   * later is the same prompt at temperature 0 and the same reply. Production,
-   * 2026-11-17 01:37–07:37Z: 112 RESEARCH_VERIFY releases "no JSON in a
-   * N-character reply" (identical lengths on every retry) against 40 failures,
-   * and a release is not counted by `unfitPairs`, so the loop also hid the
-   * failures from the rule that routes the work to a model that can do it.
-   * It fails now — counted against the model — and this model leaves the item
-   * to another one. An empty reply or a failed call is still transient.
-   */
-  const { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage } = classifyItemFailure({
-    ok,
-    why: ctx.why,
-    workType: one.workType,
-    touched: held.touched,
-    webSearchRefusing: webSearchRefusing(),
-    searchStarved: ctx.searchStarved === true,
-  });
-  if (answeredWithoutJson) {
-    const key = cooldownKey(worker.model, one.workItemId);
-    cooldown.set(key, Date.now() + 60 * 60_000);
-    // The item's own answer, not a route outage: a later success on the route does not end it.
-    routeCooled.delete(key);
-  }
-  /*
-   * A provider that is busy or rate-limiting (HTTP 429/5xx, a timeout, a reset)
-   * said nothing about the work, however many times it says it. Production,
-   * 2026-11-04 02:32Z: in a run of 503/429s an approved goal's deep dive spent
-   * both of its screen's attempts on three provider failures each and parked
-   * for a person ("finished without recording anything"). So a provider
-   * failure always hands the item back with its attempt refunded, the cooldown
-   * growing to an hour; only an answer the model returned that held no JSON
-   * keeps the three-strike limit, because that one can be the work's fault.
-   */
-  /*
-   * Brain's own database being unavailable says nothing about the work either.
-   * Production, 2026-11-05 11:29–11:31Z: audit items threw "The database pool
-   * had no free connection … 593 caller(s) waiting", were failed retryably,
-   * spent their attempts, and six packets parked "an audit work item finished
-   * without recording anything". Treated as a provider outage: refunded, cooled.
-   */
-  /*
-   * Nor does a fragment that found no readable source while web search was
-   * refusing. Production 0ba2eb30, 2026-11-18 01:00–01:45Z: DuckDuckGo refused
-   * for longer than a fragment waits, 27 fragments failed "no readable source
-   * … none from web search", each spending one of its two attempts (31 of 40
-   * fragments failed, every retry ineffective), and a goal's rounds ended
-   * without a report. Refunded and cooled like a provider outage, so research
-   * resumes with its work when search answers again.
-   */
-  const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
-  const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: refundedReleasesSoFar(one) });
-  // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
-  // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
-  // A check voided because a producer answered it says nothing about the route's health.
-  const routeOpen = INDEPENDENCE_LOST.test(ctx.why) ? routeHold(route) === null : recordRouteOutcome(route, { ok, why: ctx.why });
-  if (ok) {
-    transientStrikes.delete(one.workItemId);
-    if (routeOpen) clearRouteCooldowns(route);
-    const produced = lineage.get(one.workItemId);
-    if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, servedBy);
-  } else if (refund) {
+
+  async function work(one: ClaimedWork): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+    // The reservation was for a fragment; another kind of item does not hold it while it is worked.
+    if (one.workType !== 'RESEARCH_FRAGMENT') releaseFragmentSlot(fragmentSlot);
+    const started = Date.now();
+    const meterKey = `${one.workItemId}:${one.leaseId}`;
+    const usage = itemMeters.open(meterKey);
+    const route = routes.get(one.workItemId) ?? worker.model;
+    const producers = producersOf.get(one.workItemId) ?? null;
+    // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
+    const servedBy = new Set<string>();
+    const io = meteredIo(usage, { completer: input.completer, fetchSource: input.fetchSource, search: input.search }, (model) => {
+      servedBy.add(model);
+      if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
+    });
+    const ctx: Ctx = {
+      worker,
+      principal: principalFor(worker, projectIds, session),
+      claimed: one,
+      completer: io.completer,
+      fetchSource: io.fetchSource,
+      search: io.search,
+      config,
+      why: 'the model returned no usable JSON',
+      usage,
+      ...(route !== worker.model ? { route } : {}),
+    };
+    const held: HeldLease = { ctx, touched: false, state: 'working' };
+    ctx.held = held;
+    heldLeases.set(meterKey, held);
+    // Claimed while the shutdown was handing leases back: hand this one back too.
+    if (draining) {
+      await handBack(held, 'free lane: claimed as Brain shut down; handed back unworked');
+      heldLeases.delete(meterKey);
+      itemMeters.close(meterKey);
+      return { claimed: one, ok: false, ms: 0 };
+    }
+    let ok = false;
+    // The lease is renewed for as long as the item is worked, not sized to a guess
+    // at how long a model takes (see `keepLeaseAlive`).
+    const stopHeartbeat = keepLeaseAlive(
+      () => call(ctx, 'brain_heartbeat_work', { ...proof(ctx), lease_ms: LEASE_MS }),
+      input.heartbeatMs ?? HEARTBEAT_MS,
+    );
+    try {
+      ok = await answerItem(ctx);
+    } catch (error) {
+      // The failure is the exception, not the default "no usable JSON" (2026-11-05: every
+      // failed audit read that way and the cause was unreadable from the rows), with where it came from.
+      ctx.why = thrownReason(error);
+      console.warn(`[free-lane] ${one.workType} ${one.workItemId}`, ctx.why);
+    } finally {
+      stopHeartbeat();
+      // From here the item's own path settles its lease; the shutdown no longer may.
+      heldLeases.delete(meterKey);
+    }
     /*
-     * The model or its provider failed, not the work: hand the item back with
-     * its attempt refunded, and leave it alone for a while so a provider outage
-     * cannot spend the item's attempt budget.
+     * The shutdown handed this lease back (`returnInFlightLeases`): the queue has
+     * the item again with its attempt refunded. Nothing below applies — a fail
+     * would match no lease, and the model did not fail: the process stopped.
      */
-    transientStrikes.set(one.workItemId, strikes);
-    // Brain's own database being full clears in seconds, not the hour a provider
-    // outage can last: the item is offered again after a minute.
-    const coolMs = brainUnavailable && !/^model call failed/.test(ctx.why) ? 60_000 : Math.min(60, 5 * strikes) * 60_000;
-    const key = cooldownKey(worker.model, one.workItemId);
-    cooldown.set(key, Date.now() + coolMs);
-    // A route outage, not the item's own answer: ended by the route's next success.
-    if (providerFailure) routeCooled.add(key);
-    else routeCooled.delete(key);
-    try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
-    } catch {
-      // Lease already gone: the queue's expiry returns it.
+    if (held.state === 'returned' || held.state === 'returning') {
+      itemMeters.close(meterKey);
+      return { claimed: one, ok: false, ms: Date.now() - started };
     }
-  } else {
-    transientStrikes.delete(one.workItemId);
-    // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
-    if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, worker.model);
-    try {
-      await call(ctx, 'brain_fail_work', {
-        ...proof(ctx),
-        category: 'WORKER_ERROR',
-        retryable: true,
-        // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
-        detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
-      });
-    } catch {
-      // Lease already gone: the queue's expiry returns it.
+    ctx.held = undefined;
+    /*
+     * A verification the model answered in words, and answered again in words when
+     * told what was wrong, is that model's answer to this item: asking it again
+     * later is the same prompt at temperature 0 and the same reply. Production,
+     * 2026-11-17 01:37–07:37Z: 112 RESEARCH_VERIFY releases "no JSON in a
+     * N-character reply" (identical lengths on every retry) against 40 failures,
+     * and a release is not counted by `unfitPairs`, so the loop also hid the
+     * failures from the rule that routes the work to a model that can do it.
+     * It fails now — counted against the model — and this model leaves the item
+     * to another one. An empty reply or a failed call is still transient.
+     */
+    const { answeredWithoutJson, transient, brainUnavailable, providerFailure, searchOutage } = classifyItemFailure({
+      ok,
+      why: ctx.why,
+      workType: one.workType,
+      touched: held.touched,
+      webSearchRefusing: webSearchRefusing(),
+      searchStarved: ctx.searchStarved === true,
+    });
+    if (answeredWithoutJson) {
+      const key = cooldownKey(worker.model, one.workItemId);
+      cooldown.set(key, Date.now() + 60 * 60_000);
+      // The item's own answer, not a route outage: a later success on the route does not end it.
+      routeCooled.delete(key);
     }
+    /*
+     * A provider that is busy or rate-limiting (HTTP 429/5xx, a timeout, a reset)
+     * said nothing about the work, however many times it says it. Production,
+     * 2026-11-04 02:32Z: in a run of 503/429s an approved goal's deep dive spent
+     * both of its screen's attempts on three provider failures each and parked
+     * for a person ("finished without recording anything"). So a provider
+     * failure always hands the item back with its attempt refunded, the cooldown
+     * growing to an hour; only an answer the model returned that held no JSON
+     * keeps the three-strike limit, because that one can be the work's fault.
+     */
+    /*
+     * Brain's own database being unavailable says nothing about the work either.
+     * Production, 2026-11-05 11:29–11:31Z: audit items threw "The database pool
+     * had no free connection … 593 caller(s) waiting", were failed retryably,
+     * spent their attempts, and six packets parked "an audit work item finished
+     * without recording anything". Treated as a provider outage: refunded, cooled.
+     */
+    /*
+     * Nor does a fragment that found no readable source while web search was
+     * refusing. Production 0ba2eb30, 2026-11-18 01:00–01:45Z: DuckDuckGo refused
+     * for longer than a fragment waits, 27 fragments failed "no readable source
+     * … none from web search", each spending one of its two attempts (31 of 40
+     * fragments failed, every retry ineffective), and a goal's rounds ended
+     * without a report. Refunded and cooled like a provider outage, so research
+     * resumes with its work when search answers again.
+     */
+    const strikes = transient || brainUnavailable || searchOutage ? (transientStrikes.get(one.workItemId) ?? 0) + 1 : 0;
+    const refund = refundsFailure({ transient, brainUnavailable, searchOutage, providerFailure, strikes, releasesSoFar: refundedReleasesSoFar(one) });
+    // Recorded before the cooldowns are touched: one answer from a route whose recent calls still
+    // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
+    // A check voided because a producer answered it says nothing about the route's health.
+    const routeOpen = INDEPENDENCE_LOST.test(ctx.why) ? routeHold(route) === null : recordRouteOutcome(route, { ok, why: ctx.why });
+    if (ok) {
+      transientStrikes.delete(one.workItemId);
+      if (routeOpen) clearRouteCooldowns(route);
+      const produced = lineage.get(one.workItemId);
+      if (servedBy.size > 0) rememberProduced({ workType: one.workType, ...(produced ?? {}) }, servedBy);
+    } else if (refund) {
+      /*
+       * The model or its provider failed, not the work: hand the item back with
+       * its attempt refunded, and leave it alone for a while so a provider outage
+       * cannot spend the item's attempt budget.
+       */
+      transientStrikes.set(one.workItemId, strikes);
+      // Brain's own database being full clears in seconds, not the hour a provider
+      // outage can last: the item is offered again after a minute.
+      const coolMs = brainUnavailable && !/^model call failed/.test(ctx.why) ? 60_000 : Math.min(60, 5 * strikes) * 60_000;
+      const key = cooldownKey(worker.model, one.workItemId);
+      cooldown.set(key, Date.now() + coolMs);
+      // A route outage, not the item's own answer: ended by the route's next success.
+      if (providerFailure) routeCooled.add(key);
+      else routeCooled.delete(key);
+      try {
+        await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
+      } catch {
+        // Lease already gone: the queue's expiry returns it.
+      }
+    } else {
+      transientStrikes.delete(one.workItemId);
+      // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
+      if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, worker.model);
+      try {
+        await call(ctx, 'brain_fail_work', {
+          ...proof(ctx),
+          category: 'WORKER_ERROR',
+          retryable: true,
+          // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
+          detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
+        });
+      } catch {
+        // Lease already gone: the queue's expiry returns it.
+      }
+    }
+    const ms = Date.now() - started;
+    const used = itemMeters.close(meterKey) ?? usage;
+    await recordBinEvent({
+      eventType: 'FREE_LANE_ITEM',
+      binId: owners.get(one.workItemId) ?? null,
+      projectId: one.projectId,
+      workItemId: one.workItemId,
+      workerId: worker.workerId,
+      sessionRef: session,
+      workloadClass: one.workType,
+      outcome: ok ? 'SUBMITTED' : refund ? 'RELEASED_TRANSIENT' : 'FAILED_RETRYABLE',
+      // The route asked, and in `servedBy` the models that actually answered (a GPU slot's fallback included).
+      reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
+      durationMs: ms,
+      evidenceClass: 'MEASURED',
+      measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
+    });
+    return { claimed: one, ok, ms };
   }
-  const ms = Date.now() - started;
-  const used = itemMeters.close(meterKey) ?? usage;
-  await recordBinEvent({
-    eventType: 'FREE_LANE_ITEM',
-    binId: owners.get(one.workItemId) ?? null,
-    projectId: one.projectId,
-    workItemId: one.workItemId,
-    workerId: worker.workerId,
-    sessionRef: session,
-    workloadClass: one.workType,
-    outcome: ok ? 'SUBMITTED' : refund ? 'RELEASED_TRANSIENT' : 'FAILED_RETRYABLE',
-    // The route asked, and in `servedBy` the models that actually answered (a GPU slot's fallback included).
-    reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
-    durationMs: ms,
-    evidenceClass: 'MEASURED',
-    measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
-  });
-  return { claimed: one, ok, ms };
 }
 
 export async function freeLaneTick(options: FreeLaneOptions = {}): Promise<FreeLaneTick> {
