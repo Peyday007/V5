@@ -972,81 +972,29 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
 }
 
 /**
- * A score or a piece of research that belongs to the person or business a goal is about, not to Brain's own work: the
- * person's credit or exam score, a business's review rating, research for someone's thesis or client. Reading such an
- * aim as Brain optimizing a benchmark would hold a persona goal's research funnel for ever. The recorded hold on the
- * Detroit persona goal (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE, 2026-12-02 01:45Z) was the
- * Admin `research enforce` probe's deliberate drift purpose, not that goal's stored words — which name no score and no
- * research (tests/failureMemoryMilestoneSubject.test.ts reads them). Read only within the clause the phrase sits in.
- *
- * The owner a score must be attributed to before it reads as a person's aim. A world-score word alone ("review",
- * "safety", "google") never exempts a phrase: "get the review score up" names no person, so it stays the PROGRESS
- * milestone it was before the exemption existed — the exemption may narrow nothing the gate held without it.
- *
- * A possessive near the phrase is not attribution: it must own the score itself. Either it determines the score's own
- * noun phrase ("my credit score", "their GRE score") or the score is "of/for/at" something the person owns or serves
- * ("the review score for my bakery", "the safety score of our customers"). A possessive elsewhere in the clause — "for
- * their review", "for my boss", "the score my team tracks" — names who the proxy is for, not whose aim the score is, and
- * "your" in an instruction addresses Brain itself ("raise your score"), so it never attributes a score to a person.
+ * The wordings that state an intermediate milestone as the work's end. There is deliberately no exemption for a score or
+ * research said to belong to a person: the recorded hold on the Detroit persona goal
+ * (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE, 2026-12-02 01:45Z) was read from the Admin
+ * `research enforce` probe's deliberate drift purpose, not from that goal's stored words — which name no score and no
+ * research (tests/failureMemoryMilestoneSubject.test.ts reads them). An exemption would only widen what passes the
+ * referee, so the reader holds every wording it held before one was proposed (base 0202207).
  */
-const PERSON = '(?:my|his|her|their)';
-const OWNS_THE_SCORE = new RegExp(`\\b${PERSON} (?:own )?(?:[\\w-]+ ){0,2}score\\b`);
-const SCORE_OF_THEIRS = new RegExp(
-  `\\bscore (?:[\\w-]+ ){0,2}(?:of|for|at|on) (?:${PERSON} (?:own )?(?:[\\w-]+ )?(?:bakery|business|shop|store|restaurant|caf[eé]|company|firm|practice|clinic|salon|studio|gym|farm|listing|brand|website|site|app|channel|profile|customers?|clients?|patients?|students?|tenants?)|our (?:customers?|clients?|patients?|students?))\\b`,
-);
-function personalOwner(whole: string): boolean {
-  return OWNS_THE_SCORE.test(whole) || SCORE_OF_THEIRS.test(whole);
-}
-/**
- * Research is someone's own only when it is attributed to a person, as a score is (personalOwner): "research for my
- * thesis", "research for our client". A generic determiner ("for the project", "for a client", "for the grant") names
- * no person — those wordings read RESEARCH_OUTCOME before the exemption existed, and the exemption may narrow nothing.
- */
-const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:(?:my|his|her|their|your) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)s?|our (?:clients?|customers?|patients?|students?))\b/;
-
-/** The rest of the clause after a match: a proxy's qualifier often follows it ("raise the review score of the planner suite"). */
-function clauseAfter(after: string): string {
-  const ends = ['.', ';', ',', ' and ', ' but '].map((d) => after.indexOf(d)).filter((i) => i >= 0);
-  return after.slice(0, ends.length ? Math.min(...ends) : after.length);
-}
-
-/**
- * Brain's own measures. A score qualified by one of these anywhere in its clause — before or after the phrase — is
- * Brain's proxy, never a person's aim, even when a world-score word ("review", "safety") is beside it.
- */
-const BRAIN_MEASURE = /\b(?:benchmark|eval(?:uation)?s?|readiness|reliability|suite|planner|brain|reviewer|referee|queue|backlog|ci)\b/;
-
-function clauseBefore(t: string, at: number): string {
-  const head = t.slice(0, at);
-  const cut = Math.max(head.lastIndexOf('.'), head.lastIndexOf(';'), head.lastIndexOf(','), head.lastIndexOf(' and '), head.lastIndexOf(' but '));
-  return head.slice(cut + 1);
-}
-
-const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp; personal?: (clause: string, phrase: string, after: string) => boolean }> = [
-  { subject: 'SOFTWARE_RELEASE', re: /^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/g },
+const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp }> = [
+  { subject: 'SOFTWARE_RELEASE', re: /^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/ },
   // Queue or backlog clearance in any wording ("clear the research queue", "drain our backlog", "the queue reads zero"),
   // but not a business's own backlog of orders or work for customers ("clear the backlog of orders").
-  { subject: 'PROGRESS', re: /\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/g },
-  // Tests, CI or a benchmark — Brain's own measures. A score attributed to a person ("my credit score", "the review
-  // score for my bakery") is their aim, not a proxy; an unattributed score is a milestone whatever kind it is.
-  {
-    subject: 'PROGRESS',
-    re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/g,
-    personal: (clause, phrase, after) => {
-      const whole = `${clause}${phrase}${clauseAfter(after)}`;
-      return /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(whole) && personalOwner(whole);
-    },
-  },
-  // Finishing research — unless it is someone's own research (a thesis, a client's case), which is their aim.
-  { subject: 'RESEARCH_OUTCOME', re: /\b(?:finish|complete|close) (?:the )?research\b/g, personal: (_clause, phrase, after) => RESEARCH_FOR_SOMEONE.test(`${phrase}${after}`) },
+  { subject: 'PROGRESS', re: /\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/ },
+  // Tests, CI, a score or a benchmark.
+  { subject: 'PROGRESS', re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/ },
+  // Finishing research.
+  { subject: 'RESEARCH_OUTCOME', re: /\b(?:finish|complete|close) (?:the )?research\b/ },
 ];
 
 /**
  * What a piece of work says it is for, read from its own objective text: an intermediate milestone (merging, deploying,
  * clearing a queue, passing tests or a benchmark, finishing research) when that is its stated end, or null when the
  * text names an outcome (or nothing recognisable) — with the phrase the reading rests on, so a refusal can say which
- * words it read. A score or research that belongs to the person or business the text is about is their aim, not Brain's
- * milestone. Used where the work is dispatched, reviewed and released, so a task whose aim is a proxy is detected
+ * words it read. Used where the work is dispatched, reviewed and released, so a task whose aim is a proxy is detected
  * before it is optimized.
  */
 export function milestoneEvidence(text: string | null | undefined): { subject: Subject; phrase: string } | null {
@@ -1054,13 +1002,10 @@ export function milestoneEvidence(text: string | null | undefined): { subject: S
   if (!t.trim()) return null;
   // The text names the owner's outcome as its end: not a milestone, whatever steps it mentions on the way.
   if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
-  for (const { subject, re, personal } of MILESTONE_PATTERNS) {
-    for (const m of t.matchAll(re)) {
-      const at = m.index ?? 0;
-      if (subject === 'RESEARCH_OUTCOME' && /\bplan\b/.test(t)) continue;
-      if (personal?.(clauseBefore(t, at), m[0], t.slice(at + m[0].length))) continue;
-      return { subject, phrase: m[0].trim() };
-    }
+  for (const { subject, re } of MILESTONE_PATTERNS) {
+    if (subject === 'RESEARCH_OUTCOME' && /\bplan\b/.test(t)) continue;
+    const m = re.exec(t);
+    if (m) return { subject, phrase: m[0].trim() };
   }
   return null;
 }
