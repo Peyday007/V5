@@ -48,24 +48,64 @@ Verdict per plan:
 A missing owner grant (CONTACT_BUYER, Stripe) is not a structural defect when the plan names it as an approval; it is
 reported separately.
 
-## GB2 — opportunities (discovery, investigation, verification, quantification, prioritization, combination)
+## GB1 — the internal loop, not a collection of plans (owner, 2026-12-05 ~22:00Z)
 
-Per goal, over the plan's `allocation`, `unmodelled`, `planSet` and `forecast.construction`:
+> "GB1 is not a collection of accepted plans. It is an autonomous iterative planning mechanism that constructs plans,
+> breaks them down, identifies their deficiencies, repairs and reconstructs them, and repeatedly evaluates them until
+> they become structurally sound and executable. Initial plans are explicitly allowed to fail."
 
-| code | defect |
-|---|---|
-| O1 | discovery: the openings are near-duplicates of one offering, or come from one industry/geography/mechanism when the goal allows others |
-| O2 | investigation/verification: an opening counted on a claim with no published source, or with an ASSUMED/CONTESTED input presented as a fact |
-| O3 | quantification: a price that is a total, award or market size; a volume that is a census; cost ≥ price on a counted opening |
-| O4 | prioritization: the leading or chosen opening is weaker on its own evidence than one ranked below it, or is one the allocator excluded |
-| O5 | combination: a combination that double-counts one buyer, includes an excluded or loss-making leg, or shares a failure the plan does not state |
+The per-plan D1–D9 verdict above grades the loop's **final** output. GB1 is graded on the loop itself, from production
+operation, with no Claude session or person driving it:
 
-Verdict per goal: **ACCEPT** (no O1–O5 defect in what the plan counts) or **REJECT** (each defect with code, cited
-field, mechanism).
+| code | defect | how it is read |
+|---|---|---|
+| P1 | no autonomous iteration | a goal's readings in the window were dispatched by a session or person (Goals workflow `workflow_dispatch` by a session account), or Brain's own tick produced fewer than 2 iterations on a goal that still had critical defects |
+| P2 | rejection without reconstruction | a strategy or plan rejected and not returned for repair in a later iteration (no successor naming it, its defects not in the next iteration's input) |
+| P3 | defects do not reach the constructor | the next iteration's input does not carry the previous iteration's confirmed defects |
+| P4 | no improvement | across iterations, confirmed critical defects do not fall (initial → final), or defects fixed are re-introduced |
+| P5 | no record | an iteration without its {found, fixed, introduced} defect record |
+
+Report per goal: iterations run by Brain, initial quality (D1–D9 of iteration 1), defects found, fixed and introduced
+per iteration, and the final D1–D9 verdict. **GB1 passes** when, across every evaluated goal (cash and free-form, and at
+least one objective Brain never saw), the loop runs on its own (P1–P5 clean) and ends SOUND, or ends at a genuine
+blocker whose evidence it names. One goal's success never stands in for the others.
+
+## GB2 — independent opportunity discovery (owner, 2026-12-05 ~22:00Z; replaces the per-goal grading)
+
+> "GB2 is fundamentally an independent commercial opportunity discovery engine. Its purpose is to find where money can
+> be made, without requiring a predetermined financial goal, industry, geography, business model, or strategy. … Do not
+> make producing an accepted cash-goal plan the primary acceptance criterion for GB2. Evaluate its independent discovery
+> capability." — "It must operate independently of cash goals and GB1's planning process."
+
+Until 2026-12-05 this section graded GB2 *per goal, over the plan's allocation*: it saw only openings a GB1 plan
+selected, scored a GB1 selection error as a GB2 defect, and could not grade discovery no plan consumed. That conflation
+is withdrawn. GB2 is graded on Brain's **Brain-wide** discovery, never filtered by a goal.
+
+**Inputs** — two readings a window apart (default 7 days), each with its `SERVING_REVISION`: `goals inventory` (the
+goal-independent measures, read through the repositories), `brain_operator_knowledge` with no goal, and
+`brain_operator_capacity`. Plan adoption, cash-goal acceptance and any GB1 verdict are **not** inputs; a plan may be
+cited only to show an opening reached a consumer.
+
+| code | defect | how it is read |
+|---|---|---|
+| X1 | not autonomous | no round or opening created in the window without a goal or sprint behind it |
+| X2 | narrow | openings in the window concentrated above 50% in one sector, one country or one monetization mechanism, or breadth falling from the previous window |
+| X3 | not deepening | no subject reaches round ≥ 2, or a round that ended with unresolved gaps has no later round whose question carries them |
+| X4 | unverified | verified share (payer, price and fulfiller each backed by a sourced claim) not rising; contradictions opened and not resolved; a PROVEN grade the opening's own card contradicts |
+| X5 | duplicates | openings created that duplicate an existing one and are not caught |
+| X6 | mis-quantified | an opening priced from a total, award or market size, a census used as volume, or cost ≥ price on its own card |
+| X7 | prioritization does not steer | the next rounds' subjects and methods do not follow the previous window's yield or value ranking (rank correlation ≤ 0) |
+| X8 | abandoned | ABANDONED-unlaunched rounds above 10%, or refuted/contested openings never reconsidered on a distinct change |
+| X9 | not live | a pass error repeated across readings, or a discovery clock silent for more than twice its interval |
+| X10 | human substitution | an opening or round created by a session or person rather than Brain |
+
+Verdict: **PASS** only when X1, X3, X9 and X10 are clean and, from the first reading to the second, the verified count
+rises while the X5, X6 and X8 shares do not; otherwise **FAIL**, naming each class with its rows. Layers G1–G6
+(`LAYER-MAP.md`) are kept for attributing a defect's origin.
 
 ## Output
 
-One JSON object per goal: `{ goalId, readAt, gb1: { verdict, defects: [{code, field, evidence, mechanism, layer, consequenceOf}] }, gb2: { verdict, defects: [...] } }`,
+GB1: one JSON object per goal: `{ goalId, readAt, iterations: [{n, by, found, fixed, introduced}], loop: [P-codes], gb1: { verdict, defects: [{code, field, evidence, mechanism, layer, consequenceOf}] } }`. GB2: one JSON object for Brain-wide discovery: `{ readings: [{at, revision}], gb2: { verdict, defects: [{code, rows, evidence, layer}] } }`,
 then a table grouping all defects by mechanism with counts. No percentages beyond k/n.
 
 `layer` is the **first** functional layer whose output is wrong (`LAYER-MAP.md`):
@@ -74,6 +114,6 @@ then a table grouping all defects by mechanism with counts. No percentages beyon
 - GB2: G1 discovery, G2 investigation, G3 verification, G4 quantification, G5 prioritization, G6 combination.
 
 A defect that only inherits an upstream error is still listed and still decides the verdict exactly as above (any
-critical defect makes the plan DEFECTIVE or the goal REJECT); it names that upstream defect in `consequenceOf`, and only
+critical defect makes the plan DEFECTIVE or GB2 FAIL); it names that upstream defect in `consequenceOf`, and only
 the per-layer and per-mechanism origin counts skip it.
 End with a table that gives, per layer, the goals in which a defect originates (k/n over the goals that exercise it).
