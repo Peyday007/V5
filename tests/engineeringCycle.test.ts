@@ -292,6 +292,22 @@ describe('the other engineering execution failures reach the failure memory (own
     expect(executionRecoveries(s7, executionFailures(s7, window(T0, 6).to), window(T0, 6).to)).toEqual([]);
   });
 
+  it('a session that continued the assignment corrects its rejected claim; an unrelated session does not (CONTINUATION.md)', () => {
+    const at = (m: number) => iso(T0 + m * MIN);
+    const sources = synthetic(T0, 6, testBound);
+    sources.trial = [
+      { ...claimRow('o-a', 'origin', at(5), 'BLOCKED', { word: 'REJECT', at: at(8), illegitimateBlocks: 2 }), assignment: 'origin' },
+      // Another assignment's acceptance clears nothing of this one.
+      { ...claimRow('x-a', 'other', at(20), 'DONE', { word: 'ACCEPT', at: at(25) }), assignment: 'other' },
+    ];
+    expect(executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to)).toEqual([]);
+    // The session that took the assignment over claims on the origin's assignment, and its acceptance corrects it.
+    sources.trial.push({ ...claimRow('c-a', 'continuer', at(30), 'DONE', { word: 'ACCEPT', at: at(40) }), assignment: 'origin' });
+    const rec = executionRecoveries(sources, executionFailures(sources, window(T0, 6).to), window(T0, 6).to);
+    expect(rec.map((r) => r.operation)).toEqual(['claim:stopped_without_recovery']);
+    expect(rec[0]!.detail).toBe("session continuer's later claim c-a was judged ACCEPT");
+  });
+
   it('a later legitimate stop recovers an illegitimate one; a Deploy that started before the revert does not clear it', () => {
     const at = (m: number) => iso(T0 + m * MIN);
     const sources = synthetic(T0, 6, testBound);
@@ -356,6 +372,9 @@ describe('the other engineering execution failures reach the failure memory (own
     const body = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'a', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 7 }, null] });
     const read = await readCycleSources(Readable.from([body]), 'o/r', 'production');
     expect(read.trial?.map((t) => t.claimId)).toEqual(['a']);
+    // The assignment a continuing session's claim belongs to is read when it is a string, and refused otherwise.
+    const cont = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'c', sessionId: 's2', assignment: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }, { claimId: 'd', sessionId: 's2', assignment: 7, claimedAt: iso(T0), claimWord: 'DONE', verdict: null, label: null }] });
+    expect((await readCycleSources(Readable.from([cont]), 'o/r', 'production')).trial?.map((t) => [t.claimId, t.assignment])).toEqual([['c', 's']]);
     // A verdict or label without its time is malformed too: it would otherwise abort the reading after it was stored.
     const noAt = JSON.stringify({ runs: [], pulls: [], jobs: {}, commits: {}, trial: [{ claimId: 'b', sessionId: 's', claimedAt: iso(T0), claimWord: 'DONE', verdict: { word: 'ACCEPT', illegitimateBlocks: 0 }, label: null }] });
     expect((await readCycleSources(Readable.from([noAt]), 'o/r', 'production')).trial).toEqual([]);
