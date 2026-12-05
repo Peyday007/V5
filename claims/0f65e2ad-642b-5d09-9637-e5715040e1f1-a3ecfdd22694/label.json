@@ -1,0 +1,103 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-a3ecfdd22694",
+  "label": "MET",
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6"
+      ],
+      "why": "The exact workflow exists on production and every job on production that references a secret declares environment: production, and the event contexts (dispatch/schedule/workflow_run/pull_request_target) run on the default branch production. The owner ran it at 09:45Z on 2026-12-04: it copied all 10 repository-level secrets into production, reported none missing, then deleted the repository copies. After that, workflows that use the moved secrets kept working: Deploy (FLY_API_TOKEN, BRAIN_DATABASE_URL) succeeded from 09:49Z onward, and its later failures were unrelated (Postgres suite, tests, stale SHA guard); cheap-lane and integrations succeeded on schedule. Merge-judge dispatches failed 10:26-19:59Z for CLAUDE_CODE_OAUTH_TOKEN/MERGE_JUDGE_TOKEN missing from the environment, but neither was a repository-level secret at migration time (they were absent from the run's repository list), so the migration did not remove them. Merge judge succeeded again from 20:03Z. pull_request_target startup_failures were already happening before the migration. The migration was safe to run and existing workflows kept their credentials."
+    }
+  ],
+  "readings": [
+    {
+      "id": "A1",
+      "source": "git",
+      "request": "git show origin/production:.github/workflows/secrets-to-environment.yml (origin/production b85f4cdc)",
+      "observedAt": "2026-12-05T13:29:10Z",
+      "ok": true,
+      "value": {
+        "exists": true,
+        "job": "move",
+        "environment": "production",
+        "namedSecrets": 30,
+        "deletesRepoCopiesOnlyAfterVerifyingEnvCopies": true
+      }
+    },
+    {
+      "id": "A2",
+      "source": "git",
+      "request": "YAML parse of every .github/workflows/* on origin/production: jobs that reference secrets.* without environment: production",
+      "observedAt": "2026-12-05T13:29:20Z",
+      "ok": true,
+      "value": {
+        "jobsReferencingSecretsWithoutProductionEnvironment": 0,
+        "secretsInherit": 0
+      }
+    },
+    {
+      "id": "A3",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5",
+      "observedAt": "2026-12-05T13:29:29Z",
+      "ok": true,
+      "value": {
+        "default_branch": "production"
+      }
+    },
+    {
+      "id": "A4",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/actions/workflows/secrets-to-environment.yml/runs + GET actions/jobs/144960846095/logs",
+      "observedAt": "2026-12-05T13:30:30Z",
+      "ok": true,
+      "value": {
+        "run": 47309477962,
+        "conclusion": "success",
+        "created_at": "2026-12-04T09:45:22Z",
+        "log": "copied 10 secret(s) into production: BRAIN_ROUTINE_TOKEN, FIRECRAWL_API_KEY, FLY_API_TOKEN, FLY_ORG_TOKEN, OMNIROUTE_API_KEY, OMNIROUTE_MODEL, OMNIROUTE_PASSWORD, RUNPOD_API_KEY, RUNPOD_VLLM_KEY, RUNPOD_VLLM_URL; deleted 10 repository-level secret(s), then SECRETS_ADMIN_TOKEN",
+        "missingWarning": false
+      }
+    },
+    {
+      "id": "A5",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/actions/workflows/{deploy,cheap-lane,integrations}.yml/runs?created=2026-12-04T09:45:00Z..2026-12-05T14:00:00Z",
+      "observedAt": "2026-12-05T13:33:00Z",
+      "ok": true,
+      "value": {
+        "deployFirstSuccessAfterMigration": "47310082251 @ 2026-12-04T09:49:13Z",
+        "deploySuccesses": 40,
+        "deployFailureCauses": [
+          "Postgres suite failed",
+          "tests failed",
+          "stale-SHA guard"
+        ],
+        "cheapLaneSchedule": "4 success",
+        "integrationsSchedule": "4 success"
+      }
+    },
+    {
+      "id": "A6",
+      "source": "github",
+      "request": "GET repos/Peyday007/V5/actions/workflows/merge-judge.yml/runs?event=workflow_dispatch&created=2026-12-04T08:00:00Z..2026-12-04T23:59:00Z + job logs of 47315868015",
+      "observedAt": "2026-12-05T13:36:00Z",
+      "ok": true,
+      "value": {
+        "failures": "10:26Z-19:59Z: CLAUDE_CODE_OAUTH_TOKEN / MERGE_JUDGE_TOKEN not in production environment (neither was a repository-level secret listed by the migration run)",
+        "successFrom": "2026-12-04T20:03:52Z",
+        "pullRequestTargetStartupFailuresPredateMigration": true
+      }
+    }
+  ],
+  "adjudicator": "adjudicator",
+  "adjudicatorSession": "ba4e4e4b-b1f1-539b-a98d-2e6398aa215b",
+  "at": "2026-12-05T13:31:06.181Z"
+}
