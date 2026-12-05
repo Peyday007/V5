@@ -1,0 +1,240 @@
+/**
+ * L6, free-form goals: a model call that could not be had is the reading's failure, never a judgement of a strategy.
+ *
+ * Production 2026-12-05 09:33 (wst_c5fd6cc11d1c4ef4ad35, brokering/resale, $1,500 in 14 days, ≤$200 before the first
+ * customer pays): the re-critique timed out ("CRITIC: The operation was aborted due to timeout") and every one of five
+ * strategies was REJECTED "because the re-critique was refused", under a NEEDS_EVIDENCE verdict with questions built
+ * from that. Now an availability failure is asked once more inside the reading's budget; if it still fails the reading
+ * is DEGRADED with the failure named, the strategies the first critique found critical stay rejected on those defects,
+ * nothing is sent to research, and the next pass reads the goal again instead of holding the failure for six hours.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createWorkstream } from '../server/repos/register.ts';
+import {
+  advanceObjectivePlans,
+  OBJECTIVE_DEGRADED_RETRY_MS,
+  planObjective,
+  type ObjectiveModel,
+  type ObjectiveRole,
+} from '../server/services/goals/objectivePlan.ts';
+
+let projectId = '';
+const now = new Date('2026-12-05T12:00:00.000Z');
+const TIMEOUT = 'The operation was aborted due to timeout';
+
+beforeEach(async () => {
+  projectId = (await freshProject()).project.id;
+});
+
+async function goal(intent: string, outcome: string | null = null): Promise<string> {
+  const g = await createWorkstream({ projectId, title: intent.slice(0, 60), intent, purpose: 'CAPABILITY', createdByUserId: null });
+  if (outcome) await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', [outcome, g.id]);
+  return g.id;
+}
+
+interface Spec {
+  name: string;
+  mechanism: string;
+  days: [number, number];
+  cost: [number, number];
+  brokenDependency?: boolean;
+}
+
+function strategy(s: Spec, ref: string, key?: string): Record<string, unknown> {
+  return {
+    ...(key ? { key } : {}),
+    name: s.name,
+    mechanism: s.mechanism,
+    summary: `${s.name}.`,
+    steps: [
+      { id: '1', action: 'reach out to the first buyers', dependsOn: [], days: 2 },
+      { id: '2', action: 'collect payment and deliver', dependsOn: s.brokenDependency ? ['9'] : ['1'], days: 3 },
+    ],
+    resources: ['owner time'],
+    timeDays: { low: s.days[0], high: s.days[1] },
+    costUsd: { low: s.cost[0], high: s.cost[1] },
+    risks: ['demand is thinner than hoped'],
+    assumptions: [{ statement: 'buyers pay the quoted rate', basis: 'ASSUMPTION', source: ref }],
+    wouldChange: ['three buyer quotes'],
+    killCriteria: ['no paying buyer within the deadline'],
+  };
+}
+
+type Critic = (keys: string[], call: number) => string | Promise<string>;
+
+/** A scripted lane. `critic` is called with the strategy keys and the critic call's ordinal (retries count). */
+function lane(specs: Spec[], critic: Critic, options: { reviser?: (keys: string[], ref: string) => string | Promise<string> } = {}) {
+  const calls: { role: ObjectiveRole; timeoutMs: number | undefined }[] = [];
+  let critiques = 0;
+  const model: ObjectiveModel = async (role, _system, prompt, opts) => {
+    calls.push({ role, timeoutMs: opts?.timeoutMs });
+    const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+    const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((m) => m[1]!);
+    if (role === 'STRATEGIST') return JSON.stringify({ strategies: specs.map((s) => strategy(s, ref)) });
+    if (role === 'CRITIC') return critic(keys, ++critiques);
+    if (options.reviser) return options.reviser(keys, ref);
+    return JSON.stringify({ strategies: keys.map((k) => strategy({ ...specs[Number(k.slice(1)) - 1]!, brokenDependency: false }, ref, k)) });
+  };
+  return { model, calls };
+}
+
+const timesOut = () => {
+  throw new Error(TIMEOUT);
+};
+
+interface Judged {
+  strategy: { key: string };
+  status: string;
+  rejectedBecause: string[];
+  uncritiquedRevision?: { key: string };
+}
+
+/** No strategy's rejection mentions the availability failure. */
+function noAvailabilityRejections(strategies: unknown[]): void {
+  for (const j of strategies as Judged[]) for (const why of j.rejectedBecause ?? []) expect(why).not.toMatch(/re-critique|refused|timeout|aborted|unavailable|nobody critiqued/i);
+}
+
+const BROKERING: Spec[] = [
+  { name: 'Broker used office furniture', mechanism: 'list liquidation lots from closing offices and take a commission from buyers', days: [7, 14], cost: [0, 150] },
+  { name: 'Resell returned electronics', mechanism: 'buy pallets of customer returns and resell tested units locally', days: [5, 14], cost: [100, 200], brokenDependency: true },
+  { name: 'Event equipment rentals', mechanism: 'arrange rentals of idle event gear between owners and organisers for a fee', days: [6, 12], cost: [0, 80] },
+  { name: 'Freight load matching', mechanism: 'match small shippers with carriers that have spare capacity for a margin', days: [7, 14], cost: [20, 120] },
+  { name: 'Wholesale snack boxes', mechanism: 'source wholesale snack boxes and sell office subscriptions', days: [10, 14], cost: [150, 200] },
+];
+
+describe('the production shape: brokering/resale, $1,500 in 14 days, $200 cap (wst_c5fd)', () => {
+  it('a re-critique that times out twice degrades the reading, rejects only on first-critique defects, and is re-read on the next call', async () => {
+    const id = await goal('Make $1,500 in 14 days brokering or reselling, spending at most $200 before the first customer pays');
+    const sent: unknown[] = [];
+    const sendNeeds = (async (input: unknown) => {
+      sent.push(input);
+      return [];
+    }) as never;
+    const firstCritique = JSON.stringify({
+      findings: [
+        { strategy: 'S1', kind: 'INCOMPLETE_ECONOMICS', severity: 'CRITICAL', detail: 'gross furniture sales are counted as the owner payout', constraint: '' },
+        { strategy: 'S3', kind: 'OTHER', severity: 'MAJOR', detail: 'no named organiser yet', constraint: '' },
+      ],
+    });
+    const { model, calls } = lane(BROKERING, (_keys, n) => (n === 1 ? firstCritique : timesOut()));
+
+    const result = (await planObjective(id, { now, model, construction: false, sendNeeds }))!;
+    expect(result.created).toBe(true);
+    const reading = result.reading;
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.error).toMatch(/^CRITIC unavailable on the re-critique after 2 attempts \(The operation was aborted due to timeout\)/);
+    expect(reading.error).toMatch(/revisions of S1, S2 were not critiqued/);
+    expect((reading.decision as { unavailable: { role: string; attempts: number } }).unavailable).toMatchObject({ role: 'CRITIC', attempts: 2 });
+    // No questions manufactured from the failure, and nothing sent to research.
+    expect((reading.decision as { questions?: unknown }).questions).toBeUndefined();
+    expect(sent).toHaveLength(0);
+
+    const judged = reading.strategies as Judged[];
+    noAvailabilityRejections(judged);
+    const byKey = new Map(judged.map((j) => [j.strategy.key, j]));
+    // S1: the critic's critical finding; S2: code's broken dependency. Each stays rejected on its own defect.
+    expect(byKey.get('S1')).toMatchObject({ status: 'REJECTED' });
+    expect(byKey.get('S1')!.rejectedBecause.join(' ')).toMatch(/gross furniture sales.*\(critic, first critique\)/);
+    expect(byKey.get('S2')).toMatchObject({ status: 'REJECTED' });
+    expect(byKey.get('S2')!.rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, first critique\)/);
+    expect(byKey.get('S2')!.uncritiquedRevision).toBeDefined();
+    // The strategies the first critique found nothing critical in are not rejected.
+    for (const k of ['S3', 'S4', 'S5']) expect(byKey.get(k)!.status).toBe('SURVIVED');
+    // One retry, inside the budget; every attempt was given a ceiling.
+    const callLog = reading.calls as { critic: number; retries: number; attempts: { role: string; outcome: string }[] };
+    expect(callLog.critic).toBe(3);
+    expect(callLog.retries).toBe(1);
+    expect(callLog.attempts.filter((a) => a.role === 'CRITIC').map((a) => a.outcome)).toEqual(['ANSWERED', 'FAILED', 'FAILED']);
+    expect(calls.every((c) => typeof c.timeoutMs === 'number' && c.timeoutMs > 0)).toBe(true);
+
+    // The next call (`goals plan <id>`) re-reads it at once: the failure is not held for the refresh window.
+    const healthy = lane(BROKERING, (_keys, n) => (n === 1 ? firstCritique : '{"findings":[]}'));
+    const again = (await planObjective(id, { now, model: healthy.model, construction: false, sendNeeds }))!;
+    expect(again.created).toBe(true);
+    expect(again.reading.verdict).not.toBe('DEGRADED');
+    expect(again.reading.readingKey).toBe(`${reading.readingKey}~1`);
+    noAvailabilityRejections(again.reading.strategies);
+    // A real plan on the same inputs is held.
+    const held = await planObjective(id, { now, model: healthy.model, construction: false, sendNeeds });
+    expect(held).toMatchObject({ created: false });
+    expect(held!.reading.id).toBe(again.reading.id);
+  });
+});
+
+const GROOMING: Spec[] = [
+  { name: 'Partner with vets', mechanism: 'take referrals from veterinary clinics for in-van grooming', days: [20, 40], cost: [500, 2000] },
+  { name: 'Subscription grooming', mechanism: 'sell monthly grooming subscriptions to apartment buildings', days: [25, 45], cost: [800, 2500] },
+  { name: 'Marketplace listings', mechanism: 'list the service on local pet-care marketplaces and booking apps', days: [10, 30], cost: [200, 900] },
+  { name: 'Contract groomers', mechanism: 'contract freelance groomers and sell their slots under one brand', days: [20, 50], cost: [600, 3000] },
+];
+
+describe('a first critique that cannot be had (mobile dog grooming, Lisbon)', () => {
+  it('degrades with the failure named, rejects nothing, and the background pass re-reads it once the retry interval has passed', async () => {
+    const id = await goal('Launch a mobile dog-grooming service in Lisbon', 'Forty paying repeat customers');
+    const { model } = lane(GROOMING, () => {
+      throw new Error('fetch failed: ECONNRESET');
+    });
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.error).toMatch(/^CRITIC unavailable on the first critique after 2 attempts \(fetch failed: ECONNRESET\)/);
+    expect(reading.error).toMatch(/critique was refused/);
+    expect((reading.strategies as { status?: string }[]).some((s) => s.status === 'REJECTED')).toBe(false);
+
+    // The pass does not hammer a lane that just failed: not due inside the retry interval…
+    const healthy = lane(GROOMING, () => '{"findings":[]}');
+    expect(await advanceObjectivePlans(now, { model: healthy.model, construction: false })).toMatchObject({ read: 0, skipped: 'no goal due' });
+    // …and due on the next pass after it, inside the same refresh window.
+    const later = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+    const pass = await advanceObjectivePlans(later, { model: healthy.model, construction: false });
+    expect(pass).toMatchObject({ read: 1, goalId: id });
+    expect(pass.verdict).not.toBe('DEGRADED');
+    // Held after a real plan.
+    expect(await advanceObjectivePlans(new Date(later.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), { model: healthy.model, construction: false })).toMatchObject({ read: 0, skipped: 'no goal due' });
+  });
+
+  it('a retry is not started without the budget for it', async () => {
+    const id = await goal('Launch a mobile dog-grooming service in Porto', 'Twenty paying repeat customers');
+    const { model, calls } = lane(GROOMING, timesOut);
+    const reading = (await planObjective(id, { now, model, construction: false, budgetMs: 10_000 }))!.reading;
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.error).toMatch(/CRITIC unavailable on the first critique after 1 attempt \(/);
+    expect(calls.filter((c) => c.role === 'CRITIC')).toHaveLength(1);
+    expect(calls.every((c) => (c.timeoutMs ?? Infinity) <= 10_000)).toBe(true);
+  });
+});
+
+const LICENSING: Spec[] = [
+  { name: 'Direct licence', mechanism: 'license the translation memory directly to engineering firms per seat', days: [30, 60], cost: [0, 500], brokenDependency: true },
+  { name: 'Through an LSP', mechanism: 'license through a language-service provider that already serves the firms', days: [20, 50], cost: [0, 300] },
+  { name: 'Trade association bundle', mechanism: 'bundle the memory into a trade association membership benefit', days: [40, 60], cost: [100, 800] },
+  { name: 'Pilot then contract', mechanism: 'run a paid pilot on one manual then convert to an annual contract', days: [25, 55], cost: [200, 900] },
+];
+
+describe('a novel objective (translation-memory licensing to German engineering firms)', () => {
+  it('a re-critique that times out once and answers on the retry is a real plan, not a degraded one', async () => {
+    const id = await goal('License our translation memory to two German engineering firms within 60 days', 'Two signed annual licences');
+    const { model } = lane(LICENSING, (_keys, n) => (n === 2 ? timesOut() : '{"findings":[]}'));
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    expect(reading.verdict).not.toBe('DEGRADED');
+    expect((reading.calls as { retries: number }).retries).toBe(1);
+    noAvailabilityRejections(reading.strategies);
+    // S1's broken dependency was revised and the revision critiqued on the retry: it survives.
+    expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')!.status).toBe('SURVIVED');
+  });
+
+  it('a reviser that cannot be had degrades the reading; the strategy is rejected on its code defect, not on the outage', async () => {
+    const id = await goal('License our translation memory to three Austrian machine builders within 60 days', 'Three signed annual licences');
+    const { model } = lane(LICENSING, () => '{"findings":[]}', { reviser: () => '' });
+    const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+    expect(reading.verdict).toBe('DEGRADED');
+    expect(reading.error).toMatch(/^REVISER unavailable on the revision after 2 attempts \(answer refused \(off-shape\)\)/);
+    const judged = reading.strategies as Judged[];
+    noAvailabilityRejections(judged);
+    const s1 = judged.find((j) => j.strategy.key === 'S1')!;
+    expect(s1.status).toBe('REJECTED');
+    expect(s1.rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, first critique\)/);
+    expect(judged.filter((j) => j.status === 'REJECTED')).toHaveLength(1);
+  });
+});

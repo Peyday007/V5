@@ -84,6 +84,21 @@ export async function getObjectiveReadingByKey(goalId: string, readingKey: strin
   return row ? mapReading(row) : null;
 }
 
+/**
+ * The reading that answers a key: the newest of the key's own row and its re-reads (`<key>~<n>`), and how many there
+ * are. A DEGRADED reading is a failure to read, never a plan, so `planObjective` reads its key again under the next
+ * `~<n>` rather than holding it for the refresh window; the count is that `n`.
+ */
+export async function objectiveReadingsForKey(goalId: string, readingKey: string): Promise<{ latest: ObjectiveReadingRecord | null; count: number }> {
+  const rows = await getDb().all<GoalObjectiveReadingRow>(
+    `SELECT * FROM goal_objective_readings
+      WHERE workstream_id = ? AND (reading_key = ? OR reading_key LIKE ?)
+      ORDER BY created_at DESC, LENGTH(reading_key) DESC, reading_key DESC`,
+    [goalId, readingKey, `${readingKey}~%`],
+  );
+  return { latest: rows[0] ? mapReading(rows[0]) : null, count: rows.length };
+}
+
 export async function latestObjectiveReading(goalId: string): Promise<ObjectiveReadingRecord | null> {
   const row = await getDb().get<GoalObjectiveReadingRow>(
     'SELECT * FROM goal_objective_readings WHERE workstream_id = ? ORDER BY created_at DESC, id DESC LIMIT 1',
