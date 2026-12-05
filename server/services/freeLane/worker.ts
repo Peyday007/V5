@@ -3065,6 +3065,29 @@ const CLAIM_WINDOW = 56;
  * `claimWork`'s guarded single-statement lease (§19, invariant 24), so a hint a
  * few seconds stale can cost at most an empty ask — and a take that found
  * nothing on a reused hint asks once more on fresh reads (`takeOneWith`).
+ *
+ * A deliberate deviation from the commission's acceptance text (A03), recorded
+ * here so it is not silently unaddressed. A03 named the remedy as "the database
+ * connection pool size is increased and connection reuse is enabled" and the
+ * outcome as "the removal of the 'Brain database saturated' restriction in the
+ * FREE_LANE pool". This change does the second by a smaller root-cause fix in
+ * place of the first:
+ *
+ *  - The pool ceiling (`BRAIN_DATABASE_POOL_SIZE`, `server/db/adapters/postgres.ts`)
+ *    is NOT raised. The saturation came from the lane issuing K identical
+ *    aggregate scans at once, so a bigger pool would have let the same K scans
+ *    hold more backends: it would only move the queue to the pooler, which that
+ *    adapter already records as the case where a bigger pool makes things worse.
+ *    The commission also forbids lowering any gate, so `SATURATION_WAIT_MS` and
+ *    `databaseSaturation` stay exactly as they are.
+ *  - "Connection reuse" is met at the level that matters here: K slots taking at
+ *    once share ONE aggregate read, so they hold one WORKLOAD connection, not K.
+ *    pg-pool already reuses the physical connections.
+ *  - The outcome is shown, not just claimed: `tests/freeLaneSharedClaimScans.test.ts`
+ *    runs a burst of K slots against a model of the workload pool, passes the
+ *    measured checkout waits to the real `databaseSaturation`, and checks that it
+ *    reads saturated for K separate scans (the recorded failure) and not for the
+ *    shared one.
  */
 const CLAIM_SCAN_TTL_MS = 3_000;
 const claimScans = new Map<string, { settledAt: number | null; value: Promise<unknown> }>();

@@ -19,6 +19,7 @@ import { createOrchestration } from '../server/repos/research.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { claimScanReads, claimScansIssued, resetClaimScans } from '../server/services/freeLane/worker.ts';
+import { SATURATION_WAIT_MS, databaseSaturation } from '../server/services/freeLane/capacity.ts';
 
 const K = 12;
 const ROWS = 40;
@@ -168,5 +169,88 @@ describe('the free lane’s claim scans under a burst of slots', () => {
     // Order of the project set does not make a second key.
     await claimScanReads.waitingTypes(['prj_other', ...projects], { fresh: false, reused: false });
     expect(meter.statements()).toBe(4);
+  });
+});
+
+/**
+ * A model of the WORKLOAD pool: `max` connections, each claim scan holding one
+ * for `holdMs`. It measures what `databaseSaturation` reads in production — the
+ * most callers queued at once and the longest checkout wait.
+ */
+function poolModel(max: number, holdMs: number): { peakWaiting: () => number; longestWaitMs: () => number } {
+  const db = getDb();
+  const all = db.all.bind(db);
+  let held = 0;
+  let peakWaiting = 0;
+  let longestWaitMs = 0;
+  const queue: Array<() => void> = [];
+  const acquire = async (): Promise<void> => {
+    if (held < max) {
+      held += 1;
+      return;
+    }
+    const asked = Date.now();
+    await new Promise<void>((resolve) => {
+      queue.push(resolve);
+      peakWaiting = Math.max(peakWaiting, queue.length);
+    });
+    longestWaitMs = Math.max(longestWaitMs, Date.now() - asked);
+  };
+  const release = (): void => {
+    const next = queue.shift();
+    if (next) next();
+    else held -= 1;
+  };
+  vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: unknown[]) => {
+    if (!CLAIM_SCAN.test(sql)) return all(sql, params as never);
+    await acquire();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, holdMs));
+      return await all(sql, params as never);
+    } finally {
+      release();
+    }
+  }) as typeof db.all);
+  return { peakWaiting: () => peakWaiting, longestWaitMs: () => longestWaitMs };
+}
+
+describe('the saturation restriction the commission named (A03)', () => {
+  // Two workload connections, each scan holding one for a quarter of the saturation wait:
+  // K separate scans queue six deep and the last waits five holds.
+  const MAX = 2;
+  const HOLD_MS = SATURATION_WAIT_MS / 4;
+
+  it('K separate aggregate scans at once read as "Brain database saturated" — the recorded failure', async () => {
+    const pool = poolModel(MAX, HOLD_MS);
+    // Distinct project sets give each slot its own key: K scans together, as every take ran them before sharing.
+    await Promise.all(Array.from({ length: K }, (_, i) => claimScanReads.waitingTypes([play.project.id, `prj_absent_${i}`], { fresh: false, reused: false })));
+    const reading = databaseSaturation({
+      failures: 0,
+      peakWaiting: pool.peakWaiting(),
+      peakControlWaiting: 0,
+      workloadMax: MAX,
+      longestWorkloadWaitMs: pool.longestWaitMs(),
+      longestControlWaitMs: 0,
+    });
+    expect(pool.longestWaitMs()).toBeGreaterThanOrEqual(SATURATION_WAIT_MS * 0.95);
+    expect(reading.db).toBe(true);
+  }, 15_000);
+
+  it('the same burst of K slots sharing one scan does not, with the pool ceiling and the saturation rule unchanged', async () => {
+    const pool = poolModel(MAX, HOLD_MS);
+    await Promise.all(Array.from({ length: K }, () => claimScanReads.waitingTypes([play.project.id], { fresh: false, reused: false })));
+    const reading = databaseSaturation({
+      failures: 0,
+      peakWaiting: pool.peakWaiting(),
+      peakControlWaiting: 0,
+      workloadMax: MAX,
+      longestWorkloadWaitMs: pool.longestWaitMs(),
+      longestControlWaitMs: 0,
+    });
+    expect(pool.peakWaiting()).toBe(0);
+    expect(pool.longestWaitMs()).toBe(0);
+    expect(reading).toEqual({ db: false, dbContended: false });
+    // The gate itself was not lowered to get here.
+    expect(SATURATION_WAIT_MS).toBe(1_000);
   });
 });
