@@ -35,6 +35,7 @@
  * and says which inputs keep it from being one.
  */
 import { allocationReading, allocationSummary } from './allocationReading.ts';
+import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
 import { evaluateCombination, MIN_EVIDENCE_SAMPLE, optimizePortfolio, type Activity, type Assurance, type LimitingInput, type ParameterReach, type PortfolioProblem, type PortfolioReading, type Safeguard, type SafeguardEffect } from '../quant/portfolio.ts';
 import { createHash } from 'node:crypto';
 import { inverseNormal, makeRng } from '../scenario/random.ts';
@@ -1795,7 +1796,19 @@ export function evaluateGoalPortfolio(input: {
           const members = keys.map((key) => recipes.get(key)!).filter(Boolean);
           return members.length > 0 && members.every((r) => r.justified) ? parameterReachOf(problem, members, input.daysLeft, seed) : null;
         };
-  const priced = (key: string) => !unpriced.has(recipes.get(key)?.one.opportunity.id ?? '');
+  /*
+   * The marginal allocation over the same openings, read once before the search (glass ball 2, 2026-12-05). An opening
+   * the allocation runs at no level because no tranche of it has positive pessimistic value was still a member of the
+   * priced combination the plan held, and the plan wrote sale, delivery and collection steps for it (production
+   * wst_5e3a85b8, cop_257f5b63: "the plan counts legs the allocator refused to run", beside its steps). The priced
+   * search is the eligible one, so such an opening is not eligible for it; `best` is unchanged.
+   */
+  const allocation = input.causal === false ? null : allocationSummary(allocationReading({ openings: input.openings, remaining: input.remaining > 0 ? input.remaining : null, daysLeft: input.daysLeft, capitalCeiling: input.capitalCeiling, hours: input.hours ?? null, reachable: new Map(demand.map((d) => [d.opportunityId, { low: Math.floor(d.deals.p10), high: Math.floor(d.deals.p90), excluded: d.refused ?? d.heldOut ?? null }])) }));
+  const refusedByAllocation = new Set(((allocation as { notRun?: { id: string; limitedBy: string }[] } | null)?.notRun ?? []).filter((one) => one.limitedBy === NO_POSITIVE_TRANCHE).map((one) => one.id));
+  const priced = (key: string) => {
+    const id = recipes.get(key)?.one.opportunity.id ?? '';
+    return !unpriced.has(id) && !refusedByAllocation.has(id);
+  };
   const result = optimizePortfolio({ ...problem, ...(parameterReach ? { parameterReach } : {}), eligible: priced });
   /*
    * The adverse case never rests on an unknown (invariant 39; planning-system repair cycle 6,
@@ -1918,7 +1931,7 @@ export function evaluateGoalPortfolio(input: {
     missing,
     searched: result.searched,
     measuredRates,
-    allocation: input.causal === false ? null : allocationSummary(allocationReading({ openings: input.openings, remaining: input.remaining > 0 ? input.remaining : null, daysLeft: input.daysLeft, capitalCeiling: input.capitalCeiling, hours: input.hours ?? null, reachable: new Map(demand.map((d) => [d.opportunityId, { low: Math.floor(d.deals.p10), high: Math.floor(d.deals.p90), excluded: d.refused ?? d.heldOut ?? null }])) })),
+    allocation,
   };
 }
 
