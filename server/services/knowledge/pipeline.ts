@@ -282,7 +282,10 @@ export function startKnowledgePassIfDue(onError: (error: unknown) => void, nowMs
       // Broad discovery for the live cash goals (§124): a goal at most every six hours, two a pass, a few branch reads each.
       try {
         const { discoverForLiveGoals } = await import('./discovery.ts');
-        report.discovery = (await discoverForLiveGoals()).map((d) => ({ goalId: d.goalId, outcome: d.outcome, reason: d.reason, branches: d.branches.length, candidates: d.sourcedCandidates, rejected: d.rejected, promising: d.promising.length, reads: d.reads.length }));
+        const passes = await discoverForLiveGoals();
+        report.discovery = passes.map((d) => ({ goalId: d.goalId, outcome: d.outcome, reason: d.reason, branches: d.branches.length, candidates: d.sourcedCandidates, rejected: d.rejected, promising: d.promising.length, reads: d.reads.length }));
+        // A goal that threw is named, with its error class; its stack is on the goal's own record, and the other goals ran.
+        for (const d of passes) if (d.outcome === 'FAILED') report.errors.push(`discovery ${d.goalId}: ${d.reason ?? 'failed'}`.slice(0, 240));
       } catch (error) {
         report.errors.push(`discovery: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
       }
