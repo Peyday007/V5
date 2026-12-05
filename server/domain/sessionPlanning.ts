@@ -938,19 +938,24 @@ export const STRUCTURAL_REVIEW_CASES = [
   { id: 'SA-3', check: 'no opening set aside is better than the one built on in price, cost, capital or settlement on its own card, and the reason it was set aside is what its card shows' },
 ] as const;
 
-/** Work that needs a body somewhere: no remote wording makes these anything else. */
-const PHYSICAL_WORK = /install|drop|ship|visit|drive|on[- ]site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ing)?\b|\bcourier\b|\bhand[- ]deliver/i;
-/** A delivery the step itself says happens at a distance (written, sent, uploaded, on a call). */
+/** Work that needs a body somewhere: no remote wording makes these anything else. Word-bounded, so "dropbox" or "upload" is not. */
+const PHYSICAL_WORK = /\binstall(?:s|ed|ing|ation)?\b|\bdrop(?:s|ped|ping)?(?:[- ]?off)?\b|\bship(?:s|ped|ping|ment)?\b|\bvisit(?:s|ed|ing)?\b|\bdriv(?:e|es|ing)\b|\bon[- ]site\b|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouse\b|\bcarr(?:y|ies|ying)\b|\bload(?:s|ed|ing)?\b|\bcourier\b|\bhand[- ]deliver/i;
+/** A delivery the clause itself says happens at a distance (written, sent, uploaded, on a call). */
 const REMOTE_DELIVERY = /\bremote(?:ly)?\b|\bonline\b|\bdigital(?:ly)?\b|\bvirtual(?:ly)?\b|\belectronic(?:ally)?\b|\be-?mail(?:s|ed|ing)?\b|\bupload(?:s|ed|ing)?\b|\bvideo call\b|\bzoom\b|\bpdf\b/i;
 
 /**
- * Whether a step gives its performer physical work. A delivery is physical unless the step says it is remote: the step
- * kind DELIVER alone used to match, so "write and deliver the grant proposal remotely" was refused under an owner's
- * no-physical-work term (goal wst_ac38f085, 2026-12-03) while the owner's words allowed exactly that.
+ * Whether a step gives its performer physical work. Installs, drives, pick-ups, on-site and in-person work are physical
+ * whatever else the step says. A delivery is physical unless the clause that delivers says it is remote: the step kind
+ * DELIVER alone used to match, so "write and deliver the grant proposal remotely" was refused under an owner's
+ * no-physical-work term (goal wst_ac38f085, 2026-12-03) while the owner's words allowed exactly that. The remote word
+ * must sit in the delivering clause, so "deliver the boxes to each pharmacy and email the receipt" stays physical.
  */
 export function stepIsPhysicalWork(label: string, kind: string): boolean {
   if (PHYSICAL_WORK.test(label)) return true;
-  return (kind === 'DELIVER' || /deliver/i.test(label)) && !REMOTE_DELIVERY.test(label);
+  const clauses = label.split(/[,;]|\band\b|\bthen\b/i).map((c) => c.trim()).filter(Boolean);
+  const delivering = clauses.filter((c) => /deliver/i.test(c));
+  if (delivering.length === 0 && kind === 'DELIVER') delivering.push(clauses[0] ?? '');
+  return delivering.some((c) => !REMOTE_DELIVERY.test(c));
 }
 
 const CHAIN: { need: StepKind[]; label: string }[] = [
