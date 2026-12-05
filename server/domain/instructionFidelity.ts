@@ -982,6 +982,18 @@ const PERSONAL_OWNER = /\b(?:my|his|her|their|your|our (?:customers?|clients?|pa
 const WORLD_SCORE = /\b(?:credit|fico|vantage(?:score)?|review|yelp|google|rating|satisfaction|nps|sat|act|gre|gmat|lsat|mcat|gpa|exam|bar|driving|health|safety|inspection)\b/;
 const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:my|his|her|their|your|a|an|the) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)\b/;
 
+/** The rest of the clause after a match: a proxy's qualifier often follows it ("raise the review score of the planner suite"). */
+function clauseAfter(after: string): string {
+  const ends = ['.', ';', ',', ' and ', ' but '].map((d) => after.indexOf(d)).filter((i) => i >= 0);
+  return after.slice(0, ends.length ? Math.min(...ends) : after.length);
+}
+
+/**
+ * Brain's own measures. A score qualified by one of these anywhere in its clause — before or after the phrase — is
+ * Brain's proxy, never a person's aim, even when a world-score word ("review", "safety") is beside it.
+ */
+const BRAIN_MEASURE = /\b(?:benchmark|eval(?:uation)?s?|readiness|reliability|suite|planner|brain|reviewer|referee)\b/;
+
 function clauseBefore(t: string, at: number): string {
   const head = t.slice(0, at);
   const cut = Math.max(head.lastIndexOf('.'), head.lastIndexOf(';'), head.lastIndexOf(','), head.lastIndexOf(' and '), head.lastIndexOf(' but '));
@@ -997,7 +1009,7 @@ const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp; personal
   {
     subject: 'PROGRESS',
     re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/g,
-    personal: (clause, phrase) => /\bscore\b/.test(phrase) && !/\b(?:benchmark|eval(?:uation)?|readiness|reliability|suite)\b/.test(`${clause}${phrase}`) && (PERSONAL_OWNER.test(`${clause}${phrase}`) || WORLD_SCORE.test(`${clause}${phrase}`)),
+    personal: (clause, phrase, after) => /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(`${clause}${phrase}${clauseAfter(after)}`) && (PERSONAL_OWNER.test(`${clause}${phrase}`) || WORLD_SCORE.test(`${clause}${phrase}`)),
   },
   // Finishing research — unless it is someone's own research (a thesis, a client's case), which is their aim.
   { subject: 'RESEARCH_OUTCOME', re: /\b(?:finish|complete|close) (?:the )?research\b/g, personal: (_clause, phrase, after) => RESEARCH_FOR_SOMEONE.test(`${phrase}${after}`) },

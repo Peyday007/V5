@@ -22,6 +22,8 @@ const PERSONA_AIMS = [
   'Get my FICO score up and earn $1,000 this month',
   'I need to finish research for my thesis and earn money on the side',
   'Raise my credit score while I find paid work in Baltimore',
+  'Raise the Google review score for my bakery and earn $2,000',
+  'Get my score up on the GRE practice tests',
 ];
 
 function funnelVerdict(words: string) {
@@ -47,6 +49,10 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
       ['Get CI green on the branch', 'PROGRESS', 'get ci green'],
       ['Finish the research on buyers', 'RESEARCH_OUTCOME', 'finish the research'],
       ['Merge PR #12 and deploy it', 'SOFTWARE_RELEASE', 'merge'],
+      // A Brain proxy whose qualifier follows the phrase, beside a world-score word ("review"): still Brain's measure.
+      ['Raise the review score of the planner suite', 'PROGRESS', 'raise the review score'],
+      ['Get the safety score up on the eval', 'PROGRESS', 'get the safety score'],
+      ['Push the review score up for the reviewer', 'PROGRESS', 'push the review score'],
     ];
     for (const [words, subject, phrase] of cases) {
       expect(milestoneEvidence(words), words).toEqual({ subject, phrase });
