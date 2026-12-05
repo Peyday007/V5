@@ -964,6 +964,14 @@ export async function runResearchFunnel(
 /** The goal's own words: what the referee reads to judge what a pass would optimize. Never another goal's. */
 async function goalWords(goalId: string): Promise<string> {
   const row = await getDb().get<{ title: string | null; intent: string | null }>('SELECT title, intent FROM workstreams WHERE id = ?', [goalId]).catch(() => undefined);
+  return storedGoalWords(row);
+}
+
+/**
+ * The words the funnel judges, from a goal's stored `title` and `intent` exactly as the row holds them (pure), so a test
+ * can judge a recorded goal's own words through the same join production uses rather than a paraphrase of them.
+ */
+export function storedGoalWords(row: { title: string | null; intent: string | null } | undefined): string {
   return [row?.title, row?.intent].filter(Boolean).join(' — ');
 }
 

@@ -973,10 +973,11 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
 
 /**
  * A score or a piece of research that belongs to the person or business a goal is about, not to Brain's own work: the
- * person's credit or exam score, a business's review rating, research for someone's thesis or client. A persona goal
- * ("I'm in Detroit and I have nothing; get my credit score up and earn $1,000") states the person's own aim, and reading
- * it as Brain optimizing a benchmark held that goal's research funnel for ever (FAILURE:wst_09d802f4ca6048e593f7:
- * M-INSTRUCTION-DRIFT:INTENT_REFEREE). Read only within the clause the milestone phrase sits in.
+ * person's credit or exam score, a business's review rating, research for someone's thesis or client. Reading such an
+ * aim as Brain optimizing a benchmark would hold a persona goal's research funnel for ever. The recorded hold on the
+ * Detroit persona goal (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE, 2026-12-02 01:45Z) was the
+ * Admin `research enforce` probe's deliberate drift purpose, not that goal's stored words — which name no score and no
+ * research (tests/failureMemoryMilestoneSubject.test.ts reads them). Read only within the clause the phrase sits in.
  */
 const PERSONAL_OWNER = /\b(?:my|his|her|their|your|our (?:customers?|clients?|patients?|students?)'?s?)\b/;
 const WORLD_SCORE = /\b(?:credit|fico|vantage(?:score)?|review|yelp|google|rating|satisfaction|nps|sat|act|gre|gmat|lsat|mcat|gpa|exam|bar|driving|health|safety|inspection)\b/;
