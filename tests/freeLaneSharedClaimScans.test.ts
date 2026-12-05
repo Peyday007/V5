@@ -475,4 +475,66 @@ describe('an empty take on a reused types map (review F2)', () => {
     expect(asked.filter((p) => p.includes('RESEARCH_FRAGMENT'))).toHaveLength(fragmentWindows);
     expect(asked.some((p) => p.includes('RESEARCH_PLAN') && !p.includes('RESEARCH_FRAGMENT'))).toBe(true);
   });
+
+  /*
+   * Review F1 (attempt 3): the saturation outcome was shown on `claimScanReads`
+   * called directly, never through the lane's entry point. These drive K slots
+   * through `takeOne` at once against the same model of the WORKLOAD pool, feed
+   * the checkout waits the pool measured into the real `databaseSaturation` and
+   * the capacity controller, and check the lane is not halved on 'Brain database
+   * saturated' — with the pool ceiling, `SATURATION_WAIT_MS` and the verdict rule
+   * unchanged. Before the claim scans were shared (b85f4cd) each take issued its
+   * own aggregate scan: K of them queued on two connections, the last waited past
+   * `SATURATION_WAIT_MS`, and this reading was saturated.
+   */
+  describe('a burst of K slots through takeOne, read by the capacity controller (review F1)', () => {
+    const MAX = 2;
+    const HOLD_MS = SATURATION_WAIT_MS / 4;
+    const calm = { lagMs: 0, cpu: 0.1 };
+
+    it('does not read as "Brain database saturated", and the lane is not halved', async () => {
+      await declinedRows('RESEARCH_FRAGMENT', ROWS);
+      const since = Date.now();
+      claimScanLoad(since);
+      const pool = poolModel(MAX, HOLD_MS);
+
+      const takes = await Promise.all(
+        Array.from({ length: K }, (_, i) => {
+          const at = i % workers.length;
+          return takeOne({ workers, worker: workers[at]!, index: at, completer, fetchSource, search: async () => [], config: CONFIG });
+        }),
+      );
+      // Every take really ran: each declined the queue, after reading the claim scans through the pool.
+      expect(takes.every((take) => take.claimed === null)).toBe(true);
+      const load = claimScanLoad(since);
+      expect(load.reads).toBeGreaterThan(0);
+
+      const input = {
+        failures: 0,
+        peakWaiting: pool.peakWaiting(),
+        peakControlWaiting: 0,
+        workloadMax: MAX,
+        longestWorkloadWaitMs: pool.longestWaitMs(),
+        longestControlWaitMs: 0,
+      };
+      // The verdict first, so the recorded failure class fails here: 'Brain database saturated'.
+      expect(databaseSaturation(input)).toEqual({ db: false, dbContended: false });
+      // K takes at once hold no more workload connections than the pool has: nothing queued, nothing waited.
+      expect(load.peakInFlight).toBeLessThanOrEqual(MAX);
+      expect(pool.longestWaitMs()).toBeLessThan(SATURATION_WAIT_MS / 4);
+      expect(saturationAttribution(input, load)).toBeNull();
+
+      const decision = decideTarget({
+        target: 8,
+        active: 8,
+        waiting: 6275,
+        window: { ok: 10, content: 0, transient: 0 },
+        pressure: { ...calm, db: databaseSaturation(input).db, dbContended: databaseSaturation(input).dbContended },
+      });
+      expect(decision.reason).not.toMatch(/Brain database saturated/);
+      expect(decision.target).toBeGreaterThanOrEqual(8);
+      // The gate itself was not lowered to get here.
+      expect(SATURATION_WAIT_MS).toBe(1_000);
+    }, 15_000);
+  });
 });
