@@ -30,7 +30,8 @@ import { instantlyCapacity, instantlyMeasuredRates } from './providers/instantly
 import { breaksOperatingModel, fulfillerParty, goalOwnerLabour, operatingFactsOf, operatingFit } from '../../domain/operatingModel.ts';
 import { excludedBy, exclusionLabel, goalExclusions, type ExclusionClass } from './exclusions.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
-import { cardFactMap } from '../../repos/cashCardFacts.ts';
+import { cardFactMap, cardFactsForMany } from '../../repos/cashCardFacts.ts';
+import { foldSameOffering, offeringGroups, offeringRecordFoldable, offeringSurvivorFirst } from './duplicates.ts';
 import { agreementsFor } from '../../repos/cashJourney.ts';
 import { isOneTimeCost, perDealCostFigures, readMoneyFigures, readSettlementDays, withoutExampleBases } from './figures.ts';
 // The cost reader moved beside the figure reader so card readiness can share it (`engineCard.ts`); still exported here.
@@ -2167,7 +2168,7 @@ export interface GoalModel {
    * STOPPED — archived or declined while the goal ran, accounted for and
    * never read as a reason research is not yielding.
    */
-  excluded: { opportunityId: string; title: string; reason: string; rule?: 'OWNER_PHYSICAL' | 'STOPPED' }[];
+  excluded: { opportunityId: string; title: string; reason: string; rule?: 'OWNER_PHYSICAL' | 'STOPPED' | 'SAME_OFFERING' }[];
   /**
    * Every opening that could be read at all, modelled or not. The engine fits
    * a few into one simulation; the gate still judges every one of these on
@@ -3065,12 +3066,33 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
   trace(`shared frontier: ${tiers.size} opening(s)`);
   const tierOf = new Map([...tiers].map(([id, one]) => [id, one.tier as string]));
   const listed = await listOpportunities({ projectId: target.projectId });
-  const live = listed.filter((one) => LIVE.has(one.state) && !one.duplicateOfId && one.currency === target.currency && (!input.onlyOpportunityIds || input.onlyOpportunityIds.includes(one.id)));
+  const unlinked = listed.filter((one) => LIVE.has(one.state) && !one.duplicateOfId && one.currency === target.currency && (!input.onlyOpportunityIds || input.onlyOpportunityIds.includes(one.id)));
   // The priced further records of each offering, read once: their prices contest the survivor's (`modelOpportunity`).
   const twinsOf = new Map<string, CashOpportunity[]>();
   for (const one of listed) {
     if (!one.duplicateOfId || one.priceCents === null || one.priceCents <= 0 || one.state === 'ARCHIVED' || one.state === 'DECLINED') continue;
     twinsOf.set(one.duplicateOfId, [...(twinsOf.get(one.duplicateOfId) ?? []), one]);
+  }
+  /*
+   * One offering is planned once (glass ball M2, 2026-12-05): records of one offering the tick has not linked yet —
+   * its guarded write refused them, or it has not run for this project — are read as one opening here, on the record
+   * that carries it (`foldSameOffering`). A record with a person's own fact on it is never folded, as the tick never
+   * links one. A folded record is listed as excluded with its survivor, and its price contests the survivor's.
+   */
+  const grouped = offeringGroups(unlinked).flat();
+  const personal = new Set(
+    [...(await cardFactsForMany(grouped.map((one) => one.id))).entries()].filter(([, facts]) => facts.some((f) => f.kind === 'PERSON')).map(([id]) => id),
+  );
+  const fold = foldSameOffering(unlinked, offeringSurvivorFirst, (one) => offeringRecordFoldable(one) && !personal.has(one.id));
+  const live = fold.kept;
+  for (const { one, into } of fold.folded) {
+    if (one.priceCents !== null && one.priceCents > 0) twinsOf.set(into.id, [...(twinsOf.get(into.id) ?? []), one]);
+    excluded.push({
+      opportunityId: one.id,
+      title: one.title,
+      reason: `the same buyers paying for the same thing as "${into.title.slice(0, 80)}" (${into.id}): planned once, on that record; this record's evidence stays on it and its price contests that record's`,
+      rule: 'SAME_OFFERING',
+    });
   }
   /*
    * An opening stopped while this goal ran (archived — a buyer withdrew, a person
