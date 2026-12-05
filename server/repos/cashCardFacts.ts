@@ -197,12 +197,15 @@ export async function cardFact(
  * single-field reads in under ten hours, one per field per opportunity per tick.
  */
 export async function cardFactMap(opportunityId: string, projectId?: string): Promise<(field: string) => CashCardFact | null> {
-  const facts =
-    projectId && inReadScope()
-      ? (await scopedRead(`cardFacts:${projectId}`, () => cardFactsForProject(projectId))).filter((fact) => fact.opportunityId === opportunityId)
-      : await cardFactsFor(opportunityId);
-  const byField = new Map(facts.map((fact) => [fact.field, fact]));
+  const byField = new Map((await cardFactList(opportunityId, projectId)).map((fact) => [fact.field, fact]));
   return (field) => byField.get(field) ?? null;
+}
+
+/** Every fact on one card, through the same scoped read as `cardFactMap`. */
+export async function cardFactList(opportunityId: string, projectId?: string): Promise<CashCardFact[]> {
+  return projectId && inReadScope()
+    ? (await scopedRead(`cardFacts:${projectId}`, () => cardFactsForProject(projectId))).filter((fact) => fact.opportunityId === opportunityId)
+    : await cardFactsFor(opportunityId);
 }
 
 /** `cardFactsFor` for many openings, one statement per 200 ids; each list in the same order (by field). */

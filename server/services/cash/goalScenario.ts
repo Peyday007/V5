@@ -30,7 +30,8 @@ import { instantlyCapacity, instantlyMeasuredRates } from './providers/instantly
 import { breaksOperatingModel, fulfillerParty, goalOwnerLabour, operatingFactsOf, operatingFit } from '../../domain/operatingModel.ts';
 import { excludedBy, exclusionLabel, goalExclusions, type ExclusionClass } from './exclusions.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
-import { cardFactMap, cardFactsForMany } from '../../repos/cashCardFacts.ts';
+import { cardFactList, cardFactMap, cardFactsForMany } from '../../repos/cashCardFacts.ts';
+import { namesOnlyATool, sourceContradiction, type ContradictionScope } from './sourceFit.ts';
 import { foldSameOffering, offeringGroups, offeringRecordFoldable, offeringSurvivorFirst } from './duplicates.ts';
 import { agreementsFor } from '../../repos/cashJourney.ts';
 import { isOneTimeCost, perDealCostFigures, readMoneyFigures, readSettlementDays, withoutExampleBases } from './figures.ts';
@@ -153,6 +154,44 @@ export interface ModelInput {
   takeShare?: { low: number; high: number; basis: CommissionReading['basis']; established: boolean };
   /** A price the card states and a filed price fact contradicts (`priceContradiction`): both figures, until somebody settles it. */
   contested?: { card: number; stated: number };
+}
+
+/**
+ * A card fact whose own text says its source does not fit the opening (`sourceContradiction`, glass balls N1): the
+ * field it was filed on, how far it reaches, and the words that say so.
+ */
+export interface CardContest {
+  field: string;
+  scope: ContradictionScope;
+  quote: string;
+}
+
+/**
+ * The card's facts as the plan may read them, and what contests them (glass balls N1, 2026-12-05). A fact whose own
+ * text says its source contradicts the opening — another offer shape, another population, another fulfilment mode, a
+ * closed request, roles already filled — is a contest, never proof: that EVIDENCE fact is read as a proposal (an
+ * ASSUMPTION through `kindToProvenance`). A whole-opening contradiction demotes every EVIDENCE fact on the card,
+ * because each describes the thing the source is about, not the offer the card proposes; a field one ("names no email
+ * address", "delivery unknown") demotes its own fact only. A person's word is never demoted: nothing automatic replaces
+ * it. Any fact may state the contradiction, Brain's own proposal included. Pure.
+ */
+export function contestedCard(facts: readonly CashCardFact[]): { fact: (field: string) => CashCardFact | null; contests: CardContest[] } {
+  const contests: CardContest[] = [];
+  for (const f of facts) {
+    const c = sourceContradiction(f.value);
+    if (c) contests.push({ field: f.field, scope: c.scope, quote: c.quote });
+  }
+  const wholeCard = contests.some((c) => c.scope === 'OPENING');
+  const fields = new Set(contests.map((c) => c.field));
+  const byField = new Map(
+    facts.map((f) => [
+      f.field,
+      f.kind === 'EVIDENCE' && (wholeCard || fields.has(f.field))
+        ? { ...f, kind: 'RECOMMENDATION' as const, basis: `contested: ${(contests.find((c) => c.field === f.field) ?? contests.find((c) => c.scope === 'OPENING'))!.quote}` }
+        : f,
+    ]),
+  );
+  return { fact: (field) => byField.get(field) ?? null, contests };
 }
 
 /** The card's text columns a transaction pathway shows, and the card fact each is answered by. */
@@ -295,6 +334,12 @@ export interface ModelledOpportunity {
    * share of. Absent on every design Brain is paid the buyer's price for.
    */
   commission?: CommissionReading;
+  /**
+   * What the card's own evidence says against this opening (`contestedCard`): each contested field, with the words.
+   * Non-empty, the facts it reaches are assumptions, not evidence, and the opening's pathway carries the
+   * SOURCE_CONTRADICTS gap, so it is not a supported leg. Absent on an arrangement, which has no card.
+   */
+  contested?: CardContest[];
 }
 
 /** The id an estimated arrangement takes in a goal model. Never a row. */
@@ -949,7 +994,18 @@ const OWNER_WORDS = /\b(?:the\s+)?owner(?:'s)?\b|\bmyself\b|\bpersonally\b|\bme\
  * owner, and the plan gave the owner the delivery (planningReliability round 11). Pure.
  */
 export function fulfillerIsOwner(named: string): boolean {
-  return OWNER_WORDS.test(fulfillerParty(named));
+  const party = fulfillerParty(named);
+  if (!OWNER_WORDS.test(party)) return false;
+  /*
+   * Somebody else's owner is not the goal's owner (glass balls M5, 2026-12-05): "the water system owner" or "each store
+   * owner" names the buyer's side — a kind of business owner — and read as the goal's owner, the plan gave him the
+   * delivery while the same leg lacked FULFILMENT (production wst_a532). "Owner" counts only on its own or after
+   * the/our/my/goal('s), and never followed by "of" (`fulfillerParty` already drops "owner of …").
+   */
+  const otherOwner = /\b([a-z][a-z'’-]*)\s+owners?(?:['’]s)?\b/gi;
+  const own = new Set(['the', 'our', 'my', 'goal', "goal's", 'goal’s', 'plan', "plan's"]);
+  const strippedOthers = party.replace(otherOwner, (whole, word: string) => (own.has(word.toLowerCase()) ? whole : ' '));
+  return OWNER_WORDS.test(strippedOthers);
 }
 
 /**
@@ -2457,7 +2513,8 @@ export async function modelOpportunity(
    */
   twinPrices: readonly number[] = [],
 ): Promise<ModelledOpportunity | { reason: string }> {
-  const fact = await cardFactMap(opportunity.id, opportunity.projectId ?? undefined);
+  // A fact whose own source contradicts the opening is read as a proposal, never as proof (glass balls N1).
+  const { fact, contests } = contestedCard(await cardFactList(opportunity.id, opportunity.projectId ?? undefined));
   const ref: SourceRef = { kind: 'CASH_OPPORTUNITY', ref: opportunity.id };
 
   // Price: the column, else the low end of a published revenue range.
@@ -2545,6 +2602,11 @@ export async function modelOpportunity(
     }
   }
   if (!price) return { reason: 'no price on the card and no published revenue figure: research the price first' };
+  const priceContest = contests.find((c) => c.scope === 'OPENING') ?? contests.find((c) => c.field === 'price' || c.field === 'revenueRange');
+  if (priceContest && price.provenance !== 'UNKNOWN') {
+    // Its own evidence contests it: an assumption to settle, never a price buyers are shown to pay.
+    price = { ...price, provenance: 'ASSUMPTION', note: `contested: the card's own evidence says "${priceContest.quote}"; settle it before planning on this price${price.note.startsWith('contested') ? `; ${price.note}` : ''}` };
+  }
   const top = price.high ?? price.value ?? 0;
 
   const exposure = fact('exposure');
@@ -2570,7 +2632,7 @@ export async function modelOpportunity(
   const delivery = deliveryFact && deliveryFact.kind !== 'RECOMMENDATION' ? deliveryFact.value : null;
   const hours =
     opportunity.humanHours !== null
-      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION', ref, delivery, fulfilmentStated ? kindToProvenance(fulfilmentStated) : null) ??
+      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION' && !namesOnlyATool(opportunity.fulfillmentOwner), ref, delivery, fulfilmentStated ? kindToProvenance(fulfilmentStated) : null) ??
         known(opportunity.humanHours, hoursFact ? kindToProvenance(hoursFact).provenance : 'ASSUMPTION', ref, 'hours of work per deal')
       : foundOwnerHours(opportunity, delivers, ref, delivery) ?? unknown(1, 40, 'nobody has established the hours; swept from 1 to 40 per deal');
 
@@ -2756,8 +2818,9 @@ export async function modelOpportunity(
         : 'nobody has established how many buyers exist or how often they buy; swept from 1 deal to the most a strategy offers');
 
   const fulfilmentFact = fulfilmentStated;
+  // A tool somebody would operate is not who does the work (glass balls M5): "Klaviyo publishes a free plan …" names nobody.
   const fulfilledBy =
-    fulfilmentFact && fulfilmentFact.kind !== 'RECOMMENDATION' && opportunity.fulfillmentOwner
+    fulfilmentFact && fulfilmentFact.kind !== 'RECOMMENDATION' && opportunity.fulfillmentOwner && !namesOnlyATool(opportunity.fulfillmentOwner)
       ? { value: opportunity.fulfillmentOwner, ...kindToProvenance(fulfilmentFact) }
       : null;
 
@@ -2783,6 +2846,7 @@ export async function modelOpportunity(
     columns: Object.fromEntries((Object.keys(CARD_COLUMN_FACT) as CardColumn[]).map((column) => [column, kindToProvenance(fact(CARD_COLUMN_FACT[column])).provenance])),
     competitiveAward: agreements.length === 0 && isCompetitiveAward(opportunity),
     comparableDemand: await comparableDemandOf(fact(COMPARABLE_DEMAND_FIELD)),
+    ...(contests.length > 0 ? { contested: contests } : {}),
   };
 }
 
