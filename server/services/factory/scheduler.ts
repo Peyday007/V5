@@ -122,6 +122,9 @@ export interface SchedulerDecision {
  * surface converts throughput into refusals. Contention lowers it next, because
  * two lanes fighting over one surface is one lane plus waste. Only a campaign
  * that is merging cleanly and using everything it has is allowed to grow.
+ *
+ * `demand` and `availableSlots` are totals on the same footing as `current`:
+ * independent units queued plus lanes running, and free slots plus lanes running.
  */
 export function tuneLaneTarget(
   current: number,
@@ -168,10 +171,29 @@ export function tuneLaneTarget(
     evidence.rateLimitedSessions === 0 &&
     current < MAX_LANE_TARGET
   ) {
+    /*
+     * Nothing measured yet: open to the independent demand at once.
+     *
+     * Development dominated cycle time because a wide plan started at
+     * INITIAL_LANE_TARGET and gained one lane per tick, so independent units the
+     * graph and the fleet could both hold sat queued for several ticks. With no
+     * first-pass rate there is no evidence for holding them back, and every
+     * lowering branch above still wins the moment evidence appears. Once a rate
+     * is measured, growth stays one lane at a time.
+     */
+    if (evidence.firstPassSuccessRate === null) {
+      const target = clamp(Math.min(demand, availableSlots));
+      return {
+        target,
+        reason:
+          `${demand} independent unit(s) queued or running on ${availableSlots} slot(s), no refusals ` +
+          `and nothing measured yet: ${target} lane(s) at once rather than one per tick.`,
+      };
+    }
     return {
       target: clamp(current + 1),
       reason:
-        `${demand} independent unit(s) waiting on ${availableSlots} free slot(s) with no ` +
+        `${demand} independent unit(s) queued or running on ${availableSlots} slot(s) with no ` +
         'refusals: one more lane.',
     };
   }
@@ -306,6 +328,27 @@ export function chooseWorker(
 }
 
 /**
+ * How many queued units could actually start together.
+ *
+ * Walks the candidates in scheduling order and counts each one whose owned
+ * paths overlap neither a running lane nor a unit already counted — the same
+ * test `decide()` applies when it assigns. A candidate that overlaps is not
+ * independent demand: it would be refused on overlap anyway, so counting it
+ * opened lanes the graph could never fill.
+ */
+export function independentDemand(ordered: SchedulableUnit[], live: LiveLane[]): number {
+  const held = live.map((lane) => lane.ownedPaths);
+  let count = 0;
+  for (const unit of ordered) {
+    if (unit.attempt >= unit.maxAttempts) continue;
+    if (held.some((paths) => pathsOverlap(paths, unit.ownedPaths))) continue;
+    held.push(unit.ownedPaths);
+    count += 1;
+  }
+  return count;
+}
+
+/**
  * The decision.
  *
  * Never launches extra lanes onto work that is inherently sequential: a unit
@@ -320,11 +363,21 @@ export function decide(snapshot: SchedulerSnapshot): SchedulerDecision {
   const availableSlots = snapshot.slots.reduce((sum, slot) => sum + slot.freeSlots, 0);
   const ordered = orderCandidates(snapshot.candidates);
 
+  /*
+   * The tuner compares totals with the lane target, which counts running lanes
+   * too: queued independent work (see `independentDemand`) plus what is
+   * running is the demand, and free slots plus
+   * what is running is the capacity. Passing only the queue and the free slots
+   * compared a remainder with a total, so once the first wave filled the
+   * target, a second wave of independent units on free slots read as "demand
+   * 3, target 3" and waited a whole unit duration for the first to finish.
+   */
+  const lanesRunning = snapshot.live.length;
   const tuned = tuneLaneTarget(
     snapshot.laneTarget,
     snapshot.evidence,
-    ordered.length,
-    availableSlots,
+    independentDemand(ordered, snapshot.live) + lanesRunning,
+    availableSlots + lanesRunning,
   );
 
   if (availableSlots === 0) {
