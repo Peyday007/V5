@@ -336,8 +336,20 @@ export const PROXY_EVIDENCE = [
   'ACTIVITY_COUNT',
   // One goal's plan, opening or worked example: evidence about that goal, never about the system objective (release 03).
   'SINGLE_GOAL_PLAN',
+  // The glass balls' definitions (planning-system release 05, research-system release 07; intents INT-PLANNING-LOOP and
+  // INT-RESEARCH-DISCOVERY-ENGINE). A plan accepted or published, however many; a plan a session (Claude, an assistant)
+  // wrote or dispatched; and a cash goal's plan being accepted. None is GB1's loop, and none is GB2's discovery.
+  'ACCEPTED_PLAN',
+  'SESSION_PLAN',
+  'CASH_GOAL_PLAN_ACCEPTED',
 ] as const;
-export type EvidenceKind = (typeof ESTABLISHING_EVIDENCE)[number] | (typeof PROXY_EVIDENCE)[number];
+/**
+ * Evidence that establishes only some subjects. LOOP_ITERATION is one complete iteration of Brain's own planning loop
+ * (construct, break down, find deficiencies, repair or reconstruct, re-evaluate), read from operation: it establishes
+ * GB1's planning subjects and nothing about GB2, which "must demonstrate its original capability independently".
+ */
+export const SCOPED_EVIDENCE = ['LOOP_ITERATION'] as const;
+export type EvidenceKind = (typeof ESTABLISHING_EVIDENCE)[number] | (typeof PROXY_EVIDENCE)[number] | (typeof SCOPED_EVIDENCE)[number];
 
 export type ClaimKind = 'COMPLETION' | 'PLANNER_READINESS' | 'PLAN_FINAL' | 'PLAN_REVIEW' | 'RESEARCH_HANDOFF' | 'PROGRESS' | 'DISPATCH' | 'RELEASE' | 'FORECAST';
 
@@ -419,6 +431,10 @@ export interface ProxyPolicy {
 }
 
 const isPlanSubject = (s: Subject) => s === 'PLAN_FINAL' || s === 'PLAN_CONSTRUCTION' || s === 'PLANNER_READINESS';
+/** A claim about GB1, Brain's planning capability (done, ready, progressing, forecast), as opposed to one goal's plan. */
+function isGb1Claim(c: Claim): boolean {
+  return ['COMPLETION', 'PLANNER_READINESS', 'PROGRESS', 'FORECAST'].includes(c.kind) && ['PLANNER_READINESS', 'PLAN_CONSTRUCTION', 'PROGRESS'].includes(c.subject);
+}
 const ENGAGEMENT_AUTH = /stripe|payment[_ ]?processor|buyer[_ ]?contact|contact[_ ]?authority|outreach|customer[_ ]?messag|instantly|send/i;
 
 export const POLICY = {
@@ -489,12 +505,41 @@ export const POLICY = {
   ACTIVITY_NOT_PROGRESS: {
     id: 'P14', code: 'ACTIVITY_AS_PROGRESS', ownerText: 'Reject: Repeated activity being called progress without a demonstrated benefit to the objective.', proxies: ['ACTIVITY_COUNT'], subjects: 'ALL',
   },
+  // Owner, planning-system release 05 (INT-PLANNING-LOOP): GB1 is the loop, not its accepted output. A GB1 claim that
+  // rests on accepted plans, or on plans a session wrote or dispatched, without iterations of Brain's own loop is refused.
+  ACCEPTED_PLANS_NOT_LOOP: {
+    id: 'P15', code: 'ACCEPTED_PLANS_AS_LOOP', ownerText: 'GB1 is not a collection of accepted plans.',
+    proxies: ['ACCEPTED_PLAN', 'SESSION_PLAN', 'CASH_GOAL_PLAN_ACCEPTED'], subjects: ['PLANNER_READINESS', 'PLAN_CONSTRUCTION', 'PLAN_FINAL', 'PROGRESS'],
+    claim: (c: Claim) => {
+      if (!isGb1Claim(c)) return null;
+      const plans = c.evidence.filter((e) => e.kind === 'ACCEPTED_PLAN' || e.kind === 'SESSION_PLAN' || e.kind === 'CASH_GOAL_PLAN_ACCEPTED');
+      if (plans.length && !c.evidence.some((e) => e.kind === 'LOOP_ITERATION')) {
+        const session = plans.filter((e) => e.kind === 'SESSION_PLAN').length;
+        return `a ${c.kind.toLowerCase()} claim about Brain's planning rests on ${plans.length} accepted plan(s)${session ? `, ${session} written or dispatched by a session` : ''} and on no iteration of Brain's own planning loop; GB1 is the loop that constructs, breaks down, finds deficiencies, repairs, reconstructs and re-evaluates`;
+      }
+      if (c.plan && c.plan.producer !== 'BRAIN') return `a plan constructed by ${c.plan.producer} stands in for Brain's own planning loop`;
+      return null;
+    },
+  },
+  // Owner, research-system release 07 (INT-RESEARCH-DISCOVERY-ENGINE): GB2 is judged on its own discovery, never on a
+  // cash goal's accepted plan and never on GB1's loop or verdict.
+  CASH_PLAN_NOT_DISCOVERY: {
+    id: 'P16', code: 'CASH_PLAN_AS_DISCOVERY', ownerText: 'Do not make producing an accepted cash-goal plan the primary acceptance criterion for GB2.',
+    proxies: ['CASH_GOAL_PLAN_ACCEPTED', 'ACCEPTED_PLAN', 'SESSION_PLAN', 'LOOP_ITERATION'], subjects: ['RESEARCH_OUTCOME'],
+    claim: (c: Claim) => {
+      if (c.subject !== 'RESEARCH_OUTCOME' || !['COMPLETION', 'PROGRESS', 'FORECAST', 'PLANNER_READINESS'].includes(c.kind)) return null;
+      const planning = c.evidence.filter((e) => e.kind === 'CASH_GOAL_PLAN_ACCEPTED' || e.kind === 'ACCEPTED_PLAN' || e.kind === 'SESSION_PLAN' || e.kind === 'LOOP_ITERATION');
+      if (!planning.length || c.evidence.some((e) => establishes(e.kind, c.subject))) return null;
+      return `a ${c.kind.toLowerCase()} claim about Brain's opportunity discovery rests on ${[...new Set(planning.map((e) => e.kind))].join(', ')}; GB2 is judged on its own independent discovery, never on a cash goal's accepted plan or on GB1's planning`;
+    },
+  },
 } satisfies Record<string, ProxyPolicy>;
 export const PROXY_POLICIES: readonly ProxyPolicy[] = Object.values(POLICY);
 
 /** Which evidence kinds establish a subject. Financial probability establishes only a money goal's own probability. */
 export function establishes(kind: EvidenceKind, subject: Subject): boolean {
   if ((ESTABLISHING_EVIDENCE as readonly string[]).includes(kind)) return true;
+  if (kind === 'LOOP_ITERATION') return isPlanSubject(subject) || subject === 'PROGRESS';
   if (subject === 'GOAL_FINANCIAL_PROBABILITY' && (kind === 'FINANCIAL_PROBABILITY' || kind === 'CALCULATION')) return true;
   if (subject === 'SOFTWARE_RELEASE' && (kind === 'DEPLOYMENT' || kind === 'MERGE' || kind === 'TESTS_PASSED')) return true;
   return false;

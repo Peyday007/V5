@@ -17,6 +17,17 @@ export const PLANNING_SYSTEM_INTENT = 'INT-PLANNING-SYSTEM';
 export const FIDELITY_INTENT = 'INT-INSTRUCTION-FIDELITY';
 /** The research glass ball's own objective (research-system release 01 §1): what research is for, distinct from the planner's. */
 export const RESEARCH_INTENT = 'INT-RESEARCH-SYSTEM';
+/**
+ * The owner's definitions of the two glass balls (2026-12-05: planning-system release 05, research-system release 07).
+ * Each is its own intent beside the glass ball's goal, not a new version of it: the definitions add to the goals and
+ * remove none of their words ("Preserve the original general-purpose objectives"), so the goals keep governing, their
+ * digests do not move, and nothing bound to them — a published plan, a stamped research fragment — is invalidated.
+ * The definitions are enforced by the referee's policies P15 and P16, judged at every planning and research transition.
+ */
+export const PLANNING_LOOP_INTENT = 'INT-PLANNING-LOOP';
+export const DISCOVERY_INTENT = 'INT-RESEARCH-DISCOVERY-ENGINE';
+/** Each glass ball's goal → the owner's definition of that glass ball, carried beside it in every report. */
+export const GLASS_BALL_DEFINITION: Readonly<Record<string, string>> = { [PLANNING_SYSTEM_INTENT]: PLANNING_LOOP_INTENT, [RESEARCH_INTENT]: DISCOVERY_INTENT };
 export const REGISTRY_PATH = 'objectives/intents/registry.json';
 
 export interface RegistryVersion {
