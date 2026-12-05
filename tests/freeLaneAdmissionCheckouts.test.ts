@@ -267,3 +267,59 @@ describe('a claim pass over a backlog of declined rows (database saturation, 09c
     }
   });
 });
+
+/**
+ * Review F2 of 09c81ed684bccc93: the round marked a packet as asked before asking it, whether or not it yielded a claim,
+ * and kept the round on every pass. A claimable top-allocated packet G was sent behind X, Y and Z on the next pass, so
+ * the research allocation's order (§78/§83) became a rotation, and each declined window ahead of G spent admissions.
+ * `askPacketsInRound` is the loop both packet paths of a take run; these cases drive it across passes.
+ */
+describe('packet order across passes: a round only resumes a budget cut (review F2, 09c81ed684bccc93)', () => {
+  /** One pass: ask `order` through the real loop, recording which packets were asked; `claimable` yield a claim. */
+  async function pass(key: string, order: string[], claimable: Set<string>, budget = Infinity) {
+    const asked: string[] = [];
+    const got = await freeLane.askPacketsInRound(
+      key,
+      order,
+      () => asked.length >= budget,
+      async (id) => {
+        asked.push(id);
+        return claimable.has(id) ? `claim:${id}` : undefined;
+      },
+    );
+    return { asked, got };
+  }
+
+  it('asks a claimable top-allocated packet first on both passes', async () => {
+    const order = ['G', 'X', 'Y', 'Z'];
+    const claimable = new Set(['G']);
+    const first = await pass('w|allocated|RESEARCH_FRAGMENT', order, claimable);
+    const second = await pass('w|allocated|RESEARCH_FRAGMENT', order, claimable);
+    expect(first).toEqual({ asked: ['G'], got: 'claim:G' });
+    // At 380190e the second pass asked X, Y and Z before G.
+    expect(second).toEqual({ asked: ['G'], got: 'claim:G' });
+  });
+
+  it('keeps the caller order on every pass that is not cut, even when declined packets precede the claim', async () => {
+    const order = ['X', 'G', 'Y', 'Z'];
+    const claimable = new Set(['G']);
+    for (let i = 0; i < 3; i += 1) {
+      expect(await pass('w|allocated|RESEARCH_FRAGMENT', order, claimable)).toEqual({ asked: ['X', 'G'], got: 'claim:G' });
+    }
+    // A pass that asks the whole list and claims nothing also leaves the next pass in the caller order.
+    expect((await pass('w|waiting|AUDIT', order, new Set())).asked).toEqual(order);
+    expect((await pass('w|waiting|AUDIT', order, new Set())).asked).toEqual(order);
+  });
+
+  it('resumes after a budget cut, and returns to the caller order once the resumed pass claims', async () => {
+    const order = ['A', 'B', 'C', 'D'];
+    const claimable = new Set(['D']);
+    const key = 'w|allocated|RESEARCH_FRAGMENT';
+    // Each pass can afford two asks: the first is cut after A and B.
+    expect(await pass(key, order, claimable, 2)).toEqual({ asked: ['A', 'B'], got: undefined });
+    // The next pass resumes at the packets the round has not asked, and D is reached.
+    expect(await pass(key, order, claimable, 2)).toEqual({ asked: ['C', 'D'], got: 'claim:D' });
+    // The claim ended the round: the following pass starts at the caller's first packet again.
+    expect((await pass(key, order, claimable, 2)).asked).toEqual(['A', 'B']);
+  });
+});
