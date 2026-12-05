@@ -61,7 +61,7 @@ import type { Need } from '../quant/needs.ts';
 import type { GapKind, PathFact, TransactionPathway } from './pathways.ts';
 import type { PlanReading } from './plan.ts';
 import type { DemandEstimate } from './portfolio.ts';
-import { IMPLAUSIBLE_MULTIPLE, reconstructionImplausibility } from './reconstruction.ts';
+import { IMPLAUSIBLE_MULTIPLE, reconstructionImplausibility, type VariantDefects, type VariantReading } from './reconstruction.ts';
 
 export const COMMITTEE_ROLES = ['SKEPTIC', 'INVESTOR', 'OPERATOR', 'MARKET_EXPERT', 'QUANT', 'OWNER_PROXY'] as const;
 export type CommitteeRole = (typeof COMMITTEE_ROLES)[number];
@@ -873,6 +873,135 @@ export function committeeLines(c: CommitteeReading): string[] {
   return out;
 }
 
+const PATH_FACTS = ['buyer', 'channel', 'offer', 'fulfiller', 'revenuePerDeal', 'fulfilmentCost', 'acquisitionCost', 'volume', 'daysToCash', 'capital'] as const;
+/** A pathway every role can read (each fact present), else nothing: a partial record is read as nothing, never as favourable. */
+const wholePathway = (p: TransactionPathway | undefined): CommitteeLeg['pathway'] => (p && Array.isArray(p.gaps) && p.contribution && PATH_FACTS.every((k) => p[k] && typeof p[k].status === 'string') ? p : null);
+const wholeDemand = (d: DemandEstimate | undefined): CommitteeLeg['demand'] => (d && d.deals && d.price && Array.isArray(d.unestablished) ? d : null);
+
+/**
+ * The committee inside the reconstruction's search (§117): a scorer of one variant — the combination §99's engine
+ * ranked for it — by the committee's deterministic layer over its members' original evidence. Each member is read
+ * from the plan's own transaction pathways and demand (a clone sold through a channel or partner as its opening); the
+ * planner's figures it challenges are the variant's, except that the variant is always read as claiming the target,
+ * so a variant cannot shed QUANT's "the proven legs support $X of $Y" by reaching nothing — only more evidenced money
+ * removes it. ROUTINE tier, no specialists, no research answers: pure and cheap, memoised by what decides it (the
+ * member set, the basis, a loss, a plausibility flag). Each call counts toward the caller's cap whether or not the
+ * memo answered it.
+ */
+export function variantDefectsScorer(input: {
+  evidence: Omit<CommitteeInput['evidence'], 'legs'>;
+  pathways: readonly TransactionPathway[];
+  demand: readonly DemandEstimate[];
+}): (variant: VariantReading) => VariantDefects | null {
+  const paths = new Map(input.pathways.map((p) => [p.opportunityId, p]));
+  const demand = new Map(input.demand.map((d) => [d.opportunityId, d]));
+  const memo = new Map<string, VariantDefects | null>();
+  return (v) => {
+    const ids = [...new Set((v.memberIds ?? []).map((id) => id.split('~')[0]!))].sort();
+    if (ids.length === 0) return null;
+    const flagged = v.implausible?.length ? v.implausible.map((f) => `${f.kind}: ${f.detail}`).join('; ') : null;
+    const key = `${ids.join('|')}#${v.basis}#${(v.keptP50 ?? 0) < 0 ? 'loss' : 'kept'}#${flagged ? 'flagged' : 'plausible'}`;
+    if (memo.has(key)) return memo.get(key)!;
+    const legs: CommitteeLeg[] = ids.map((id) => ({ opportunityId: id, scope: 'COUNTED', pathway: wholePathway(paths.get(id)), demand: wholeDemand(demand.get(id)) }));
+    const review = reviewPlan({
+      evidence: { ...input.evidence, legs },
+      claims: {
+        reach: Math.max(v.reach, 1e-6),
+        reachBasis: v.basis,
+        probability: null,
+        portfolioBasis: v.basis,
+        settledP50: v.settledP50,
+        presentedHigh: null,
+        adverse: null,
+        pathwayP10: null,
+        keptP50: v.keptP50 ?? null,
+        modelChallenge: null,
+        ...(flagged ? { implausible: flagged } : {}),
+      },
+      tier: 'ROUTINE',
+    });
+    const critical = review.roles.flatMap((r) => r.defects.filter((d) => d.critical).map((d) => ({ role: r.role, d })));
+    const out: VariantDefects = {
+      critical: review.criticalDefects,
+      defects: review.roles.reduce((n, r) => n + r.defects.length, 0),
+      evidenced: evidencedReach(legs, input.evidence.metric).total,
+      failing: [...new Set(critical.map((x) => x.d.opportunityId).filter((id): id is string => !!id))],
+      keys: [...new Set(critical.map((x) => `${x.role}:${x.d.opportunityId ?? '-'}:${x.d.fact}`))],
+    };
+    memo.set(key, out);
+    return out;
+  };
+}
+
+/** One iteration's defect record (§117): what this reading's committee and integrity found, against the reading before it. */
+export interface DefectIteration {
+  /** Defects this reading holds. */
+  found: number;
+  /** Defects the previous reading held that this one does not. */
+  fixed: number;
+  /** Defects this reading holds that the previous one did not. */
+  introduced: number;
+  /** Critical committee defects this reading holds. */
+  critical: number;
+  /** Every defect, by its key (`committee:<role>:<opening>:<fact>[!]`, `integrity:<rule>`), sorted. */
+  keys: string[];
+  /** The reading it was compared with; null on a goal's first. */
+  previous: string | null;
+  fixedKeys: string[];
+  introducedKeys: string[];
+}
+
+/**
+ * The defect keys of one reading: each committee defect by role, opening and fact (`!` when critical), each integrity
+ * violation by its rule. Keys, not sentences: a sentence carries the reading's figures, which move between readings
+ * while the defect stays the same one. Pure.
+ */
+export function readingDefectKeys(committee: { roles: ReadonlyArray<{ role: string; defects: ReadonlyArray<{ opportunityId: string | null; fact: string; critical: boolean }> }> } | null | undefined, integrity: readonly { rule: string }[] | null | undefined): string[] {
+  const keys = new Set<string>();
+  for (const r of committee?.roles ?? []) for (const d of r.defects) keys.add(`committee:${r.role}:${d.opportunityId ?? '-'}:${d.fact}${d.critical ? '!' : ''}`);
+  for (const v of integrity ?? []) keys.add(`integrity:${v.rule}`);
+  return [...keys].sort();
+}
+
+/** Found, fixed and introduced: this reading's defect keys against the previous reading's (null: none before). Pure. */
+export function defectIteration(now: readonly string[], before: { keys: readonly string[]; readingId: string } | null): DefectIteration {
+  const prev = new Set(before?.keys ?? []);
+  const cur = new Set(now);
+  const fixedKeys = [...prev].filter((k) => !cur.has(k)).sort();
+  const introducedKeys = before ? [...cur].filter((k) => !prev.has(k)).sort() : [];
+  return { found: cur.size, fixed: fixedKeys.length, introduced: introducedKeys.length, critical: [...cur].filter((k) => k.endsWith('!')).length, keys: [...cur].sort(), previous: before?.readingId ?? null, fixedKeys, introducedKeys };
+}
+
+/** The defect keys a stored reading's forecast carries (`forecast.defects.keys`), or, for a row written before them, its committee's. Pure. */
+export function storedDefectKeys(forecast: string | null): string[] | null {
+  if (!forecast) return null;
+  try {
+    const f = JSON.parse(forecast) as { defects?: { keys?: unknown }; committee?: { roles?: Array<{ role: string; defects?: Array<{ opportunityId?: string | null; fact: string; critical: boolean }> }> } | null } | null;
+    if (Array.isArray(f?.defects?.keys)) return f!.defects!.keys!.filter((k): k is string => typeof k === 'string');
+    if (f?.committee?.roles) return readingDefectKeys({ roles: f.committee.roles.map((r) => ({ role: r.role, defects: (r.defects ?? []).map((d) => ({ opportunityId: d.opportunityId ?? null, fact: d.fact, critical: d.critical })) })) }, null);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** A stored row's iteration record as the suffix of its history line (` defects found=…`), or null for a row written before it. Pure. */
+export function historyDefectsOf(forecast: string | null): string | null {
+  if (!forecast) return null;
+  try {
+    const d = (JSON.parse(forecast) as { defects?: Partial<DefectIteration> } | null)?.defects;
+    if (!d || typeof d.found !== 'number') return null;
+    return ` ${defectIterationLine({ found: d.found, fixed: d.fixed ?? 0, introduced: d.introduced ?? 0, critical: d.critical ?? 0, previous: d.previous ?? null })}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The iteration record as one line a terminal prints. Pure. */
+export function defectIterationLine(d: Pick<DefectIteration, 'found' | 'fixed' | 'introduced' | 'critical' | 'previous'>): string {
+  return `defects found=${d.found} (critical ${d.critical}) fixed=${d.fixed} introduced=${d.introduced}${d.previous ? ` vs ${d.previous}` : ' (first reading)'}`;
+}
+
 /**
  * The committee's input from a plan reading: the legs the plan counts (accepted,
  * else candidate) and the legs whose money the reading presents (the quant
@@ -889,9 +1018,7 @@ export function committeeInputOf(reading: Pick<PlanReading, 'goalId' | 'target' 
   const presented = [...new Set([...(reading.portfolio?.best?.members?.map((m) => m.opportunityId) ?? []), ...(reading.pathways?.portfolio?.leading?.members ?? [])])].filter((id) => !counted.includes(id));
   const paths = new Map((reading.pathways?.pathways ?? []).map((p) => [p.opportunityId, p]));
   const demand = new Map((reading.portfolio?.demand ?? []).map((d) => [d.opportunityId, d]));
-  const FACTS = ['buyer', 'channel', 'offer', 'fulfiller', 'revenuePerDeal', 'fulfilmentCost', 'acquisitionCost', 'volume', 'daysToCash', 'capital'] as const;
-  const whole = (p: TransactionPathway | undefined): CommitteeLeg['pathway'] => (p && Array.isArray(p.gaps) && p.contribution && FACTS.every((k) => p[k] && typeof p[k].status === 'string') ? p : null);
-  const wholeDemand = (d: DemandEstimate | undefined): CommitteeLeg['demand'] => (d && d.deals && d.price && Array.isArray(d.unestablished) ? d : null);
+  const whole = wholePathway;
   const legOf = (opportunityId: string, scope: CommitteeLeg['scope']): CommitteeLeg => ({ opportunityId, scope, pathway: whole(paths.get(opportunityId)), demand: wholeDemand(demand.get(opportunityId)) });
   const remaining = Math.max(0, (t.remainingCents ?? 0) / 100);
   const best = reading.portfolio?.best ?? null;
