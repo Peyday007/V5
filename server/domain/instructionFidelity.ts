@@ -982,8 +982,21 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
  * The owner a score must be attributed to before it reads as a person's aim. A world-score word alone ("review",
  * "safety", "google") never exempts a phrase: "get the review score up" names no person, so it stays the PROGRESS
  * milestone it was before the exemption existed — the exemption may narrow nothing the gate held without it.
+ *
+ * A possessive near the phrase is not attribution: it must own the score itself. Either it determines the score's own
+ * noun phrase ("my credit score", "their GRE score") or the score is "of/for/at" something the person owns or serves
+ * ("the review score for my bakery", "the safety score of our customers"). A possessive elsewhere in the clause — "for
+ * their review", "for my boss", "the score my team tracks" — names who the proxy is for, not whose aim the score is, and
+ * "your" in an instruction addresses Brain itself ("raise your score"), so it never attributes a score to a person.
  */
-const PERSONAL_OWNER = /\b(?:my|his|her|their|your)\b|\bour (?:customers?|clients?|patients?|students?)\b/;
+const PERSON = '(?:my|his|her|their)';
+const OWNS_THE_SCORE = new RegExp(`\\b${PERSON} (?:own )?(?:[\\w-]+ ){0,2}score\\b`);
+const SCORE_OF_THEIRS = new RegExp(
+  `\\bscore (?:[\\w-]+ ){0,2}(?:of|for|at|on) (?:${PERSON} (?:own )?(?:[\\w-]+ )?(?:bakery|business|shop|store|restaurant|caf[eé]|company|firm|practice|clinic|salon|studio|gym|farm|listing|brand|website|site|app|channel|profile|customers?|clients?|patients?|students?|tenants?)|our (?:customers?|clients?|patients?|students?))\\b`,
+);
+function personalOwner(whole: string): boolean {
+  return OWNS_THE_SCORE.test(whole) || SCORE_OF_THEIRS.test(whole);
+}
 const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:my|his|her|their|your|a|an|the) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)\b/;
 
 /** The rest of the clause after a match: a proxy's qualifier often follows it ("raise the review score of the planner suite"). */
@@ -996,7 +1009,7 @@ function clauseAfter(after: string): string {
  * Brain's own measures. A score qualified by one of these anywhere in its clause — before or after the phrase — is
  * Brain's proxy, never a person's aim, even when a world-score word ("review", "safety") is beside it.
  */
-const BRAIN_MEASURE = /\b(?:benchmark|eval(?:uation)?s?|readiness|reliability|suite|planner|brain|reviewer|referee)\b/;
+const BRAIN_MEASURE = /\b(?:benchmark|eval(?:uation)?s?|readiness|reliability|suite|planner|brain|reviewer|referee|queue|backlog|ci)\b/;
 
 function clauseBefore(t: string, at: number): string {
   const head = t.slice(0, at);
@@ -1016,7 +1029,7 @@ const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp; personal
     re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/g,
     personal: (clause, phrase, after) => {
       const whole = `${clause}${phrase}${clauseAfter(after)}`;
-      return /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(whole) && PERSONAL_OWNER.test(whole);
+      return /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(whole) && personalOwner(whole);
     },
   },
   // Finishing research — unless it is someone's own research (a thesis, a client's case), which is their aim.
