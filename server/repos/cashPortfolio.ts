@@ -1088,6 +1088,39 @@ export async function markOpportunityDuplicate(id: string, ofId: string): Promis
 }
 
 /**
+ * Link a record of an offering to the record that carries it (`duplicates.ts`,
+ * same offering), even where research already answered something on it.
+ *
+ * `markOpportunityDuplicate` refuses any record with a sourced fact, which is
+ * right for a second record of one *document* (the dive has not started) and
+ * is why one *offering* researched under ten records was never joined: every
+ * route proposal and every harvest writes evidence onto its own card in the
+ * pass that files it (Glass Ball 2, 2026-12-05: ten lead-safe certification
+ * records, each with its own price). Its evidence stays on its own row — the
+ * survivor's plan reads the conflicting figures as a contradiction — and the
+ * write still refuses a record somebody acted on: a person's fact, a dive in
+ * flight or waiting on a person, or a state past the evidence card. The
+ * survivor must itself be live and not a duplicate, in the same statement.
+ * Guarded on the column still being null; clearing it undoes it.
+ */
+export async function markOpportunitySameOffering(id: string, ofId: string): Promise<boolean> {
+  const result = await getDb().run(
+    `UPDATE cash_opportunities
+        SET duplicate_of_id = ?, updated_at = ?
+      WHERE id = ? AND duplicate_of_id IS NULL AND id <> ?
+        AND state IN ('DISCOVERED', 'EVIDENCE_CARD')
+        AND (validation_state IS NULL OR validation_state NOT IN ('RUNNING', 'NEEDS_PERSON'))
+        AND NOT EXISTS (SELECT 1 FROM cash_card_facts f
+                         WHERE f.opportunity_id = cash_opportunities.id AND f.kind = 'PERSON')
+        AND EXISTS (SELECT 1 FROM cash_opportunities s
+                     WHERE s.id = ? AND s.duplicate_of_id IS NULL
+                       AND s.state NOT IN ('ARCHIVED', 'DECLINED'))`,
+    [ofId, nowIso(), id, ofId, ofId],
+  );
+  return result.changes > 0;
+}
+
+/**
  * Give an opening a closing date it does not have yet. Guarded on the column
  * still being empty, so a person's own value or an earlier date is never
  * replaced.

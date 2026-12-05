@@ -2436,6 +2436,12 @@ export async function modelOpportunity(
   windowDays = 30,
   /** The deliverables Brain's capability frame proves (`executionFrame`): a found opening asking for one is Brain's to perform. */
   delivers: readonly string[] = [],
+  /**
+   * The card prices of the further records of this offering linked to it (`markSameOffering`, duplicates.ts). One
+   * outside PRICE_CONTRADICTION_RATIO of this card's price contests it, as a contradicting price fact does (invariant
+   * 17): ten records of one offering at $25–$199 are one contested price, never whichever record happened to survive.
+   */
+  twinPrices: readonly number[] = [],
 ): Promise<ModelledOpportunity | { reason: string }> {
   const fact = await cardFactMap(opportunity.id, opportunity.projectId ?? undefined);
   const ref: SourceRef = { kind: 'CASH_OPPORTUNITY', ref: opportunity.id };
@@ -2480,6 +2486,20 @@ export async function modelOpportunity(
     if (reading && !reading.counts) {
       const lead = reading.direction === 'PAYOUT' ? 'not a price' : reading.direction === 'AGGREGATE_VALUE' ? 'not a price per sale' : reading.direction === 'OFF_MARKET' ? "not these buyers' price" : reading.direction === 'NO_EXCHANGE_SHOWN' ? 'not shown to be a purchase' : "not this buyer's price for this deliverable";
       price = { ...price, value: null, low: price.low ?? price.value, high: price.high ?? price.value, provenance: 'UNKNOWN', note: `${lead}: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established` };
+    }
+    const disagree = twinPrices.filter((one) => one > 0 && (one > card * PRICE_CONTRADICTION_RATIO || one * PRICE_CONTRADICTION_RATIO < card));
+    if (disagree.length > 0 && !price.contested) {
+      const all = [card, ...disagree];
+      const stated = disagree.reduce((far, one) => (Math.abs(one - card) > Math.abs(far - card) ? one : far), disagree[0]!);
+      price = {
+        ...price,
+        value: null,
+        low: Math.min(...all, price.low ?? card),
+        high: Math.max(...all, price.high ?? card),
+        provenance: price.provenance === 'UNKNOWN' ? 'UNKNOWN' : 'ASSUMPTION',
+        note: `contested: this card says ${card}, but ${disagree.length} further record(s) of the same offering state ${[...new Set(disagree)].sort((a, b) => a - b).join(', ')}; settle the price before planning on it`,
+        contested: { card, stated },
+      };
     }
   } else {
     const range = fact('revenueRange');
@@ -3025,6 +3045,12 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
   const tierOf = new Map([...tiers].map(([id, one]) => [id, one.tier as string]));
   const listed = await listOpportunities({ projectId: target.projectId });
   const live = listed.filter((one) => LIVE.has(one.state) && !one.duplicateOfId && one.currency === target.currency && (!input.onlyOpportunityIds || input.onlyOpportunityIds.includes(one.id)));
+  // The priced further records of each offering, read once: their prices contest the survivor's (`modelOpportunity`).
+  const twinsOf = new Map<string, CashOpportunity[]>();
+  for (const one of listed) {
+    if (!one.duplicateOfId || one.priceCents === null || one.priceCents <= 0 || one.state === 'ARCHIVED' || one.state === 'DECLINED') continue;
+    twinsOf.set(one.duplicateOfId, [...(twinsOf.get(one.duplicateOfId) ?? []), one]);
+  }
   /*
    * An opening stopped while this goal ran (archived — a buyer withdrew, a person
    * stopped it — or declined) is no longer planned, but the reading still says
@@ -3116,7 +3142,8 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
       excluded.push({ opportunityId: opportunity.id, title: opportunity.title, reason: `closed on ${opportunity.expiresAt.slice(0, 10)}` });
       continue;
     }
-    const modelled = await modelOpportunity(opportunity, 0, tier, target.currency, lessons, knowledge, input.now ?? new Date(), target.daysLeft, input.delivers ?? []);
+    const twinPrices = (twinsOf.get(opportunity.id) ?? []).filter((one) => one.currency === opportunity.currency).map((one) => one.priceCents! / 100);
+    const modelled = await modelOpportunity(opportunity, 0, tier, target.currency, lessons, knowledge, input.now ?? new Date(), target.daysLeft, input.delivers ?? [], twinPrices);
     trace(`modelled ${opportunity.id}`);
     if ('reason' in modelled) {
       excluded.push({ opportunityId: opportunity.id, title: opportunity.title, reason: modelled.reason });

@@ -22,7 +22,9 @@
 
 import {
   listNeeds,
+  listOpportunities,
   markOpportunityDuplicate,
+  markOpportunitySameOffering,
   openingsWithSourceUrl,
   releaseDuplicatesOfArchived,
   setOpportunityExpiryIfUnset,
@@ -31,6 +33,7 @@ import { recordCashEvent } from '../../repos/cashMode.ts';
 import { closeNeed } from './needs.ts';
 import type { CashOpportunity, OpportunitySignal } from '../../domain/types.ts';
 import { OPENING_FAMILY } from '../../domain/opportunitySignals.ts';
+import { canonical } from '../goals/planSet.ts';
 
 const BRAIN = 'BRAIN';
 
@@ -216,6 +219,12 @@ export async function existingOpeningFor(input: {
  */
 export async function markDuplicateOpenings(projectId: string): Promise<string[]> {
   await releaseDuplicatesOfArchived(projectId);
+  const marked = await markSameDocument(projectId);
+  marked.push(...(await markSameOffering(projectId)));
+  return marked;
+}
+
+async function markSameDocument(projectId: string): Promise<string[]> {
   const groups = await identities(projectId);
   const marked: string[] = [];
   for (const group of groups.values()) {
@@ -247,6 +256,130 @@ export async function markDuplicateOpenings(projectId: string): Promise<string[]
         actorRef: 'BRAIN',
         summary: `A second record of "${survivor.title.slice(0, 80)}": same source, same kind of opening.`,
         detail: { duplicateOf: survivor.id, claimId: other.sourceClaimId },
+      });
+    }
+  }
+  return marked;
+}
+
+/* ------------------------------------------------------------------ */
+/* One offering                                                        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The words of who pays and of what they pay for, as the planner already
+ * compares them (`canonical`, planSet.ts: case, punctuation, word order,
+ * filler and plural endings removed). Null where the card does not state both,
+ * or states either in fewer than two words — "landlords" or "bookkeeping"
+ * alone names a market, not an offering.
+ */
+export function offeringTokens(card: { payer: string | null; offerScope: string | null }): { payer: string[]; offer: string[] } | null {
+  const words = (text: string | null) => (text && text.trim() ? canonical(text).split(' ').filter(Boolean) : []);
+  const payer = words(card.payer);
+  const offer = words(card.offerScope);
+  return payer.length >= 2 && offer.length >= 2 ? { payer, offer } : null;
+}
+
+function within(a: readonly string[], b: ReadonlySet<string>): boolean {
+  return a.every((w) => b.has(w));
+}
+
+/**
+ * Whether two cards state one offering: the same buyers paying for the same
+ * thing, read from the card's own `payer` and `offer_scope` columns — never
+ * its title — where one card's words for each are all among the other's
+ * ("Philadelphia landlords" within "Philadelphia rental landlords"; "lead-safe
+ * certification" within "lead-safe certification booking"). Containment
+ * rather than a similarity score: a rule a person can check from the two rows,
+ * which a narrower card always passes and a different buyer or deliverable
+ * never does. Pure.
+ */
+export function sameOffering(
+  a: { payer: string | null; offerScope: string | null; currency: string },
+  b: { payer: string | null; offerScope: string | null; currency: string },
+): boolean {
+  if (a.currency !== b.currency) return false;
+  const x = offeringTokens(a);
+  const y = offeringTokens(b);
+  if (!x || !y) return false;
+  const contained = (p: readonly string[], q: readonly string[]) => {
+    const [small, large] = p.length <= q.length ? [p, q] : [q, p];
+    return within(small, new Set(large));
+  };
+  return contained(x.payer, y.payer) && contained(x.offer, y.offer);
+}
+
+/** The groups of live, unlinked openings that state one offering (`sameOffering`, closed transitively). Pure. */
+export function offeringGroups<T extends { id: string; payer: string | null; offerScope: string | null; currency: string }>(openings: readonly T[]): T[][] {
+  const read = openings.map((one) => ({ one, tokens: offeringTokens(one) })).filter((r) => r.tokens !== null);
+  // Only openings that share a card's rarest offer word can contain it or be contained by it.
+  const frequency = new Map<string, number>();
+  for (const r of read) for (const w of new Set(r.tokens!.offer)) frequency.set(w, (frequency.get(w) ?? 0) + 1);
+  const holding = new Map<string, number[]>();
+  read.forEach((r, i) => {
+    for (const w of new Set(r.tokens!.offer)) holding.set(w, [...(holding.get(w) ?? []), i]);
+  });
+  const parent = read.map((_, i) => i);
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+  read.forEach((r, i) => {
+    const rarest = [...r.tokens!.offer].sort((p, q) => (frequency.get(p)! - frequency.get(q)!) || (p < q ? -1 : 1))[0]!;
+    for (const j of holding.get(rarest) ?? []) {
+      if (j === i || root(i) === root(j)) continue;
+      if (sameOffering(r.one, read[j]!.one)) parent[root(j)] = root(i);
+    }
+  });
+  const groups = new Map<number, T[]>();
+  read.forEach((r, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), r.one]));
+  return [...groups.values()].filter((g) => g.length > 1);
+}
+
+const OFFERING_STATES = new Set(['DISCOVERED', 'EVIDENCE_CARD', 'READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+/** A record somebody has taken past its evidence card carries the offering whatever else was researched. */
+const TAKEN = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+
+/**
+ * Link every further record of one offering to the record that carries it.
+ *
+ * The document identity above cannot see this: a route Brain proposed for a
+ * goal has no source document at all, and harvests of one offering from a
+ * city dataset, a price page and a marketplace listing are three documents.
+ * Production, 2026-12-05: ten records of lead-safe certification booking for
+ * Philadelphia landlords, six of them route proposals for different goals,
+ * each researched and planned on its own figures ($25–$199 against costs of
+ * $79–$397). The survivor is the most researched; every other record keeps
+ * its row and its evidence, and its price reaches the survivor's plan as a
+ * contradiction (`modelOpportunity`'s twin prices), never silently replaced.
+ *
+ * The cost is stated: two genuinely different offers worded so that one's
+ * buyer and deliverable are all inside the other's are joined; the link is
+ * one column, recorded with both cards' words, and clearing it undoes it.
+ */
+export async function markSameOffering(projectId: string): Promise<string[]> {
+  const all = await listOpportunities({ projectId });
+  const live = all.filter((one) => OFFERING_STATES.has(one.state) && !one.duplicateOfId);
+  const marked: string[] = [];
+  for (const group of offeringGroups(live)) {
+    const ordered = group
+      .map((opportunity) => ({ opportunity, hasWork: opportunity.priceCents !== null }))
+      .sort((a, b) => Number(TAKEN.has(b.opportunity.state)) - Number(TAKEN.has(a.opportunity.state)) || survivorFirst(a, b))
+      .map((one) => one.opportunity);
+    const survivor = ordered[0]!;
+    const figures = ordered.map((one) => ({ id: one.id, price: one.priceCents === null ? null : one.priceCents / 100, payer: one.payer, offer: one.offerScope }));
+    const prices = [...new Set(figures.map((f) => f.price).filter((p): p is number => p !== null))].sort((a, b) => a - b);
+    for (const other of ordered.slice(1)) {
+      if (!(await markOpportunitySameOffering(other.id, survivor.id))) continue;
+      marked.push(other.id);
+      await withdrawOpenNeeds(projectId, other.id, survivor.id);
+      await recordCashEvent({
+        projectId,
+        opportunityId: other.id,
+        kind: 'CASH_OPPORTUNITY_DUPLICATE',
+        actorRef: 'BRAIN',
+        summary:
+          `A further record of "${survivor.title.slice(0, 80)}": the same buyers paying for the same thing ` +
+          `(${(other.payer ?? '').slice(0, 60)} · ${(other.offerScope ?? '').slice(0, 60)}).` +
+          (prices.length > 1 ? ` Its records disagree on the price (${prices.join(', ')} ${survivor.currency}); the plan reads it as contested.` : ''),
+        detail: { duplicateOf: survivor.id, basis: 'SAME_OFFERING', claimId: other.sourceClaimId, records: figures },
       });
     }
   }
