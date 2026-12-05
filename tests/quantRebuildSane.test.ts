@@ -97,6 +97,9 @@ describe('through the real card read: a total contract value is no proven price'
     expect(modelled.price.value).toBeNull();
     expect(modelled.price.provenance).toBe('UNKNOWN');
     expect(modelled.price.note).toMatch(/not a price per sale/);
+    // A total is no range for one sale either: no bound for a pathway's net to be read from.
+    expect(modelled.price.low).toBeNull();
+    expect(modelled.price.high).toBeNull();
   });
 
   it('still proves a single contract’s price on evidence', async () => {
