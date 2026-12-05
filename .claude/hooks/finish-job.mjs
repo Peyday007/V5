@@ -1061,8 +1061,10 @@ function askFaults(l, id, detail, gate, g, done, seen) {
   for (const f of findings) {
     if (f.kind === 'LANDING') {
       // A pull request from this branch is judged by the owner-request gate (§131), which holds the row while it fails.
-      if (gate()) continue;
       const named = [...new Set([...detail.matchAll(PR_REF)].map((m) => Number(m[1])))];
+      // Only the pull request the gate judged: an open PR on this branch must not carry a merge ask for another one
+      // (found in operation 2026-12-05: with #1639 open and passing, "the owner must merge PR #1640" was accepted).
+      if (gate() && named.every((n) => n === gate().pr)) continue;
       reasons.push(`LANDING ("${f.matched}"): a merge is this session's own (owner's standing order, 2026-11-01); the owner is asked to land a change only when the owner-request gate passes for this branch's open pull request (§131)${named.length ? `, and #${named.join(', #')} is not one it passed` : ', and none has'} — merge it yourself through the merge judge, or check out its branch and run \`npm run finish -- owner-gate\``);
       continue;
     }
