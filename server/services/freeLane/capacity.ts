@@ -27,7 +27,8 @@ import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { getDb } from '../../db/database.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { databasePoolReadings } from '../../db/database.ts';
-import { longestCheckoutSince, recentInfraFailures } from '../../db/infra.ts';
+import { longestCheckoutSince, recentInfraFailures, type InfraFailureObservation } from '../../db/infra.ts';
+import { OVERLOAD_KINDS } from '../../db/pressure.ts';
 import { httpCompleter, laneConfig, routeLabel, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { isRunpodSlot, runpodCallWindow, runpodLatency, RUNPOD_PREFIX } from '../cheap/runpod.ts';
 import { superviseRunpodPod } from '../cheap/runpodPod.ts';
@@ -76,7 +77,7 @@ export interface Window {
 }
 
 export interface Pressure {
-  /** Saturated: an infrastructure failure in the last minute, or a queue that cost a caller a real wait (`databaseSaturation`). */
+  /** Saturated: an overload failure (`overloadFailures`) in the last minute, or a queue that cost a caller a real wait (`databaseSaturation`). */
   db: boolean;
   /** Contended: callers waited for a connection since the last step. Holds growth; does not shrink. */
   dbContended?: boolean;
@@ -424,7 +425,7 @@ function readPressure(): Pressure {
   const pools = databasePoolReadings();
   let failures = 0;
   try {
-    failures = recentInfraFailures(new Date(now - 60_000).toISOString()).length;
+    failures = overloadFailures(recentInfraFailures(new Date(now - 60_000).toISOString()));
   } catch {
     failures = 0;
   }
@@ -443,6 +444,30 @@ function readPressure(): Pressure {
   return { db, dbContended, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
 }
 let lastPressureAt = Date.now();
+
+/**
+ * The felt failures that mean the database is not keeping up, out of every infrastructure
+ * failure this process felt. Pure.
+ *
+ * `pressure.db` — the only input that writes "Brain database saturated" — is true on any one of
+ * three readings (`databaseSaturation`): a felt failure in the last minute, a full queue that cost
+ * a caller a real wait, or a workload checkout that waited five seconds. The first read the raw
+ * count of `recentInfraFailures`, and that list records every kind `noteInfraFailure` is told
+ * about: a `CONNECTION_LOST` each time the pooler closes an idle or broken client — a steady few
+ * every two minutes in ordinary operation (`db/pressure.ts`, 2026-10-14, `d5fce97`) — and a
+ * `SLOW_ANSWER` each time an MCP sign-in or OAuth token answer arrived past a connector's budget,
+ * which is not a database reading at all. One of either inside the minute halved every model's
+ * slots, every control step, whatever the pools and the statements measured
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93: the lane held down on "Brain database
+ * saturated" with 6,275 items waiting). Brain already decided which kinds mean overload, for
+ * shedding (`OVERLOAD_KINDS`); the lane reads the same set rather than a second opinion. A pool,
+ * pooler or statement timeout, a refused client or an unavailable database still halves on one.
+ */
+export function overloadFailures(observations: readonly Pick<InfraFailureObservation, 'kind'>[]): number {
+  let n = 0;
+  for (const o of observations) if (OVERLOAD_KINDS.has(o.kind)) n += 1;
+  return n;
+}
 
 /**
  * How long a caller must have waited for a pooled connection inside one step before a
