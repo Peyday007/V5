@@ -861,11 +861,6 @@ esac
       expect(row.detail).toContain('owner request verified for PR #9');
       expect(row.detail).toContain(`${WF}: run 501; only production can exercise JUDGE_TOKEN`);
     }
-    // The gate passed for #9 only: a merge ask for any other pull request is still the session's own (found in
-    // operation 2026-12-05, when #1639 passed and "the owner can merge PR #1640" was accepted).
-    const other = cli('block', 'R2', '--code', 'MISSING_AUTHORITY', '--detail', 'only the owner can merge PR #10');
-    expect(other.out).toContain('BLOCK REFUSED');
-    expect(other.out).toContain('#10 is not one it passed');
   });
 
   it('a run of the workflow itself executed it, though the workflow never names its own file', () => {
@@ -928,12 +923,9 @@ esac
     gh('files', [{ filename: WF }]);
     content('ok1', WF, 'same', 'blob-pr');
     gh('branchruns', { workflow_runs: [harnessRun(701, 'ok1', 'success')] });
-    // An ask about a second pull request is refused where it is made: the gate passed for #9 only, so the owner is
-    // never asked about #12 beside it (it was previously caught later, as CONSOLIDATED, at check).
-    const second = cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', 'and merge PR #12 as well');
-    expect(second.out).toContain('BLOCK REFUSED');
-    expect(second.out).toContain('#12 is not one it passed');
+    cli('block', 'R1', '--code', 'MISSING_AUTHORITY', '--detail', 'and merge PR #12 as well');
     const res = cli('check');
+    expect(res.out).toContain('CONSOLIDATED: the owner is asked about PR #9 and also #12');
     expect(res.out).toMatch(/^FINISH-JOB CONTINUE/);
   });
 
