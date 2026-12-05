@@ -61,6 +61,16 @@ done
 if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" > "$work/tree.json" 2>/dev/null; then
   jq -r '.tree[].path' "$work/tree.json" > "$work/tree.txt"
   if [ "$(jq -r '.truncated' "$work/tree.json")" = true ]; then echo "::warning::the trial records tree is truncated; some claims are not read" >&2; fi
+  # The assignments each session leased (continuations/<origin>.json, scripts/engineering-trial.ts `takeLease`). A
+  # claim belongs to the origin's assignment only when it says it continued that origin AND its session leased it —
+  # the rule `unfinished()` applies; anything else a session claims is its own.
+  echo '{}' > "$work/origins.json"
+  for f in $(grep -E '^continuations/[A-Za-z0-9._-]+\.json$' "$work/tree.txt"); do
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/$f?ref=engineering-trial-records" 2>/dev/null > "$work/cont.json" || continue
+    jq -c --slurpfile k "$work/cont.json" '($k[0].origin) as $origin | if ($origin | type) != "string" then . else
+      reduce ($k[0].leases[]? | .session | select(type == "string")) as $s (.; .[$s] = (((.[$s] // []) + [$origin]) | unique)) end' \
+      "$work/origins.json" > "$work/origins.next" 2>/dev/null && mv "$work/origins.next" "$work/origins.json"
+  done
   ids=$(grep -E '^claims/[^/]+/claim\.json$' "$work/tree.txt" | cut -d/ -f2)
   if [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 500 ]; then echo "::warning::more than 500 trial claims; only 500 are read" >&2; fi
   for id in $(printf '%s\n' "$ids" | head -500); do
@@ -68,10 +78,11 @@ if gh api "repos/$repo/git/trees/engineering-trial-records?recursive=1" > "$work
     # The raw media type, so a claim over the contents API's 1 MB inline limit is still read.
     get() { grep -Fqx "claims/$id/$1" "$work/tree.txt" && gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/claims/$id/$1?ref=engineering-trial-records" 2>/dev/null || echo null; }
     get claim.json > "$work/claim.json"; get verdict.json > "$work/verdict.json"; get label.json > "$work/label.json"
-    jq -c -n --slurpfile c "$work/claim.json" --slurpfile v "$work/verdict.json" --slurpfile l "$work/label.json" '
+    jq -c -n --slurpfile c "$work/claim.json" --slurpfile v "$work/verdict.json" --slurpfile l "$work/label.json" --slurpfile o "$work/origins.json" '
       ($c[0]) as $c | ($v[0]) as $v | ($l[0]) as $l
       | select($c != null)
-      | {claimId: $c.id, sessionId: $c.sessionId, claimedAt: $c.claimedAt, claimWord: $c.word,
+      | {claimId: $c.id, sessionId: $c.sessionId, claimedAt: $c.claimedAt, claimWord: $c.word, assignment: (($c.continuation.origin // null) as $co
+           | if ($co | type) == "string" and any(($o[0][$c.sessionId] // [])[]; . == $co) then $co else $c.sessionId end),
          verdict: (if $v == null then null else {word: $v.word, at: $v.at, illegitimateBlocks: ([($v.blockers // [])[] | select(.legitimate == false)] | length)} end),
          label: (if $l == null then null else {label: $l.label, at: $l.at} end),
          ownerAt: [(if ($c.owner | type) == "array" then $c.owner else [] end)[] | objects

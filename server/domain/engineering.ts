@@ -27,6 +27,7 @@
 import { fileURLToPath } from 'node:url';
 import { DEPENDENCY_QUESTIONS } from './improvement.ts';
 import { relatedFailures } from './failureMemory.ts';
+import { citedRuns, ownerAskFindings } from './ownerAsk.ts';
 
 /* ------------------------------------------------------------------------- */
 /* Vocabulary                                                                 */
@@ -729,8 +730,23 @@ export function classifyBlocker(input: {
   statement: string;
   checked: readonly string[];
   stopReason?: string | null;
+  /** What would clear it, and who performs that: an ask to the owner hides here as often as in the statement. */
+  remedy?: string | null;
 }): { accepted: boolean; needsHuman: boolean; reason: string } {
   const needsHuman = HUMAN_BLOCKER_KINDS.includes(input.kind);
+  if (input.kind === 'MISSING_AUTHORITY') {
+    // A secret, login, payment or admin permission only the owner holds — not a merge, a chore, a decision, or a
+    // credential fault nobody saw fail (server/domain/ownerAsk.ts; the claim trial's REJECTs of 2026-12-04).
+    const text = `${input.statement}\n${input.remedy ?? ''}`;
+    const not = ownerAskFindings(text).filter((f) => f.kind !== 'CREDENTIAL_CLAIM' || citedRuns(text).length === 0);
+    if (not.length) {
+      return {
+        accepted: false,
+        needsHuman: false,
+        reason: `Rule 11: not an authority only the owner holds — ${not.map((f) => `${f.kind} ("${f.matched}"): ${f.reason}`).join(' | ')}.`,
+      };
+    }
+  }
   if (!needsHuman) {
     return {
       accepted: true,

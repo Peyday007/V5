@@ -137,6 +137,12 @@ export interface TrialRecordSummary {
   sessionId: string;
   claimedAt: string;
   claimWord: 'DONE' | 'BLOCKED';
+  /**
+   * The assignment the claim belongs to: the session that started it. A session that took an unfinished assignment
+   * over (`npm run trial -- continue`, docs/engineering-trial/CONTINUATION.md) claims on the origin's assignment, so
+   * its accepted claim corrects the origin's rejected one. Absent: the claim's own session.
+   */
+  assignment?: string;
   verdict: { word: string; at: string; illegitimateBlocks: number } | null;
   label: { label: string; at: string } | null;
   /** When each owner message the claim carried was sent; a later claim's list holds what the owner said after this one. */
@@ -671,8 +677,9 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
 /**
  * What clears each kind. The failure memory keeps one investigation per operation, so an operation is cleared only
  * when EVERY failure of it in the reading has recovered — never because one session recovered while another is
- * still open (review 6d). A session's incomplete claim recovers when a later claim of the same session was
- * accepted; its illegitimate stop recovers on a later accepted claim or a later stop the judge found legitimate. A
+ * still open (review 6d). An incomplete claim recovers when a later claim of the same assignment was accepted —
+ * by its own session or by one that continued the assignment after it (CONTINUATION.md); an illegitimate stop
+ * recovers on a later accepted claim or a later stop the judge found legitimate. A
  * revert recovers when a Deploy of the canonical branch that STARTED after the revert merged succeeded — normally the
  * revert's own Deploy, so a revert mostly adds to the repeat count rather than leaving open work. An acceptance the
  * adjudication later found NOT_MET recovers nothing (it is itself a false acceptance). A false
@@ -680,6 +687,8 @@ export function executionFailures(sources: CycleSources, to: string): ExecutionF
  * verified. The same holds for an owner who reached a deficient claim before the judge: a later accepted claim does not
  * undo that the verifier was late.
  */
+const assignmentOf = (c: TrialRecordSummary) => c.assignment ?? c.sessionId;
+
 export function executionRecoveries(sources: CycleSources, failures: readonly ExecutionFailure[], to: string): { operation: ExecutionFailureOp; at: string; detail: string }[] {
   const until = ms(to)!;
   const out: { operation: ExecutionFailureOp; at: string; detail: string }[] = [];
@@ -695,7 +704,7 @@ export function executionRecoveries(sources: CycleSources, failures: readonly Ex
     if (!failed) return null;
     const clears = (w: string) => w === 'ACCEPT' || (op === 'claim:stopped_without_recovery' && w === 'BLOCKED_LEGITIMATE');
     const ok = trial
-      .filter((c) => c.sessionId === failed.sessionId && c.claimedAt > failed.claimedAt && c.verdict && typeof c.verdict.at === 'string' && clears(c.verdict.word) && c.label?.label !== 'NOT_MET' && (ms(c.verdict.at) ?? Infinity) <= until)
+      .filter((c) => assignmentOf(c) === assignmentOf(failed) && c.claimedAt > failed.claimedAt && c.verdict && typeof c.verdict.at === 'string' && clears(c.verdict.word) && c.label?.label !== 'NOT_MET' && (ms(c.verdict.at) ?? Infinity) <= until)
       .sort((a, b) => a.verdict!.at.localeCompare(b.verdict!.at))[0];
     return ok ? { at: ok.verdict!.at, detail: `session ${ok.sessionId}'s later claim ${ok.claimId} was judged ${ok.verdict!.word}` } : null;
   };
