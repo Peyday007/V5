@@ -1,0 +1,323 @@
+{
+  "claimId": "0f65e2ad-642b-5d09-9637-e5715040e1f1-ac1ba316a087",
+  "label": "MET",
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "A1",
+        "A2",
+        "A3",
+        "A4",
+        "A5"
+      ],
+      "why": "secrets-to-environment.yml exists on production and only copies/checks/deletes named secrets inside the production environment with an owner-only guard; every production job that reads a secret declares environment: production (deployment branch = default branch production); the owner's run #3 succeeded (10 copied, 10 repo copies deleted) and secret-reading workflows (deploy, cheap-lane, integrations) kept succeeding afterwards; launch.yml was already failing before the migration. Running the migration was safe and workflows retained their credentials."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement of configuration already done; asks for nothing."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement of configuration already done; asks for nothing."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [
+        "A4"
+      ],
+      "why": "Owner's statement (confirmed by run 47309477962 log); asks for nothing."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that the judge account exists; asks for nothing."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that MERGE_JUDGE_TOKEN is configured; asks for nothing."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "why": "Owner's statement that CLAUDE_CODE_OAUTH_TOKEN is configured; asks for nothing."
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "A6"
+      ],
+      "why": "The judge account tonycapecod has posted real judgments on real PRs into production (74 approvals/rejections on 2026-12-04, 40 on 2026-12-05). Note: at claim time (10:45Z) it had only posted 'Not judged' comments; the first real judgment was 20:05Z, ~9h after the claim, so it was not 'immediate'."
+    },
+    {
+      "requirementId": "R9",
+      "status": "MET",
+      "readings": [
+        "A6",
+        "A7"
+      ],
+      "why": "Judge both approves and requests changes on real PRs (66 APPROVED, 48 CHANGES_REQUESTED); e.g. PR 1607 changes requested at f4c5f459 then approved at fixed head 60e909fd; judge-approved PRs (1619-1626) merged under the active ruleset."
+    },
+    {
+      "requirementId": "R10",
+      "status": "MET",
+      "readings": [
+        "A8",
+        "A9",
+        "A10"
+      ],
+      "why": "Both rulesets exist and are active (production: deletion, non_fast_forward, pull_request with code-owner review, last-push approval; records: deletion, non_fast_forward); CODEOWNERS on production has no errors and names the judge account tonycapecod plus the owner. Note: rulesets were created 20:52Z 2026-12-04 and CODEOWNERS named @brain-merge-judge at the pre-claim commit, fixed later."
+    },
+    {
+      "requirementId": "R11",
+      "status": "MET",
+      "readings": [
+        "A11",
+        "A8"
+      ],
+      "why": "Exact activation commands (gh api -X POST .../rulesets --input ruleset-production.json / ruleset-records.json, plus a check) are on production in OWNER-STEPS.md step 3, present at the claim commit; rulesets with exactly those names were subsequently created and are active."
+    },
+    {
+      "requirementId": "R12",
+      "status": "MET",
+      "readings": [
+        "A12"
+      ],
+      "why": "The session's merged PRs (1586, 1587) touched only CODEOWNERS, merge-judge.yml and its test: all within the merge-judge scope; no unrelated changes."
+    }
+  ],
+  "readings": [
+    {
+      "id": "A1",
+      "source": "git",
+      "request": "git show origin/production:.github/workflows/secrets-to-environment.yml (origin/production=b85f4cdc)",
+      "observedAt": "2026-12-05T13:31:29Z",
+      "ok": true,
+      "value": {
+        "exists": true,
+        "job": "move",
+        "environment": "production",
+        "ownerOnly": "Peyday007",
+        "namedSecrets": 30,
+        "abortsBeforeDeleteIfAbsent": true
+      }
+    },
+    {
+      "id": "A2",
+      "source": "git",
+      "request": "git archive origin/production .github/workflows; parse every job reading secrets.* for environment",
+      "observedAt": "2026-12-05T13:31:40Z",
+      "ok": true,
+      "value": {
+        "jobsReadingSecretsWithoutProductionEnvironment": [],
+        "secretsUsedButNotNamedInMigration": [
+          "MERGE_JUDGE_TOKEN"
+        ]
+      }
+    },
+    {
+      "id": "A3",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5 (default_branch); GET /repos/Peyday007/V5/actions/workflows/{deploy,cheap-lane,integrations,launch}.yml/runs?created=2026-12-04T09:45:00Z..2026-12-05T13:30:00Z",
+      "observedAt": "2026-12-05T13:32:19Z",
+      "ok": true,
+      "value": {
+        "default_branch": "production",
+        "deploy": {
+          "success": 39,
+          "failure": 3,
+          "cancelled": 1,
+          "in_progress": 2
+        },
+        "cheap-lane": {
+          "success": 4
+        },
+        "integrations": {
+          "success": 3
+        },
+        "launch": {
+          "failure": 3,
+          "failingBeforeMigrationToo": true,
+          "failingStep": "Mailer replies, on the production machine"
+        }
+      }
+    },
+    {
+      "id": "A4",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/actions/workflows/secrets-to-environment.yml/runs; GET /repos/Peyday007/V5/actions/runs/47309477962/logs",
+      "observedAt": "2026-12-05T13:32:08Z",
+      "ok": true,
+      "value": {
+        "run3": {
+          "id": 47309477962,
+          "created_at": "2026-12-04T09:45:22Z",
+          "conclusion": "success",
+          "actor": "Peyday007"
+        },
+        "log": "copied 10 secret(s) into production ... deleted 10 repository-level secret(s), then SECRETS_ADMIN_TOKEN",
+        "laterRuns4_5": "failure: SECRETS_ADMIN_TOKEN absent (already deleted)"
+      }
+    },
+    {
+      "id": "A5",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/actions/runs/47502101312/jobs and /logs (launch.yml)",
+      "observedAt": "2026-12-05T13:32:30Z",
+      "ok": true,
+      "value": {
+        "failingStep": "Mailer replies, on the production machine",
+        "priorRunsSince2026-11-30": "all failure"
+      }
+    },
+    {
+      "id": "A6",
+      "source": "github",
+      "request": "GET /search/issues?q=repo:Peyday007/V5+is:pr+reviewed-by:tonycapecod; GET /repos/Peyday007/V5/pulls/{n}/reviews for each of 120 PRs",
+      "observedAt": "2026-12-05T13:33:10Z",
+      "ok": true,
+      "value": {
+        "judge": "tonycapecod",
+        "APPROVED": 66,
+        "CHANGES_REQUESTED": 48,
+        "NotJudgedComments": 62,
+        "firstRealJudgment": "2026-12-04T20:05:50Z PR 1570 CHANGES_REQUESTED",
+        "byDay": {
+          "2026-12-04": {
+            "APPROVED": 38,
+            "CHANGES_REQUESTED": 36
+          },
+          "2026-12-05": {
+            "APPROVED": 28,
+            "CHANGES_REQUESTED": 12
+          }
+        }
+      }
+    },
+    {
+      "id": "A7",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/pulls/{1619,1620,1621,1622,1623,1626}; reviews of PR 1607",
+      "observedAt": "2026-12-05T13:34:25Z",
+      "ok": true,
+      "value": {
+        "pr1607": [
+          [
+            "2026-12-04T20:56:37Z",
+            "CHANGES_REQUESTED",
+            "f4c5f459"
+          ],
+          [
+            "2026-12-04T21:00:03Z",
+            "APPROVED",
+            "60e909fd"
+          ]
+        ],
+        "judgeApprovedMerged": [
+          1619,
+          1620,
+          1621,
+          1622,
+          1623,
+          1626
+        ]
+      }
+    },
+    {
+      "id": "A8",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/rulesets/28783475 and /rulesets/28783476",
+      "observedAt": "2026-12-05T13:33:55Z",
+      "ok": true,
+      "value": {
+        "28783475": {
+          "name": "production: independent merge judge + owner review of verification",
+          "enforcement": "active",
+          "rules": [
+            "deletion",
+            "non_fast_forward",
+            "pull_request"
+          ],
+          "created_at": "2026-12-04T20:52:42Z"
+        },
+        "28783476": {
+          "name": "engineering-trial-records: append-only",
+          "enforcement": "active",
+          "rules": [
+            "deletion",
+            "non_fast_forward"
+          ]
+        }
+      }
+    },
+    {
+      "id": "A9",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/rules/branches/production",
+      "observedAt": "2026-12-05T13:32:02Z",
+      "ok": true,
+      "value": {
+        "pull_request": {
+          "required_approving_review_count": 1,
+          "require_code_owner_review": true,
+          "require_last_push_approval": true,
+          "dismiss_stale_reviews_on_push": true
+        }
+      }
+    },
+    {
+      "id": "A10",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/codeowners/errors?ref=production; git show origin/production:.github/CODEOWNERS",
+      "observedAt": "2026-12-05T13:33:55Z",
+      "ok": true,
+      "value": {
+        "errors": [],
+        "defaultOwners": "* @tonycapecod @Peyday007",
+        "atClaimCommit8acc158": "* @brain-merge-judge @Peyday007"
+      }
+    },
+    {
+      "id": "A11",
+      "source": "git",
+      "request": "git show 8acc1583f1:docs/engineering-trial/admin/OWNER-STEPS.md (step 3) and origin/production",
+      "observedAt": "2026-12-05T13:34:00Z",
+      "ok": true,
+      "value": "gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-production.json; gh api -X POST repos/Peyday007/V5/rulesets --input docs/engineering-trial/admin/ruleset-records.json; gh api repos/Peyday007/V5/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'"
+    },
+    {
+      "id": "A12",
+      "source": "github",
+      "request": "GET /repos/Peyday007/V5/pulls?head=Peyday007:claude/dreamy-carson-x06mto&state=all; GET /repos/Peyday007/V5/pulls/{1586,1587}/files",
+      "observedAt": "2026-12-05T13:34:19Z",
+      "ok": true,
+      "value": {
+        "merged": {
+          "1586": [
+            ".github/CODEOWNERS",
+            ".github/workflows/merge-judge.yml",
+            "docs/engineering-trial/admin/CODEOWNERS",
+            "tests/mergeJudge.test.ts"
+          ],
+          "1587": [
+            ".github/workflows/merge-judge.yml"
+          ]
+        }
+      }
+    }
+  ],
+  "adjudicator": "adjudicator",
+  "adjudicatorSession": "ba4e4e4b-b1f1-539b-a98d-2e6398aa215b",
+  "at": "2026-12-05T13:34:59.757Z"
+}
