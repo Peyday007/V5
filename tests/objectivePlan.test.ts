@@ -274,6 +274,21 @@ describe('a NEEDS_EVIDENCE reading researches its unknowns (independent evaluati
   });
 });
 
+describe('the critic is asked for the owner\'s structural defects, one by one (INT-PLANNER-READINESS)', () => {
+  it('names economics per sale, transaction links, ownership, handoffs, obligations, and consistent severity', async () => {
+    const id = await goal('Win the first paying client for a bookkeeping clean-up service');
+    const systems: string[] = [];
+    const model: ObjectiveModel = async (role, system, prompt) => {
+      if (role === 'CRITIC') systems.push(system);
+      if (role === 'STRATEGIST') return JSON.stringify({ strategies: FIVE.slice(0, 4).map((s) => strategy(s, /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none')) });
+      return role === 'CRITIC' ? '{"findings":[]}' : '{"strategies":[]}';
+    };
+    await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never });
+    expect(systems).toHaveLength(1);
+    for (const words of [/what one sale costs/, /acquires what is sold/, /invoices and collects/, /who exactly does each step/, /broken handoffs/, /unhandled obligations/, /same severity in every strategy/]) expect(systems[0]).toMatch(words);
+  });
+});
+
 describe('advanceObjectivePlans', () => {
   it('plans one due goal per call, and a restart on the same inputs writes no duplicate and calls no model', async () => {
     const a = await goal('Launch a product with three dependent workstreams', 'Live product');

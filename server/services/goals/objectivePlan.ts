@@ -694,9 +694,24 @@ const STRATEGIST =
   'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on one of the given source refs, ' +
   'otherwise ASSUMPTION. Answer ONLY with a JSON object.';
 
+/*
+ * The critic checks the owner's own list of critical structural defects (INT-PLANNER-READINESS), named one by one:
+ * the independent evaluation of 2026-12-05 found strategies passed with no step that buys the goods they resell
+ * (wst_b3f2), no step that takes an order or collects payment (wst_ac38), gross sales counted as the owner's payout
+ * (wst_c5fd), unhandled legal duties (wst_c5fd, wst_b3f2), and one assumption judged CRITICAL in three strategies and
+ * MINOR in the fourth, which was then chosen (wst_b3f2).
+ */
 const CRITIC =
-  'You are an adversarial reviewer. Your job is to break plans, not to improve them. For each strategy find: assumptions with no support, ' +
-  'missing dependencies between steps, timing that cannot fit the stated constraints, conflicts between the stated constraints, and anything else that would make it fail. ' +
+  'You are an adversarial reviewer. Your job is to break plans, not to improve them. For each strategy check, one by one: ' +
+  '(1) constraint drift — a step or cost that breaks a stated constraint; ' +
+  '(2) unsupported assumptions the strategy depends on; ' +
+  '(3) incomplete economics — what one sale costs (goods, supplier, subcontractor, fees) against its price, and whether gross sales are counted where the owner only earns a commission or margin; ' +
+  '(4) missing transaction links — a step that acquires what is sold, finds and contracts the buyer, delivers, invoices and collects; ' +
+  '(5) unavailable capabilities and unclear delivery ownership — who exactly does each step; ' +
+  '(6) broken handoffs — a step that needs an output no earlier step produces; ' +
+  '(7) inconsistent calculations; ' +
+  '(8) unhandled obligations — licences, disclosures, safety, refunds, warranties or regulations the offer creates; ' +
+  'and timing that cannot fit. Judge the same assumption or gap with the same severity in every strategy that has it. ' +
   'Mark a finding CRITICAL only when it makes the strategy fail as written. Answer ONLY with a JSON object.';
 
 const STRATEGY_SHAPE =
