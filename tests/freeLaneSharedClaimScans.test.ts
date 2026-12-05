@@ -22,7 +22,16 @@ import { createBin } from '../server/repos/bins.ts';
 import { claimWork, enqueueWork } from '../server/repos/workQueue.ts';
 import { workType } from '../server/services/queue/workTypes.ts';
 import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
-import { databaseSaturation, SATURATION_WAIT_MS, SLOTS_PER_DB_CONNECTION } from '../server/services/freeLane/capacity.ts';
+import {
+  costSnapshot,
+  databaseHolders,
+  databaseSaturation,
+  decideTarget,
+  SATURATION_WAIT_MS,
+  SLOTS_PER_DB_CONNECTION,
+  stepHolders,
+} from '../server/services/freeLane/capacity.ts';
+import { noteConnectionHold, noteStatement, resetInfraCounters } from '../server/db/infra.ts';
 import {
   CLAIM_READ_HOLD_MS,
   claimReadsPending,
@@ -342,5 +351,53 @@ describe('free-lane claim discovery under a wave of slots', () => {
     const ids = claims.filter((id): id is string => id !== null);
     expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+/**
+ * Review finding F3: nothing tied the production waits to any statement. `databaseSaturation` reads waits per
+ * pool, so the record of a halving said "Brain database saturated" and named nothing, and a fix had to be guessed.
+ * A saturated step now names the statements and transaction sites that held the pool during it, read from the
+ * connection reports the Postgres adapter writes (`noteStatement`, `noteConnectionHold`).
+ */
+describe('a saturated step names what held the database (finding F3)', () => {
+  const SCAN = 'SELECT work_type, COUNT(*) AS n FROM work_items WHERE state = ? GROUP BY work_type';
+  const POINT = 'SELECT * FROM work_items WHERE id = ?';
+
+  it('reproduces the recorded halving and names the statement that held the pool in that step, heaviest first', () => {
+    resetInfraCounters();
+    // Earlier steps: the scan ran before too. Only this step's share may be charged to it.
+    noteStatement(SCAN, 40, 0);
+    noteStatement(POINT, 2, 0);
+    stepHolders();
+    // The step: a wave of slots each queues the same aggregate on the workload pool, and a transaction holds one.
+    for (let i = 0; i < 16; i++) noteStatement(SCAN, 300, 1_500);
+    for (let i = 0; i < 40; i++) noteStatement(POINT, 3, 20);
+    noteConnectionHold('transaction claimWork', 900, 1_200);
+    const holders = stepHolders();
+    expect(holders[0]).toEqual({ key: `statement ${SCAN}`, count: 16, heldMs: 4_800, waitMs: 24_000 });
+    expect(holders.map((h) => h.key)).toContain('transaction claimWork');
+    expect(holders.find((h) => h.key === `statement ${POINT}`)).toMatchObject({ count: 40, heldMs: 120, waitMs: 800 });
+
+    const { db, dbContended } = databaseSaturation({ failures: 0, peakWaiting: 16, peakControlWaiting: 0, workloadMax: 8, longestWorkloadWaitMs: 1_500, longestControlWaitMs: 0 });
+    expect(db).toBe(true);
+    const calm = { lagMs: 0, cpu: 0.1 };
+    const decision = decideTarget({ target: 8, active: 8, waiting: 6_275, window: { ok: 10, content: 0, transient: 0 }, pressure: { ...calm, db, dbContended, dbHolders: holders } });
+    expect(decision.target).toBe(4);
+    expect(decision.reason.startsWith('Brain database saturated; held by statement SELECT work_type, COUNT(*)')).toBe(true);
+    expect(decision.reason).toContain('16x, 4800 ms held, 24000 ms waited');
+    // Without a measured holder the verdict reads exactly as before (SQLite records no statement costs).
+    expect(decideTarget({ target: 8, active: 8, waiting: 6_275, window: { ok: 10, content: 0, transient: 0 }, pressure: { ...calm, db: true } }).reason).toBe('Brain database saturated');
+  });
+
+  it('charges a step only its own growth, and counts an evicted-then-returned key whole', () => {
+    const r = (key: string, count: number, totalMs: number, waitTotalMs: number) => ({ key, count, totalMs, maxMs: 0, waitTotalMs, waitMaxMs: 0 });
+    const before = costSnapshot([r('A', 10, 1_000, 500), r('B', 5, 50, 0), r('C', 9, 900, 0)], []);
+    const after = costSnapshot([r('A', 12, 1_600, 2_500), r('B', 5, 50, 0), r('C', 2, 70, 30)], [r('transaction t', 1, 400, 0)]);
+    expect(databaseHolders(before, after)).toEqual([
+      { key: 'statement A', count: 2, heldMs: 600, waitMs: 2_000 },
+      { key: 'transaction t', count: 1, heldMs: 400, waitMs: 0 },
+      { key: 'statement C', count: 2, heldMs: 70, waitMs: 30 },
+    ]);
   });
 });
