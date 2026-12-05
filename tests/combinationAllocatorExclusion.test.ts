@@ -190,6 +190,14 @@ describe('production shape: the priced QUANT_PORTFOLIO candidate on coverage, wi
     expect([...allocatorExcluded(held)]).toEqual([EXCLUDED]);
   });
 
+  it('a qualified strategy that itself counts the refused leg is named as the plan counting it', () => {
+    const counting = { ...qualified, opportunityIds: [KEPT, EXCLUDED] };
+    const a = judgeAcceptance({ achieved: false, chosen: counting, portfolio: portfolio([KEPT, EXCLUDED], [{ id: EXCLUDED, limitedBy: NO_POSITIVE_TRANCHE }]), measuredChance: null, considered });
+    expect(a.candidate?.opportunityIds).toContain(EXCLUDED);
+    expect(a.shortfalls.join(' ')).toContain(`the plan counts legs the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
+    expect(a.status).not.toBe('ACCEPTED');
+  });
+
   it('a priced combination read before the engine excluded the leg is not held, and nothing counts the leg', () => {
     const a = read();
     expect(a.candidate?.opportunityIds ?? []).not.toContain(EXCLUDED);

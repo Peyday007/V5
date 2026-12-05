@@ -681,7 +681,8 @@ const valueOf = (m: ModelInput | null | undefined): number | null => (m ? (m.val
 /** A card's preface that says the fulfiller is a tool somebody operates, not a supplier who does the work. */
 const TOOL_PREFACE = /^\s*(?:an?\s+)?(?:self[- ]serve|self[- ]service|off[- ]the[- ]shelf)\s+(?:tool|platform|service|app|product)\b[^:]{0,80}:\s*/i;
 /** The verb that turns a supplier's name into a sentence about it ("Klaviyo publishes a free plan …"). */
-const CLAIM_VERB = /\s(?:publishes|offers|provides|sells|charges|lists|advertises|markets|costs|delivers|runs|operates|is|are|was|has|have)\b/i;
+// Generic verbs count only before an article, so a name holding one ("Jones Is Right Printing") is not cut.
+const CLAIM_VERB = /\s(?:publishes|offers|provides|sells|charges|lists|advertises|markets|costs|delivers|operates|(?:is|are|was|has|have|runs)\s+(?:a|an|the)\s)/i;
 
 /**
  * The name of the supplier a card's fulfiller field states (glass ball 1, 2026-12-05). The field is written from a

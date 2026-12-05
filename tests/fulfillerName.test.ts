@@ -23,6 +23,11 @@ describe('fulfillerName: a supplier is named, not described', () => {
     expect(fulfillerName('Mountaineer Heating and Cooling, a 15-employee HVAC installer and servicer in northern West Virginia')).toBe('Mountaineer Heating and Cooling');
   });
 
+  it('does not cut a name that holds a generic verb', () => {
+    expect(fulfillerName('Jones Is Right Printing')).toBe('Jones Is Right Printing');
+    expect(fulfillerName('Jones Is Right Printing is a print shop in Dayton that prints and mails postcards for local businesses')).toBe('Jones Is Right Printing');
+  });
+
   it('leaves a bare name as it was', () => {
     expect(fulfillerName('Acme Translation Ltd')).toBe('Acme Translation Ltd');
   });
