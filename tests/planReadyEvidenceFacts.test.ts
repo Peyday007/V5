@@ -143,7 +143,7 @@ describe('a fresh goal goes from NEEDS_EVIDENCE to an accepted plan through the 
   });
 
   /** A qualified, repeatable play: every card fact on evidence, as a research fragment files them. */
-  async function play(title: string, priceCents: number, volume: string) {
+  async function play(title: string, priceCents: number, volume: string, offer = 'One monthly report') {
     const o = await createOpportunity({
       projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD',
       sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher', requiredCapabilities: ['PRODUCE_SPREADSHEET'],
@@ -153,7 +153,7 @@ describe('a fresh goal goes from NEEDS_EVIDENCE to an accepted plan through the 
     await fact('payer', 'Property managers');
     await fact('delivery', 'A spreadsheet Brain produces.');
     await updateOpportunity(o.id, {
-      payer: 'Property managers', price_cents: priceCents, offer_scope: 'One monthly report', reachable_channel: 'Published business email addresses',
+      payer: 'Property managers', price_cents: priceCents, offer_scope: offer, reachable_channel: 'Published business email addresses',
       buying_signal: 'Posted asking for this report', signal_observed_at: inDays(-3), peak_funding_cents: 0, human_hours: 3,
     });
     await fact('price', `$${priceCents / 100}`);
@@ -193,7 +193,7 @@ describe('a fresh goal goes from NEEDS_EVIDENCE to an accepted plan through the 
    * plan models beside it), the goal's first reading is taken, then Brain's record of finished plans
    * arrives and the next reading is taken. Both readings are persisted, as the goal tick does.
    */
-  async function journey(withSmall: boolean) {
+  async function journey(withSmall: boolean, withOther = false) {
     await proveCapabilities();
     const brainCampaign = { name: 'Brain · Agreed monthly reports', sent: 800, replies: 24, opportunities: 3, bounced: 8, brainOwned: true };
     instantlyRecord.value = {
@@ -207,6 +207,12 @@ describe('a fresh goal goes from NEEDS_EVIDENCE to an accepted plan through the 
     await insertAgreement({ projectId, opportunityId: agreed.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-e2e', recordedBy: 'PERSON', requestKey: 'agree-e2e' });
     // $4 a report to at most 200 buyers: its best case alone is under a tenth of the $10,000 that remains.
     const small = withSmall ? await play('Quarterly tenant surveys', 400, '5 property managers are listed in the town directory; each orders monthly.') : null;
+    /*
+     * A second found, executable play the portfolio may rank into `best` beside the agreed one. The planReady case
+     * used to get its "other" members from constructed estimates, which state no channel and no fulfiller. Since glass
+     * balls M3 (2026-12-05) those are admitted to no combination.
+     */
+    if (withOther) await play('Monthly vendor audits', 60_000, '300 property managers are listed in the state directory; each orders monthly.', 'One monthly vendor insurance audit');
     const id = await goal(1_000_000);
 
     // 1. A fresh goal's first reading: a complete chain, but no defensible probability yet.
@@ -251,7 +257,7 @@ describe('a fresh goal goes from NEEDS_EVIDENCE to an accepted plan through the 
   }, 180_000);
 
   it('planReady: the accepted plan is judged on its own openings, not on the combination the portfolio ranked best', async () => {
-    const { id, agreed, second } = await journey(false);
+    const { id, agreed, second } = await journey(false, true);
     const accepted = second.acceptance.accepted!.opportunityIds;
     // The production shape the defect lived in: the portfolio ranked another combination best.
     const bestIds = (second.portfolio?.best?.members ?? []).map((m) => m.opportunityId);
