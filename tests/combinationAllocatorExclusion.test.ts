@@ -91,10 +91,11 @@ describe('judgeAcceptance: a combination member the allocator excluded is broken
       measuredChance: null,
       considered,
     });
-    expect(a.candidate?.opportunityIds ?? []).not.toContain(EXCLUDED);
-    expect(a.candidate?.source).toBe('STRATEGY');
-    expect(a.status).not.toBe('ACCEPTED');
-    expect(a.shortfalls.join(' ')).toContain('which the plan does not hold');
+    expect(a.candidate).toMatchObject({ source: 'STRATEGY', opportunityIds: [KEPT], label: 'Only: the kept opening' });
+    expect(a.status).toBe('CANDIDATE_ONLY');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+    expect(a.shortfalls).toContain(`the best combination counts legs, which the plan does not hold, the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
+    expect(a.shortfalls.join(' ')).toMatch(/coverage of assumed inputs/);
   });
 
   it('holds the engine\'s eligible combination when the best one counts the refused leg', () => {
@@ -106,9 +107,10 @@ describe('judgeAcceptance: a combination member the allocator excluded is broken
       measuredChance: null,
       considered,
     });
-    expect(a.candidate?.source).toBe('QUANT_PORTFOLIO');
-    expect(a.candidate?.opportunityIds).toEqual([KEPT]);
-    expect(a.status).not.toBe('ACCEPTED');
+    expect(a.candidate).toMatchObject({ source: 'QUANT_PORTFOLIO', opportunityIds: [KEPT], reach: 0.6 });
+    expect(a.candidate?.unsupported ?? []).not.toContain(EXCLUDED);
+    expect(a.status).toBe('CANDIDATE_ONLY');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
   });
 
   it('names the exclusion as the evidenced combination\'s shortfall', () => {
@@ -200,14 +202,16 @@ describe('production shape: the priced QUANT_PORTFOLIO candidate on coverage, wi
 
   it('a priced combination read before the engine excluded the leg is not held, and nothing counts the leg', () => {
     const a = read();
-    expect(a.candidate?.opportunityIds ?? []).not.toContain(EXCLUDED);
-    expect(a.shortfalls.join(' ')).toContain(`${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
-    expect(a.status).not.toBe('ACCEPTED');
+    // The engine's priced combination counts the refused leg (read before the engine excluded it), so nothing is held.
+    expect(a.candidate).toBeNull();
+    expect(a.status).toBe('NO_CANDIDATE');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+    expect(a.shortfalls).toContain(`the best combination counts legs, which the plan does not hold, the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
   });
 
   it('every leg reading of the plan reads the exclusion (legsOf)', () => {
     const legs = legsOf([OTHER, EXCLUDED], pathways.pathways, held);
-    expect(legs?.find((l) => l.opportunityId === EXCLUDED)).toMatchObject({ supported: false, lacks: ['POSITIVE_VALUE'] });
+    expect(legs?.find((l) => l.opportunityId === EXCLUDED)).toMatchObject({ supported: false, lacks: ['POSITIVE_VALUE'], permissions: ['CONTACT_BUYER'] });
     expect(legsOf([EXCLUDED], pathways.pathways, { demand: [] })?.[0]?.supported).toBe(true);
   });
 });

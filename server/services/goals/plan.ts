@@ -84,6 +84,7 @@ import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, comp
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
+import { allocatorExcluded } from './allocationReading.ts';
 import { achievedFrom, readTarget, type TargetReading } from './target.ts';
 import { constructedShare, executionFrame, MAX_LIVE_GOAL_ROUNDS, openConstructedRound, openGoalDiscovery, roundsStillResearching, staleUnlaunchedRounds } from '../cash/discovery.ts';
 import { constructArrangements, lastConstructionReport, nextInputQuestion, type ConstructedArrangement } from '../cash/construct.ts';
@@ -1703,20 +1704,7 @@ export function withoutUntransactableReach(
   return { ...candidate, reach: null, reachBasis: null, untransactableReach: candidate.reach, unsupported: [...new Set([...(candidate.unsupported ?? []), ...broken])] };
 }
 
-/**
- * The openings the portfolio's own marginal allocation excluded on value (`quant/allocation.ts`): run at no level,
- * because no tranche of theirs has positive pessimistic value. Read from the allocation summary the portfolio carries
- * (`allocationSummary`'s `notRun`); a portfolio without one excludes nothing. Pure.
- */
-export function allocatorExcluded(portfolio: Partial<Pick<GoalPortfolio, 'allocation'>> | null | undefined): Set<string> {
-  const notRun = (portfolio?.allocation as { notRun?: unknown } | null | undefined)?.notRun;
-  if (!Array.isArray(notRun)) return new Set();
-  return new Set(
-    notRun
-      .filter((one): one is { id: string; limitedBy: string } => !!one && typeof one === 'object' && typeof (one as { id?: unknown }).id === 'string' && (one as { limitedBy?: unknown }).limitedBy === NO_POSITIVE_TRANCHE)
-      .map((one) => one.id),
-  );
-}
+export { allocatorExcluded };
 
 /** The one named blocker of legs that lack nothing structural: the permissions and providers they wait on. Pure. */
 export function permissionBlocker(legs: readonly LegFeasibility[] | null): string | null {
