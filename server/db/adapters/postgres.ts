@@ -681,7 +681,10 @@ export class PostgresAdapter implements Database {
       timeoutMs: this.#connectionTimeoutMs,
     });
     return {
-      workload: read(this.#pool, this.#workloadCeiling()),
+      // The configured ceiling, not the transient one: the free lane sizes its slots from
+      // this number (`slotShare`), and a budget that moved with every contended checkout
+      // would resize the lane on the burst it exists to absorb.
+      workload: read(this.#pool, this.#max),
       control: this.#controlPool ? read(this.#controlPool, this.#controlMax) : null,
     };
   }
