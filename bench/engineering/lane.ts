@@ -145,22 +145,26 @@ export function guardLane(
   const state = { consecutive: 0, open: !resolved.ok, openReason: resolved.ok ? null : `lane unavailable: ${resolved.reason}`, sent: 0, skipped: 0 };
   if (state.open) log(`ENGINEERING-LANE ${JSON.stringify({ lane: resolved.lane, breaker: 'OPEN', reason: state.openReason, note: 'no call is sent to this lane in this run' })}`);
 
-  async function call(deadlineAt: number, messages: Parameters<ChatFn>[0], tools?: unknown[], maxTokens?: number, toolChoice?: string): Promise<ChatResult> {
+  // A deadline is passed once its own timer has fired, whatever the clock says: a timer may fire a
+  // millisecond before Date.now() reaches the instant it was set for (CI, 2026-12-05: a scope's second
+  // call saw 1 ms "remaining" after the first call's deadline had already fired, and sent a call).
+  type Deadline = { at: number; passed: boolean };
+  async function call(deadline: Deadline, messages: Parameters<ChatFn>[0], tools?: unknown[], maxTokens?: number, toolChoice?: string): Promise<ChatResult> {
     if (state.open) {
       state.skipped += 1;
       return failed(`lane ${resolved.lane} circuit open: ${state.openReason}`);
     }
     const started = now();
-    const remaining = deadlineAt - started;
+    const remaining = deadline.at - started;
     let result: ChatResult;
-    if (remaining <= 0) result = failed('deadline exceeded before the call was sent');
+    if (deadline.passed || remaining <= 0) result = failed('deadline exceeded before the call was sent');
     else {
       state.sent += 1;
       const ctrl = new AbortController();
       const message = `deadline exceeded: no answer within ${Math.round(remaining / 1000)} s`;
       const timer = setTimeout(() => ctrl.abort(new Error(message)), remaining);
       const bounded: Fetch = (input, init) => fetchImpl(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, ctrl.signal]) : ctrl.signal });
-      const expired = new Promise<ChatResult>((resolve) => ctrl.signal.addEventListener('abort', () => resolve(failed(message, now() - started)), { once: true }));
+      const expired = new Promise<ChatResult>((resolve) => ctrl.signal.addEventListener('abort', () => { deadline.passed = true; resolve(failed(message, now() - started)); }, { once: true }));
       try {
         result = await Promise.race([chatFor(resolved.endpoint, bounded, remaining)(messages, tools, maxTokens, toolChoice), expired]);
       } finally {
@@ -178,10 +182,10 @@ export function guardLane(
   }
 
   return {
-    chat: (messages, tools, maxTokens, toolChoice) => call(now() + opts.callDeadlineMs, messages, tools, maxTokens, toolChoice),
+    chat: (messages, tools, maxTokens, toolChoice) => call({ at: now() + opts.callDeadlineMs, passed: false }, messages, tools, maxTokens, toolChoice),
     scope(deadlineMs) {
-      const deadlineAt = now() + deadlineMs;
-      return (messages, tools, maxTokens, toolChoice) => call(deadlineAt, messages, tools, maxTokens, toolChoice);
+      const deadline: Deadline = { at: now() + deadlineMs, passed: false };
+      return (messages, tools, maxTokens, toolChoice) => call(deadline, messages, tools, maxTokens, toolChoice);
     },
     get open() { return state.open; },
     get openReason() { return state.openReason; },
