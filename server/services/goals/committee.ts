@@ -232,7 +232,7 @@ export interface CommitteeLeg {
   opportunityId: string;
   /** Counted by the plan (accepted or candidate), or only presented in a figure a person reads. */
   scope: 'COUNTED' | 'PRESENTED';
-  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> | null;
+  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'population' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'conversion'>> | null;
   demand: Pick<DemandEstimate, 'deals' | 'price' | 'unestablished' | 'capitalAtStart' | 'repeatable'> | null;
 }
 
@@ -579,7 +579,23 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
       const priceHigh = priceOk ? (num(p.revenuePerDeal.high) ?? num(p.revenuePerDeal.value) ?? 0) : 0;
       const costLow = num(p.fulfilmentCost.low) ?? num(p.fulfilmentCost.value) ?? 0;
       // One deal needs its buyer; a second needs evidence of the volume (§116).
-      const deals = EVIDENCED(p.volume) && !has(leg, 'ONE_PAYER_REPEATS') ? Math.max(1, num(p.volume.high) ?? num(p.volume.value) ?? 1) : EVIDENCED(p.buyer) ? 1 : 0;
+      const oneBuyer = EVIDENCED(p.buyer) ? 1 : 0;
+      const volumeHigh = Math.max(1, num(p.volume.high) ?? num(p.volume.value) ?? 1);
+      /*
+       * A volume read from a count of buyers (a list, a register, a census: `population`) proves the buyers exist,
+       * never that they buy (glass balls M1, 2026-12-05: "12 reachable buyers" rebuilt as 12 proven deals, and the
+       * owner's proxy passed the plan on it). Its proven deals are its buyers × a measured conversion at its
+       * favourable end; with no measured conversion only the one deal its buyer proves.
+       */
+      const population = num(p.population ?? null);
+      const conversionHigh = p.conversion && EVIDENCED(p.conversion) ? (num(p.conversion.high) ?? num(p.conversion.value)) : null;
+      const deals = !EVIDENCED(p.volume) || has(leg, 'ONE_PAYER_REPEATS')
+        ? oneBuyer
+        : population === null
+          ? volumeHigh
+          : conversionHigh === null
+            ? oneBuyer
+            : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(Math.min(population, volumeHigh) * conversionHigh)));
       const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
       return { opportunityId: leg.opportunityId, deals, net, amount: deals * net };
     });

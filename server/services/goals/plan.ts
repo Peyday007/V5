@@ -81,6 +81,7 @@ import { composeBuyerMessage } from '../cash/outreach.ts';
 import { evidenceCard } from '../cash/card.ts';
 import { agreedToward, costedDeals, costPerDeal, countsNet, perDealToward } from '../cash/towardTarget.ts';
 import { ARRANGEMENT_ID_PREFIX, isArrangementId, bestCaseReach, buyersLeft, composeGoalModel, estimatedFromArrangement, inventedDesigner, planTrace, dealsForGoal, dealsFromOffers, measuredClose, priceSupported, volumeEstablished, wilson, type ModelInput, type ModelledOpportunity, type PriceVariable } from '../cash/goalScenario.ts';
+import { contactsWithin } from '../cash/volume.ts';
 import { grounded, requiredProbabilityOf, type ContractTerms, type FinancialAcceptance, type PlanRevisionInput, type QuantitativeInference } from '../../domain/sessionPlanning.ts';
 import { cachedCashKnowledge } from '../quant/knowledge.ts';
 import { NO_POSITIVE_TRANCHE } from '../quant/allocation.ts';
@@ -1506,7 +1507,9 @@ export function conservative(
     const taking = deals > 0 && volume > 0;
     if (taking && (close === null || price === null)) return none;
     // A measured rate wins at most its share of the prospects the market holds (`prospectsAsked`).
-    const reachable = one.prospects !== null && one.prospects !== undefined && conversion.state === 'HISTORICAL' ? Math.min(deals, one.prospects) : deals;
+    // A counted market's buyers bound who can be offered at all (`contactsWithin`), whatever the conversion's state.
+    const offered = contactsWithin(one, deals);
+    const reachable = one.prospects !== null && one.prospects !== undefined && conversion.state === 'HISTORICAL' ? Math.min(offered, one.prospects) : offered;
     const won = taking ? Math.min(reachable * close!, volume) : 0;
     // Under the owner's ceiling the lots are recycled, and only those that settle in time count (`lotsUnderCeiling`); agreed lots run first.
     const ceiling = target.capitalCeilingCents === null || target.capitalCeilingCents === undefined ? null : target.capitalCeilingCents / 100;

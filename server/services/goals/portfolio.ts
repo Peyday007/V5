@@ -43,6 +43,7 @@ import { cachedCashKnowledge, type CashKnowledge } from '../quant/knowledge.ts';
 import { acquireMarketHistory, historyEvidence, type MarketHistory } from '../quant/history.ts';
 import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
 import { costedDeals } from '../cash/towardTarget.ts';
+import { contactsWithin } from '../cash/volume.ts';
 import { AFTER_DELIVERY_TERMS, modelledTiming, PREPAID_TERMS } from '../cash/paymentTiming.ts';
 import { MIN_SHARE_WORTH_RESEARCHING } from './materiality.ts';
 import { assessOutreachRecord, type EvidenceAssessment, type OutreachCampaignRecord } from './evidenceAuthority.ts';
@@ -928,7 +929,7 @@ const drawn = (x: ModelInput) => [x.value, x.low, x.high, x.distribution ?? null
  */
 export function demandWorlds(one: PlannedOpening, share: number, daysLeft: number, contactsPerDay: ModelInput, worlds: number, seed: number): Worlds {
   const key = JSON.stringify([
-    one.index, one.repeatable, one.agreedValue, one.deposit ?? null, one.opportunity.paymentTerms ?? null, one.stakeDeals ?? null, one.fixedContactDays ?? null,
+    one.index, one.repeatable, one.agreedValue, one.deposit ?? null, one.opportunity.paymentTerms ?? null, one.stakeDeals ?? null, one.fixedContactDays ?? null, one.population ?? null,
     drawn(one.price), drawn(one.daysToCash), drawn(one.respond), drawn(one.close), drawn(one.directCost), drawn(one.volume),
     share, daysLeft, drawn(contactsPerDay), worlds, seed,
   ]);
@@ -1002,7 +1003,8 @@ function drawDemandWorlds(one: PlannedOpening, share: number, daysLeft: number, 
       // With a deposit, a sale made later still pays its deposit in time; its balance does not.
       earlyDays = deposit ? Math.min(days, deposit.days) : 0;
       const depositDays = deposit ? Math.max(0, daysLeft - earlyDays) : sellingDays;
-      contacted = Math.floor(Math.max(0, draw.perDay()) * share * depositDays);
+      // A counted market holds only so many buyers to ask (`contactsWithin`): its deals are a share of them, never all of them.
+      contacted = contactsWithin(one, Math.floor(Math.max(0, draw.perDay()) * share * depositDays));
       volume = Math.max(0, Math.floor(draw.volume()));
       /*
        * Who replies and who buys are counted on the world's own streams (common
