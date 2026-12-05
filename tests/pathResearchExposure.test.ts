@@ -15,7 +15,7 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
-import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
+import { cashEventsOfKind, cashEventsOfKindInProject, getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
@@ -43,6 +43,8 @@ import { COLUMN, applyResearchAnswers, figureFor } from '../server/services/cash
 import { evidenceCard, fieldOwner } from '../server/services/cash/card.ts';
 import type { CashOpportunity } from '../server/domain/types.ts';
 import type { PlanReading } from '../server/services/goals/plan.ts';
+import { exposureQuestionUnanswerable, reconcileDiscoverableGaps, startNeedWork } from '../server/services/cash/operate.ts';
+import { QUESTION_SKIPPED_EVENT } from '../server/services/cash/screenMetrics.ts';
 
 /**
  * Fields whose answer is a card fact the plan reads directly (goalScenario, revisionForecast) rather than a column.
@@ -430,5 +432,158 @@ describe('the exposure ask admits a sourced zero, and is the question the need c
       expect(figureFor('exposure', answer, 'USD')).toBe(0);
     }
     expect(figureFor('exposure', 'CAD 0 — no entry fee for puzzle submissions.', 'CAD')).toBe(0);
+  });
+});
+
+/**
+ * Review finding F3 (field-exposure): `exposureQuestionUnanswerable` and what it drives were untested. The five recorded
+ * failure texts are the openings' facts exactly as the objective quotes them (each cut where the record cuts it, with
+ * the "→ State the maximum cash out …" path removed); the rule must withdraw their exposure question and never answer
+ * it, keep the question wherever money goes out first, and refuse to launch research on one already open.
+ */
+describe('an exposure question the opening’s own fact rules out is withdrawn, never answered (F3)', () => {
+  const RECORDED = {
+    bardel: 'Bardel Entertainment itself (Vancouver) is the named payer/employer for the Traditional 2D Animator (Hand drawn) role in its 2D Animation departm',
+    github: 'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers; submissions go through HackerOne (hackerone.com/github). ',
+    puzzles: "Not closed (Ohio, this opening): no closing date, expiry or listing-status end is published for puzzle submissions. The Writers page says 'it's N",
+    sharedServices: 'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole org',
+    gpo: 'The United States has over 600 active group purchasing organizations.',
+  } as const;
+  /** The opening the objective names as blocked: a contractor, where money plausibly goes out first. Its question stays. */
+  const VERTICAL = 'Vertical Mechanical Group is a top-rated commercial mechanical construction, repositioning, and service firm in Washington DC, Maryland, and Virg';
+  const rule = (title: string, peakFundingCents: number | null = null) => exposureQuestionUnanswerable({ title, peakFundingCents });
+
+  it('withdraws each of the five recorded classes, naming why', () => {
+    for (const title of [RECORDED.bardel, RECORDED.github, RECORDED.puzzles]) {
+      expect(rule(title), title).toMatch(/pays for work done/);
+    }
+    for (const title of [RECORDED.sharedServices, RECORDED.gpo]) {
+      expect(rule(title), title).toMatch(/definition or a market statistic/);
+    }
+  });
+
+  it('keeps the question on the named contractor and on an opening with no recognisable class', () => {
+    expect(rule(VERTICAL)).toBeNull();
+    expect(rule('Commercial mechanical service contracts')).toBeNull();
+    expect(rule('')).toBeNull();
+  });
+
+  it('keeps the question wherever the fact also names money going out first (the MONEY_GOES_OUT carve-out)', () => {
+    for (const title of [
+      'Puzzle submissions are accepted, with a $25 entry fee per puzzle',
+      'The employer requires contractors to supply their own equipment',
+      'Bug bounty researchers must post a refundable deposit before testing',
+      'The United States has over 600 active wholesale inventory buyers.',
+      'Shared services is the consolidation of procurement across departments',
+      'A salaried role that is paid only after a 90-day retention period',
+    ]) {
+      expect(rule(title), title).toBeNull();
+    }
+  });
+
+  it('reads the definition and bare-statistic forms, and keeps a statistic that names a payer or buyer spend', () => {
+    expect(rule('Revenue cycle management refers to the financial process hospitals use')).not.toBeNull();
+    expect(rule('Facility management is defined as the coordination of space and people')).not.toBeNull();
+    expect(rule('There are over 30,000 dental practices in Texas.')).not.toBeNull();
+    expect(rule('Germany has about 3.5 million small businesses.')).not.toBeNull();
+    // A statistic about who pays, or about buyer spend, is a transaction: its exposure may be a figure to find.
+    expect(rule('The United States has over 600 hospitals that outsource coding.')).toBeNull();
+    expect(rule('There are about 400 agencies hiring freelance translators.')).toBeNull();
+    // Not a statistic at the start of the sentence, not a definition: kept.
+    expect(rule('A contractor in Ohio has 600 open service tickets.')).toBeNull();
+  });
+
+  it('never overrides an exposure the card already holds', () => {
+    for (const title of Object.values(RECORDED)) {
+      expect(rule(title, 0), title).toBeNull();
+      expect(rule(title, 12_500_00), title).toBeNull();
+    }
+  });
+
+  describe('through the gap pass and the launch', () => {
+    const CARD_TASK = 'State the maximum cash out before the money is usable.';
+    let projectId = '';
+    let userId = '';
+    let cashModeId = '';
+
+    beforeEach(async () => {
+      projectId = (await freshProject()).project.id;
+      userId = (await createUser({ email: `exr-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+      expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+      cashModeId = (await getCashMode(projectId))!.id;
+    });
+
+    /** An opening as discovery creates it; `captured` gives it a capture mechanism so it reads above SIGNAL and is asked its exposure. */
+    async function opening(title: string, captured = false): Promise<string> {
+      const id = (await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' })).id;
+      if (captured) await recordCardFact({ projectId, opportunityId: id, field: 'captureMechanism', kind: 'EVIDENCE', value: 'They pay us for the work, reached by email.', claimId: `clm_cap_${id}`, decidedBy: 'BRAIN' });
+      return id;
+    }
+
+    /** An exposure question raised before the rule existed: the card's words, under the shared key and blocker. */
+    async function openExposureQuestion(id: string) {
+      const need = await raiseNeed({ projectId, opportunityId: id, actorRef: 'BRAIN', blockedAction: `Exposure for "${id}"`, whyItMatters: 'Raised before the rule.', recommendedPath: CARD_TASK, setupEffort: 'One bounded look.', nextStep: CARD_TASK, completionCondition: 'The exposure is recorded on this card.', blocksState: 'EXECUTING', requestKey: questionKey(id, 'exposure'), blockerKey: parseBlockerKey('FIELD:exposure') });
+      if (!need.ok) throw new Error(need.reason);
+      return need.value;
+    }
+
+    const exposureNeedsIn = async (state: 'OPEN' | 'WITHDRAWN' | 'RESOLVED') => (await listNeeds({ projectId, states: [state] })).filter((n) => n.blockerKey === 'FIELD:exposure');
+    const exposureSkips = async () => (await cashEventsOfKindInProject(projectId, QUESTION_SKIPPED_EVENT)).filter((e) => (e.detail as { field?: string }).field === 'exposure');
+
+    it('withdraws an open exposure question on each recorded class and resolves nothing; the exposure stays unread', async () => {
+      const ids = await Promise.all(Object.values(RECORDED).map((title) => opening(title)));
+      for (const id of ids) await openExposureQuestion(id);
+
+      const gaps = await reconcileDiscoverableGaps(projectId);
+      expect(gaps.filter((g) => g.field === 'exposure')).toEqual([]);
+      const withdrawn = await exposureNeedsIn('WITHDRAWN');
+      expect(withdrawn.map((n) => n.opportunityId).sort()).toEqual([...ids].sort());
+      for (const need of withdrawn) expect(need.resolution).toMatch(/^Not researched: .*Nothing was established, so this is withdrawn rather than resolved\.$/);
+      expect(await exposureNeedsIn('RESOLVED')).toEqual([]);
+      expect(await exposureNeedsIn('OPEN')).toEqual([]);
+      for (const id of ids) expect((await getOpportunity(id))!.peakFundingCents).toBeNull();
+    });
+
+    it('leaves the contractor’s and a carve-out opening’s exposure question open', async () => {
+      const vertical = await opening(VERTICAL);
+      const fee = await opening('Puzzle submissions are accepted, with a $25 entry fee per puzzle');
+      await openExposureQuestion(vertical);
+      await openExposureQuestion(fee);
+      await reconcileDiscoverableGaps(projectId);
+      expect((await exposureNeedsIn('OPEN')).map((n) => n.opportunityId).sort()).toEqual([vertical, fee].sort());
+      expect(await exposureNeedsIn('WITHDRAWN')).toEqual([]);
+    });
+
+    it('does not raise the exposure on a ruled-out opening that would be asked it, records the skip once, and still asks it of the contractor', async () => {
+      const gpo = await opening(RECORDED.gpo, true);
+      const vertical = await opening(VERTICAL, true);
+      const gaps = await reconcileDiscoverableGaps(projectId);
+      const askedExposure = gaps.filter((g) => g.field === 'exposure').map((g) => g.opportunityId);
+      expect(askedExposure).toEqual([vertical]);
+      // The rest of the ruled-out opening's card is still asked: only the exposure is withdrawn.
+      expect(gaps.filter((g) => g.opportunityId === gpo).length).toBeGreaterThan(0);
+      const skips = await exposureSkips();
+      expect(skips.map((e) => e.opportunityId)).toEqual([gpo]);
+      expect(skips[0]!.summary).toContain('No exposure to state');
+      await reconcileDiscoverableGaps(projectId);
+      expect(await exposureSkips()).toHaveLength(1);
+    });
+
+    it('records no exposure skip on a signal, which is never asked its exposure', async () => {
+      await opening(RECORDED.gpo);
+      const gaps = await reconcileDiscoverableGaps(projectId);
+      expect(gaps.filter((g) => g.field === 'exposure')).toEqual([]);
+      expect(await exposureSkips()).toEqual([]);
+    });
+
+    it('the launch refuses research on an open exposure question the fact rules out, and not on the contractor’s', async () => {
+      const ruled = await openExposureQuestion(await opening(RECORDED.github));
+      const kept = await openExposureQuestion(await opening(VERTICAL));
+      const refused = await startNeedWork(ruled, 'RESEARCH');
+      expect(refused).toMatchObject({ kind: 'REFUSED', needId: ruled.id });
+      expect((refused as { reason: string }).reason).toMatch(/^its question has no answer to find: its payer pays for work done/);
+      const launched = await startNeedWork(kept, 'RESEARCH');
+      expect((launched as { reason?: string }).reason ?? '').not.toMatch(/no answer to find/);
+    });
   });
 });
