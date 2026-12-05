@@ -423,6 +423,12 @@ export interface TransactionPathway {
    * (`ModelledOpportunity.population`, glass balls M1). Absent for an order rate, an estimate or no count.
    */
   population?: number | null;
+  /**
+   * Written agreements already held on it, at the favourable end: how many, their value (gross) and their value less
+   * the direct cost of delivering them (net). Proven money a rebuild from proven facts counts whatever the volume says.
+   * Absent when none is held.
+   */
+  agreed?: { deals: number; gross: number; net: number } | null;
   frequency: PathFact;
   daysToCash: PathFact;
   capital: PathFact;
@@ -840,6 +846,7 @@ export function pathwayOf(
     conversion,
     volume,
     population: one.population ?? null,
+    agreed: one.agreedDeals > 0 && one.agreedValue > 0 ? { deals: one.agreedDeals, gross: one.agreedValue, net: Math.max(0, agreedToward(one, true, 'LOW'), agreedToward(one, true, 'HIGH')) } : null,
     frequency,
     daysToCash,
     capital,

@@ -232,7 +232,7 @@ export interface CommitteeLeg {
   opportunityId: string;
   /** Counted by the plan (accepted or candidate), or only presented in a figure a person reads. */
   scope: 'COUNTED' | 'PRESENTED';
-  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'population' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'conversion'>> | null;
+  pathway: Pick<TransactionPathway, 'title' | 'origin' | 'buyer' | 'channel' | 'offer' | 'fulfiller' | 'revenuePerDeal' | 'fulfilmentCost' | 'acquisitionCost' | 'volume' | 'population' | 'agreed' | 'daysToCash' | 'capital' | 'gaps' | 'contribution' | 'permissionsMissing'> & Partial<Pick<TransactionPathway, 'conversion'>> | null;
   demand: Pick<DemandEstimate, 'deals' | 'price' | 'unestablished' | 'capitalAtStart' | 'repeatable'> | null;
 }
 
@@ -597,6 +597,12 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
             ? oneBuyer
             : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(Math.min(population, volumeHigh) * conversionHigh)));
       const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
+      /*
+       * Written agreements are proven money whatever the volume says: before a population stopped reading as proven
+       * deals, a counted market's buyers × price stood in for them (an agreed $12,000 rebuilt as 400 listed buyers × $4,000).
+       */
+      const agreed = p.agreed && p.agreed.deals > 0 ? { deals: p.agreed.deals, amount: Math.max(0, metric === 'GROSS_RECEIPTS' ? p.agreed.gross : p.agreed.net) } : null;
+      if (agreed && agreed.amount > deals * net) return { opportunityId: leg.opportunityId, deals: agreed.deals, net: agreed.amount / agreed.deals, amount: agreed.amount };
       return { opportunityId: leg.opportunityId, deals, net, amount: deals * net };
     });
   return { total: byLeg.reduce((s, x) => s + x.amount, 0), byLeg };
