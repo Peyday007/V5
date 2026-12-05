@@ -424,11 +424,12 @@ export interface TransactionPathway {
    */
   population?: number | null;
   /**
-   * Written agreements already held on it, at the favourable end: how many, their value (gross) and their value less
-   * the direct cost of delivering them (net). Proven money a rebuild from proven facts counts whatever the volume says.
-   * Absent when none is held.
+   * Written agreements already held on it (`agreedProven`): how many, their value (gross), and their value less the
+   * direct cost of delivering them at the CONSERVATIVE end (net) — null when nobody established that cost, so an
+   * unknown cost never makes agreed money proven net money (invariant 39). Proven money a rebuild from proven facts
+   * counts whatever the volume says. Absent when none is held.
    */
-  agreed?: { deals: number; gross: number; net: number } | null;
+  agreed?: { deals: number; gross: number; net: number | null } | null;
   frequency: PathFact;
   daysToCash: PathFact;
   capital: PathFact;
@@ -846,7 +847,7 @@ export function pathwayOf(
     conversion,
     volume,
     population: one.population ?? null,
-    agreed: one.agreedDeals > 0 && one.agreedValue > 0 ? { deals: one.agreedDeals, gross: one.agreedValue, net: Math.max(0, agreedToward(one, true, 'LOW'), agreedToward(one, true, 'HIGH')) } : null,
+    agreed: agreedProven(one),
     frequency,
     daysToCash,
     capital,
@@ -1271,6 +1272,20 @@ export function agreedContribution(one: ModelledOpportunity, daysToCash: PathFac
     net: { p10: settles.p10 ? netHigh : 0, p50: settles.p50 ? netHigh : 0, p90: settles.p90 ? netLow : 0 },
     gross: { p10: settles.p10 ? one.agreedValue : 0, p50: settles.p50 ? one.agreedValue : 0, p90: settles.p90 ? one.agreedValue : 0 },
   };
+}
+
+/**
+ * The agreements an opening holds as proven money (`TransactionPathway.agreed`): their count, their value, and their
+ * value less their direct cost at the conservative end — the higher of the stated or justified cost (`agreedToward`
+ * 'HIGH') — or null when the cost is neither stated nor justified: a cost nobody established is unknown, and an
+ * unknown never counts in the plan's favour (invariant 39). Null when no agreement is held. Pure.
+ */
+export function agreedProven(one: Pick<ModelledOpportunity, 'agreedDeals' | 'agreedValue' | 'directCost' | 'price'>): { deals: number; gross: number; net: number | null } | null {
+  if (!(one.agreedDeals > 0) || !(one.agreedValue > 0)) return null;
+  const c = one.directCost;
+  const costKnown = (c.value !== null && c.provenance !== 'UNKNOWN') || !!c.inferred?.justified;
+  const net = costKnown ? Math.max(0, Math.min(agreedToward(one, true, 'HIGH'), agreedToward(one, true, 'LOW'))) : null;
+  return { deals: one.agreedDeals, gross: one.agreedValue, net };
 }
 
 function withAgreed(c: { p10: number; p50: number; p90: number }, a: { p10: number; p50: number; p90: number }) {

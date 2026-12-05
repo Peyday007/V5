@@ -601,7 +601,9 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
        * Written agreements are proven money whatever the volume says: before a population stopped reading as proven
        * deals, a counted market's buyers × price stood in for them (an agreed $12,000 rebuilt as 400 listed buyers × $4,000).
        */
-      const agreed = p.agreed && p.agreed.deals > 0 ? { deals: p.agreed.deals, amount: Math.max(0, metric === 'GROSS_RECEIPTS' ? p.agreed.gross : p.agreed.net) } : null;
+      // At the conservative net (`agreedProven`); an agreement whose net nobody established is no proven net money.
+      const agreedAmount = !p.agreed || !(p.agreed.deals > 0) ? null : metric === 'GROSS_RECEIPTS' ? p.agreed.gross : num(p.agreed.net);
+      const agreed = agreedAmount === null ? null : { deals: p.agreed!.deals, amount: Math.max(0, agreedAmount) };
       if (agreed && agreed.amount > deals * net) return { opportunityId: leg.opportunityId, deals: agreed.deals, net: agreed.amount / agreed.deals, amount: agreed.amount };
       return { opportunityId: leg.opportunityId, deals, net, amount: deals * net };
     });

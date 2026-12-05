@@ -29,7 +29,7 @@ import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { modelOpportunity, type ModelInput, type ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
 import { contactsWithin } from '../server/services/cash/volume.ts';
 import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
-import { pathwayOf } from '../server/services/goals/pathways.ts';
+import { agreedProven, pathwayOf } from '../server/services/goals/pathways.ts';
 import { evidencedReach } from '../server/services/goals/committee.ts';
 import { demandWorlds } from '../server/services/goals/portfolio.ts';
 import { conservative } from '../server/services/goals/plan.ts';
@@ -186,6 +186,81 @@ describe('a counted population bounds the prospects asked, never the deals', () 
     const pathway = pathwayOf(modelled, null, ctx);
     const rebuilt = evidencedReach([{ opportunityId: modelled.opportunity.id, scope: 'COUNTED', pathway, demand: null }], 'GROSS_RECEIPTS');
     expect(rebuilt.byLeg[0]!.deals).toBe(pathway.volume.high);
+  });
+});
+
+describe('agreed money in the rebuild from proven facts: counted, at the conservative net, never on an unknown cost', () => {
+  const unknownCost: ModelInput = { value: null, low: 0, high: 400, provenance: 'UNKNOWN', source: null, note: 'nobody established the cost' };
+  const justifiedCost: ModelInput = {
+    value: null, low: 100, high: 500, provenance: 'ASSUMPTION', source: null, note: 'reconstructed from comparables',
+    inferred: { tier: 'COMPARABLE', justified: true, p10: 100, p50: 300, p90: 500, observations: 3 },
+  };
+  const terms = (directCost: ModelInput) => ({ agreedDeals: 3, agreedValue: 12_000, price: fixed(4_000), directCost });
+
+  it('agreedProven holds the conservative net: the higher justified cost, never the lower', () => {
+    // 3 agreed deals of work at the p90 cost of 500: 12,000 − 1,500, never 12,000 − 300.
+    expect(agreedProven(terms(justifiedCost))).toEqual({ deals: 3, gross: 12_000, net: 10_500 });
+    expect(agreedProven(terms(fixed(200)))!.net).toBe(12_000 - 600);
+  });
+
+  it('agreedProven gives no net when nobody established the cost, and nothing when no agreement is held', () => {
+    expect(agreedProven(terms(unknownCost))).toEqual({ deals: 3, gross: 12_000, net: null });
+    expect(agreedProven({ ...terms(fixed(200)), agreedDeals: 0, agreedValue: 0 })).toBeNull();
+  });
+
+  describe('through evidencedReach, on a counted market of 400 listed buyers at $4,000', () => {
+    let projectId = '';
+    let userId = '';
+    let cashModeId = '';
+    beforeEach(async () => {
+      projectId = (await freshProject()).project.id;
+      userId = (await createUser({ email: `agreed-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+      expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+      cashModeId = (await getCashMode(projectId))!.id;
+    });
+
+    async function listed() {
+      const opp = await createOpportunity({
+        projectId, cashModeId, ownerUserId: userId, title: 'Monthly compliance report for property managers', mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD',
+        sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK', source: 'A publisher', requiredCapabilities: [],
+      });
+      const fact = (field: string, value: string) => recordCardFact({ projectId, opportunityId: opp.id, field, kind: 'EVIDENCE', value, claimId: `clm_${field}_${opp.id}`, decidedBy: 'BRAIN' });
+      await fact(CAPTURE_KEY, 'Sell the report.');
+      await updateOpportunity(opp.id, { price_cents: 400_000, offer_scope: 'One report', payer: 'Property managers' });
+      await fact('price', '$4,000');
+      await fact('buyerVolume', '400 property managers are listed in the state directory; each orders monthly.');
+      const modelled = await modelOpportunity((await getOpportunity(opp.id))!, 0, 'QUALIFIED', 'USD', [], null, new Date(), 30);
+      if ('reason' in modelled) throw new Error(modelled.reason);
+      return pathwayOf(modelled, null, { remaining: 10_000, daysLeft: 30, currency: 'USD', perArrangement: null, outreachPerDay: 300, permissionsMissing: [], now: new Date('2026-12-05T12:10:00Z'), capabilities: null });
+    }
+    const rebuild = (pathway: Awaited<ReturnType<typeof listed>>, metric: 'GROSS_RECEIPTS' | 'NET_CASH') =>
+      evidencedReach([{ opportunityId: 'cop_listed', scope: 'COUNTED', pathway, demand: null }], metric).byLeg[0]!;
+
+    it('(a) agreed money larger than what the listed buyers prove is counted, never the 400 buyers × price', async () => {
+      const pathway = await listed();
+      expect(pathway.population).toBe(400);
+      const without = rebuild(pathway, 'GROSS_RECEIPTS');
+      expect(without.amount).toBeLessThanOrEqual(4_000);
+      const read = rebuild({ ...pathway, agreed: agreedProven(terms(fixed(200))) }, 'GROSS_RECEIPTS');
+      expect(read.amount).toBe(12_000);
+      expect(read.deals).toBe(3);
+    });
+
+    it('(b) on a net target the agreed money counts at its conservative net', async () => {
+      const pathway = await listed();
+      const read = rebuild({ ...pathway, agreed: agreedProven(terms(justifiedCost)) }, 'NET_CASH');
+      expect(read.amount).toBe(10_500);
+    });
+
+    it('(c) an agreement whose net nobody established is not proven net money', async () => {
+      const pathway = await listed();
+      const base = rebuild(pathway, 'NET_CASH');
+      const read = rebuild({ ...pathway, agreed: agreedProven(terms(unknownCost)) }, 'NET_CASH');
+      expect(read.amount).toBe(base.amount);
+      expect(read.amount).toBeLessThan(12_000);
+      // An absent net reads the same way.
+      expect(rebuild({ ...pathway, agreed: { deals: 3, gross: 12_000, net: null } }, 'NET_CASH').amount).toBe(base.amount);
+    });
   });
 });
 
