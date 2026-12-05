@@ -53,6 +53,8 @@ import {
 import type { CashCardFact, CashOpportunity } from '../../domain/types.ts';
 import { nowIso } from '../../repos/util.ts';
 import { closedBy } from './closing.ts';
+import { isOneTimeCost, perDealCostFigures, readMoneyFigures } from './figures.ts';
+import { entryEvidence, readinessStage, type OpeningReadiness } from '../../domain/openingReadiness.ts';
 
 /**
  * The questions a decision actually turns on, beyond the twelve on the card.
@@ -553,4 +555,38 @@ export function derivedEconomics(card: EngineCard): DerivedFigure[] {
   }
 
   return out;
+}
+
+/**
+ * Why one deal of this opening loses money on established figures, or null (independent evaluation, 2026-12-05).
+ *
+ * The planner refuses an opening whose established direct cost is at or above its established price ("each deal loses
+ * money", `portfolio.ts`), but readiness read only payer, offer, fulfilment and payment, so the same opening was
+ * handed to planning SUPPORTED. This reads the card the way the planner reads it: the price is the card's price (a
+ * column or a price fact), else the top of an established revenue range; the cost is the highest per-deal figure of
+ * an established direct-costs entry (`perDealCostFigures`, the planner's own reading; a one-time cost is not a
+ * per-deal cost). Both must be established — a fact, evidence or a person's decision — and stated in the opening's
+ * currency; an estimate, an unknown or an unreadable figure is no reason (invariant 39). Pure.
+ */
+export function unitLoss(entries: ReadonlyArray<{ key: string; kind: string | null; value: string | null }>, currency: string | null | undefined): string | null {
+  if (!currency) return null;
+  const established = (key: string) => {
+    const e = entries.find((one) => one.key === key);
+    return e && e.value !== null && String(e.value).trim() !== '' && entryEvidence(e.kind, true) === 'ESTABLISHED' ? String(e.value) : null;
+  };
+  const top = (xs: number[]) => (xs.length ? Math.max(...xs) : null);
+  const ownPrice = established('price');
+  const range = established('revenueRange');
+  const price =
+    (ownPrice !== null ? top(readMoneyFigures(ownPrice, currency).filter((one) => !one.perUnit || one.perPeriod).map((one) => one.cents / 100)) : null) ??
+    (range !== null ? top(readMoneyFigures(range, currency).filter((one) => !one.perUnit || one.perPeriod).map((one) => one.cents / 100)) : null);
+  const costText = established('directCosts');
+  const cost = costText !== null && !isOneTimeCost(costText) ? top(perDealCostFigures(costText, currency).map((one) => one.cents / 100)) : null;
+  if (price === null || cost === null || !(price > 0) || cost < price) return null;
+  return `each deal loses money: a direct cost of ${Math.round(cost)} against a price of ${Math.round(price)}`;
+}
+
+/** An opening's readiness read off its engine card: `readinessStage` over the entries, with its unit economics. */
+export function engineCardReadiness(card: { entries: ReadonlyArray<{ key: string; kind: string | null; value: string | null }> }, currency: string | null | undefined): OpeningReadiness {
+  return readinessStage(card.entries, { losesMoney: unitLoss(card.entries, currency) });
 }
