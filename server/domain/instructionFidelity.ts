@@ -978,9 +978,12 @@ export function outcomeSubjects(intent: OwnerIntent): Set<Subject> {
  * Detroit persona goal (FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE, 2026-12-02 01:45Z) was the
  * Admin `research enforce` probe's deliberate drift purpose, not that goal's stored words — which name no score and no
  * research (tests/failureMemoryMilestoneSubject.test.ts reads them). Read only within the clause the phrase sits in.
+ *
+ * The owner a score must be attributed to before it reads as a person's aim. A world-score word alone ("review",
+ * "safety", "google") never exempts a phrase: "get the review score up" names no person, so it stays the PROGRESS
+ * milestone it was before the exemption existed — the exemption may narrow nothing the gate held without it.
  */
-const PERSONAL_OWNER = /\b(?:my|his|her|their|your|our (?:customers?|clients?|patients?|students?)'?s?)\b/;
-const WORLD_SCORE = /\b(?:credit|fico|vantage(?:score)?|review|yelp|google|rating|satisfaction|nps|sat|act|gre|gmat|lsat|mcat|gpa|exam|bar|driving|health|safety|inspection)\b/;
+const PERSONAL_OWNER = /\b(?:my|his|her|their|your)\b|\bour (?:customers?|clients?|patients?|students?)\b/;
 const RESEARCH_FOR_SOMEONE = /^[^.;]*?\bresearch (?:for|on behalf of) (?:my|his|her|their|your|a|an|the) (?:own )?(?:thesis|dissertation|paper|book|degree|class|course|client|customer|patient|student|family|lawsuit|case|article|grant|project)\b/;
 
 /** The rest of the clause after a match: a proxy's qualifier often follows it ("raise the review score of the planner suite"). */
@@ -1006,11 +1009,15 @@ const MILESTONE_PATTERNS: ReadonlyArray<{ subject: Subject; re: RegExp; personal
   // Queue or backlog clearance in any wording ("clear the research queue", "drain our backlog", "the queue reads zero"),
   // but not a business's own backlog of orders or work for customers ("clear the backlog of orders").
   { subject: 'PROGRESS', re: /\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/g },
-  // Tests, CI or a benchmark — Brain's own measures. A person's credit, exam or review score is their aim, not a proxy.
+  // Tests, CI or a benchmark — Brain's own measures. A score attributed to a person ("my credit score", "the review
+  // score for my bakery") is their aim, not a proxy; an unattributed score is a milestone whatever kind it is.
   {
     subject: 'PROGRESS',
     re: /\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/g,
-    personal: (clause, phrase, after) => /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(`${clause}${phrase}${clauseAfter(after)}`) && (PERSONAL_OWNER.test(`${clause}${phrase}`) || WORLD_SCORE.test(`${clause}${phrase}`)),
+    personal: (clause, phrase, after) => {
+      const whole = `${clause}${phrase}${clauseAfter(after)}`;
+      return /\bscore\b/.test(phrase) && !BRAIN_MEASURE.test(whole) && PERSONAL_OWNER.test(whole);
+    },
   },
   // Finishing research — unless it is someone's own research (a thesis, a client's case), which is their aim.
   { subject: 'RESEARCH_OUTCOME', re: /\b(?:finish|complete|close) (?:the )?research\b/g, personal: (_clause, phrase, after) => RESEARCH_FOR_SOMEONE.test(`${phrase}${after}`) },

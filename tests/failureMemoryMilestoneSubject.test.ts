@@ -114,6 +114,27 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(divergence?.detail).toContain('read from "clear the research queue"');
   });
 
+  it('narrows nothing the gate held before the exemption: an unattributed score is a milestone whatever kind it is', () => {
+    // Each of these read PROGRESS before the personal-aim exemption (base 0202207). A world-score word ("review",
+    // "safety", "google", "rating", "credit") names no person, so it must not turn a held proxy into no milestone.
+    const held: Array<[string, string]> = [
+      ['Get the review score up', 'get the review score'],
+      ['Raise the safety score', 'raise the safety score'],
+      ['Get the google score up', 'get the google score'],
+      ['Lift the rating score', 'lift the rating score'],
+      ['Push the credit score up', 'push the credit score'],
+      ['Get the health score up and keep going', 'get the health score'],
+    ];
+    for (const [words, phrase] of held) {
+      expect(milestoneEvidence(words), words).toEqual({ subject: 'PROGRESS', phrase });
+      expect(funnelVerdict(words).divergences.map((d) => d.code), words).toContain('OPTIMIZES_MILESTONE');
+    }
+    // The same score attributed to a person or a business they own is their aim (beside or after the phrase).
+    expect(milestoneOf('Get my review score up')).toBeNull();
+    expect(milestoneOf('Raise the review score for my bakery')).toBeNull();
+    expect(milestoneOf('Raise the safety score of our customers')).toBeNull();
+  });
+
   it('the research funnel judges the pass with the phrase it read from the goal’s words', () => {
     const src = fs.readFileSync('server/services/research/researchOperation.ts', 'utf8');
     expect(src).toContain('const milestone = milestoneEvidence(purpose);');
