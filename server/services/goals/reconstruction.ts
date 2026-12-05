@@ -236,6 +236,10 @@ export interface ReconstructionInput {
   worlds?: number;
   /** Where evaluations run (§101): a pool of threads, or inline when omitted. */
   evaluator?: Evaluator;
+  /** The selection of record's legs (`resolveSelection`): what the variable sweep reads as the plan held. */
+  held?: readonly string[] | null;
+  /** The legs whose every pathway link is supported: the only ones a sweep strategy may sell from and still be supported. */
+  executable?: readonly string[] | null;
   /** The multidirectional exploration's inputs (library, model, time); null turns it off. */
   explore?: (Pick<ExploreContext, 'library' | 'stancePrior' | 'invent' | 'design' | 'maxMs'> & { sweepMs?: number; maxVariations?: number }) | null;
 }
@@ -588,6 +592,8 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
           required: input.required,
           ...(input.levers ? { levers: input.levers } : {}),
           greedy: current,
+          ...(input.held ? { held: [...input.held] } : {}),
+          ...(input.executable ? { executable: [...input.executable] } : {}),
           ...(input.explore?.sweepMs !== undefined ? { maxMs: input.explore.sweepMs } : {}),
           ...(input.explore?.maxVariations !== undefined ? { maxVariations: input.explore.maxVariations } : {}),
         });
@@ -871,6 +877,9 @@ export interface SweepJob {
   required: number;
   levers?: readonly AcquisitionLever[];
   greedy: StrategyState;
+  /** The selection of record's legs, and the executable legs (`ReconstructionInput`). */
+  held?: string[];
+  executable?: string[];
   maxMs?: number;
   maxVariations?: number;
 }
@@ -890,6 +899,10 @@ export function sweepFor(job: SweepJob): Promise<VariableSweep> {
     required: job.required,
     contactsPerDay: currentContacts(job.portfolio, job.baseline),
     limits: job.portfolio,
+    ...(job.held ? { held: job.held } : {}),
+    ...(job.executable ? { executable: job.executable } : {}),
+    // The plan's own grading of each opening's inputs: a condition the plan holds unestablished is never SUPPORTED.
+    unestablished: new Map((job.baseline.demand ?? []).map((d) => [d.opportunityId, d.unestablished] as const)),
     ...(job.maxMs !== undefined ? { maxMs: job.maxMs } : {}),
     ...(job.maxVariations !== undefined ? { maxVariations: job.maxVariations } : {}),
   });

@@ -164,8 +164,13 @@ export interface Exploration {
   greedy: { reach: number; settledP50: number; score: number; challengedReach: number };
   /** The strongest robust direction, or null when none beat §99's plan. */
   winner: DirectionReading | null;
-  /** True when a direction replaced the strategy §99 built (a different plan, not a refinement). */
+  /** True when a direction replaced the strategy §99 built (a different plan, not a refinement) and the plan adopted it. */
   replaced: boolean;
+  /**
+   * Whether the plan adopted the reconstruction this exploration fed (`explorationAdoption`). Absent until the plan read
+   * decides; false when the search's winner is not the plan held, which then says so instead of claiming to replace it.
+   */
+  adopted?: boolean;
   /** The leaders after the last generation, strongest first. */
   leaders: DirectionReading[];
   /** Every direction evaluated, for the learning record. */
@@ -1126,6 +1131,21 @@ export async function exploreDirections(ctx: ExploreContext): Promise<Exploratio
     sweep: ctx.sweep ?? null,
     sentence: ctx.sweep ? `${sentence} Variable sweep: ${ctx.sweep.variations.toLocaleString('en-US')} variation(s) read, ${swept.length} strategy(ies) handed to the engine.` : sentence,
   };
+}
+
+/**
+ * The exploration as the plan read concluded it (M4, glass balls 2026-12-05): a winning direction "replaced §99's plan"
+ * only inside the search, and the plan then may not adopt the reconstruction (implausible, hypothetical, not executable).
+ * Production wst_5e3a read "replaced §99's plan" while the plan held was unchanged. Not adopted, the exploration says the
+ * winner is not the plan held and why, and `replaced` is false; adopted, it is unchanged but marked. Pure.
+ */
+export function explorationAdoption(e: Exploration, adopted: boolean, reason: string): Exploration {
+  if (adopted) return { ...e, adopted: true };
+  if (!e.winner) return { ...e, adopted: false };
+  const verb = e.replaced ? 'replaced' : 'improved';
+  const said = `) ${verb} §99's plan:`;
+  const instead = `) read stronger than §99's plan in the search, and is not the plan held (${reason.replace(/\s+/g, ' ').slice(0, 240)}):`;
+  return { ...e, replaced: false, adopted: false, sentence: e.sentence.includes(said) ? e.sentence.replace(said, instead) : `${e.sentence} Its winner is not the plan held (${reason.slice(0, 240)}).` };
 }
 
 function rank(rows: DirectionReading[]): DirectionReading[] {
