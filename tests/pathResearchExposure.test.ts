@@ -25,7 +25,10 @@ import { createFragments, createOrchestration, currentFragments, decideClaim, in
 import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
 import { parseBlockerKey, type Layer } from '../server/domain/types.ts';
 import { questionKey } from '../server/services/cash/conditions.ts';
-import { exposureQuestionUnanswerable } from '../server/services/cash/operate.ts';
+import { exposureQuestionUnanswerable, reconcileDiscoverableGaps, startDependentWork, startNeedWork } from '../server/services/cash/operate.ts';
+import { QUESTION_SKIPPED_EVENT } from '../server/services/cash/screenMetrics.ts';
+import { CAPTURE_KEY } from '../server/services/cash/tier.ts';
+import { cashEventsOfKindInProject } from '../server/repos/cashMode.ts';
 import {
   RESEARCH_ATTEMPT_EVENT,
   askFor,
@@ -462,5 +465,168 @@ describe('a paid-for-work opening has one answer to its exposure question, and p
     ]) {
       expect(exposureQuestionUnanswerable(opening(title))).toMatch(/definition or a market statistic/);
     }
+  });
+});
+
+/**
+ * Repair F3 (untested rule): the five recorded failure texts, verbatim, against the rule; the carve-out and both
+ * regexes at their boundary; and the withdrawal and launch refusal the rule drives through
+ * `reconcileDiscoverableGaps`, `startDependentWork` and `startNeedWork` (both via `needQuestionUnanswerable`).
+ */
+describe('the exposure-withdrawal rule, against the recorded failures and where it acts (repair F3)', () => {
+  const CARD_TASK = 'State the maximum cash out before the money is usable.';
+  const RECORDED = {
+    mechanical:
+      'Vertical Mechanical Group is a top-rated commercial mechanical construction, repositioning, and service firm in Washington DC, Maryland, and Virginia.',
+    bardel:
+      'Bardel Entertainment itself (Vancouver) is the named payer/employer for the Traditional 2D Animator (Hand drawn) role in its 2D Animation department.',
+    github:
+      'GitHub, Inc. is the payer: it runs the bug bounty program and says it pays researchers; submissions go through HackerOne (hackerone.com/github).',
+    puzzles:
+      "Not closed (Ohio, this opening): no closing date, expiry or listing-status end is published for puzzle submissions. The Writers page says 'it's N",
+    sharedServices:
+      'Shared services is the consolidation of business functions used across multiple departments into a single internal unit that serves the whole organization.',
+    gpo: 'The United States has over 600 active group purchasing organizations.',
+  };
+  const rule = (title: string, peakFundingCents: number | null = null) => exposureQuestionUnanswerable({ title, peakFundingCents });
+
+  it('withdraws exactly the two recorded texts that name no transaction, and keeps the other four', () => {
+    expect(rule(RECORDED.sharedServices)).toMatch(/definition or a market statistic/);
+    expect(rule(RECORDED.gpo)).toMatch(/definition or a market statistic/);
+    for (const title of [RECORDED.mechanical, RECORDED.bardel, RECORDED.github, RECORDED.puzzles]) {
+      expect(rule(title), title).toBeNull();
+    }
+  });
+
+  it('never withdraws a question whose exposure is already on the card', () => {
+    expect(rule(RECORDED.sharedServices, 0)).toBeNull();
+    expect(rule(RECORDED.gpo, 250_000)).toBeNull();
+  });
+
+  it('keeps the question when a definition or a statistic also names money going out first (MONEY_GOES_OUT)', () => {
+    for (const title of [
+      'Drop shipping is defined as selling without holding inventory, against a supplier deposit.',
+      'The United States has over 600 active group purchasing organizations that charge suppliers an admin fee.',
+      'Construction factoring refers to selling receivables to pay subcontractors and materials up front.',
+      'There are over 2,000 surety firms that issue a performance bond before a public award.',
+    ]) {
+      expect(rule(title), title).toBeNull();
+    }
+  });
+
+  it('reads a definition by its shape (DEFINITION), not by the word "is"', () => {
+    for (const title of [
+      'Revenue-based financing is defined as capital repaid from a share of future revenue.',
+      'Revenue operations refers to aligning sales, marketing and customer success under one function.',
+      'Supply chain finance is the practice of lenders paying invoices early on a buyer\'s credit.',
+    ]) {
+      expect(rule(title), title).toMatch(/definition or a market statistic/);
+    }
+    for (const title of [
+      'Acme Co is hiring a part-time bookkeeper at $30 an hour.',
+      'The county is the buyer of record for this janitorial contract.',
+    ]) {
+      expect(rule(title), title).toBeNull();
+    }
+  });
+
+  it('reads a bare statistic (BARE_STATISTIC) only when it names no payer and no buyer spending', () => {
+    expect(rule('There are about 12,000 independent dental practices in Texas.')).toMatch(/definition or a market statistic/);
+    expect(rule('Germany has over 3 million small businesses.')).toMatch(/definition or a market statistic/);
+    // A named payer or a buyer spending is a transaction, so the question stays.
+    expect(rule('There are about 12,000 dental practices in Texas that outsource billing.')).toBeNull();
+    expect(rule('The United States has over 600 hospitals seeking a coding vendor.')).toBeNull();
+    // A count that is not the sentence's opening claim is not a bare statistic.
+    expect(rule('A regional hospital wants 600 charts coded each month.')).toBeNull();
+  });
+
+  describe('where the rule acts', () => {
+    let projectId = '';
+    let userId = '';
+    let cashModeId = '';
+
+    beforeEach(async () => {
+      projectId = (await freshProject()).project.id;
+      userId = (await createUser({ email: `expr-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+      expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+      cashModeId = (await getCashMode(projectId))!.id;
+    });
+
+    async function opening(title: string): Promise<string> {
+      return (await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' })).id;
+    }
+
+    async function cardQuestion(id: string) {
+      const need = await raiseNeed({ projectId, opportunityId: id, actorRef: 'BRAIN', blockedAction: `Exposure for "${id}"`, whyItMatters: 'This card cannot be tested without it.', recommendedPath: CARD_TASK, setupEffort: 'One bounded look.', nextStep: CARD_TASK, completionCondition: 'The exposure is recorded on this card.', blocksState: 'EXECUTING', requestKey: questionKey(id, 'exposure'), blockerKey: parseBlockerKey('FIELD:exposure') });
+      if (!need.ok) throw new Error(need.reason);
+      return need.value;
+    }
+
+    const exposureNeed = async (id: string) =>
+      (await listNeeds({ projectId })).find((n) => n.opportunityId === id && n.requestKey === questionKey(id, 'exposure'))!;
+
+    it('withdraws an open exposure question on a definition and a statistic, resolves nothing, and keeps the rest open', async () => {
+      const ruled = { shared: await opening(RECORDED.sharedServices), gpo: await opening(RECORDED.gpo) };
+      const kept = {
+        mechanical: await opening(RECORDED.mechanical),
+        bardel: await opening(RECORDED.bardel),
+        carveOut: await opening('The United States has over 600 active group purchasing organizations that charge suppliers an admin fee.'),
+      };
+      for (const id of [...Object.values(ruled), ...Object.values(kept)]) await cardQuestion(id);
+
+      const gaps = await reconcileDiscoverableGaps(projectId);
+      for (const id of Object.values(ruled)) {
+        const need = await exposureNeed(id);
+        expect(need.state).toBe('WITHDRAWN');
+        expect(need.resolution).toMatch(/definition or a market statistic/);
+        expect(need.resolution).toContain('Nothing was established');
+        expect(gaps.some((g) => g.opportunityId === id && g.field === 'exposure')).toBe(false);
+        // The card still reads no exposure: the rule withdrew the question, it did not answer it.
+        expect((await getOpportunity(id))!.peakFundingCents).toBeNull();
+      }
+      for (const id of Object.values(kept)) expect((await exposureNeed(id)).state, id).toBe('OPEN');
+      expect((await listNeeds({ projectId, states: ['RESOLVED'] })).filter((n) => n.blockerKey === 'FIELD:exposure')).toEqual([]);
+    });
+
+    it('does not ask a captured definition or statistic its exposure, records the skip once, and still asks a kept one', async () => {
+      const captured = async (title: string) => {
+        const id = await opening(title);
+        // A capture thesis lifts it past SIGNAL, the tier at which the card's exposure would be asked (CAPTURE_INPUTS).
+        await recordCardFact({ projectId, opportunityId: id, field: CAPTURE_KEY, kind: 'RECOMMENDATION', value: 'Supply the work to the named buyer, and be paid for it.', basis: 'A payer and an offer on this card.', assumptions: 'That they are still buying.', uncertainty: 'Whether they would choose us.', decidedBy: 'BRAIN' });
+        return id;
+      };
+      const ruled = { shared: await captured(RECORDED.sharedServices), gpo: await captured(RECORDED.gpo) };
+      const kept = await captured(RECORDED.mechanical);
+
+      const gaps = await reconcileDiscoverableGaps(projectId);
+      const askedExposure = gaps.filter((g) => g.field === 'exposure').map((g) => g.opportunityId);
+      expect(askedExposure).toEqual([kept]);
+
+      const exposureSkips = async () =>
+        (await cashEventsOfKindInProject(projectId, QUESTION_SKIPPED_EVENT)).filter((e) => (e.detail as { field?: string }).field === 'exposure');
+      const skipped = await exposureSkips();
+      expect(skipped.map((e) => e.opportunityId).sort()).toEqual(Object.values(ruled).sort());
+      for (const e of skipped) expect(e.summary).toMatch(/No exposure to state: it is a definition or a market statistic/);
+      // A second tick records no second decision.
+      await reconcileDiscoverableGaps(projectId);
+      expect(await exposureSkips()).toHaveLength(2);
+    });
+
+    it('never launches an exposure question the rule rules out, and still launches one it keeps', async () => {
+      const ruled = await opening(RECORDED.gpo);
+      const kept = await opening(RECORDED.mechanical);
+      const ruledNeed = await cardQuestion(ruled);
+      const keptNeed = await cardQuestion(kept);
+
+      const refused = await startNeedWork(ruledNeed, 'RESEARCH');
+      expect(refused).toMatchObject({ kind: 'REFUSED', needId: ruledNeed.id });
+      expect((refused as { reason: string }).reason).toMatch(/no answer to find: it is a definition or a market statistic/);
+
+      const started = await startDependentWork(projectId);
+      expect(started.map((w) => w.needId)).not.toContain(ruledNeed.id);
+      expect(started.map((w) => w.needId)).toContain(keptNeed.id);
+      // Refused, not settled: the need is left for the reconcile pass to withdraw.
+      expect((await exposureNeed(ruled)).state).toBe('OPEN');
+    });
   });
 });
