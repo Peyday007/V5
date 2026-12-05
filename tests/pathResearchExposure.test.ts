@@ -10,11 +10,24 @@
  * open. These pin the routing for every future job of this kind: each field the
  * pass asks is one research owns and one an answer can land on.
  */
-import { describe, expect, it } from 'vitest';
-import { askedField, linkOfField, planFieldsFor, researchFields } from '../server/services/goals/pathResearch.ts';
-import { COLUMN } from '../server/services/cash/answers.ts';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { getCashMode } from '../server/repos/cashMode.ts';
+import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createCandidate } from '../server/repos/russellCandidates.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
+import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
+import { raiseNeed } from '../server/services/cash/needs.ts';
+import { questionKey } from '../server/services/cash/conditions.ts';
+import { parseBlockerKey, type Layer } from '../server/domain/types.ts';
+import { askedField, linkOfField, planFieldsFor, researchFields, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { COLUMN, applyResearchAnswers } from '../server/services/cash/answers.ts';
 import { fieldOwner } from '../server/services/cash/card.ts';
-import type { PlanReading } from '../server/services/goals/plan.ts';
+import type { ConsideredOpening, PlanReading } from '../server/services/goals/plan.ts';
 
 /**
  * Fields whose answer is a card fact the plan reads directly (goalScenario, revisionForecast) rather than a column.
@@ -52,4 +65,119 @@ describe('path research asks the peak cash out where an answer can land (field-e
     expect(askedField('requiredCapital')).toBe('exposure');
     expect(askedField('payer')).toBe('payer');
   });
+});
+
+/*
+ * The failure class through the real entry points (reviewer finding F2): an opening carries the card path's open
+ * FIELD:exposure question (operate.ts, card.ts's task "State the maximum cash out before the money is usable."), its
+ * research ended without an answer, and a goal plan rests on the opening with its economics missing. Before the change
+ * the path research pass asked `requiredCapital` beside it — an answer that lands on no column — so the exposure stayed
+ * blank and the need stayed open for ever. After it, the pass re-asks the exposure itself (a changed method, under the
+ * same key and blocker), and a sourced figure answering it lands on `peak_funding_cents` and resolves the question.
+ */
+describe('an open exposure need is re-asked by path research and its answer lands (field-exposure, end to end)', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const t0 = Date.parse('2026-11-20T00:00:00.000Z');
+  let projectId = '';
+  let userId = '';
+  let cashModeId = '';
+  let layer: Layer;
+
+  beforeEach(async () => {
+    const fixture = await freshProject();
+    projectId = fixture.project.id;
+    layer = await fixture.layerByName('Discovery Logic');
+    userId = (await createUser({ email: `exp-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+    expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
+    cashModeId = (await getCashMode(projectId))!.id;
+  });
+
+  async function opening(title: string): Promise<string> {
+    return (await createOpportunity({ projectId, cashModeId, ownerUserId: userId, title, mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD', sourceClaimId: `clm_${Math.random().toString(36).slice(2, 12)}`, opportunitySignal: 'RECURRING_OUTSOURCED_WORK' })).id;
+  }
+
+  function reading(id: string): PathResearchReading {
+    const one: ConsideredOpening = { opportunityId: id, title: `Opening ${id}`, modelled: true, missing: ['ECONOMICS'], supportedReach: 10_000, potentialReach: 10_000, competitiveAward: false, volumeEstablished: true, paysOnce: false, stage: 'A_THEORETICAL' };
+    return { considered: [one], target: { remainingCents: 1_000_000 }, researchPriority: [], sales: [], executionPolicy: 'EVIDENCE_FIRST', portfolio: null, pathways: null };
+  }
+
+  /** The card path's exposure question, exactly as operate.ts raises it, whose research was turned away at `at`. */
+  async function staleCardExposureNeed(id: string, at: number): Promise<string> {
+    const task = 'State the maximum cash out before the money is usable.';
+    const raised = await raiseNeed({ projectId, opportunityId: id, actorRef: 'BRAIN', blockedAction: `Exposure for "${id}"`, whyItMatters: 'w', recommendedPath: task, setupEffort: 'One bounded look.', nextStep: task, completionCondition: 'The exposure is recorded on this card.', blocksState: 'EXECUTING', requestKey: questionKey(id, 'exposure'), blockerKey: parseBlockerKey('FIELD:exposure') });
+    if (!raised.ok) throw new Error(raised.reason);
+    const idea = await createCandidate({ projectId, title: 't', statement: 's' });
+    await setNeedCandidate(raised.value.id, idea.id);
+    await getDb().run(`UPDATE russell_candidates SET state = 'PARKED', updated_at = ? WHERE id = ?`, [new Date(at).toISOString(), idea.id]);
+    return raised.value.id;
+  }
+
+  /** A finished mission for the need's idea, whose fragment the gate accepted with this claim. */
+  async function researched(needId: string, claim: string): Promise<void> {
+    let need = (await getDb().get<{ candidate_id: string | null; next_step: string }>('SELECT candidate_id, next_step FROM cash_needs WHERE id = ?', [needId]))!;
+    if (!need.candidate_id) {
+      const idea = await createCandidate({ projectId, title: `q ${needId}`, statement: 's' });
+      await setNeedCandidate(needId, idea.id);
+      need = { ...need, candidate_id: idea.id };
+    }
+    const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: need.next_step });
+    const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: need.next_step, assignment: need.next_step, provider: 'WORKER', autoApprove: false });
+    await createFragments([
+      {
+        orchestrationId: orchestration.id, projectId, layerId: layer.id, geography: 'the market', requiredEvidence: [{ id: 'lane', description: 'a published source', necessity: 'REQUIRED' }],
+        acceptableSourceTypes: ['published pages'], excludedSourceTypes: [], completionCriteria: ['a passage'], minIndependentSources: 1, maxRepairs: 2, fragmentIndex: 0, fragmentKey: 'q', question: need.next_step, dependsOn: [], attempt: 1,
+      },
+    ] as unknown as Parameters<typeof createFragments>[0]);
+    const [fragment] = await currentFragments(orchestration.id);
+    await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date().toISOString(), blockedReason: null });
+    const inserted = await insertClaims([
+      {
+        orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'BROAD_SCAN' as const, claim, sourceUrl: 'https://example.test/terms', sourceTitle: 'Payment terms', sourcePublisher: 'Org',
+        sourceDate: '2026-11-01', evidenceExcerpt: claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: null, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: 'SOURCED_FACT' as const, contentHash: `${needId}|${claim}`,
+      },
+    ] as never);
+    for (const c of inserted) await decideClaim(c.id, { accepted: true });
+    const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: need.next_step, whyNow: 'w', idempotencyKey: `m:${orchestration.id}`, candidateId: need.candidate_id! });
+    await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+    await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+    await transitionMission({ missionId: mission.id, from: 'RUNNING', to: 'DONE' });
+  }
+
+  const PEAK = 'The subcontractor is paid $4,500 at mobilisation and the client pays its first milestone 30 days after acceptance, so $4,500 goes out before any money comes back.';
+
+  it('reproduces the failure: a capital answer asked as requiredCapital never reaches the exposure', async () => {
+    const id = await opening('Commercial mechanical service contracts');
+    // The question the base asked for the economics link's peak cash out: an answer with no column to land on.
+    const capital = await raiseNeed({ projectId, opportunityId: id, actorRef: 'BRAIN', blockedAction: 'b', whyItMatters: 'w', recommendedPath: 'r', setupEffort: 's', nextStep: 'State the most money that goes out before any comes back for one sale, and when it goes out.', completionCondition: 'c', requestKey: questionKey(id, 'requiredCapital') });
+    if (!capital.ok) throw new Error(capital.reason);
+    await researched(capital.value.id, PEAK);
+    await applyResearchAnswers(projectId);
+    expect((await getOpportunity(id))!.peakFundingCents).toBeNull();
+  });
+
+  it('re-asks the stale exposure question itself, not requiredCapital, and its sourced figure lands on peak_funding_cents', async () => {
+    const id = await opening('Commercial mechanical repositioning work');
+    const stale = await staleCardExposureNeed(id, t0);
+
+    await researchGoalPaths({ reading: reading(id), projectId, now: new Date(t0 + 2 * DAY), dryRun: false });
+
+    const needs = (await listNeeds({ projectId })).filter((n) => n.opportunityId === id);
+    // Nothing is asked under the field that has no column.
+    expect(needs.filter((n) => n.requestKey === questionKey(id, 'requiredCapital'))).toEqual([]);
+    // The card path's stale question was withdrawn and the exposure asked again, by this pass, under the same key and blocker.
+    expect(needs.find((n) => n.id === stale)!.state).toBe('WITHDRAWN');
+    const asked = needs.filter((n) => n.state === 'OPEN' && n.requestKey === questionKey(id, 'exposure'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.blockerKey).toBe('FIELD:exposure');
+    expect(asked[0]!.nextStep).toMatch(/maximum cash out before the money is usable/);
+    expect(asked[0]!.nextStep).toMatch(/payment terms/);
+
+    // Research answers it with a sourced figure: the answer reaches the exposure column and settles the question.
+    await researched(asked[0]!.id, PEAK);
+    const out = await applyResearchAnswers(projectId);
+    expect(out.applied.filter((a) => a.opportunityId === id).map((a) => a.field)).toContain('exposure');
+    expect((await getOpportunity(id))!.peakFundingCents).toBe(450_000);
+    const after = (await listNeeds({ projectId })).find((n) => n.id === asked[0]!.id)!;
+    expect(after.state).toBe('RESOLVED');
+  }, 60_000);
 });
