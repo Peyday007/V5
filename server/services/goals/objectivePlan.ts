@@ -45,6 +45,7 @@ import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
 import { sendNeeds, type Need } from '../quant/needs.ts';
 import { claimsAnsweringScope } from '../../repos/research.ts';
+import { BRAIN_REVISION } from '../../env.ts';
 
 /** §91 in the critic's terms: what the rule forbids, and the selling, brokering and coordination it leaves the owner. */
 export const NO_PHYSICAL_WORK =
@@ -1077,6 +1078,8 @@ export interface ObjectivePlanOptions {
   sendNeeds?: typeof sendNeeds;
   /** Where the answers to those questions are read back; injected in tests. */
   claimsAnsweringScope?: typeof claimsAnsweringScope;
+  /** The revision of the code reading the plan; defaults to the image's BRAIN_REVISION. */
+  revision?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1154,7 +1157,12 @@ interface Inputs {
   readingKey: string;
 }
 
-async function readInputs(goal: Workstream, now: Date, read: typeof claimsAnsweringScope = claimsAnsweringScope): Promise<Inputs> {
+async function readInputs(
+  goal: Workstream,
+  now: Date,
+  read: typeof claimsAnsweringScope = claimsAnsweringScope,
+  revision: string | null = BRAIN_REVISION,
+): Promise<Inputs> {
   const interp = interpretObjective(goal, now);
   const links = await listLinks(goal.id);
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
@@ -1177,7 +1185,11 @@ async function readInputs(goal: Workstream, now: Date, read: typeof claimsAnswer
     )
     .digest('hex');
   const window = Math.floor(now.getTime() / OBJECTIVE_REFRESH_MS);
-  return { goal, interp, evidence, digest, readingKey: `${digest.slice(0, 32)}:${window}` };
+  // The code that read the plan is one of its inputs: a reading made by the previous release is not the plan the
+  // current one would make (2026-12-05: the free-form goals still showed 09:33 readings, made before #1642 and #1653,
+  // at 17:00). A process with no revision keeps the key it always had.
+  const by = revision ? `:${revision.slice(0, 12)}` : '';
+  return { goal, interp, evidence, digest, readingKey: `${digest.slice(0, 32)}:${window}${by}` };
 }
 
 /** §92's construction for a named industry: its decision and decisive research questions, as evidence and questions. */
@@ -1249,7 +1261,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
+  const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
   const held = await getObjectiveReadingByKey(goal.id, inputs.readingKey);
   if (held) return { reading: held, created: false };
   const { interp, evidence: base } = inputs;
@@ -1417,7 +1429,7 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
     for (const row of rows) {
       const goal = await getWorkstream(row.id);
       if (!goal || goal.target) continue;
-      const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
+      const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
       if (await getObjectiveReadingByKey(goal.id, inputs.readingKey)) continue;
       const planned = await planObjective(goal.id, { ...options, model, now });
       if (!planned) continue;

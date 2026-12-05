@@ -848,6 +848,21 @@ async function outcomeInputs(goalId: string): Promise<void> {
   console.log(`  outcome     research missions ${JSON.stringify(Object.fromEntries(missions.map((m) => [m.state, Number(m.n)])))}`);
 }
 
+/** Read and print one no-target goal's objective plan; false when the goal is not one. */
+async function planObjectiveGoal(goalId: string, started: number): Promise<boolean> {
+  const { planObjective } = await import('../server/services/goals/objectivePlan.ts');
+  const { BRAIN_REVISION } = await import('../server/env.ts');
+  const stopBeat = heartbeat(goalId);
+  const result = await planObjective(goalId).finally(stopBeat);
+  if (!result) return false;
+  const r = result.reading;
+  console.log(`PLAN ${goalId} OBJECTIVE verdict=${r.verdict} chosen=${r.chosenStrategy ?? '-'} readAt=${r.createdAt} ${result.created ? 'read now' : 'held (same inputs, window and revision)'} revision=${BRAIN_REVISION ?? '?'}`);
+  console.log(JSON.stringify({ interpretation: r.interpretation, decision: r.decision, strategies: r.strategies, critique: r.critique, calls: r.calls, error: r.error }, null, 2));
+  console.log(`  timing      objective plan read in ${Date.now() - started} ms`);
+  console.log('GOALS: OK');
+  return true;
+}
+
 async function plan(): Promise<void> {
   const [, goalId] = words();
   if (!goalId) fail('plan needs a goal id.');
@@ -855,7 +870,12 @@ async function plan(): Promise<void> {
   process.env['BRAIN_PLAN_TRACE'] ??= '1';
   const stopBeat = heartbeat(goalId);
   const reading = await readGoalPlan({ goalId, persist: false }).finally(stopBeat);
-  if (!reading) fail(`No targeted goal ${goalId}.`);
+  if (!reading) {
+    // A goal with no cash target is read by the objective planner (G-1). The background pass skips it while the
+    // goal pass is throttled, so this is the one command that reads it on demand, through the same planner.
+    if (await planObjectiveGoal(goalId, started)) process.exit(0);
+    fail(`No targeted goal ${goalId}.`);
+  }
   await printPlan(reading);
   console.log(`  timing      plan read in ${Date.now() - started} ms; ${reading.inferred.length} inferred input(s), ${reading.researchPriority.length} ranked question(s)`);
   // The plan is read and printed. What follows only describes it, so it may not
