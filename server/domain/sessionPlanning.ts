@@ -943,11 +943,11 @@ export const STRUCTURAL_REVIEW_CASES = [
  * before (substring matches, so unload, reinstall, driver, revisit, dropship are caught) without its bare "deliver",
  * which the clause rule below now decides, and with plurals and a few forms it missed (couriers, warehouses, onsite,
  * drove, carried, hand deliver). The only words it stops matching are ones that are not physical: upload, Dropbox,
- * and words ending in "-ship" such as relationship or membership (`NOT_PHYSICAL`).
+ * and a fixed list of "-ship" nouns such as relationship or membership (`NOT_PHYSICAL`); reship or overship stay physical.
  */
 const PHYSICAL_WORK = /install|drop|ship|visit|drive|drove|on[- ]?site|\bpick(?:s|ing|ed)?[- ]?up\b|\bin[- ]person\b|\bwarehouses?\b|\bcarr(?:y|ies|ying|ied)\b|\b(?:un|re|off|on)?load(?:s|ed|ing|er|ers)?\b|\bcouriers?\b|\bhand[- ]?deliver/i;
-/** Words the substring pattern used to catch that are not physical work. "dropship" is not one of them. */
-const NOT_PHYSICAL = /\b(?:dropbox\w*|upload(?:s|ed|ing)?|(?!drop)\w+ships?)\b/gi;
+/** Words the substring pattern used to catch that are not physical work, by name: dropship, reship and overship are not among them. */
+const NOT_PHYSICAL = /\b(?:dropbox\w*|upload(?:s|ed|ing)?|(?:relation|member|owner|partner|leader|sponsor|intern|apprentice|citizen|scholar|fellow|champion|friend|dealer|author|steward|internship|ambassador)ships?)\b/gi;
 /**
  * A clause that says how it is delivered at a distance: "remotely", "by/via/over email, upload, video call or a portal",
  * or a clause whose verb is email or upload. A word describing the goods ("online orders", "digital-print posters") is
