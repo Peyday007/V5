@@ -1,0 +1,31 @@
+# Branch-only isolated harness (§131): runs the changed collector against the real forge with the
+# workflow's own read-only token — no environment, no secret — and fails unless every trial row it
+# collects names the assignment it belongs to. Removed before the pull request; its runs stay on the forge.
+name: Harness — engineering-cycle-sources.sh
+on:
+  push:
+    branches: [claude/engineering-process-diagnosis-oz3tlf]
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect a window with the changed collector
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          from=$(date -u -d '-36 hours' +%Y-%m-%dT%H:%M:%SZ); to=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          bash .github/workflows/engineering-cycle-sources.sh "$GITHUB_REPOSITORY" "$(cat .github/CANONICAL_BRANCH)" "$from" "$to" > sources.json
+          jq -e '(.trial | length) > 0 and all(.trial[]; (.assignment | type) == "string" and (.assignment | length) > 0)' sources.json
+          jq -c '.trial[] | {claimId, sessionId, assignment}' sources.json
+      # The real records have no continuing session's claim yet, so the mapping itself is exercised on fixtures:
+      # the same collector, a fake gh serving a records branch (tests/engineeringCycle.test.ts).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npx vitest run tests/engineeringCycle.test.ts -t 'collector names the assignment'

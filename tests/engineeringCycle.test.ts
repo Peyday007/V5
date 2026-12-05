@@ -20,7 +20,10 @@ import {
   type ForgeRun,
 } from '../server/domain/engineeringCycle.ts';
 import { measureAndRecord, readCycleSources, SCHEDULED_RECORDER, storedCycles } from '../server/services/engineering/cycle.ts';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { throughputDeficiencies } from '../server/services/operator/director.ts';
 import { readMetric } from '../server/services/improvement/scoreboard.ts';
@@ -387,9 +390,50 @@ describe('the other engineering execution failures reach the failure memory (own
     const sh = readFileSync('.github/workflows/engineering-cycle-sources.sh', 'utf8');
     expect(sh).toContain('application/vnd.github.raw');
     expect(sh).toContain('git/trees/engineering-trial-records?recursive=1');
-    expect(sh).toContain('assignment: ($o[0][$c.sessionId] // $c.sessionId)');
     expect(sh).toMatch(/\{number, title, created_at, merged_at/);
     expect(sh).toContain('startswith("[Request interrupted")');
+  });
+});
+
+describe('the collector names the assignment a continuing session claimed on, by the rule unfinished() applies', () => {
+  // The real collector against a fake `gh` that serves a records branch from fixtures: no network, no token.
+  it('maps a claim to the origin only when it says it continued that origin and its session leased it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cycle-sources-'));
+    const files: Record<string, unknown> = {
+      'continuations/A.json': { origin: 'A', leases: [{ session: 'B', at: '2026-12-05T00:00:00Z', until: '2026-12-05T06:00:00Z' }] },
+      'continuations/D.json': { origin: 'D', leases: [{ session: 'B', at: '2026-12-05T01:00:00Z', until: '2026-12-05T07:00:00Z' }] },
+      'continuations/bad.json': { origin: 7, leases: [{ session: 'E' }] },
+      'claims/a1/claim.json': { id: 'a1', sessionId: 'A', claimedAt: '2026-12-04T00:00:00Z', word: 'DONE', owner: [] },
+      'claims/b0/claim.json': { id: 'b0', sessionId: 'B', claimedAt: '2026-12-03T00:00:00Z', word: 'DONE', owner: [] },
+      'claims/b1/claim.json': { id: 'b1', sessionId: 'B', claimedAt: '2026-12-05T02:00:00Z', word: 'DONE', owner: [], continuation: { origin: 'A', claimId: 'a1' } },
+      'claims/b2/claim.json': { id: 'b2', sessionId: 'B', claimedAt: '2026-12-05T03:00:00Z', word: 'DONE', owner: [], continuation: { origin: 'D', claimId: 'd1' } },
+      'claims/c1/claim.json': { id: 'c1', sessionId: 'C', claimedAt: '2026-12-05T02:00:00Z', word: 'DONE', owner: [], continuation: { origin: 'A', claimId: 'a1' } },
+      'claims/e1/claim.json': { id: 'e1', sessionId: 'E', claimedAt: '2026-12-05T02:00:00Z', word: 'DONE', owner: [], continuation: { origin: 7 } },
+    };
+    mkdirSync(join(dir, 'files'), { recursive: true });
+    writeFileSync(join(dir, 'files.json'), JSON.stringify(files));
+    const gh = join(dir, 'gh');
+    writeFileSync(gh, `#!/usr/bin/env node
+const a = process.argv.slice(2); const files = require(${JSON.stringify(join(dir, 'files.json'))});
+const url = a.filter((x, i) => i > 0 && !x.startsWith('-') && !['-H', '--jq'].includes(a[i - 1]))[0] || '';
+if (url.includes('/actions/runs')) process.exit(0);
+if (url.includes('/pulls?')) { console.log('[]'); process.exit(0); }
+if (url.includes('git/trees/engineering-trial-records')) { console.log(JSON.stringify({ truncated: false, tree: Object.keys(files).map((path) => ({ path })) })); process.exit(0); }
+const m = url.match(/contents\\/(.+)\\?ref=/); if (m && files[m[1]] !== undefined) { console.log(JSON.stringify(files[m[1]])); process.exit(0); }
+process.exit(1);
+`);
+    chmodSync(gh, 0o755);
+    const run = spawnSync('bash', ['.github/workflows/engineering-cycle-sources.sh', 'o/r', 'production', '2026-12-01T00:00:00Z', '2026-12-06T00:00:00Z'], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env['PATH']}` } });
+    expect(run.status, run.stderr).toBe(0);
+    const trial = (JSON.parse(run.stdout) as { trial: { claimId: string; assignment: string }[] }).trial;
+    expect(Object.fromEntries(trial.map((t) => [t.claimId, t.assignment]))).toEqual({
+      a1: 'A', // the origin's own claim
+      b0: 'B', // B's own claim, before it continued anything: never A's
+      b1: 'A', // B continued A, and leased A
+      b2: 'D', // B continued a second assignment: each claim keeps its own
+      c1: 'C', // C says it continued A but never leased it: its own
+      e1: 'E', // a malformed origin is ignored, not propagated
+    });
   });
 });
 
