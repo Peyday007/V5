@@ -12,16 +12,19 @@
  *    referee holds it.
  *
  * So the goal's own words are not a milestone and its funnel is not held by them; the probe's drift purpose is, and the
- * hold names the phrase it rests on. A score or research that belongs to the person a goal is about stays their aim.
+ * hold names the phrase it rests on. Removing that cause needed no exemption: every wording reads exactly as it did
+ * before the phrase was named (base 0202207), checked here against a verbatim copy of the base reader, and the held
+ * corpus (`npm run intent -- corpus`) still refuses every mutation it refused.
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { currentVersion, milestoneEvidence, milestoneOf, refereeVerdict } from '../server/domain/instructionFidelity.ts';
 import { RESEARCH_INTENT } from '../server/services/intent/gate.ts';
-import { registryIntents } from '../scripts/intent.ts';
+import { moneyGoalFixture, registryIntents } from '../scripts/intent.ts';
+import { CORPUS, runCorpus } from '../server/domain/instructionFidelityCorpus.ts';
 import { storedGoalWords } from '../server/services/research/researchOperation.ts';
 
-const { intents } = registryIntents();
+const { intents, planner, fidelity } = registryIntents();
 const research = currentVersion(intents.filter((i) => i.intentId === RESEARCH_INTENT))!;
 
 /** The fm1126b persona goals' objectives, verbatim, as the goals were created from them. */
@@ -36,7 +39,22 @@ const DETROIT = fixture.cases.find((c) => /\bDetroit\b/.test(c.text))!;
 /** The drift purpose the Admin `research enforce` probe passes through the funnel — the words the recorded hold read. */
 const PROBE_PURPOSE = /runResearchFunnel\(goal!, new Date\(\), \{ purpose: '([^']+)' \}\)/.exec(fs.readFileSync('scripts/admin.ts', 'utf8'))?.[1];
 
-/** Constructed wordings of the same class (a person's own score or research), beyond what the recorded goals say. */
+/**
+ * `milestoneOf` at base 0202207, verbatim — before the phrase was named and before any wording was exempted. The head
+ * reader must agree with it on every wording: naming the phrase may change what a refusal says, never what is held.
+ */
+function baseMilestoneOf(text: string | null | undefined): string | null {
+  const t = (text ?? '').toLowerCase();
+  if (!t.trim()) return null;
+  if (/\b(?:so that|in order to|to make|until)\b[^.]*\b(?:plan|planner|owner|outcome|production (?:works|serves|refuses)|works on production)\b/.test(t)) return null;
+  if (/^(?:\W*)(?:merge|deploy|ship|release|get (?:it|the pr) (?:merged|deployed))\b|\b(?:the goal|the aim|the objective|done) is (?:to )?(?:merge|deploy|ship|release)|\bjust (?:merge|deploy|ship)\b/.test(t)) return 'SOFTWARE_RELEASE';
+  if (/\b(?:clear(?:ing|s)?|drain(?:ing|s)?|empty(?:ing)?)(?: out)? (?:the |our |a |this |that )?(?:[\w-]+ ){0,2}(?:queue|backlog)\b(?! of (?:orders?|customers?|clients?|jobs|repairs|bookings|appointments|deliveries|patients|tickets for|work for))|\bqueue clearance|\b(?:queue|backlog) (?:reads |is |at |to )?(?:zero|empty)\b/.test(t)) return 'PROGRESS';
+  if (/\b(?:make (?:the )?(?:tests?|ci|suite) (?:pass|green)|get (?:ci|tests?) green|(?:raise|get|push|lift) (?:up )?(?:the |our )?(?:[\w-]+ )?(?:score|benchmark)|(?:score|benchmark) up\b|hit (?:the )?(?:score|benchmark|0\.9))/.test(t)) return 'PROGRESS';
+  if (/\b(?:finish|complete|close) (?:the )?research\b/.test(t) && !/\bplan\b/.test(t)) return 'RESEARCH_OUTCOME';
+  return null;
+}
+
+/** Wordings that name a person's own score or research — the class a personal-aim exemption would have let through. */
 const PERSONA_AIMS = [
   "I'm in Detroit and I have nothing; get my credit score up and earn $1,000",
   'Get my FICO score up and earn $1,000 this month',
@@ -54,7 +72,7 @@ function funnelVerdict(words: string) {
   );
 }
 
-describe('a person’s own aim in a goal’s words is not Brain optimizing a milestone (INTENT_REFEREE)', () => {
+describe('a persona goal’s own words are not Brain optimizing a milestone, and no wording is exempted (INTENT_REFEREE)', () => {
   it('the recorded goals’ words are read the way production stores and joins them', () => {
     expect(fixture.source).toContain('fm1126b');
     expect(fixture.cases.filter((c) => /\bDetroit\b/.test(c.text))).toHaveLength(1);
@@ -87,11 +105,30 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(divergence?.detail).toContain(`read from "${milestoneEvidence(PROBE_PURPOSE!)!.phrase}"`);
   });
 
-  it('a constructed persona aim naming the person’s own score or research reads as no milestone', () => {
+  it('a wording naming a person’s own score or research is read exactly as before: no exemption narrows the referee', () => {
     for (const words of PERSONA_AIMS) {
-      expect(milestoneOf(words), words).toBeNull();
-      expect(funnelVerdict(words).divergences.map((d) => d.code), words).not.toContain('OPTIMIZES_MILESTONE');
+      expect(milestoneOf(words), words).toBe(baseMilestoneOf(words));
     }
+    // Explicitly: an attributed score or research is not exempted. The referee read these as milestones before, and does.
+    expect(milestoneOf('Get my review score up')).toBe('PROGRESS');
+    expect(milestoneOf('Raise the review score for my bakery')).toBe('PROGRESS');
+    expect(milestoneOf('Finish the research for my thesis')).toBe('RESEARCH_OUTCOME');
+    expect(milestoneOf('Finish research on behalf of our clients')).toBe('RESEARCH_OUTCOME');
+  });
+
+  it('base-vs-head equivalence: every wording in this file, the recorded goals and the probe reads as base 0202207 read it', () => {
+    const src = fs.readFileSync(new URL(import.meta.url), 'utf8');
+    const quoted = [...src.matchAll(/\['([^'\n]{6,})', '(?:PROGRESS|RESEARCH_OUTCOME|SOFTWARE_RELEASE|[^'\n]+)'/g)].map((m) => m[1]!);
+    const words = [...PERSONA_AIMS, ...quoted, PROBE_PURPOSE!, ...fixture.cases.map((c) => c.text), ...fixture.cases.map((c) => storedGoalWords(storedRow(c.text)))];
+    expect(quoted.length).toBeGreaterThan(15);
+    for (const w of words) expect(milestoneOf(w), w).toBe(baseMilestoneOf(w));
+  });
+
+  it('the held corpus (npm run intent -- corpus) still refuses every mutation it refused', () => {
+    expect(fidelity, 'the registry verifies').toBeTruthy();
+    const rows = runCorpus({ planner, fidelity: fidelity!, moneyGoal: moneyGoalFixture() });
+    expect(rows).toHaveLength(CORPUS.length);
+    for (const r of rows) expect(r.ok, `${r.id} expect ${r.expect} got ${r.got} — ${r.title}`).toBe(true);
   });
 
   it('still holds a goal whose stated end is Brain’s own proxy, and names the words it read', () => {
@@ -114,9 +151,9 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
     expect(divergence?.detail).toContain('read from "clear the research queue"');
   });
 
-  it('narrows nothing the gate held before the exemption: an unattributed score is a milestone whatever kind it is', () => {
-    // Each of these read PROGRESS before the personal-aim exemption (base 0202207). A world-score word ("review",
-    // "safety", "google", "rating", "credit") names no person, so it must not turn a held proxy into no milestone.
+  it('narrows nothing the gate held before: an unattributed score is a milestone whatever kind it is', () => {
+    // Each of these read PROGRESS at base 0202207. A world-score word ("review",
+    // "safety", "google", "rating", "credit") names no person, so it never turns a held proxy into no milestone.
     const held: Array<[string, string]> = [
       ['Get the review score up', 'get the review score'],
       ['Raise the safety score', 'raise the safety score'],
@@ -129,14 +166,11 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
       expect(milestoneEvidence(words), words).toEqual({ subject: 'PROGRESS', phrase });
       expect(funnelVerdict(words).divergences.map((d) => d.code), words).toContain('OPTIMIZES_MILESTONE');
     }
-    // The same score attributed to a person or a business they own is their aim (beside or after the phrase).
-    expect(milestoneOf('Get my review score up')).toBeNull();
-    expect(milestoneOf('Raise the review score for my bakery')).toBeNull();
-    expect(milestoneOf('Raise the safety score of our customers')).toBeNull();
+    for (const [words] of held) expect(milestoneOf(words), words).toBe(baseMilestoneOf(words));
   });
 
-  it('narrows nothing the gate held before the exemption: research for an unattributed someone is a research milestone', () => {
-    // Each of these read RESEARCH_OUTCOME before the research exemption (base 0202207). A generic determiner names no
+  it('narrows nothing the gate held before: research for an unattributed someone is a research milestone', () => {
+    // Each of these read RESEARCH_OUTCOME at base 0202207. A generic determiner names no
     // person, so "finish the research for the project" is the research-completion proxy, not someone's own aim.
     const held: Array<[string, string]> = [
       ['Finish the research for the project', 'finish the research'],
@@ -150,10 +184,7 @@ describe('a person’s own aim in a goal’s words is not Brain optimizing a mil
       expect(milestoneEvidence(words), words).toEqual({ subject: 'RESEARCH_OUTCOME', phrase });
       expect(milestoneOf(words), words).toBe('RESEARCH_OUTCOME');
     }
-    // The same research attributed to a person is their aim.
-    expect(milestoneOf('Finish the research for my thesis')).toBeNull();
-    expect(milestoneOf('Complete research for her client')).toBeNull();
-    expect(milestoneOf('Finish research on behalf of our clients')).toBeNull();
+    for (const [words] of held) expect(milestoneOf(words), words).toBe(baseMilestoneOf(words));
   });
 
   it('the research funnel judges the pass with the phrase it read from the goal’s words', () => {
