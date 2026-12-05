@@ -35,6 +35,11 @@ import { readTarget, setTarget } from '../server/services/goals/target.ts';
 import { composeGoalModel } from '../server/services/cash/goalScenario.ts';
 import { forgetKnowledge } from '../server/services/quant/knowledge.ts';
 import { getDb } from '../server/db/database.ts';
+import { reconstruct } from '../server/services/quant/reconstruct.ts';
+import { inputSample, toScenarioInput } from '../server/services/quant/export.ts';
+import { evaluateGoalPortfolio } from '../server/services/goals/portfolio.ts';
+import type { ModelInput } from '../server/services/cash/goalScenario.ts';
+import type { QuantityNode } from '../server/domain/quant.ts';
 
 const card = (payer: string, offerScope: string, currency = 'USD') => ({ payer, offerScope, currency });
 const offering = (opportunityId: string, payer: string, offerScope: string, currency = 'USD'): LegOffering => ({ opportunityId, payer, offerScope, currency });
@@ -351,5 +356,66 @@ describe('G6 judgeAcceptance: the held combination admits only supported, distin
     const a = judgeAcceptance({ achieved: false, chosen: null, portfolio: portfolioOf(combo([HVAC, ASIN], 0.97)), measuredChance: null, considered, required: null });
     expect(a.candidate).toMatchObject({ source: 'QUANT_PORTFOLIO', opportunityIds: [HVAC, ASIN], reach: 0.97 });
     expect(a.candidate?.heldOut).toBeUndefined();
+  });
+});
+
+describe('G6 verdict consistency (merge judge #1654, D8): a combination counting one buyer population twice is never QUANTITATIVELY_CONSTRUCTED', () => {
+  /*
+   * E (novel, CAD): Toronto restaurant owners buying a menu-allergen labelling pack, sold through two channels and
+   * so held as two records. The fixture is the lens-Q one (tests/planningConfidence.test.ts) that reads
+   * QUANTITATIVELY_CONSTRUCTED on a single opening; here the engine holds both records as independent legs.
+   */
+  const now = new Date('2026-11-14T00:00:00Z');
+  const fixed = (value: number): ModelInput => ({ value, low: value, high: value, provenance: 'EVIDENCE', source: null, note: '' });
+  function counts(key: string, pairs: Array<[number, number]>): ModelInput {
+    const node: QuantityNode = {
+      key, label: key, unit: 'share', kind: 'RATE', min: 0, max: 1,
+      context: { opportunity: 'target', mechanism: 'SERVICE_FEE', industry: 'restaurants' },
+      material: ['mechanism'],
+      freshDays: 1095,
+      observations: pairs.map(([successes, trials], i) => ({
+        id: `${key}-src${i}`,
+        value: { kind: 'COUNT' as const, successes, trials },
+        context: { opportunity: `other${i}`, mechanism: 'SERVICE_FEE', industry: `industry${i}` },
+        lineage: [`url:publisher${i}.example/study`],
+        source: { kind: 'CLAIM' as const, ref: `claim-${key}-${i}` },
+        observedAt: '2026-06-01T00:00:00Z',
+      })),
+    };
+    const est = reconstruct({ nodes: [node] }, key, now).estimates[key]!;
+    const exported = toScenarioInput(est);
+    return {
+      value: null, low: est.p05, high: est.p95, provenance: exported.provenance, source: exported.sources[0] ?? null, note: `inferred: ${exported.note}`, distribution: exported.spec,
+      inferred: { tier: est.tier, justified: exported.provenance === 'EVIDENCE', p10: est.p10, p50: est.p50, p90: est.p90, observations: est.used.length, ...inputSample(est) },
+    };
+  }
+  const opening = (id: string, index: number): ModelledOpportunity => ({
+    opportunity: { id, title: id, projectId: 'p' } as ModelledOpportunity['opportunity'],
+    index, tier: 'QUALIFIED', repeatable: true,
+    price: fixed(1500), capital: fixed(60), hours: fixed(2), daysToCash: fixed(3),
+    close: counts('close', [[40, 200], [46, 200], [36, 200]]), respond: counts('respond', [[40, 200], [44, 200], [38, 200]]),
+    directCost: fixed(10), volume: fixed(500), agreed: false, agreedValue: 0, agreedDeals: 0, fulfilledBy: null, competitiveAward: false,
+  });
+  const ONE = 'cop_allergen_direct';
+  const TWO = 'cop_allergen_marketplace';
+  const limits = { remaining: 10_000, daysLeft: 24, capitalCeiling: 3000, beforeProof: 375, perWeek: 750, resources: '10 emails a day', worlds: 2000, seed: 7, knowledge: null };
+  const portfolio = evaluateGoalPortfolio({ ...limits, openings: [opening(ONE, 1), opening(TWO, 2)] });
+  const considered = [ONE, TWO].map((opportunityId) => ({ opportunityId, missing: [] as never[] }));
+  const twins: LegOffering[] = [
+    offering(ONE, 'Toronto restaurant owners', 'menu allergen labelling pack', 'CAD'),
+    offering(TWO, 'Toronto restaurant owners', 'one-time menu allergen labelling pack via Fiverr', 'CAD'),
+  ];
+
+  it('the same engine reading, with nothing marking the legs as one offering, is QUANTITATIVELY_CONSTRUCTED (control)', () => {
+    const a = judgeAcceptance({ achieved: false, chosen: null, portfolio, measuredChance: null, considered });
+    expect(portfolio.best?.members.map((m) => m.opportunityId).sort()).toEqual([ONE, TWO].sort());
+    expect(a.verdict).toBe('QUANTITATIVELY_CONSTRUCTED');
+  });
+
+  it('when the two legs are one offering to one buyer population, the verdict is not QUANTITATIVELY_CONSTRUCTED', () => {
+    const a = judgeAcceptance({ achieved: false, chosen: null, portfolio, measuredChance: null, considered, offerings: twins });
+    expect(a.verdict).not.toBe('QUANTITATIVELY_CONSTRUCTED');
+    expect(a.verdict).toBe('IMPROVEMENT_REQUIRED');
+    expect(a.status).not.toBe('ACCEPTED');
   });
 });

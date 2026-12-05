@@ -2166,10 +2166,12 @@ export function judgeAcceptance(input: {
    * inputs are all evidence, every member's chain is complete, and its reach
    * is stated as an interval under parameter uncertainty. Anything else names
    * what to improve: the inputs, the links, or — with no candidate — openings.
+   * A combination counting one buyer population twice is never constructed, as it is never accepted (merge judge on
+   * #1654, the D8 inconsistent-verdict class): the verdict and the shortfalls read the same judged combination.
    */
   const missingAny = judgedIds.some((id) => excludedByAllocator.has(id) || (input.considered.find((one) => one.opportunityId === id)?.missing.length ?? 1) > 0);
   const evidencedInterval = !!construction?.interval && construction.interval.basis === 'EVIDENCE';
-  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && !candidate.provisional && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported;
+  const constructed = !!candidate && candidate.source === 'QUANT_PORTFOLIO' && !candidate.provisional && judgedBasis === 'PROBABILITY' && !missingAny && evidencedInterval && !judgedUnsupported && judgedTwins.length === 0;
   const out: PlanAcceptance = {
     status: candidate ? 'CANDIDATE_ONLY' : 'NO_CANDIDATE',
     required,
