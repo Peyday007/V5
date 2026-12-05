@@ -10,6 +10,13 @@ production readings — never the implementer's reasoning or expected result.
 For each goal: `brain_operator_goal_plan(goal_id)` as production returns it, with its `readAt`. A reading older than
 the deploy of the change being measured is not evaluated — it is recorded as STALE and the goal is re-read first.
 
+The release is established by revision, not by time. A reading from the Goals workflow carries the image's own
+`SERVING_REVISION` (its first line, `scripts/goals.sh`). It measures a change only when that revision contains the
+change's merge commit (`git merge-base --is-ancestor <merge> <serving>`). If it does not, the reading is STALE whatever
+its time, and the evaluator says so. A Deploy run that ended `success` releases nothing when its `Deploy to Fly` job
+was skipped because a newer tip superseded it, and its timestamp says nothing about what is serving (2026-12-05: #1630
+was measured on 50a953b, which predates it).
+
 ## GB1 — planning (INT-PLANNER-READINESS, verbatim standard)
 
 > "Brain must reliably produce structurally sound, executable and defensible plans across unfamiliar objectives. It
