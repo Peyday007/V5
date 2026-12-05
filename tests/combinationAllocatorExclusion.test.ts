@@ -9,8 +9,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { allocate, NO_POSITIVE_TRANCHE } from '../server/services/quant/allocation.ts';
-import { allocationSummary } from '../server/services/goals/allocationReading.ts';
-import { allocatorExcluded, judgeAcceptance, legsOf, type StrategyReading } from '../server/services/goals/plan.ts';
+import { allocationSummary, allocatorExcluded } from '../server/services/goals/allocationReading.ts';
+import { judgeAcceptance, legsOf, type StrategyReading } from '../server/services/goals/plan.ts';
 import type { PathwayReading } from '../server/services/goals/pathways.ts';
 import type { GoalPortfolio } from '../server/services/goals/portfolio.ts';
 
@@ -196,6 +196,8 @@ describe('production shape: the priced QUANT_PORTFOLIO candidate on coverage, wi
     const counting = { ...qualified, opportunityIds: [KEPT, EXCLUDED] };
     const a = judgeAcceptance({ achieved: false, chosen: counting, portfolio: portfolio([KEPT, EXCLUDED], [{ id: EXCLUDED, limitedBy: NO_POSITIVE_TRANCHE }]), measuredChance: null, considered });
     expect(a.candidate?.opportunityIds).toContain(EXCLUDED);
+    expect(a.candidate?.unsupported).toContain(EXCLUDED);
+    expect(a.candidate?.reach).toBeNull();
     expect(a.shortfalls.join(' ')).toContain(`the plan counts legs the allocator refused to run: ${EXCLUDED}: excluded by the allocator (${NO_POSITIVE_TRANCHE})`);
     expect(a.status).not.toBe('ACCEPTED');
   });

@@ -404,7 +404,7 @@ const AGGREGATE_VALUE = new RegExp(
     String.raw`\b(?:annual|yearly|operating|program(?:me)?|departmental|agency|fiscal[- ]year|fy\s?\d{2,4})\s+budgets?\b`,
     // A contract's stated worth or value band (production cop_30489605, 2026-12-05: Washington DES cooperative contract
     // 02024 "with a stated annual worth of $4,500,000" was filed as one sale's price; "a value band of $500,000-$2,000,000").
-    String.raw`\b(?:(?:stated|estimated|annual|yearly|total|contract|combined|overall)\s+){1,3}worth\b|\bworth\s+(?:up\s+to\s+)?(?:about\s+)?\$?[\d.,]+\s*(?:million|m|bn|billion)?\s+(?:a|per|each)\s+year\b|\bvalue\s+(?:band|range)\b`,
+    String.raw`\b(?:(?:stated|estimated|annual|yearly|total|combined|overall)\s+){1,3}worth\b|\bworth\s+(?:up\s+to\s+)?(?:about\s+)?\$?[\d.,]+\s*(?:million|m|bn|billion)?\s+(?:a|per|each)\s+year\b|\bvalue\s+(?:band|range)\b`,
     String.raw`\bmarket\s+(?:size|value|worth)\b|\bmarket\s+(?:is|was)\s+(?:worth|valued)\b|\b(?:total\s+)?addressable\s+market\b|\bindustry\s+(?:size|revenue)\b`,
   ].join('|'),
   'i',

@@ -47,6 +47,7 @@ const SALES = [
   'Facilities managers paid $750 per engagement for a janitorial clean-out.',
   'A clean-out worth $750 to the facilities manager was paid on delivery.',
   'Under the state cooperative contract, units pay $5.50 per page for simple documents.',
+  'The district awarded a contract worth $48,000 for custodial supplies last year.',
 ];
 
 const district = { title: 'Janitorial services for a county facility', payer: 'County facilities department', offerScope: 'Janitorial services' };

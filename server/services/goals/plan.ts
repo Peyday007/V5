@@ -1704,7 +1704,6 @@ export function withoutUntransactableReach(
   return { ...candidate, reach: null, reachBasis: null, untransactableReach: candidate.reach, unsupported: [...new Set([...(candidate.unsupported ?? []), ...broken])] };
 }
 
-export { allocatorExcluded };
 
 /** The one named blocker of legs that lack nothing structural: the permissions and providers they wait on. Pure. */
 export function permissionBlocker(legs: readonly LegFeasibility[] | null): string | null {
