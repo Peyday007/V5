@@ -236,6 +236,64 @@ const WORKLOAD_STATEMENT_TIMEOUT_MS = 120_000;
 const WORKLOAD_IDLE_IN_TRANSACTION_MS = 120_000;
 /** How soon the server notices that a statement's client has gone. */
 const CLIENT_CHECK_INTERVAL_MS = 10_000;
+/** How long an idle workload connection is kept for the next caller to reuse. */
+export const WORKLOAD_REUSE_WINDOW_MS = 45_000;
+/** Workload connections asked for above the ceiling when the server has room (`BRAIN_DATABASE_POOL_BURST`). */
+const WORKLOAD_BURST_ASKED = 2;
+/** How long a pooler refusal keeps the workload pool at its configured ceiling. */
+export const WORKLOAD_BURST_COOLDOWN_MS = 10 * 60_000;
+
+/**
+ * How many workload connections may be opened above the configured ceiling,
+ * from a reading of the server taken at boot (A03: "the database connection
+ * pool size is increased").
+ *
+ * §27 refused to raise the ceiling blind, because nothing here could say whether
+ * the server had room; `readServerConnectionLimit` is that reading. So the
+ * increase is sized from it and never assumed: an unknown limit or an unknown
+ * backend count is no room, and the allowance is what is free at the database
+ * after every connection of the configured ceiling is counted as already taken,
+ * capped at what was asked. The pooler's own lower limit cannot be read
+ * (`POOLER_CAVEAT`), so a pooler refusal is the other half of the measurement:
+ * it suspends the increase for `WORKLOAD_BURST_COOLDOWN_MS` (`nextWorkloadCeiling`).
+ * Pure, so every branch is tested without a server.
+ */
+export function workloadBurstAllowance(limit: ServerConnectionLimit, ceiling: number, asked: number): number {
+  if (asked <= 0 || limit.maxConnections === null || limit.backendsInUse === null) return 0;
+  const usable = limit.maxConnections - (limit.superuserReserved ?? 0);
+  const free = usable - limit.backendsInUse - ceiling;
+  return Math.max(0, Math.min(asked, free));
+}
+
+/** What the workload pool holds at a checkout or a release, for `nextWorkloadCeiling`. */
+export interface WorkloadCeilingInput {
+  /** The ceiling in force now. */
+  current: number;
+  /** The configured ceiling (`BRAIN_DATABASE_POOL_SIZE` less the control share). */
+  base: number;
+  /** Connections allowed above `base` (`workloadBurstAllowance`). */
+  burst: number;
+  total: number;
+  idle: number;
+  waiting: number;
+  /** A pooler refusal is still inside its cooldown. */
+  suspended: boolean;
+}
+
+/**
+ * The workload ceiling for the next checkout. It rises one connection at a time,
+ * and only when a caller would otherwise queue — every connection busy, none
+ * idle — so the extra connections exist only while callers are contending for
+ * them. It returns to the configured ceiling as soon as nobody is waiting, or at
+ * once on a pooler refusal, and never exceeds `base + burst`.
+ */
+export function nextWorkloadCeiling(input: WorkloadCeilingInput): number {
+  const { current, base, burst, total, idle, waiting, suspended } = input;
+  if (suspended || burst <= 0) return base;
+  if (idle === 0 && total >= current && current < base + burst) return current + 1;
+  if (waiting === 0 && current > base) return total - idle > base ? current : base;
+  return current;
+}
 
 function readPositiveMs(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -290,6 +348,10 @@ export class PostgresAdapter implements Database {
   // reading without its ceiling cannot say whether the ceiling was the problem.
   #max: number;
   #connectionTimeoutMs: number;
+  /** Workload connections allowed above `#max`, from the boot reading (`workloadBurstAllowance`). */
+  #burst = 0;
+  /** Until when a pooler refusal holds the workload pool at `#max`. */
+  #burstSuspendedUntil = 0;
 
   constructor(options: PostgresOptions) {
     const config: PoolConfig = {
@@ -307,8 +369,18 @@ export class PostgresAdapter implements Database {
       // the source is measured, not assumed: `connectionChurnReading` counts
       // what each pool opened and closed, and the connection report prints it
       // beside the server's two counts. The two knobs below are how the answer
-      // is applied without a code change; their defaults are what ran before.
-      idleTimeoutMillis: options.idleTimeoutMillis ?? readPositiveMs('BRAIN_DATABASE_IDLE_TIMEOUT_MS', 10_000),
+      // is applied without a code change.
+      //
+      // Connection reuse (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93,
+      // acceptance A03): the default reuse window is `WORKLOAD_REUSE_WINDOW_MS`,
+      // longer than the free lane's controller step and every few-second tick,
+      // so a connection one take released is the one the next take is handed
+      // rather than closed (a `DISCARD ALL` at the pooler) and re-dialled (a
+      // `pgbouncer.get_auth`) a moment later. Ten seconds was shorter than the
+      // gap between two of the lane's bursts, so each burst paid the dial again
+      // inside its checkout wait — the wait `databaseSaturation` reads.
+      idleTimeoutMillis:
+        options.idleTimeoutMillis ?? readPositiveMs('BRAIN_DATABASE_IDLE_TIMEOUT_MS', WORKLOAD_REUSE_WINDOW_MS),
       application_name: options.applicationName ?? 'brain',
       // A connection the far end dropped silently inside a long transaction
       // would otherwise hold its slot — and any row lock, the fence included —
@@ -467,7 +539,14 @@ export class PostgresAdapter implements Database {
    */
   async #checkout(pool: pg.Pool, workload: WorkloadClass): Promise<{ client: PoolClient; waitMs: number }> {
     const started = performance.now();
-    const client = await pool.connect();
+    if (pool === this.#pool) this.#resizeWorkload();
+    let client: PoolClient;
+    try {
+      client = await pool.connect();
+    } catch (error) {
+      if (pool === this.#pool && describePoolerRefusal(error) !== null) this.#suspendBurst();
+      throw error;
+    }
     if (!this.#initialised.has(client)) {
       this.#initialised.add(client);
       for (const setting of this.#sessionSettings.get(pool) ?? []) {
@@ -484,12 +563,68 @@ export class PostgresAdapter implements Database {
     return { client, waitMs };
   }
 
+  /** The workload ceiling in force now: `#max`, or above it while a burst is allowed and contended. */
+  #workloadCeiling(): number {
+    return this.#pool.options.max ?? this.#max;
+  }
+
+  /** Apply `nextWorkloadCeiling` to the workload pool; true when the pool now holds more than it. */
+  #resizeWorkload(): boolean {
+    const next = nextWorkloadCeiling({
+      current: this.#workloadCeiling(),
+      base: this.#max,
+      burst: this.#burst,
+      total: this.#pool.totalCount,
+      idle: this.#pool.idleCount,
+      waiting: this.#pool.waitingCount,
+      suspended: Date.now() < this.#burstSuspendedUntil,
+    });
+    this.#pool.options.max = next;
+    return this.#pool.totalCount > next;
+  }
+
+  /** A pooler refusal: no connection above the configured ceiling for the cooldown. */
+  #suspendBurst(): void {
+    this.#burstSuspendedUntil = Date.now() + WORKLOAD_BURST_COOLDOWN_MS;
+    this.#pool.options.max = this.#max;
+  }
+
+  /**
+   * Give a workload client back. A connection the pool holds above its ceiling
+   * once the contention is over is closed rather than kept idle, so the
+   * increase holds pooler backends only while callers are waiting for them.
+   */
+  #releaseWorkload(client: PoolClient, broken: Error | undefined): void {
+    const surplus = this.#resizeWorkload();
+    client.release(broken ?? (surplus && this.#pool.waitingCount === 0 ? true : undefined));
+  }
+
+  /**
+   * Allow up to `extra` workload connections above the configured ceiling
+   * (A03). Sized by `workloadBurstAllowance` from the server's own reading at
+   * boot; zero turns the increase off. Returns what is now allowed.
+   */
+  allowWorkloadBurst(extra: number): number {
+    this.#burst = Math.max(0, Math.floor(extra));
+    this.#pool.options.max = this.#max;
+    return this.#burst;
+  }
+
   /**
    * Open the control plane's connections now, so the first authentication
    * after boot is not the one that has to queue at the pooler for them.
    * Best effort: a failure here leaves the pool to connect on demand.
+   *
+   * This is also the boot path's one moment with a proven, healthy pool
+   * (`openCloud` calls it straight after `verifyConnection`), so the workload
+   * pool's increase above its ceiling is sized here from the server's own
+   * reading (`workloadBurstAllowance`). A reading that fails leaves it at zero.
    */
   async warmControlPlane(): Promise<number> {
+    const asked = readCount('BRAIN_DATABASE_POOL_BURST', WORKLOAD_BURST_ASKED);
+    if (asked > 0) {
+      this.allowWorkloadBurst(workloadBurstAllowance(await readServerConnectionLimit(this), this.#max + this.#controlMax, asked));
+    }
     if (!this.#controlPool) return 0;
     const clients: PoolClient[] = [];
     try {
@@ -546,7 +681,7 @@ export class PostgresAdapter implements Database {
       timeoutMs: this.#connectionTimeoutMs,
     });
     return {
-      workload: read(this.#pool, this.#max),
+      workload: read(this.#pool, this.#workloadCeiling()),
       control: this.#controlPool ? read(this.#controlPool, this.#controlMax) : null,
     };
   }
@@ -573,7 +708,7 @@ export class PostgresAdapter implements Database {
         total: pool.totalCount,
         idle: pool.idleCount,
         waiting: pool.waitingCount,
-        max: pool === this.#pool ? this.#max : this.#controlMax,
+        max: pool === this.#pool ? this.#workloadCeiling() : this.#controlMax,
         timeoutMs: this.#connectionTimeoutMs,
       }),
     );
@@ -653,7 +788,8 @@ export class PostgresAdapter implements Database {
       throw error;
     } finally {
       client.removeListener('error', swallow);
-      client.release(broken);
+      if (pool === this.#pool) this.#releaseWorkload(client, broken);
+      else client.release(broken);
     }
   }
 
@@ -699,6 +835,7 @@ export class PostgresAdapter implements Database {
       this.#noteInfra(error);
       throw this.#namePoolTimeout(error, workload);
     }
+    const transactionPool = this.#poolFor(workload);
     const context: TransactionContext = { client, ...rootFrame() };
     const heldSince = performance.now();
     const site = callerSite();
@@ -746,7 +883,8 @@ export class PostgresAdapter implements Database {
       }
     } finally {
       client.removeListener('error', swallow);
-      client.release(broken);
+      if (transactionPool === this.#pool) this.#releaseWorkload(client, broken);
+      else client.release(broken);
       noteConnectionHold(`transaction ${site}`, performance.now() - heldSince, waitMs);
     }
   }

@@ -9,10 +9,19 @@
  * `SATURATION_WAIT_MS`, `databaseSaturation` read 'Brain database saturated'
  * and the controller halved the lane. Concurrent slots now share one read per
  * key, a settled answer is reused for a few seconds, and a failed read is never
- * remembered. No ceiling or threshold moves.
+ * remembered. The workload pool also grows above its configured ceiling by a
+ * measured allowance while callers queue, and keeps idle connections for reuse
+ * (A03 as stated, review R2). No saturation threshold moves.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { freshProject, type TestProject } from './helpers.ts';
+import { freshProject, postgresTestConnection, type TestProject } from './helpers.ts';
+import {
+  PostgresAdapter,
+  WORKLOAD_BURST_COOLDOWN_MS,
+  WORKLOAD_REUSE_WINDOW_MS,
+  nextWorkloadCeiling,
+  workloadBurstAllowance,
+} from '../server/db/adapters/postgres.ts';
 import { getDb } from '../server/db/database.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createOrchestration } from '../server/repos/research.ts';
@@ -537,4 +546,127 @@ describe('an empty take on a reused types map (review F2)', () => {
       expect(SATURATION_WAIT_MS).toBe(1_000);
     }, 15_000);
   });
+});
+
+/*
+ * Review R2 (A03 deviation): A03 named the remedy as "the database connection pool
+ * size is increased and connection reuse is enabled", and the shared claim scans
+ * alone did neither. The workload pool now grows above its configured ceiling by
+ * an allowance sized from the server's own connection reading at boot, only while
+ * callers are queued for it, and back on a pooler refusal; and an idle workload
+ * connection is kept for reuse longer than the lane's controller step instead of
+ * being closed and re-dialled between bursts.
+ */
+describe('A03 as stated: the pool size is increased and connection reuse is enabled', () => {
+  const room = { maxConnections: 60, superuserReserved: 3, backendsInUse: 20 };
+
+  it('sizes the increase from the server reading, and an unknown reading is no increase', () => {
+    expect(workloadBurstAllowance(room, 10, 2)).toBe(2);
+    // 57 usable, 46 connected, a ceiling of 10 counted as taken: one is free.
+    expect(workloadBurstAllowance({ ...room, backendsInUse: 46 }, 10, 2)).toBe(1);
+    expect(workloadBurstAllowance({ ...room, backendsInUse: 55 }, 10, 2)).toBe(0);
+    expect(workloadBurstAllowance({ ...room, maxConnections: null }, 10, 2)).toBe(0);
+    expect(workloadBurstAllowance({ ...room, backendsInUse: null }, 10, 2)).toBe(0);
+    expect(workloadBurstAllowance(room, 10, 0)).toBe(0);
+  });
+
+  it('raises the ceiling one connection at a time while callers would queue, never past base + burst', () => {
+    const at = { base: 8, burst: 2, waiting: 3, suspended: false };
+    expect(nextWorkloadCeiling({ ...at, current: 8, total: 8, idle: 0 })).toBe(9);
+    expect(nextWorkloadCeiling({ ...at, current: 9, total: 9, idle: 0 })).toBe(10);
+    expect(nextWorkloadCeiling({ ...at, current: 10, total: 10, idle: 0 })).toBe(10);
+    // A free connection means nobody has to queue: no increase.
+    expect(nextWorkloadCeiling({ ...at, current: 8, total: 8, idle: 1 })).toBe(8);
+    // Contention over: back to the configured ceiling once its busy connections fit under it.
+    expect(nextWorkloadCeiling({ ...at, waiting: 0, current: 10, total: 10, idle: 3 })).toBe(8);
+    expect(nextWorkloadCeiling({ ...at, waiting: 0, current: 10, total: 10, idle: 1 })).toBe(10);
+    // A pooler refusal, or no allowance, holds it at the configured ceiling.
+    expect(nextWorkloadCeiling({ ...at, suspended: true, current: 10, total: 10, idle: 0 })).toBe(8);
+    expect(nextWorkloadCeiling({ ...at, burst: 0, current: 8, total: 8, idle: 0 })).toBe(8);
+    expect(WORKLOAD_BURST_COOLDOWN_MS).toBeGreaterThan(0);
+  });
+
+  it('keeps an idle workload connection for reuse across a controller step', () => {
+    // CONTROL_MS in capacity.ts: a connection released in one step is reused in the next.
+    expect(WORKLOAD_REUSE_WINDOW_MS).toBeGreaterThan(30_000);
+  });
+
+  it('an adapter reports its configured ceiling at rest and accepts a sized increase', async () => {
+    const adapter = new PostgresAdapter({ connectionString: 'postgres://nobody@127.0.0.1:1/none', max: 10 });
+    try {
+      expect(adapter.poolReadings().workload.max).toBe(8);
+      expect(adapter.allowWorkloadBurst(2)).toBe(2);
+      expect(adapter.poolReadings().workload.max).toBe(8);
+      expect(adapter.allowWorkloadBurst(-1)).toBe(0);
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('the recorded failure class: K separate scans on the raised pool wait less than on the configured one, and the saturation rule is unchanged', async () => {
+    // The same model as above, with the pool's ceiling following nextWorkloadCeiling.
+    const MAX = 2;
+    const BURST = 2;
+    const HOLD_MS = SATURATION_WAIT_MS / 4;
+    const db = getDb();
+    const all = db.all.bind(db);
+    let held = 0;
+    let ceiling = MAX;
+    let longestWaitMs = 0;
+    const queue: Array<() => void> = [];
+    vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (!CLAIM_SCAN.test(sql)) return all(sql, params as never);
+      ceiling = nextWorkloadCeiling({ current: ceiling, base: MAX, burst: BURST, total: held, idle: 0, waiting: queue.length, suspended: false });
+      if (held < ceiling) held += 1;
+      else {
+        const asked = Date.now();
+        await new Promise<void>((resolve) => queue.push(resolve));
+        longestWaitMs = Math.max(longestWaitMs, Date.now() - asked);
+      }
+      try {
+        await new Promise((resolve) => setTimeout(resolve, HOLD_MS));
+        return await all(sql, params as never);
+      } finally {
+        const next = queue.shift();
+        if (next) next();
+        else held -= 1;
+      }
+    }) as typeof db.all);
+    await Promise.all(Array.from({ length: K }, (_, i) => claimScanReads.waitingTypes([play.project.id, `prj_raised_${i}`], { fresh: false, reused: false })));
+    expect(ceiling).toBe(MAX + BURST);
+    // K=12 scans on 4 connections wait two holds, not the five they wait on 2.
+    expect(longestWaitMs).toBeLessThan(SATURATION_WAIT_MS * 0.95);
+    expect(SATURATION_WAIT_MS).toBe(1_000);
+  }, 15_000);
+
+  const pg = postgresTestConnection();
+  it.runIf(pg)('Postgres: with every configured connection busy, the allowance answers at once and is given back after', async () => {
+    const adapter = new PostgresAdapter({ connectionString: pg!.connectionString, schema: pg!.schema, max: 6, connectionTimeoutMillis: 1_500 });
+    try {
+      expect(adapter.poolReadings().workload.max).toBe(4);
+      adapter.allowWorkloadBurst(2);
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const holders = Array.from({ length: 4 }, () =>
+        adapter.transaction(async () => {
+          await adapter.get('SELECT 1 AS held');
+          await gate;
+        }),
+      );
+      for (let i = 0; i < 50 && adapter.poolReadings().workload.total < 4; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const started = Date.now();
+      const extra = await Promise.all([adapter.get<{ ok: number }>('SELECT 1 AS ok'), adapter.get<{ ok: number }>('SELECT 1 AS ok')]);
+      expect(extra.every((row) => Number(row?.ok) === 1)).toBe(true);
+      expect(Date.now() - started).toBeLessThan(1_000);
+      release();
+      await Promise.all(holders);
+      // Nobody waiting: the connections above the configured ceiling are closed, not kept.
+      expect(adapter.poolReadings().workload.max).toBe(4);
+      expect(adapter.poolReadings().workload.total).toBeLessThanOrEqual(4);
+    } finally {
+      await adapter.close();
+    }
+  }, 15_000);
 });
