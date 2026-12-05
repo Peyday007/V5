@@ -61,7 +61,7 @@ import { commercialRealityOf } from './commercialReality.ts';
 import { fulfillerParty } from '../../domain/operatingModel.ts';
 import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
 import { agreedToward } from '../cash/towardTarget.ts';
-import { payerNounWords } from '../cash/volume.ts';
+import { contactsWithin, payerNounWords } from '../cash/volume.ts';
 import type { VariableProvenance } from '../../domain/scenario.ts';
 import type { GoalPortfolio } from './portfolio.ts';
 import type { TargetReading } from './target.ts';
@@ -417,6 +417,19 @@ export interface TransactionPathway {
   net: PathFact;
   conversion: PathFact;
   volume: PathFact;
+  /**
+   * The buyers a counted market holds when `volume` was read from a count of buyers (a list, register or census):
+   * the most prospects outreach can ask, so the deals are a share of it, never the count itself
+   * (`ModelledOpportunity.population`, glass balls M1). Absent for an order rate, an estimate or no count.
+   */
+  population?: number | null;
+  /**
+   * Written agreements already held on it (`agreedProven`): how many, their value (gross), and their value less the
+   * direct cost of delivering them at the CONSERVATIVE end (net) — null when nobody established that cost, so an
+   * unknown cost never makes agreed money proven net money (invariant 39). Proven money a rebuild from proven facts
+   * counts whatever the volume says. Absent when none is held.
+   */
+  agreed?: { deals: number; gross: number; net: number | null } | null;
   frequency: PathFact;
   daysToCash: PathFact;
   capital: PathFact;
@@ -807,8 +820,8 @@ export function pathwayOf(
   // release 02, 2026-12-01 — 11 of 14 ESTIMATES_CONTRADICT cases: the pathway netted ~0 while signed agreements
   // covered the gap, because only new deals at the measured close were counted).
   const agreed = agreedContribution(one, daysToCash, input.daysLeft, gaps.includes('CLOSED'));
-  const contribution = withAgreed(contributionOf({ net: quantNet, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.net);
-  const gross = withAgreed(contributionOf({ net: revenuePerDeal, conversion, volume, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.gross);
+  const contribution = withAgreed(contributionOf({ net: quantNet, conversion, volume, population: one.population ?? null, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.net);
+  const gross = withAgreed(contributionOf({ net: revenuePerDeal, conversion, volume, population: one.population ?? null, repeatable: one.repeatable, daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: gaps.includes('CLOSED') }), agreed.gross);
   const notExecutable: string[] = [];
   const blocking: GapKind[] = ['NO_BUYER', 'SUPPLY_WITHOUT_BUYER', 'NO_CHANNEL', 'NO_OFFER', 'NO_PRICE', 'NO_SUPPLIER', 'NO_MARGIN', 'OVER_CAPITAL', 'CLOSED', 'NOT_A_PURCHASE', 'ONE_PAYER_REPEATS'];
   for (const gap of gaps) if (blocking.includes(gap)) notExecutable.push(GAP_LABEL[gap]);
@@ -833,6 +846,8 @@ export function pathwayOf(
     net,
     conversion,
     volume,
+    population: one.population ?? null,
+    agreed: agreedProven(one),
     frequency,
     daysToCash,
     capital,
@@ -1259,6 +1274,20 @@ export function agreedContribution(one: ModelledOpportunity, daysToCash: PathFac
   };
 }
 
+/**
+ * The agreements an opening holds as proven money (`TransactionPathway.agreed`): their count, their value, and their
+ * value less their direct cost at the conservative end — the higher of the stated or justified cost (`agreedToward`
+ * 'HIGH') — or null when the cost is neither stated nor justified: a cost nobody established is unknown, and an
+ * unknown never counts in the plan's favour (invariant 39). Null when no agreement is held. Pure.
+ */
+export function agreedProven(one: Pick<ModelledOpportunity, 'agreedDeals' | 'agreedValue' | 'directCost' | 'price'>): { deals: number; gross: number; net: number | null } | null {
+  if (!(one.agreedDeals > 0) || !(one.agreedValue > 0)) return null;
+  const c = one.directCost;
+  const costKnown = (c.value !== null && c.provenance !== 'UNKNOWN') || !!c.inferred?.justified;
+  const net = costKnown ? Math.max(0, Math.min(agreedToward(one, true, 'HIGH'), agreedToward(one, true, 'LOW'))) : null;
+  return { deals: one.agreedDeals, gross: one.agreedValue, net };
+}
+
 function withAgreed(c: { p10: number; p50: number; p90: number }, a: { p10: number; p50: number; p90: number }) {
   return { p10: c.p10 + a.p10, p50: c.p50 + a.p50, p90: c.p90 + a.p90 };
 }
@@ -1267,6 +1296,8 @@ function contributionOf(input: {
   net: PathFact;
   conversion: PathFact;
   volume: PathFact;
+  /** A counted market's buyers: they bound who can be asked (`contactsWithin`), so deals are a share of them. */
+  population?: number | null;
   repeatable: boolean;
   daysToCash: PathFact;
   daysLeft: number;
@@ -1280,7 +1311,8 @@ function contributionOf(input: {
     if (window <= 0) return 0;
     // Expected deals, as the portfolio's demand model counts them: a one-off is its one buyer
     // asked once; a repeatable line gets a third of the shared outreach, capped by its volume.
-    const deals = input.repeatable ? Math.min(volume ?? Infinity, (input.outreachPerDay / 3) * window * conv) : Math.min(1, conv);
+    // A counted market's buyers bound the prospects asked, so its deals are a share of them (`contactsWithin`).
+    const deals = input.repeatable ? Math.min(volume ?? Infinity, contactsWithin(input, (input.outreachPerDay / 3) * window) * conv) : Math.min(1, conv);
     return Math.max(0, deals) * net;
   };
   const settleHigh = highOf(input.daysToCash);
@@ -1315,7 +1347,7 @@ export function informationValue(pathways: TransactionPathway[], input: { remain
   const FIELD: Record<InformationValue['variable'], InformationValue['field']> = { price: 'revenueRange', directCost: 'directCosts', conversion: 'conversionRates', volume: 'buyerVolume', daysToCash: 'timeToFirstCash' };
   for (const p of pathways) {
     if (p.gaps.includes('CLOSED')) continue;
-    const base = { net: { ...p.net, value: netCentreOf(p.revenuePerDeal, p.fulfilmentCost, p.acquisitionCost) }, conversion: p.conversion, volume: p.volume, repeatable: p.frequency.value === 'repeats', daysToCash: p.daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: false };
+    const base = { net: { ...p.net, value: netCentreOf(p.revenuePerDeal, p.fulfilmentCost, p.acquisitionCost) }, conversion: p.conversion, volume: p.volume, population: p.population ?? null, repeatable: p.frequency.value === 'repeats', daysToCash: p.daysToCash, daysLeft: input.daysLeft, outreachPerDay: input.outreachPerDay, closed: false };
     const pin = (f: PathFact, v: number | null): PathFact => ({ ...f, value: v, low: v, high: v, status: 'PROVEN' });
     const vary: [InformationValue['variable'], PathFact, (f: PathFact) => Partial<typeof base>][] = [
       ['price', p.revenuePerDeal, (f) => ({ net: { ...p.net, value: mid(f) === null ? null : mid(f)! - (costCentre(p.fulfilmentCost) ?? 0), low: null, high: null } })],

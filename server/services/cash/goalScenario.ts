@@ -219,6 +219,19 @@ export interface ModelledOpportunity {
    */
   prospects?: number | null;
   /**
+   * The buyers a counted market holds, whatever its provenance, when research
+   * counted buyers rather than orders (`VolumeReading.counted` BUYERS): a list,
+   * a register or a census of the whole economy. It is the most prospects any
+   * outreach can ask inside the window, so it bounds contacts, never deals:
+   * the deals are a share of it, the buyers asked × reply × close
+   * (`contactsWithin`), each rate measured or swept as an assumption that the
+   * offer's first sends test (glass balls M1, 2026-12-05: wst_5e3a and wst_a532
+   * read "12 reachable buyers" as 12 pessimistic deals, wst_2e93 an Economic
+   * Census count as the deals the plan counts). Null for an order rate, an
+   * estimate, a one-off or no count.
+   */
+  population?: number | null;
+  /**
    * A dated sign that buyers of this kind spend on comparable offers now
    * (`COMPARABLE_DEMAND_FIELD`), as EVIDENCE: demand for the market, not for
    * this exact offer. The plan's CURRENT_DEMAND link accepts it and says so.
@@ -2733,7 +2746,8 @@ export async function modelOpportunity(
       ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead!.deals), `estimated, not established: ${volumeRead!.basis}; swept from 1 deal to the estimate`)
     : volumeRead?.census
       // A census is the market's size, an upper bound: never a proven count of buyers reachable and buying in the window.
-      ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; swept from 1 deal to that bound`)
+      // It bounds the buyers asked (`population`); the deals are those asked × reply × close, each an assumption until measured.
+      ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; the census bounds the buyers outreach can ask, never the deals: deals are the buyers asked × reply rate × close rate, each assumed until the offer's first sends measure them, swept from 1 deal to ${Math.min(MAX_BUYERS_OFFERED, volumeRead.deals)}`)
     : volumeRead && volumeFact
       ? known(volumeRead.deals, kindToProvenance(volumeFact).provenance, kindToProvenance(volumeFact).source, volumeRead.basis)
       : unknown(1, MAX_BUYERS_OFFERED, volumeFact
@@ -2760,6 +2774,7 @@ export async function modelOpportunity(
     directCost,
     volume,
     prospects: repeatable && !estimatedRepeat && volumeRead?.counted === 'BUYERS' && volume.value !== null && (volume.provenance === 'EVIDENCE' || volume.provenance === 'HISTORICAL') ? volume.value : null,
+    population: repeatable && !estimatedRepeat && volumeRead?.counted === 'BUYERS' && volumeRead.deals >= 1 ? volumeRead.deals : null,
     agreed: agreements.length > 0,
     agreedValue: agreements.reduce((sum, one) => sum + one.amountCents, 0) / 100,
     agreedDeals: agreements.length,
@@ -3399,7 +3414,8 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
       },
     );
     derived.push(
-      { key: `${o}_won`, label: `${name}: deals won`, unit: 'deals', expr: `min(${o}_n * ${o}_close, ${o}_volume)` },
+      // A counted market's buyers bound who can be offered (`contactsWithin`): the deals are a share of them, never all of them.
+      { key: `${o}_won`, label: `${name}: deals won`, unit: 'deals', expr: one.population !== null && one.population !== undefined ? `min(min(${o}_n, ${Math.max(0, Math.floor(one.population))}) * ${o}_close, ${o}_volume)` : `min(${o}_n * ${o}_close, ${o}_volume)` },
       { key: `${o}_in`, label: `${name}: settles before the deadline`, unit: 'flag', expr: `if(${o}_days <= days_left, 1, 0)` },
     );
     lines.push(
