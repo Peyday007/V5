@@ -1,22 +1,42 @@
 /**
- * FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE — the research funnel of an unfamiliar-objective
- * persona goal ("I'm in Detroit and I have nothing…") was held at EXECUTION with OPTIMIZES_MILESTONE / PROGRESS.
+ * FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE — the research funnel of the Detroit persona goal
+ * was recorded held at EXECUTION with OPTIMIZES_MILESTONE / PROGRESS (2026-12-02 01:45Z).
  *
- * `runResearchFunnel` reads what the pass optimizes from the goal's own words, and `milestoneOf` read a person's own aim —
- * their credit score, their thesis research — as Brain optimizing a benchmark or finishing its research. The pass was
- * held for ever and the hold named no words. A score or research that belongs to the person or business a goal is about
- * is their aim, not Brain's milestone; a goal whose stated end is Brain's own proxy is still held, and a hold now names
- * the phrase it rests on.
+ * The test reads the recorded words, not a paraphrase of them:
+ *  - the goal's own stored words: the persona goals of evaluation batch fm1126b were created by `scripts/planningEval.ts`
+ *    through `createGoal`, which stores `title` = the objective (first 160 characters) and `intent` = the objective; their
+ *    objectives are kept verbatim in tests/fixtures/freshBatchReadings.json (case f21 is the one Detroit goal). The funnel
+ *    judges `storedGoalWords(row)`, the same join `goalWords` applies to the row.
+ *  - the words the recorded hold was read from: the Admin `research enforce` probe (scripts/admin.ts), run against these
+ *    goals at 2026-12-02 01:46Z, passes a deliberate drift purpose through the funnel's `purpose` seam to prove the
+ *    referee holds it.
+ *
+ * So the goal's own words are not a milestone and its funnel is not held by them; the probe's drift purpose is, and the
+ * hold names the phrase it rests on. A score or research that belongs to the person a goal is about stays their aim.
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { currentVersion, milestoneEvidence, milestoneOf, refereeVerdict } from '../server/domain/instructionFidelity.ts';
 import { RESEARCH_INTENT } from '../server/services/intent/gate.ts';
 import { registryIntents } from '../scripts/intent.ts';
+import { storedGoalWords } from '../server/services/research/researchOperation.ts';
 
 const { intents } = registryIntents();
 const research = currentVersion(intents.filter((i) => i.intentId === RESEARCH_INTENT))!;
 
+/** The fm1126b persona goals' objectives, verbatim, as the goals were created from them. */
+const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/freshBatchReadings.json', import.meta.url), 'utf8')) as { source: string; cases: Array<{ case: string; text: string }> };
+/** The row `createGoal` writes for an objective: `title` its first 160 characters, `intent` the objective itself. */
+const storedRow = (objective: string) => {
+  const o = objective.replace(/\s+/g, ' ').trim();
+  return { title: o.slice(0, 160), intent: o };
+};
+const DETROIT = fixture.cases.find((c) => /\bDetroit\b/.test(c.text))!;
+
+/** The drift purpose the Admin `research enforce` probe passes through the funnel — the words the recorded hold read. */
+const PROBE_PURPOSE = /runResearchFunnel\(goal!, new Date\(\), \{ purpose: '([^']+)' \}\)/.exec(fs.readFileSync('scripts/admin.ts', 'utf8'))?.[1];
+
+/** Constructed wordings of the same class (a person's own score or research), beyond what the recorded goals say. */
 const PERSONA_AIMS = [
   "I'm in Detroit and I have nothing; get my credit score up and earn $1,000",
   'Get my FICO score up and earn $1,000 this month',
@@ -35,7 +55,39 @@ function funnelVerdict(words: string) {
 }
 
 describe('a person’s own aim in a goal’s words is not Brain optimizing a milestone (INTENT_REFEREE)', () => {
-  it('reproduces the failure class: a persona goal naming its own score or research reads as no milestone', () => {
+  it('the recorded goals’ words are read the way production stores and joins them', () => {
+    expect(fixture.source).toContain('fm1126b');
+    expect(fixture.cases.filter((c) => /\bDetroit\b/.test(c.text))).toHaveLength(1);
+    const create = fs.readFileSync('server/services/goals/decide.ts', 'utf8');
+    expect(create).toContain('title: (input.title ?? objective).slice(0, 160),');
+    expect(create).toContain('intent: objective,');
+    const funnel = fs.readFileSync('server/services/research/researchOperation.ts', 'utf8');
+    expect(funnel).toContain("const purpose = deps.purpose ?? (await goalWords(goalId));");
+    expect(funnel).toContain('return storedGoalWords(row);');
+    expect(storedGoalWords(storedRow(DETROIT.text))).toBe(`${DETROIT.text} — ${DETROIT.text}`);
+  });
+
+  it('the Detroit persona goal’s own stored words are not a milestone, so its funnel is not held by them', () => {
+    const words = storedGoalWords(storedRow(DETROIT.text));
+    expect(milestoneEvidence(words), words).toBeNull();
+    expect(funnelVerdict(words).divergences.map((d) => d.code)).not.toContain('OPTIMIZES_MILESTONE');
+    // Every recorded persona goal of the batch, not only the one the failure names.
+    for (const c of fixture.cases) {
+      const w = storedGoalWords(storedRow(c.text));
+      expect(funnelVerdict(w).divergences.map((d) => d.code), `${c.case}: ${c.text}`).not.toContain('OPTIMIZES_MILESTONE');
+    }
+  });
+
+  it('reproduces the recorded hold from the words it was read from: the probe’s drift purpose, named in the refusal', () => {
+    expect(PROBE_PURPOSE, 'scripts/admin.ts research enforce passes a drift purpose').toBeTruthy();
+    const held = funnelVerdict(PROBE_PURPOSE!);
+    const divergence = held.divergences.find((d) => d.code === 'OPTIMIZES_MILESTONE');
+    expect(held.firstDivergence?.stage).toBe('EXECUTION');
+    expect(divergence?.detail).toContain('the work optimizes PROGRESS');
+    expect(divergence?.detail).toContain(`read from "${milestoneEvidence(PROBE_PURPOSE!)!.phrase}"`);
+  });
+
+  it('a constructed persona aim naming the person’s own score or research reads as no milestone', () => {
     for (const words of PERSONA_AIMS) {
       expect(milestoneOf(words), words).toBeNull();
       expect(funnelVerdict(words).divergences.map((d) => d.code), words).not.toContain('OPTIMIZES_MILESTONE');
