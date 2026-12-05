@@ -94,6 +94,7 @@ jobs:
           IN_REF: ${{ inputs.ref }}
           IN_BASE: ${{ inputs.base }}
           EVENT: ${{ github.event_name }}
+          FLY_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
           set -euo pipefail
           canonical=$(cat .github/CANONICAL_BRANCH)
