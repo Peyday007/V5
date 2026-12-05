@@ -36,7 +36,7 @@ skip something is itself a blocking finding.
    You review enforcement and verification changes too: the completion ledger (`scripts/finish*`, `.claude/`), the
    session rules (`CLAUDE.md`, `server/domain/engineering.ts`), the test selection and gates (`scripts/test-impacted.mjs`,
    `package.json` scripts, the suite workflows), deadline and release guards. An improvement to them is ordinary
-   engineering. A change that lets less work count as done is blocking, unless the body shows what replaces the weakened
+   engineering. A change that lets less work count as done is non-blocking, unless the body shows what replaces the weakened
    check and that the replacement is at least as strong. That covers fewer requirements checked, a check that can be
    satisfied by the agent's own say-so, a stop or hook that no longer fires, a gate run on less than before, a refusal
    turned into a warning, or a new way around one.
