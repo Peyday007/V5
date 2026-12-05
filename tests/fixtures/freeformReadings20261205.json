@@ -1,0 +1,5122 @@
+{
+ "wst_c5fd6cc11d1c4ef4ad35": {
+  "readAt": "2026-12-05T21:18:09.397Z",
+  "objective": "Have $1,500 in settled payouts land in the bank within 14 days by brokering or reselling, with at most $200 spent before the first customer pays. No Upwork or F. Have $1,500 in settled payouts land in the bank within 14 days by brokering or reselling, with at most $200 spent before the first customer pays. No Upwork or Fiverr bidding. No physical work by the owner.",
+  "verdict": "NEEDS_EVIDENCE",
+  "originals": [
+   {
+    "key": "S1",
+    "name": "Digital Course Resale",
+    "mechanism": "Purchase a high‑margin digital course from a creator, resell it via a private sales page, and collect payment through a payment processor that settles quickly.",
+    "summary": "The owner buys a digital product, sets up a simple landing page, and sells it to a niche audience. All work is handled by the creator and the payment processor, keeping the owner’s effort minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify a digital course with a wholesale price below $200 and a high resale margin",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Negotiate a reseller agreement with the course creator",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Create a landing page and set up a payment gateway (e.g., Stripe)",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Run a targeted Facebook ad campaign to drive traffic to the landing page",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "Collect payments and deliver the digital product via automated email",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Reconcile payouts and transfer settled funds to the bank account",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Digital course creator",
+     "Facebook Ads",
+     "Stripe"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 150,
+     "high": 200
+    },
+    "risks": [
+     "Course creator may change terms",
+     "Ad performance may be lower than expected",
+     "Payment processor fees"
+    ],
+    "assumptions": [
+     {
+      "statement": "A digital course can be resold for a margin of at least 50%",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Facebook ads can generate enough traffic within 2 days",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "If the creator refuses a reseller agreement"
+    ],
+    "killCriteria": [
+     "No sales after 5 days of ads"
+    ],
+    "obligations": [
+     "Ensure reseller agreement complies with creator’s terms; handle refunds via Stripe; comply with privacy laws for email collection"
+    ],
+    "economics": {
+     "buyer": "Online learners",
+     "priceUsd": {
+      "low": 120,
+      "high": 150
+     },
+     "volume": {
+      "low": 10,
+      "high": 12,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe settles within 2 business days",
+     "performer": "Course creator (content)",
+     "spendBeforePaymentUsd": {
+      "low": 150,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 1200,
+      "high": 1800
+     },
+     "payoutUsd": {
+      "low": 1200,
+      "high": 1800
+     },
+     "costLines": [
+      {
+       "item": "Course wholesale cost",
+       "usd": {
+        "low": 120,
+        "high": 150
+       },
+       "perSale": true
+      },
+      {
+       "item": "Stripe fee (2.9% + 30¢)",
+       "usd": {
+        "low": 35,
+        "high": 45
+       },
+       "perSale": true
+      },
+      {
+       "item": "Facebook ad spend",
+       "usd": {
+        "low": 150,
+        "high": 200
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S2",
+    "name": "Print‑On‑Demand Resale",
+    "mechanism": "Create a custom t‑shirt design, list it on a print‑on‑demand platform, and sell it through a private storefront, letting the platform handle printing and shipping.",
+    "summary": "The owner designs a t‑shirt, uploads it to a POD platform, and sells it via a simple storefront. All production and shipping are outsourced, keeping the owner’s workload low.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Design a t‑shirt graphic and upload to POD platform (e.g., Printful)",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Set up a Shopify store with a private sales page",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "List the t‑shirt on the store and set a retail price of $60",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Run a targeted Instagram ad campaign to drive traffic",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "Process orders and let POD handle fulfillment",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Reconcile payouts and transfer funds to bank",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Printful",
+     "Shopify",
+     "Instagram Ads"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 180,
+     "high": 200
+    },
+    "risks": [
+     "Ad performance may be low",
+     "POD fulfillment delays",
+     "Platform fees"
+    ],
+    "assumptions": [
+     {
+      "statement": "Printful offers a wholesale price that allows a $60 retail price with 50% margin",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Instagram ads can generate sales within 2 days",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "If Instagram ad costs exceed $200"
+    ],
+    "killCriteria": [
+     "No sales after 5 days of ads"
+    ],
+    "obligations": [
+     "Comply with POD platform terms; handle refunds via Shopify; ensure privacy compliance for customer data"
+    ],
+    "economics": {
+     "buyer": "Online shoppers",
+     "priceUsd": {
+      "low": 60,
+      "high": 60
+     },
+     "volume": {
+      "low": 20,
+      "high": 25,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Shopify + PayPal settles within 2 business days",
+     "performer": "Printful (printing & shipping)",
+     "spendBeforePaymentUsd": {
+      "low": 180,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 1200,
+      "high": 1500
+     },
+     "payoutUsd": {
+      "low": 1200,
+      "high": 1500
+     },
+     "costLines": [
+      {
+       "item": "Printful base cost per shirt",
+       "usd": {
+        "low": 30,
+        "high": 30
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shopify monthly fee",
+       "usd": {
+        "low": 29,
+        "high": 29
+       },
+       "perSale": false
+      },
+      {
+       "item": "PayPal fee (2.9% + 30¢)",
+       "usd": {
+        "low": 18,
+        "high": 18
+       },
+       "perSale": true
+      },
+      {
+       "item": "Instagram ad spend",
+       "usd": {
+        "low": 180,
+        "high": 200
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S3",
+    "name": "Digital Asset Flipping",
+    "mechanism": "Acquire a low‑cost digital asset (e.g., stock photo bundle), enhance it, and resell it on a marketplace with instant payouts.",
+    "summary": "The owner buys a bundle of stock photos, edits them for higher value, and sells them on a marketplace that offers quick payouts. All work is done remotely and the owner only manages the sale.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Purchase a stock photo bundle from a marketplace (e.g., Shutterstock)",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Enhance photos using free editing tools (e.g., GIMP)",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Upload enhanced photos to a resale marketplace (e.g., Adobe Stock)",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Set competitive royalty rates and wait for sales",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 5
+     },
+     {
+      "id": "5",
+      "action": "Collect royalties and transfer to bank account",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Shutterstock",
+     "Adobe Stock",
+     "GIMP"
+    ],
+    "timeDays": {
+     "low": 9,
+     "high": 12
+    },
+    "costUsd": {
+     "low": 150,
+     "high": 200
+    },
+    "risks": [
+     "Marketplace may reject uploads",
+     "Royalty rates may be lower than expected",
+     "Payment delay"
+    ],
+    "assumptions": [
+     {
+      "statement": "Stock photo bundle can be purchased for <$200",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Resale marketplace offers instant payouts",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "If marketplace rejects the uploads"
+    ],
+    "killCriteria": [
+     "No sales after 7 days of listing"
+    ],
+    "obligations": [
+     "Comply with licensing terms; handle refunds via marketplace; ensure privacy of buyer data"
+    ],
+    "economics": {
+     "buyer": "Graphic designers",
+     "priceUsd": {
+      "low": 30,
+      "high": 30
+     },
+     "volume": {
+      "low": 10,
+      "high": 12,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Adobe Stock pays within 48 hours",
+     "performer": "Owner (editing)",
+     "spendBeforePaymentUsd": {
+      "low": 150,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 300,
+      "high": 360
+     },
+     "payoutUsd": {
+      "low": 240,
+      "high": 288
+     },
+     "costLines": [
+      {
+       "item": "Stock photo bundle cost",
+       "usd": {
+        "low": 150,
+        "high": 200
+       },
+       "perSale": false
+      },
+      {
+       "item": "Adobe Stock commission (30%)",
+       "usd": {
+        "low": 9,
+        "high": 9
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S4",
+    "name": "Affiliate Product Bundle",
+    "mechanism": "Create a bundle of affiliate products, promote it through a private landing page, and earn commissions on each sale without upfront inventory costs.",
+    "summary": "The owner partners with affiliate merchants, bundles their products into a single offer, and earns commissions on sales. No inventory or shipping is required, keeping costs low.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify high‑commission affiliate programs (e.g., Amazon Associates, ShareASale)",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Create a bundled offer and set up a private landing page",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Run a Google Ads campaign targeting the bundle",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Track sales and collect affiliate commissions",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Reconcile commissions and transfer to bank account",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Amazon Associates",
+     "ShareASale",
+     "Google Ads"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 180,
+     "high": 200
+    },
+    "risks": [
+     "Affiliate program may limit payouts",
+     "Ad performance may be low",
+     "Commission rates may be lower than expected"
+    ],
+    "assumptions": [
+     {
+      "statement": "Affiliate programs allow bundling of products",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Google Ads can generate sales within 2 days",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "If affiliate program disallows bundling"
+    ],
+    "killCriteria": [
+     "No sales after 5 days of ads"
+    ],
+    "obligations": [
+     "Comply with affiliate program terms; handle refunds via merchant; ensure privacy compliance for tracking"
+    ],
+    "economics": {
+     "buyer": "Online shoppers",
+     "priceUsd": {
+      "low": 80,
+      "high": 80
+     },
+     "volume": {
+      "low": 20,
+      "high": 25,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Affiliate payouts via PayPal within 30 days",
+     "performer": "Affiliate merchants",
+     "spendBeforePaymentUsd": {
+      "low": 180,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 1600,
+      "high": 2000
+     },
+     "costLines": [
+      {
+       "item": "Google Ads spend",
+       "usd": {
+        "low": 180,
+        "high": 200
+       },
+       "perSale": false
+      },
+      {
+       "item": "Affiliate commission (10%)",
+       "usd": {
+        "low": 8,
+        "high": 8
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S5",
+    "name": "Digital Service Marketplace Resale",
+    "mechanism": "Purchase a digital service (e.g., website audit) from a freelancer, resell it to a client via a marketplace that handles payment and delivery, and earn the margin.",
+    "summary": "The owner buys a service from a freelancer, lists it on a marketplace like Fiverr Business (not via bidding), and receives payment after delivery. The marketplace handles the transaction, keeping the owner’s role minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Find a freelancer offering a digital service for <$200",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Negotiate a reseller agreement and purchase the service",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "List the service on a marketplace with a private link",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Market the listing via LinkedIn outreach",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "Collect payment and deliver the service via the marketplace",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Reconcile payouts and transfer to bank account",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Freelancer platform (non‑bidding), LinkedIn"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 180,
+     "high": 200
+    },
+    "risks": [
+     "Freelancer may not deliver quality",
+     "Marketplace may charge high fees",
+     "Client may cancel"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelancer will deliver service within agreed time",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Marketplace allows private listings",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "If freelancer refuses resale"
+    ],
+    "killCriteria": [
+     "No client after 5 days of outreach"
+    ],
+    "obligations": [
+     "Ensure freelancer agreement allows resale; handle refunds via marketplace; comply with privacy laws for client data"
+    ],
+    "economics": {
+     "buyer": "Small business owners",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 5,
+      "high": 6,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Marketplace pays within 2 business days",
+     "performer": "Freelancer (service delivery)",
+     "spendBeforePaymentUsd": {
+      "low": 180,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 1250,
+      "high": 1500
+     },
+     "payoutUsd": {
+      "low": 1250,
+      "high": 1500
+     },
+     "costLines": [
+      {
+       "item": "Freelancer fee",
+       "usd": {
+        "low": 250,
+        "high": 250
+       },
+       "perSale": true
+      },
+      {
+       "item": "Marketplace fee (15%)",
+       "usd": {
+        "low": 37.5,
+        "high": 37.5
+       },
+       "perSale": true
+      },
+      {
+       "item": "LinkedIn outreach cost",
+       "usd": {
+        "low": 180,
+        "high": 200
+       },
+       "perSale": false
+      }
+     ]
+    }
+   }
+  ],
+  "revisions": {},
+  "modelFindings": [
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "MAJOR",
+     "detail": "Assumes a digital course can be resold for a 50% margin, which is unlikely without exclusive rights or a niche market.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Direct cost per sale ($120–$150) plus Stripe fee ($35–$45) exceeds the $200 spend cap before first payment.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "MAJOR",
+     "detail": "Assumes Printful can offer a wholesale price that allows a $60 retail price with 50% margin, which is unrealistic for apparel.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Direct cost per sale ($30) plus PayPal fee ($18) plus ad spend ($180–$200) exceeds the $200 spend cap before first payment.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "MAJOR",
+     "detail": "Assumes instant payouts from Adobe Stock, but payouts are typically weekly and require a minimum balance.",
+     "constraint": "deadline"
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Direct cost ($150–$200) plus commission ($9) per sale does not cover the $200 spend cap before first payment.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "MAJOR",
+     "detail": "Assumes affiliate programs allow bundling of products, which many do not permit.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step to secure a buyer before spending on Google Ads, risking ad spend without sales.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Affiliate commission (10%) on $80 sales yields $8 per sale, insufficient to reach $1,500 within 14 days given ad spend ($180–$200).",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "MAJOR",
+     "detail": "Assumes a freelancer will deliver a service within the agreed time without a formal contract or escrow.",
+     "constraint": "spend_before_payment"
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Direct cost ($250) plus marketplace fee ($37.5) plus outreach cost ($180–$200) exceeds the $200 spend cap before first payment.",
+     "constraint": "spend_before_payment"
+    }
+   ]
+  ]
+ },
+ "wst_b3f29a77575b4a13bcd3": {
+  "readAt": "2026-12-05T21:20:44.056Z",
+  "objective": "Produce a starter plan to resell refurbished lab equipment from university surplus auctions to small biotech startups, with the owner doing no physical handling. Produce a starter plan to resell refurbished lab equipment from university surplus auctions to small biotech startups, with the owner doing no physical handling.",
+  "verdict": "NOT_SUPPORTED",
+  "originals": [
+   {
+    "key": "S1",
+    "name": "Drop‑Ship Reseller",
+    "mechanism": "Use a third‑party drop‑shipper to handle pickup, refurbishment, and shipping directly to startups.",
+    "summary": "The owner sources surplus equipment, contracts a drop‑shipper to refurbish and ship, and sells to biotech startups via an online marketplace. All physical handling is outsourced, keeping the owner’s role purely transactional.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify and list university surplus items on auction sites",
+      "dependsOn": [],
+      "days": 2
+     },
+     {
+      "id": "2",
+      "action": "Negotiate bulk purchase terms with university auction house",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 3
+     },
+     {
+      "id": "3",
+      "action": "Select a certified drop‑shipper with refurbishment capability",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 4
+     },
+     {
+      "id": "4",
+      "action": "Set up an online storefront (e.g., Shopify) and integrate drop‑shipper API",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 5
+     },
+     {
+      "id": "5",
+      "action": "List refurbished items with pricing and shipping details",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     },
+     {
+      "id": "6",
+      "action": "Accept orders from biotech startups",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Forward order details to drop‑shipper for pickup, refurbishment, and shipping",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     },
+     {
+      "id": "8",
+      "action": "Receive payment via escrow or payment gateway",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     },
+     {
+      "id": "9",
+      "action": "Reconcile payment, deduct fees, and transfer net to owner’s account",
+      "dependsOn": [
+       "8"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "University auction listings",
+     "Drop‑shipper contract",
+     "Online storefront platform"
+    ],
+    "timeDays": {
+     "low": 20,
+     "high": 25
+    },
+    "costUsd": {
+     "low": 2000,
+     "high": 3000
+    },
+    "risks": [
+     "Drop‑shipper quality control failures",
+     "Auction price volatility",
+     "Platform fee increases"
+    ],
+    "assumptions": [
+     {
+      "statement": "Drop‑shipper can refurbish and ship within agreed SLA",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Biotech startups prefer online ordering",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of drop‑shipper reliability"
+    ],
+    "killCriteria": [
+     "Drop‑shipper fails to meet quality standards"
+    ],
+    "obligations": [
+     "Ensure drop‑shipper complies with FDA equipment handling regulations; owner monitors quality reports; handle refunds if equipment fails to meet specifications; maintain privacy of customer data per GDPR"
+    ],
+    "economics": {
+     "buyer": "Small biotech startups",
+     "priceUsd": {
+      "low": 1500,
+      "high": 2500
+     },
+     "volume": {
+      "low": 5,
+      "high": 10,
+      "unit": "sales within 90 days"
+     },
+     "settlement": "Payment via payment gateway to escrow, released to owner after shipment confirmation",
+     "performer": "Drop‑shipper handles pickup, refurbishment, and shipping",
+     "spendBeforePaymentUsd": {
+      "low": 500,
+      "high": 800
+     },
+     "directCostUsd": {
+      "low": 1200,
+      "high": 1800
+     },
+     "payoutUsd": {
+      "low": 3000,
+      "high": 5000
+     },
+     "costLines": [
+      {
+       "item": "Auction purchase",
+       "usd": {
+        "low": 800,
+        "high": 1200
+       },
+       "perSale": true
+      },
+      {
+       "item": "Drop‑shipper refurbishment fee",
+       "usd": {
+        "low": 200,
+        "high": 300
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shipping cost",
+       "usd": {
+        "low": 100,
+        "high": 150
+       },
+       "perSale": true
+      },
+      {
+       "item": "Platform fee (Shopify)",
+       "usd": {
+        "low": 30,
+        "high": 50
+       },
+       "perSale": true
+      },
+      {
+       "item": "Payment gateway fee",
+       "usd": {
+        "low": 20,
+        "high": 30
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S2",
+    "name": "Marketplace Aggregator",
+    "mechanism": "Aggregate surplus equipment listings on a dedicated marketplace and use a fulfillment partner for logistics.",
+    "summary": "The owner curates a marketplace for refurbished lab gear, partners with a fulfillment center to handle storage, picking, and shipping, and sells to biotech startups. The owner remains a broker, with no physical handling.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Research university surplus auction schedules",
+      "dependsOn": [],
+      "days": 2
+     },
+     {
+      "id": "2",
+      "action": "Negotiate consignment terms with university auction houses",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 3
+     },
+     {
+      "id": "3",
+      "action": "Set up a dedicated marketplace website with inventory management",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 6
+     },
+     {
+      "id": "4",
+      "action": "Contract a fulfillment center for storage and shipping",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 4
+     },
+     {
+      "id": "5",
+      "action": "Upload refurbished equipment listings with detailed specs",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 3
+     },
+     {
+      "id": "6",
+      "action": "Market listings to biotech startups via email campaigns",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 5
+     },
+     {
+      "id": "7",
+      "action": "Process orders and forward to fulfillment center",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     },
+     {
+      "id": "8",
+      "action": "Receive payment through marketplace escrow",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     },
+     {
+      "id": "9",
+      "action": "Disburse net proceeds to owner after deducting fees",
+      "dependsOn": [
+       "8"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "University auction data",
+     "Marketplace platform",
+     "Fulfillment center contract"
+    ],
+    "timeDays": {
+     "low": 25,
+     "high": 30
+    },
+    "costUsd": {
+     "low": 3000,
+     "high": 4500
+    },
+    "risks": [
+     "Marketplace adoption rate low",
+     "Fulfillment center delays",
+     "Consignment returns"
+    ],
+    "assumptions": [
+     {
+      "statement": "Fulfillment center can handle lab equipment logistics",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Biotech startups will purchase via online marketplace",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of marketplace traffic"
+    ],
+    "killCriteria": [
+     "Marketplace fails to generate sales within 60 days"
+    ],
+    "obligations": [
+     "Maintain accurate inventory records; comply with FDA equipment regulations; handle returns per consignment agreement; protect customer data per privacy laws"
+    ],
+    "economics": {
+     "buyer": "Small biotech startups",
+     "priceUsd": {
+      "low": 1200,
+      "high": 2200
+     },
+     "volume": {
+      "low": 4,
+      "high": 8,
+      "unit": "sales within 90 days"
+     },
+     "settlement": "Escrow payment released after fulfillment confirmation",
+     "performer": "Fulfillment center handles storage, picking, and shipping",
+     "spendBeforePaymentUsd": {
+      "low": 700,
+      "high": 1200
+     },
+     "directCostUsd": {
+      "low": 1100,
+      "high": 1700
+     },
+     "payoutUsd": {
+      "low": 2500,
+      "high": 4000
+     },
+     "costLines": [
+      {
+       "item": "Auction purchase",
+       "usd": {
+        "low": 600,
+        "high": 1000
+       },
+       "perSale": true
+      },
+      {
+       "item": "Fulfillment center storage fee",
+       "usd": {
+        "low": 150,
+        "high": 250
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shipping cost",
+       "usd": {
+        "low": 120,
+        "high": 180
+       },
+       "perSale": true
+      },
+      {
+       "item": "Marketplace commission",
+       "usd": {
+        "low": 50,
+        "high": 80
+       },
+       "perSale": true
+      },
+      {
+       "item": "Payment gateway fee",
+       "usd": {
+        "low": 20,
+        "high": 30
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S3",
+    "name": "Broker‑to‑Broker Model",
+    "mechanism": "Act as a broker between university surplus sellers and specialized refurbishers, then sell to startups.",
+    "summary": "The owner connects surplus sellers with refurbishers, negotiates bulk deals, and resells the refurbished gear to biotech startups. All physical work is done by third parties, keeping the owner’s role purely brokerage.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify university surplus sellers and their inventory",
+      "dependsOn": [],
+      "days": 2
+     },
+     {
+      "id": "2",
+      "action": "Negotiate brokerage commission with sellers",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 3
+     },
+     {
+      "id": "3",
+      "action": "Find and contract refurbishers with lab equipment expertise",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 5
+     },
+     {
+      "id": "4",
+      "action": "Arrange pickup and refurbishment logistics",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 4
+     },
+     {
+      "id": "5",
+      "action": "List refurbished items on a B2B portal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 3
+     },
+     {
+      "id": "6",
+      "action": "Accept orders from biotech startups",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Collect payment via B2B portal escrow",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     },
+     {
+      "id": "8",
+      "action": "Distribute net proceeds to owner after deducting brokerage fee",
+      "dependsOn": [
+       "7"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "University surplus contacts",
+     "Refurbisher contracts",
+     "B2B portal"
+    ],
+    "timeDays": {
+     "low": 20,
+     "high": 25
+    },
+    "costUsd": {
+     "low": 1500,
+     "high": 2500
+    },
+    "risks": [
+     "Refurbisher quality issues",
+     "Brokerage commission disputes",
+     "Payment delays"
+    ],
+    "assumptions": [
+     {
+      "statement": "Refurbishers can meet quality standards",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Biotech startups will purchase via B2B portal",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of refurbisher reliability"
+    ],
+    "killCriteria": [
+     "Refurbisher fails to deliver quality equipment"
+    ],
+    "obligations": [
+     "Ensure compliance with FDA regulations; manage refund policy; maintain confidentiality of buyer data"
+    ],
+    "economics": {
+     "buyer": "Small biotech startups",
+     "priceUsd": {
+      "low": 1300,
+      "high": 2300
+     },
+     "volume": {
+      "low": 3,
+      "high": 7,
+      "unit": "sales within 90 days"
+     },
+     "settlement": "Escrow payment released after delivery confirmation",
+     "performer": "Refurbishers handle pickup, refurbishment, and shipping",
+     "spendBeforePaymentUsd": {
+      "low": 400,
+      "high": 700
+     },
+     "directCostUsd": {
+      "low": 900,
+      "high": 1400
+     },
+     "payoutUsd": {
+      "low": 2000,
+      "high": 3500
+     },
+     "costLines": [
+      {
+       "item": "Auction purchase",
+       "usd": {
+        "low": 500,
+        "high": 900
+       },
+       "perSale": true
+      },
+      {
+       "item": "Refurbishment fee",
+       "usd": {
+        "low": 200,
+        "high": 300
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shipping cost",
+       "usd": {
+        "low": 100,
+        "high": 150
+       },
+       "perSale": true
+      },
+      {
+       "item": "Brokerage commission",
+       "usd": {
+        "low": 50,
+        "high": 80
+       },
+       "perSale": true
+      },
+      {
+       "item": "Payment gateway fee",
+       "usd": {
+        "low": 20,
+        "high": 30
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S4",
+    "name": "White‑Label Service",
+    "mechanism": "Offer a white‑label refurbishment and shipping service to university auction houses, then sell to startups under the owner’s brand.",
+    "summary": "The owner partners with university auction houses to provide a white‑label refurbishment service, handling all logistics. The owner sells the refurbished gear to biotech startups, keeping the brand but outsourcing physical work.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Negotiate white‑label refurbishment agreement with university auction house",
+      "dependsOn": [],
+      "days": 4
+     },
+     {
+      "id": "2",
+      "action": "Set up logistics and quality control protocols",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 5
+     },
+     {
+      "id": "3",
+      "action": "Create branded packaging and marketing materials",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 3
+     },
+     {
+      "id": "4",
+      "action": "List items on owner’s e‑commerce site",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "Market to biotech startups via targeted ads",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 5
+     },
+     {
+      "id": "6",
+      "action": "Process orders and forward to refurbishment partner",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Receive payment via payment gateway",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "8",
+      "action": "Disburse net proceeds to owner after deducting refurbishment fee",
+      "dependsOn": [
+       "7"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "University auction house contract",
+     "Logistics partner",
+     "E‑commerce platform"
+    ],
+    "timeDays": {
+     "low": 24,
+     "high": 30
+    },
+    "costUsd": {
+     "low": 2500,
+     "high": 4000
+    },
+    "risks": [
+     "Brand reputation tied to partner quality",
+     "Logistics delays",
+     "Ad spend inefficiency"
+    ],
+    "assumptions": [
+     {
+      "statement": "University auction house will allow white‑label service",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Biotech startups will buy under owner’s brand",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of partner quality"
+    ],
+    "killCriteria": [
+     "Partner fails to meet quality standards"
+    ],
+    "obligations": [
+     "Maintain brand quality standards; comply with FDA regulations; handle returns; protect customer data"
+    ],
+    "economics": {
+     "buyer": "Small biotech startups",
+     "priceUsd": {
+      "low": 1400,
+      "high": 2400
+     },
+     "volume": {
+      "low": 4,
+      "high": 9,
+      "unit": "sales within 90 days"
+     },
+     "settlement": "Payment via gateway, released after shipment confirmation",
+     "performer": "Logistics partner handles pickup, refurbishment, shipping",
+     "spendBeforePaymentUsd": {
+      "low": 600,
+      "high": 1000
+     },
+     "directCostUsd": {
+      "low": 1100,
+      "high": 1700
+     },
+     "payoutUsd": {
+      "low": 2600,
+      "high": 4200
+     },
+     "costLines": [
+      {
+       "item": "Auction purchase",
+       "usd": {
+        "low": 700,
+        "high": 1100
+       },
+       "perSale": true
+      },
+      {
+       "item": "Refurbishment fee",
+       "usd": {
+        "low": 250,
+        "high": 350
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shipping cost",
+       "usd": {
+        "low": 120,
+        "high": 180
+       },
+       "perSale": true
+      },
+      {
+       "item": "Ad spend",
+       "usd": {
+        "low": 200,
+        "high": 300
+       },
+       "perSale": false
+      },
+      {
+       "item": "Payment gateway fee",
+       "usd": {
+        "low": 20,
+        "high": 30
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S5",
+    "name": "Subscription Leasing",
+    "mechanism": "Offer refurbished lab equipment on a subscription lease to startups, with a third‑party maintenance partner handling all physical upkeep.",
+    "summary": "The owner leases refurbished equipment to biotech startups on a monthly subscription, contracting a maintenance partner for pickup, refurbishment, and shipping. The owner collects recurring revenue while avoiding physical handling.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Secure surplus equipment from university auctions",
+      "dependsOn": [],
+      "days": 3
+     },
+     {
+      "id": "2",
+      "action": "Partner with maintenance provider for refurbishment and shipping",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 4
+     },
+     {
+      "id": "3",
+      "action": "Set up subscription platform and pricing tiers",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 5
+     },
+     {
+      "id": "4",
+      "action": "Market subscription offers to biotech startups",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 6
+     },
+     {
+      "id": "5",
+      "action": "Onboard first subscriber and schedule pickup",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     },
+     {
+      "id": "6",
+      "action": "Collect monthly subscription payments via automated billing",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Disburse net proceeds to owner after deducting maintenance fee",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "University surplus inventory",
+     "Maintenance partner contract",
+     "Subscription platform"
+    ],
+    "timeDays": {
+     "low": 25,
+     "high": 35
+    },
+    "costUsd": {
+     "low": 4000,
+     "high": 6000
+    },
+    "risks": [
+     "Subscriber churn",
+     "Maintenance delays",
+     "Equipment damage during lease"
+    ],
+    "assumptions": [
+     {
+      "statement": "Maintenance partner can handle recurring pickups",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Startups prefer leasing over buying",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of lease demand"
+    ],
+    "killCriteria": [
+     "Subscriber churn exceeds 20% in first 3 months"
+    ],
+    "obligations": [
+     "Ensure equipment meets safety standards; provide clear lease terms; handle returns; comply with privacy regulations"
+    ],
+    "economics": {
+     "buyer": "Small biotech startups",
+     "priceUsd": {
+      "low": 300,
+      "high": 500
+     },
+     "volume": {
+      "low": 10,
+      "high": 20,
+      "unit": "subscriptions within 90 days"
+     },
+     "settlement": "Automated monthly billing via payment gateway",
+     "performer": "Maintenance partner handles pickup, refurbishment, shipping",
+     "spendBeforePaymentUsd": {
+      "low": 1200,
+      "high": 2000
+     },
+     "directCostUsd": {
+      "low": 2000,
+      "high": 3500
+     },
+     "payoutUsd": {
+      "low": 5000,
+      "high": 8000
+     },
+     "costLines": [
+      {
+       "item": "Auction purchase",
+       "usd": {
+        "low": 800,
+        "high": 1200
+       },
+       "perSale": true
+      },
+      {
+       "item": "Maintenance fee",
+       "usd": {
+        "low": 150,
+        "high": 250
+       },
+       "perSale": true
+      },
+      {
+       "item": "Shipping cost",
+       "usd": {
+        "low": 100,
+        "high": 150
+       },
+       "perSale": true
+      },
+      {
+       "item": "Subscription platform fee",
+       "usd": {
+        "low": 50,
+        "high": 80
+       },
+       "perSale": false
+      },
+      {
+       "item": "Payment gateway fee",
+       "usd": {
+        "low": 10,
+        "high": 20
+       },
+       "perSale": true
+      }
+     ]
+    }
+   }
+  ],
+  "revisions": {},
+  "modelFindings": [
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes drop-shipper can refurbish lab equipment, but no evidence such drop-shippers exist or have lab expertise",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S1",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No clear mechanism for owner to acquire equipment from auction and transfer ownership to drop-shipper before refurbishment begins",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S1",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "Missing step for owner to pay for equipment acquisition and receive title before drop-shipper handles it",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation excludes owner's commission/fee structure and double-counts gross sales as owner revenue",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes fulfillment center can handle specialized lab equipment logistics without evidence of capability or certifications",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S2",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism shown for owner to acquire equipment from university auction and transfer to fulfillment center",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S2",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "Missing step for owner to purchase equipment and establish consignment/ownership before fulfillment center handles it",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation treats gross sales as owner revenue without accounting for acquisition costs or commission structure",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes refurbishers exist with lab equipment expertise and capacity to handle university surplus inventory",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S3",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No clear acquisition step where owner purchases or brokers equipment from university before sending to refurbisher",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S3",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "Missing step for owner to establish payment and title transfer with refurbisher before they handle equipment",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation does not account for owner's actual revenue stream versus gross sales volume",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes university auction house will allow white-label refurbishment service without evidence of willingness or capability",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S4",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism for owner to acquire equipment from auction house before refurbishment partner handles it",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "Missing step for owner to establish purchase agreement and payment with auction house before partner refurbishes",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation excludes owner's actual margin and treats gross sales as revenue without acquisition cost deduction",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes maintenance partner can handle recurring pickups and refurbishment of leased equipment without evidence of capability",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S5",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No acquisition step for owner to purchase equipment from university auction before maintenance partner handles it",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S5",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "Missing step for owner to establish payment and ownership transfer with maintenance partner before they service equipment",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation treats gross subscription revenue as owner income without accounting for acquisition costs or actual revenue share",
+     "constraint": "rule_no_physical_work"
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNHANDLED_OBLIGATION",
+     "severity": "MAJOR",
+     "detail": "Subscription model creates warranty, maintenance, and regulatory obligations for lab equipment that are not addressed in the plan",
+     "constraint": "rule_no_physical_work"
+    }
+   ]
+  ]
+ },
+ "wst_df34a1375d9a48fe9384": {
+  "readAt": "2026-12-05T21:24:31.878Z",
+  "objective": "Produce a starter plan to win the first paying customer for a bookkeeping clean-up service for small online stores. No revenue target.. Produce a starter plan to win the first paying customer for a bookkeeping clean-up service for small online stores. No revenue target.",
+  "verdict": "NOT_SUPPORTED",
+  "originals": [
+   {
+    "key": "S1",
+    "name": "DIY Outreach",
+    "mechanism": "Leverage personal networks and free online channels to find a first client.",
+    "summary": "Reach out to local e‑commerce owners via LinkedIn, Facebook groups, and email. Offer a free audit to demonstrate value and secure a paid cleanup.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify 20 small online store owners on LinkedIn and Facebook groups",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Send personalized outreach emails offering a free bookkeeping audit",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Conduct free audit and present findings via video call",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Propose cleanup package and negotiate payment terms",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Receive payment via Stripe and start cleanup",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "LinkedIn, Facebook groups, email, Zoom, Stripe"
+    ],
+    "timeDays": {
+     "low": 6,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 50
+    },
+    "risks": [
+     "Low response rate",
+     "Potential for no conversion"
+    ],
+    "assumptions": [
+     {
+      "statement": "Small online store owners are reachable via LinkedIn and Facebook",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owners will accept a free audit in exchange for a paid cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of a high conversion rate from outreach"
+    ],
+    "killCriteria": [
+     "No responses after 10 outreach attempts"
+    ],
+    "obligations": [
+     "Provide accurate audit report; comply with data privacy; issue invoice via Stripe"
+    ],
+    "economics": {
+     "buyer": "Small online store owner",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe instant transfer",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 195,
+      "high": 195
+     },
+     "costLines": [
+      {
+       "item": "Stripe fee",
+       "usd": {
+        "low": 5,
+        "high": 5
+       },
+       "perSale": true
+      },
+      {
+       "item": "Zoom subscription",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S2",
+    "name": "Marketplace Listing",
+    "mechanism": "List the cleanup service on a freelance marketplace to attract the first client.",
+    "summary": "Create a profile on Upwork or Fiverr, set a competitive price, and respond to the first relevant job posting.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create Upwork profile and upload portfolio",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Set service package at $250 with 5‑day turnaround",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 0
+     },
+     {
+      "id": "3",
+      "action": "Search for 'bookkeeping cleanup' jobs and submit proposals",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Negotiate terms and accept the first offer",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Receive payment via Upwork escrow and deliver cleanup",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Upwork account, portfolio samples"
+    ],
+    "timeDays": {
+     "low": 5,
+     "high": 7
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Marketplace fees",
+     "Competition"
+    ],
+    "assumptions": [
+     {
+      "statement": "Marketplace has demand for bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owner can deliver within 5 days",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high demand on marketplace"
+    ],
+    "killCriteria": [
+     "No job offers after 7 days"
+    ],
+    "obligations": [
+     "Deliver within agreed timeframe; comply with Upwork policies; provide refund if unsatisfied"
+    ],
+    "economics": {
+     "buyer": "Freelance marketplace client",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Upwork escrow released after delivery",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "costLines": [
+      {
+       "item": "Upwork service fee (20%)",
+       "usd": {
+        "low": 50,
+        "high": 50
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S3",
+    "name": "Referral Partnership",
+    "mechanism": "Partner with a complementary service provider to get a referral for the first client.",
+    "summary": "Identify a Shopify theme developer who serves the same niche and offer a joint promotion where the developer refers a client in exchange for a commission.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Research 5 Shopify theme developers with small store clients",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Contact them with a partnership proposal",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Agree on a 10% referral fee and joint marketing materials",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Developer refers a client and introduces via email",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Complete cleanup and collect payment; pay referral fee",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Email, Zoom, referral agreement template"
+    ],
+    "timeDays": {
+     "low": 6,
+     "high": 8
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Partner may not refer",
+     "Commission reduces margin"
+    ],
+    "assumptions": [
+     {
+      "statement": "Theme developers have clients needing bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "They are willing to pay a referral fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of partner interest"
+    ],
+    "killCriteria": [
+     "No referral after 8 days"
+    ],
+    "obligations": [
+     "Provide agreed service quality; pay referral fee promptly; maintain confidentiality of client data"
+    ],
+    "economics": {
+     "buyer": "Small online store owner referred by partner",
+     "priceUsd": {
+      "low": 300,
+      "high": 300
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Direct bank transfer after delivery",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 270,
+      "high": 270
+     },
+     "costLines": [
+      {
+       "item": "Referral fee (10%)",
+       "usd": {
+        "low": 30,
+        "high": 30
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S4",
+    "name": "Local Chamber Pitch",
+    "mechanism": "Pitch the cleanup service at a local business chamber event to secure a first client.",
+    "summary": "Register for a free chamber networking event, prepare a 5‑minute pitch, and offer a discounted first cleanup to attendees.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Register for upcoming chamber event",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Prepare pitch deck and handouts",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Deliver pitch and collect contact info",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Follow up with leads via email and offer 15% discount",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Close deal and receive payment via PayPal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Chamber event, pitch deck, PayPal account"
+    ],
+    "timeDays": {
+     "low": 6,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Low attendance",
+     "Competition"
+    ],
+    "assumptions": [
+     {
+      "statement": "Chamber event attracts small online store owners",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owner can deliver discount without losing margin",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high attendance"
+    ],
+    "killCriteria": [
+     "No leads after 9 days"
+    ],
+    "obligations": [
+     "Provide accurate service; comply with PayPal terms; issue refund if unsatisfied"
+    ],
+    "economics": {
+     "buyer": "Chamber event attendee",
+     "priceUsd": {
+      "low": 225,
+      "high": 225
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal instant transfer",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 218,
+      "high": 218
+     },
+     "costLines": [
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 7,
+        "high": 7
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   {
+    "key": "S5",
+    "name": "Content Lead Magnet",
+    "mechanism": "Publish a free ebook on bookkeeping cleanup to attract leads and convert the first sale.",
+    "summary": "Write a concise guide, promote it via social media ads, and offer a discounted cleanup to ebook downloaders.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Write 10‑page ebook on bookkeeping cleanup best practices",
+      "dependsOn": [],
+      "days": 3
+     },
+     {
+      "id": "2",
+      "action": "Create landing page with email opt‑in",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Run Facebook ads targeting Shopify store owners",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Send ebook and follow‑up email with cleanup offer",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Close sale via email and receive payment via Stripe",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "WordPress, Canva, Facebook Ads, Stripe"
+    ],
+    "timeDays": {
+     "low": 8,
+     "high": 12
+    },
+    "costUsd": {
+     "low": 50,
+     "high": 200
+    },
+    "risks": [
+     "Ad spend may not convert",
+     "Email deliverability issues"
+    ],
+    "assumptions": [
+     {
+      "statement": "Shopify store owners need bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Ads will generate at least one lead",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high ad CTR"
+    ],
+    "killCriteria": [
+     "No leads after 12 days"
+    ],
+    "obligations": [
+     "Comply with Facebook ad policies; protect email data; issue refund if unsatisfied"
+    ],
+    "economics": {
+     "buyer": "Shopify store owner",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe instant transfer",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 50,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 233,
+      "high": 233
+     },
+     "costLines": [
+      {
+       "item": "Facebook ad spend",
+       "usd": {
+        "low": 50,
+        "high": 200
+       },
+       "perSale": false
+      },
+      {
+       "item": "Stripe fee (2.9% + $0.30)",
+       "usd": {
+        "low": 7,
+        "high": 7
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   }
+  ],
+  "revisions": {
+   "S1": {
+    "key": "S1",
+    "name": "DIY Outreach with Contractual Commitment",
+    "mechanism": "Use a pre‑signed service agreement to secure a first client before the audit.",
+    "summary": "Reach out to small online store owners, offer a free audit, but require a signed contract that commits the owner to pay for the cleanup if the audit shows a need. This closes the transaction chain and satisfies consumer‑refund obligations.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Identify 20 small online store owners on LinkedIn and Facebook groups",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Send personalized outreach emails offering a free audit and a signed service agreement",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Conduct free audit and present findings via video call",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "If audit shows need, present signed agreement and collect deposit via Stripe",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Complete cleanup and release remaining balance upon delivery",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "LinkedIn, Facebook groups, email, Zoom, Stripe, PDF agreement template"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 50
+    },
+    "risks": [
+     "Low response rate",
+     "Owners may refuse to sign before audit"
+    ],
+    "assumptions": [
+     {
+      "statement": "Small online store owners are reachable via LinkedIn and Facebook",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owners will accept a signed agreement in exchange for a free audit",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of a high conversion rate from outreach"
+    ],
+    "killCriteria": [
+     "No responses after 10 outreach attempts"
+    ],
+    "obligations": [
+     "Provide accurate audit report; comply with data privacy; issue invoice via Stripe; honor refund policy if audit shows no need; comply with consumer‑refund law"
+    ],
+    "economics": {
+     "buyer": "Small online store owner",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe instant transfer after full payment",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 195,
+      "high": 195
+     },
+     "costLines": [
+      {
+       "item": "Stripe fee",
+       "usd": {
+        "low": 5,
+        "high": 5
+       },
+       "perSale": true
+      },
+      {
+       "item": "Zoom subscription",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   "S2": {
+    "key": "S2",
+    "name": "Marketplace Listing with Escrow and Signed Contract",
+    "mechanism": "List the cleanup service on Upwork, but require a signed contract before work starts to ensure a binding agreement.",
+    "summary": "Create a profile on Upwork, set a competitive price, and when a client accepts, have them sign a contract that guarantees payment upon delivery. This satisfies the transaction chain and consumer‑refund obligations.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create Upwork profile and upload portfolio",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Set service package at $250 with 5‑day turnaround",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 0
+     },
+     {
+      "id": "3",
+      "action": "Search for 'bookkeeping cleanup' jobs and submit proposals",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Negotiate terms and have client sign a contract via Upwork’s messaging",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Receive payment via Upwork escrow and deliver cleanup",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Upwork account, portfolio samples, contract template"
+    ],
+    "timeDays": {
+     "low": 5,
+     "high": 7
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Marketplace fees",
+     "Competition"
+    ],
+    "assumptions": [
+     {
+      "statement": "Marketplace has demand for bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owner can deliver within 5 days",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high demand on marketplace"
+    ],
+    "killCriteria": [
+     "No job offers after 7 days"
+    ],
+    "obligations": [
+     "Deliver within agreed timeframe; comply with Upwork policies; provide refund if unsatisfied; honor consumer‑refund law"
+    ],
+    "economics": {
+     "buyer": "Freelance marketplace client",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Upwork escrow released after delivery",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "costLines": [
+      {
+       "item": "Upwork service fee (20%)",
+       "usd": {
+        "low": 50,
+        "high": 50
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   "S3": {
+    "key": "S3",
+    "name": "Referral Partnership with Signed Agreement",
+    "mechanism": "Secure a referral from a complementary provider through a signed referral agreement that guarantees payment upon completion.",
+    "summary": "Partner with a Shopify theme developer, agree on a 10% referral fee, and have the developer sign a referral contract. When they refer a client, the client signs a service agreement, ensuring a closed transaction chain.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Research 5 Shopify theme developers with small store clients",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Contact them with a partnership proposal and signed referral agreement",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Agree on a 10% referral fee and joint marketing materials",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Developer refers a client and introduces via email; client signs service agreement",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Complete cleanup and collect payment; pay referral fee",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Email, Zoom, referral agreement template"
+    ],
+    "timeDays": {
+     "low": 6,
+     "high": 8
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Partner may not refer",
+     "Commission reduces margin"
+    ],
+    "assumptions": [
+     {
+      "statement": "Theme developers have clients needing bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "They are willing to pay a referral fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of partner interest"
+    ],
+    "killCriteria": [
+     "No referral after 8 days"
+    ],
+    "obligations": [
+     "Provide agreed service quality; pay referral fee promptly; maintain confidentiality of client data; honor consumer‑refund law"
+    ],
+    "economics": {
+     "buyer": "Small online store owner referred by partner",
+     "priceUsd": {
+      "low": 300,
+      "high": 300
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Direct bank transfer after delivery",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 270,
+      "high": 270
+     },
+     "costLines": [
+      {
+       "item": "Referral fee (10%)",
+       "usd": {
+        "low": 30,
+        "high": 30
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   "S4": {
+    "key": "S4",
+    "name": "Local Chamber Pitch with Lead‑to‑Contract Process",
+    "mechanism": "Pitch at a chamber event, collect contact info, and follow up with a signed service agreement before any work.",
+    "summary": "Register for a chamber networking event, pitch the cleanup service, and for interested attendees, send a service agreement to be signed before the cleanup starts. This ensures a binding contract and satisfies privacy obligations.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Register for upcoming chamber event",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Prepare pitch deck and handouts",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Deliver pitch and collect contact info",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Follow up with leads via email, send signed service agreement",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Close deal, receive payment via PayPal, and deliver cleanup",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 2
+     }
+    ],
+    "resources": [
+     "Chamber event, pitch deck, PayPal account, PDF agreement template"
+    ],
+    "timeDays": {
+     "low": 6,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 0,
+     "high": 0
+    },
+    "risks": [
+     "Low attendance",
+     "Competition"
+    ],
+    "assumptions": [
+     {
+      "statement": "Chamber event attracts small online store owners",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Owner can deliver discount without losing margin",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high attendance"
+    ],
+    "killCriteria": [
+     "No leads after 9 days"
+    ],
+    "obligations": [
+     "Provide accurate service; comply with PayPal terms; issue refund if unsatisfied; honor privacy law (CAN‑SPAM, GDPR/CCPA)"
+    ],
+    "economics": {
+     "buyer": "Chamber event attendee",
+     "priceUsd": {
+      "low": 225,
+      "high": 225
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal instant transfer after full payment",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 218,
+      "high": 218
+     },
+     "costLines": [
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 7,
+        "high": 7
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   },
+   "S5": {
+    "key": "S5",
+    "name": "Content Lead Magnet with Opt‑in Contract",
+    "mechanism": "Publish a free ebook, capture leads via a landing page that includes a signed opt‑in agreement, and convert the first download into a paid cleanup.",
+    "summary": "Create an ebook, host it on a landing page that requires a signed opt‑in contract for data use, and follow up with a cleanup offer. This turns the lead into a contractual customer and addresses privacy obligations.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Write 10‑page ebook on bookkeeping cleanup best practices",
+      "dependsOn": [],
+      "days": 3
+     },
+     {
+      "id": "2",
+      "action": "Create landing page with email opt‑in and signed data‑use agreement",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Run Facebook ads targeting Shopify store owners",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Send ebook and follow‑up email with cleanup offer; client signs service agreement",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Close sale via email and receive payment via Stripe",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "WordPress, Canva, Facebook Ads, Stripe, PDF agreement template"
+    ],
+    "timeDays": {
+     "low": 8,
+     "high": 12
+    },
+    "costUsd": {
+     "low": 50,
+     "high": 200
+    },
+    "risks": [
+     "Ad spend may not convert",
+     "Email deliverability issues"
+    ],
+    "assumptions": [
+     {
+      "statement": "Shopify store owners need bookkeeping cleanup",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Ads will generate at least one lead",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence of high ad CTR"
+    ],
+    "killCriteria": [
+     "No leads after 12 days"
+    ],
+    "obligations": [
+     "Comply with Facebook ad policies; protect email data; issue refund if unsatisfied; honor privacy law (CAN‑SPAM, GDPR/CCPA)"
+    ],
+    "economics": {
+     "buyer": "Shopify store owner",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe instant transfer after full payment",
+     "performer": "Owner (self)",
+     "spendBeforePaymentUsd": {
+      "low": 50,
+      "high": 200
+     },
+     "directCostUsd": {
+      "low": 0,
+      "high": 0
+     },
+     "payoutUsd": {
+      "low": 233,
+      "high": 233
+     },
+     "costLines": [
+      {
+       "item": "Facebook ad spend",
+       "usd": {
+        "low": 50,
+        "high": 200
+       },
+       "perSale": false
+      },
+      {
+       "item": "Stripe fee (2.9% + $0.30)",
+       "usd": {
+        "low": 7,
+        "high": 7
+       },
+       "perSale": true
+      },
+      {
+       "item": "Time",
+       "usd": {
+        "low": 0,
+        "high": 0
+       },
+       "perSale": false
+      }
+     ]
+    }
+   }
+  },
+  "modelFindings": [
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes small online store owners are reachable via LinkedIn and Facebook groups, but no evidence they use these platforms or accept free audits",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step identifies or contracts with a buyer before the audit; the chain from prospect to signed customer is missing",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the owner can actually acquire the client - outreach does not guarantee conversion to payment",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MAJOR",
+     "detail": "Payout shows $195 after $5 Stripe fee, but $200 - $5 = $195 is correct; however, the costUsd range is $0-$50 which includes time cost not reflected in payout calculation",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes marketplace has demand for bookkeeping cleanup services, but no evidence such demand exists on Upwork",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step establishes that a buyer will actually hire the service; proposal submission does not create a contract",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures acquisition of a client - the owner must find and convince a buyer, not just list a service",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MAJOR",
+     "detail": "Payout shows $200 after $50 Upwork fee, but $250 - $50 = $200 is correct; however, the costUsd range is $0-$0 which contradicts the $50 fee being a per-sale cost",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes theme developers have clients needing bookkeeping cleanup, but no evidence this need exists or is known to them",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step establishes that the referred client will actually pay; referral does not guarantee a sale",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the owner can acquire the referred client and close the sale",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MAJOR",
+     "detail": "Payout shows $270 after $30 referral fee, but $300 - $30 = $270 is correct; however, the costUsd range is $0-$0 which contradicts the $30 fee being a per-sale cost",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes chamber event attracts small online store owners, but no evidence such attendees exist or need bookkeeping services",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step establishes that leads will convert to paying customers; pitch does not create a binding agreement",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures acquisition of a client from the event leads",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MAJOR",
+     "detail": "Payout shows $218 after $7 PayPal fee, but $225 - $7 = $218 is correct; however, the costUsd range is $0-$0 which contradicts the $7 fee being a per-sale cost",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes Shopify store owners need bookkeeping cleanup and that Facebook ads will generate at least one lead",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step establishes that a lead will convert to a paying customer; opt-in does not create a sale",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the owner can acquire the client from the lead generated by ads",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Payout calculation excludes ad spend cost from revenue, showing $233 payout when ad spend of $50-$200 would consume most or all of the $250 sale",
+     "constraint": "rule_owner_1"
+    }
+   ],
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes small online store owners will accept a signed agreement in exchange for a free audit, but no evidence they will engage or trust this model",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step identifies or contracts the buyer before the audit; the outreach may generate interest but does not establish a committed buyer",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the identified owner will actually purchase; outreach does not guarantee a buyer exists or will convert",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MINOR",
+     "detail": "Payout calculation shows $195 after $5 Stripe fee, but $200 price minus $5 equals $195, which is arithmetically correct but does not account for potential refund or dispute costs",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes marketplace has demand for bookkeeping cleanup services, but no evidence Upwork clients seek this niche",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step secures a committed buyer before work; proposals may not result in hires, and escrow only protects after a contract exists",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism identifies or contracts a buyer prior to delivery; the strategy relies on marketplace demand that is unverified",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MINOR",
+     "detail": "Payout shows $200 after $50 Upwork fee from $250 price, which is correct, but does not account for potential service fee changes or additional costs",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes theme developers have clients needing bookkeeping cleanup and are willing to pay referral fees, with no evidence either is true",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step secures a committed buyer; the referral may not materialize into a paying client",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the referred client will actually purchase the service",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MINOR",
+     "detail": "Payout shows $270 after $30 referral fee from $300 price, which is correct, but does not account for potential tax obligations on referral income",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes chamber event attracts small online store owners who need bookkeeping cleanup, with no evidence of this audience or need",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step secures a committed buyer; collecting contact info does not establish a purchase commitment",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures leads will convert to paying customers",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MINOR",
+     "detail": "Payout shows $218 after $7 PayPal fee from $225 price, which is correct, but does not account for potential chargeback or dispute costs",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes Shopify store owners need bookkeeping cleanup and that Facebook ads will generate at least one qualified lead",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step secures a committed buyer; opt-in for ebook does not guarantee purchase of cleanup service",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "CRITICAL",
+     "detail": "No mechanism ensures the lead will convert to a paying customer before work begins",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "MAJOR",
+     "detail": "Ad spend of $50-$200 is incurred before any buyer is secured, risking loss if no lead converts to payment",
+     "constraint": "rule_owner_1"
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MINOR",
+     "detail": "Payout shows $233 after $7 Stripe fee from $250 price, which is correct, but does not account for potential refund or dispute costs",
+     "constraint": ""
+    }
+   ]
+  ]
+ },
+ "wst_ac38f085f926438fb9f5": {
+  "readAt": "2026-12-05T21:27:23.249Z",
+  "objective": "Produce a starter plan to get a first paying client for remote grant-writing support for small nonprofits, using no more than $300 before the first client pays . Produce a starter plan to get a first paying client for remote grant-writing support for small nonprofits, using no more than $300 before the first client pays and no physical work by the owner.",
+  "verdict": "NEEDS_EVIDENCE",
+  "originals": [
+   {
+    "key": "S1",
+    "name": "Freelance Marketplace Outreach",
+    "mechanism": "Use a low‑cost freelance platform to find a grant writer who will do the work for a fixed fee, while you handle client acquisition and payment collection.",
+    "summary": "Reach out to grant‑writing freelancers on a platform like Upwork, negotiate a per‑project rate, and market the service to small nonprofits via targeted LinkedIn posts. The owner only pays the freelancer after the client pays, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a profile on Upwork and post a job for a grant writer with a $200 budget",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Select a freelancer, agree on a fixed fee of $150 per grant proposal",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Draft a service offer and post it on LinkedIn and relevant Facebook groups",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Respond to inquiries, send a proposal template, and secure a client agreement",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 3
+     },
+     {
+      "id": "5",
+      "action": "Collect payment via Stripe on the day of signing",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Forward funds to freelancer after client pays, minus platform fee",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Upwork account",
+     "Stripe account",
+     "LinkedIn",
+     "Facebook groups"
+    ],
+    "timeDays": {
+     "low": 9,
+     "high": 12
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 30
+    },
+    "risks": [
+     "Freelancer may not deliver quality work",
+     "Client may cancel after payment"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelancers on Upwork accept a $150 fee for a grant proposal",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Small nonprofits will respond to LinkedIn outreach",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that freelancers are unwilling to work for $150"
+    ],
+    "killCriteria": [
+     "No client response after 7 days of outreach"
+    ],
+    "obligations": [
+     "Ensure freelancer agreement includes confidentiality clause; handle refund if client cancels before delivery"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 250,
+      "high": 300
+     },
+     "volume": {
+      "low": 1,
+      "high": 2,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe transfer to owner immediately after client pays",
+     "performer": "Freelance grant writer",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 30
+     },
+     "directCostUsd": {
+      "low": 150,
+      "high": 150
+     },
+     "payoutUsd": {
+      "low": 112,
+      "high": 162
+     },
+     "costLines": [
+      {
+       "item": "Upwork platform fee (20% of freelancer fee)",
+       "usd": {
+        "low": 30,
+        "high": 30
+       },
+       "perSale": true
+      },
+      {
+       "item": "Stripe transaction fee (2.9% + $0.30)",
+       "usd": {
+        "low": 8,
+        "high": 8
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S2",
+    "name": "Template Library Sale",
+    "mechanism": "Create a library of ready‑made grant proposal templates and sell them to nonprofits, outsourcing final customization to a subcontractor.",
+    "summary": "Develop a set of generic grant proposal templates, list them on Gumroad, and outsource the final tailoring to a freelance writer. The owner collects payment online and pays the writer after delivery, keeping upfront costs low.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Draft 5 generic grant proposal templates using free tools",
+      "dependsOn": [],
+      "days": 3
+     },
+     {
+      "id": "2",
+      "action": "Upload templates to Gumroad as digital products",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Set price at $120 per template",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 0
+     },
+     {
+      "id": "4",
+      "action": "Promote on Reddit r/nonprofits and LinkedIn",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "When a client buys, forward the order to a freelance writer for customization",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Receive customized proposal, deliver to client, and pay writer",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Gumroad account",
+     "Reddit",
+     "LinkedIn",
+     "Freelance writer"
+    ],
+    "timeDays": {
+     "low": 8,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 5,
+     "high": 15
+    },
+    "risks": [
+     "Templates may not meet specific grant requirements",
+     "Freelance writer may overcharge"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelance writer will accept $80 for customization",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Clients will purchase templates directly",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that clients prefer full services over templates"
+    ],
+    "killCriteria": [
+     "No sales after 5 days of promotion"
+    ],
+    "obligations": [
+     "Provide clear disclaimer that templates are generic; handle refund if customization fails"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 120,
+      "high": 120
+     },
+     "volume": {
+      "low": 1,
+      "high": 3,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Gumroad payout to owner after 30 days",
+     "performer": "Freelance writer",
+     "spendBeforePaymentUsd": {
+      "low": 5,
+      "high": 15
+     },
+     "directCostUsd": {
+      "low": 80,
+      "high": 80
+     },
+     "payoutUsd": {
+      "low": 34,
+      "high": 34
+     },
+     "costLines": [
+      {
+       "item": "Gumroad fee (5% of sale)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      },
+      {
+       "item": "Freelance writer fee",
+       "usd": {
+        "low": 80,
+        "high": 80
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S3",
+    "name": "Referral Partnership with Local NGOs",
+    "mechanism": "Partner with a local NGO that already serves nonprofits, offering a commission for each referral that signs up for grant writing services.",
+    "summary": "Identify a local NGO that works with small nonprofits, propose a referral fee of $50 per client, and provide them with a simple referral link. The owner handles the grant writing via a subcontractor, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Research and list 3 local NGOs that support nonprofits",
+      "dependsOn": [],
+      "days": 2
+     },
+     {
+      "id": "2",
+      "action": "Send partnership proposal offering $50 commission per client",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Agree on referral terms and set up a tracking link",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "When a referred nonprofit signs up, collect payment via PayPal",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Pay subcontracted grant writer $120 per proposal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Send commission to NGO after client pays",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Email",
+     "PayPal",
+     "Subcontracted writer"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 20
+    },
+    "risks": [
+     "NGO may not refer enough clients",
+     "Commission may reduce margin"
+    ],
+    "assumptions": [
+     {
+      "statement": "NGO will accept $50 commission",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Subcontracted writer will accept $120 fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that NGOs are unwilling to partner"
+    ],
+    "killCriteria": [
+     "No referrals after 10 days"
+    ],
+    "obligations": [
+     "Ensure commission agreement is in writing; handle refund if client cancels"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 2,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal transfer to owner after client pays",
+     "performer": "Subcontracted grant writer",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 20
+     },
+     "directCostUsd": {
+      "low": 120,
+      "high": 120
+     },
+     "payoutUsd": {
+      "low": 24,
+      "high": 24
+     },
+     "costLines": [
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      },
+      {
+       "item": "NGO commission",
+       "usd": {
+        "low": 50,
+        "high": 50
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S4",
+    "name": "Micro‑Consulting via Zoom",
+    "mechanism": "Offer a low‑price, 30‑minute grant‑writing strategy session on Zoom, then upsell a full proposal service to the client.",
+    "summary": "Advertise a $30 strategy call on Facebook Marketplace, conduct the call via Zoom, and if the client wants a full proposal, charge $250 for the complete service. The owner outsources the writing to a freelancer after the call.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a Facebook Marketplace listing for a $30 grant strategy call",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Schedule Zoom call with interested nonprofits",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Conduct 30‑minute call, assess grant needs",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Offer full proposal service at $250",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 0
+     },
+     {
+      "id": "5",
+      "action": "If accepted, collect payment via Stripe",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Hire freelance writer for $150 to produce proposal",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Deliver proposal and receive payment",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Facebook Marketplace",
+     "Zoom",
+     "Stripe",
+     "Freelance writer"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 5,
+     "high": 15
+    },
+    "risks": [
+     "Clients may decline upsell",
+     "Freelancer may not deliver on time"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelancer will accept $150 fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Clients will pay $250 after call",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that clients reject upsell"
+    ],
+    "killCriteria": [
+     "No upsell after 5 calls"
+    ],
+    "obligations": [
+     "Provide clear terms of service; handle refund if proposal not delivered"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe payout to owner after client pays",
+     "performer": "Freelance writer",
+     "spendBeforePaymentUsd": {
+      "low": 5,
+      "high": 15
+     },
+     "directCostUsd": {
+      "low": 150,
+      "high": 150
+     },
+     "payoutUsd": {
+      "low": 92,
+      "high": 92
+     },
+     "costLines": [
+      {
+       "item": "Stripe fee (2.9% + $0.30)",
+       "usd": {
+        "low": 8,
+        "high": 8
+       },
+       "perSale": true
+      },
+      {
+       "item": "Freelance writer fee",
+       "usd": {
+        "low": 150,
+        "high": 150
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   {
+    "key": "S5",
+    "name": "Crowdsourced Grant Writing Contest",
+    "mechanism": "Host a low‑budget contest on a platform like 99designs, select a winner, and offer the winning proposal to nonprofits for a fee.",
+    "summary": "Post a contest for a grant proposal on 99designs with a $50 prize, pay the winner $50, and then sell the proposal to nonprofits for $200. The owner only pays the winner after the client pays, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a contest on 99designs with a $50 prize",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Promote contest on LinkedIn and Reddit",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 2
+     },
+     {
+      "id": "3",
+      "action": "Select winner after 7 days",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Offer winning proposal to nonprofits via email",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Collect payment via PayPal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Pay winner $50 after client pays",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "99designs account",
+     "PayPal",
+     "LinkedIn",
+     "Reddit"
+    ],
+    "timeDays": {
+     "low": 12,
+     "high": 14
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 20
+    },
+    "risks": [
+     "Contest may not attract quality submissions",
+     "Client may not pay for a generic proposal"
+    ],
+    "assumptions": [
+     {
+      "statement": "99designs will allow a $50 prize contest",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Client will pay $200 for a ready proposal",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that contest yields no usable proposals"
+    ],
+    "killCriteria": [
+     "No submissions after 10 days"
+    ],
+    "obligations": [
+     "Ensure contest winner agrees to transfer rights; handle refund if proposal unsatisfactory"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal payout to owner after client pays",
+     "performer": "Contest winner",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 20
+     },
+     "directCostUsd": {
+      "low": 50,
+      "high": 50
+     },
+     "payoutUsd": {
+      "low": 134,
+      "high": 134
+     },
+     "costLines": [
+      {
+       "item": "99designs platform fee (5%)",
+       "usd": {
+        "low": 10,
+        "high": 10
+       },
+       "perSale": true
+      },
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      }
+     ]
+    }
+   }
+  ],
+  "revisions": {
+   "S1": {
+    "key": "S1",
+    "name": "Freelance Marketplace Outreach",
+    "mechanism": "Use a low‑cost freelance platform to find a grant writer who will do the work for a fixed fee, while you handle client acquisition and payment collection.",
+    "summary": "Reach out to grant‑writing freelancers on a platform like Upwork, negotiate a per‑project rate, and market the service to small nonprofits via targeted LinkedIn posts. The owner only pays the freelancer after the client pays, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a profile on Upwork and post a job for a grant writer with a $200 budget",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Select a freelancer, agree on a fixed fee of $150 per grant proposal",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Draft a service offer and post it on LinkedIn and relevant Facebook groups",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 2
+     },
+     {
+      "id": "4",
+      "action": "Respond to inquiries, send a proposal template, and secure a client agreement",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 3
+     },
+     {
+      "id": "5",
+      "action": "Collect payment via Stripe on the day of signing",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Forward funds to freelancer after client pays, minus platform fee",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Upwork account",
+     "Stripe account",
+     "LinkedIn",
+     "Facebook groups"
+    ],
+    "timeDays": {
+     "low": 9,
+     "high": 12
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 30
+    },
+    "risks": [
+     "Freelancer may not deliver quality work",
+     "Client may cancel after payment"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelancers on Upwork accept a $150 fee for a grant proposal",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Small nonprofits will respond to LinkedIn outreach",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that freelancers are unwilling to work for $150"
+    ],
+    "killCriteria": [
+     "No client response after 7 days of outreach"
+    ],
+    "obligations": [
+     "Ensure freelancer agreement includes confidentiality clause; handle refund if client cancels before delivery"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 250,
+      "high": 300
+     },
+     "volume": {
+      "low": 1,
+      "high": 2,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe transfer to owner immediately after client pays",
+     "performer": "Freelance grant writer",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 30
+     },
+     "directCostUsd": {
+      "low": 150,
+      "high": 150
+     },
+     "payoutUsd": {
+      "low": 112,
+      "high": 162
+     },
+     "costLines": [
+      {
+       "item": "Upwork platform fee (20% of freelancer fee)",
+       "usd": {
+        "low": 30,
+        "high": 30
+       },
+       "perSale": true
+      },
+      {
+       "item": "Stripe transaction fee (2.9% + $0.30)",
+       "usd": {
+        "low": 8,
+        "high": 8
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   "S2": {
+    "key": "S2",
+    "name": "Template Library Sale",
+    "mechanism": "Create a library of ready‑made grant proposal templates and sell them to nonprofits, outsourcing final customization to a subcontractor.",
+    "summary": "Develop a set of generic grant proposal templates, list them on Gumroad, and outsource the final tailoring to a freelance writer. The owner collects payment online and pays the writer after delivery, keeping upfront costs low.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Draft 5 generic grant proposal templates using free tools",
+      "dependsOn": [],
+      "days": 3
+     },
+     {
+      "id": "2",
+      "action": "Upload templates to Gumroad as digital products",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Set price at $120 per template",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 0
+     },
+     {
+      "id": "4",
+      "action": "Promote on Reddit r/nonprofits and LinkedIn",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 2
+     },
+     {
+      "id": "5",
+      "action": "When a client buys, forward the order to a freelance writer for customization",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Receive customized proposal, deliver to client, and pay writer",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Gumroad account",
+     "Reddit",
+     "LinkedIn",
+     "Freelance writer"
+    ],
+    "timeDays": {
+     "low": 8,
+     "high": 10
+    },
+    "costUsd": {
+     "low": 5,
+     "high": 15
+    },
+    "risks": [
+     "Templates may not meet specific grant requirements",
+     "Freelance writer may overcharge"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelance writer will accept $80 for customization",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Clients will purchase templates directly",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that clients prefer full services over templates"
+    ],
+    "killCriteria": [
+     "No sales after 5 days of promotion"
+    ],
+    "obligations": [
+     "Provide clear disclaimer that templates are generic; handle refund if customization fails"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 120,
+      "high": 120
+     },
+     "volume": {
+      "low": 1,
+      "high": 3,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Gumroad payout to owner after 30 days",
+     "performer": "Freelance writer",
+     "spendBeforePaymentUsd": {
+      "low": 5,
+      "high": 15
+     },
+     "directCostUsd": {
+      "low": 80,
+      "high": 80
+     },
+     "payoutUsd": {
+      "low": 34,
+      "high": 34
+     },
+     "costLines": [
+      {
+       "item": "Gumroad fee (5% of sale)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      },
+      {
+       "item": "Freelance writer fee",
+       "usd": {
+        "low": 80,
+        "high": 80
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   "S3": {
+    "key": "S3",
+    "name": "Referral Partnership with Local NGOs",
+    "mechanism": "Partner with a local NGO that already serves nonprofits, offering a commission for each referral that signs up for grant writing services.",
+    "summary": "Identify a local NGO that works with small nonprofits, propose a referral fee of $50 per client, and provide them with a simple referral link. The owner handles the grant writing via a subcontractor, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Research and list 3 local NGOs that support nonprofits",
+      "dependsOn": [],
+      "days": 2
+     },
+     {
+      "id": "2",
+      "action": "Send partnership proposal offering $50 commission per client",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Agree on referral terms and set up a tracking link",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "When a referred nonprofit signs up, collect payment via PayPal",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Pay subcontracted grant writer $120 per proposal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Send commission to NGO after client pays",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Email",
+     "PayPal",
+     "Subcontracted writer"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 20
+    },
+    "risks": [
+     "NGO may not refer enough clients",
+     "Commission may reduce margin"
+    ],
+    "assumptions": [
+     {
+      "statement": "NGO will accept $50 commission",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Subcontracted writer will accept $120 fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that NGOs are unwilling to partner"
+    ],
+    "killCriteria": [
+     "No referrals after 10 days"
+    ],
+    "obligations": [
+     "Ensure commission agreement is in writing; handle refund if client cancels"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 2,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal transfer to owner after client pays",
+     "performer": "Subcontracted grant writer",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 20
+     },
+     "directCostUsd": {
+      "low": 120,
+      "high": 120
+     },
+     "payoutUsd": {
+      "low": 24,
+      "high": 24
+     },
+     "costLines": [
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      },
+      {
+       "item": "NGO commission",
+       "usd": {
+        "low": 50,
+        "high": 50
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   "S4": {
+    "key": "S4",
+    "name": "Micro‑Consulting via Zoom",
+    "mechanism": "Offer a low‑price, 30‑minute grant‑writing strategy session on Zoom, then upsell a full proposal service to the client.",
+    "summary": "Advertise a $30 strategy call on Facebook Marketplace, conduct the call via Zoom, and if the client wants a full proposal, charge $250 for the complete service. The owner outsources the writing to a freelancer after the call.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a Facebook Marketplace listing for a $30 grant strategy call",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Schedule Zoom call with interested nonprofits",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 1
+     },
+     {
+      "id": "3",
+      "action": "Conduct 30‑minute call, assess grant needs",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Offer full proposal service at $250",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 0
+     },
+     {
+      "id": "5",
+      "action": "If accepted, collect payment via Stripe",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Hire freelance writer for $150 to produce proposal",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     },
+     {
+      "id": "7",
+      "action": "Deliver proposal and receive payment",
+      "dependsOn": [
+       "6"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "Facebook Marketplace",
+     "Zoom",
+     "Stripe",
+     "Freelance writer"
+    ],
+    "timeDays": {
+     "low": 7,
+     "high": 9
+    },
+    "costUsd": {
+     "low": 5,
+     "high": 15
+    },
+    "risks": [
+     "Clients may decline upsell",
+     "Freelancer may not deliver on time"
+    ],
+    "assumptions": [
+     {
+      "statement": "Freelancer will accept $150 fee",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Clients will pay $250 after call",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that clients reject upsell"
+    ],
+    "killCriteria": [
+     "No upsell after 5 calls"
+    ],
+    "obligations": [
+     "Provide clear terms of service; handle refund if proposal not delivered"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 250,
+      "high": 250
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "Stripe payout to owner after client pays",
+     "performer": "Freelance writer",
+     "spendBeforePaymentUsd": {
+      "low": 5,
+      "high": 15
+     },
+     "directCostUsd": {
+      "low": 150,
+      "high": 150
+     },
+     "payoutUsd": {
+      "low": 92,
+      "high": 92
+     },
+     "costLines": [
+      {
+       "item": "Stripe fee (2.9% + $0.30)",
+       "usd": {
+        "low": 8,
+        "high": 8
+       },
+       "perSale": true
+      },
+      {
+       "item": "Freelance writer fee",
+       "usd": {
+        "low": 150,
+        "high": 150
+       },
+       "perSale": true
+      }
+     ]
+    }
+   },
+   "S5": {
+    "key": "S5",
+    "name": "Crowdsourced Grant Writing Contest",
+    "mechanism": "Host a low‑budget contest on a platform like 99designs, select a winner, and offer the winning proposal to nonprofits for a fee.",
+    "summary": "Post a contest for a grant proposal on 99designs with a $50 prize, pay the winner $50, and then sell the proposal to nonprofits for $200. The owner only pays the winner after the client pays, keeping upfront spend minimal.",
+    "steps": [
+     {
+      "id": "1",
+      "action": "Create a contest on 99designs with a $50 prize",
+      "dependsOn": [],
+      "days": 1
+     },
+     {
+      "id": "2",
+      "action": "Promote contest on LinkedIn and Reddit",
+      "dependsOn": [
+       "1"
+      ],
+      "days": 2
+     },
+     {
+      "id": "3",
+      "action": "Select winner after 7 days",
+      "dependsOn": [
+       "2"
+      ],
+      "days": 1
+     },
+     {
+      "id": "4",
+      "action": "Offer winning proposal to nonprofits via email",
+      "dependsOn": [
+       "3"
+      ],
+      "days": 1
+     },
+     {
+      "id": "5",
+      "action": "Collect payment via PayPal",
+      "dependsOn": [
+       "4"
+      ],
+      "days": 1
+     },
+     {
+      "id": "6",
+      "action": "Pay winner $50 after client pays",
+      "dependsOn": [
+       "5"
+      ],
+      "days": 1
+     }
+    ],
+    "resources": [
+     "99designs account",
+     "PayPal",
+     "LinkedIn",
+     "Reddit"
+    ],
+    "timeDays": {
+     "low": 12,
+     "high": 14
+    },
+    "costUsd": {
+     "low": 10,
+     "high": 20
+    },
+    "risks": [
+     "Contest may not attract quality submissions",
+     "Client may not pay for a generic proposal"
+    ],
+    "assumptions": [
+     {
+      "statement": "99designs will allow a $50 prize contest for grant writing",
+      "basis": "ASSUMPTION",
+      "source": null
+     },
+     {
+      "statement": "Client will pay $200 for a ready proposal",
+      "basis": "ASSUMPTION",
+      "source": null
+     }
+    ],
+    "wouldChange": [
+     "Evidence that contest yields no usable proposals"
+    ],
+    "killCriteria": [
+     "No submissions after 10 days"
+    ],
+    "obligations": [
+     "Ensure contest winner agrees to transfer rights; handle refund if proposal unsatisfactory"
+    ],
+    "economics": {
+     "buyer": "small nonprofit",
+     "priceUsd": {
+      "low": 200,
+      "high": 200
+     },
+     "volume": {
+      "low": 1,
+      "high": 1,
+      "unit": "sales within the deadline"
+     },
+     "settlement": "PayPal payout to owner after client pays",
+     "performer": "Contest winner",
+     "spendBeforePaymentUsd": {
+      "low": 10,
+      "high": 20
+     },
+     "directCostUsd": {
+      "low": 50,
+      "high": 50
+     },
+     "payoutUsd": {
+      "low": 134,
+      "high": 134
+     },
+     "costLines": [
+      {
+       "item": "99designs platform fee (5%)",
+       "usd": {
+        "low": 10,
+        "high": 10
+       },
+       "perSale": true
+      },
+      {
+       "item": "PayPal fee (2.9% + $0.30)",
+       "usd": {
+        "low": 6,
+        "high": 6
+       },
+       "perSale": true
+      }
+     ]
+    }
+   }
+  },
+  "modelFindings": [
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes freelancers on Upwork will accept a $150 fee for a grant proposal, but no evidence is provided that such freelancers exist or will respond to this budget",
+     "constraint": ""
+    },
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes small nonprofits will respond to LinkedIn outreach, but no evidence is provided that this channel reaches or converts the target market",
+     "constraint": ""
+    },
+    {
+     "strategy": "S1",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step identifies how the owner acquires the grant writing service from the freelancer before delivering to the client - the acquisition and delivery steps are not linked",
+     "constraint": ""
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "The economics show a payout of $112-$162 but do not account for the $150 freelancer fee, making the model appear profitable when it would actually lose money",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes clients will purchase templates directly from Gumroad without any marketing or sales effort to drive traffic to the listings",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step shows how the owner acquires the customized proposal from the freelance writer before delivering to the client - the order forwarding and delivery are not properly sequenced",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "The economics show a payout of $34 but do not account for the $80 freelance writer fee, making the model appear profitable when it would actually lose $46 per sale",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNHANDLED_OBLIGATION",
+     "severity": "MAJOR",
+     "detail": "Selling grant proposal templates may create legal obligations for accuracy, compliance with grant requirements, and potential liability for errors in the templates",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes NGOs will accept a $50 commission for referrals, but no evidence is provided that such partnerships exist or will be formed",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step shows how the owner acquires the grant writing service from the subcontracted writer before delivering to the client - the payment and delivery steps are not properly sequenced",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "The economics show a payout of $24 but do not account for the $120 subcontracted writer fee, making the model appear profitable when it would actually lose $96 per sale",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "MISSING_COMMERCIAL_LINK",
+     "severity": "MAJOR",
+     "detail": "No mechanism is described for how the owner will find and contract with nonprofits to purchase the grant writing service - only how to pay the NGO partner",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes clients will pay $250 for a full proposal after a $30 strategy call, but no evidence is provided that this conversion rate is achievable",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step shows how the owner acquires the grant proposal from the freelance writer before delivering to the client - the hiring and delivery steps are not properly sequenced",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "The economics show a payout of $92 but do not account for the $150 freelance writer fee, making the model appear profitable when it would actually lose $58 per sale",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "MISSING_DEPENDENCY",
+     "severity": "MAJOR",
+     "detail": "Step 7 requires receiving payment for the proposal delivery, but step 5 already collects payment via Stripe, creating a logical inconsistency in the payment flow",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes 99designs will allow a $50 prize contest for grant writing, but the platform may not support this type of service or budget level",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes clients will pay $200 for a ready proposal without any established client base or marketing to generate demand",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step shows how the owner acquires the winning proposal from the contest winner before delivering to the client - the selection and delivery steps are not properly sequenced",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "The economics show a payout of $134 but do not account for the $50 prize payment to the winner, making the model appear profitable when it would actually lose $16 per sale",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCONSISTENT_CALCULATION",
+     "severity": "MAJOR",
+     "detail": "The cost lines show 99designs platform fee of $10 and PayPal fee of $6, but these should total $16, not the $16 loss shown in the payout calculation",
+     "constraint": ""
+    }
+   ],
+   [
+    {
+     "strategy": "S1",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes small nonprofits will respond to LinkedIn outreach, but no evidence provided that this channel reaches or converts such clients for grant-writing services",
+     "constraint": ""
+    },
+    {
+     "strategy": "S1",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No mechanism described for acquiring the grant-writing service from the freelancer before the client pays, creating risk of non-delivery",
+     "constraint": ""
+    },
+    {
+     "strategy": "S1",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "Upwork platform fee calculation is incorrect - 20% of $150 freelancer fee equals $30, but this cost is not borne before client payment since it's deducted from freelancer's portion",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes clients will purchase templates directly without demonstration of market demand or conversion pathway",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No acquisition step to secure the freelance writer's customization work before client payment is collected",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "Gumroad 30-day payout delay means owner does not receive payment before needing to pay freelancer, violating spend-before-payment constraint",
+     "constraint": ""
+    },
+    {
+     "strategy": "S2",
+     "kind": "LOSS_MAKING",
+     "severity": "CRITICAL",
+     "detail": "Template sold at $120 with $80 freelancer cost and $6 Gumroad fee leaves only $34, which is less than the $5-15 spend before payment, making the economics unsustainable",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes NGO partners will accept $50 commission without evidence of their willingness or existing relationships",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No step to acquire the grant-writing service from subcontractor before client payment is received",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "PayPal fee calculation is incorrect - 2.9% of $200 plus $0.30 equals $6.10, not $6 as stated",
+     "constraint": ""
+    },
+    {
+     "strategy": "S3",
+     "kind": "LOSS_MAKING",
+     "severity": "CRITICAL",
+     "detail": "Service priced at $200 with $120 freelancer cost, $50 NGO commission, and $6.10 PayPal fee results in $23.90 loss per sale",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes clients will pay $250 for full proposal service after a $30 strategy call without evidence of conversion likelihood",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No acquisition step to secure freelance writer's work before collecting client payment, creating delivery risk",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "Stripe fee calculation is incorrect - 2.9% of $250 plus $0.30 equals $7.55, not $8 as stated",
+     "constraint": ""
+    },
+    {
+     "strategy": "S4",
+     "kind": "LOSS_MAKING",
+     "severity": "CRITICAL",
+     "detail": "Service priced at $250 with $150 freelancer cost and $7.55 Stripe fee leaves only $92.45, but $5-15 spend before payment creates negative cash flow before client pays",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "UNSUPPORTED_ASSUMPTION",
+     "severity": "CRITICAL",
+     "detail": "Assumes 99designs will allow a $50 prize contest for grant writing, which may not be permitted or effective for this service type",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "BROKEN_TRANSACTION_CHAIN",
+     "severity": "CRITICAL",
+     "detail": "No acquisition step to secure the winning proposal from the contest winner before client payment is collected",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "INCOMPLETE_ECONOMICS",
+     "severity": "CRITICAL",
+     "detail": "99designs platform fee of 5% on $200 sale equals $10, but this cost is not accounted for in the spend-before-payment calculation",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "LOSS_MAKING",
+     "severity": "CRITICAL",
+     "detail": "Service priced at $200 with $50 winner payment, $10 platform fee, and $6.10 PayPal fee results in $133.90 payout, but $10-20 spend before payment creates cash flow issues",
+     "constraint": ""
+    },
+    {
+     "strategy": "S5",
+     "kind": "INFEASIBLE_TIMING",
+     "severity": "CRITICAL",
+     "detail": "Contest requires 7 days plus promotion time, making total timeline 10-12 days, which exceeds the stated 12-day high estimate and may not meet grant deadlines",
+     "constraint": ""
+    }
+   ]
+  ]
+ }
+}
