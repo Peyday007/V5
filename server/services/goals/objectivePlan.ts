@@ -43,6 +43,8 @@ import { clauseBefore, NEGATORS } from '../russell/negation.ts';
 import { goalConstruction } from '../industry/construction/service.ts';
 import type { Workstream } from '../../domain/register.ts';
 import { daysLeftOf } from '../../domain/executionWindow.ts';
+import { sendNeeds, type Need } from '../quant/needs.ts';
+import { claimsAnsweringScope } from '../../repos/research.ts';
 
 export const OBJECTIVE_REFRESH_MS = 6 * 3_600_000;
 export const OBJECTIVE_MIN_STRATEGIES = 4;
@@ -133,6 +135,15 @@ function clausesOf(text: string): string[] {
 
 /** A clause in which the owner restricts what the plan may do. "no-report" is a noun, not a restriction. */
 const RESTRICTS = /(?:^|[\s(])(?:no(?![-\w'])|not|never|without|avoid\w*|exclud\w*|except|only|must|mustn't|don't|do not|does not|doesn't|cannot|can't|won't|will not|shouldn't|should not|≤|<=)/i;
+/**
+ * A clause that says a measure is absent ("No revenue target.", "no deadline") restricts nothing: it removes a
+ * constraint, it does not add one (independent evaluation 2026-12-05, wst_df34: "No revenue target." became a
+ * STATED_RULE every one of five strategies was judged to "fail", so a feasible objective got no plan). The whole
+ * clause must be the absence, so "no Upwork" and "no more than $300" stay restrictions.
+ */
+const ABSENT_MEASURE = /^\s*(?:there\s+is\s+)?no\s+(?:[a-z-]+\s+){0,2}(?:target|quota|goal|deadline|time\s+limit|minimum)s?\s*$/i;
+/** "win the first paying customer", "get a first paying client": the first sale is the stated result. */
+const FIRST_SALE = /\b(?:win|get|land|sign|close|find|secure|acquire)\s+(?:the|a|our|my|its)\s+first\s+(?:paying\s+)?(customer|client|buyer|sale|order|contract|subscriber)s?\b/i;
 const negated = (text: string, index: number): boolean => {
   const clause = clauseBefore(text, index);
   return NEGATORS.test(clause) || /\b(?:no|not|exclud\w*|leave out|leaving out|skip|other than)\b/i.test(clause);
@@ -198,7 +209,7 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   const stated = [deadline?.[0], quantity?.[0], rate?.[0]].filter((one): one is string => !!one);
   let n = 0;
   for (const clause of clauses) {
-    if (n >= 8 || covered.has(clause) || !RESTRICTS.test(clause)) continue;
+    if (n >= 8 || covered.has(clause) || !RESTRICTS.test(clause) || ABSENT_MEASURE.test(clause)) continue;
     // A clause that only states a figure already read (the budget, the deadline) is not a second rule.
     const rest = stated.reduce((acc, one) => acc.replace(one, ' '), clause).replace(/(?:at most|no more than|only|up to|under|max(?:imum)?)\s+\$?\s?[\d,.]+\s?k?\b[^,;]*?\b(?:capital|budget|to spend|to invest)\b/i, ' ');
     if (!RESTRICTS.test(rest)) continue;
@@ -206,6 +217,7 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     constraints.push({ id: `rule_owner_${n}`, kind: 'STATED_RULE', statement: `the owner's words: "${clause}"`, value: null, unit: null });
   }
   const outcome = goal.outcome?.trim();
+  const firstSale = FIRST_SALE.exec(text);
   const successMeasure = outcome
     ? { statement: outcome, from: 'OUTCOME' as const }
     : rate
@@ -214,7 +226,9 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
         ? { statement: `${quantity[0]} done`, from: 'STATED' as const }
         : reading.amount !== null
           ? { statement: amountMeasure(reading, constraints.find((c) => c.kind === 'DEADLINE') ?? null), from: 'STATED' as const }
-          : null;
+          : firstSale
+            ? { statement: `the first paying ${firstSale[1]!.toLowerCase()} has paid (the owner's words: "${firstSale[0]}")`, from: 'STATED' as const }
+            : null;
   const questions = successMeasure ? [] : ['What observable result would show this objective is achieved, and by when? (No success measure is stated; an unknown never makes a plan ready.)'];
   const resources = [...intent.assets, ...(capital && !conditionalOnly ? [`capital ${usd(capital.high)}`] : [])];
   return {
@@ -270,9 +284,15 @@ export interface StrategyEconomics {
   performer: string | null;
   /** What is spent before the first customer pays; read against a SPEND_BEFORE_PAYMENT limit. */
   spendBeforePaymentUsd: { low: number; high: number } | null;
+  /**
+   * What one sale costs to deliver — goods bought, the supplier or subcontractor paid, fees. A price with no cost is
+   * not an economics (independent evaluation 2026-12-05, wst_b3f2: a resale strategy at $5,000–15,000 a sale that
+   * never said what the equipment or its refurbisher costs, and passed the chain check). Zero is a statement.
+   */
+  directCostUsd: { low: number; high: number } | null;
 }
 
-export const COMMERCIAL_LINKS = ['buyer', 'price', 'volume', 'settlement', 'performer'] as const;
+export const COMMERCIAL_LINKS = ['buyer', 'price', 'volume', 'settlement', 'performer', 'directCost'] as const;
 export type CommercialLink = (typeof COMMERCIAL_LINKS)[number];
 
 export interface ObjectiveStrategy {
@@ -292,7 +312,7 @@ export interface ObjectiveStrategy {
   economics?: StrategyEconomics;
 }
 
-export const FINDING_KINDS = ['UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'MISSING_COMMERCIAL_LINK', 'OTHER'] as const;
+export const FINDING_KINDS = ['UNSUPPORTED_ASSUMPTION', 'MISSING_DEPENDENCY', 'INFEASIBLE_TIMING', 'CONSTRAINT_CONFLICT', 'MISSING_COMMERCIAL_LINK', 'LOSS_MAKING', 'OTHER'] as const;
 export type FindingKind = (typeof FINDING_KINDS)[number];
 export const SEVERITIES = ['CRITICAL', 'MAJOR', 'MINOR'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -368,6 +388,7 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     settlement: str(e?.['settlement'], 200) || null,
     performer: str(e?.['performer'], 200) || null,
     spendBeforePaymentUsd: range(e?.['spendBeforePaymentUsd']),
+    directCostUsd: range(e?.['directCostUsd']),
   };
   return {
     key,
@@ -395,6 +416,7 @@ export function missingLinks(s: ObjectiveStrategy): CommercialLink[] {
     volume: !!e?.volume && e.volume.high > 0,
     settlement: !!e?.settlement,
     performer: !!e?.performer,
+    directCost: !!e?.directCostUsd,
   };
   return COMMERCIAL_LINKS.filter((link) => !has[link]);
 }
@@ -405,6 +427,7 @@ const LINK_QUESTION: Record<CommercialLink, string> = {
   volume: 'how many sales can close within the deadline, on what evidence',
   settlement: 'how and when does the buyer’s payment settle to the owner',
   performer: 'who does the work, and is it someone other than the owner where the owner said so',
+  directCost: 'what does one sale cost to deliver (goods, supplier or subcontractor, fees), on what evidence',
 };
 
 /** The research question a missing link becomes: the questions `decideObjective` already carries. */
@@ -529,6 +552,16 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
   if (interp.commercial)
     for (const link of missingLinks(s))
       out.push({ strategy: s.key, kind: 'MISSING_COMMERCIAL_LINK', severity: 'MAJOR', detail: `its commercial chain names no ${link}: ${LINK_QUESTION[link]} is unanswered`, constraint: null, by: 'CODE' });
+  // A sale that costs at least what it pays loses money on every deal: the plan fails as written. A cost range that
+  // only overlaps the price may lose money, which a plan must answer. Unstated figures are the missing link above.
+  const price = s.economics?.priceUsd ?? null;
+  const cost = s.economics?.directCostUsd ?? null;
+  if (interp.commercial && price && cost && price.high > 0) {
+    if (cost.low >= price.high)
+      out.push({ strategy: s.key, kind: 'LOSS_MAKING', severity: 'CRITICAL', detail: `each sale costs at least ${usd(cost.low)} to deliver against a price of at most ${usd(price.high)}: every deal loses money`, constraint: null, by: 'CODE' });
+    else if (cost.high >= price.low)
+      out.push({ strategy: s.key, kind: 'LOSS_MAKING', severity: 'MAJOR', detail: `a sale may cost up to ${usd(cost.high)} to deliver against a price as low as ${usd(price.low)}: the margin is not shown to be positive`, constraint: null, by: 'CODE' });
+  }
   return out;
 }
 
@@ -661,9 +694,24 @@ const STRATEGIST =
   'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on one of the given source refs, ' +
   'otherwise ASSUMPTION. Answer ONLY with a JSON object.';
 
+/*
+ * The critic checks the owner's own list of critical structural defects (INT-PLANNER-READINESS), named one by one:
+ * the independent evaluation of 2026-12-05 found strategies passed with no step that buys the goods they resell
+ * (wst_b3f2), no step that takes an order or collects payment (wst_ac38), gross sales counted as the owner's payout
+ * (wst_c5fd), unhandled legal duties (wst_c5fd, wst_b3f2), and one assumption judged CRITICAL in three strategies and
+ * MINOR in the fourth, which was then chosen (wst_b3f2).
+ */
 const CRITIC =
-  'You are an adversarial reviewer. Your job is to break plans, not to improve them. For each strategy find: assumptions with no support, ' +
-  'missing dependencies between steps, timing that cannot fit the stated constraints, conflicts between the stated constraints, and anything else that would make it fail. ' +
+  'You are an adversarial reviewer. Your job is to break plans, not to improve them. For each strategy check, one by one: ' +
+  '(1) constraint drift — a step or cost that breaks a stated constraint; ' +
+  '(2) unsupported assumptions the strategy depends on; ' +
+  '(3) incomplete economics — what one sale costs (goods, supplier, subcontractor, fees) against its price, and whether gross sales are counted where the owner only earns a commission or margin; ' +
+  '(4) missing transaction links — a step that acquires what is sold, finds and contracts the buyer, delivers, invoices and collects; ' +
+  '(5) unavailable capabilities and unclear delivery ownership — who exactly does each step; ' +
+  '(6) broken handoffs — a step that needs an output no earlier step produces; ' +
+  '(7) inconsistent calculations; ' +
+  '(8) unhandled obligations — licences, disclosures, safety, refunds, warranties or regulations the offer creates; ' +
+  'and timing that cannot fit. Judge the same assumption or gap with the same severity in every strategy that has it. ' +
   'Mark a finding CRITICAL only when it makes the strategy fail as written. Answer ONLY with a JSON object.';
 
 const STRATEGY_SHAPE =
@@ -673,7 +721,8 @@ const STRATEGY_SHAPE =
   '"assumptions":[{"statement":"...","basis":"EVIDENCE|ASSUMPTION","source":"<one of the source refs, only for EVIDENCE>"}],' +
   '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"],' +
   '"economics":{"buyer":"who pays (a named kind of buyer)","priceUsd":{"low":<n>,"high":<n>},"volume":{"low":<n>,"high":<n>,"unit":"sales within the deadline"},' +
-  '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>}}}';
+  '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>},' +
+  '"directCostUsd":{"low":<n>,"high":<n>}}}';
 
 export interface ObjectiveEvidence {
   ref: string;
@@ -698,7 +747,7 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
     '',
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
-    interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, and what is spent before the first customer pays. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
+    interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, what one sale costs to deliver (goods, supplier or subcontractor, fees), and what is spent before the first customer pays. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
     `Reply exactly: {"strategies":[${STRATEGY_SHAPE}]}`,
   ]
     .filter(Boolean)
@@ -737,6 +786,77 @@ export interface ObjectivePlanOptions {
   model?: ObjectiveModel | null;
   /** Off by default in tests that do not want §92's construction read. */
   construction?: boolean;
+  /** The research entrance a NEEDS_EVIDENCE reading's unknowns are sent through; injected in tests. */
+  sendNeeds?: typeof sendNeeds;
+  /** Where the answers to those questions are read back; injected in tests. */
+  claimsAnsweringScope?: typeof claimsAnsweringScope;
+}
+
+// ---------------------------------------------------------------------------
+// Research the unknowns (INT-PLANNING-SYSTEM: "research important unknowns")
+// ---------------------------------------------------------------------------
+
+/*
+ * Independent evaluation, 2026-12-05 (GB1 0/7): every free-form reading was NEEDS_EVIDENCE with 100% of the leading
+ * strategy's assumptions unsupported, and could never be anything else — the only evidence a reading was given was the
+ * owner's own words and the goal's links, and the questions it asked ("Is it true that …?") went nowhere. The loop is
+ * closed through the owners the cash planner's restructuring questions already use: a NEEDS_EVIDENCE reading sends the
+ * leading strategy's unsupported assumptions to research (`sendNeeds`, keyed by the goal and the assumption — never its
+ * figures — so a re-read asks nothing new), and the next reading is given the accepted, sourced answers as evidence it
+ * can cite (`claimsAnsweringScope`). An answer that arrives changes the reading's key, so the plan is re-read then and
+ * not only when the refresh window turns.
+ */
+
+/** The scope a free-form goal's research questions are opened under (`For causal graph <scope>, …`). */
+export function objectiveScope(goalId: string): string {
+  return `goal:${goalId}:objective`;
+}
+
+/** At most this many questions are sent per reading; the rest wait for the next. */
+export const OBJECTIVE_ASKS_PER_READ = 3;
+/** At most this many answers are given to a reading as evidence. */
+const OBJECTIVE_ANSWERS_MAX = 20;
+
+/** The research needs a reading's decision leaves: the leading strategy's unsupported assumptions, or — with none leading — the critical unsupported findings. Pure. */
+export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>): Need[] {
+  if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
+  const lead = judged.find((j) => j.strategy.key === decision.chosen);
+  const unknowns = lead
+    ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
+    : judged.flatMap((j) => j.findings.filter((f) => f.severity === 'CRITICAL' && f.kind === 'UNSUPPORTED_ASSUMPTION').map((f) => f.detail));
+  const objective = interp.objective.slice(0, 300);
+  const seen = new Set<string>();
+  const out: Need[] = [];
+  for (const raw of unknowns) {
+    const statement = raw.replace(/\s+/g, ' ').replace(/[.?]+$/, '').trim();
+    const key = statement.toLowerCase();
+    if (!statement || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      subject: `whether ${statement}`.slice(0, 180),
+      question:
+        `A plan for the objective "${objective}" rests on this unverified assumption: "${statement}". ` +
+        'Establish from published sources whether it is true: name the specific providers, buyers, listings, prices, terms or rules that confirm or refute it, with each source.',
+      route: 'RESEARCH',
+      permissions: [],
+    });
+    if (out.length >= OBJECTIVE_ASKS_PER_READ) break;
+  }
+  return out;
+}
+
+/** The accepted, sourced answers to this goal's questions, as evidence a reading can cite. */
+async function objectiveAnswers(goal: Workstream, read: typeof claimsAnsweringScope): Promise<ObjectiveEvidence[]> {
+  if (!goal.projectId) return [];
+  try {
+    const rows = await read(goal.projectId, objectiveScope(goal.id));
+    return rows.slice(-OBJECTIVE_ANSWERS_MAX).map(({ claim, idea }) => ({
+      ref: `claim:${claim.id}`,
+      text: `answer to "${idea.title.replace(/^Causal unknown: /, '')}": ${claim.claim} (source: ${claim.sourceUrl})`,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 interface Inputs {
@@ -747,14 +867,27 @@ interface Inputs {
   readingKey: string;
 }
 
-async function readInputs(goal: Workstream, now: Date): Promise<Inputs> {
+async function readInputs(goal: Workstream, now: Date, read: typeof claimsAnsweringScope = claimsAnsweringScope): Promise<Inputs> {
   const interp = interpretObjective(goal, now);
   const links = await listLinks(goal.id);
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
   for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
+  const answers = await objectiveAnswers(goal, read);
+  evidence.push(...answers);
   const digest = createHash('sha256')
-    .update(JSON.stringify({ t: goal.title, i: goal.intent, o: goal.outcome, d: goal.dueAt, p: goal.projectId, l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort() }))
+    .update(
+      JSON.stringify({
+        t: goal.title,
+        i: goal.intent,
+        o: goal.outcome,
+        d: goal.dueAt,
+        p: goal.projectId,
+        l: links.map((l) => `${l.kind}:${l.ref}:${l.relation}`).sort(),
+        // Only when answers exist, so a goal with none keeps the key it was read under.
+        ...(answers.length ? { a: answers.map((a) => a.ref).sort() } : {}),
+      }),
+    )
     .digest('hex');
   const window = Math.floor(now.getTime() / OBJECTIVE_REFRESH_MS);
   return { goal, interp, evidence, digest, readingKey: `${digest.slice(0, 32)}:${window}` };
@@ -829,7 +962,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
-  const inputs = await readInputs(goal, now);
+  const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
   const held = await getObjectiveReadingByKey(goal.id, inputs.readingKey);
   if (held) return { reading: held, created: false };
   const { interp, evidence: base } = inputs;
@@ -906,12 +1039,29 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
 
   // 5. Decide.
   const decision = decideObjective(interp, judged, construction.questions);
+
+  // 6. Send what the decision does not know to research; its answers are the next reading's evidence.
+  const research = { asked: 0, opened: 0, answers: evidence.filter((e) => e.ref.startsWith('claim:')).length, refused: [] as string[] };
+  const needs = objectiveNeeds(interp, judged, decision);
+  if (needs.length && goal.projectId) {
+    try {
+      const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
+      for (const d of delivered) {
+        if (d.sent) {
+          research.asked += 1;
+          if (d.created) research.opened += 1;
+        } else research.refused.push(`${d.subject}: ${d.reason}`.slice(0, 200));
+      }
+    } catch (error) {
+      research.refused.push(`research entrance failed: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
+    }
+  }
   return persist(inputs, now, {
     verdict: decision.verdict,
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, constructionNote: construction.note },
+    decision: { ...decision, constructionNote: construction.note, research },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
@@ -980,7 +1130,7 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
     for (const row of rows) {
       const goal = await getWorkstream(row.id);
       if (!goal || goal.target) continue;
-      const inputs = await readInputs(goal, now);
+      const inputs = await readInputs(goal, now, options.claimsAnsweringScope);
       if (await getObjectiveReadingByKey(goal.id, inputs.readingKey)) continue;
       const planned = await planObjective(goal.id, { ...options, model, now });
       if (!planned) continue;
