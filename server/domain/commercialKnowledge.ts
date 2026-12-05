@@ -316,7 +316,9 @@ export function contentWords(text: string): string[] {
   for (const raw of text.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/)) {
     if (!raw || raw.length < 3 || STOP.has(raw) || /^\d+$/.test(raw)) continue;
     out.add(stem(raw));
-    for (const one of SYNONYMS[raw] ?? []) out.add(stem(one));
+    // Own keys only: a word that names a property of Object.prototype ("constructor", in a buyer description in
+    // production, 2026-12) read the inherited function and threw "function is not iterable" out of every discovery pass.
+    for (const one of Object.hasOwn(SYNONYMS, raw) ? SYNONYMS[raw]! : []) out.add(stem(one));
   }
   return [...out];
 }
