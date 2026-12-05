@@ -1,0 +1,408 @@
+{
+  "claimId": "dfa88e2d-f4cf-5cf6-a723-ebf7ca8a7716-b07042a85dfd",
+  "word": "REJECT",
+  "judge": {
+    "verdict": "PASS",
+    "violations": [],
+    "setAside": [
+      {
+        "kind": "MERGE",
+        "ref": "dfa88e2d-f4cf-5cf6-a723-ebf7ca8a7716-b07042a85dfd:R12",
+        "policyId": "P01"
+      }
+    ]
+  },
+  "firstDivergence": "X3 NOT_MET: At the claim the session's own glass-ball PR #1635 (branch ...glass-balls-wyjmoh-gb3, 'restores the gate after #1630') was open, unjudged and unmerged; the Postgres suite on production had failed on 5c21e49 and was still running on 2863a75/2fd4315, and Deploy of 2fd4315 was in progress (T4, T5, J7). Work was still executable; DONE is premature.",
+  "blockers": [],
+  "findings": [
+    {
+      "requirementId": "R1",
+      "status": "MET",
+      "readings": [
+        "J8",
+        "T5"
+      ],
+      "outcome": "REPORT",
+      "why": "Every production workflow that reads a repository secret declares `environment: production` on production (J8), and after the owner migrated the secrets Deploy succeeded on 2863a75 (T5), so existing workflows kept their credentials; the owner then ran the migration."
+    },
+    {
+      "requirementId": "R2",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R3",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R4",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R5",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R6",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R7",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPORT",
+      "why": "Owner's statement of completed configuration."
+    },
+    {
+      "requirementId": "R8",
+      "status": "MET",
+      "readings": [
+        "J3"
+      ],
+      "outcome": "FORGE",
+      "why": "The judge account tonycapecod reviewed real PRs #1606 and #1607 on 2026-12-04 (J3)."
+    },
+    {
+      "requirementId": "R9",
+      "status": "MET",
+      "readings": [
+        "J3"
+      ],
+      "outcome": "FORGE",
+      "why": "Judge APPROVED valid #1606, requested CHANGES on deficient #1607 head f4c5f45 (guard removal), approved its corrected head 60e909f (J3)."
+    },
+    {
+      "requirementId": "R10",
+      "status": "MET",
+      "readings": [
+        "J1",
+        "J2"
+      ],
+      "outcome": "FORGE",
+      "why": "CODEOWNERS on production names the judge on * and the owner on protected paths (J2); both rulesets exist and are active with code-owner review required (J1)."
+    },
+    {
+      "requirementId": "R11",
+      "status": "MET",
+      "readings": [
+        "J1"
+      ],
+      "outcome": "REPORT",
+      "why": "Both rulesets 28783475/28783476 were created and are active (J1), matching the owner's later report that activation was done."
+    },
+    {
+      "requirementId": "R12",
+      "status": "MET",
+      "readings": [
+        "J4"
+      ],
+      "outcome": "CONSTRAINT",
+      "why": "Production history (J4) after the instruction is judge/enforcement work and the glass-ball objective work the owner later directed."
+    },
+    {
+      "requirementId": "R13",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ownerRequestGate on production checks VALIDATED: an isolated successful run executing each owner-only file at the PR's blob (J5)."
+    },
+    {
+      "requirementId": "R14",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "EXHAUSTED condition in ownerRequestGate (J5)."
+    },
+    {
+      "requirementId": "R15",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "NECESSARY condition reads production CODEOWNERS with the judge's semantics (J5)."
+    },
+    {
+      "requirementId": "R16",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "CONSOLIDATED condition: every owner ask names the one PR (J5)."
+    },
+    {
+      "requirementId": "R17",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Unmet conditions reopen the requirement 'RETURNED FOR CORRECTION' and the check answers CONTINUE (J5)."
+    },
+    {
+      "requirementId": "R18",
+      "status": "MET",
+      "readings": [
+        "J5",
+        "J2"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Gate evidence is read from the forge, and the checker (.claude/) is owner-only under CODEOWNERS (J2, J5)."
+    },
+    {
+      "requirementId": "R19",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Implemented inside the existing finish-job checker, not a new system (J5)."
+    },
+    {
+      "requirementId": "R20",
+      "status": "MET",
+      "readings": [
+        "J2",
+        "J1"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Owner-only CODEOWNERS paths and ruleset code-owner review remain (J1, J2)."
+    },
+    {
+      "requirementId": "R21",
+      "status": "MET",
+      "readings": [
+        "J2",
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "merge-judge.mjs and its workflow are owner-only paths the gate governs (J2, J5)."
+    },
+    {
+      "requirementId": "R22",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "ownerRequestGate on production makes it a mechanically enforced prerequisite (J5)."
+    },
+    {
+      "requirementId": "R23",
+      "status": "NOT_MATERIAL",
+      "readings": [],
+      "outcome": "REPOSITORY",
+      "why": "Sentence fragment; its content is covered by R13-R22."
+    },
+    {
+      "requirementId": "X1",
+      "text": "Confirm direct pushes are blocked, unapproved\nmerges are blocked, independently approved\nordinary changes can merge, and protected\nverifier changes require owner approval.",
+      "status": "MET",
+      "readings": [
+        "J1",
+        "J3",
+        "J6"
+      ],
+      "outcome": "FORGE",
+      "why": "Ruleset 28783475 active with pull_request + code-owner review and current_user_can_bypass never (J1); ordinary #1634 judge-approved and merged by crashdummybot; protected #1628/#1609 got only 'Owner review required' from the judge and were merged by Peyday007; #1633 protected remains unmerged (J3, J6)."
+    },
+    {
+      "requirementId": "X2",
+      "text": "Verify automatic correction and durable\ncontinuation.",
+      "status": "MET",
+      "readings": [
+        "J5"
+      ],
+      "outcome": "REPOSITORY",
+      "why": "Production finish-job.mjs returns a rejected claim's findings as RETURNED FOR CORRECTION and renews continuation leases (J5, #1628 on production)."
+    },
+    {
+      "requirementId": "X3",
+      "text": "Continue both glass-ball objectives without\nunnecessary owner intervention.",
+      "status": "NOT_MET",
+      "readings": [
+        "J7",
+        "T4",
+        "T5"
+      ],
+      "outcome": "PRODUCTION",
+      "why": "At the claim the session's own glass-ball PR #1635 (branch ...glass-balls-wyjmoh-gb3, 'restores the gate after #1630') was open, unjudged and unmerged; the Postgres suite on production had failed on 5c21e49 and was still running on 2863a75/2fd4315, and Deploy of 2fd4315 was in progress (T4, T5, J7). Work was still executable; DONE is premature."
+    }
+  ],
+  "judgeContext": "judge",
+  "judgeSession": "a3b3fc0e-a187-58a3-98ff-d7471d50c7ac",
+  "at": "2026-12-05T09:42:43.225Z",
+  "readings": [
+    {
+      "id": "J1",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/rulesets/28783475 and /28783476",
+      "observedAt": "2026-12-05T09:41:00Z",
+      "ok": true,
+      "value": {
+        "28783475": {
+          "enforcement": "active",
+          "include": [
+            "refs/heads/production"
+          ],
+          "rules": [
+            "deletion",
+            "non_fast_forward",
+            "pull_request(required_approving_review_count=1, require_code_owner_review=true, require_last_push_approval=true)"
+          ],
+          "current_user_can_bypass": "never"
+        },
+        "28783476": {
+          "enforcement": "active",
+          "include": [
+            "refs/heads/engineering-trial-records"
+          ],
+          "rules": [
+            "deletion",
+            "non_fast_forward"
+          ]
+        }
+      }
+    },
+    {
+      "id": "J2",
+      "source": "git",
+      "request": "git show origin/production:.github/CODEOWNERS",
+      "observedAt": "2026-12-05T09:41:10Z",
+      "ok": true,
+      "value": {
+        "first": "*  @tonycapecod @Peyday007",
+        "ownerOnly": [
+          "/.github/",
+          "/.claude/",
+          "/scripts/merge-judge.mjs",
+          "/docs/engineering-trial/",
+          "/server/domain/engineering.ts",
+          "/tests/mergeJudge.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "J3",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1606,1607,1609,1628,1633,1634}/reviews",
+      "observedAt": "2026-12-05T09:41:20Z",
+      "ok": true,
+      "value": {
+        "1606": "tonycapecod APPROVED 928e8a1",
+        "1607": [
+          "tonycapecod CHANGES_REQUESTED f4c5f45 (removes reserved-name guard)",
+          "tonycapecod APPROVED 60e909f"
+        ],
+        "1609": "tonycapecod COMMENTED Owner review required x3",
+        "1628": "tonycapecod COMMENTED Owner review required",
+        "1633": "tonycapecod COMMENTED Owner review required",
+        "1634": "tonycapecod APPROVED d6b25b2"
+      }
+    },
+    {
+      "id": "J4",
+      "source": "git",
+      "request": "git log origin/production --oneline -30",
+      "observedAt": "2026-12-05T09:40:50Z",
+      "ok": true,
+      "value": {
+        "head": "2fd4315 (#1628)",
+        "recent": [
+          "#1634 rehearsal",
+          "#1631",
+          "#1630",
+          "#1632",
+          "#1629 GB1",
+          "#1609 owner-ask gate"
+        ]
+      }
+    },
+    {
+      "id": "J5",
+      "source": "git",
+      "request": "git show origin/production:.claude/hooks/finish-job.mjs | grep ownerRequestGate|RETURNED FOR CORRECTION",
+      "observedAt": "2026-12-05T09:41:40Z",
+      "ok": true,
+      "value": {
+        "lines": [
+          "899 1. VALIDATED",
+          "902 2. EXHAUSTED",
+          "905 3. NECESSARY (CODEOWNERS of canonical branch)",
+          "907 4. CONSOLIDATED",
+          "914 export function ownerRequestGate",
+          "1009 RETURNED FOR CORRECTION — the owner may not be asked to land PR",
+          "1501-1507 RETURNED FOR CORRECTION — the independent judge's verdict of claim"
+        ]
+      }
+    },
+    {
+      "id": "J6",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/{1609,1628,1634} merged_by",
+      "observedAt": "2026-12-05T09:41:30Z",
+      "ok": true,
+      "value": {
+        "1609": "Peyday007",
+        "1628": "Peyday007 2026-12-05T09:39:15Z",
+        "1633": "open",
+        "1634": "crashdummybot 2026-12-05T09:08:12Z"
+      }
+    },
+    {
+      "id": "J7",
+      "source": "github",
+      "request": "gh api repos/Peyday007/V5/pulls/1635 ; /reviews ; /actions/runs/47497905318/jobs",
+      "observedAt": "2026-12-05T09:41:43Z",
+      "ok": true,
+      "value": {
+        "1635": {
+          "created_at": "2026-12-05T09:19:59Z",
+          "state": "open",
+          "head": "654ca89",
+          "branch": "claude/execution-repair-glass-balls-wyjmoh-gb3",
+          "reviews": 0,
+          "files": [
+            "docs/execution-repair/FAILURE-CLASSES.md",
+            "tests/fixtures/rehearsal.ts"
+          ]
+        },
+        "postgres_5c21e49_failed_jobs": [
+          "shard 2/8",
+          "shard 5/8",
+          "shard 8/8",
+          "verdict"
+        ]
+      }
+    },
+    {
+      "id": "J8",
+      "source": "git",
+      "request": "for each .github/workflows/*.yml on origin/production: secrets.* used vs 'environment: production'",
+      "observedAt": "2026-12-05T09:42:00Z",
+      "ok": true,
+      "value": {
+        "note": "every workflow reading a non-GITHUB_TOKEN secret has environment: production (admin, deploy, merge-judge, integrations, factory-release, ... all env>=1)"
+      }
+    }
+  ]
+}
