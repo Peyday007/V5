@@ -364,6 +364,10 @@ export async function construct(w: World, opp: string, others: { opportunityId: 
   const sources = await claimSources(facts.map((f) => f.claimId).filter((x): x is string => !!x));
   const cited = facts.filter((f) => f.claimId && sources.get(f.claimId)).map((f) => ({ id: `s_${f.field}`, url: sources.get(f.claimId!)!.sourceUrl!, dated: sources.get(f.claimId!)!.sourceDate ?? null, claim: f.value.slice(0, 300), population: o.payer ?? 'the buyers', matchesBuyer: true, opportunityId: opp }));
   const cite = (...fields: string[]) => cited.filter((s) => fields.some((f) => s.id === `s_${f}`)).map((s) => s.id);
+  // A session quotes the provider as the planning context names it (`fulfilers`, from recordFulfiller), never the card's
+  // raw sentence: since #1630 that name is the sentence's subject, and the check compares the two exactly.
+  const { fulfillerName } = await import('../../server/services/goals/arrangementSteps.ts');
+  const provider = o.fulfillmentOwner ? fulfillerName(o.fulfillmentOwner) : null;
   const revision: PlanRevisionInput = {
     goalId: w.goalId, contractDigest: w.digest, parentRevisionId, stance: 'EXECUTABLE',
     strategy: { title: `${o.title} — ${orders} orders`, opportunityIds: [opp], why: 'built from the opening\'s evidenced records; the forecast decides' },
@@ -371,7 +375,7 @@ export async function construct(w: World, opp: string, others: { opportunityId: 
     steps: [
       { id: 'reach', kind: 'REACH', label: `Brain emails ${perDay} distinct buyers a day, days 1–${lastContactDay}`, performer: 'BRAIN', costCents: fixedCents, day: 1, dependsOn: null, evidence: cite('executionFixedCosts', 'buyerVolume', 'access') },
       { id: 'collect', kind: 'COLLECT', label: 'collect each card payment through the processor', performer: 'BRAIN', costCents: feeCents, day: proofDay, dependsOn: 'reach', evidence: cite('paymentFees', 'timeToFirstCash', 'revenueRange') },
-      { id: 'deliver', kind: 'DELIVER', label: `${ownerDelivers ? 'the owner' : o.fulfillmentOwner ?? 'the fulfiller'} delivers each order`, performer: ownerDelivers ? 'OWNER' : o.fulfillmentOwner ?? null, costCents: deliveryCents, day: deliveryDay, dependsOn: 'collect', evidence: cite('deliveryCapacity', 'directCosts', 'fulfillment'), ...(ownerDelivers ? { ownerHours: (o.humanHours ?? 0) * orders } : {}) },
+      { id: 'deliver', kind: 'DELIVER', label: `${ownerDelivers ? 'the owner' : provider ?? 'the fulfiller'} delivers each order`, performer: ownerDelivers ? 'OWNER' : provider, costCents: deliveryCents, day: deliveryDay, dependsOn: 'collect', evidence: cite('deliveryCapacity', 'directCosts', 'fulfillment'), ...(ownerDelivers ? { ownerHours: (o.humanHours ?? 0) * orders } : {}) },
     ],
     cash: [
       ...(fixedCents > 0 ? [{ day: 1, kind: 'SPEND' as const, amountCents: fixedCents, label: 'outreach tool', stepId: 'reach' }] : []),
