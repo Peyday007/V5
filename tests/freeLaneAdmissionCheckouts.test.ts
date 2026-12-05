@@ -1,0 +1,200 @@
+/**
+ * OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93 — production 2026-12-05 08:47Z: the free lane shrank on
+ * "Brain database saturated" with 6,275 items waiting.
+ *
+ * A claim window the lane declines end to end is asked again once per waiting packet, and each re-ask used to judge
+ * the same declined rows again: every judgment of Brain-owned research reads the owning bin's routing and the
+ * improvement gate from the database. One idle slot's pass cost up to eleven windows of reads. A take now remembers the
+ * declines it already judged (never an admission) and stops re-asking packets once it has judged `ADMISSION_BUDGET`
+ * rows, counted as a skip. The test reproduces the recorded class — a backlog of declined rows spread over many
+ * packets — through the worker's real admission path and counts the database reads it issues.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { freshProject, type TestProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createBin } from '../server/repos/bins.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration } from '../server/repos/research.ts';
+import { enqueueWork, getWorkItem } from '../server/repos/workQueue.ts';
+import { workType } from '../server/services/queue/workTypes.ts';
+import { setBrainOnlyMode } from '../server/services/bins/brainOnly.ts';
+import {
+  ADMISSION_BUDGET,
+  ADMISSION_BUDGET_SPENT,
+  ensureFreeWorkers,
+  freeLaneSkips,
+  lastTakeAdmissions,
+  resetFreeLaneFitness,
+  resetPurposeCache,
+  takeOne,
+} from '../server/services/freeLane/worker.ts';
+import { resetSearchState } from '../server/services/sources/discover.ts';
+import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
+import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
+
+const CONFIG: LaneConfig = { url: 'http://lane.test/v1', key: null, models: ['brain-a', 'brain-b'], dailyBudget: 100, timeoutMs: 1000 };
+const fetchSource = async (url: string): Promise<SourceFetch> => ({
+  readable: false,
+  requestedUrl: url,
+  finalUrl: null,
+  status: 404,
+  retrievedAt: new Date().toISOString(),
+  reason: 'HTTP_ERROR' as never,
+  detail: '404',
+});
+const completer: Completer = async () => '{}';
+
+let play: TestProject;
+
+/** One research packet with `count` queued fragments; `brainOwned` makes its bin Brain's own improvement work. */
+async function packet(title: string, count: number, priority: number, brainOwned: boolean): Promise<string[]> {
+  const projectId = play.project.id;
+  const layerId = (await play.layerByName('Monetization Logic')).id;
+  const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: title });
+  const orchestration = await createOrchestration({ projectId, layerId, runId: run.id, title, assignment: title, provider: 'WORKER', autoApprove: false });
+  const fragments = await createFragments(
+    Array.from({ length: count }, (_, i) => ({
+      orchestrationId: orchestration.id,
+      projectId,
+      layerId,
+      fragmentIndex: i,
+      fragmentKey: `f${i}`,
+      question: `${title}: question ${i}?`,
+      geography: 'US',
+      timeframe: '2026',
+      population: 'buyers',
+      definitions: 'none',
+      requiredEvidence: [{ id: 'price', description: 'a published price', necessity: 'REQUIRED' as const }],
+      acceptableSourceTypes: ['official records'],
+      excludedSourceTypes: [],
+      completionCriteria: ['One price'],
+      dependsOn: [],
+      minIndependentSources: 1,
+      status: 'QUEUED' as const,
+    })),
+  );
+  const bin = await createBin({
+    projectId,
+    kind: 'RESEARCH_PACKET',
+    title,
+    objective: title,
+    orchestrationId: orchestration.id,
+    manifest: {
+      objective: title,
+      why: 'test',
+      lineage: { projectId, layerId, goal: title, orchestrationId: orchestration.id },
+      units: [],
+      acceptableSources: [],
+      excludedSources: [],
+      evidence: [],
+      outputs: [],
+      authorizedActions: [],
+      prohibitedActions: [],
+      budgetUnits: 1,
+      retry: { maxAttempts: 3, backoffSeconds: 60 },
+      stoppingConditions: [],
+    },
+    completionContract: 'RESEARCH_PACKET_V1',
+    createdByType: 'SYSTEM',
+    createdById: 'test',
+    ready: true,
+  });
+  // Brain's own improvement research that no gate opened to the lane: declined as "not free-lane work" after reads.
+  if (brainOwned) await getDb().run("UPDATE bins SET purpose = 'BRAIN_IMPROVEMENT' WHERE id = ?", [bin.id]);
+  const definition = workType('RESEARCH_FRAGMENT');
+  const ids: string[] = [];
+  for (const fragment of fragments) {
+    const item = await enqueueWork({
+      projectId,
+      workType: 'RESEARCH_FRAGMENT',
+      payload: definition.validate({}),
+      requiredScopes: definition.requiredScopes,
+      orchestrationId: orchestration.id,
+      fragmentId: fragment.id,
+      createdByType: 'SYSTEM',
+      priority,
+    });
+    ids.push(item.id);
+  }
+  return ids;
+}
+
+/**
+ * The lane's workers join the projects that hold commercial research bins; a project of Brain-owned packets alone is
+ * never asked. One commercial packet whose only row is not yet available keeps the project a member without offering it.
+ */
+async function membershipAnchor(): Promise<void> {
+  const [id] = await packet('Commercial anchor', 1, 1, false);
+  await getDb().run("UPDATE work_items SET available_at = '2999-01-01T00:00:00.000Z' WHERE id = ?", [id]);
+}
+
+/** Count every statement the database adapter is asked while `fn` runs. */
+async function countingReads<T>(fn: () => Promise<T>): Promise<{ result: T; reads: number }> {
+  const db = getDb() as unknown as Record<string, (...args: unknown[]) => unknown>;
+  const spies = (['get', 'all'] as const).map((method) => vi.spyOn(db, method));
+  try {
+    const result = await fn();
+    return { result, reads: spies.reduce((n, spy) => n + spy.mock.calls.length, 0) };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+beforeEach(async () => {
+  play = await freshProject();
+  resetFreeLaneFitness();
+  resetPurposeCache();
+  resetSearchState();
+  await setBrainOnlyMode(true, 'test', 'free lane admission checkouts suite');
+});
+
+afterEach(() => resetSearchState());
+
+describe('a claim pass over a backlog of declined rows (database saturation, 09c81ed684bccc93)', () => {
+  it('judges each declined row once per pass, and the rows stay queued exactly as before', async () => {
+    // Eight Brain-owned packets of eight rows: more than one claim window (56), so the window is re-asked per packet.
+    await membershipAnchor();
+    const declinedIds: string[] = [];
+    for (let p = 0; p < 8; p += 1) declinedIds.push(...(await packet(`Brain packet ${p}`, 8, 7, true)));
+    const workers = await ensureFreeWorkers(CONFIG);
+    const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
+    const { result, reads } = await countingReads(() => takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true }));
+    expect(result.claimed).toBeNull();
+    const { evaluated, remembered } = lastTakeAdmissions();
+    // Every row is judged at most once: the per-packet re-asks were answered from the pass's own declines.
+    expect(evaluated).toBeLessThanOrEqual(declinedIds.length);
+    expect(remembered).toBeGreaterThan(0);
+    // Reads are bounded by the rows judged, not by window × packets.
+    expect(reads).toBeLessThan((evaluated + remembered) * 2);
+    // The decision is unchanged: every row declined, none leased, no attempt spent.
+    for (const id of declinedIds) {
+      const item = await getWorkItem(id);
+      expect(item?.state).toBe('QUEUED');
+      expect(item?.attemptCount).toBe(0);
+    }
+    expect(Object.keys(freeLaneSkips()).some((key) => key.startsWith('brain-a: not free-lane work'))).toBe(true);
+  });
+
+  it('stops re-asking packets once the pass has judged its budget, and says so', async () => {
+    await membershipAnchor();
+    for (let p = 0; p < 10; p += 1) await packet(`Brain packet ${p}`, 12, 7, true);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
+    await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true, admissionBudget: 60 });
+    const { evaluated } = lastTakeAdmissions();
+    // One window (56) is always judged; past the budget no further packet is asked, so at most one more window.
+    expect(evaluated).toBeGreaterThanOrEqual(56);
+    expect(evaluated).toBeLessThanOrEqual(60 + 56);
+    expect(Object.keys(freeLaneSkips()).some((key) => key.includes(ADMISSION_BUDGET_SPENT.slice(0, 40)))).toBe(true);
+    expect(ADMISSION_BUDGET).toBe(112);
+  });
+
+  it('still claims an admissible row behind the declined window: a decline is remembered, an admission never is', async () => {
+    for (let p = 0; p < 8; p += 1) await packet(`Brain packet ${p}`, 8, 7, true);
+    const [play1] = await packet('Commercial packet', 1, 3, false);
+    const workers = await ensureFreeWorkers(CONFIG);
+    const base = { workers, completer, fetchSource, search: async () => [], config: CONFIG };
+    const taken = await takeOne({ ...base, worker: workers[0]!, index: 0, spillover: true });
+    expect(taken.claimed?.workItemId).toBe(play1);
+  });
+});

@@ -3222,6 +3222,30 @@ export interface TakeInput {
   spillover?: boolean;
   /** How often the held lease is renewed while the item is worked. Tests shorten it. */
   heartbeatMs?: number;
+  /** Test seam: the admission budget of one take (`ADMISSION_BUDGET`). */
+  admissionBudget?: number;
+}
+
+/**
+ * Admissions one take may evaluate before it stops re-asking packets. Production 2026-12-05 08:47Z
+ * (OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93): the lane shrank on "Brain database saturated" with 6,275
+ * items waiting. Every candidate a claim window visits is judged by `admit`, and several of its checks read the
+ * database (the owning bin's routing, the improvement gate, audit independence, a synthesis's failed surfaces). A
+ * window declined end to end was asked again once per waiting packet — up to ten more windows — and each re-ask
+ * judged the same declined rows again, so one idle slot's pass cost up to eleven windows of reads, every tick, on
+ * every slot, on the pool the controller reads as saturated. Two windows of fresh judgments is the most one pass
+ * spends; past that it stops re-asking (counted as a skip, never silent) and the next tick asks again.
+ */
+export const ADMISSION_BUDGET = 2 * CLAIM_WINDOW;
+
+/** The reason a take stopped re-asking packets because its admission budget was spent. */
+export const ADMISSION_BUDGET_SPENT = 'admission budget of this pass spent; the remaining packets are asked next tick';
+
+/** What the last take judged: fresh admissions (each may read the database) and declines answered from its memo. */
+let lastAdmissions = { evaluated: 0, remembered: 0 };
+/** Tests: the last take's admission counts. */
+export function lastTakeAdmissions(): { evaluated: number; remembered: number } {
+  return { ...lastAdmissions };
 }
 
 /**
@@ -3657,7 +3681,34 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const producersOf = new Map<string, ReadonlySet<string>>();
   const unfit = await unfitNow(workers.map((w) => w.model), Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
-  const admit = async (item: WorkItemRow) => {
+  /*
+   * Declines this take already judged, by item id. The per-packet re-asks below revisit the rows the declined window
+   * saw, and judging them again only repeats the same reads. Only a decline is remembered, never an admission, and
+   * only for this one call, so no check is skipped for an item that could pass it: at worst a row declined a moment
+   * ago waits for the next tick, as it would have if the window had not been re-asked.
+   */
+  const declined = new Map<string, { ok: false; reason: string }>();
+  const budget = input.admissionBudget ?? ADMISSION_BUDGET;
+  const counts = { evaluated: 0, remembered: 0 };
+  lastAdmissions = counts;
+  const admit = async (item: WorkItemRow): Promise<{ ok: boolean; reason?: string }> => {
+    const seen = declined.get(item.id);
+    if (seen) {
+      counts.remembered += 1;
+      return seen;
+    }
+    counts.evaluated += 1;
+    const verdict = await judge(item);
+    if (!verdict.ok) declined.set(item.id, { ok: false, reason: verdict.reason ?? 'not admitted' });
+    return verdict;
+  };
+  const budgetSpent = (): boolean => {
+    if (counts.evaluated < budget) return false;
+    const key = `${worker.model}: ${ADMISSION_BUDGET_SPENT.slice(0, 80)}`;
+    skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
+    return true;
+  };
+  const judge = async (item: WorkItemRow): Promise<{ ok: boolean; reason?: string }> => {
     if (!input.spillover && workerFor(workers, item) !== index) {
       return { ok: false, reason: 'the other free worker takes this role' };
     }
@@ -3759,7 +3810,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     return admitted;
   };
   const ask = async (types: FreeLaneWorkType[], orchestrationId: string | null): Promise<ClaimedWork | undefined> => {
-    let declined = 0;
+    let skipped = 0;
     const claimed = await claimWork({
       workerId: worker.workerId,
       scopes,
@@ -3769,7 +3820,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       leaseMs: LEASE_MS,
       admit,
       onSkip: (_item, reason) => {
-        declined += 1;
+        skipped += 1;
         // Per model: 453,012 "answers … rejected" declines (2026-11-16 20:07Z) did not say whose.
         const key = `${worker.model}: ${reason.slice(0, 80)}`;
         skipTally.set(key, (skipTally.get(key) ?? 0) + 1);
@@ -3779,8 +3830,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A window the lane declined end to end may hide claimable rows of the same
     // type behind it (e.g. the other role's audits). Ask once per packet holding
     // such rows, so one packet's declined rows cannot hide another's.
-    if (orchestrationId === null && declined >= CLAIM_WINDOW) {
+    if (orchestrationId === null && skipped >= CLAIM_WINDOW) {
       for (const id of await waitingPackets(projectIds, types)) {
+        if (budgetSpent()) break;
         const inPacket = await ask(types, id);
         if (inPacket) return inPacket;
       }
@@ -3805,6 +3857,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   for (const types of asksByPriority(asks, waiting)) {
     if (shifts) {
       for (const id of await allocatedPackets(projectIds, types, shifts)) {
+        if (budgetSpent()) break;
         one = await ask(types, id);
         if (one) break;
       }
