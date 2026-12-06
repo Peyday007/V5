@@ -98,7 +98,8 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     const older = await goalProject('older research backlog', 5);
     const objective = await goalProject('accessibility migration', 5);
     await getDb().run(`UPDATE workstreams SET purpose = 'LONG_TERM', target_metric = NULL, target_amount_cents = NULL, target_currency = NULL WHERE id = ?`, [objective.goalId]);
-    for (let i = 0; i < GOAL_JUDGMENTS_PER_TICK + 1; i += 1) await goalIdea(older, `older ${i}`, hoursAgo(24, i), null);
+    const targeted = await goalIdea(older, 'older linked research', hoursAgo(25), null);
+    for (let i = 0; i < GOAL_JUDGMENTS_PER_TICK; i += 1) await goalIdea(older, `older ${i}`, hoursAgo(24, i), null);
     const question = { subject: 'published caption requirements', question: 'Which published standards govern the captions?', route: 'RESEARCH' as const, permissions: [] };
     const [delivery] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(objective.goalId), needs: [question] });
     const [unrelated] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(older.goalId), needs: [question] });
@@ -106,6 +107,17 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     expect(unrelated).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
     if (!delivery?.sent || !unrelated?.sent) throw new Error('Expected research candidates');
 
+    const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql } = await import('../server/services/goals/goalWork.ts');
+    const rank = async (id: string) => {
+      const row = await getDb().get<{ owned: number | boolean; tier: number }>(
+        `SELECT ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
+        [id],
+      );
+      return { owned: Boolean(row?.owned), tier: Number(row?.tier) };
+    };
+    expect(await rank(delivery.ref)).toEqual({ owned: true, tier: 0 });
+    expect(await rank(unrelated.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
+    expect(await rank(targeted)).toEqual({ owned: true, tier: 3 });
     const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
     expect(queue).toContain(delivery.ref);
     expect(queue).not.toContain(unrelated.ref);
@@ -113,10 +125,11 @@ describe('a fresh goal beside an older goal’s backlog', () => {
       await recordJudgment({ candidateId, state: 'QUEUED', priority: 'WORTH_DOING', reason: 'test', judgment: { missionSpec: { projectId: objective.projectId, objective: question.question } } });
     }
     expect((await nextLaunchable(2))[0]).toMatchObject({ candidateId: delivery.ref, fitsFreeSlot: true });
+    await getDb().run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE candidate_id = ?", [delivery.ref]);
+    expect(await rank(delivery.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
+    await getDb().run("UPDATE cash_needs SET state = 'OPEN' WHERE candidate_id = ?", [delivery.ref]);
     await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [hoursAgo(1), objective.goalId]);
-    const { GOAL_TIER_NONE, goalFirstSql } = await import('../server/services/goals/goalWork.ts');
-    const closed = await getDb().get<{ tier: number }>(`SELECT ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`, [delivery.ref]);
-    expect(Number(closed?.tier)).toBe(GOAL_TIER_NONE);
+    expect(await rank(delivery.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
   });
 
   it('gets a launch in the first tick’s fill though the older goal’s ideas rank higher', async () => {
