@@ -512,9 +512,9 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
     expect(judgeStep).toContain('set -euo pipefail');
     expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
-    expect(judgeStep).toContain('env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh');
-    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf('merge-judge-local.sh'));
-    expect(judgeStep.indexOf('merge-judge-local.sh')).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(judgeStep).not.toContain('merge-judge-local.sh');
+    expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
+    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf('--openai-only'));
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');

@@ -227,11 +227,9 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          if node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
-            echo "The GitHub Models verdict is ready."
-          elif env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp; then
-            echo "The local model verdict is ready."
-          else
+          # Local Qwen missed a safeguard regression in the historical replay. Its verdicts stay in
+          # the credential-free probe until qualification. Production requires a usable remote verdict.
+          if ! node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
             node trusted/scripts/merge-judge-openai.mjs --openai-only > case/verdict.json.tmp
           fi
           mv case/verdict.json.tmp case/verdict.json

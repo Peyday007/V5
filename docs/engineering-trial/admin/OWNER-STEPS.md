@@ -163,11 +163,11 @@ so no session can use it.
    Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
-7. The judge first calls GitHub Models with the Actions token and `models: read`. The free tier
-   has model-specific input and usage limits. If it cannot return a verdict, the runner loads the
-   pinned Qwen2.5-Coder-7B weights for local CPU inference, with no API key. The next fallback
-   is the OpenAI Responses API if `MERGE_JUDGE_CODEX_API_KEY` is set in `production`.
-   If no backend returns a verdict, the PR stays unapproved.
+7. The judge tries GitHub Models with the Actions token and `models: read`. If it cannot return a
+   verdict, set `MERGE_JUDGE_CODEX_API_KEY` in `production` to an OpenAI project key that can
+   run `gpt-5.4` through the Responses API. Local Qwen is available in the read-only probe while
+   its safeguard regression qualification is unresolved. If neither production backend returns a
+   verdict, the PR stays unapproved.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
 
