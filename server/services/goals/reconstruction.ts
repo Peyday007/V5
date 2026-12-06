@@ -46,7 +46,7 @@ import { ACQUISITION_LEVERS, DAYS_TO_FIRST_PROOF, PARTNER_TERMS, budgetsAllowed,
 import { CONVERSION_BOUNDS, MATERIAL_SHARE, SHAPE_MULTIPLES } from './pathways.ts';
 import { createHash } from 'node:crypto';
 import { sharedEvaluator, type Evaluator } from './reasoning/evaluatorPool.ts';
-import { applyProgram, assumedMovesOf, exploreDirections, programOf, renderExploration, repriceOpening, PRICE_ELASTICITY, type ExploreContext, type Exploration, type Transform } from './reasoning/directions.ts';
+import { applyProgram, assumedMovesOf, defectOrder, exploreDirections, programOf, renderExploration, repriceOpening, PRICE_ELASTICITY, type ExploreContext, type Exploration, type Transform } from './reasoning/directions.ts';
 import { sweepVariables, type VariableSweep } from './reasoning/variables.ts';
 import { valuePerInterested } from './reasoning/rank.ts';
 
@@ -159,7 +159,41 @@ export interface VariantReading {
   dealsP50?: number;
   /** What the plausibility critic found; a flagged reading never becomes the plan (C-4). */
   implausible?: PlausibilityFlag[];
+  /**
+   * What the investment committee's deterministic layer (§117) finds wrong with this variant's members, read inside the
+   * search (`ReconstructionInput.defectsOf`). Absent when no scorer was given, the variant ran nothing, or the pass's
+   * committee reviews were spent (`COMMITTEE_REVIEWS_PER_PASS`): it is then compared on reach alone.
+   */
+  defects?: VariantDefects;
 }
+
+/**
+ * A variant's committee defects, as the search compares them (`defectOrder`): fewer critical defects first, then more
+ * money the members' own evidence rebuilds, and only then reach and median cash. Production, 2026-12-05: every variant
+ * read 90–100% reach, round 1 "improved nothing", and the QUANT, OPERATOR and evidence defects that actually blocked the
+ * plan never reached the loop that could repair them.
+ */
+export interface VariantDefects {
+  critical: number;
+  /** Every defect, critical or not. */
+  defects: number;
+  /** What the members' original evidence supports at its favourable end (the committee's `evidencedReach`), in money. */
+  evidenced: number;
+  /** Members (by opening id, a clone read as its opening) carrying a critical defect: what a repair leaves out or replaces. */
+  failing: string[];
+  /** Each critical defect's key (`<role>:<opening>:<fact>`), for the record. */
+  keys?: string[];
+}
+
+/**
+ * The committee reviews one reconstruction pass may spend scoring its variants (greedy rounds and the exploration
+ * together). A review is the committee's deterministic layer over the variant's members — pure, well under a
+ * millisecond for a dozen legs, and memoised by member set — so the cap bounds the scoring at a small fraction of one
+ * engine evaluation; past it a variant is compared on reach alone, as before.
+ */
+export const COMMITTEE_REVIEWS_PER_PASS = 200;
+/** A repair operator's key prefix: it leaves out one opening the committee finds critically defective. */
+export const REPAIR_DROP = 'repair:drop:';
 
 export type Factor = 'VOLUME' | 'REPLY' | 'CLOSE' | 'PRICE' | 'CASH_TIMING' | 'MARKET_SIZE' | 'CAPITAL' | 'COST';
 
@@ -223,6 +257,8 @@ export interface Reconstruction {
   exploration?: Exploration | null;
   /** Readings the plausibility critic flagged, by key: kept and shown, never the plan concluded with (C-4, Q-9). */
   flags: Array<{ key: string; reach: number; settledP50: number; flags: PlausibilityFlag[] }>;
+  /** Committee reviews this pass spent scoring variants (at most `COMMITTEE_REVIEWS_PER_PASS`); absent without a scorer. */
+  committeeReviews?: number;
 }
 
 export interface ReconstructionInput {
@@ -240,6 +276,12 @@ export interface ReconstructionInput {
   held?: readonly string[] | null;
   /** The legs whose every pathway link is supported: the only ones a sweep strategy may sell from and still be supported. */
   executable?: readonly string[] | null;
+  /**
+   * The investment committee over one variant (§117): what its members' evidence breaks. Given, the search repairs
+   * defects before it raises reach — a variant with fewer critical defects beats one with more, whatever its reach —
+   * and every opening the plan as held fails critically on becomes a repair the loop can make (`REPAIR_DROP`).
+   */
+  defectsOf?: (reading: VariantReading) => VariantDefects | null;
   /** The multidirectional exploration's inputs (library, model, time); null turns it off. */
   explore?: (Pick<ExploreContext, 'library' | 'stancePrior' | 'invent' | 'design' | 'maxMs'> & { sweepMs?: number; maxVariations?: number }) | null;
 }
@@ -369,6 +411,7 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
   const worlds = input.worlds ?? Math.max(SCREEN_MIN_WORLDS, Math.min(SCREEN_WORLDS, Math.round(SCREEN_WORK / Math.max(1, input.openings.length))));
   const seen = new Map<string, VariantReading>();
   let evaluations = 0;
+  let committeeReviews = 0;
   const limits = input.portfolio;
   const daysLeft = limits.daysLeft;
 
@@ -457,6 +500,12 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
         ...(b?.dealsP50 !== undefined ? { dealsP50: b.dealsP50 } : {}),
         implausible: flagsOf(state, p),
       };
+      // The committee reads the variant the plan would be (untagged): a challenge, a floor or a bare rebuild is not one.
+      if (input.defectsOf && reading.feasible && tag === '' && committeeReviews < COMMITTEE_REVIEWS_PER_PASS) {
+        committeeReviews++;
+        const d = input.defectsOf(reading);
+        if (d) reading.defects = d;
+      }
     }
     seen.set(cacheKey, reading);
     return reading;
@@ -518,16 +567,23 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
 
   // 3. Construct: generic operators over the plan's own openings and the cost evidence.
   const operators = buildOperators({ input, levers, base });
+  // A repair for every opening the plan as held fails critically on: leave it out and let the engine rebuild around the rest.
+  operators.push(...repairOperators(baseline, input.openings));
   const allowed = budgetsAllowed(limits);
 
   // 4. Evaluate singles, then combine across dimensions while it improves materially.
   const rounds: Reconstruction['rounds'] = [];
   // Material: two points of reach, or a median at least 10% higher by at least 10% of what is still to raise ($0 → $50 is not material, Q-9).
   // A reading the critic flagged is never an improvement (C-4).
-  const improves = (a: VariantReading, b: VariantReading) =>
-    a.feasible &&
-    !a.implausible?.length &&
-    (a.reach - b.reach >= MATERIAL_REACH || (a.reach >= b.reach - 1e-9 && a.settledP50 > b.settledP50 * (1 + MATERIAL_P50) + 1e-9 && a.settledP50 - b.settledP50 >= MATERIAL_P50 * Math.max(0, limits.remaining)));
+  // Defects first (§117): fewer critical committee defects, then more evidenced money, improve a plan whatever its reach;
+  // more of either never does. Only between equals is reach and median cash read.
+  const improves = (a: VariantReading, b: VariantReading) => {
+    if (!a.feasible || a.implausible?.length) return false;
+    const d = defectOrder(a, b);
+    if (d !== 0) return d < 0;
+    return a.reach - b.reach >= MATERIAL_REACH || (a.reach >= b.reach - 1e-9 && a.settledP50 > b.settledP50 * (1 + MATERIAL_P50) + 1e-9 && a.settledP50 - b.settledP50 >= MATERIAL_P50 * Math.max(0, limits.remaining));
+  };
+  const stronger = (a: VariantReading, b: VariantReading) => defectOrder(a, b) || b.reach - a.reach || b.settledP50 - a.settledP50;
   const step = (op: StrategyOperator, s: StrategyState): StrategyState | null => {
     const next = op.apply(s);
     return next && next !== s ? { ...next, program: [...(s.program ?? []), { op: 'OPERATOR', key: op.key }] } : null;
@@ -541,7 +597,7 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     firstTried.push(r);
     singles.push({ op, reading: r });
   }
-  const useful = singles.filter((one) => improves(one.reading, baseline)).sort((a, b) => b.reading.reach - a.reading.reach || b.reading.settledP50 - a.reading.settledP50 || (a.reading.key < b.reading.key ? -1 : a.reading.key > b.reading.key ? 1 : 0));
+  const useful = singles.filter((one) => improves(one.reading, baseline)).sort((a, b) => stronger(a.reading, b.reading) || (a.reading.key < b.reading.key ? -1 : a.reading.key > b.reading.key ? 1 : 0));
   let current: StrategyState = base;
   let currentReading = baseline;
   const path: StrategyState[] = [];
@@ -556,12 +612,13 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     const tried: VariantReading[] = [];
     let bestNext: { state: StrategyState; reading: VariantReading } | null = null;
     for (const one of useful) {
-      if (used.has(one.op.dimension)) continue;
+      // A repair is one opening left out: several can stand together, each its own move.
+      if (used.has(one.op.dimension) && !one.op.key.startsWith(REPAIR_DROP)) continue;
       const next = step(one.op, current);
       if (!next) continue;
       const r = await evaluate(next);
       tried.push(r);
-      if (improves(r, currentReading) && (!bestNext || r.reach > bestNext.reading.reach || (r.reach === bestNext.reading.reach && r.settledP50 > bestNext.reading.settledP50))) bestNext = { state: next, reading: r };
+      if (improves(r, currentReading) && (!bestNext || stronger(r, bestNext.reading) < 0)) bestNext = { state: next, reading: r };
     }
     if (tried.length === 0) break;
     rounds.push({ round, tried, kept: bestNext?.reading.key ?? null });
@@ -785,7 +842,39 @@ async function reconstructPlanOn(input: ReconstructionInput, evaluator: Evaluato
     evaluations,
     exploration,
     flags: flagged(seen.values(), exploration),
+    ...(input.defectsOf ? { committeeReviews } : {}),
   };
+}
+
+/**
+ * The repairs the committee's findings on the plan as held make available (§117): for each opening the plan counts
+ * that carries a critical defect, leave it out — with its clones sold through a channel or partner — so the engine
+ * rebuilds the combination from the rest. An agreed deal is never left out (its money is written), nor the last
+ * opening standing. Each repair is an operator like any other: the greedy loop and the exploration take it, combine
+ * it, and judge it on the same engine; whether it improves the plan is the defect order's call (`defectOrder`). Pure.
+ */
+export function repairOperators(baseline: Pick<VariantReading, 'defects'>, openings: readonly ModelledOpportunity[]): StrategyOperator[] {
+  const failing = [...new Set(baseline.defects?.failing ?? [])];
+  const out: StrategyOperator[] = [];
+  for (const id of failing) {
+    const held = openings.find((o) => o.opportunity.id === id);
+    if (!held || held.agreedValue > 0) continue;
+    const key = `${REPAIR_DROP}${id}`;
+    out.push({
+      dimension: 'PORTFOLIO',
+      key,
+      apply: (s) => {
+        const gone = new Set(s.openings.filter((o) => o.opportunity.id === id || o.opportunity.id.startsWith(`${id}~`)).map((o) => o.opportunity.id));
+        if (gone.size === 0 || !s.openings.some((o) => !gone.has(o.opportunity.id))) return null;
+        return {
+          ...s,
+          openings: s.openings.filter((o) => !gone.has(o.opportunity.id)),
+          changes: [...s.changes, { dimension: 'PORTFOLIO', label: `drop@id:${id}`, detail: `leave out "${held.opportunity.title.slice(0, 80)}": the investment committee finds a critical defect in its evidence`, cost: 0, basis: 'ESTIMATE', op: key, startDay: { low: 0, high: 0 } }],
+        };
+      },
+    });
+  }
+  return out;
 }
 
 /**

@@ -288,6 +288,12 @@ export interface RouteContext {
   delivers: string[];
   held: string[];
   refuted: { title: string; why: string }[];
+  /**
+   * What the investment committee (§117) found wrong with the routes the goal's held plan counts, from its latest
+   * reading: each route by title (null for the plan as a whole) with the defects it was failed on. Shown beside the
+   * refuted routes and named in the repair a dropped route is asked for, so a defect is repaired, not only refused.
+   */
+  committee?: CommitteeFinding[];
   /** Today's date (ISO), so the season and calendar reach the routes; absent in a context built without a clock. */
   today?: string;
   /** Whether this goal's own words offer the requester's labour or assets (`ownerLabourOffer`); absent reads as not offered. */
@@ -304,6 +310,50 @@ export interface RouteContext {
    * broadens beyond familiar offers. What they pay for is not known.
    */
   unexplored?: { naics: string; label: string; establishments: number; url: string | null; digest: string }[];
+}
+
+/** One route's committee defects, as the route asks read them. */
+export interface CommitteeFinding {
+  /** The route's title, or null for a defect of the plan as a whole. */
+  title: string | null;
+  defects: string[];
+}
+
+/**
+ * The committee's defects on a stored reading (`forecast.committee.roles[].defects`), grouped by the route they name,
+ * titled from the goal's routes; a defect naming an opening that is not one of them is the plan's. Pure.
+ */
+export function committeeFindingsOf(forecast: string | null, titles: ReadonlyMap<string, string>): CommitteeFinding[] {
+  if (!forecast) return [];
+  let roles: Array<{ role?: string; defects?: Array<{ opportunityId?: string | null; claim?: string; why?: string; critical?: boolean }> }> = [];
+  try {
+    roles = (JSON.parse(forecast) as { committee?: { roles?: typeof roles } | null } | null)?.committee?.roles ?? [];
+  } catch {
+    return [];
+  }
+  const byTitle = new Map<string | null, string[]>();
+  for (const r of roles)
+    for (const d of r.defects ?? []) {
+      const title = d.opportunityId ? (titles.get(d.opportunityId) ?? null) : null;
+      const line = `${r.role ?? 'committee'}${d.critical ? ' (critical)' : ''}: ${(d.why ?? d.claim ?? '').replace(/\s+/g, ' ').slice(0, 220)}`;
+      const list = byTitle.get(title) ?? [];
+      if (!list.includes(line)) list.push(line);
+      byTitle.set(title, list);
+    }
+  return [...byTitle.entries()].map(([title, defects]) => ({ title, defects: defects.slice(0, 4) })).sort((a, b) => Number(a.title === null) - Number(b.title === null)).slice(0, 10);
+}
+
+/** The committee's findings as the section a route ask shows. Pure. */
+export function committeeSection(ctx: Pick<RouteContext, 'committee'>): string {
+  const found = ctx.committee ?? [];
+  if (found.length === 0) return '';
+  return `FAILED THE INVESTMENT COMMITTEE on the goal's held plan (repair what each names — the buyer, price, volume, channel, fulfiller or timing it says is not established — before proposing anything that repeats it):\n- ${found.map((one) => `${one.title ?? 'the plan as a whole'}: ${one.defects.join('; ')}`).join('\n- ')}`;
+}
+
+/** The committee's findings on one route, by its title, for the repair it is asked for. Pure. */
+function committeeOn(ctx: Pick<RouteContext, 'committee'>, title: string): string {
+  const hit = (ctx.committee ?? []).find((one) => one.title !== null && one.title.trim().toLowerCase() === title.trim().toLowerCase());
+  return hit ? ` — the investment committee: ${hit.defects.join('; ')}` : '';
 }
 
 /** What a route ask records about the discovery populations it was shown, so an answered ask is not repeated on the same inputs (§124). Pure. */
@@ -502,6 +552,7 @@ export function routePrompt(ctx: RouteContext, k: number = ROUTES_PER_ASK): stri
     `WHAT BRAIN ITSELF PROVABLY PRODUCES (one possible fulfilment, never the reason for a route; performer BRAIN may only sell one of these): ${ctx.delivers.length ? ctx.delivers.join(', ') : 'nothing proved yet — use OWNER or SUBCONTRACTOR routes'}.`,
     ctx.held.length ? `ALREADY HELD for this goal (propose different routes): ${ctx.held.slice(0, 20).join(' | ')}` : '',
     ctx.refuted.length ? `REFUTED OR STOPPED by research or a person (do not propose these again or near-copies; reason about why they failed):\n- ${ctx.refuted.slice(0, 12).map((one) => `${one.title}: ${one.why}`).join('\n- ')}` : '',
+    committeeSection(ctx),
     'Reply with exactly one JSON object and nothing else:',
     `{"owner":{"skills":["..."],"assets":["..."],"location":"...","hours":"...","capital":"...","refusals":["..."]},"rethink":"what the findings and scouted directions taught, in one or two sentences, or null","routes":[${ROUTE_SHAPE(ctx.currency)}]}`,
     'A figure is a fact only where a finding states it; every other figure is your estimate and will be researched — never present it as a fact.',
@@ -1313,6 +1364,7 @@ export function critiquePrompt(ctx: RouteContext, routes: readonly ProposedRoute
     `THE OWNER'S OWN WORDS (verbatim): ${ctx.objective}`,
     (ctx.findings ?? []).length ? `FINDINGS research holds for this goal (check each route's cited figures against them; a route they contradict is dropped):\n- ${findingLines(ctx.findings!).join('\n- ')}` : '',
     (ctx.scouted ?? []).length ? `DIRECTIONS ALREADY SCOUTED, and what research found:\n- ${scoutedLines(ctx.scouted!).join('\n- ')}` : '',
+    committeeSection(ctx),
     owner ? `OWNER PROFILE (as the proposer read those words; correct it in "owner" where it misreads them): ${ownerProfileLine(owner)}` : 'OWNER PROFILE: none was given; read the words above yourself and write it in "owner".',
     ctx.today ? `DATE: ${calendarLine(ctx.today)}` : '',
     `LIMITS (hard rules):\n- ${limitLines(ctx).join('\n- ')}`,
@@ -1404,7 +1456,9 @@ export function applyCritique(routes: readonly ProposedRoute[], critique: RouteC
 export function replacementPrompt(ctx: RouteContext, k: number, kept: readonly ProposedRoute[], failed: readonly RejectedRoute[]): string {
   return [
     routePrompt(ctx, k),
-    `AN EARLIER ANSWER FAILED REVIEW — do not propose these again or near-copies; fix what made them fail:\n- ${failed.slice(0, 12).map((one) => `${one.title}: ${one.why}`).join('\n- ')}`,
+    `AN EARLIER ANSWER FAILED REVIEW — do not propose these again unrepaired or as near-copies; fix what made them fail:\n- ${failed.slice(0, 12).map((one) => `${one.title}: ${one.why}${committeeOn(ctx, one.title)}`).join('\n- ')}`,
+    // A dropped route is repaired before it is replaced (§117): the rules it failed and the committee's findings name what to change.
+    `REPAIR FIRST: for each route above whose failed rules a changed field can fix (a price buyers pay, a channel that yields buyers in time, a named fulfiller with a cost, a buyer count built from the bottom up), return it repaired — every field, its own title, and "repairs": "<its title exactly>". Propose a new route, without "repairs", only in place of one no change can fix.`,
     kept.length ? `KEPT (propose routes to different buyers): ${kept.map((one) => `${one.title} (${one.payer})`).join(' | ')}` : '',
   ]
     .filter(Boolean)
@@ -1427,6 +1481,8 @@ export interface RouteDeps {
   claims?: (projectId: string) => Promise<ResearchClaim[]>;
   /** How many of the goal's routes and scouted directions are still live; production: `liveOpeningsWithRecordPrefix`. */
   liveRoutes?: (projectId: string, goalId: string) => Promise<number>;
+  /** The forecast of the goal's latest plan reading (its committee's defects); production: `latestReading`. */
+  heldReading?: (goalId: string) => Promise<string | null>;
   /** File one cited claim as a route's EVIDENCE fact; production: `writeEvidenceAnswer`. */
   writeEvidence?: (input: { opportunity: CashOpportunity; field: string; claim: ResearchClaim; needId: string | null }) => Promise<boolean>;
 }
@@ -1713,6 +1769,9 @@ export async function routeContext(goal: Workstream, target: RouteTarget, heldTi
   const refuted = [...refutedRoutes, ...discovered];
   const unexplored = (await (await import('../knowledge/discovery.ts')).unexploredForRouteAsk(goal.id).catch(() => [])).map(({ naics, label, establishments, url, digest }) => ({ naics, label, establishments, url, digest }));
   const live = all.filter((one) => one.state !== 'ARCHIVED' && one.state !== 'DECLINED').map((one) => one.title);
+  // The committee's defects on the goal's held plan (§117), from its latest reading: what route construction repairs.
+  const heldForecast = await (deps.heldReading ?? (async (goalId: string) => (await (await import('./plan.ts')).latestReading(goalId))?.forecast ?? null))(goal.id).catch(() => null);
+  const committee = committeeFindingsOf(heldForecast, new Map(all.map((one) => [one.id, one.title] as const)));
   const capitalCents = target.capitalBeforeProofCents ?? target.capitalCeilingCents ?? target.scope?.capitalStatedCents ?? target.scope?.capitalAssumed?.cents ?? null;
   return {
     routes: all,
@@ -1739,6 +1798,7 @@ export async function routeContext(goal: Workstream, target: RouteTarget, heldTi
       delivers,
       held: [...new Set([...live, ...heldTitles])],
       refuted,
+      ...(committee.length ? { committee } : {}),
       findings,
       scouted,
       ...(unexplored.length ? { unexplored } : {}),
@@ -1965,6 +2025,8 @@ export interface CritiqueRecord {
   ranking: string[];
   replacementsAsked: boolean;
   replacements: number;
+  /** Dropped routes the proposer repaired, asked in the same answer and before any replacement (§117); absent on an older record. */
+  repairs?: number;
 }
 
 type Ask = (chat: ChatFn, system: string, content: string, maxTokens: number) => Promise<{ content: string; error?: string | null }>;
@@ -2021,6 +2083,7 @@ async function critiqueAndRevise(
   const rejected = [...applied.dropped];
   let replacementsAsked = false;
   let replacements = 0;
+  let repairs = 0;
   if (ranked.length < ROUTES_MIN_SURVIVING && left() >= 5_000) {
     replacementsAsked = true;
     const content = replacementPrompt(ctx, ROUTES_PER_ASK - ranked.length, ranked.map((one) => one.route), applied.dropped);
@@ -2031,10 +2094,26 @@ async function critiqueAndRevise(
         failures.push(`replacements, ${label}: ${r.error.slice(0, 80)}`);
         continue;
       }
-      const more = parseRoutes(routesJson(r.content), ctx);
-      if (more.routes.length === 0 && more.rejected.length === 0) {
+      // A route returned with "repairs" naming a dropped route is that route repaired; it is held to every limit again.
+      const droppedTitles = new Map(applied.dropped.map((one) => [one.title.trim().toLowerCase(), one] as const));
+      const repairOf = (raw: unknown): RejectedRoute | null => {
+        const named = raw && typeof raw === 'object' ? (raw as Record<string, unknown>)['repairs'] : null;
+        return typeof named === 'string' ? (droppedTitles.get(named.trim().toLowerCase()) ?? null) : null;
+      };
+      const rawRoutes = routesJson(r.content)?.routes ?? [];
+      const fixedRaw = rawRoutes.filter((raw) => repairOf(raw));
+      const fixed = fixedRaw.map((raw) => ({ was: repairOf(raw)!, read: parseRoutes({ routes: [raw] }, ctx) }));
+      const more = parseRoutes({ routes: rawRoutes.filter((raw) => !repairOf(raw)) }, ctx);
+      if (more.routes.length === 0 && more.rejected.length === 0 && fixed.length === 0) {
         failures.push(`replacements, ${label}: no parseable routes`);
         continue;
+      }
+      for (const { was, read } of fixed) {
+        rejected.push(...read.rejected.map((one) => ({ ...one, why: `its repair broke a limit: ${one.why}`.slice(0, 400) })));
+        const route = read.routes[0];
+        if (!route || ranked.some((one) => one.route.key === route.key)) continue;
+        ranked.push({ route, rank: ranked.length + 1, score: null, why: `repaired after ${was.why}`.slice(0, 400), repaired: true });
+        repairs += 1;
       }
       rejected.push(...more.rejected);
       for (const route of more.routes) {
@@ -2060,6 +2139,7 @@ async function critiqueAndRevise(
       ranking: ranked.map((one) => one.route.title),
       replacementsAsked,
       replacements,
+      repairs,
     }),
   };
 }
