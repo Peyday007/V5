@@ -2078,6 +2078,36 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
         continue;
       }
     }
+    /*
+     * The same fact for a plan review. A PLAN_REVIEW_V1 bin carries one item,
+     * and while another session holds that item under a live lease every
+     * holder of the bin is handed nothing (`openWorkForSession` answers WAIT,
+     * `recordWithheld` writes NOT_CLAIMABLE) and is charged an attempt for it
+     * — so the bin ran out of attempts *because* its review was being done,
+     * and was parked NEEDS_HUMAN "The PLAN_CONTINUE item is not complete"
+     * (production, 7 days to 2026-12-06: 46 of 114 PLAN_REVIEW bins). Left as
+     * it is and named; when the item completes the contract is satisfied and
+     * the pass below regrants the attempt that lets the bin be closed, and if
+     * the lease lapses with nothing completed the next pass escalates exactly
+     * as before.
+     */
+    if (full.completionContract === 'PLAN_REVIEW_V1') {
+      const nowIso = new Date().toISOString();
+      const leased = (await listWorkItemsForBin(confinementFor(full))).find(
+        (item) => item.state === 'LEASED' && item.leaseExpiresAt !== null && item.leaseExpiresAt > nowIso,
+      );
+      if (leased) {
+        report.healthy += 1;
+        report.details.push({
+          binId: bin.id,
+          disposition: 'WORK_IN_PROGRESS_ELSEWHERE',
+          reason:
+            `Its ${leased.workType} item ${leased.id} is under a live lease until ${leased.leaseExpiresAt}, so the ` +
+            'review is progressing; when it completes this bin is closed. Not a decision for a person.',
+        });
+        continue;
+      }
+    }
     const verdict = await evaluateContract(full);
     /*
      * Not a decision for a person when the only thing outstanding is the
