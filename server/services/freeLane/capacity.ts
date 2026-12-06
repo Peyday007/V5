@@ -45,6 +45,8 @@ import {
   takeOne,
   discoverCandidates,
   freeLaneSkips,
+  claimScanLoad,
+  type ClaimScanLoad,
   type FreeWorker,
 } from './worker.ts';
 
@@ -80,6 +82,8 @@ export interface Pressure {
   db: boolean;
   /** Contended: callers waited for a connection since the last step. Holds growth; does not shrink. */
   dbContended?: boolean;
+  /** With `db`: which input of `databaseSaturation` fired, and whether the claim scans could have filled the pool (`saturationAttribution`). */
+  dbCause?: SaturationAttribution;
   lagMs: number;
   /** The busier of the server's own loop and the whole machine, 0–1 (`brainCpu`). */
   cpu: number;
@@ -158,7 +162,7 @@ function decideCore(input: Parameters<typeof decideTarget>[0]): Decision & { bel
   const transientRate = samples > 0 ? window.transient / samples : 0;
   const okRate = samples > 0 ? window.ok / samples : 1;
   const half = Math.max(MIN_TARGET, Math.floor(target / 2));
-  if (pressure.db) return { target: half, reason: 'Brain database saturated', stable: false, belowFloor: true };
+  if (pressure.db) return { target: half, reason: pressure.dbCause ? `Brain database saturated (${pressure.dbCause.summary})` : 'Brain database saturated', stable: false, belowFloor: true };
   // The lane's slots wait on HTTP; the mean lag that should shrink them is Brain's own stall,
   // not a busy loop. At 300 ms the lane sat at one slot through ordinary bursts (production
   // 2026-11-14: halved at 474–974 ms with highest stable targets of 19–26).
@@ -429,18 +433,21 @@ function readPressure(): Pressure {
     failures = 0;
   }
   const longest = longestCheckoutSince(lastPressureAt);
+  const claimScans = claimScanLoad(lastPressureAt);
   lastPressureAt = now;
-  const { db, dbContended } = databaseSaturation({
+  const saturation: SaturationInput = {
     failures,
     peakWaiting,
     peakControlWaiting,
     workloadMax: pools?.workload.max ?? 0,
     longestWorkloadWaitMs: longest.WORKLOAD ?? 0,
     longestControlWaitMs: longest.CONTROL ?? 0,
-  });
+  };
+  const { db, dbContended } = databaseSaturation(saturation);
+  const dbCause = saturationAttribution(saturation, claimScans) ?? undefined;
   peakWaiting = 0;
   peakControlWaiting = 0;
-  return { db, dbContended, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
+  return { db, dbContended, ...(dbCause ? { dbCause } : {}), lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
 }
 let lastPressureAt = Date.now();
 
@@ -449,6 +456,71 @@ let lastPressureAt = Date.now();
  * queue counts as the database being saturated rather than momentarily busy.
  */
 export const SATURATION_WAIT_MS = 1_000;
+
+/** What `databaseSaturation` reads: the step's infrastructure failures, queue peaks, pool ceiling and longest checkout waits. */
+export interface SaturationInput {
+  failures: number;
+  peakWaiting: number;
+  peakControlWaiting: number;
+  workloadMax: number;
+  longestWorkloadWaitMs: number;
+  longestControlWaitMs: number;
+}
+
+/** One input of `databaseSaturation` that, alone, makes a step saturated. */
+export type SaturationInputFired = 'INFRA_FAILURE' | 'QUEUE_COST_A_WAIT' | 'LONG_WORKLOAD_WAIT';
+
+export interface SaturationAttribution {
+  /** Every input that fired this step; the reading is saturated if any one did. */
+  fired: SaturationInputFired[];
+  claimScans: ClaimScanLoad;
+  /**
+   * Whether the free lane's claim scans were in flight at least as many at once as the
+   * workload pool has connections: enough, alone, to fill it and make every other
+   * workload checkout wait. False when only infrastructure failures fired — a failure
+   * is not a wait anything held a connection for.
+   */
+  claimScansCouldFillPool: boolean;
+  /** One line for the controller's reason and the restriction a person reads. */
+  summary: string;
+}
+
+/**
+ * Why a step read saturated, from the same inputs, or null when it did not. Pure.
+ *
+ * Review F3 (attempt 3 of OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93):
+ * "Brain database saturated" was all a reading said, so nothing recorded which of the
+ * three inputs fired, and the diagnosis that the claim scans caused it stood on the
+ * mechanism alone — while this file records a day (2026-11-26) the lane halved with
+ * workload checkouts at 0 ms p95. Each saturated reading now names its inputs and sets
+ * the claim scans' measured concurrency beside the pool ceiling, so the record itself
+ * says whether these statements could have been what held the workload connections.
+ * The verdict is not changed by this: it is `databaseSaturation`'s, unmodified.
+ */
+export function saturationAttribution(input: SaturationInput, claimScans: ClaimScanLoad): SaturationAttribution | null {
+  if (!databaseSaturation(input).db) return null;
+  const queued = input.peakControlWaiting > 0 || (input.workloadMax > 0 && input.peakWaiting >= input.workloadMax);
+  const costly = Math.max(input.longestWorkloadWaitMs, input.longestControlWaitMs) >= SATURATION_WAIT_MS;
+  const fired: SaturationInputFired[] = [];
+  if (input.failures > 0) fired.push('INFRA_FAILURE');
+  if (queued && costly) fired.push('QUEUE_COST_A_WAIT');
+  if (input.longestWorkloadWaitMs >= SATURATION_WAIT_MS * 5) fired.push('LONG_WORKLOAD_WAIT');
+  const waitFired = fired.some((one) => one !== 'INFRA_FAILURE');
+  const claimScansCouldFillPool = waitFired && input.workloadMax > 0 && claimScans.peakInFlight >= input.workloadMax;
+  const parts: string[] = [];
+  if (fired.includes('INFRA_FAILURE')) parts.push(`${input.failures} infrastructure failure(s) in the last minute`);
+  if (waitFired) {
+    parts.push(
+      `workload checkout waited ${Math.round(input.longestWorkloadWaitMs)} ms, control ${Math.round(input.longestControlWaitMs)} ms, ` +
+        `${input.peakWaiting} queued for ${input.workloadMax} workload connection(s)`,
+    );
+  }
+  parts.push(
+    `claim scans ${claimScans.peakInFlight} at once (${claimScans.reads} read(s), longest ${Math.round(claimScans.longestMs)} ms)` +
+      (waitFired ? (claimScansCouldFillPool ? ' — enough to fill the workload pool' : ' — not enough to fill the workload pool; the wait came from elsewhere') : ''),
+  );
+  return { fired, claimScans, claimScansCouldFillPool, summary: `${fired.join('+')}: ${parts.join('; ')}` };
+}
 
 /**
  * Whether the database is saturated (halve the lane) or only contended (hold it). Pure.
@@ -462,14 +534,7 @@ export const SATURATION_WAIT_MS = 1_000;
  * swung 16–374 items an hour with it. A failure, or a wait at least `SATURATION_WAIT_MS`,
  * still halves; a queue that cost nothing only holds growth.
  */
-export function databaseSaturation(input: {
-  failures: number;
-  peakWaiting: number;
-  peakControlWaiting: number;
-  workloadMax: number;
-  longestWorkloadWaitMs: number;
-  longestControlWaitMs: number;
-}): { db: boolean; dbContended: boolean } {
+export function databaseSaturation(input: SaturationInput): { db: boolean; dbContended: boolean } {
   const queued = input.peakControlWaiting > 0 || (input.workloadMax > 0 && input.peakWaiting >= input.workloadMax);
   const costly = Math.max(input.longestWorkloadWaitMs, input.longestControlWaitMs) >= SATURATION_WAIT_MS;
   return {
@@ -883,7 +948,7 @@ export async function controlStep(): Promise<ControlReading | null> {
         workloadClass: pool.worker.model,
         outcome: decision.target > pool.target ? 'GROW' : 'SHRINK',
         reason: `${pool.target} -> ${decision.target}: ${decision.reason}`.slice(0, 340) + (granted.applied && !decision.reason.includes(`(allocation ${grant!.fingerprint})`) ? ` (allocation ${grant!.fingerprint})` : ''),
-        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false },
+        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false, ...(pressure.dbCause ? { dbCause: pressure.dbCause.fired.join('+'), claimScanPeak: pressure.dbCause.claimScans.peakInFlight, claimScanReads: pressure.dbCause.claimScans.reads, claimScanMs: Math.round(pressure.dbCause.claimScans.totalMs), claimScansCouldFillPool: pressure.dbCause.claimScansCouldFillPool } : {}) },
         evidenceClass: 'MEASURED',
       });
     }
