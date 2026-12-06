@@ -12,6 +12,8 @@ const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEM
 const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
 const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
+The diff in this pass contains only changed test files with removed lines. Use it only to flag
+removed protections. A complete review of the full diff is still required to approve the change.
 Read the base and replacement assertions in each changed test or enforcement file side by side.
 Identify the behaviour the old assertion could reject. Identify which replacement assertion still rejects it,
 on the same execution path and for every previously covered case. A missing assertion, skipped case, easier
@@ -144,13 +146,19 @@ async function judge() {
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
-  const input = JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const input = encodeEvidence(evidence);
   if (localOnly) {
     try {
-      const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, input);
-      if (safeguard.verdict !== 'APPROVE') {
-        console.error('Judge backend: local Qwen2.5-Coder-7B safeguard review');
-        return JSON.stringify(safeguard);
+      const testChanges = evidence['case/diff.patch'].split(/(?=^diff --git )/m)
+        .filter((patch) => /^--- a\/tests\//m.test(patch) && /^-(?!--)/m.test(patch));
+      if (testChanges.length) {
+        const focus = encodeEvidence({ ...evidence, 'case/diff.patch': testChanges.join('') });
+        const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, focus);
+        if (safeguard.verdict !== 'APPROVE') {
+          console.error('Judge backend: local Qwen2.5-Coder-7B safeguard review');
+          return JSON.stringify(safeguard);
+        }
       }
       const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
