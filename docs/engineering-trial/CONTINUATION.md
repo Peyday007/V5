@@ -25,7 +25,12 @@ session's own claims are recorded and judged the same way, so a takeover does no
 
 ## Each run, in order
 
-A scheduled task starts a fresh session in environment V1 every six hours.
+The existing scheduled task starts a fresh session in environment V1 every six hours.
+A Codex carrier uses the same scheduled prompt, trial records and lease, with the project hooks
+in `.codex/hooks.json` trusted and its actual thread ID bound by the launcher as `CODEX_THREAD_ID`.
+The hook uses the same finish checker for the stop decision and restores the ledger and any
+returned findings at session start. Unattended operation also requires a configured scheduler,
+repository access, and evidence of an actual scheduled run.
 
 1. Prepare the checkout:
    - `git fetch origin production && git checkout -q origin/production`
