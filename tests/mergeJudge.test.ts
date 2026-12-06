@@ -43,10 +43,8 @@ describe('the merge judge never approves a change the owner must review', () => 
     expect(wf).toMatch(/schedule:/);
     expect(wf).not.toMatch(/^\s+pull_request:/m);
     expect(wf).toMatch(/^ {4}environment: production$/m);
-    expect(wf).toMatch(/--setting-sources user/);
-    expect(wf).toMatch(/--tools Read,Grep,Glob/);
-    // Only the two reviewers' own command-line tools are installed, each at a pinned version.
-    expect(wf).not.toMatch(/(npm (ci|install)(?! -g @anthropic-ai\/claude-code@\d| -g @openai\/codex@\d)|npx |node head\/|cd head)/);
+    expect(wf).toMatch(/node trusted\/scripts\/merge-judge-openai\.mjs/);
+    expect(wf).not.toMatch(/npm (ci|install)|npx |node head\/|cd head|claude -p|codex exec/);
     expect(wf).toMatch(/node trusted\/scripts\/merge-judge\.mjs/);
   });
 });
@@ -70,14 +68,18 @@ describe('review 8: the judge is the required code owner, confined, and never po
     expect(pf(rules, ['docs/a.md', 'docs/area/x.md', 'docs/area/notes/n.md'])).toEqual(['docs/area/x.md']);
     expect(OWNERS.split('\n').find((l) => l && !l.startsWith('#'))).toMatch(/^\*\s+@tonycapecod @Peyday007$/);
   });
-  it('the judge step is restricted to its directories and runs only for this repository\'s own pull requests', () => {
+  it('the model gets only selected evidence and runs only for this repository\'s own pull requests', () => {
     const wf = fs.readFileSync('.github/workflows/merge-judge.yml', 'utf8');
-    expect(wf).toMatch(/--restricted --disable-slash-commands/);
     expect(wf).toMatch(/\.head\.repo\.full_name == \$repo/);
     // A cancelled run never posts, and a review is posted only for the head that is still the head.
     expect(wf).not.toMatch(/always\(\)/);
     expect(wf).toMatch(/\[ "\$now" = "\$HEAD_SHA" \]/);
-    expect(wf).toMatch(/@anthropic-ai\/claude-code@\d+\.\d+\.\d+/);
+    expect(wf).toContain('[ "$account" = tonycapecod ]');
+    expect(wf).toContain('[ "$(jq -r .user.login <<<"$live")" != "$account" ]');
+    const backend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
+    expect(backend).toContain("fetch('https://api.openai.com/v1/responses'");
+    expect(backend).toContain("redirect: 'error'");
+    expect(backend).not.toMatch(/\btools\s*:|child_process|head\/|owner-source\//);
   });
   it('a review carrying a credential is withheld', async () => {
     // @ts-expect-error plain JavaScript module
@@ -500,14 +502,12 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(wf).not.toMatch(/case\/owner-source|head\/scripts\/owner-sources|node head\//);
     expect(fs.readFileSync('scripts/merge-judge.mjs', 'utf8')).toMatch(/loadAdapters\(dir = path\.join\(path\.dirname\(fileURLToPath\(import\.meta\.url\)\), 'owner-sources'\)\)/);
     for (const p of Object.keys(PROVIDER_HOSTS)) expect(wf).toContain(`${tokenVariable(p)}:`);
-    // A second reviewer from another vendor judges only when the first gave no verdict, under the same brief, without
-    // the first one's credential; with no verdict from either the step fails, and a failed step is never an approval.
-    expect(wf).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
-    expect(wf).toMatch(/if \[ -z "\$judged" \] && \[ -n "\$CODEX_API_KEY" \]; then/);
-    expect(wf).toMatch(/env -u CODEX_API_KEY claude -p "\$PROMPT"/);
-    expect(wf).toMatch(/env -u CLAUDE_CODE_OAUTH_TOKEN codex exec --sandbox read-only /);
-    expect(wf).toMatch(/@openai\/codex@\d+\.\d+\.\d+/);
-    expect(wf).toMatch(/\[ -n "\$judged" \] \|\| exit 1/);
+    const judgeStep = wf.split('      - name: Judge\n')[1]!.split('      - name: Review as the judge')[0]!;
+    expect(judgeStep).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
+    expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
+    expect(judgeStep).toContain('set -euo pipefail');
+    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs > case/verdict.json.tmp');
+    expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
     expect(STRICT_SCHEMA.properties.verdict.enum).toEqual(['APPROVE', 'REQUEST_CHANGES']);
     expect(extractVerdict({ structured_output: { verdict: 'APPROVE', summary: 's', findings: [{ severity: 'blocking', file: null, line: null, problem: 'p', fix: null }] } }).findings).toHaveLength(1);
