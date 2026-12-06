@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type CheckRun,
   deployOnPush,
+  mergeReadiness,
   prPostgresCheck,
   reachedFly,
   readDeployOnPush,
@@ -261,5 +262,21 @@ describe('deployOnPush', () => {
     expect([...workflow.matchAll(/gh workflow run (\S+)/g)].map((m) => m[1])).toEqual(['deploy.yml']);
     expect(workflow).not.toMatch(/gh run cancel|\/cancel\b|group: brain-release/);
     expect(workflow).not.toMatch(/^\s*flyctl\b/m);
+  });
+});
+
+describe('an autonomous merge still needs a protected, approved head', () => {
+  const pr = {
+    state: 'OPEN', baseRefName: 'production', headRefName: 'engineering/change', headRefOid: TIP,
+    isDraft: false, isCrossRepository: false, reviewDecision: 'APPROVED', statusCheckRollup: [],
+  };
+
+  it('refuses missing approval, a changed head, and a pull request outside the release lane', () => {
+    expect(mergeReadiness(pr, 'production', TIP)).toBeNull();
+    expect(mergeReadiness({ ...pr, reviewDecision: 'REVIEW_REQUIRED' }, 'production')).toMatch(/required approval/);
+    expect(mergeReadiness(pr, 'production', OLD)).toMatch(/head changed/);
+    expect(mergeReadiness({ ...pr, isDraft: true }, 'production')).toMatch(/open, ready/);
+    expect(mergeReadiness({ ...pr, isCrossRepository: true }, 'production')).toMatch(/same-repository/);
+    expect(mergeReadiness(pr, 'staging')).toMatch(/canonical branch/);
   });
 });

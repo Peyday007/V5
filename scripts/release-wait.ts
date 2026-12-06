@@ -324,6 +324,65 @@ export function cliGet(): GitHubGet {
   };
 }
 
+interface MergeablePull {
+  state: string;
+  baseRefName: string;
+  headRefName: string;
+  headRefOid: string;
+  isDraft: boolean;
+  isCrossRepository: boolean;
+  reviewDecision: string | null;
+  statusCheckRollup: { status?: string; conclusion?: string; state?: string }[];
+}
+
+export function mergeReadiness(pr: MergeablePull, base: string, expectedHead?: string): string | null {
+  if (pr.state !== 'OPEN' || pr.baseRefName !== base || pr.isDraft || pr.isCrossRepository) {
+    return 'Expected an open, ready, same-repository PR into the canonical branch.';
+  }
+  if (!/^[a-f0-9]{40}$/.test(pr.headRefOid) || (expectedHead && expectedHead !== pr.headRefOid)) {
+    return 'The reviewed head changed or could not be read.';
+  }
+  if (pr.reviewDecision !== 'APPROVED') return 'GitHub has not recorded the required approval.';
+  return null;
+}
+
+async function mergeApprovedPr(get: GitHubGet, repo: string, base: string, number: string): Promise<void> {
+  if (!/^[1-9][0-9]*$/.test(number)) throw new Error('Pass a pull request number to --merge-pr.');
+  const view = (): MergeablePull => {
+    const fields = 'state,baseRefName,headRefName,headRefOid,isDraft,isCrossRepository,reviewDecision,statusCheckRollup';
+    const proc = spawnSync('gh', ['pr', 'view', number, '--repo', repo, '--json', fields], { encoding: 'utf8' });
+    if (proc.status !== 0) throw new Error(`Could not read approval for PR #${number}.`);
+    return JSON.parse(proc.stdout) as MergeablePull;
+  };
+  const log = (line: string): void => { process.stdout.write(`${line}\n`); };
+  const pr = view();
+  const before = mergeReadiness(pr, base);
+  if (before) throw new Error(before);
+
+  const check = await waitForPrPostgresCheck({ get, repo, base, branch: pr.headRefName, log });
+  if (check !== 'go') throw new Error('The impacted Postgres check did not pass. No merge was attempted.');
+  await waitForReleaseLane({ get, repo, branch: base, log });
+  const lane = await readLane(get, repo, base);
+  if (lane?.decision !== 'go') throw new Error('The production release lane did not clear. No merge was attempted.');
+
+  const current = view();
+  const after = mergeReadiness(current, base, pr.headRefOid);
+  if (after) throw new Error(after);
+  const terminalChecks = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+  if (!Array.isArray(current.statusCheckRollup) || current.statusCheckRollup.some((check) =>
+    check.status ? check.status !== 'COMPLETED' || !terminalChecks.has(check.conclusion ?? '') : check.state !== 'SUCCESS')) {
+    throw new Error('A pull request check is incomplete or failed. No merge was attempted.');
+  }
+  const runs = await get(`/repos/${repo}/actions/workflows/${PR_POSTGRES_WORKFLOW}/runs?head_sha=${pr.headRefOid}&per_page=20`) as { workflow_runs?: CheckRun[] } | null;
+  if (prPostgresCheck({ head: pr.headRefOid, runs: runs?.workflow_runs ?? [] }).decision !== 'go') {
+    throw new Error('The current Postgres check is no longer green. No merge was attempted.');
+  }
+  // The forge still enforces current code ownership and the independent last-push approval.
+  const merge = spawnSync('gh', ['pr', 'merge', number, '--repo', repo, '--merge', '--match-head-commit', pr.headRefOid], { stdio: 'inherit' });
+  if (merge.status !== 0) throw new Error(`GitHub did not merge PR #${number}.`);
+  log(`PR #${number} merged at reviewed head ${pr.headRefOid}. The canonical push starts the existing deployment workflow.`);
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const flag = (name: string) => {
@@ -333,6 +392,11 @@ async function main(): Promise<void> {
   const repo = flag('repo') ?? process.env.GITHUB_REPOSITORY ?? repoFromGit();
   const branch = fs.existsSync('.github/CANONICAL_BRANCH') ? fs.readFileSync('.github/CANONICAL_BRANCH', 'utf8').trim() : 'production';
   const get = cliGet();
+  if (args.includes('--merge-pr')) {
+    if (args.includes('--once') || args.includes('--deploy-on-push')) throw new Error('Use --merge-pr on its own.');
+    await mergeApprovedPr(get, repo, branch, flag('merge-pr') ?? '');
+    return;
+  }
   if (args.includes('--deploy-on-push')) {
     // Exit 0: dispatch (also when unreadable — a duplicate coalesces in the Deploy
     // group's pending slot; a missed release leaves production behind). Exit 3: skip.

@@ -6,4 +6,4 @@ Codex uses `.codex/hooks.json` to run the existing finish ledger and correction 
 
 When started by the continuation scheduler, use `npm run trial -- continue` to take the existing lease and restore the claim, owner words and independent findings. The runner must bind its actual `CODEX_THREAD_ID` before it can take a lease. Keep working on independent requirements while a protected change awaits authorization.
 
-For release, use the current head's independent approval and `npm run release-wait`. Merge through GitHub with a matching head SHA, without an administrative override. Verify the deployed revision and the successful deploy job. A review, merge or green check alone does not establish the intended production outcome.
+For release, run `npm run release-wait -- --merge-pr <number>` after required checks and independent approval. The command requires the reviewed head and the existing GitHub protections. Verify the deployed revision and the successful deploy job. A review, merge or green check alone does not establish the intended production outcome.
