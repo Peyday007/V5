@@ -1436,8 +1436,8 @@ function captureClaim(l, g) {
     // 75 s keeps a DONE check inside a Bash call's default 120 s. The readings have their own 45 s budget.
     const r = spawnSync('timeout', ['-k', '5', '75', 'npx', '--yes', 'tsx', 'scripts/engineering-trial.ts', 'capture', '--ledger', '-', '--fp', fp], { cwd: root(), encoding: 'utf8', input, timeout: 90_000 });
     l.trial.last = short(`${r.stdout ?? ''}${r.stderr ?? ''}`.trim(), 300);
-    if (r.status === 0) l.trial.captured.push(fp);
-    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last };
+    if (r.status === 0 && /^captured \S+ \(/m.test(r.stdout ?? '')) l.trial.captured.push(fp);
+    else l.trial.failed = { at: new Date().toISOString(), why: l.trial.last || 'The trial writer returned no capture receipt.' };
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
