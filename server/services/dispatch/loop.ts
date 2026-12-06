@@ -279,6 +279,58 @@ let lastBrainOnlyPass = 0;
 const MODEL_OUTPUT_PASS_MS = 5 * 60_000;
 let lastModelOutputPass = 0;
 
+/**
+ * One optional pass of the tick, bounded at its own call site (§129).
+ *
+ * Every best-effort pass the tick runs before and around the fire loop was guarded only by a try/catch, which answers
+ * a throw and not an await that never settles: `statement_timeout` bounds SQL, not a fetch or a promise nobody
+ * resolves. One such pass held the whole loop until the loop-level guard recorded DISPATCH_TICK_STUCK at five minutes
+ * and abandoned the tick at twenty — discarding that tick's dispatch work and naming no culprit, on every recurrence.
+ * Bounded here, a hung pass is recorded once by name (DISPATCH_PASS_TIMED_OUT), rejects into the catch that already
+ * surrounds it, and the tick goes on to supersede, route and fire. The pass is not cancelled — its effects are
+ * idempotent by rows, like everything an abandoned tick may still do — and its late result is ignored. The loop-level
+ * guard stays as the backstop for the core path.
+ */
+export const DISPATCH_PASS_TIMEOUT_MS = 60_000;
+let passTimeoutMs = DISPATCH_PASS_TIMEOUT_MS;
+
+/** Tests: shorten (or restore, with no argument) the bound on each optional pass. */
+export function setDispatchPassTimeoutForTests(ms: number = DISPATCH_PASS_TIMEOUT_MS): void {
+  passTimeoutMs = ms;
+}
+
+export class DispatchPassTimeout extends Error {
+  constructor(readonly pass: string, readonly boundMs: number) {
+    super(`dispatch pass ${pass} did not settle within ${boundMs} ms`);
+    this.name = 'DispatchPassTimeout';
+  }
+}
+
+async function boundedPass<T>(pass: string, fn: () => Promise<T>): Promise<T> {
+  const boundMs = passTimeoutMs;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const work = fn();
+  // A pass that rejects after its bound has nobody awaiting it; its rejection must not become unhandled.
+  work.catch(() => undefined);
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      void recordBinEvent({
+        eventType: 'DISPATCH_PASS_TIMED_OUT',
+        outcome: 'TIMED_OUT',
+        reason: `dispatch pass ${pass} did not settle within ${boundMs} ms; the tick went on without it`,
+        measures: { pass, boundMs },
+      }).catch(() => undefined);
+      reject(new DispatchPassTimeout(pass, boundMs));
+    }, boundMs);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function dispatchTick(
   options: { burst?: number; projectIds?: string[] } = {},
 ): Promise<TickResult> {
@@ -317,10 +369,10 @@ export async function dispatchTick(
     lastBrainOnlyPass = Date.now();
     try {
       const { enforceBrainOnly } = await import('../bins/brainOnly.ts');
-      await enforceBrainOnly();
+      await boundedPass('enforceBrainOnly', () => enforceBrainOnly());
       // §85: displaced research must be progressing on its replacement.
       const { watchDisplacedWork } = await import('../freeLane/coverage.ts');
-      await watchDisplacedWork();
+      await boundedPass('watchDisplacedWork', () => watchDisplacedWork());
     } catch (error) {
       console.warn('[dispatch] brain-only pass failed:', (error as Error).message);
     }
@@ -329,7 +381,7 @@ export async function dispatchTick(
       lastModelOutputPass = Date.now();
       try {
         const { watchModelOutput } = await import('../freeLane/coverage.ts');
-        await watchModelOutput();
+        await boundedPass('watchModelOutput', () => watchModelOutput());
       } catch (error) {
         console.warn('[dispatch] model-output watch failed:', (error as Error).message);
       }
@@ -343,7 +395,7 @@ export async function dispatchTick(
      */
     try {
       const { activationFallback } = await import('../improvement/activation.ts');
-      await activationFallback();
+      await boundedPass('activationFallback', () => activationFallback());
     } catch (error) {
       console.warn('[dispatch] improvement activation fallback failed:', (error as Error).message);
     }
@@ -356,7 +408,7 @@ export async function dispatchTick(
      */
     try {
       const { autoScaleAccounts } = await import('./scaler.ts');
-      const scaled = await autoScaleAccounts();
+      const scaled = await boundedPass('autoScaleAccounts', () => autoScaleAccounts());
       for (const step of scaled) {
         console.log(`[dispatch] auto-scale ${step.accountId} ${step.from} -> ${step.to}: ${step.reason}`);
       }
@@ -365,7 +417,10 @@ export async function dispatchTick(
     }
     try {
       const { unblockApprovedPrograms, reconcileBlockedScopes } = await import('../factory/program/unblock.ts');
-      const steps = [...(await unblockApprovedPrograms()), ...(await reconcileBlockedScopes())];
+      const steps = [
+        ...(await boundedPass('unblockApprovedPrograms', () => unblockApprovedPrograms())),
+        ...(await boundedPass('reconcileBlockedScopes', () => reconcileBlockedScopes())),
+      ];
       const acted = steps.filter((step) => step.action !== 'SKIP');
       if (acted.length > 0) console.log(`[dispatch] program auto-unblock: ${acted.map((s) => `${s.action} ${s.campaign}`).join('; ')}`);
     } catch (error) {
@@ -383,7 +438,7 @@ export async function dispatchTick(
    */
   try {
     const { touchLiveness } = await import('../infra/incidents.ts');
-    await touchLiveness();
+    await boundedPass('touchLiveness', () => touchLiveness());
   } catch {
     // Counted by the adapter; the tick goes on.
   }
@@ -395,10 +450,10 @@ export async function dispatchTick(
    */
   try {
     const { settleDeliveryProofs } = await import('./deliveryProof.ts');
-    await settleDeliveryProofs();
+    await boundedPass('settleDeliveryProofs', () => settleDeliveryProofs());
     // Real deliveries already in the ledger prove their surfaces, once per process.
     const { backfillDeliveryEvidenceOnce } = await import('./deliveryEvidence.ts');
-    await backfillDeliveryEvidenceOnce();
+    await boundedPass('backfillDeliveryEvidenceOnce', () => backfillDeliveryEvidenceOnce());
   } catch (error) {
     console.warn('[dispatch] delivery proof settlement failed:', (error as Error).message);
   }
@@ -505,7 +560,7 @@ export async function dispatchTick(
    */
   try {
     const { resolveStrandedFactoryBins } = await import('../factory/stranded.ts');
-    result.resolvedStranded = (await resolveStrandedFactoryBins()).filter((r) => r.action !== 'WAITING_RENEWAL').length;
+    result.resolvedStranded = (await boundedPass('resolveStrandedFactoryBins', () => resolveStrandedFactoryBins())).filter((r) => r.action !== 'WAITING_RENEWAL').length;
   } catch {
     /* retried on the next tick */
   }
@@ -575,15 +630,15 @@ export async function dispatchTick(
   if (Date.now() - lastConnectorReconcile > CONNECTOR_RECONCILE_EVERY_MS) {
     lastConnectorReconcile = Date.now();
     try {
-      await reconcileConnectorBindings();
+      await boundedPass('reconcileConnectorBindings', () => reconcileConnectorBindings());
       const { clearStaleConnectorBindings } = await import('../fleet/connectorBinding.ts');
-      await clearStaleConnectorBindings();
+      await boundedPass('clearStaleConnectorBindings', () => clearStaleConnectorBindings());
     } catch {
       // Evidence, not a precondition. The next pass retries it.
     }
   }
   try {
-    result.recoveredAfterReauth = await recoverReauthorizedSurfaces();
+    result.recoveredAfterReauth = await boundedPass('recoverReauthorizedSurfaces', () => recoverReauthorizedSurfaces());
   } catch {
     result.recoveredAfterReauth = [];
   }
@@ -598,9 +653,9 @@ export async function dispatchTick(
     const { adoptSwitchedIdentities, quarantineWrongWorkerSurfaces, recoverRebindedSurfaces } = await import(
       '../fleet/arrivalIdentity.ts'
     );
-    result.adoptedIdentities = (await adoptSwitchedIdentities()).filter((d) => d.adopted).map((d) => d.routineId);
-    result.quarantinedForWrongWorker = await quarantineWrongWorkerSurfaces();
-    result.recoveredAfterRebind = await recoverRebindedSurfaces();
+    result.adoptedIdentities = (await boundedPass('adoptSwitchedIdentities', () => adoptSwitchedIdentities())).filter((d) => d.adopted).map((d) => d.routineId);
+    result.quarantinedForWrongWorker = await boundedPass('quarantineWrongWorkerSurfaces', () => quarantineWrongWorkerSurfaces());
+    result.recoveredAfterRebind = await boundedPass('recoverRebindedSurfaces', () => recoverRebindedSurfaces());
   } catch {
     // The next pass retries it.
   }
@@ -612,7 +667,7 @@ export async function dispatchTick(
    */
   try {
     const { settleRecoveryProbes } = await import('../fleet/recoveryProbe.ts');
-    await settleRecoveryProbes();
+    await boundedPass('settleRecoveryProbes', async () => await settleRecoveryProbes());
   } catch {
     // Evidence, not a precondition. The next pass retries it.
   }
@@ -625,7 +680,7 @@ export async function dispatchTick(
    */
   try {
     const { autoProbeQuarantinedSurfaces } = await import('../fleet/autoRecovery.ts');
-    result.autoProbe = await autoProbeQuarantinedSurfaces();
+    result.autoProbe = await boundedPass('autoProbeQuarantinedSurfaces', () => autoProbeQuarantinedSurfaces());
   } catch {
     result.autoProbe = null;
   }
