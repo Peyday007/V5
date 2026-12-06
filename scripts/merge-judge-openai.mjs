@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { request } from 'node:http';
 import { carriesSecret, extractVerdict, STRICT_SCHEMA } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
@@ -13,7 +14,7 @@ async function infer(url, token, payload, provider) {
   const response = await fetch(url, {
     method: 'POST',
     redirect: 'error',
-    signal: AbortSignal.timeout(token ? 240_000 : 1_200_000),
+    signal: AbortSignal.timeout(240_000),
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload),
   });
@@ -39,14 +40,45 @@ function verdictFrom(text) {
   return output;
 }
 
+// The CPU server can spend several minutes evaluating the prompt before sending response headers.
+function inferLocal(payload) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = request('http://127.0.0.1:18791/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      signal: AbortSignal.timeout(1_200_000),
+    }, (response) => {
+      if (response.statusCode !== 200) {
+        response.resume();
+        reject(new Error(`Local model returned HTTP ${response.statusCode}.`));
+        return;
+      }
+      response.setEncoding('utf8');
+      let text = '';
+      response.on('data', (chunk) => {
+        text += chunk;
+        if (text.length > 1_000_000) req.destroy(new Error('The local response was too large.'));
+      });
+      response.on('error', reject);
+      response.on('end', () => {
+        try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 async function chatVerdict(url, token, model, instructions, input, provider) {
-  const result = await infer(url, token, {
+  const payload = {
     model,
     messages: [{ role: 'system', content: instructions }, { role: 'user', content: input }],
     max_tokens: 1500,
     temperature: 0,
     response_format: { type: 'json_schema', json_schema: format },
-  }, provider);
+  };
+  const result = token ? await infer(url, token, payload, provider) : await inferLocal(payload);
   const answer = result.choices?.[0];
   if (answer?.finish_reason !== 'stop' || answer.message?.refusal || typeof answer.message?.content !== 'string') {
     throw new Error(`${provider} returned no complete verdict.`);
@@ -87,6 +119,12 @@ async function judge() {
   if (!evidence['case/diff.patch'].startsWith('diff --git ')) {
     throw new Error('GitHub did not return a usable PR diff.');
   }
+  // Retain the human claims and exact PR identity. GitHub includes many unrelated API URLs and user metadata.
+  const pr = JSON.parse(evidence['case/pr.json']);
+  evidence['case/pr.json'] = {
+    number: pr.number, title: pr.title, body: pr.body, author: pr.user?.login,
+    base: pr.base?.sha, head: pr.head?.sha,
+  };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   const input = JSON.stringify(evidence);
   if (localOnly) {

@@ -6,7 +6,7 @@ runner=$(mktemp -d)
 server_pid=''
 cleanup() {
   if [ -n "$server_pid" ]; then
-    kill "$server_pid" 2>/dev/null || true
+    kill -KILL "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
   fi
   rm -rf "$runner"
@@ -27,6 +27,10 @@ CHECKSUMS
   unzip -q llama.zip
 )
 
+if curl --noproxy '*' --silent --max-time 2 http://127.0.0.1:18791/health > /dev/null; then
+  echo 'The local judge port is already occupied.' >&2
+  exit 1
+fi
 env -i PATH="$PATH" HOME="$runner" "$runner/build/bin/llama-server" \
   --model "$runner/model.gguf" --alias qwen2.5-coder-7b --host 127.0.0.1 --port 18791 \
   --threads 4 --ctx-size 32768 --parallel 1 --no-context-shift --no-webui > "$runner/server.log" 2>&1 &
