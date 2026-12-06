@@ -99,7 +99,7 @@ describe('the coordinator reads both writers of RESEARCH_BRANCH_RETIRED', () => 
     const atHistory = new Promise<void>((resolve) => { signalHistory = resolve; });
     let resumeHistory!: () => void;
     const resume = new Promise<void>((resolve) => { resumeHistory = resolve; });
-    const query = vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: unknown[]) => {
+    const query = vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: Parameters<typeof db.all>[1]) => {
       if (!paused && sql.includes('FROM workstreams WHERE archived_at IS NULL')) {
         paused = true;
         signalHistory();
