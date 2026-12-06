@@ -92,6 +92,7 @@ import {
   DISPATCH_TICK_PASS_BUDGET_MS,
   DISPATCH_TICK_STUCK_MS,
   dispatchTick,
+  forgetInFlightPassesForTests,
   heldDispatchStage,
   setDispatchPassTimeoutForTests,
   setDispatchTickPassBudgetForTests,
@@ -122,6 +123,7 @@ afterEach(() => {
   setDispatchPassTimeoutForTests();
   setDispatchTickPassBudgetForTests();
   setDispatchTickThresholdsForTests();
+  forgetInFlightPassesForTests();
   calls.mode = 'hang';
   vi.useRealTimers();
 });
@@ -243,4 +245,40 @@ describe('a dispatch pass that never settles', () => {
     expect(await waitFor(async () => (await spent()).length >= 1, 2_000)).toBe(true);
     expect(await countEvents('DISPATCH_TICK_STUCK')).toBe(0);
   }, 30_000);
+
+  it('is not re-entered while its earlier instance is still outstanding, so hung instances cannot accumulate', async () => {
+    await freshProject();
+    setDispatchPassTimeoutForTests(BOUND_MS);
+    vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+    calls.enforce = 0;
+    calls.liveness = 0;
+
+    // Three ticks, each far enough apart that the brain-only pass is due on every one of them.
+    for (let tick = 0; tick < 3; tick += 1) {
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      const outcome = await Promise.race([
+        dispatchTick().then(() => 'settled' as const),
+        new Promise<'held'>((resolve) => setTimeout(() => resolve('held'), 15_000)),
+      ]);
+      expect(outcome).toBe('settled');
+    }
+
+    // The hung pass was started once, not once per tick; every tick still reached its core work.
+    expect(calls.enforce).toBe(1);
+    expect(calls.liveness).toBeGreaterThanOrEqual(3);
+    const outstanding = async () =>
+      await getDb().all<{ outcome: string }>(
+        "SELECT outcome FROM bin_events WHERE event_type = 'DISPATCH_PASS_STILL_OUTSTANDING' AND reason LIKE ?",
+        ['%pass enforceBrainOnly %'],
+      );
+    // Recorded once for the hung instance, not once per skipped tick.
+    expect(await waitFor(async () => (await outstanding()).length === 1, 2_000)).toBe(true);
+    expect((await outstanding())[0]?.outcome).toBe('SKIPPED');
+    expect(await countEvents('DISPATCH_TICK_STUCK')).toBe(0);
+
+    // Past the abandonment threshold the hung instance is abandoned, as a whole tick would be, and the pass starts again.
+    vi.setSystemTime(Date.now() + 25 * 60_000);
+    await Promise.race([dispatchTick(), new Promise((resolve) => setTimeout(resolve, 15_000))]);
+    expect(calls.enforce).toBe(2);
+  }, 60_000);
 });
