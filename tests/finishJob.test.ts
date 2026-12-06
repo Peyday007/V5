@@ -495,13 +495,14 @@ describe('arming, cancelling and surviving a restart', () => {
 });
 
 describe('registration', () => {
-  it('uses the Ralph Loop plugin for continuation, registers its own hooks, and adds no Stop hook', () => {
+  it('keeps Ralph Loop for continuation and registers one project Stop hook for returned corrections', () => {
     const settings = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude/settings.json'), 'utf8'));
     expect(settings.enabledPlugins['ralph-loop@claude-plugins-official']).toBe(true);
     expect(settings.extraKnownMarketplaces['claude-plugins-official'].source.repo).toBe('anthropics/claude-plugins-official');
-    expect(settings.hooks.Stop).toBeUndefined();
     const uses = (event: string) =>
       (settings.hooks[event] ?? []).filter((e: { hooks: { command: string }[] }) => e.hooks.some((h) => /finish-job\.mjs"? hook/.test(h.command)));
+    expect(settings.hooks.Stop).toHaveLength(1);
+    expect(uses('Stop')).toHaveLength(1);
     expect(uses('UserPromptSubmit')).toHaveLength(1);
     expect(uses('PreToolUse').map((e: { matcher: string }) => e.matcher)).toEqual(['*']);
     expect(uses('SessionStart').map((e: { matcher: string }) => e.matcher)).toEqual(['startup']);
