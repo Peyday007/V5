@@ -511,3 +511,14 @@ The judge attempts GitHub Models first using the Actions token. The previous Ope
 is optional fallback. The synthetic probe never uses the production environment or posts a review.
 Referee and engineering enforcement paths now inherit the judge as code owner. The judge itself,
 its credential boundary, and owner instruction history keep their existing protections.
+
+### Keyless verdict on the real test pull request
+
+GitHub Models returned HTTP 200 with a plain-text body from this environment and from the
+Actions probe. The pinned llama.cpp CPU backend instead processed the real patch of #1681 at
+`bd84a3092e1e0394ec21e1e0388b441efb971958` using Qwen2.5-Coder-7B, with no API key.
+It returned `APPROVE` with no findings and the summary “The PR adds a plain-text file to verify
+the independent merge judge review workflow, which is within the scope of the stated purpose.”
+The diff SHA-256 was `b10bb5a7965bd321e1e7533352cc694262c05e2125b21e9e947730e9efddf829`.
+This was an isolated inference run. A binding GitHub review still requires the trusted
+`production` workflow and its separate reviewer credential.

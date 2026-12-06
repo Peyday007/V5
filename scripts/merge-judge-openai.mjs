@@ -126,7 +126,8 @@ async function judge() {
     base: pr.base?.sha, head: pr.head?.sha,
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
-  const input = JSON.stringify(evidence);
+  // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
+  const input = JSON.stringify(evidence).replaceAll('<', '\\u003c');
   if (localOnly) {
     try {
       const verdict = await chatVerdict('http://127.0.0.1:18791/v1/chat/completions', undefined,

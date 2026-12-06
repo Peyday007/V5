@@ -83,6 +83,7 @@ describe('review 8: the judge is the required code owner, confined, and never po
     expect(wf).toMatch(/models: read/);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).not.toMatch(/environment:|MERGE_JUDGE_TOKEN/);
     expect(backend).toContain("redirect: 'error'");
+    expect(backend).toContain(String.raw`JSON.stringify(evidence).replaceAll('<', '\\u003c')`);
     expect(backend).not.toMatch(/\btools\s*:|child_process|head\/|owner-source\//);
   });
   it('a review carrying a credential is withheld', async () => {
