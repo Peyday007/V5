@@ -136,6 +136,7 @@ import { goalObjective, readOutcome, statedConfidence, tradeOffs, type Enforceab
 import { buildPlanSet, calibrationFor, candidateFromArrangement, candidateFromPathway, candidateFromStrategy, rebuildAfter, type AcceptanceCondition, type Calibration, type PlanCandidate, type PlanChange, type PlanSet, type Rebuild } from './planSet.ts';
 import { blockerResolutions, type Resolution } from './resolution.ts';
 import { effectiveDueAtOfRow } from '../../domain/executionWindow.ts';
+import { goalOwnerLabour } from '../../domain/operatingModel.ts';
 
 export const PLAN_VERDICTS = ['RECOMMENDABLE', 'NEEDS_EVIDENCE', 'NOT_VIABLE'] as const;
 export type PlanVerdict = (typeof PLAN_VERDICTS)[number];
@@ -3586,6 +3587,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     rounds,
     now,
     capabilities: await brainCapabilities(target.projectId, target.currency),
+    // The owner fulfils only where the goal states their hours or its words offer their labour (glass balls M5).
+    ownerWorks: (target.hoursCeiling ?? 0) > 0 || goalOwnerLabour({ ...goal, target: { resources: target.resources } }).offered,
   });
   trace('pathways');
   /*
@@ -5915,9 +5918,17 @@ const SELLABLE: ReadonlySet<ValidationStage> = new Set(['C_MARKET_TEST_READY', '
  * now" for six unresearched routes each, while no dive on any of them had
  * started. A buyer's agreement, or a price from evidence, ends the wait. Pure.
  */
-export function researchBeforeSale(one: Pick<ModelledOpportunity, 'opportunity' | 'price' | 'agreed'>): string | null {
+export function researchBeforeSale(one: Pick<ModelledOpportunity, 'opportunity' | 'price' | 'agreed'> & Partial<Pick<ModelledOpportunity, 'contested'>>): string | null {
   const o = one.opportunity;
-  if (!isRouteOpening(o) || o.validationSettledAt || one.agreed) return null;
+  if (one.agreed) return null;
+  /*
+   * A card whose own evidence contradicts it is not offered to a buyer (glass balls N1, 2026-12-05 21:30Z): wst_a532's
+   * CCR sale to MWDOC — "the population does not match", its RFP closed — still asked for authorization and said it
+   * "contributes up to 1 of the 1 USD still needed". The contradiction is settled first, whatever kind of opening it is.
+   */
+  const contest = one.contested?.find((c) => c.scope === 'OPENING') ?? one.contested?.[0];
+  if (contest) return `research first: the card's own evidence contradicts it on ${contest.field} ("${contest.quote.slice(0, 120)}"), so nothing it would sell is established`;
+  if (!isRouteOpening(o) || o.validationSettledAt) return null;
   if (one.price.provenance === 'EVIDENCE' || one.price.provenance === 'HISTORICAL') return null;
   const dive =
     o.validationState === 'PENDING' || o.validationState === 'RUNNING'
