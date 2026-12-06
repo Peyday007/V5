@@ -1438,11 +1438,13 @@ export function evaluateGoalPortfolio(input: {
   const worlds = input.worlds ?? PORTFOLIO_WORLDS;
   const seed = input.seed ?? 20261103;
   const stated = statedContactsPerDay(input.resources);
-  const workspace = input.measuredRates ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced ?? 0 } : null;
+  const workspace = input.measuredRates ? { sent: input.measuredRates.sent, replies: input.measuredRates.replies, opportunities: input.measuredRates.opportunities, bounced: input.measuredRates.bounced ?? Number.NaN } : null;
   const assessment = workspace ? assessOutreachRecord({ ...workspace, campaigns: input.measuredRates?.campaigns ?? [] }) : null;
   // The counts the authority was judged on (Brain's subset when it alone cleared the thresholds), never the aggregate
   // beside a subset's authority: the interval, the floor and the reading all come from one record.
-  const record = assessment ? assessment.judged : null;
+  // A bounced count nobody reported is unmeasured (NaN), never zero bounces: the assessment calls the record NOISE,
+  // and a record with an unmeasured count yields no interval and no floor (OPERATOR:CAPABILITY_BELOW_TARGET:53d90a5019e89339).
+  const record = assessment && Object.values(assessment.judged).every(Number.isFinite) ? assessment.judged : null;
   const interval = record ? measuredReplyInterval(record) : null;
   const applied: MeasuredRatesReading['applied'] = input.forceMeasured || assessment?.authority === 'TRANSFERABLE' ? 'BINDS' : assessment?.authority === 'COMPARABLE' ? 'FLOOR_OF_RANGE' : 'AS_IS_FLOOR_ONLY';
   const measuredRates: MeasuredRatesReading | null = record && interval && assessment ? { ...record, ...interval, assessment, applied } : null;
