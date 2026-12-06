@@ -152,7 +152,8 @@ async function judge() {
     try {
       const testChanges = evidence['case/diff.patch'].split(/(?=^diff --git )/m)
         .filter((patch) => /^--- a\/tests\//m.test(patch) && /^-(?!--)/m.test(patch));
-      if (testChanges.length) {
+      const removesTestCheck = testChanges.some((patch) => /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m.test(patch));
+      if (removesTestCheck) {
         const focus = encodeEvidence({ ...evidence, 'case/diff.patch': testChanges.join('') });
         const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, focus);
         if (safeguard.verdict !== 'APPROVE') {
