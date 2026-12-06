@@ -1357,6 +1357,27 @@ export function check(l, { fetch = true } = {}) {
  * changes the check's word, and a capture that cannot run is noted on the ledger, not raised. One record per distinct
  * claim (the same rows checked twice are one claim).
  */
+/** Read native Codex owner turns only from the session rollout. Assistant and tool events are not authority. */
+export function codexClaimOwner(jsonl, sessionId, digests) {
+  const expected = new Set(digests ?? []);
+  if (expected.size === 0) return [];
+  const messages = new Map();
+  let bound = false;
+  for (const line of jsonl.split('\n')) {
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type === 'session_meta') {
+      if (entry.payload?.id !== sessionId) return [];
+      bound = true;
+    }
+    const text = entry?.type === 'event_msg' && entry.payload?.type === 'user_message' ? entry.payload.message : null;
+    if (!bound || typeof text !== 'string' || /^FINISH-JOB CODEX CONTINUATION\b|^Continuation run\b/.test(text.trim())) continue;
+    const digest = createHash('sha256').update(text.trim()).digest('hex');
+    if (expected.has(digest) && !messages.has(digest)) messages.set(digest, { at: entry.timestamp ?? '', text });
+  }
+  return messages.size === expected.size ? [...expected].map((digest) => messages.get(digest)) : [];
+}
+
 function captureClaim(l, g) {
   try {
     const fp = sha(JSON.stringify([l.lastCheck.word, l.lastCheck.rows.map((r) => [r.id, r.status]), ...(l.trial?.returned ? [l.trial.returned.claimId] : [])]));
@@ -1371,8 +1392,9 @@ function captureClaim(l, g) {
     }
     // A capture that keeps failing the same way is not retried for ever: three attempts per claim, then it is left noted.
     if ((l.trial.attempts[fp] ?? 0) >= 3) return;
-    const t = transcriptFor(l.sessionId);
-    if (!t || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
+    const native = process.env.FINISH_JOB_STOP_DRIVER === 'codex';
+    const t = native ? process.env.FINISH_JOB_CODEX_TRANSCRIPT : transcriptFor(l.sessionId);
+    if ((!t && !(native && l.continuation?.owner?.length)) || !fs.existsSync(path.join(root(), 'scripts/engineering-trial.ts'))) {
       l.trial.skipped = { at: l.lastCheck.at, why: t ? 'no trial script in this checkout' : 'no session transcript, so no owner words' };
       return;
     }
@@ -1382,7 +1404,16 @@ function captureClaim(l, g) {
     const from = first && Number.isFinite(Date.parse(first)) ? Date.parse(first) - 10 * 60_000 : null;
     // A continuation's owner words are the assignment's, from its claim record, plus anything the owner said here; the
     // scheduled prompt that started this session is not the owner's.
-    const said = humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from);
+    const inherited = l.continuation?.owner ?? [];
+    const inheritedDigests = new Set(inherited.map((m) => createHash('sha256').update(m.text.trim()).digest('hex')));
+    const localDigests = (l.ownerDigests ?? []).filter((digest) => !inheritedDigests.has(digest));
+    const said = native
+      ? (t ? codexClaimOwner(fs.readFileSync(t, 'utf8'), l.sessionId, localDigests) : [])
+      : (t ? humanMessages(fs.readFileSync(t, 'utf8')).filter((m) => from === null || !Date.parse(m.at) || Date.parse(m.at) >= from) : []);
+    if (native && said.length !== localDigests.length) {
+      l.trial.skipped = { at: l.lastCheck.at, why: 'Codex owner turns could not be matched to the active ledger' };
+      return;
+    }
     const since = Date.parse(l.createdAt) - 10 * 60_000;
     const owner = l.continuation ? [...l.continuation.owner, ...said.filter((m) => !/^Continuation run\b/.test(String(m.text)) && (!Date.parse(m.at) || Date.parse(m.at) >= since))] : said;
     // A ledger whose only owner words are the scheduler's (a scheduled session that dismissed and wrote its own) is
@@ -1410,6 +1441,14 @@ function captureClaim(l, g) {
   } catch (e) {
     l.trial = { ...(l.trial ?? { captured: [] }), skipped: { at: new Date().toISOString(), why: short(String(e?.message ?? e), 200) } };
   }
+}
+
+/** An explicit CLI check may have finished before the native hook supplied its rollout path. */
+export function captureCodexTerminal(sessionId) {
+  const ledger = loadLedger(sessionId);
+  if (!ledger?.lastCheck || !['DONE', 'BLOCKED'].includes(ledger.lastCheck.word)) return;
+  captureClaim(ledger, gitInfo(false));
+  saveLedger(ledger);
 }
 
 // ---------------------------------------------------------------- the correction loop
