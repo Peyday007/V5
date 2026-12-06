@@ -313,8 +313,9 @@ export class DispatchPassTimeout extends Error {
  * answers) would otherwise be re-entered on every tick and its hung instances would accumulate one per tick until
  * they exhausted the shared resource they wait on — the pool the core path needs too. One instance per pass name is
  * in flight at a time: a tick that finds its predecessor's still outstanding records that once per hung instance
- * (DISPATCH_PASS_STILL_OUTSTANDING) and rejects into the same catch a timeout reaches, and the pass runs again on
- * the first tick after the hung instance finally settles.
+ * (DISPATCH_PASS_STILL_OUTSTANDING) and rejects into the same catch a timeout reaches. The pass runs again on the
+ * first tick after the hung instance settles, or once it has been outstanding past DISPATCH_TICK_ABANDON_MS — the bound
+ * past which the loop already treats a whole tick as abandoned.
  */
 const inFlightPasses = new Map<string, { since: number; reported: boolean }>();
 
@@ -332,7 +333,9 @@ export function forgetInFlightPassesForTests(): void {
 
 async function boundedPass<T>(pass: string, fn: () => Promise<T>): Promise<T> {
   const outstanding = inFlightPasses.get(pass);
-  if (outstanding) {
+  // Past the hung bound an outstanding instance is abandoned, exactly as a whole tick is: the pass may start again,
+  // so a hang that cleared is retried and at most one instance per abandonment window can accumulate, never one per tick.
+  if (outstanding && Date.now() - outstanding.since < DISPATCH_TICK_ABANDON_MS) {
     const sinceMs = Date.now() - outstanding.since;
     if (!outstanding.reported) {
       outstanding.reported = true;
