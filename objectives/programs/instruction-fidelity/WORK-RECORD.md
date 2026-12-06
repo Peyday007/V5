@@ -404,3 +404,8 @@ self-reported identity and every machine-written event (`NOT_A_HUMAN_MESSAGE`); 
   `claude/execution-repair-glass-balls-wyjmoh-ownerreg-demo`.
 - #1669's two intents are not registered through the lane. That pull request also changes the referee's own code,
   which stays the owner's, so its content is included here and takes the same single approval.
+- A registration changes the registry and nothing else, so a test that pins the registry's exact contents would fail
+  on it. `tests/instructionFidelityJourney.test.ts` pinned the full list of seeded versions; it now pins the versions
+  up to the 2026-12-05 definitions and checks every later one by digest. A registration that supersedes an intent a
+  test pins by version (the planner intent's `v2`, for one) still needs that test changed first, in an ordinary pull
+  request the judge reviews.
