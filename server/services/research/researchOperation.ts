@@ -20,6 +20,7 @@ import { getDb, type SqlParam } from '../../db/database.ts';
 import { recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import { auditSample, reconsiderDeferred, runFunnel, type FunnelCandidate, type FunnelPass, type FunnelQuestion, type ScreeningOutcome } from '../../domain/researchFunnel.ts';
 import { researchMeter, type ClaimRow, type DecisionRow, type FragmentRow, type FunnelPassRecord, type NeedRow, type OpportunityRow, type PlanReadingRecord } from '../../domain/researchMeter.ts';
+import { marketCodeIn } from '../../domain/commercialKnowledge.ts';
 
 export const FUNNEL_EVENT = 'RESEARCH_FUNNEL_PASS';
 /** A pass the instruction referee held before dispatch (the reason is in its detail). */
@@ -589,7 +590,8 @@ export async function funnelInputs(goalId: string, now: Date = new Date(), readT
       signature: [o.payer ?? '', o.title, o.mechanism ?? '', o.industry ?? ''].join('|'),
       title: o.title,
       mechanisms: o.mechanism ? [o.mechanism] : [],
-      markets: [],
+      // The market the opening's own words name (GB2 finding 5); none stated is none, never a default country.
+      markets: ((code) => (code ? [code] : []))(marketCodeIn([o.title, o.industry ?? '', o.payer ?? ''].join(' '))),
       value,
       fit,
       unfitBecause,
