@@ -275,6 +275,123 @@ export function forgetUnansweredRead(): void {
 /** How often the brain-only pass runs inside the tick. */
 const BRAIN_ONLY_PASS_MS = 60_000;
 let lastBrainOnlyPass = 0;
+
+/** The free lane's own workers, as the activation and coverage readers name them. */
+const FREE_LANE_WORKERS_SQL = "(SELECT k.id FROM workers k WHERE k.name IN ('free-lane-a', 'free-lane-b'))";
+
+/** The head of the claim order (`bins.priority` is 0..9): where a handed-off bin is lifted to. */
+export const IMPROVEMENT_HANDOFF_PRIORITY = 9;
+
+/** At most this many stranded improvement-research bins are handed off per pass: a page, not the world. */
+export const IMPROVEMENT_HANDOFF_LIMIT = 10;
+
+/**
+ * How long improvement research must sit claimable with no free-lane claim
+ * before it is handed to the Claude send pass: half the activation's stuck
+ * window (`IMPROVEMENT_RESEARCH_STUCK_MINUTES`, 60).
+ *
+ * repair-F4: the hand-off first used the same 60 minutes `recoverIfStuck`
+ * uses to record IDLE_WITH_EXECUTABLE_WORK, and the dispatch tick ran the
+ * activation fallback before it, so every stuck episode was recorded as idle
+ * capacity before the hand-off could act — the remedy could only follow its
+ * own defect record. The hand-off now acts at 30 minutes, which leaves the
+ * Claude send pass the other half of the window to claim the work before the
+ * activation would call it idle. It is a scheduling window, not a gate: the
+ * bin must still be dispatchable, admitted by purpose and hold claimable work.
+ */
+export const IMPROVEMENT_HANDOFF_MINUTES = 30;
+
+/**
+ * Improvement research the free lane left unclaimed is offered to the Claude send pass.
+ *
+ * ORIGINATED:IDLE_CAPACITY:improvement-activation (production, 24 h to
+ * 2026-12-01): `improvement:activation` recorded "<n> improvement research
+ * item(s) claimable for 60 min with no free-lane claim" seven times. Its only
+ * remedy (`recoverIfStuck`) re-reads the free lane's memberships and restarts
+ * its pool; when the free lane still does not admit the work — its database
+ * pressure reading, its slot cap, or simply other work first — nothing else was
+ * asked, and the same record came back an hour later. The bins holding that
+ * research are BRAIN_IMPROVEMENT, which the Claude routines are reserved for and
+ * already admitted to, so the routines are a second worker for it.
+ *
+ * repair-F3: why no routine took it in those windows is not measured here. The
+ * first version of this comment asserted dispatch-page starvation; the
+ * production note it rested on counts 150 priority-9 bins, fewer than the
+ * 200-bin page, so that cause is not supported and is not claimed. What the
+ * evidence did show was two measurement and routing defects in the free-lane
+ * coverage reader (`freeLane/coverage.ts`: owner-directed PLAN_VERIFY counted as
+ * displaced, and one unrouted type masking the supported types' progress),
+ * fixed there; and the activation's record now carries its own measured
+ * reading of where the waiting work sits (`recoverIfStuck`). This hand-off is
+ * the remedy that holds whatever kept the routines off the bin: the intent is
+ * asked outside the page, and the bin is lifted to the head of the claim order.
+ *
+ * So, after `IMPROVEMENT_HANDOFF_MINUTES` — half the activation's stuck
+ * window, so the hand-off acts before the defect would be recorded — and with
+ * the same three reads `recoverIfStuck` makes, per orchestration: a READY or claimable
+ * BRAIN_IMPROVEMENT bin owning such work is given its dispatch intent here,
+ * outside the page. Nothing is widened: the bin must still be dispatchable
+ * (attempts, fire backoff, goal hold), admitted by purpose and hold claimable
+ * work, the intent is the ordinary one keyed on (bin, generation), and the
+ * router decides the surface at the fire. The free lane keeps first claim for
+ * the hand-off window. Each hand-off is a `DISPATCH_IMPROVEMENT_HANDOFF` bin event, so the
+ * next reading can tell a fed bin from a stranded one.
+ */
+export async function handOffStuckImprovementResearch(now: Date = new Date()): Promise<string[]> {
+  const { IMPROVEMENT_RESEARCH_ITEM } = await import('../improvement/activation.ts');
+  const stuckSince = new Date(now.getTime() - IMPROVEMENT_HANDOFF_MINUTES * 60_000).toISOString();
+  const rows = await getDb().all<{ id: string }>(
+    `SELECT DISTINCT b.id AS id FROM bins b
+       JOIN work_items w ON (w.bin_id = b.id OR (b.orchestration_id IS NOT NULL AND w.orchestration_id = b.orchestration_id))
+      WHERE b.purpose = 'BRAIN_IMPROVEMENT' AND b.state IN ('READY', 'LEASED')
+        AND w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts
+        AND ${IMPROVEMENT_RESEARCH_ITEM}
+        AND NOT EXISTS (SELECT 1 FROM bin_events e JOIN work_items f ON f.id = e.work_item_id
+                         WHERE e.event_type = 'FREE_LANE_ITEM' AND e.at >= ? AND f.orchestration_id = w.orchestration_id)
+        AND NOT EXISTS (SELECT 1 FROM work_items l
+                         WHERE l.state = 'LEASED' AND l.worker_id IN ${FREE_LANE_WORKERS_SQL} AND l.orchestration_id = w.orchestration_id)
+      ORDER BY b.id
+      LIMIT ?`,
+    [stuckSince, stuckSince, IMPROVEMENT_HANDOFF_LIMIT],
+  );
+  const handed: string[] = [];
+  for (const { id } of rows) {
+    const bin = await getBin(id);
+    if (!bin || !isDispatchable(bin) || !(await binPurposeAdmits(bin.id)) || !(await binWorkReady(bin))) continue;
+    const intended = await ensureDispatchIntent(bin);
+    /*
+     * An intent alone is not a claim. Review of the first version: the fire it
+     * earns starts a session, and that session's check-in (`assignNextBin`)
+     * orders by priority, so with the priority-9 bins that kept this one off
+     * the dispatch page still claimable, the arriving session was handed one of
+     * *them* — the research stayed QUEUED and `recoverIfStuck` recorded the
+     * same IDLE_WITH_EXECUTABLE_WORK an hour later. So the stranded bin is also
+     * lifted to the head priority of the claim order, guarded in the statement
+     * (still live, still below it), which makes it the bin the next eligible
+     * check-in is handed: it has waited the whole stuck window, so it is older
+     * than any bin queued after it at that priority. Nothing is admitted that
+     * was not already admitted; only the order among admitted bins changes.
+     */
+    const lifted = await getDb().run(
+      `UPDATE bins SET priority = ?, updated_at = ? WHERE id = ? AND priority < ? AND state IN ('READY', 'LEASED')`,
+      [IMPROVEMENT_HANDOFF_PRIORITY, now.toISOString(), bin.id, IMPROVEMENT_HANDOFF_PRIORITY],
+    );
+    const raised = Number(lifted.changes) > 0;
+    if (!intended && !raised) continue;
+    await recordBinEvent({
+      eventType: 'DISPATCH_IMPROVEMENT_HANDOFF',
+      binId: bin.id,
+      projectId: bin.projectId,
+      orchestrationId: bin.orchestrationId,
+      leaseGeneration: bin.leaseGeneration,
+      outcome: 'PENDING',
+      reason: `improvement research claimable for ${IMPROVEMENT_HANDOFF_MINUTES} min with no free-lane claim; offered to the Claude send pass`,
+    });
+    handed.push(bin.id);
+  }
+  return handed;
+}
+
 /** How often the free lane's model-output incidents are read (a day of answers per read). */
 const MODEL_OUTPUT_PASS_MS = 5 * 60_000;
 let lastModelOutputPass = 0;
@@ -333,6 +450,18 @@ export async function dispatchTick(
       } catch (error) {
         console.warn('[dispatch] model-output watch failed:', (error as Error).message);
       }
+    }
+    /*
+     * Improvement research the free lane has left alone for half the
+     * activation's stuck window is offered to the Claude send pass, which
+     * BRAIN_IMPROVEMENT bins are already admitted to (§84). It runs before the
+     * activation fallback below, so the remedy is asked before the defect it
+     * prevents can be recorded (repair-F4). See `handOffStuckImprovementResearch`.
+     */
+    try {
+      await handOffStuckImprovementResearch();
+    } catch (error) {
+      console.warn('[dispatch] improvement research hand-off failed:', (error as Error).message);
     }
     /*
      * §87's fallback: the improvement pass of the Russell tick evaluates the
