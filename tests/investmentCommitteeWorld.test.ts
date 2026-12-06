@@ -26,7 +26,7 @@ import type { CaseDimensions, PlanningCase } from '../bench/planningReliability/
 import { MECHANISM_CASES } from '../bench/planningReliability/mechanismCases.ts';
 import { buildTemplate, closeWorldDatabase, proveDeliverables, runWorld, type Template } from '../bench/planningReliability/world.ts';
 import { committeeInputOf, committeeOf, reviewPlan } from '../server/services/goals/committee.ts';
-import { gateIntegrity, type PlanAcceptance, type PlanReading, type PlanStep } from '../server/services/goals/plan.ts';
+import { gateIntegrity, refuseForCommittee, type PlanAcceptance, type PlanReading, type PlanStep } from '../server/services/goals/plan.ts';
 import { sendCommitteeNeeds } from '../server/services/goals/portfolioNeeds.ts';
 
 const dims = (industry: string, mechanism: string): CaseDimensions => ({ capital: 'none', target: 'small', deadline: 'long', industry, mechanism, autonomy: 'unlimited', missingEvidence: 'none', contradictoryEvidence: false, objectiveChanged: false });
@@ -170,7 +170,9 @@ describe('the investment committee on the real planner', () => {
     // Even accepted, the gate takes it away: the committee's critical defects block whatever else holds.
     const gated = gate(forcedAccepted(r));
     expect(gated.acceptance.status).toBe('CANDIDATE_ONLY');
-    expect(gated.acceptance.shortfalls.join(' ')).toMatch(/committee|integrity/);
+    const committeeRefusal = refuseForCommittee(forcedAccepted(r).acceptance, gated.committee!);
+    expect(committeeRefusal.shortfalls.join(' ')).toMatch(/committee SKEPTIC \(critical\)/);
+    expect(committeeRefusal.accepted).toBeNull();
     expect(gated.verdict).not.toBe('RECOMMENDABLE');
     expect(gated.committee!.blocks).toBe(true);
   });
@@ -286,6 +288,49 @@ describe('the investment committee on the real planner', () => {
     for (const [id, r] of variants.filter(([, one]) => !held.some(([, h]) => h === one))) {
       expect(r.pathways!.pathways.filter((p) => p.origin === 'FOUND').every((p) => p.admission?.lacks.includes('PRICE')), id).toBe(true);
     }
+    // Exercise the independent committee even when the planner's admission has already refused the leg.
+    // For the one-payer case, present the repeat-deal claim that the planner correctly caps at one.
+    let criticallyRefused = 0;
+    for (const [i, { id, openings }] of INVALID.entries()) {
+      const planned = invalid[i]!;
+      const [title] = EXPECTED_LACKS[id]![0]!;
+      const leg = planned.pathways!.pathways.find((p) => p.origin === 'FOUND' && title.test(p.title))!;
+      const opportunityIds = [leg.opportunityId];
+      const candidate: NonNullable<PlanAcceptance['candidate']> = {
+        label: leg.title, opportunityIds, source: 'PATHWAYS', settledP50: null, reach: null, reachBasis: null,
+      };
+      const reading: PlanReading = { ...planned, acceptance: { ...planned.acceptance, status: 'CANDIDATE_ONLY', candidate } };
+      if (id === 'mv-03-one-payer-swept-as-population') {
+        const portfolio = reading.portfolio!;
+        reading.portfolio = {
+          ...portfolio,
+          demand: portfolio.demand.map((d) => d.opportunityId === leg.opportunityId
+            ? { ...d, deals: { p10: 1, p50: 4, p90: 8 } }
+            : d),
+        };
+      }
+      if (id === 'mv-05-price-from-unrelated-claim') {
+        // Present the unrelated quote as an established price, the error the committee must catch.
+        reading.pathways = {
+          ...planned.pathways!,
+          pathways: planned.pathways!.pathways.map((p) => p.opportunityId === leg.opportunityId
+            ? { ...p, revenuePerDeal: { ...p.revenuePerDeal, status: 'PROVEN', basis: openings[0]!.priceEvidence! } }
+            : p),
+        };
+      }
+      const committee = committeeOf(reading);
+      expect(committee.verdict, id).toBe('FAIL');
+      expect(committee.criticalDefects, id).toBeGreaterThan(0);
+      const forced = challengeAnswered(forcedAccepted(reading));
+      const refused = refuseForCommittee(forced.acceptance, committee);
+      expect(refused, id).toMatchObject({ status: 'CANDIDATE_ONLY', accepted: null, probability: null });
+      const gated = gate(forced);
+      expect(gated.committee!.blocks, id).toBe(true);
+      expect(gated.acceptance.status, id).toBe('CANDIDATE_ONLY');
+      criticallyRefused++;
+    }
+
+    expect(criticallyRefused).toBe(INVALID.length);
     const heldCritical = held.reduce((s, [, r]) => s + r.committee!.criticalDefects, 0);
     const blockedByCommittee = held.filter(([, r]) => committeeOf(challengeAnswered(forcedAccepted(r))).blocks).length;
     const wronglyRejected = legit.filter((r) => committeeOf(challengeAnswered(forcedAccepted(r))).blocks).length;
@@ -293,7 +338,7 @@ describe('the investment committee on the real planner', () => {
     const mean = ms.reduce((s, x) => s + x, 0) / ms.length;
     console.log(
       `committee measurement: ${invalid.length} commercially invalid plans, prevented by the planner's admission ${preventedByPlanner}/${invalid.length} ` +
-        `(${critical} critical committee defects, nothing held to review); on the ${held.length} admitted variants the planner holds, the committee blocks ` +
+        `(${critical} critical committee defects, nothing held to review); committee-only critical refusals ${criticallyRefused}/${invalid.length}; on the ${held.length} admitted variants the planner holds, the committee blocks ` +
         `${blockedByCommittee}/${held.length} forced acceptances with ${heldCritical} critical defects; legitimate plans incorrectly rejected ${wronglyRejected}/${legit.length}; ` +
         `review time per plan read mean ${mean.toFixed(2)} ms, max ${Math.max(...ms).toFixed(2)} ms over ${ms.length} reads`,
     );
