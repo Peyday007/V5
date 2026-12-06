@@ -24,10 +24,9 @@ export function codexHook(event) {
   }
 
   if (name === 'SessionStart') {
-    const correction = returnRejected(session);
     // The trial can restore a lost workspace through its leased claim. Do not infer owner authority
     // from text in an assistant's transcript or accept a transcript path supplied by a tool.
-    return context(name, [correction, sessionContext({ session_id: session })].filter(Boolean).join('\n\n'));
+    return context(name, sessionContext({ session_id: session }));
   }
 
   if (name === 'PreToolUse') {

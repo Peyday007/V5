@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The hook is executable plain JavaScript.
 import { codexHook } from '../.codex/hooks/finish-job.mjs';
 // @ts-expect-error The existing finish ledger is executable plain JavaScript.
-import { codexClaimOwner } from '../.claude/hooks/finish-job.mjs';
+import { codexClaimOwner, hook, unfinishedReport } from '../.claude/hooks/finish-job.mjs';
 
 const session = 'codex-test-session';
 const send = (name: string, extra = {}) => codexHook({ hook_event_name: name, session_id: session, ...extra });
@@ -46,6 +46,19 @@ describe('Codex uses the shared finish ledger', () => {
     send('UserPromptSubmit', { prompt: 'Cancel this assignment.' });
     expect(ledger().status).toBe('CANCELLED');
     expect(send('Stop')).toEqual({});
+  });
+
+  it('reports every owner row when a previous check covered only part of the assignment', () => {
+    send('UserPromptSubmit', { prompt: '1. Implement the repair.\n2. Verify deployment.\n3. Verify the served revision.' });
+    const checked = ledger();
+    checked.lastCheck = { rows: [{ id: 'R1', status: 'done', detail: 'local test passed' }] };
+    checked.requirements[1].block = { code: 'MISSING_AUTHORITY', detail: 'claimed unavailable' };
+    const report = unfinishedReport(checked);
+    expect(report.requirements).toMatchObject([
+      { id: 'R1', status: 'locally_checked', returnedFinding: null },
+      { id: 'R2', status: 'blocker_claimed', claimedBlocker: { detail: 'claimed unavailable' } },
+      { id: 'R3', status: 'no_work_recorded', text: '3. Verify the served revision.' },
+    ]);
   });
 
   it('denies patches targeting the shared ledger and leaves unrelated sessions alone', () => {
@@ -99,6 +112,24 @@ describe('Codex uses the shared finish ledger', () => {
     expect(stop()).toMatchObject({ status: 0, stdout: '{}' });
     expect(fs.readdirSync(claims)).toEqual(entries);
     expect(ledger().trial.captured).toHaveLength(1);
+
+    fs.writeFileSync(path.join(claims, entries[0]!, 'verdict.json'), JSON.stringify({
+      word: 'REJECT',
+      findings: [{ requirementId: 'R1', status: 'NOT_MET', why: 'Verify the deployed revision.' }],
+    }));
+    const pending = ledger();
+    delete pending.trial.returnPolledAt;
+    fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify(pending));
+    vi.stubEnv('ENGINEERING_TRIAL_STORE', store);
+    const claudeStop = hook({ hook_event_name: 'Stop', session_id: session });
+    expect(JSON.parse(claudeStop.out)).toMatchObject({
+      decision: 'block', reason: expect.stringContaining('R1 NOT_MET: Verify the deployed revision.'),
+    });
+    expect(hook({ hook_event_name: 'Stop', session_id: session })).toEqual({});
+    fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify(pending));
+    expect(send('SessionStart', { source: 'resume' }).hookSpecificOutput.additionalContext)
+      .toContain('R1 NOT_MET: Verify the deployed revision.');
+    expect(ledger().status).toBe('ACTIVE');
   }, 45_000);
 });
 
