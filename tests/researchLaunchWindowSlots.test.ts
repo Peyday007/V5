@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { createGoal } from '../server/repos/russellAuthority.ts';
+import { createGoal, reserve } from '../server/repos/russellAuthority.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { capture } from '../server/services/russell/judgment.ts';
 import { nextLaunchable } from '../server/services/russell/loop.ts';
@@ -22,8 +22,8 @@ let fullProject = '';
 let freeProject = '';
 let userId = '';
 
-async function grant(projectId: string, name: string, maxConcurrent: number): Promise<void> {
-  await createGoal({
+async function grant(projectId: string, name: string, maxConcurrent: number) {
+  return createGoal({
     projectId,
     ownerUserId: userId,
     createdByUserId: userId,
@@ -62,7 +62,9 @@ beforeEach(async () => {
 describe('ideas the reader calls launchable are in the launch window', () => {
   it('puts the ideas that fit a free slot ahead of better-ranked ideas whose grant is full', async () => {
     await grant(fullProject, 'full', 0);
-    await grant(freeProject, 'free', 2);
+    const freeGrant = await grant(freeProject, 'free', 3);
+    const hold = await reserve({ goalId: freeGrant.id, kind: 'MISSION', idempotencyKey: 'one live mission' });
+    expect(hold.ok).toBe(true);
     // More better-ranked ideas in the full project than the window holds.
     for (let i = 0; i < 6; i += 1) await idea(fullProject, `full ${i}`, 'MUST_DO');
     const a = await idea(freeProject, 'free a', 'EXPLORE');

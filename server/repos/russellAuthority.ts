@@ -378,6 +378,14 @@ export async function checkAuthority(input: {
       ORDER BY created_at DESC, rowid DESC`,
     [input.projectId],
   );
+  return authorityFrom(rows, input, now);
+}
+
+function authorityFrom(
+  rows: RussellGoalRow[],
+  input: { workClass: string; action?: string },
+  now: string,
+): AuthorityDecision {
   if (rows.length === 0) {
     return { ok: false, goal: null, reason: 'no standing authority exists for this project', policyVersion: null };
   }
@@ -403,6 +411,43 @@ export async function checkAuthority(input: {
     reason: `no live standing authority covers ${input.workClass} in this project`,
     policyVersion: null,
   };
+}
+
+/** The same standing authority read for the projects in a launch window. */
+export async function researchMissionCapacity(projectIds: string[], workClass: string): Promise<Map<string, { goalId: string; cap: number; live: number }>> {
+  const capacity = new Map<string, { goalId: string; cap: number; live: number }>();
+  if (projectIds.length === 0) return capacity;
+  const now = authorityNow();
+  const rows = await getDb().all<RussellGoalRow>(
+    `SELECT * FROM russell_goals
+      WHERE project_id IN (${projectIds.map(() => '?').join(', ')})
+        AND state = 'ACTIVE' AND purpose = 'STANDING'
+      ORDER BY created_at DESC, rowid DESC`,
+    projectIds,
+  );
+  const byProject = new Map<string, RussellGoalRow[]>();
+  for (const row of rows) {
+    const group = byProject.get(row.project_id) ?? [];
+    group.push(row);
+    byProject.set(row.project_id, group);
+  }
+  for (const [projectId, group] of byProject) {
+    const decision = authorityFrom(group, { workClass }, now);
+    if (decision.ok && decision.goal) {
+      capacity.set(projectId, { goalId: decision.goal.id, cap: decision.goal.maxConcurrent, live: 0 });
+    }
+  }
+  if (capacity.size === 0) return capacity;
+  const byGoal = new Map([...capacity.values()].map((slots) => [slots.goalId, slots]));
+  const totals = await getDb().all<{ goal_id: string; live: number | string }>(
+    `SELECT goal_id, SUM(amount) AS live FROM russell_budget_reservations
+      WHERE kind = 'MISSION' AND state = 'HELD' AND expires_at > ?
+        AND goal_id IN (${[...byGoal.keys()].map(() => '?').join(', ')})
+      GROUP BY goal_id`,
+    [now, ...byGoal.keys()],
+  );
+  for (const total of totals) byGoal.get(total.goal_id)!.live = Number(total.live);
+  return capacity;
 }
 
 export interface ReservationOutcome {

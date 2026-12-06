@@ -51,7 +51,7 @@ import {
   checkAuthority,
   releaseReservation,
   reserve,
-  spendTotals,
+  researchMissionCapacity,
 } from '../../repos/russellAuthority.ts';
 import { placePlan, startPacket } from '../research/startPacket.ts';
 import { advancePacket } from '../research/packetRunner.ts';
@@ -87,10 +87,11 @@ export async function researchMissionSlotsFull(projectId: string): Promise<boole
 
 /** The research grant's at-once ceiling and live holds for this project, as `launch()` resolves them; null when no grant governs research here. */
 export async function researchMissionSlots(projectId: string): Promise<{ goalId: string; cap: number; live: number } | null> {
-  const authority = await checkAuthority({ projectId, workClass: RESEARCH_WORK_CLASS });
-  if (!authority.ok || !authority.goal) return null;
-  const { live } = await spendTotals(authority.goal.id, 'MISSION', authorityNow());
-  return { goalId: authority.goal.id, cap: authority.goal.maxConcurrent, live };
+  return (await researchMissionSlotsByProject([projectId])).get(projectId) ?? null;
+}
+
+export function researchMissionSlotsByProject(projectIds: string[]) {
+  return researchMissionCapacity(projectIds, RESEARCH_WORK_CLASS);
 }
 
 export interface LaunchInput {
