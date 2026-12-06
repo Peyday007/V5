@@ -101,6 +101,11 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
     await hermesAdopts();
   });
 
+  async function readOwnerNoticeFor(key: string): Promise<unknown> {
+    const { readOwnerNotice } = await import('../server/services/ownerNotices.ts');
+    return readOwnerNotice(key);
+  }
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -122,6 +127,38 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
     const result = await notifyPlanReady(goalId, reading({ verdict: 'CHALLENGE_FAILED', findings: [], improvements: [], researchNeeds: [], error: 'timeout' }));
     expect(result.status).toBe('NOT_READY');
     expect(result.detail).toMatch(/CHALLENGE_FAILED/);
+  });
+
+  it('a REFUSE about a combination the acceptance does not hold does not stop a measured-record acceptance (review F5)', async () => {
+    const { notifyPlanReady, planReadyKey } = await import('../server/services/goals/planReady.ts');
+    const base = reading(refused);
+    // Accepted on this Brain's measured record: the chosen strategy's opening, not the portfolio's best combination.
+    const portfolio = base.portfolio!;
+    const measured = {
+      ...base,
+      // opp_3 is modelled like the others (its demand on evidence), but it is not a member of either refused combination.
+      portfolio: { ...portfolio, demand: [...portfolio.demand, { ...portfolio.demand[0]!, opportunityId: 'opp_3', title: 'Offer 3' }] },
+      acceptance: {
+        ...base.acceptance,
+        probability: { value: 0.93, lowerBound: 0.91, basis: 'MEASURED_RECORD', sample: 40, note: 'accepted plans like it' },
+        accepted: { label: 'Agency referrals on the measured record', opportunityIds: ['opp_3'] },
+      },
+    } as unknown as PlanReading;
+    const result = await notifyPlanReady(goalId, measured);
+    expect(result.status).toBe('RECORDED');
+    expect(await readOwnerNoticeFor(planReadyKey(goalId, ['opp_3']))).not.toBeNull();
+  });
+
+  it('the same refusal still stops a measured-record acceptance that holds the refused combination itself', async () => {
+    const { notifyPlanReady } = await import('../server/services/goals/planReady.ts');
+    const base = reading(refused);
+    const measured = {
+      ...base,
+      acceptance: { ...base.acceptance, probability: { value: 0.93, lowerBound: 0.91, basis: 'MEASURED_RECORD', sample: 40, note: 'accepted plans like it' } },
+    } as unknown as PlanReading;
+    const result = await notifyPlanReady(goalId, measured);
+    expect(result.status).toBe('NOT_READY');
+    expect(result.detail).toMatch(/REFUSE/);
   });
 
   it('the same plan without a refusal still qualifies: the gate adds a refusal, it lowers no bar', async () => {
