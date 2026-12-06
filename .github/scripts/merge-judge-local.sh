@@ -36,14 +36,18 @@ if curl --noproxy '*' --silent --max-time 2 http://127.0.0.1:18791/health > /dev
   exit 1
 fi
 run_review() {
+  local context_size=$1
+  shift
+  local client_flags=(--local)
+  if [ "$context_size" -gt 32768 ]; then client_flags+=(--extended-context); fi
   env -i PATH="$PATH" HOME="$runner" "$runner/build/bin/llama-server" \
     --model "$runner/model.gguf" --alias qwen2.5-coder-7b --host 127.0.0.1 --port 18791 \
-    --threads 4 --parallel 1 --no-context-shift --no-webui "$@" > "$runner/server.log" 2>&1 &
+    --threads 4 --ctx-size "$context_size" --parallel 1 --no-context-shift --no-webui "$@" > "$runner/server.log" 2>&1 &
   server_pid=$!
   for ((attempt = 0; attempt < 90; attempt++)); do
     kill -0 "$server_pid" 2>/dev/null || break
     if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:18791/health > /dev/null; then
-      env -i PATH="$PATH" HOME="$runner" node trusted/scripts/merge-judge-openai.mjs --local
+      env -i PATH="$PATH" HOME="$runner" node trusted/scripts/merge-judge-openai.mjs "${client_flags[@]}"
       return $?
     fi
     sleep 2
@@ -53,8 +57,8 @@ run_review() {
 }
 
 status=0
-run_review --ctx-size 32768 || status=$?
+run_review 32768 || status=$?
 if [ "$status" -ne 75 ]; then exit "$status"; fi
 stop_server
 # Qwen uses YaRN beyond its native 32K window. Retry once with the full input and context shifting still disabled.
-run_review --ctx-size 65536 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768
+run_review 65536 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768

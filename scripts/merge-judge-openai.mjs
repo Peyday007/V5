@@ -6,6 +6,7 @@ const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
 const probe = process.argv.includes('--probe');
 const localOnly = process.argv.includes('--local');
+const localTimeoutMs = process.argv.includes('--extended-context') ? 36 * 60_000 : 20 * 60_000;
 const githubOnly = process.argv.includes('--github-only');
 const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
@@ -59,7 +60,7 @@ function inferLocal(payload) {
     const req = request('http://127.0.0.1:18791/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-      signal: AbortSignal.timeout(1_200_000),
+      signal: AbortSignal.timeout(localTimeoutMs),
     }, (response) => {
       response.setEncoding('utf8');
       let text = '';
