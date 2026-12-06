@@ -2260,71 +2260,6 @@ async function tickOnce(owner: string): Promise<TickReport> {
           });
         }
 
-        /*
-         * The industry kernel runs under database pressure, as discovery does.
-         * It is a handful of reads and at most four inserts (MAX_OPEN_KERNEL_ROUNDS),
-         * and shedding it starved the one thing construction composes from:
-         * production, 2026-11-02, held 37 top-level sectors of which two had ever
-         * been scanned, INDUSTRY_ROUND_OPENED=4 in the project's whole history,
-         * and four asks reported ready that nothing opened — so every constructed
-         * arrangement was the same anime buyer population.
-         */
-        try {
-          /*
-           * And the axis the ten buckets never had: *where* to look.
-           *
-           * The buckets are ten mechanisms — who published a paid request, where
-           * one deliverable has two prices, who has sold more than they can
-           * deliver — and not one of them says which part of the economy to ask.
-           * So production discovery searched an undifferentiated one: thirty-one
-           * openings across transcription, stock photography, ticket resale,
-           * sneakers and domains, with nothing saying which industries Brain had
-           * looked at or what lived underneath any of them.
-           *
-           * Its own `try`, for the reason the block below has one: a kernel pass
-           * that threw must not stop a sprint settling a need or harvesting what
-           * already ran. It is derived from rows on every tick, so a sprint that
-           * predates it gets a map with nobody pressing anything, and it is
-           * bounded by how many questions may be open at once rather than by any
-           * lifetime count — §24's correction, which this kernel does not undo.
-           *
-           * Nothing it creates bypasses anything. A kernel round is a Russell
-           * candidate, and it goes through the archive check, the judgment pass,
-           * the compiler, the approval envelope, the evidence gate and all three
-           * audit roles exactly as a bucket does.
-           */
-          const kernel = await runIndustryKernel(project.id);
-          if (
-            kernel.opened.length > 0 ||
-            kernel.absorbed.nodes.length > 0 ||
-            kernel.absorbed.constraints.length > 0 ||
-            kernel.absorbed.capital.length > 0 ||
-            kernel.absorbed.settled.length > 0
-          ) {
-            report.industryKernel.push({
-              projectId: project.id,
-              opened: kernel.opened.map((one) => ({
-                purpose: one.purpose,
-                roundId: one.roundId,
-                why: one.why,
-              })),
-              subjects: kernel.absorbed.nodes.map((one) => one.id),
-              constraints: kernel.absorbed.constraints.map((one) => one.id),
-              capital: kernel.absorbed.capital.map((one) => one.id),
-              settled: kernel.absorbed.settled.map((one) => one.roundId),
-            });
-          }
-          for (const failure of kernel.failures ?? []) {
-            report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: failure });
-            console.error(`[brain] industry kernel ${project.id}: ${failure}`);
-          }
-        } catch (error) {
-          // Recorded, never swallowed: a silent kernel is how the map stopped growing.
-          const message = error instanceof Error ? error.message : String(error);
-          report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
-          console.error(`[brain] industry kernel ${project.id}: ${message}`);
-        }
-
         if (!shedKernels) try {
           /*
            * And the axis that says who or what actually produces the work.
@@ -2647,6 +2582,47 @@ async function tickOnce(owner: string): Promise<TickReport> {
           await releaseUnworthyResearch(project.id, cashNow());
         } catch {
           /* retried next tick */
+        }
+      }
+    });
+
+    await runPass(report, 'industry-kernels', async () => {
+      // Preserve the ordinary sprint discovery entrance before the industry scan.
+      // A timed-out project pass still returns here, and later ticks skip its
+      // outstanding run without skipping standing discovery.
+      const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+      for (const project of projects) {
+        try {
+          const kernel = await runIndustryKernel(project.id);
+          if (
+            kernel.opened.length > 0 ||
+            kernel.absorbed.nodes.length > 0 ||
+            kernel.absorbed.constraints.length > 0 ||
+            kernel.absorbed.capital.length > 0 ||
+            kernel.absorbed.settled.length > 0
+          ) {
+            report.industryKernel.push({
+              projectId: project.id,
+              opened: kernel.opened.map((one) => ({
+                purpose: one.purpose,
+                roundId: one.roundId,
+                why: one.why,
+              })),
+              subjects: kernel.absorbed.nodes.map((one) => one.id),
+              constraints: kernel.absorbed.constraints.map((one) => one.id),
+              capital: kernel.absorbed.capital.map((one) => one.id),
+              settled: kernel.absorbed.settled.map((one) => one.roundId),
+            });
+          }
+          for (const failure of kernel.failures ?? []) {
+            report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: failure });
+            console.error(`[brain] industry kernel ${project.id}: ${failure}`);
+          }
+        } catch (error) {
+          // Recorded, never swallowed: a silent kernel is how the map stopped growing.
+          const message = error instanceof Error ? error.message : String(error);
+          report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
+          console.error(`[brain] industry kernel ${project.id}: ${message}`);
         }
       }
     });
