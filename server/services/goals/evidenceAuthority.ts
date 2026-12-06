@@ -30,7 +30,7 @@
  * it never sets a reading's verdict. Lowering these thresholds to clear
  * NEEDS_EVIDENCE would lower an evidence bar, and is refused by the same
  * objective. The plan-ready refusal of a challenge REFUSE
- * (`planReady.challengeRefusal`) guards a different failure class, an ACCEPTED
+ * (`plan.challengeRefusal`, judged in `gateIntegrity`) guards a different failure class, an ACCEPTED
  * reading announced beside a refusal, and is not a fix for the stuck readings.
  */
 

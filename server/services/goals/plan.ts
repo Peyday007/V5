@@ -6529,6 +6529,65 @@ export function refuseForCommittee(acceptance: PlanAcceptance, committee: Pick<C
   return { ...storableAcceptance(refused), verdict: verdictOf(refused) };
 }
 
+const challengeSetKey = (ids: readonly string[]): string => [...ids].sort().join(',');
+
+/**
+ * Why the engine's own challenge stops this plan, or null when it does not. Pure.
+ *
+ * A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge that could not run
+ * (CHALLENGE_FAILED) is not a pass. `applyChallengeToAssurance` withdraws only a claim of at least 90%, so a goal
+ * whose acceptance needs no such claim could be ACCEPTED beside a refusal. `gateIntegrity` reads this and takes the
+ * acceptance away, so the reading is stored, and read by every consumer, as not finalized (review F1).
+ *
+ * Only the assurance computed on the accepted combination itself is judged: the priced search's when `pricedBest`
+ * was accepted, the best combination's when `best` was. An acceptance on this Brain's measured record (or the target
+ * already met) holds the chosen strategy's openings, which need not be either combination, and a REFUSE about
+ * another combination says nothing about it (review F5). The report names each blocking finding's assumption and the
+ * evidence that would test it.
+ */
+export function challengeRefusal(reading: Pick<PlanReading, 'portfolio' | 'acceptance'>): string | null {
+  const pf = reading.portfolio;
+  if (!pf) return null;
+  const accepted = challengeSetKey(reading.acceptance.accepted?.opportunityIds ?? []);
+  const isAccepted = (combination: { members: { opportunityId: string }[] } | null | undefined) =>
+    !!combination && challengeSetKey(combination.members.map((m) => m.opportunityId)) === accepted;
+  const judged = [isAccepted(pf.pricedBest) ? pf.pricedAssurance : null, isAccepted(pf.best) ? pf.assurance : null];
+  for (const assurance of judged) {
+    const challenge = assurance?.challenge;
+    if (!challenge || (challenge.verdict !== 'REFUSE' && challenge.verdict !== 'CHALLENGE_FAILED')) continue;
+    // The missing evidence leads, so a reader that shows only the sentence's head still names what would settle it.
+    const missing = (challenge.findings ?? [])
+      .filter((f) => f.severity === 'BLOCKING')
+      .slice(0, 4)
+      .map((f) => `${f.test} (tests: ${f.assumption})`);
+    const research = (challenge.researchNeeds ?? []).slice(0, 4);
+    return [
+      `the plan challenge said ${challenge.verdict}${challenge.verdict === 'CHALLENGE_FAILED' && challenge.error ? ` (${challenge.error.slice(0, 160)})` : ''}`,
+      missing.length ? `missing evidence: ${missing.join('; ')}` : '',
+      research.length ? `research owed: ${research.join('; ')}` : '',
+      'the plan is not finalized',
+    ].filter(Boolean).join('. ').slice(0, 800);
+  }
+  return null;
+}
+
+/**
+ * An acceptance refused by the engine's own plan challenge (`challengeRefusal`): a candidate at most, the
+ * challenge's report first among the shortfalls, and never a probability or an accepted plan. Pure.
+ */
+export function refuseForChallenge(acceptance: PlanAcceptance, refusal: string | null): PlanAcceptance {
+  if (!refusal || acceptance.status !== 'ACCEPTED') return acceptance;
+  const refused: PlanAcceptance = {
+    ...acceptance,
+    status: acceptance.candidate ? 'CANDIDATE_ONLY' : 'NO_CANDIDATE',
+    probability: null,
+    accepted: null,
+    shortfalls: [refusal, ...acceptance.shortfalls],
+    sentence: `Not accepted: ${refusal.slice(0, 400)}.`,
+  };
+  return { ...storableAcceptance(refused), verdict: verdictOf(refused) };
+}
+
 /**
  * The reading with its integrity checked (`reading.integrity`). A reading
  * ACCEPTED with any violation is refused (`refuseForIntegrity`): its verdict
@@ -6547,8 +6606,12 @@ export function gateIntegrity(
   // specialists' recorded review (`committeeContextOf`); it can only take an acceptance away.
   const committee = committeeOf(reading, committeeContext);
   const committeeRefuses = reading.acceptance.status === 'ACCEPTED' && reading.acceptance.probability?.basis !== 'TARGET_MET' && committee.blocks;
-  if (reading.acceptance.status !== 'ACCEPTED' || (violations.length === 0 && !committeeRefuses)) return { ...reading, integrity: violations, committee };
-  const acceptance = violations.length > 0 ? refuseForIntegrity(reading.acceptance, violations) : refuseForCommittee(reading.acceptance, committee);
+  // The engine's own challenge (`challengeRefusal`): a REFUSE or a challenge that could not run takes the acceptance away here,
+  // where the reading is stored, never only where the owner would be told (review F1).
+  const challenged = reading.acceptance.status === 'ACCEPTED' ? challengeRefusal(reading) : null;
+  if (reading.acceptance.status !== 'ACCEPTED' || (violations.length === 0 && !committeeRefuses && !challenged)) return { ...reading, integrity: violations, committee };
+  const acceptance =
+    violations.length > 0 ? refuseForIntegrity(reading.acceptance, violations) : challenged ? refuseForChallenge(reading.acceptance, challenged) : refuseForCommittee(reading.acceptance, committee);
   const again = recompose(acceptance);
   return {
     ...reading,

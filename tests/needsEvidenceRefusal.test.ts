@@ -13,12 +13,22 @@
  * ACCEPTED acceptance beside a REFUSE, and `notifyPlanReady` read neither the assurance nor its challenge: it
  * recorded the PLAN_READY notice — the finalized plan — on a conclusion the challenge said cannot stand. The
  * refusal must stop the flow there, name what is missing, and record nothing.
+ *
+ * Review F1: the refusal is judged where the reading's acceptance is (`gateIntegrity`, plan.ts), not only where the
+ * owner would be told, so the reading itself is stored NEEDS_EVIDENCE with no accepted plan and every consumer that
+ * reads `acceptance.status === 'ACCEPTED'` sees it as not finalized. Every reading below goes through that gate first,
+ * as `readGoalPlan` does on production.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { recordEvent } from '../server/repos/events.ts';
 import { createWorkstream } from '../server/repos/register.ts';
-import type { PlanReading } from '../server/services/goals/plan.ts';
+import { challengeRefusal, gateIntegrity, type PlanReading } from '../server/services/goals/plan.ts';
+
+/** The reading as `readGoalPlan` stores it: through the integrity gate, its composed fields kept as they are. */
+function gated(r: PlanReading): PlanReading {
+  return gateIntegrity(r, () => ({ timelines: r.timelines, objective: r.objective, planSet: r.planSet, continuation: r.continuation }));
+}
 
 describe('a REFUSE from the plan challenge ends the plan-ready flow with a missing-evidence report', () => {
   let projectId = '';
@@ -59,6 +69,7 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
       },
       sales: [{ opportunityId: ids[0]!, title: 'Offer 1', potentialReach: 7000, test: { link: 'CONVERSION', test: 'Send the offer to the verified buyers', by: 'BRAIN', blocker: null } }],
       nextTest: null,
+      steps: [],
       target: { metric: 'COLLECTED_REVENUE', metricLabel: 'collected revenue', currency: 'USD', projectId, targetCents: 1_000_000, achievedCents: 0, remainingCents: 1_000_000, achieved: false, daysLeft: 30, capitalCeilingCents: 300_000 },
     } as unknown as PlanReading;
   }
@@ -121,7 +132,15 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
     it(`refuses on the challenge's REFUSE (${where}), names the missing evidence, and records no notice`, async () => {
       const { notifyPlanReady, planReadyKey } = await import('../server/services/goals/planReady.ts');
       const { readOwnerNotice } = await import('../server/services/ownerNotices.ts');
-      const result = await notifyPlanReady(goalId, reading(refused, where));
+      const stored = gated(reading(refused, where));
+      // The reading itself is not finalized: no accepted plan, no probability, not RECOMMENDABLE (review F1).
+      expect(stored.acceptance.status).not.toBe('ACCEPTED');
+      expect(stored.acceptance.accepted).toBeNull();
+      expect(stored.acceptance.probability).toBeNull();
+      expect(stored.verdict).toBe('NEEDS_EVIDENCE');
+      expect(stored.acceptance.shortfalls[0]).toContain('a reply rate measured on this offer’s own verified list');
+      expect(stored.summary).toMatch(/^Not accepted: the plan challenge said REFUSE/);
+      const result = await notifyPlanReady(goalId, stored);
       expect(result.status).toBe('NOT_READY');
       expect(result.detail).toMatch(/REFUSE/);
       expect(result.detail).toContain('a reply rate measured on this offer’s own verified list');
@@ -131,7 +150,11 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
 
   it('a challenge that could not run is not a pass either', async () => {
     const { notifyPlanReady } = await import('../server/services/goals/planReady.ts');
-    const result = await notifyPlanReady(goalId, reading({ verdict: 'CHALLENGE_FAILED', findings: [], improvements: [], researchNeeds: [], error: 'timeout' }));
+    const stored = gated(reading({ verdict: 'CHALLENGE_FAILED', findings: [], improvements: [], researchNeeds: [], error: 'timeout' }));
+    expect(stored.acceptance.status).not.toBe('ACCEPTED');
+    expect(stored.verdict).toBe('NEEDS_EVIDENCE');
+    expect(stored.acceptance.shortfalls[0]).toMatch(/plan challenge said CHALLENGE_FAILED \(timeout\)/);
+    const result = await notifyPlanReady(goalId, stored);
     expect(result.status).toBe('NOT_READY');
     expect(result.detail).toMatch(/CHALLENGE_FAILED/);
   });
@@ -151,6 +174,9 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
         accepted: { label: 'Agency referrals on the measured record', opportunityIds: ['opp_3'] },
       },
     } as unknown as PlanReading;
+    // The gate does not refuse it for the challenge (this fixture's committee may still refuse it on its own grounds).
+    expect(challengeRefusal(measured)).toBeNull();
+    expect(gated(measured).acceptance.shortfalls.join(' ')).not.toMatch(/plan challenge/);
     const result = await notifyPlanReady(goalId, measured);
     expect(result.status).toBe('RECORDED');
     expect(await readOwnerNoticeFor(planReadyKey(goalId, ['opp_3']))).not.toBeNull();
@@ -163,14 +189,22 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
       ...base,
       acceptance: { ...base.acceptance, probability: { value: 0.93, lowerBound: 0.91, basis: 'MEASURED_RECORD', sample: 40, note: 'accepted plans like it' } },
     } as unknown as PlanReading;
-    const result = await notifyPlanReady(goalId, measured);
+    const stored = gated(measured);
+    expect(stored.acceptance.status).not.toBe('ACCEPTED');
+    expect(stored.acceptance.shortfalls[0]).toMatch(/plan challenge said REFUSE/);
+    const result = await notifyPlanReady(goalId, stored);
     expect(result.status).toBe('NOT_READY');
     expect(result.detail).toMatch(/REFUSE/);
   });
 
   it('the same plan without a refusal still qualifies: the gate adds a refusal, it lowers no bar', async () => {
     const { notifyPlanReady } = await import('../server/services/goals/planReady.ts');
-    const result = await notifyPlanReady(goalId, reading({ verdict: 'PASS', findings: [], improvements: [], researchNeeds: [] }));
+    const passed = reading({ verdict: 'PASS', findings: [], improvements: [], researchNeeds: [] });
+    expect(challengeRefusal(passed)).toBeNull();
+    // Whatever else refuses this fixture (its committee reads no evidence record), the challenge is not among the reasons.
+    expect(gated(passed).acceptance.shortfalls.join(' ')).not.toMatch(/plan challenge/);
+    // And the notifier holds no second challenge check of its own: an ACCEPTED reading it is handed still qualifies.
+    const result = await notifyPlanReady(goalId, passed);
     expect(result.status).toBe('RECORDED');
   });
 
@@ -189,7 +223,7 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
         sentence: 'Not accepted: the reply rate of opp_1 is not measured on its own list.',
       },
     } as unknown as PlanReading;
-    const result = await notifyPlanReady(goalId, stuck);
+    const result = await notifyPlanReady(goalId, gated(stuck));
     expect(result.status).toBe('NOT_READY');
     expect(result.detail).toContain('CANDIDATE_ONLY');
     expect(result.detail).toContain('the reply rate of opp_1 is not measured on its own list');

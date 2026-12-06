@@ -170,47 +170,6 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
 }
 
 /**
- * Why the engine's own challenge stops this plan, or null when it does not. This guards one failure class: an
- * ACCEPTED reading announced as ready beside the challenge's refusal. It was added under OPERATOR:CAPABILITY_BELOW_TARGET:
- * b584478dc470a6b5 but is not that deficiency's cause or fix: those readings were NEEDS_EVIDENCE, which the cheap
- * refusal in `notifyPlanReady` already stops before this is read, so this neither creates nor clears them. A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge
- * that could not run is not a pass. `applyChallengeToAssurance` withdraws only a claim of at least 90%, so a goal
- * whose acceptance needs no such claim could be ACCEPTED beside a refusal, and nothing here read it. The assurance
- * judged is only one computed on the accepted combination: the priced search's when `pricedBest` was accepted, the
- * best combination's when `best` was; neither when the acceptance holds some other set (a measured-record acceptance).
- * The report names each blocking finding's assumption and the evidence that would test it.
- */
-export function challengeRefusal(reading: Pick<PlanReading, 'portfolio' | 'acceptance'>): string | null {
-  const pf = reading.portfolio;
-  if (!pf) return null;
-  const accepted = setKey(reading.acceptance.accepted?.opportunityIds ?? []);
-  /*
-   * Only the assurance computed on the accepted combination itself is judged: the best combination's for `best`, the
-   * priced search's for `pricedBest`. An acceptance on this Brain's measured record (or the target already met) holds
-   * the chosen strategy's openings, which need not be either combination, and a REFUSE about another combination says
-   * nothing about it (review F5).
-   */
-  const isAccepted = (combination: { members: { opportunityId: string }[] } | null | undefined) =>
-    !!combination && setKey(combination.members.map((m) => m.opportunityId)) === accepted;
-  const judged = [isAccepted(pf.pricedBest) ? pf.pricedAssurance : null, isAccepted(pf.best) ? pf.assurance : null];
-  for (const assurance of judged) {
-    const challenge = assurance?.challenge;
-    if (!challenge || (challenge.verdict !== 'REFUSE' && challenge.verdict !== 'CHALLENGE_FAILED')) continue;
-    const missing = (challenge.findings ?? [])
-      .filter((f) => f.severity === 'BLOCKING')
-      .slice(0, 4)
-      .map((f) => `${f.assumption} (missing evidence: ${f.test})`);
-    const research = (challenge.researchNeeds ?? []).slice(0, 4);
-    return [
-      `the plan challenge said ${challenge.verdict}${challenge.verdict === 'CHALLENGE_FAILED' && challenge.error ? ` (${challenge.error.slice(0, 160)})` : ''}: the plan is not finalized`,
-      missing.length ? `blocking: ${missing.join('; ')}` : '',
-      research.length ? `research owed: ${research.join('; ')}` : '',
-    ].filter(Boolean).join('. ').slice(0, 800);
-  }
-  return null;
-}
-
-/**
  * Tell the owner once a goal's plan qualifies. Called with the reading just taken by the goal
  * tick, and — without one — the moment the operator commits its ADOPT_PLAN decision, when the
  * reading the tick holds (or a fresh, unpersisted one) is judged.
@@ -229,12 +188,11 @@ export async function notifyPlanReady(goalId: string, given?: PlanReading | null
     }
   }
   if (!reading) return { goalId, status: 'NO_READING', detail: 'no plan reading for this goal' };
-  // The cheap refusal first: nothing short of §95's acceptance is a plan to tell anyone about.
+  // The cheap refusal first: nothing short of §95's acceptance is a plan to tell anyone about. A challenge REFUSE is
+  // already in the acceptance: `gateIntegrity` (plan.ts) takes it away before the reading is stored or read (review F1).
   if (reading.acceptance.status !== 'ACCEPTED' || !reading.acceptance.accepted) {
     return { goalId, status: 'NOT_READY', detail: `the plan is ${reading.acceptance.status}: ${reading.acceptance.sentence.slice(0, 200)}` };
   }
-  const refusal = challengeRefusal(reading);
-  if (refusal) return { goalId, status: 'NOT_READY', detail: refusal };
   const key = planReadyKey(goalId, reading.acceptance.accepted.opportunityIds);
   const { readOwnerNotice, recordOwnerNotice } = await import('../ownerNotices.ts');
   const done = await readOwnerNotice(key);
