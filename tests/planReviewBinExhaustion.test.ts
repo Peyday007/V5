@@ -27,7 +27,7 @@ import { freshProject, teardown } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createBin, getBin, recordBinEvent } from '../server/repos/bins.ts';
 import { enqueueWork } from '../server/repos/workQueue.ts';
-import { reconcileBins } from '../server/services/bins/service.ts';
+import { PLAN_REVIEW_HOLD_CEILING_MS, reconcileBins } from '../server/services/bins/service.ts';
 import { createWorker } from '../server/repos/identity.ts';
 
 const MAX_ATTEMPTS = 6;
@@ -90,12 +90,14 @@ describe('an exhausted PLAN_REVIEW_V1 bin', () => {
     return { binId: bin.id, itemId: item.id };
   }
 
-  async function leaseItem(itemId: string, expiresAt: string): Promise<void> {
+  /** Claimed at `leasedAt` (default: just now) and, by heartbeats, held until `expiresAt`. */
+  async function leaseItem(itemId: string, expiresAt: string, leasedAt: string | null = new Date().toISOString()): Promise<void> {
     const reviewer = await createWorker({ name: 'reviewer-elsewhere', createdByType: 'SYSTEM', createdById: 'test' });
     await getDb().run(
-      `UPDATE work_items SET state = 'LEASED', worker_id = ?, lease_id = ?, lease_expires_at = ?, attempt_count = 1
+      `UPDATE work_items SET state = 'LEASED', worker_id = ?, lease_id = ?, leased_at = ?, heartbeat_at = ?,
+              lease_expires_at = ?, attempt_count = 1
         WHERE id = ?`,
-      [reviewer.id, 'wls_elsewhere', expiresAt, itemId],
+      [reviewer.id, 'wls_elsewhere', leasedAt, leasedAt, expiresAt, itemId],
     );
   }
 
@@ -112,6 +114,35 @@ describe('an exhausted PLAN_REVIEW_V1 bin', () => {
     const after = await getBin(binId);
     expect(after?.state).toBe('READY');
     expect(after?.attemptCount).toBe(MAX_ATTEMPTS); // no ceiling raised
+  });
+
+  it('is escalated, naming the hold, when one claim has been heartbeated past the ceiling without completing (F2)', async () => {
+    const { binId, itemId } = await exhaustedReviewBin();
+    // Claimed long ago and kept alive by heartbeats: the lease is live, the review is not moving.
+    const claimed = new Date(Date.now() - PLAN_REVIEW_HOLD_CEILING_MS - 60_000).toISOString();
+    await leaseItem(itemId, new Date(Date.now() + 10 * 60_000).toISOString(), claimed);
+
+    const report = await reconcileBins(projectId);
+
+    const detail = report.details.find((d) => d.binId === binId);
+    expect(detail?.disposition).toBe('NEEDS_HUMAN');
+    expect(detail?.reason).toContain(
+      `The bin used all ${MAX_ATTEMPTS} attempts without satisfying PLAN_REVIEW_V1 v1. Outstanding: The PLAN_CONTINUE item is not complete`,
+    );
+    expect(detail?.reason).toContain(`item ${itemId} has been held under one claim since ${claimed}`);
+    expect(report.escalated).toBe(1);
+    expect((await getBin(binId))?.state).toBe('NEEDS_HUMAN');
+  });
+
+  it('is still left alone just inside the ceiling', async () => {
+    const { binId, itemId } = await exhaustedReviewBin();
+    const claimed = new Date(Date.now() - PLAN_REVIEW_HOLD_CEILING_MS + 5 * 60_000).toISOString();
+    await leaseItem(itemId, new Date(Date.now() + 10 * 60_000).toISOString(), claimed);
+
+    const report = await reconcileBins(projectId);
+
+    expect(report.details.find((d) => d.binId === binId)?.disposition).toBe('WORK_IN_PROGRESS_ELSEWHERE');
+    expect((await getBin(binId))?.state).toBe('READY');
   });
 
   it('is escalated with the existing reason once that lease has lapsed with nothing completed', async () => {

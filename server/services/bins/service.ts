@@ -85,6 +85,7 @@ import {
   releaseWork,
   getWorkItemRow,
   listWorkItemsForBin,
+  MAX_LEASE_MS,
   type ClaimScope,
 } from '../../repos/workQueue.ts';
 import { evaluateContract, hashUnitValue, researchPacketParkReason, type ContractVerdict } from './contracts.ts';
@@ -1837,6 +1838,17 @@ export interface ReconcileReport {
 /** How long a bin may stay pinned to an out-of-service Routine before the pin is released (a recovery probe settles in minutes). */
 export const STRANDED_PIN_AFTER_MS = 6 * 60 * 60_000;
 
+/**
+ * How long one claim of a plan review's item may keep its exhausted bin out of
+ * a person's queue. A live lease is evidence the review is moving only while
+ * it is young: a holder that heartbeats for ever without completing would
+ * otherwise keep the bin READY and counted healthy indefinitely. Measured from
+ * the claim (`leased_at`, which a heartbeat does not move), and two full lease
+ * terms — a review is minutes of work, so a holder past this is stuck, not
+ * slow. Past it the bin is escalated with the ordinary reason, naming the hold.
+ */
+export const PLAN_REVIEW_HOLD_CEILING_MS = 2 * MAX_LEASE_MS;
+
 export async function reconcileBins(projectId?: string): Promise<ReconcileReport> {
   /*
    * Correct the accounting before judging the bin by it.
@@ -2091,11 +2103,23 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
      * the lease lapses with nothing completed the next pass escalates exactly
      * as before.
      */
+    let overheld: { id: string; workType: string; leasedAt: string | null } | null = null;
     if (full.completionContract === 'PLAN_REVIEW_V1') {
-      const nowIso = new Date().toISOString();
-      const leased = (await listWorkItemsForBin(confinementFor(full))).find(
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const live = (await listWorkItemsForBin(confinementFor(full))).filter(
         (item) => item.state === 'LEASED' && item.leaseExpiresAt !== null && item.leaseExpiresAt > nowIso,
       );
+      /*
+       * Bounded: a lease counts as progress only within PLAN_REVIEW_HOLD_CEILING_MS
+       * of its claim. A claim with no recorded time cannot show it is young, so
+       * it is not taken as progress either.
+       */
+      const leased = live.find(
+        (item) =>
+          item.leasedAt !== null && nowMs - new Date(item.leasedAt).getTime() < PLAN_REVIEW_HOLD_CEILING_MS,
+      );
+      if (!leased && live[0]) overheld = live[0];
       if (leased) {
         report.healthy += 1;
         report.details.push({
@@ -2135,6 +2159,11 @@ export async function reconcileBins(projectId?: string): Promise<ReconcileReport
       (verdict.reasons.length > 0
         ? `Outstanding: ${verdict.reasons.join(' ')}`
         : 'The contract reported no outstanding reason, which is itself worth reading.') +
+      (overheld
+        ? ` Its ${overheld.workType} item ${overheld.id} has been held under one claim since ` +
+          `${overheld.leasedAt ?? 'an unrecorded time'}, past the ${PLAN_REVIEW_HOLD_CEILING_MS / 60_000}-minute ` +
+          'ceiling for a review, without completing.'
+        : '') +
       ' Decide whether to raise its attempt budget, change its manifest, or close it unfinished.';
 
     const escalated = await terminateUnleasedBin(bin.id, bin.leaseGeneration, 'NEEDS_HUMAN', reason);
