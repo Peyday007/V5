@@ -24,8 +24,9 @@
 #
 # The full suite is paid once, on the integrated SHA (postgres-suite.yml on a
 # push to the canonical branch, and Deploy). This runs the selection the change
-# reaches and nothing else — a handful of files, not eight shards — and it has
-# no push trigger at all: `tests/testingWorkflow.test.ts` holds both.
+# reaches and nothing else. Large impacted selections are partitioned across
+# runners so the job limit cannot cancel a healthy but broad selection. This
+# workflow has no push trigger.
 name: Postgres (impacted)
 
 on:
@@ -42,8 +43,32 @@ permissions:
   contents: read
 
 jobs:
+  selection:
+    name: Size the impacted Postgres selection
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.selection.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: selection
+        run: |
+          selection=$(node scripts/test-impacted.mjs --postgres --list --base "origin/$GITHUB_BASE_REF")
+          count=$(awk '/\(postgres\)$/ {n++} END {print n+0}' <<< "$selection")
+          if [ "$count" -gt 24 ]; then
+            echo 'matrix=["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix=["1/1"]' >> "$GITHUB_OUTPUT"
+          fi
+
   impacted:
-    name: The impacted tests that reach the database, against Postgres
+    name: The impacted tests that reach the database, against Postgres (${{ matrix.partition }})
+    needs: selection
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(needs.selection.outputs.matrix) }}
     # The OS the full suite pins, for its OCR reason.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -63,6 +88,8 @@ jobs:
       # the same reviewed script a developer uses (`npm run test:pg`): no sudo,
       # no service container, no credential in this file.
       - name: The selection, against Postgres
+        env:
+          IMPACTED_POSTGRES_PARTITION: ${{ matrix.partition }}
         run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
 
   judgment:
