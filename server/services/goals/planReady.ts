@@ -174,15 +174,23 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
  * b584478dc470a6b5). A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge
  * that could not run is not a pass. `applyChallengeToAssurance` withdraws only a claim of at least 90%, so a goal
  * whose acceptance needs no such claim could be ACCEPTED beside a refusal, and nothing here read it. The assurance
- * judged is the one computed on the accepted combination: the priced search's when that is what was accepted.
+ * judged is only one computed on the accepted combination: the priced search's when `pricedBest` was accepted, the
+ * best combination's when `best` was; neither when the acceptance holds some other set (a measured-record acceptance).
  * The report names each blocking finding's assumption and the evidence that would test it.
  */
 export function challengeRefusal(reading: Pick<PlanReading, 'portfolio' | 'acceptance'>): string | null {
   const pf = reading.portfolio;
   if (!pf) return null;
   const accepted = setKey(reading.acceptance.accepted?.opportunityIds ?? []);
-  const pricedIsAccepted = !!pf.pricedAssurance && !!pf.pricedBest && setKey(pf.pricedBest.members.map((m) => m.opportunityId)) === accepted;
-  const judged = pricedIsAccepted ? [pf.pricedAssurance] : [pf.assurance, pf.pricedAssurance];
+  /*
+   * Only the assurance computed on the accepted combination itself is judged: the best combination's for `best`, the
+   * priced search's for `pricedBest`. An acceptance on this Brain's measured record (or the target already met) holds
+   * the chosen strategy's openings, which need not be either combination, and a REFUSE about another combination says
+   * nothing about it (review F5).
+   */
+  const isAccepted = (combination: { members: { opportunityId: string }[] } | null | undefined) =>
+    !!combination && setKey(combination.members.map((m) => m.opportunityId)) === accepted;
+  const judged = [isAccepted(pf.pricedBest) ? pf.pricedAssurance : null, isAccepted(pf.best) ? pf.assurance : null];
   for (const assurance of judged) {
     const challenge = assurance?.challenge;
     if (!challenge || (challenge.verdict !== 'REFUSE' && challenge.verdict !== 'CHALLENGE_FAILED')) continue;
