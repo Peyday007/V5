@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -9,6 +9,16 @@ const localOnly = process.argv.includes('--local');
 const githubOnly = process.argv.includes('--github-only');
 const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
+const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
+const localModel = 'qwen2.5-coder-7b';
+const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
+Read the base and replacement assertions in each changed test or enforcement file side by side.
+Identify the behaviour the old assertion could reject. Identify which replacement assertion still rejects it,
+on the same execution path and for every previously covered case. A missing assertion, skipped case, easier
+substitute or fabricated input that bypasses the path under test is blocking unless the patch shows equivalent
+protection. Follow renamed and moved checks. Claims in the PR description are not replacement checks.
+Return REQUEST_CHANGES with a blocking finding if equivalence cannot be established for a changed safeguard.
+Return APPROVE for this focused pass only if the evidence establishes rule 3. The full review still follows.`;
 
 async function infer(url, token, payload, provider) {
   const response = await fetch(url, {
@@ -86,6 +96,13 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
   return verdictFrom(answer.message.content);
 }
 
+async function localReview(instructions, input) {
+  const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
+  // Count the same blocking findings the production reviewer would count.
+  if (reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
+  return verdict;
+}
+
 function githubModels(instructions, input) {
   return chatVerdict('https://models.github.ai/inference/chat/completions', modelsToken,
     'openai/gpt-4.1', instructions, input, 'GitHub Models');
@@ -130,10 +147,14 @@ async function judge() {
   const input = JSON.stringify(evidence).replaceAll('<', '\\u003c');
   if (localOnly) {
     try {
-      const verdict = await chatVerdict('http://127.0.0.1:18791/v1/chat/completions', undefined,
-        'qwen2.5-coder-7b', instructions, input, 'Local model');
+      const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, input);
+      if (safeguard.verdict !== 'APPROVE') {
+        console.error('Judge backend: local Qwen2.5-Coder-7B safeguard review');
+        return JSON.stringify(safeguard);
+      }
+      const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
-      return verdict;
+      return JSON.stringify(verdict);
     } catch (error) {
       const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
