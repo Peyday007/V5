@@ -2392,7 +2392,8 @@ async function main(): Promise<void> {
       probe('changed-instructions-reach-work', corrections.length > 0, `${corrections.length} correction(s); latest: ${corrections[0]?.summary ?? 'none'}`);
       // 2. Unfaithful work is blocked: a pass whose stated end is an intermediate milestone, and the refusal binds downstream.
       const before = await passes();
-      const drift = await ro.runResearchFunnel(goal!, new Date(), { purpose: 'Clear the research queue and get the benchmark score up.' });
+      // A deliberate probe: its hold is enforced and kept, but recorded PREVENTED rather than as a software failure to route.
+      const drift = await gate.asDeliberateProbe('research enforce: unfaithful-work-blocked', () => ro.runResearchFunnel(goal!, new Date(), { purpose: 'Clear the research queue and get the benchmark score up.' }));
       const after = await passes();
       probe('unfaithful-work-blocked', !drift.recorded && drift.held?.code === 'OPTIMIZES_MILESTONE', `recorded=${drift.recorded} reason="${drift.reason.slice(0, 220)}"`);
       const [heldEvt] = await workstreamEventsOfKind(goal!, ro.FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 1);
@@ -2437,13 +2438,15 @@ async function main(): Promise<void> {
       const stamped = (await workstreamEventsOfKind(goal!, ro.FUNNEL_EVENT, '1970-01-01T00:00:00.000Z', 10)).map((e) => (e.detail as { intent?: { digest?: string } }).intent?.digest ?? null);
       const current = stamped.filter((d) => d === g!.digest).length;
       probe('objective-preserved-across-processes', current >= 2, `${current} of the last ${stamped.length} passes carry ${g!.digest.slice(0, 12)} (written by this process and by the server's own tick); superseded passes kept=${rep.intent?.supersededPasses ?? '?'}`);
-      // 6. The failure system detected and recorded every hold.
-      // A PREVENTED hold did its job; a DETECTED divergence (the milestone drift) is also investigated and routed by
-      // the failure memory's own `reportFailure` to the owner of the defective interpretation.
+      // 6. The failure system recorded every hold. Each one here was provoked on purpose, so each did its job and is
+      // PREVENTED; the deliberate milestone drift names its probe. None is a DETECTED software failure: a probe must not
+      // commission a repair of the gate for holding what it was built to hold (production 2026-12-02 01:45Z,
+      // FAILURE:wst_09d802f4ca6048e593f7:M-INSTRUCTION-DRIFT:INTENT_REFEREE).
       const events = await listFailureEvents({ sinceIso: started, goalId: goal!, mechanismIds: ['M-INSTRUCTION-DRIFT'], limit: 200 });
       const prevented = events.filter((e) => e.kind === 'PREVENTED').length;
-      const detected = events.filter((e) => e.kind === 'DETECTED').length;
-      probe('failure-memory-detects-and-routes', prevented >= 2 && detected >= 1, `${prevented} PREVENTED and ${detected} DETECTED (investigated and routed) M-INSTRUCTION-DRIFT event(s) on ${goal} since ${started}`);
+      const probeHold = events.find((e) => e.failureCode === 'INTENT_REFEREE' && (e.detail ?? '').startsWith('deliberate probe (research enforce: unfaithful-work-blocked)'));
+      const probeDetected = events.filter((e) => e.kind === 'DETECTED' && (e.detail ?? '').startsWith('deliberate probe')).length;
+      probe('failure-memory-records-holds', prevented >= 2 && probeHold?.kind === 'PREVENTED' && probeDetected === 0, `${prevented} PREVENTED M-INSTRUCTION-DRIFT event(s) on ${goal} since ${started}; the deliberate drift ${probeHold ? `recorded ${probeHold.kind}` : 'not recorded'}; ${probeDetected} probe hold(s) routed as a software failure`);
       const failed = results.filter((r) => !r[1]);
       if (failed.length) fail(`${failed.length} probe(s) failed: ${failed.map((r) => r[0]).join(', ')}`);
       break;
