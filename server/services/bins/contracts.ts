@@ -885,16 +885,21 @@ async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
   const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
   /*
-   * An open item is workable only while a worker can still take it: LEASED (being worked, whatever its count), or
-   * QUEUED under its own attempt ceiling — the rule `claimWork` and `openWorkForSession` already apply. A FAILED item,
-   * or a QUEUED one at its ceiling, can never be claimed again. Answering it "claim it" (RETRY) handed the bin to
+   * An open item is workable only while a worker can still take it: LEASED under a live lease (being worked,
+   * whatever its count), or QUEUED or lease-expired under its own attempt ceiling — the rule `claimWork` already
+   * applies (`CLAIMABLE_SQL`: an expired lease is reclaimable only while `attempt_count < max_attempts`). A FAILED
+   * item, a QUEUED one at its ceiling, or one whose lease lapsed on its last attempt can never be claimed again (the
+   * last waits only for the lease sweeper to write FAILED). Answering it "claim it" (RETRY) handed the bin to
    * activation after activation that could do nothing, until its six attempts were spent and reconcileBins escalated
    * it anyway: 46 of 114 PLAN_REVIEW bins in seven days (2026-12). It is the same decision, named at once and truly.
-   * Read from the rows only, never the clock, so the verdict stays deterministic.
+   * The clock is read once, for the lease, so one evaluation judges every item at the same instant.
    */
-  const unworkable = open.filter(
-    (item) => item.state !== 'LEASED' && (item.state !== 'QUEUED' || item.attemptCount >= item.maxAttempts),
-  );
+  const nowIso = new Date().toISOString();
+  const unworkable = open.filter((item) => {
+    if (item.state === 'LEASED' && item.leaseExpiresAt !== null && item.leaseExpiresAt > nowIso) return false;
+    if (item.state !== 'QUEUED' && item.state !== 'LEASED') return true;
+    return item.attemptCount >= item.maxAttempts;
+  });
   const observed = { items: items.length, open: open.length, unworkable: unworkable.length };
   if (items.length === 0) return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], observed);
   if (open.length && unworkable.length === open.length) {
@@ -902,7 +907,8 @@ async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
       'HUMAN',
       unworkable.map(
         (item) =>
-          `The ${item.workType} item ${item.id} is ${item.state} at ${item.attemptCount}/${item.maxAttempts} attempts, so no ` +
+          `The ${item.workType} item ${item.id} is ${item.state}${item.state === 'LEASED' ? ' under a lapsed lease' : ''} at ` +
+          `${item.attemptCount}/${item.maxAttempts} attempts, so no ` +
           'worker can claim it and further assignments of this bin cannot complete it. Decide whether to re-queue the ' +
           'item with a fresh attempt budget, or close the bin unfinished.',
       ),

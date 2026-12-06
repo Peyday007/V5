@@ -139,6 +139,26 @@ describe('PLAN_REVIEW_V1 and an item no worker can claim', () => {
     expect(verdict.reasons.join(' ')).toMatch(RETRY_SENTENCE);
   });
 
+  it('a LEASED item whose lease lapsed on its last attempt is not answered with "claim it": no worker can reclaim it', async () => {
+    const { bin, itemId } = await reviewBinWith('PLAN_CONTINUE', { state: 'LEASED', attemptCount: 3, maxAttempts: 3 });
+    await getDb().run(`UPDATE work_items SET lease_expires_at = ? WHERE id = ?`, ['2000-01-01T00:00:00.000Z', itemId]);
+    const verdict = await evaluateContract(bin);
+    expect(verdict.satisfied).toBe(false);
+    expect(verdict.disposition).toBe('HUMAN');
+    expect(verdict.reasons.join(' ')).not.toMatch(RETRY_SENTENCE);
+    expect(verdict.reasons.join(' ')).toContain(itemId);
+    expect(verdict.reasons.join(' ')).toContain('lapsed lease');
+    expect(verdict.reasons.join(' ')).toContain('3/3');
+  });
+
+  it('a LEASED item whose lease lapsed with attempts left is still RETRY: the queue reclaims it', async () => {
+    const { bin, itemId } = await reviewBinWith('PLAN_CONTINUE', { state: 'LEASED', attemptCount: 2, maxAttempts: 3 });
+    await getDb().run(`UPDATE work_items SET lease_expires_at = ? WHERE id = ?`, ['2000-01-01T00:00:00.000Z', itemId]);
+    const verdict = await evaluateContract(bin);
+    expect(verdict.disposition).toBe('RETRY');
+    expect(verdict.reasons.join(' ')).toMatch(RETRY_SENTENCE);
+  });
+
   it('no bar is lowered: SUCCEEDED or CANCELLED items alone satisfy it, an unworkable item never does', async () => {
     const done = await reviewBinWith('PLAN_CONTINUE', { state: 'SUCCEEDED', attemptCount: 1, maxAttempts: 3 });
     expect((await evaluateContract(done.bin)).satisfied).toBe(true);
