@@ -76,3 +76,48 @@ describe('a running planning continuation is not read as stopped supervision (EX
     expect(reading.supervision.reason).not.toMatch(/planning continuation/);
   });
 });
+
+/*
+ * The other recorded reason of the same finding, "no dispatch liveness since 2026-12-02T17:26:10.877Z; this instance's
+ * dispatch liveness stopped at 2026-12-02T17:26:10.877Z" (31 occurrences, 07:31 → 17:43Z, none since). Investigated:
+ * not a watchdog defect. `runtime_liveness` is stamped by every dispatch tick, so the reading reports exactly what the
+ * dispatcher did. That day's ticks were stuck (repaired in dispatch/loop.ts). These cases pin the reading as truthful
+ * in both directions, so a later "fix" that silences a real stall, or one that reports a live dispatcher stale, fails.
+ */
+describe('dispatch liveness reads what the dispatcher stamped (EXECUTION:supervision_stale, 2026-12-02 history)', () => {
+  async function stampAgo(instanceId: string, ms: number): Promise<string> {
+    const at = new Date(Date.now() - ms).toISOString();
+    await getDb().run('DELETE FROM runtime_liveness WHERE instance_id = ?', [instanceId]);
+    await getDb().run('INSERT INTO runtime_liveness (instance_id, started_at, alive_at, readings) VALUES (?, ?, ?, ?)', [instanceId, at, at, null]);
+    return at;
+  }
+
+  beforeEach(async () => {
+    await getDb().run('DELETE FROM runtime_liveness');
+  });
+
+  it('reads alive when this instance stamped liveness within the bound', async () => {
+    const { INSTANCE_ID } = await import('../server/services/infra/incidents.ts');
+    await stampAgo(INSTANCE_ID, 30_000);
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.supervision.reason).not.toMatch(/dispatch liveness/);
+  });
+
+  it('reproduces the recorded 2026-12-02 reading when every tick stopped stamping: a true stall, reported as one', async () => {
+    const { INSTANCE_ID } = await import('../server/services/infra/incidents.ts');
+    const at = await stampAgo(INSTANCE_ID, 17 * 60_000);
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.supervision.stale).toBe(true);
+    expect(reading.supervision.reason).toContain(`no dispatch liveness since ${at}`);
+    expect(reading.supervision.reason).toContain(`this instance's dispatch liveness stopped at ${at}`);
+  });
+
+  it('a healthy second instance does not hide this instance stalling', async () => {
+    const { INSTANCE_ID } = await import('../server/services/infra/incidents.ts');
+    const at = await stampAgo(INSTANCE_ID, 17 * 60_000);
+    await stampAgo('proc_other_instance', 30_000);
+    const reading = await executionLifecycle(new Date(), 0);
+    expect(reading.supervision.reason).not.toMatch(/no dispatch liveness since/);
+    expect(reading.supervision.reason).toContain(`this instance's dispatch liveness stopped at ${at}`);
+  });
+});

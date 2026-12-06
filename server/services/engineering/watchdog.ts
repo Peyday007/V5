@@ -763,6 +763,16 @@ export async function executionLifecycle(now = new Date(), ready?: number): Prom
   const dispatchAliveAt = alive?.at ?? null;
   const russellLastRanAt = russell?.at ?? null;
   const lag = (at: string | null) => (at ? now.getTime() - Date.parse(at) : Number.POSITIVE_INFINITY);
+  /*
+   * The dispatch-liveness reading is a true reading, not a lagging signal like the planning continuation below:
+   * `runtime_liveness` is stamped by every dispatch tick (dispatch/loop.ts, `touchLiveness`, at most every 30 s on a
+   * 10 s interval), and a long tick skips rather than stacks, so a lapse past DISPATCH_ALIVE_BOUND_MS means no tick
+   * reached its stamp. Investigated for EXECUTION:supervision_stale ("no dispatch liveness since 2026-12-02T17:26…",
+   * 31 occurrences 07:31 → 17:43Z, none since): it did not reproduce as a watchdog defect. That day's ticks were
+   * stuck behind the coordinator's report-due statements, repaired in dispatch/loop.ts (coordinator supervision runs
+   * only after a tick settles, `superviseCoordinatorFromDispatch`). The reading is pinned in
+   * tests/executionLifecycleSupervision.test.ts and deliberately unchanged here.
+   */
   const problems = [
     lag(dispatchAliveAt) > DISPATCH_ALIVE_BOUND_MS ? `no dispatch liveness since ${dispatchAliveAt ?? 'ever'}` : '',
     own?.at && lag(own.at) > DISPATCH_ALIVE_BOUND_MS ? `this instance's dispatch liveness stopped at ${own.at}` : '',
