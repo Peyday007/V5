@@ -310,6 +310,7 @@ export function ralphState() {
 
 /** Write Ralph's state file: its Stop hook now refuses this session's stops. */
 export function arm(l, body, { renew = false } = {}) {
+  if (process.env.FINISH_JOB_STOP_DRIVER === 'codex') return;
   const prev = ralphState();
   const iteration = renew ? 1 : Number(prev?.match(/^iteration: (\d+)$/m)?.[1] ?? 1);
   fs.mkdirSync(path.dirname(ralphPath()), { recursive: true });
@@ -323,6 +324,7 @@ export function arm(l, body, { renew = false } = {}) {
   );
 }
 export function disarm(l) {
+  if (process.env.FINISH_JOB_STOP_DRIVER === 'codex') return;
   const prev = ralphState();
   if (prev && prev.includes(`session_id: ${l.sessionId}`)) fs.unlinkSync(ralphPath());
 }
@@ -2002,7 +2004,7 @@ function brief(l) {
   const rows = l.lastCheck?.rows ?? l.requirements.map((r) => ({ id: r.id, status: 'open', detail: 'not yet checked' }));
   const text = Object.fromEntries(l.requirements.map((r) => [r.id, r.text]));
   return [
-    `FINISH-THE-JOB LEDGER (${l.status}, ${l.requirements.length} owner requirement(s)) — enforced by \`npm run finish -- check\`; Ralph Loop refuses the stop until it releases it.`,
+    `FINISH-THE-JOB LEDGER (${l.status}, ${l.requirements.length} owner requirement(s)) — enforced by \`npm run finish -- check\`; ${process.env.FINISH_JOB_STOP_DRIVER === 'codex' ? 'the Codex Stop hook' : 'Ralph Loop'} refuses the stop until it releases it.`,
     ...rows.map((r) => `  [${r.status.toUpperCase()}] ${r.id}${text[r.id] ? `: ${short(text[r.id], 90)}` : ''} — ${short(r.detail, 110)}`),
     ...(l.deadline ? [`  DEADLINE ${deadlineState(l).phase}: ${short(deadlineState(l).detail, 300)}`] : []),
   ].join('\n').slice(0, 2800);
@@ -2070,7 +2072,7 @@ function hookUserPrompt(e) {
     return 'FINISH-THE-JOB: the owner cancelled the assignment; the stop is released.';
   }
   if (!isOpen(l)) {
-    if (!isAssignment(prompt)) return '';
+    if (!isAssignment(prompt) && !(process.env.FINISH_JOB_STOP_DRIVER === 'codex' && laterInstruction(prompt))) return '';
     if (l) fs.renameSync(ledgerPath(sid), ledgerPath(`${sid}.${l.createdAt.replace(/\W/g, '')}`));
     l = newLedger(sid, [{ at: new Date().toISOString(), text: prompt }]);
     const named = deadlineIn(prompt);
@@ -2246,7 +2248,7 @@ function args(argv) {
 
 function currentSid(flags) {
   if (flags.session) return flags.session;
-  if (process.env.CLAUDE_CODE_SESSION_ID) return process.env.CLAUDE_CODE_SESSION_ID;
+  if (process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID) return process.env.CLAUDE_CODE_SESSION_ID || process.env.CODEX_THREAD_ID;
   const dir = path.join(root(), LEDGER_DIR);
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /^[^.]+\.json$/.test(f)) : [];
   files.sort((a, b) => fs.statSync(path.join(dir, b)).mtimeMs - fs.statSync(path.join(dir, a)).mtimeMs);

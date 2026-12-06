@@ -146,29 +146,21 @@ function refuse(message) {
   process.exit(2);
 }
 
-function main() {
-  // The canonical branch's policy, when this branch did not change it (canonical.mjs).
-  const local = delegateToCanonical('engineering-guard.mjs', { readStdin: true });
-  let event;
-  try {
-    event = JSON.parse(local?.stdin ?? readFileSync(0, 'utf8'));
-  } catch {
-    process.exit(0);
-  }
+export function engineeringRefusal(event) {
   const tool = event.tool_name ?? '';
   const input = event.tool_input ?? {};
 
   if (tool === 'Bash') {
     const command = String(input.command ?? '');
-    if (/BRAIN_FULL_GATE=1/.test(command)) process.exit(0);
+    if (/BRAIN_FULL_GATE=1/.test(command)) return '';
     // Each segment of a compound command is judged on its own.
     for (const segment of command.split(/&&|\|\||;|\||\n/)) {
       if (isFullSuite(segment)) {
-        refuse(
+        return (
           'ENGINEERING POLICY (rule 3): a full suite on an intermediate commit is refused. Run ' +
             '`npm run typecheck && npm run test:impacted` (or `npx vitest run <files>`), or ask ' +
             '`npm run engineering -- policy --paths <changed>` / brain_test_policy. If this is the ' +
-            'release SHA and it has no valid full-gate PASS, prefix the command with BRAIN_FULL_GATE=1.',
+            'release SHA and it has no valid full-gate PASS, prefix the command with BRAIN_FULL_GATE=1.'
         );
       }
     }
@@ -178,15 +170,28 @@ function main() {
     const minutes = Number(input.delay_minutes ?? 0);
     const message = String(input.message ?? '');
     if (minutes > 0 && minutes < 45 && !/NOT_OBSERVABLE/.test(message)) {
-      refuse(
+      return (
         'ENGINEERING POLICY (rule 4): do not schedule a check-in for something you can watch. Run it in ' +
           'the background and react when it ends, or poll it directly. If it genuinely cannot be ' +
-          'observed from here, include NOT_OBSERVABLE in the message.',
+          'observed from here, include NOT_OBSERVABLE in the message.'
       );
     }
   }
 
-  process.exit(0);
+  return '';
+}
+
+function main() {
+  // The canonical branch's policy, when this branch did not change it (canonical.mjs).
+  const local = delegateToCanonical('engineering-guard.mjs', { readStdin: true });
+  let event;
+  try {
+    event = JSON.parse(local?.stdin ?? readFileSync(0, 'utf8'));
+  } catch {
+    process.exit(0);
+  }
+  const refusal = engineeringRefusal(event);
+  if (refusal) refuse(refusal);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
