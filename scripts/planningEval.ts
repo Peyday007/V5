@@ -251,6 +251,18 @@ async function read(): Promise<void> {
     // reading too, as `readGoalPlanSummary` does, or an evaluation reports "no plan" for a goal that has one.
     const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
     const objectiveReading = goal.target ? null : await latestObjectiveReading(goal.id).catch((error: unknown) => ({ error: String((error as Error)?.message ?? error) }));
+    if (!goal.target) {
+      if (!objectiveReading || !('id' in objectiveReading)) {
+        console.log(`EVAL_OBJECTIVE ${kase} ${objectiveReading?.error ?? 'no stored reading'}`);
+      } else {
+        const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
+        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, error: objectiveReading.error })}`);
+        const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
+        for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
+          console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
+        }
+      }
+    }
     const out = {
       project: project.id, goal: goal.id, objective: goal.intent || goal.title, resources: goal.target?.resources ?? null, limits: goal.target ? { capitalCeilingCents: goal.target.capitalCeilingCents, hoursCeiling: goal.target.hoursCeiling } : null, createdAt: goal.createdAt, readMs: Date.now() - started,
       error: reading && 'error' in reading ? reading.error : null,
