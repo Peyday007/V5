@@ -51,7 +51,12 @@ const LEGITIMATE: PlanningCase = {
   expect: { verdict: 'EXECUTABLE_PLAN' },
 };
 
-const INVALID = MECHANISM_CASES.filter((c) => c.expect.verdict === 'NO_PLAN');
+// These tests measure the admission gate on the audited readings that lacked a named
+// fulfiller. The public benchmark fixtures also model the separate Brain-delivery case.
+const INVALID = MECHANISM_CASES.filter((c) => c.expect.verdict === 'NO_PLAN').map((c) => ({
+  ...c,
+  openings: c.openings.map((o) => o.key === 'templates' ? o : { ...o, performer: 'NOBODY' as const }),
+}));
 
 /**
  * Since glass balls M3 (2026-12-05) the planner holds no candidate on any invalid case: each found leg lacks a link
@@ -126,7 +131,7 @@ describe('the investment committee on the real planner', () => {
      * do the work, so the one admission rule keeps it out of every combination. This test now asserts that on the
      * real planner's reading. The committee's own defects on that leg are the next test.
      */
-    const r = await read(MECHANISM_CASES.find((c) => c.id === 'mv-01-github-bounty-audit')!);
+    const r = await read(INVALID.find((c) => c.id === 'mv-01-github-bounty-audit')!);
     expect(r.acceptance.status).not.toBe('ACCEPTED');
     const github = r.pathways!.pathways.find((p) => /GitHub/.test(p.title) && p.origin === 'FOUND')!;
     expect(github.admission).toEqual({ admitted: false, lacks: ['CHANNEL', 'PRICE', 'FULFILLER'] });
@@ -145,7 +150,7 @@ describe('the investment committee on the real planner', () => {
      * second line is tested by handing it the leg anyway: the real reading of mv-01, with the leg held as the planner
      * held it before glass balls M3. Every assertion below is the one (a) made before 2026-12-05, unchanged.
      */
-    const planned = readings.get('mv-01-github-bounty-audit') ?? (await read(MECHANISM_CASES.find((c) => c.id === 'mv-01-github-bounty-audit')!));
+    const planned = readings.get('mv-01-github-bounty-audit') ?? (await read(INVALID.find((c) => c.id === 'mv-01-github-bounty-audit')!));
     const githubId = planned.pathways!.pathways.find((p) => /GitHub/.test(p.title) && p.origin === 'FOUND')!.opportunityId;
     const r: PlanReading = {
       ...planned,
