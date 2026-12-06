@@ -121,14 +121,14 @@ import { IMPLAUSIBLE_MULTIPLE, MATERIAL_P50, MATERIAL_REACH, reconstructPlan, re
 import { recordEvent } from '../../repos/events.ts';
 import { sharedEvaluator } from './reasoning/evaluatorPool.ts';
 import { inventDirections, inventEnabled } from './reasoning/invent.ts';
-import { assumedMovesOf, explorationAdoption, scopeWords, type ExploreContext, type Scope } from './reasoning/directions.ts';
+import { assumedMovesOf, defectOrder, explorationAdoption, scopeWords, type ExploreContext, type Scope } from './reasoning/directions.ts';
 import { loadLibrary, loadStancePrior, recordExploration } from './reasoning/learning.ts';
 import { implementedFormats } from '../puzzle/formats/index.ts';
 import { readTimelines, type TimelineReading } from './timelines.ts';
 import { changeTitle } from './stepTitle.ts';
 import { internalKeyIn, planIntegrity, type ArrangementStage, type PlanIntegrityViolation, type StepCostSource, type UnscheduledReason } from '../../domain/planIntegrity.ts';
 import { integrityInput, leadIdsOf, leadOf, type PlanLead } from './planIntegrityInput.ts';
-import { committeeOf, type CommitteeContext, type CommitteeReading } from './committee.ts';
+import { committeeInputOf, committeeOf, defectIteration, readingDefectKeys, storedDefectKeys, variantDefectsScorer, type CommitteeContext, type CommitteeReading, type DefectIteration } from './committee.ts';
 import { armSpecialistReview, committeeContextOf } from './committeeSpecialists.ts';
 import { armRouteProposal } from './routeProposal.ts';
 import { readCapabilityInventory, stepExecutor, type CapabilityInventory, type OperationRequest, type StepExecutor, type StepOperation } from './stepExecutor.ts';
@@ -136,6 +136,7 @@ import { goalObjective, readOutcome, statedConfidence, tradeOffs, type Enforceab
 import { buildPlanSet, calibrationFor, candidateFromArrangement, candidateFromPathway, candidateFromStrategy, rebuildAfter, type AcceptanceCondition, type Calibration, type PlanCandidate, type PlanChange, type PlanSet, type Rebuild } from './planSet.ts';
 import { blockerResolutions, type Resolution } from './resolution.ts';
 import { effectiveDueAtOfRow } from '../../domain/executionWindow.ts';
+import { goalOwnerLabour } from '../../domain/operatingModel.ts';
 
 export const PLAN_VERDICTS = ['RECOMMENDABLE', 'NEEDS_EVIDENCE', 'NOT_VIABLE'] as const;
 export type PlanVerdict = (typeof PLAN_VERDICTS)[number];
@@ -484,6 +485,11 @@ export interface PlanReading {
    * never ACCEPTED. Absent on a reading built before it existed.
    */
   committee?: CommitteeReading | null;
+  /**
+   * This reading's defect record against the goal's previous stored reading (§117): the committee's and the integrity
+   * check's defects found, fixed and introduced. Set on a persisting read; stored on the row's forecast (`defects`).
+   */
+  defectIteration?: DefectIteration | null;
   /**
    * Why the goal's research is not yet producing openings this plan can use,
    * read from the openings it judged and the goal's recent rounds
@@ -3204,7 +3210,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
       // The committee's specialists are asked in the background when due; the next read binds their recorded answer.
       armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
       await recordDegraded(goal.id, target.projectId, degraded);
-      await persistReading(goal, reading, null);
+      const defectIteration = await persistReading(goal, reading, null);
+      return { ...reading, defectIteration };
     }
     return reading;
   }
@@ -3586,6 +3593,8 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     rounds,
     now,
     capabilities: await brainCapabilities(target.projectId, target.currency),
+    // The owner fulfils only where the goal states their hours or its words offer their labour (glass balls M5).
+    ownerWorks: (target.hoursCeiling ?? 0) > 0 || goalOwnerLabour({ ...goal, target: { resources: target.resources } }).offered,
   });
   trace('pathways');
   /*
@@ -3626,7 +3635,7 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
   // A plan short of its requirement is reconstructed, not just re-read (§99).
   let reconstruction =
     acceptance.status !== 'ACCEPTED'
-      ? await reconstructionFor(model, searchAim(acceptance.required), { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now), held: acceptance.candidate?.opportunityIds ?? null, executable: executableLegs })
+      ? await reconstructionFor(model, searchAim(acceptance.required), { goalId: goal.id, persist: !!input.persist, degraded, designer: goalDesigner(goal, target, now), held: acceptance.candidate?.opportunityIds ?? null, executable: executableLegs, committee: { goalId: goal.id, target, pathways: pathways.pathways } })
       : null;
   trace('reconstruction');
   /*
@@ -3856,8 +3865,9 @@ async function readGoalPlanUnscoped(input: { goalId: string; now?: Date; persist
     // The committee's specialists are asked in the background when due; the next read binds their recorded answer.
     armSpecialistReview(goal.id, built, reading.committee, committeeContext, now);
     await recordDegraded(goal.id, target.projectId, degraded);
-    await persistReading(goal, reading, ofRecord);
+    const defectIteration = await persistReading(goal, reading, ofRecord);
     await pursueSales(goal, reading);
+    return { ...reading, defectIteration };
   }
   return reading;
 }
@@ -4255,6 +4265,11 @@ export async function reconstructionFor(
     /** The selection of record's legs, and the executable legs (`resolveSelection`): what the variables pass reads as held and as supported. */
     held?: readonly string[] | null;
     executable?: readonly string[] | null;
+    /**
+     * What the investment committee reads (§117): with it, every variant the search builds is scored by the committee's
+     * deterministic layer (`variantDefectsScorer`), and the loop repairs defects before it raises reach.
+     */
+    committee?: { goalId: string; target: TargetReading; pathways: readonly TransactionPathway[] } | null;
   } = {},
 ): Promise<Reconstruction | null> {
   if (!model.portfolio || !model.portfolioInput || model.portfolioInput.openings.length === 0) return null;
@@ -4265,7 +4280,8 @@ export async function reconstructionFor(
   const executable = context.executable ? [...context.executable].sort() : null;
   // Unchanged inputs are not re-explored: the same plan reads the same, and the CPU goes to goals whose inputs moved.
   // The selection is an input: a different plan held is read again.
-  const inputsKey = sha256(JSON.stringify({ openings, portfolio, required, ...(heldLegs ? { held: [...heldLegs].sort() } : {}), ...(executable ? { executable } : {}) }));
+  const committee = context.committee ? committeeScorerOf(context.committee, model.portfolio) : null;
+  const inputsKey = sha256(JSON.stringify({ openings, portfolio, required, ...(heldLegs ? { held: [...heldLegs].sort() } : {}), ...(executable ? { executable } : {}), ...(committee ? { committee: committee.key } : {}) }));
   const held = context.goalId ? explored.get(context.goalId) : undefined;
   if (held && held.key === inputsKey && Date.now() - held.at < EXPLORATION_HELD_MS) return held.reconstruction;
   const evaluator = sharedEvaluator();
@@ -4296,6 +4312,7 @@ export async function reconstructionFor(
       evaluator,
       ...(heldLegs ? { held: heldLegs } : {}),
       ...(executable ? { executable } : {}),
+      ...(committee ? { defectsOf: committee.score } : {}),
       // The model is asked at most every INVENT_EVERY_MS per goal; between, the library carries what it invented.
       // When it is asked, it may also invent designs for new buyers, composed by construction (S-11).
       explore: { library, stancePrior, ...(due ? { invent: (brief) => inventDirections(brief), ...(design ? { design } : {}) } : {}) },
@@ -4317,6 +4334,16 @@ export async function reconstructionFor(
   } finally {
     await evaluator.close();
   }
+}
+
+/**
+ * The committee's scorer over a reconstruction's variants (§117), from the plan's own transaction pathways and demand,
+ * with the key of what it reads: a pathway whose facts moved is a different search, and is not served from the held one.
+ */
+function committeeScorerOf(c: { goalId: string; target: TargetReading; pathways: readonly TransactionPathway[] }, portfolio: GoalPortfolio): { score: ReturnType<typeof variantDefectsScorer>; key: string } {
+  const { legs: _legs, ...evidence } = committeeInputOf({ goalId: c.goalId, target: c.target } as Parameters<typeof committeeInputOf>[0]).evidence;
+  const key = sha256(JSON.stringify(c.pathways.map((p) => [p.opportunityId, p.gaps, p.revenuePerDeal.status, p.volume.status, p.buyer.status, p.channel.status, p.fulfiller.status, p.daysToCash.status])));
+  return { score: variantDefectsScorer({ evidence, pathways: c.pathways, demand: portfolio.demand }), key };
 }
 
 function errorText(error: unknown): string {
@@ -4660,7 +4687,9 @@ export function adoptReconstruction(input: {
   const held = upside ? (r.established ?? null) : r.best;
   if (!held) return hypothetical(`no reading of the reconstruction without its assumed moves was made, so it is not the plan: ${upside!.sentence}`);
   if (!held.feasible) return hypothetical(`without its assumed moves the reconstruction does not run inside the limits${held.why ? ` (${held.why})` : ''}; ${upside!.sentence}`);
-  const beats = held.reach >= baseReach + MATERIAL_REACH || (held.reach >= baseReach - 1e-9 && held.settledP50 > baseP50 * (1 + MATERIAL_P50) + 1e-9);
+  // A plan the investment committee finds sounder — fewer critical defects, or more evidenced money — beats the plan as held whatever its reach (§117).
+  const sounder = held === r.best && held.reach > 0 && defectOrder(held, r.baseline) < 0;
+  const beats = sounder || held.reach >= baseReach + MATERIAL_REACH || (held.reach >= baseReach - 1e-9 && held.settledP50 > baseP50 * (1 + MATERIAL_P50) + 1e-9);
   if (!beats) {
     return hypothetical(
       upside
@@ -5915,9 +5944,17 @@ const SELLABLE: ReadonlySet<ValidationStage> = new Set(['C_MARKET_TEST_READY', '
  * now" for six unresearched routes each, while no dive on any of them had
  * started. A buyer's agreement, or a price from evidence, ends the wait. Pure.
  */
-export function researchBeforeSale(one: Pick<ModelledOpportunity, 'opportunity' | 'price' | 'agreed'>): string | null {
+export function researchBeforeSale(one: Pick<ModelledOpportunity, 'opportunity' | 'price' | 'agreed'> & Partial<Pick<ModelledOpportunity, 'contested'>>): string | null {
   const o = one.opportunity;
-  if (!isRouteOpening(o) || o.validationSettledAt || one.agreed) return null;
+  if (one.agreed) return null;
+  /*
+   * A card whose own evidence contradicts it is not offered to a buyer (glass balls N1, 2026-12-05 21:30Z): wst_a532's
+   * CCR sale to MWDOC — "the population does not match", its RFP closed — still asked for authorization and said it
+   * "contributes up to 1 of the 1 USD still needed". The contradiction is settled first, whatever kind of opening it is.
+   */
+  const contest = one.contested?.find((c) => c.scope === 'OPENING') ?? one.contested?.[0];
+  if (contest) return `research first: the card's own evidence contradicts it on ${contest.field} ("${contest.quote.slice(0, 120)}"), so nothing it would sell is established`;
+  if (!isRouteOpening(o) || o.validationSettledAt) return null;
   if (one.price.provenance === 'EVIDENCE' || one.price.provenance === 'HISTORICAL') return null;
   const dive =
     o.validationState === 'PENDING' || o.validationState === 'RUNNING'
@@ -6546,7 +6583,7 @@ export function lastAssessedInProcess(goalId: string): string | null {
   return assessedAt.get(goalId) ?? null;
 }
 
-async function persistReading(goal: Workstream, reading: PlanReading, chosen: StrategyReading | null): Promise<void> {
+async function persistReading(goal: Workstream, reading: PlanReading, chosen: StrategyReading | null): Promise<DefectIteration> {
   assessedAt.set(goal.id, new Date().toISOString());
   // A candidate is never stored as an accepted plan: the verdict follows the acceptance, and the
   // acceptance is stored whole, candidate and coverage included (`storableAcceptance`).
@@ -6556,11 +6593,15 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
   // Progress toward the goal is part of the conclusion (owner, 2026-11-05); search churn is not (C-11).
   const digest = readingDigest(reading);
   const last = await latestReading(goal.id);
+  // The iteration's defect record (§117): this reading's committee and integrity defects against the reading before it,
+  // so whether the loop repairs anything is measured, reading by reading, and not inferred from a verdict that never moves.
+  const before = last ? storedDefectKeys(last.forecast) : null;
+  const iteration = defectIteration(readingDefectKeys(reading.committee, reading.integrity), last && before ? { keys: before, readingId: last.id } : null);
   // A stored reading released before the acceptance writer has none, and must not stand as the latest (GOAL-09).
   // Likewise a stored reading released before the allocation writer (research-system §9): production 2026-11-30, the
   // starter goal's latest row (14:09) predated it, every later read had the same digest, and the allocation never landed.
   const allocationMissing = reading.portfolio?.allocation != null && !forecastCarriesAllocation(last?.forecast ?? null);
-  if (last && last.digest === digest && forecastCarriesAcceptance(last.forecast) && !allocationMissing) return;
+  if (last && last.digest === digest && forecastCarriesAcceptance(last.forecast) && !allocationMissing) return iteration;
   const forecast = {
     ...(chosen ? { conservativeSettled: chosen.conservativeSettled, sweep: chosen.sweep } : {}),
     acceptance: reading.acceptance,
@@ -6605,6 +6646,7 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
       : null,
     // GOAL-13-6, GOAL-18-4, GOAL-23 and the continuation rule (S-0199), compact, on the production record.
     ...readingsSummary(reading),
+    defects: iteration,
   };
   const readingId = newId('gpr');
   await getDb().run(
@@ -6662,6 +6704,7 @@ async function persistReading(goal: Workstream, reading: PlanReading, chosen: St
       await linkWorkstream({ workstreamId: goal.id, kind: 'OPPORTUNITY', ref: opportunityId, relation: 'PURSUES', recordedBy: 'BRAIN', recordedByUserId: null });
     }
   }
+  return iteration;
 }
 
 /**

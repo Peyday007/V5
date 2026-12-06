@@ -1713,6 +1713,8 @@ describe('openings read in batches', () => {
       expect(agreements.get(id)).toEqual(await agreementsFor(id));
     }
     expect(facts.get('opp_missing')).toEqual([]);
-    expect(agreements.get(a)!.map((x) => x.deliverable)).toEqual(['Repair the intake form', 'Add a follow-up email']);
+    // Two agreements written in the same millisecond tie on created_at and are ordered by their random id, so
+    // the order between them is not insertion order; the readers' agreement with each other is checked above.
+    expect(agreements.get(a)!.map((x) => x.deliverable).sort()).toEqual(['Add a follow-up email', 'Repair the intake form']);
   });
 });

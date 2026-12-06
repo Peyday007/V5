@@ -44,6 +44,16 @@ export function portfolioNow(): string {
   return nowIso();
 }
 
+/*
+ * A text column that holds a placeholder states nothing (glass balls N5, wst_a532 cop_85178): a channel written as the
+ * word "null" read as a channel, so the opening showed "gaps none" and READY with no way to reach its buyer. Every reader
+ * of the card's text reads it here, so the placeholder is read as the absence it is, once, at the source.
+ */
+const PLACEHOLDER = /^\s*(?:null|undefined|none|n\/?a|tbd|tbc|unknown|\?+|-+|—|\[?unknown\]?|\?\s*—\s*\[unknown\])\s*\.?\s*$/i;
+function stated(text: string | null): string | null {
+  return text !== null && PLACEHOLDER.test(text) ? null : text;
+}
+
 function mapOpportunity(row: CashOpportunityRow): CashOpportunity {
   return {
     id: row.id,
@@ -68,16 +78,16 @@ function mapOpportunity(row: CashOpportunityRow): CashOpportunity {
     validationSettledAt: row.validation_settled_at ?? null,
     validationRounds: row.validation_rounds ?? (row.validation_state ? 1 : 0),
     opportunitySignal: isOpportunitySignal(row.opportunity_signal) ? row.opportunity_signal : null,
-    payer: row.payer,
-    reachableChannel: row.reachable_channel,
-    buyingSignal: row.buying_signal,
+    payer: stated(row.payer),
+    reachableChannel: stated(row.reachable_channel),
+    buyingSignal: stated(row.buying_signal),
     signalObservedAt: row.signal_observed_at,
-    offerScope: row.offer_scope,
+    offerScope: stated(row.offer_scope),
     acceptanceCondition: row.acceptance_condition,
     priceCents: row.price_cents,
     currency: row.currency,
     paymentTerms: row.payment_terms,
-    fulfillmentOwner: row.fulfillment_owner,
+    fulfillmentOwner: stated(row.fulfillment_owner),
     deliveryMethod: row.delivery_method,
     requiredInputs: row.required_inputs,
     deadline: row.deadline,
