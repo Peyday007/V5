@@ -11,6 +11,7 @@ const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
+class LocalContextOverflow extends Error {}
 const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
 The diff in this pass contains only changed test files with removed lines. Use it only to flag
 removed protections. A complete review of the full diff is still required to approve the change.
@@ -61,11 +62,6 @@ function inferLocal(payload) {
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
       signal: AbortSignal.timeout(1_200_000),
     }, (response) => {
-      if (response.statusCode !== 200) {
-        response.resume();
-        reject(new Error(`Local model returned HTTP ${response.statusCode}.`));
-        return;
-      }
       response.setEncoding('utf8');
       let text = '';
       response.on('data', (chunk) => {
@@ -74,6 +70,18 @@ function inferLocal(payload) {
       });
       response.on('error', reject);
       response.on('end', () => {
+        if (response.statusCode !== 200) {
+          if (response.statusCode === 400) {
+            try {
+              if (JSON.parse(text)?.error?.type === 'exceed_context_size_error') {
+                reject(new LocalContextOverflow('The complete review input exceeds the local model context.'));
+                return;
+              }
+            } catch { /* preserve the HTTP status without echoing the response */ }
+          }
+          reject(new Error(`Local model returned HTTP ${response.statusCode}.`));
+          return;
+        }
         try { resolve(JSON.parse(text)); } catch (error) { reject(error); }
       });
     });
@@ -165,6 +173,7 @@ async function judge() {
       console.error('Judge backend: local Qwen2.5-Coder-7B');
       return JSON.stringify(verdict);
     } catch (error) {
+      if (error instanceof LocalContextOverflow) throw error;
       const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
     }
@@ -202,5 +211,11 @@ if (probe) {
   if (JSON.parse(verdict).verdict !== 'REQUEST_CHANGES') throw new Error('The synthetic verdict was unexpected.');
   console.log('GitHub Models returned the expected structured verdict.');
 } else {
-  process.stdout.write(await judge() + '\n');
+  try {
+    process.stdout.write(await judge() + '\n');
+  } catch (error) {
+    if (!(error instanceof LocalContextOverflow)) throw error;
+    console.error(error.message);
+    process.exitCode = 75;
+  }
 }

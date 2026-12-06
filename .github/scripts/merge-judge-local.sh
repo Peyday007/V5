@@ -4,11 +4,15 @@ set -euo pipefail
 # Download only the pinned public artifacts. Neither the server nor its client receives repository credentials.
 runner=$(mktemp -d)
 server_pid=''
-cleanup() {
+stop_server() {
   if [ -n "$server_pid" ]; then
     kill -KILL "$server_pid" 2>/dev/null || true
     wait "$server_pid" 2>/dev/null || true
+    server_pid=''
   fi
+}
+cleanup() {
+  stop_server
   rm -rf "$runner"
 }
 trap cleanup EXIT
@@ -31,17 +35,26 @@ if curl --noproxy '*' --silent --max-time 2 http://127.0.0.1:18791/health > /dev
   echo 'The local judge port is already occupied.' >&2
   exit 1
 fi
-env -i PATH="$PATH" HOME="$runner" "$runner/build/bin/llama-server" \
-  --model "$runner/model.gguf" --alias qwen2.5-coder-7b --host 127.0.0.1 --port 18791 \
-  --threads 4 --ctx-size 32768 --parallel 1 --no-context-shift --no-webui > "$runner/server.log" 2>&1 &
-server_pid=$!
-for ((attempt = 0; attempt < 90; attempt++)); do
-  kill -0 "$server_pid" 2>/dev/null || break
-  if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:18791/health > /dev/null; then
-    env -i PATH="$PATH" HOME="$runner" node trusted/scripts/merge-judge-openai.mjs --local
-    exit
-  fi
-  sleep 2
-done
-echo 'The local judge server did not become ready.' >&2
-exit 1
+run_review() {
+  env -i PATH="$PATH" HOME="$runner" "$runner/build/bin/llama-server" \
+    --model "$runner/model.gguf" --alias qwen2.5-coder-7b --host 127.0.0.1 --port 18791 \
+    --threads 4 --parallel 1 --no-context-shift --no-webui "$@" > "$runner/server.log" 2>&1 &
+  server_pid=$!
+  for ((attempt = 0; attempt < 90; attempt++)); do
+    kill -0 "$server_pid" 2>/dev/null || break
+    if curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:18791/health > /dev/null; then
+      env -i PATH="$PATH" HOME="$runner" node trusted/scripts/merge-judge-openai.mjs --local
+      return $?
+    fi
+    sleep 2
+  done
+  echo 'The local judge server did not become ready.' >&2
+  return 1
+}
+
+status=0
+run_review --ctx-size 32768 || status=$?
+if [ "$status" -ne 75 ]; then exit "$status"; fi
+stop_server
+# Qwen uses YaRN beyond its native 32K window. Retry once with the full input and context shifting still disabled.
+run_review --ctx-size 65536 --rope-scaling yarn --rope-scale 2 --yarn-orig-ctx 32768
