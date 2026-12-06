@@ -93,6 +93,15 @@ jobs:
           env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
           [ "$(gh api "$path" --jq .head.sha)" = "$head" ]
           echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
+          jq --arg head "$head" --arg pr "$PR" '{pr: ($pr | tonumber), head: $head, review: .}' case/verdict.json > probe-verdict.json
+
+      - name: Preserve the exact-head read-only findings
+        if: ${{ inputs.pr != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-only-judge-verdict
+          path: probe-verdict.json
+          if-no-files-found: error
 
   plan:
     if: ${{ !inputs.probe_models }}
