@@ -170,6 +170,37 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
 }
 
 /**
+ * Why the engine's own challenge stops this plan, or null when it does not (OPERATOR:CAPABILITY_BELOW_TARGET:
+ * b584478dc470a6b5). A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge
+ * that could not run is not a pass. `applyChallengeToAssurance` withdraws only a claim of at least 90%, so a goal
+ * whose acceptance needs no such claim could be ACCEPTED beside a refusal, and nothing here read it. The assurance
+ * judged is the one computed on the accepted combination: the priced search's when that is what was accepted.
+ * The report names each blocking finding's assumption and the evidence that would test it.
+ */
+export function challengeRefusal(reading: Pick<PlanReading, 'portfolio' | 'acceptance'>): string | null {
+  const pf = reading.portfolio;
+  if (!pf) return null;
+  const accepted = setKey(reading.acceptance.accepted?.opportunityIds ?? []);
+  const pricedIsAccepted = !!pf.pricedAssurance && !!pf.pricedBest && setKey(pf.pricedBest.members.map((m) => m.opportunityId)) === accepted;
+  const judged = pricedIsAccepted ? [pf.pricedAssurance] : [pf.assurance, pf.pricedAssurance];
+  for (const assurance of judged) {
+    const challenge = assurance?.challenge;
+    if (!challenge || (challenge.verdict !== 'REFUSE' && challenge.verdict !== 'CHALLENGE_FAILED')) continue;
+    const missing = (challenge.findings ?? [])
+      .filter((f) => f.severity === 'BLOCKING')
+      .slice(0, 4)
+      .map((f) => `${f.assumption} (missing evidence: ${f.test})`);
+    const research = (challenge.researchNeeds ?? []).slice(0, 4);
+    return [
+      `the plan challenge said ${challenge.verdict}${challenge.verdict === 'CHALLENGE_FAILED' && challenge.error ? ` (${challenge.error.slice(0, 160)})` : ''}: the plan is not finalized`,
+      missing.length ? `blocking: ${missing.join('; ')}` : '',
+      research.length ? `research owed: ${research.join('; ')}` : '',
+    ].filter(Boolean).join('. ').slice(0, 800);
+  }
+  return null;
+}
+
+/**
  * Tell the owner once a goal's plan qualifies. Called with the reading just taken by the goal
  * tick, and — without one — the moment the operator commits its ADOPT_PLAN decision, when the
  * reading the tick holds (or a fresh, unpersisted one) is judged.
@@ -192,6 +223,8 @@ export async function notifyPlanReady(goalId: string, given?: PlanReading | null
   if (reading.acceptance.status !== 'ACCEPTED' || !reading.acceptance.accepted) {
     return { goalId, status: 'NOT_READY', detail: `the plan is ${reading.acceptance.status}: ${reading.acceptance.sentence.slice(0, 200)}` };
   }
+  const refusal = challengeRefusal(reading);
+  if (refusal) return { goalId, status: 'NOT_READY', detail: refusal };
   const key = planReadyKey(goalId, reading.acceptance.accepted.opportunityIds);
   const { readOwnerNotice, recordOwnerNotice } = await import('../ownerNotices.ts');
   const done = await readOwnerNotice(key);
