@@ -743,6 +743,17 @@ describe('research prioritization', () => {
     expect(opened).toBeGreaterThan(guard + 'if (!shedKernels) '.length);
   });
 
+  it('runs independently of the project pass that can be held by feeds or another kernel', () => {
+    const loop = readFileSync(new URL('../server/services/russell/loop.ts', import.meta.url), 'utf8');
+    const industry = loop.indexOf("await runPass(report, 'industry-kernels'");
+    const call = loop.indexOf('await runIndustryKernel(project.id)');
+    const projects = loop.indexOf("await runPass(report, 'project-kernels'");
+    expect(industry).toBeGreaterThanOrEqual(0);
+    expect(call).toBeGreaterThan(industry);
+    expect(projects).toBeLessThan(industry);
+    expect(loop.match(/await runIndustryKernel\(project\.id\)/g)).toHaveLength(1);
+  });
+
   it('is a pure decision over a snapshot, so the same input gives the same plan', async () => {
     await activated();
     await seedSubject({ projectId, name: 'A sector', actorRef: userId });
