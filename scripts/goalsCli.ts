@@ -1226,7 +1226,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
       if (inWindow(round.openedAt)) bump(standing.rounds, round.purpose);
       if (round.purpose === 'SCAN' && round.round >= 2 && round.state === 'HARVESTED' && inWindow(round.harvestedAt)) {
         standing.followupsHarvested += 1;
-        if (round.found > 0) standing.followupsWithOpenings += 1;
+        if (round.found !== null && round.found > 0) standing.followupsWithOpenings += 1;
       }
     }
     const fresh = opportunities.filter((one) => inWindow(one.createdAt));
