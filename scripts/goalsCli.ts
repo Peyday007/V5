@@ -29,6 +29,7 @@
  *   npm run goals -- plan <wst_…>            (reads and prints; writes nothing)
  *   npm run goals -- check [wst_…]           (release check: each plan's integrity, reads only; GOALS: OK or GOALS: INTEGRITY FAILED)
  *   npm run goals -- industry [wst_…] [--reason "the operator's ambition"]   (§92: reads and prints; writes nothing)
+ *   npm run goals -- inventory [days]        (GB2: Brain-wide, goal-independent discovery measures X1–X10; reads only)
  *
  * A target spec is METRIC-AMOUNT_CENTS-CURRENCY[-CAPITAL_CENTS[-HOURS]], dashes
  * only, so it passes the workflow's id check: the figure, how much, in which
@@ -1119,6 +1120,279 @@ async function industry(): Promise<void> {
   console.log('GOALS: OK');
 }
 
+/* ------------------------------------------------------------------------
+ * GB2: the goal-independent discovery inventory, read-only.
+ * --------------------------------------------------------------------- */
+
+/** The card fields a verified opening rests on evidence for: who pays, what, and who does the work. */
+const VERIFIED_FIELDS = ['payer', 'price', 'fulfillment'] as const;
+/** A price read off a population total or a census figure rather than off what one buyer pays (§116). */
+const PRICED_FROM_TOTALS = /\b(census|susb|cbp|qcew|nonemployer|market size|total (?:market|revenue|receipts|sales|spend(?:ing)?)|industry (?:revenue|receipts))\b/i;
+/** A pass whose failure stops discovery from asking or filing. */
+const DISCOVERY_PASS = /^(industry-kernel|cash-discovery|cash |goal-plans|knowledge|feed-loop)/;
+/** The Russell tick runs every 30 seconds; ten minutes without one is a silent clock. */
+const SILENT_TICK_MS = 10 * 60_000;
+
+/** Spearman's rank correlation, ties averaged; null below three pairs or with no spread. */
+export function spearman(pairs: readonly (readonly [number, number])[]): number | null {
+  if (pairs.length < 3) return null;
+  const ranks = (values: readonly number[]): number[] => {
+    const order = values.map((value, index) => ({ value, index })).sort((a, b) => a.value - b.value);
+    const out = new Array<number>(values.length);
+    for (let i = 0; i < order.length; ) {
+      let j = i;
+      while (j + 1 < order.length && order[j + 1]!.value === order[i]!.value) j += 1;
+      for (let k = i; k <= j; k += 1) out[order[k]!.index] = (i + j) / 2 + 1;
+      i = j + 1;
+    }
+    return out;
+  };
+  const x = ranks(pairs.map((one) => one[0]));
+  const y = ranks(pairs.map((one) => one[1]));
+  const mean = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
+  const mx = mean(x);
+  const my = mean(y);
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < x.length; i += 1) {
+    num += (x[i]! - mx) * (y[i]! - my);
+    dx += (x[i]! - mx) ** 2;
+    dy += (y[i]! - my) ** 2;
+  }
+  return dx === 0 || dy === 0 ? null : num / Math.sqrt(dx * dy);
+}
+
+const pct = (part: number, whole: number) => (whole === 0 ? 'n/a' : `${((part / whole) * 100).toFixed(1)}%`);
+const top = (counts: Map<string, number>, n = 6) =>
+  [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([k, v]) => `${k} ${v}`).join(', ') || 'none';
+const bump = (counts: Map<string, number>, key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+
+/**
+ * GB2's measures over a window, Brain-wide and goal-independent: every project
+ * read through its repositories, nothing filtered on a goal, nothing written.
+ * X1 standing discovery, X2 breadth, X3 deepening, X4 verification, X5
+ * duplicates, X6 pricing defects, X7 yield steering, X8 unlaunched rounds, X9
+ * pass errors and silent clocks, X10 openings no BRAIN actor created.
+ */
+export async function inventoryLines(input: { days?: number; now?: Date } = {}): Promise<string[]> {
+  const { listIndustryRounds, listNodes } = await import('../server/repos/industry.ts');
+  const { listOpportunities } = await import('../server/repos/cashPortfolio.ts');
+  const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
+  const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
+  const { claimsByIds } = await import('../server/repos/research.ts');
+  const { listCashEventsFor } = await import('../server/repos/cashMode.ts');
+  const { listGoals } = await import('../server/repos/russellAuthority.ts');
+  const { missionsForRounds } = await import('../server/services/russell/roundMissions.ts');
+  const { roundGaps } = await import('../server/services/research/goalContinuation.ts');
+  const { standingWorldGrant } = await import('../server/services/industry/kernel.ts');
+  const { openingSourceKey } = await import('../server/services/cash/duplicates.ts');
+  const { marketCodeIn } = await import('../server/domain/commercialKnowledge.ts');
+  const { PASS_FAILURE_PREFIX } = await import('../server/services/russell/loop.ts');
+
+  const days = Math.max(1, Math.trunc(input.days ?? 7));
+  const now = input.now ?? new Date();
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString();
+  const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= now.toISOString();
+
+  const standing = { rounds: new Map<string, number>(), openings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
+  const sectors = new Map<string, number>();
+  const countries = new Map<string, number>();
+  const mechanisms = new Map<string, number>();
+  const subjects = { asked: 0, deepened: 0 };
+  const gapSubjects: { candidateId: string; nextCandidateId: string | null }[] = [];
+  let openings = 0;
+  let verified = 0;
+  const dup = { created: 0, caught: 0, marked: 0 };
+  const priced = { totals: 0, costOverPrice: 0 };
+  const yieldPairs: [number, number][] = [];
+  const closed = { all: 0, unlaunched: 0, reopened: 0, left: 0 };
+  const actors = { brain: 0, other: 0, unrecorded: 0 };
+  const silent: string[] = [];
+
+  for (const project of await listProjects()) {
+    const projectId = project.id;
+    const [kernelRounds, lensRounds, opportunities, nodes] = await Promise.all([
+      listIndustryRounds(projectId),
+      listRounds(projectId),
+      listOpportunities({ projectId }),
+      listNodes(projectId),
+    ]);
+    if (kernelRounds.length + lensRounds.length + opportunities.length + nodes.length === 0) continue;
+
+    // X1: rounds and openings with no sprint behind them.
+    for (const round of kernelRounds) {
+      if (round.cashModeId !== null) continue;
+      if (inWindow(round.openedAt)) bump(standing.rounds, round.purpose);
+      if (round.purpose === 'SCAN' && round.round >= 2 && round.state === 'HARVESTED' && inWindow(round.harvestedAt)) {
+        standing.followupsHarvested += 1;
+        if (round.found !== null && round.found > 0) standing.followupsWithOpenings += 1;
+      }
+    }
+    const fresh = opportunities.filter((one) => inWindow(one.createdAt));
+    standing.openings += fresh.filter((one) => one.cashModeId === null).length;
+
+    // X2: breadth of what was filed, by the root subject, the market its words name, and the mechanism.
+    const byNode = new Map(nodes.map((one) => [one.id, one]));
+    const rootOf = (id: string | null): string | null => {
+      let node = id ? byNode.get(id) : undefined;
+      for (let guard = 0; node?.parentId && guard < 50; guard += 1) node = byNode.get(node.parentId) ?? node;
+      return node?.name ?? null;
+    };
+    for (const one of fresh) {
+      bump(sectors, rootOf(one.industryNodeId) ?? one.industry ?? 'unplaced');
+      bump(countries, marketCodeIn([one.title, one.industry ?? '', one.payer ?? ''].join(' ')) ?? 'unstated');
+      bump(mechanisms, one.mechanism);
+    }
+
+    // X3: subjects asked in the window, and how many reached a second round of one question.
+    const questions = new Map<string, { rounds: { round: number; candidateId: string; state: string; at: string; harvestedAt: string | null }[]; asked: boolean }>();
+    const subjectKey = new Map<string, string>();
+    const note = (subject: string, question: string, round: { round: number; candidateId: string; state: string; openedAt: string; harvestedAt: string | null }) => {
+      const entry = questions.get(question) ?? { rounds: [], asked: false };
+      entry.rounds.push({ round: round.round, candidateId: round.candidateId, state: round.state, at: round.openedAt, harvestedAt: round.harvestedAt });
+      if (inWindow(round.openedAt)) entry.asked = true;
+      questions.set(question, entry);
+      subjectKey.set(question, subject);
+    };
+    for (const round of kernelRounds) if (round.purpose === 'SCAN' && round.nodeId && round.bucketId) note(`n:${round.nodeId}`, `n:${round.nodeId}|${round.bucketId}`, round);
+    for (const round of lensRounds) note(`b:${round.bucketId}`, `b:${round.bucketId}`, round);
+    const askedSubjects = new Map<string, boolean>();
+    for (const [question, entry] of questions) {
+      if (!entry.asked) continue;
+      const subject = subjectKey.get(question)!;
+      askedSubjects.set(subject, (askedSubjects.get(subject) ?? false) || entry.rounds.some((one) => one.round >= 2));
+      // A gap round settled in the window, and the next asking of the same question, if any.
+      for (const one of entry.rounds) {
+        if (one.state !== 'HARVESTED' || !inWindow(one.harvestedAt)) continue;
+        const next = entry.rounds.find((other) => other.round === one.round + 1);
+        gapSubjects.push({ candidateId: one.candidateId, nextCandidateId: next?.candidateId ?? null });
+      }
+    }
+    subjects.asked += askedSubjects.size;
+    subjects.deepened += [...askedSubjects.values()].filter(Boolean).length;
+
+    // X4 and X6: what each fresh opening's card rests on.
+    const facts = new Map<string, { field: string; kind: string; value: string; basis: string | null }[]>();
+    for (const fact of await cardFactsForProject(projectId)) facts.set(fact.opportunityId, [...(facts.get(fact.opportunityId) ?? []), fact]);
+    for (const one of fresh) {
+      if (one.duplicateOfId) continue;
+      openings += 1;
+      const card = facts.get(one.id) ?? [];
+      if (VERIFIED_FIELDS.every((field) => card.some((fact) => fact.field === field && fact.kind === 'EVIDENCE'))) verified += 1;
+      const price = card.filter((fact) => fact.field === 'price');
+      if (price.some((fact) => PRICED_FROM_TOTALS.test(`${fact.value} ${fact.basis ?? ''}`))) priced.totals += 1;
+      const cost = card.filter((fact) => fact.field === 'costs').map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null;
+      const priceDollars = one.priceCents !== null ? one.priceCents / 100 : (price.map((fact) => dollars(fact.value)).find((v) => v !== null) ?? null);
+      if (cost !== null && priceDollars !== null && cost >= priceDollars) priced.costOverPrice += 1;
+    }
+
+    // X5: a fresh opening whose source an earlier opening already holds is a duplicate; caught when it is linked.
+    const claims = new Map((await claimsByIds(opportunities.map((one) => one.sourceClaimId).filter((id): id is string => !!id))).map((one) => [one.id, one]));
+    const firstAt = new Map<string, string>();
+    for (const one of [...opportunities].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      const key = openingSourceKey(one.sourceClaimId ? claims.get(one.sourceClaimId)?.sourceUrl : null);
+      if (!key) continue;
+      const earlier = firstAt.get(key);
+      if (earlier === undefined) firstAt.set(key, one.createdAt);
+      else if (inWindow(one.createdAt)) {
+        dup.created += 1;
+        if (one.duplicateOfId) dup.caught += 1;
+      }
+    }
+    dup.marked += fresh.filter((one) => one.duplicateOfId).length;
+
+    // X7: what each subject yielded before the window against how often it was asked in it.
+    const scanned = new Set(kernelRounds.filter((one) => one.purpose === 'SCAN' && one.nodeId && one.openedAt < since).map((one) => one.nodeId!));
+    for (const nodeId of scanned) {
+      const yielded = opportunities.filter((one) => one.industryNodeId === nodeId && one.createdAt < since && !one.duplicateOfId).length;
+      const asks = kernelRounds.filter((one) => one.nodeId === nodeId && inWindow(one.openedAt)).length;
+      yieldPairs.push([yielded, asks]);
+    }
+
+    // X8: rounds closed in the window, the ABANDONED ones that never launched, and whether their question came back.
+    const settled = [
+      ...kernelRounds.map((one) => ({ ...one, key: `${one.purpose}|${one.nodeId}|${one.bucketId}|${one.opportunityId}` })),
+      ...lensRounds.map((one) => ({ ...one, key: one.bucketId })),
+    ].filter((one) => one.state !== 'OPEN' && inWindow(one.harvestedAt));
+    closed.all += settled.length;
+    const abandoned = settled.filter((one) => one.state === 'ABANDONED');
+    const missions = await missionsForRounds(abandoned.map((one) => one.candidateId));
+    const all = [...kernelRounds.map((one) => ({ key: `${one.purpose}|${one.nodeId}|${one.bucketId}|${one.opportunityId}`, openedAt: one.openedAt })), ...lensRounds.map((one) => ({ key: one.bucketId, openedAt: one.openedAt }))];
+    for (const one of abandoned) {
+      if (missions.get(one.candidateId)?.latest) continue;
+      closed.unlaunched += 1;
+      if (all.some((other) => other.key === one.key && other.openedAt > one.openedAt)) closed.reopened += 1;
+      else closed.left += 1;
+    }
+
+    // X9: a live standing grant over a map that opened nothing in the window is a silent clock.
+    const grant = standingWorldGrant(await listGoals(projectId), now.toISOString());
+    if (grant && nodes.length > 0 && !kernelRounds.some((one) => inWindow(one.openedAt))) silent.push(`standing discovery in ${projectId}: grant ${grant.id} live, no round opened`);
+
+    // X10: who created each fresh opening, by its first recorded event.
+    for (const one of fresh.slice(0, 2_000)) {
+      const events = await listCashEventsFor(one.id, 500);
+      const first = events[events.length - 1];
+      if (!first) actors.unrecorded += 1;
+      else if (first.actorRef === 'BRAIN') actors.brain += 1;
+      else actors.other += 1;
+    }
+  }
+
+  // X3's carried share: the gap rounds, and whether the next asking's question carried them.
+  const gaps = await roundGaps(gapSubjects.map((one) => one.candidateId));
+  let gapRounds = 0;
+  let carried = 0;
+  for (const one of gapSubjects) {
+    if (!gaps.has(one.candidateId)) continue;
+    gapRounds += 1;
+    const next = one.nextCandidateId ? await getCandidate(one.nextCandidateId) : null;
+    if (next?.statement.includes('The previous round of this question left')) carried += 1;
+  }
+
+  const contradictions = await contradictionCounts(since);
+  const opened = Object.values(contradictions).reduce((s, v) => s + v, 0);
+  const resolved = opened - (contradictions['UNRESOLVED'] ?? 0);
+
+  const cycle = await getCycle();
+  const passErrors = (cycle?.lastError ?? '')
+    .replace(PASS_FAILURE_PREFIX, '')
+    .split(' | ')
+    .filter((one) => one && DISCOVERY_PASS.test(one));
+  if (!cycle?.lastRanAt || now.getTime() - Date.parse(cycle.lastRanAt) > SILENT_TICK_MS) {
+    silent.unshift(`russell tick: last ran ${cycle?.lastRanAt ?? 'never'}`);
+  }
+
+  const rho = spearman(yieldPairs);
+  const standingTotal = [...standing.rounds.values()].reduce((s, v) => s + v, 0);
+  return [
+    `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${now.toISOString()}`,
+    `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint`,
+    `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}]`,
+    `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
+    `X4 verification: ${verified} of ${openings} opening(s) have payer, price and fulfiller resting on evidence (${pct(verified, openings)}); contradictions opened ${opened}, resolved ${resolved}`,
+    `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,
+    `X6 pricing: ${priced.totals} opening(s) priced from a total or census figure; ${priced.costOverPrice} with cost at or above price`,
+    `X7 yield steering: rank correlation between a subject's yield and its next asks ${rho === null ? 'n/a' : rho.toFixed(3)} over ${yieldPairs.length} subject(s)`,
+    `X8 unlaunched: ${closed.unlaunched} of ${closed.all} round(s) closed ABANDONED without launching (${pct(closed.unlaunched, closed.all)}); ${closed.reopened} reopened, ${closed.left} left`,
+    `X9 clocks: ${passErrors.length} discovery pass error(s) on the last tick${passErrors.length ? ` [${passErrors.map((one) => one.slice(0, 120)).join('; ')}]` : ''}; ${silent.length} silent clock(s)${silent.length ? ` [${silent.join('; ')}]` : ''}`,
+    `X10 actors: ${actors.other} opening(s) created by a non-BRAIN actor, ${actors.brain} by BRAIN, ${actors.unrecorded} with no recorded event`,
+  ];
+}
+
+/** The first dollar figure a card value states, or null. */
+function dollars(text: string): number | null {
+  const m = /\$\s?([\d,]+(?:\.\d+)?)/.exec(text);
+  return m ? Number(m[1]!.replace(/,/g, '')) : null;
+}
+
+async function inventory(): Promise<void> {
+  const days = Number(flag('days') ?? words()[1] ?? 7);
+  for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
+  console.log('GOALS: OK');
+}
+
 async function main(): Promise<void> {
   await initDatabase();
   // Registered exactly as the server registers them at boot (server/index.ts),
@@ -1155,8 +1429,10 @@ async function main(): Promise<void> {
       return await industry();
     case 'report':
       return await report();
+    case 'inventory':
+      return await inventory();
     default:
-      console.error('commands: show, file, pause, resume, cancel, reinstate, terms, depends, objective, undepend, create, target, plan, check, construct, industry, report');
+      console.error('commands: show, file, pause, resume, cancel, reinstate, terms, depends, objective, undepend, create, target, plan, check, construct, industry, report, inventory');
       process.exitCode = 1;
       console.log('GOALS: FAIL');
   }
