@@ -13,9 +13,9 @@ const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
 class LocalContextOverflow extends Error {}
 const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
-The diff in this pass contains only changed test files with removed lines. Use it only to flag
+The diff in this pass contains only test hunks with removed assertions or test cases. Use it only to flag
 removed protections. A complete review of the full diff is still required to approve the change.
-Read the base and replacement assertions in each changed test or enforcement file side by side.
+Read the base and replacement assertions in the supplied hunks side by side.
 Identify the behaviour the old assertion could reject. Identify which replacement assertion still rejects it,
 on the same execution path and for every previously covered case. A missing assertion, skipped case, easier
 substitute or fabricated input that bypasses the path under test is blocking unless the patch shows equivalent
@@ -158,10 +158,15 @@ async function judge() {
   const input = encodeEvidence(evidence);
   if (localOnly) {
     try {
+      const removedCheck = /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m;
       const testChanges = evidence['case/diff.patch'].split(/(?=^diff --git )/m)
-        .filter((patch) => /^--- a\/tests\//m.test(patch) && /^-(?!--)/m.test(patch));
-      const removesTestCheck = testChanges.some((patch) => /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m.test(patch));
-      if (removesTestCheck) {
+        .filter((patch) => /^--- a\/tests\//m.test(patch))
+        .flatMap((patch) => {
+          const [header, ...hunks] = patch.split(/(?=^@@ )/m);
+          const relevant = hunks.filter((hunk) => removedCheck.test(hunk));
+          return relevant.length ? [header + relevant.join('')] : [];
+        });
+      if (testChanges.length) {
         const focus = encodeEvidence({ ...evidence, 'case/diff.patch': testChanges.join('') });
         const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, focus);
         if (safeguard.verdict !== 'APPROVE') {
