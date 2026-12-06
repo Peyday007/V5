@@ -164,9 +164,10 @@ so no session can use it.
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
 7. The judge first calls GitHub Models with the Actions token and `models: read`. The free tier
-   has model-specific input and usage limits. If it cannot return a verdict, an optional
-   `MERGE_JUDGE_CODEX_API_KEY` in the `production` environment enables the OpenAI Responses API
-   fallback. If neither backend returns a verdict, the PR stays unapproved.
+   has model-specific input and usage limits. If it cannot return a verdict, the runner loads the
+   pinned Qwen2.5-Coder-7B weights for local CPU inference, with no API key. The next fallback
+   is the OpenAI Responses API if `MERGE_JUDGE_CODEX_API_KEY` is set in `production`.
+   If no backend returns a verdict, the PR stays unapproved.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
 
@@ -192,7 +193,7 @@ one, `evidence-exemptions.json`, any edit to an
 existing registry entry, binding or source record, and any instruction that would relax independent review.
 
 **Addendum to the addendum, 2026-12-06 01:32Z** (`release-05.md`: Claude and Codex). The same approval now also covers
-a provider-neutral reader and the two review backends. Referee and enforcement repairs require the judge’s review under the same no-weakening criteria as other engineering PRs. The source credentials apply only to instruction registration:
+a provider-neutral reader and the review backends. Referee and enforcement repairs require the judge’s review under the same no-weakening criteria as other engineering PRs. The source credentials apply only to instruction registration:
 
 | secret | what it is for | minimum it needs |
 |---|---|---|

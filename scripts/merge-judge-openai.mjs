@@ -4,14 +4,17 @@ import { carriesSecret, extractVerdict, STRICT_SCHEMA } from './merge-judge.mjs'
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
 const probe = process.argv.includes('--probe');
+const localOnly = process.argv.includes('--local');
+const githubOnly = process.argv.includes('--github-only');
+const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 
 async function infer(url, token, payload, provider) {
   const response = await fetch(url, {
     method: 'POST',
     redirect: 'error',
-    signal: AbortSignal.timeout(240_000),
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+    signal: AbortSignal.timeout(token ? 240_000 : 1_200_000),
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
@@ -36,18 +39,24 @@ function verdictFrom(text) {
   return output;
 }
 
-async function githubModels(instructions, input) {
-  const result = await infer('https://models.github.ai/inference/chat/completions', modelsToken, {
-    model: 'openai/gpt-4.1',
+async function chatVerdict(url, token, model, instructions, input, provider) {
+  const result = await infer(url, token, {
+    model,
     messages: [{ role: 'system', content: instructions }, { role: 'user', content: input }],
     max_tokens: 1500,
+    temperature: 0,
     response_format: { type: 'json_schema', json_schema: format },
-  }, 'GitHub Models');
+  }, provider);
   const answer = result.choices?.[0];
   if (answer?.finish_reason !== 'stop' || answer.message?.refusal || typeof answer.message?.content !== 'string') {
-    throw new Error('GitHub Models returned no complete verdict.');
+    throw new Error(`${provider} returned no complete verdict.`);
   }
   return verdictFrom(answer.message.content);
+}
+
+function githubModels(instructions, input) {
+  return chatVerdict('https://models.github.ai/inference/chat/completions', modelsToken,
+    'openai/gpt-4.1', instructions, input, 'GitHub Models');
 }
 
 async function openai(instructions, input) {
@@ -80,7 +89,18 @@ async function judge() {
   }
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   const input = JSON.stringify(evidence);
-  if (modelsToken) {
+  if (localOnly) {
+    try {
+      const verdict = await chatVerdict('http://127.0.0.1:18791/v1/chat/completions', undefined,
+        'qwen2.5-coder-7b', instructions, input, 'Local model');
+      console.error('Judge backend: local Qwen2.5-Coder-7B');
+      return verdict;
+    } catch (error) {
+      const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
+      throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
+    }
+  }
+  if (!openaiOnly && modelsToken) {
     try {
       const verdict = await githubModels(instructions, input);
       console.error('Judge backend: GitHub Models');
@@ -91,7 +111,8 @@ async function judge() {
       console.error(diagnostic ?? 'GitHub Models did not return a usable verdict.');
     }
   }
-  if (!apiKey) throw new Error('No verdict from GitHub Models and no optional OpenAI fallback key.');
+  if (githubOnly) throw new Error('No verdict from GitHub Models.');
+  if (!apiKey) throw new Error('No optional OpenAI fallback key is configured.');
   try {
     const verdict = await openai(instructions, input);
     console.error('Judge backend: OpenAI Responses API');

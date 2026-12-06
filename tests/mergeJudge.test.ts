@@ -78,7 +78,7 @@ describe('review 8: the judge is the required code owner, confined, and never po
     expect(wf).toContain('[ "$(jq -r .user.login <<<"$live")" != "$account" ]');
     const backend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
     expect(backend).toContain("infer('https://api.openai.com/v1/responses'");
-    expect(backend).toContain("infer('https://models.github.ai/inference/chat/completions'");
+    expect(backend).toContain("chatVerdict('https://models.github.ai/inference/chat/completions'");
     expect(backend.indexOf('await githubModels(instructions, input)')).toBeLessThan(backend.indexOf('await openai(instructions, input)'));
     expect(wf).toMatch(/models: read/);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).not.toMatch(/environment:|MERGE_JUDGE_TOKEN/);
@@ -510,7 +510,11 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(judgeStep).toMatch(/CODEX_API_KEY: \$\{\{ secrets\.MERGE_JUDGE_CODEX_API_KEY \}\}/);
     expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
     expect(judgeStep).toContain('set -euo pipefail');
-    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs > case/verdict.json.tmp');
+    expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
+    expect(judgeStep).toContain('env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/scripts/merge-judge-local.sh');
+    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf('merge-judge-local.sh'));
+    expect(judgeStep.indexOf('merge-judge-local.sh')).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(protectedFiles(OWNERS, ['scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
     expect(STRICT_SCHEMA.properties.verdict.enum).toEqual(['APPROVE', 'REQUEST_CHANGES']);

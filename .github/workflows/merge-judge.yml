@@ -36,7 +36,7 @@ on:
         required: false
         default: ''
       probe_models:
-        description: 'Check GitHub Models with synthetic input, without accessing production or posting a review'
+        description: 'Check GitHub Models on synthetic input, or local inference on the supplied PR without posting a review'
         type: boolean
         default: false
 
@@ -57,14 +57,39 @@ jobs:
       contents: read
       models: read
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Validate a structured verdict from GitHub Models
+        if: ${{ inputs.pr == '' }}
         env:
           GITHUB_MODELS_TOKEN: ${{ github.token }}
         run: node scripts/merge-judge-openai.mjs --probe
+
+      - name: Get a local verdict on a real PR without posting a review
+        if: ${{ inputs.pr != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          mkdir case
+          ln -s "$PWD" trusted
+          path="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          gh api "$path" > case/pr.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.head.repo.full_name == $repo and .base.ref == "production" and .state == "open" and .changed_files <= 3000' case/pr.json > /dev/null
+          head=$(jq -r .head.sha case/pr.json)
+          gh api -H 'Accept: application/vnd.github.v3.diff' "$path" > case/diff.patch
+          gh api --paginate "$path/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > case/files.txt
+          node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt > case/protected.txt
+          [ ! -s case/protected.txt ]
+          printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
+          env -u GH_TOKEN bash scripts/merge-judge-local.sh > case/verdict.json
+          [ "$(gh api "$path" --jq .head.sha)" = "$head" ]
+          echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
 
   plan:
     if: ${{ !inputs.probe_models }}
@@ -202,7 +227,13 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          node trusted/scripts/merge-judge-openai.mjs > case/verdict.json.tmp
+          if node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
+            echo "The GitHub Models verdict is ready."
+          elif env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/scripts/merge-judge-local.sh > case/verdict.json.tmp; then
+            echo "The local model verdict is ready."
+          else
+            node trusted/scripts/merge-judge-openai.mjs --openai-only > case/verdict.json.tmp
+          fi
           mv case/verdict.json.tmp case/verdict.json
 
       - name: Review as the judge
