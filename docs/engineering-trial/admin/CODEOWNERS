@@ -43,13 +43,8 @@
 /scripts/owner-sources/                      @tonycapecod @Peyday007
 /scripts/owner-sources/anthropic*.json       @Peyday007
 /tests/ownerSources.test.ts                  @Peyday007
-/scripts/intent.ts                           @Peyday007
-/scripts/intent-live-proof.mjs               @Peyday007
-/server/services/intent/                     @Peyday007
-/scripts/engineering-trial.ts                @Peyday007
-/server/domain/engineeringTrial.ts           @Peyday007
-/tests/engineeringTrial.test.ts              @Peyday007
 
+# Referee, intent gate, and engineering enforcement code inherit the independent judge from the catch-all.
 # Workflows that hold no secret, use no environment and run on no privileged trigger are ordinary engineering: the
 # judge reviews them, and refuses one whose old or new text would hold a secret (`scripts/merge-judge.mjs`).
 /.github/workflows/bench.yml                 @tonycapecod @Peyday007

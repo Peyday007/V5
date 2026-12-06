@@ -504,3 +504,10 @@ data and has no tools. The Claude source credential remains scoped to reading Cl
 records and is independent of PR review. GB2's read-only inventory dispatch is included here so it can
 share the same owner review. The running judge still needs an API project key in the production environment
 and a live test on #1681 after the consolidated change lands.
+
+### Free inference and recurring engineering review
+
+The judge attempts GitHub Models first using the Actions token. The previous OpenAI API backend
+is optional fallback. The synthetic probe never uses the production environment or posts a review.
+Referee and engineering enforcement paths now inherit the judge as code owner. The judge itself,
+its credential boundary, and owner instruction history keep their existing protections.

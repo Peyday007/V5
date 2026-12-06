@@ -558,7 +558,7 @@ function main(argv) {
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
     const review = reviewFor(v, prot, c);
     // Never post a credential: the judge read files a prompt could have pointed it at.
-    if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
+    if (carriesSecret(JSON.stringify(review), [process.env.CODEX_API_KEY, process.env.GITHUB_MODELS_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
       return JSON.stringify({ event: 'COMMENT', body: `${MARK}\n**Not judged**: the judge's answer was withheld because it carried a credential. No approval.` });
     }
     return JSON.stringify(review);

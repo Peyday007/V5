@@ -2,49 +2,112 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { carriesSecret, extractVerdict, STRICT_SCHEMA } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
-if (!apiKey) throw new Error('Set MERGE_JUDGE_CODEX_API_KEY in the production environment.');
+const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
+const probe = process.argv.includes('--probe');
+const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 
-const evidencePaths = [
-  'case/pr.json',
-  'case/diff.patch',
-  'case/files.txt',
-  'case/owner-registration.json',
-  'trusted/CLAUDE.md',
-];
-const maxEvidenceBytes = 500_000;
-if (existsSync('case/truncated.txt') ||
-    evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > maxEvidenceBytes) {
-  throw new Error('Review evidence is incomplete or exceeds the model input budget.');
-}
-const evidence = Object.fromEntries(evidencePaths.map((file) => [file, readFileSync(file, 'utf8')]));
-if (!evidence['case/diff.patch'].startsWith('diff --git ')) {
-  throw new Error('GitHub did not return a usable PR diff.');
+async function infer(url, token, payload, provider) {
+  const response = await fetch(url, {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(240_000),
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
+  return response.json();
 }
 
-const response = await fetch('https://api.openai.com/v1/responses', {
-  method: 'POST',
-  redirect: 'error',
-  signal: AbortSignal.timeout(240_000),
-  headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-  body: JSON.stringify({
+function verdictFrom(text) {
+  const parsed = JSON.parse(text);
+  if (!Array.isArray(parsed?.findings) || parsed.findings.some((finding) =>
+    !['blocking', 'non-blocking'].includes(finding?.severity) ||
+    typeof finding.problem !== 'string' || !finding.problem.trim())) {
+    throw new Error('The verdict contained malformed findings.');
+  }
+  const verdict = extractVerdict({ structured_output: parsed });
+  const output = JSON.stringify(verdict);
+  if (verdict.verdict === 'ERROR' || carriesSecret(output, [apiKey, modelsToken])) {
+    throw new Error('The verdict was malformed or contained a credential.');
+  }
+  return output;
+}
+
+async function githubModels(instructions, input) {
+  const result = await infer('https://models.github.ai/inference/chat/completions', modelsToken, {
+    model: 'openai/gpt-4.1',
+    messages: [{ role: 'system', content: instructions }, { role: 'user', content: input }],
+    max_tokens: 1500,
+    response_format: { type: 'json_schema', json_schema: format },
+  }, 'GitHub Models');
+  const answer = result.choices?.[0];
+  if (answer?.finish_reason !== 'stop' || answer.message?.refusal || typeof answer.message?.content !== 'string') {
+    throw new Error('GitHub Models returned no complete verdict.');
+  }
+  return verdictFrom(answer.message.content);
+}
+
+async function openai(instructions, input) {
+  const result = await infer('https://api.openai.com/v1/responses', apiKey, {
     model: 'gpt-5.4',
     store: false,
-    instructions: readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8'),
-    input: JSON.stringify(evidence),
+    instructions,
+    input,
     max_output_tokens: 8000,
-    text: { format: { type: 'json_schema', name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA } },
-  }),
-});
-if (!response.ok) throw new Error(`OpenAI review request failed (HTTP ${response.status}).`);
+    text: { format: { type: 'json_schema', ...format } },
+  }, 'OpenAI');
+  const answer = result.output?.flatMap((item) => item.type === 'message' ? item.content : []);
+  if (result.status !== 'completed' || answer?.length !== 1 || answer[0].type !== 'output_text') {
+    throw new Error('OpenAI returned no complete verdict.');
+  }
+  return verdictFrom(answer[0].text);
+}
 
-const result = await response.json();
-const answer = result.output?.flatMap((item) => item.type === 'message' ? item.content : []);
-if (result.status !== 'completed' || answer?.length !== 1 || answer[0].type !== 'output_text') {
-  throw new Error('OpenAI returned no complete verdict.');
+async function judge() {
+  const evidencePaths = [
+    'case/pr.json', 'case/diff.patch', 'case/files.txt', 'case/owner-registration.json',
+  ];
+  if (existsSync('case/truncated.txt') ||
+      evidencePaths.reduce((total, file) => total + statSync(file).size, 0) > 500_000) {
+    throw new Error('Review evidence is incomplete or exceeds the model input budget.');
+  }
+  const evidence = Object.fromEntries(evidencePaths.map((file) => [file, readFileSync(file, 'utf8')]));
+  if (!evidence['case/diff.patch'].startsWith('diff --git ')) {
+    throw new Error('GitHub did not return a usable PR diff.');
+  }
+  const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
+  const input = JSON.stringify(evidence);
+  if (modelsToken) {
+    try {
+      const verdict = await githubModels(instructions, input);
+      console.error('Judge backend: GitHub Models');
+      return verdict;
+    } catch (error) {
+      // Provider responses and model text may include untrusted data. Log only the HTTP status if available.
+      const status = /^GitHub Models returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
+      console.error(status ? `GitHub Models returned HTTP ${status}.` : 'GitHub Models did not return a usable verdict.');
+    }
+  }
+  if (!apiKey) throw new Error('No verdict from GitHub Models and no optional OpenAI fallback key.');
+  try {
+    const verdict = await openai(instructions, input);
+    console.error('Judge backend: OpenAI Responses API');
+    return verdict;
+  } catch (error) {
+    const status = /^OpenAI returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
+    throw new Error(status ? `OpenAI returned HTTP ${status}.` : 'OpenAI did not return a usable verdict.');
+  }
 }
-const verdict = extractVerdict({ structured_output: JSON.parse(answer[0].text) });
-const output = JSON.stringify(verdict);
-if (verdict.verdict === 'ERROR' || carriesSecret(output, [apiKey])) {
-  throw new Error('The verdict was malformed or contained a credential.');
+
+if (probe) {
+  if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
+  const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')
+    .catch((error) => {
+      const status = /^GitHub Models returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
+      throw new Error(status ? `GitHub Models returned HTTP ${status}.` : 'GitHub Models did not return a usable synthetic verdict.');
+    });
+  if (JSON.parse(verdict).verdict !== 'REQUEST_CHANGES') throw new Error('The synthetic verdict was unexpected.');
+  console.log('GitHub Models returned the expected structured verdict.');
+} else {
+  process.stdout.write(await judge() + '\n');
 }
-process.stdout.write(output + '\n');

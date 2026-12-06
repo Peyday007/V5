@@ -35,6 +35,10 @@ on:
         description: 'A pull request number to judge now (empty: every open one not yet judged at its head)'
         required: false
         default: ''
+      probe_models:
+        description: 'Check GitHub Models with synthetic input, without accessing production or posting a review'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,11 +47,27 @@ permissions:
   actions: write
 
 concurrency:
-  group: merge-judge-${{ github.event.pull_request.number || inputs.pr || 'sweep' }}
+  group: merge-judge-${{ inputs.probe_models && format('probe-{0}', github.run_id) || github.event.pull_request.number || inputs.pr || 'sweep' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
+  probe-models:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_models }}
+    permissions:
+      contents: read
+      models: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate a structured verdict from GitHub Models
+        env:
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
+        run: node scripts/merge-judge-openai.mjs --probe
+
   plan:
+    if: ${{ !inputs.probe_models }}
     environment: production
     name: Which pull requests need a judgment
     runs-on: ubuntu-latest
@@ -91,6 +111,11 @@ jobs:
           echo "prs=$out" >> "$GITHUB_OUTPUT"
 
   judge:
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+      models: read
     needs: plan
     if: needs.plan.outputs.prs != '[]' && needs.plan.outputs.prs != ''
     strategy:
@@ -169,6 +194,7 @@ jobs:
         id: judge
         env:
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -184,6 +210,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
           # Read only to refuse posting a review that carries any reviewer's credential.
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
           PR: ${{ matrix.pr.number }}

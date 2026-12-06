@@ -163,9 +163,10 @@ so no session can use it.
    Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
-7. Store an OpenAI API project key with access to the Responses API and `gpt-5.4` as
-   `MERGE_JUDGE_CODEX_API_KEY` in the GitHub Actions `production` environment. No Claude
-   subscription is required for PR review. Keep the existing judge identity and production-only environment.
+7. The judge first calls GitHub Models with the Actions token and `models: read`. The free tier
+   has model-specific input and usage limits. If it cannot return a verdict, an optional
+   `MERGE_JUDGE_CODEX_API_KEY` in the `production` environment enables the OpenAI Responses API
+   fallback. If neither backend returns a verdict, the PR stays unapproved.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
 
@@ -187,17 +188,17 @@ prints 401 or 403, the token cannot read sessions: registrations then keep waiti
 remedy is a token for your Claude account that can, stored under the same name. Nothing else changes.
 
 **What stays yours:** the judge and its brief, `CODEOWNERS`, the rulesets, credentials and every workflow that holds
-one, the referee's code (`server/services/intent/`, `scripts/intent.ts`), `evidence-exemptions.json`, any edit to an
+one, `evidence-exemptions.json`, any edit to an
 existing registry entry, binding or source record, and any instruction that would relax independent review.
 
 **Addendum to the addendum, 2026-12-06 01:32Z** (`release-05.md`: Claude and Codex). The same approval now also covers
-a provider-neutral reader and the OpenAI reviewer. The model key is required for ordinary PR review. The source credentials are optional and apply to instruction registration:
+a provider-neutral reader and the two review backends. Referee and enforcement repairs require the judge’s review under the same no-weakening criteria as other engineering PRs. The source credentials apply only to instruction registration:
 
 | secret | what it is for | minimum it needs |
 |---|---|---|
 | `OWNER_SOURCE_ANTHROPIC_TOKEN` | reading your Claude Code messages, if the judge's own token cannot | read your sessions |
 | `OWNER_SOURCE_OPENAI_TOKEN` | reading messages you type in Codex, once a Codex adapter exists | read your own conversation records (the exact scope OpenAI offers is unverified) |
-| `MERGE_JUDGE_CODEX_API_KEY` | the independent OpenAI reviewer | run the model |
+| `MERGE_JUDGE_CODEX_API_KEY` | optional API fallback when GitHub Models cannot judge | run the model |
 
 Adding a Codex adapter later is a pull request the merge judge reviews, not you. Changing the list of providers and
 hosts, the Anthropic adapter, the brief or the workflow stays yours.
