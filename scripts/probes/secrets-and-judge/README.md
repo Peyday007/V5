@@ -10,7 +10,7 @@ one ends in an assertion on what it read.
 | `r2.sh` | crashdummybot holds push, not admin or maintain |
 | `judge.sh` | the judge approved valid PRs that then merged and requested changes on deficient heads, on real PRs |
 | `r10.sh` | CODEOWNERS (judge on `*`, the owner alone on the verifier paths) and both rulesets active |
-| `r12.sh` | every PR merged from this assignment's sessions since the 10:37 instruction is enforcement, glass-ball or release-gate work, classified from its title and changed paths (never its branch name) |
+| `r12.sh` | every PR merged from this assignment's sessions since the 10:37 instruction is enforcement, glass-ball, in-scope test, judge-trial or red-gate-repair work, classified from its changed paths and the forge (never its title or branch name); listings paginated to the end |
 | `gate.sh` | production's finish checker has the owner-ask gate, and its tests pass at production's code |
 | `x1.sh` | a direct push to production is refused (live); every production commit since activation was a judge-approved or owner merge; verifier PRs were the owner's |
-| `x2.sh` | from the `engineering-trial-records` branch alone: the origin session re-claimed after not-accepted verdicts, and at least two other sessions took the continuation lease after one and claimed naming the assignment |
+| `x2.sh` | from the `engineering-trial-records` branch: the origin session re-claimed after not-accepted verdicts, at least two other sessions took the continuation lease after one and claimed naming the assignment, no party judged it; then the correction and continuation tests pass at production's code |

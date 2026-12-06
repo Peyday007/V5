@@ -2,8 +2,9 @@
 # "Verify automatic correction and durable continuation." — read from the forge only (branch engineering-trial-records),
 # never from this session's ledger. Every record named below is readable by anyone with
 #   gh api "repos/Peyday007/V5/contents/<path>?ref=engineering-trial-records" -H "Accept: application/vnd.github.raw"
-# Asserts, on assignment 0f65e2ad (the owner's messages of 2026-12-04):
-#   correction   — the origin session claimed again after a verdict that did not accept its claim (more than once);
+# Then runs the correction and continuation tests at production's code, so the probe shows the mechanism as well as
+# its records. Asserts, on assignment 0f65e2ad (the owner's messages of 2026-12-04):
+#   correction   — the origin session claimed again after a verdict that did not accept its claim (at least once);
 #   continuation — at least two sessions other than the origin held the continuation lease, each lease taken after a
 #                  not-accepted verdict, and a lease holder then recorded a claim naming the assignment it continues.
 set -euo pipefail
@@ -39,6 +40,7 @@ own = [c for c in claims if c['session'] == origin]
 corrected = [b for a, b in zip(own, own[1:]) if a['verdict'] and a['verdict'] not in accepted and a['judged'] <= b['at']]
 print(f'correction: {len(corrected)} re-claim(s) by the origin session after a not-accepted verdict on its previous claim')
 if len(corrected) < 1: fail.append('no correction after a not-accepted verdict')
+if any(c['verdict'] and not c['judge'] for c in claims): fail.append('a verdict names no judge session')
 if any(c['judge'] in {origin, *[l['session'] for l in leases]} for c in claims): fail.append('a party to the assignment judged it')
 holders = []
 for l in leases:
@@ -55,3 +57,10 @@ if not named: fail.append('no continuing session recorded a claim naming the ass
 if fail: print('FAIL: ' + '; '.join(fail)); sys.exit(1)
 print('automatic correction and durable continuation: shown on the forge')
 PY
+# The records show it happened; the mechanism that does it is checked too, at production's code: the correction loop
+# (a not-accepted verdict reopens the claiming session's ledger as RETURNED FOR CORRECTION) and the continuation lease.
+git fetch -q origin production
+D=$(mktemp -d); git worktree add -q --detach "$D" origin/production; ln -s "$PWD/node_modules" "$D/node_modules"
+set +e
+(cd "$D" && npx vitest run tests/finishJob.test.ts tests/engineeringTrial.test.ts -t "continuation|correction|rejection on engineering-trial-records" 2>&1 | grep -E "Tests +[0-9]+ passed" | grep -vq failed) && echo "mechanism tests at production's code: passed"; RC=$?
+git worktree remove --force "$D"; exit $RC
