@@ -164,6 +164,9 @@ const norm = (t: string) => t.normalize('NFKC').replace(/\s+/g, ' ').trim().toLo
 /** A finding names a requirement, or (X…) quotes an owner instruction the split missed, verbatim. */
 function checkSubjects(c: ClaimRecord, ids: readonly { requirementId: string; text?: string }[]): void {
   const known = new Set(c.requirements.map((r) => r.id));
+  if (known.size !== c.requirements.length) throw new TrialError('DUPLICATE_REQUIREMENT', `claim ${c.id} repeats a requirement ID`);
+  const subjects = new Set(ids.map((f) => f.requirementId));
+  if (subjects.size !== ids.length) throw new TrialError('DUPLICATE_FINDING', `claim ${c.id} has more than one finding for a requirement`);
   const owner = norm(c.owner.map((m) => m.text).join('\n\n'));
   for (const r of c.requirements) if (!ids.some((f) => f.requirementId === r.id)) throw new TrialError('UNJUDGED_REQUIREMENT', `${r.id} has no finding; every requirement is judged`);
   for (const f of ids) {
@@ -195,6 +198,7 @@ function evidenceOf(f: Finding, readings: ReadonlyMap<string, Reading>): Evidenc
 /** Refuses findings that do not meet the contract before any verdict is formed. */
 export function validateFindings(c: ClaimRecord, findings: readonly Finding[], readings: readonly Reading[]): void {
   const known = new Set(readings.map((r) => r.id));
+  if (known.size !== readings.length) throw new TrialError('DUPLICATE_READING', `claim ${c.id} contains more than one reading with the same ID`);
   const byId = new Map(readings.map((r) => [r.id, r]));
   checkSubjects(c, findings);
   for (const f of findings) {
