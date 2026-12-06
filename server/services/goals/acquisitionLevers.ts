@@ -234,8 +234,16 @@ export function dailyVolumePlan(lever: AcquisitionLever, perDay: number, daysLef
   };
   const upfront = domains.low * lever.domainCost!.low + units.low * lever.unitMonthlyCost!.low;
   const reasons: string[] = [];
-  if (upfront > allowed.beforeProof) reasons.push(`its first purchase (${'$'}${Math.round(upfront)}) is over the ${'$'}${Math.round(allowed.beforeProof)} one commitment may tie up before proof`);
-  if (cost.low > allowed.ceiling) reasons.push(`even at the low end it costs ${'$'}${Math.round(cost.low)} inside the window, over the ${'$'}${Math.round(allowed.ceiling)} ceiling`);
+  /*
+   * An unstated limit is not a $0 limit (glass balls N4, 2026-12-05: "capital not stated" read as "over the $0
+   * ceiling" in this pass while the leading portfolio tied up $247, wst_a532). Nothing may be committed outside a
+   * ceiling a person set (invariant 38), so the volume still waits on one; the figure says so instead of inventing $0.
+   */
+  const unstated = limits.capitalCeiling === null && limits.perWeek === null && limits.beforeProof === null;
+  if (unstated) {
+    reasons.push(`the owner has stated no capital limit, so its ${'$'}${Math.round(upfront)} first purchase and ${'$'}${Math.round(cost.low)}+ inside the window wait on one`);
+  } else if (upfront > allowed.beforeProof) reasons.push(`its first purchase (${'$'}${Math.round(upfront)}) is over the ${'$'}${Math.round(allowed.beforeProof)} one commitment may tie up before proof`);
+  if (!unstated && cost.low > allowed.ceiling) reasons.push(`even at the low end it costs ${'$'}${Math.round(cost.low)} inside the window, over the ${'$'}${Math.round(allowed.ceiling)} ceiling`);
   if (sendingDays.low < 7) reasons.push(`warm-up leaves ${sendingDays.low}–${sendingDays.high} days to send, before replies, closes and payment`);
   reasons.push(...lever.constraints);
   const feasible = upfront <= allowed.beforeProof && cost.low <= allowed.ceiling && sendingDays.low >= 7;

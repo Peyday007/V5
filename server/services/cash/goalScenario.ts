@@ -154,7 +154,28 @@ export interface ModelInput {
   takeShare?: { low: number; high: number; basis: CommissionReading['basis']; established: boolean };
   /** A price the card states and a filed price fact contradicts (`priceContradiction`): both figures, until somebody settles it. */
   contested?: { card: number; stated: number };
+  /**
+   * What the figure measures (`QuantityMeasure`, glass balls M1 G4): set on a price and a volume by the one step that
+   * reads them from the card (`modelOpportunity`). Only a per-transaction price and a transaction count reach the
+   * arithmetic as established figures; a population, an award or a contract total never becomes a deal count or a
+   * unit price, whatever its provenance.
+   */
+  measures?: QuantityMeasure;
+  /** A volume derived from a counted population × a measured funnel (`modelOpportunity`): the buyers counted and the rate. */
+  derivedFrom?: { population: number; rate: number };
 }
+
+/**
+ * What a quantity read from the card measures (glass balls M1, 2026-12-05). A census, a licence register or a
+ * directory counts the buyers who exist (`POPULATION`), never the deals one seller closes: 785,000 freelancers, 55,000
+ * landlords and 97,216 licences were read as proven deal volumes (wst_2e93, wst_5e3a, wst_a532). An award paid to the
+ * buyer by a funder (an SBIR Phase I award of $150,000) and a contract's or programme's total (a PA DGS contract of
+ * $1,000,000–$5,000,000) are money that reaches the buyer or many purchases' sum (`AWARD`, `AGGREGATE`), never what one
+ * buyer pays Brain for the deliverable. A price per billing period (`PER_PERIOD`) is one period's charge, and a
+ * per-transaction price (`PER_TRANSACTION`) and a count of orders or sales (`TRANSACTIONS`) are the only figures the
+ * deal arithmetic multiplies.
+ */
+export type QuantityMeasure = 'POPULATION' | 'TRANSACTIONS' | 'AWARD' | 'AGGREGATE' | 'PER_TRANSACTION' | 'PER_PERIOD';
 
 /**
  * A card fact whose own text says its source does not fit the opening (`sourceContradiction`, glass balls N1): the
@@ -2560,6 +2581,26 @@ export function wilson(successes: number, trials: number, z = 1.96): { low: numb
 }
 
 /**
+ * What a price figure measures (`QuantityMeasure`), read from the transaction its evidence describes
+ * (`readPriceEvidence`) and what the money is paid for (`paymentNatureOf`): a contract's or programme's total is
+ * AGGREGATE, an award or grant a funder pays the buyer is AWARD, a charge per billing period is PER_PERIOD, and
+ * anything else is one transaction's price. Pure.
+ */
+export function priceMeasure(
+  reading: { direction: string } | null,
+  nature: { nature: string } | null,
+  text: string | null,
+  title: string | null,
+  currency: string,
+): QuantityMeasure {
+  if (reading?.direction === 'AGGREGATE_VALUE') return 'AGGREGATE';
+  if (nature?.nature === 'GRANT') return 'AWARD';
+  if (text && (recurringRevenue(text, null) || readMoneyFigures(text, currency).some((one) => one.perPeriod))) return 'PER_PERIOD';
+  if (!text && recurringRevenue(null, title)) return 'PER_PERIOD';
+  return 'PER_TRANSACTION';
+}
+
+/**
  * Everything the model needs to know about one opportunity, read from its rows.
  * Exported so its branches can be driven through the real card-fact read
  * (tests/inboundBuyerValidationA10K.test.ts drives the inbound one).
@@ -2604,7 +2645,13 @@ export async function modelOpportunity(
     const covered = rangeFigures.length > 0 && Math.min(...rangeFigures) <= card && card <= Math.max(...rangeFigures);
     const priceFact = covered ? rangeFact : ownPrice;
     const p = kindToProvenance(priceFact);
-    const contradiction = priceFact ? priceContradiction(card, priceFact.value, currency) : null;
+    /*
+     * A subscription's published charge per billing period is the price of one transaction (glass balls M1, 2026-12-05:
+     * a $599/month permit-data subscription was carried at $10,000 on the card, wst_2e93). With no price fact of its own,
+     * a revenue range that states a per-period charge the card does not restate contests the card as a price fact would.
+     */
+    const periodAgainst = !priceFact && rangeFact && readMoneyFigures(rangeFact.value, currency).some((one) => one.perPeriod) ? rangeFact : null;
+    const contradiction = priceFact ? priceContradiction(card, priceFact.value, currency) : periodAgainst ? priceContradiction(card, periodAgainst.value, currency) : null;
     price = contradiction
       ? {
           // The card's figure is not evidence when the price fact's own figure contradicts it: the
@@ -2623,14 +2670,17 @@ export async function modelOpportunity(
     priceNature = paidFor;
     // Read as a transaction against this opening: who pays whom, for what, and which way the money runs relative to Brain (Task E, 2026-11-24).
     const reading = priceFact && typeof priceFact.value === 'string' ? readPriceEvidence(priceFact.value, opportunity) : null;
+    price = { ...price, measures: priceMeasure(reading, paidFor, priceFact?.value ?? null, opportunity.title, currency) };
     if (reading && !reading.counts) {
       const lead = reading.direction === 'PAYOUT' ? 'not a price' : reading.direction === 'AGGREGATE_VALUE' ? 'not a price per sale' : reading.direction === 'OFF_MARKET' ? "not these buyers' price" : reading.direction === 'NO_EXCHANGE_SHOWN' ? 'not shown to be a purchase' : "not this buyer's price for this deliverable";
       /*
        * A total keeps no bounds (glass ball 2, 2026-12-05): a contract's stated annual worth is what every purchase under
        * it adds up to, not a range one sale falls in. Kept as low and high, $4,500,000 still drove the pathway's net to
-       * $31,000,580 at its middle (production wst_2e93, cop_30489605) after the price itself was held unknown.
+       * $31,000,580 at its middle (production wst_2e93, cop_30489605) after the price itself was held unknown. An award
+       * a funder pays the buyer keeps none either (glass balls M1: an SBIR Phase I award of $150,000 was the price of
+       * writing the proposal, PROVEN): it is money the buyer receives, not a range what the buyer pays falls in.
        */
-      const bounded = reading.direction !== 'AGGREGATE_VALUE';
+      const bounded = price.measures !== 'AGGREGATE' && price.measures !== 'AWARD';
       price = { ...price, value: null, low: bounded ? (price.low ?? price.value) : null, high: bounded ? (price.high ?? price.value) : null, provenance: 'UNKNOWN', note: `${lead}: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established` };
     }
     const disagree = twinPrices.filter((one) => one > 0 && (one > card * PRICE_CONTRADICTION_RATIO || one * PRICE_CONTRADICTION_RATIO < card));
@@ -2667,7 +2717,17 @@ export async function modelOpportunity(
     if (range && figures.length > 0) {
       const values = figures.map((one) => one.cents / 100).sort((a, b) => a - b);
       const p = kindToProvenance(range);
-      price = { value: null, low: values[0]!, high: values[values.length - 1]!, provenance: p.provenance, source: p.source, note: 'the revenue range the sources state' };
+      /*
+       * The range is read as a transaction as the card's own price is (glass balls M1, 2026-12-05): a PA DGS contract
+       * total of $1,000,000–$5,000,000 and "PA Preferred" grants of $10,000–$500,000 stood as price bounds wide enough to
+       * "bring it into the leading combination" (wst_a532), because only a card price was ever checked for what it pays.
+       * A total or an award is no price and keeps no bounds.
+       */
+      const reading = readPriceEvidence(range.value, opportunity);
+      const measures = priceMeasure(reading, paymentNatureOf(range.value), range.value, opportunity.title, currency);
+      price = measures === 'AGGREGATE' || measures === 'AWARD'
+        ? { value: null, low: null, high: null, provenance: 'UNKNOWN', source: p.source, note: `not a price per sale: the only figure on record is ${reading.why}; what these buyers pay for the deliverable is not established`, measures }
+        : { value: null, low: values[0]!, high: values[values.length - 1]!, provenance: p.provenance, source: p.source, note: 'the revenue range the sources state', measures };
     }
   }
   if (!price) return { reason: 'no price on the card and no published revenue figure: research the price first' };
@@ -2877,6 +2937,17 @@ export async function modelOpportunity(
   // A volume read beside a reward ("212 teams registered; one purse") counts entrants, never repeat purchases.
   const onePayer = wonOnce || (!!opportunity.payer && (namesOneOrganisation(opportunity.payer) || describesOneBody(opportunity.payer)) && !evidencedRepeat);
   const repeatable = !onePayer && (isTestFirstPlay(opportunity) || evidencedRepeat || estimatedRepeat || unsizedMarket);
+  /*
+   * A funnel read from a measurement — this offer's own record (HISTORICAL), a published one (EVIDENCE) or a justified
+   * reconstruction (Q2-1), a point or a sized range — turns a counted population into a derived transaction volume:
+   * the most deals asking every counted buyer yields, at the funnel's favourable end. It is the market's cap on deals,
+   * so the simulation's own draws of reply and close decide the deals beneath it (the conversion is never applied to
+   * the cap and then again to the contacts at a cautious end). Null when either rate is an assumption.
+   */
+  const favourable = (m: ModelInput): number | null =>
+    m.provenance === 'EVIDENCE' || m.provenance === 'HISTORICAL' ? (m.high ?? m.value ?? m.inferred?.p90 ?? null) : m.inferred?.justified ? m.inferred.p90 : null;
+  const funnelRate = favourable(respond) !== null && favourable(close) !== null ? Math.min(1, favourable(respond)! * favourable(close)!) : null;
+  const funnel = funnelRate !== null && funnelRate > 0 ? { rate: funnelRate, provenance: respond.provenance === 'HISTORICAL' && close.provenance === 'HISTORICAL' ? ('HISTORICAL' as const) : ('EVIDENCE' as const) } : null;
   const volume: ModelInput = !repeatable
     ? known(1, 'ASSUMPTION', ref, onePayer ? (wonOnce ? 'a reward or grant is won once' : `one named buyer ("${(opportunity.payer ?? '').slice(0, 60)}") is one deal until evidence shows it buys again`) : 'a one-off opening is one deal')
     : estimatedRepeat
@@ -2884,9 +2955,25 @@ export async function modelOpportunity(
     : volumeRead?.census
       // A census is the market's size, an upper bound: never a proven count of buyers reachable and buying in the window.
       // It bounds the buyers asked (`population`); the deals are those asked × reply × close, each an assumption until measured.
-      ? unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; the census bounds the buyers outreach can ask, never the deals: deals are the buyers asked × reply rate × close rate, each assumed until the offer's first sends measure them, swept from 1 deal to ${Math.min(MAX_BUYERS_OFFERED, volumeRead.deals)}`)
+      ? { ...unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; the census bounds the buyers outreach can ask, never the deals: deals are the buyers asked × reply rate × close rate, each assumed until the offer's first sends measure them, swept from 1 deal to ${Math.min(MAX_BUYERS_OFFERED, volumeRead.deals)}`), measures: 'POPULATION' as const }
+    : volumeRead?.counted === 'BUYERS' && funnel !== null
+      /*
+       * A derived transaction volume: the counted buyers × the measured reply and close rates. Below one deal it stays
+       * the fraction it is — a measured funnel that yields under one sale from the whole population is evidence the
+       * market takes almost nothing, read by the forecast, never rounded up to a sale or down to an unknown.
+       */
+      ? { ...known(Math.round(volumeRead.deals * funnel.rate * 100) / 100, funnel.provenance, close.source, `derived: ${volumeRead.basis} × the measured rate at its favourable end ${Math.round(funnel.rate * 1_000_000) / 10_000}% (${close.note})`), measures: 'TRANSACTIONS' as const, derivedFrom: { population: volumeRead.deals, rate: funnel.rate } }
+    : volumeRead?.counted === 'BUYERS'
+      /*
+       * Any count of buyers — a list, a register of licences, a platform's user count — is a population, census or not
+       * (glass balls M1, 2026-12-05: 785,000 Upwork freelancers, 55,000 Philadelphia landlords and 22,782 / 58,069 /
+       * 97,216 licences were each held as a PROVEN deal volume, so the leg read "gaps none" and the plan SUPPORTED on
+       * proven facts that supported $150 of $10,000). It bounds the buyers asked (`population`); the deals it holds are
+       * those asked × reply × close, derived once a conversion is measured, and swept as an assumption until then.
+       */
+      ? { ...unknown(1, Math.min(MAX_BUYERS_OFFERED, volumeRead.deals), `${volumeRead.basis}; a count of buyers is the population outreach can ask, never the deals: deals are the buyers asked × reply rate × close rate, each assumed until the offer's first sends measure them, swept from 1 deal to ${Math.min(MAX_BUYERS_OFFERED, volumeRead.deals)}`), measures: 'POPULATION' as const }
     : volumeRead && volumeFact
-      ? known(volumeRead.deals, kindToProvenance(volumeFact).provenance, kindToProvenance(volumeFact).source, volumeRead.basis)
+      ? { ...known(volumeRead.deals, kindToProvenance(volumeFact).provenance, kindToProvenance(volumeFact).source, volumeRead.basis), measures: 'TRANSACTIONS' as const }
       : unknown(1, MAX_BUYERS_OFFERED, volumeFact
         ? 'the volume on the card states no count of buyers or orders; swept from 1 deal to the most a strategy offers'
         : 'nobody has established how many buyers exist or how often they buy; swept from 1 deal to the most a strategy offers');
@@ -2911,7 +2998,8 @@ export async function modelOpportunity(
     respond,
     directCost,
     volume,
-    prospects: repeatable && !estimatedRepeat && volumeRead?.counted === 'BUYERS' && volume.value !== null && (volume.provenance === 'EVIDENCE' || volume.provenance === 'HISTORICAL') ? volume.value : null,
+    // A sourced list of buyers (not a census) is the prospects a measured rate is a share of; read from the count itself, which no longer stands as the volume.
+    prospects: repeatable && !estimatedRepeat && volumeRead?.counted === 'BUYERS' && !volumeRead.census && volumeFact && (kindToProvenance(volumeFact).provenance === 'EVIDENCE' || kindToProvenance(volumeFact).provenance === 'HISTORICAL') ? volumeRead.deals : null,
     population: repeatable && !estimatedRepeat && volumeRead?.counted === 'BUYERS' && volumeRead.deals >= 1 ? volumeRead.deals : null,
     agreed: agreements.length > 0,
     agreedValue: agreements.reduce((sum, one) => sum + one.amountCents, 0) / 100,

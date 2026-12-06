@@ -1191,7 +1191,8 @@ export function volumeCheck(one: ModelledOpportunity, deals: number): LinkCheck 
       const p10 = Math.floor(one.volume.inferred.p10);
       return { link: 'MARKET_VOLUME', ok: p10 >= needed, basis: `TRANSFERRED: ${needed} deal(s) needed, ${p10} available at p10 (${ev.tier.toLowerCase()})` };
     }
-    return { link: 'MARKET_VOLUME', ok: false, basis: `${needed} deal(s) needed and nobody has established how many buyers exist or how often they buy` };
+    // A counted list of buyers is a population, never a volume (glass balls M1): with a measured funnel it is derived (modelOpportunity).
+    return { link: 'MARKET_VOLUME', ok: false, basis: `${needed} deal(s) needed and nobody has established how many buyers exist or how often they buy${one.volume.measures !== 'POPULATION' ? '' : typeof one.population === 'number' ? `: ${one.population} counted buyer(s) are the population that can be asked${one.population < needed ? ` (fewer than the ${needed} needed even if every one bought)` : ''}, not the deals it takes` : ': a count of buyers is the population that can be asked, not the deals it takes'}` };
   }
   /*
    * A counted market already holds the buyers who agreed (planningReliability
@@ -1201,6 +1202,20 @@ export function volumeCheck(one: ModelledOpportunity, deals: number): LinkCheck 
    * never against the whole market a second time. An order rate counts deals
    * made, not buyers, and is read as before.
    */
+  /*
+   * A volume derived from a counted population × a measured funnel (glass balls M1): this link asks whether the market
+   * holds the buyers to ask, which the count establishes; whether enough of them buy is the funnel's, and the forecast
+   * reads it over the derived cap. Judged here on the derived deals, a weak funnel was refused before it was forecast.
+   */
+  const derived = one.volume.derivedFrom;
+  if (derived) {
+    const asked = Math.max(0, derived.population - Math.min(one.agreedDeals, derived.population));
+    const need = prospectsAsked(one, needed);
+    if (asked >= needed && need !== null && need > asked) {
+      return { link: 'MARKET_VOLUME', ok: false, basis: `${needed} deal(s) needed at the measured rate means asking ${need} prospects, but the market holds only ${asked} to ask (${one.volume.note})` };
+    }
+    return { link: 'MARKET_VOLUME', ok: asked >= needed, basis: `${needed} deal(s) needed; ${asked} counted buyer(s) to ask, of whom the measured funnel (${Math.round(derived.rate * 1_000_000) / 10_000}% at its favourable end) yields at most ${one.volume.value} (${one.volume.note})` };
+  }
   const counted = one.prospects !== null && one.prospects !== undefined;
   const taken = counted ? Math.min(one.agreedDeals, one.volume.value ?? 0) : 0;
   const available = (one.volume.value ?? 0) - taken;

@@ -120,10 +120,16 @@ describe('an unknown is reconstructed from what other openings established', () 
   });
 
   it('does not research a question the run measured as unable to change the choice', async () => {
-    await opening({ title: 'Report A', priceCents: 40_000 });
+    const a = await opening({ title: 'Report A', priceCents: 40_000 });
+    // Since the glass-ball M1 repair (GB2 G4, 2026-12-06) a listed count of buyers is a population, not a deal volume,
+    // and an opening with one proven deal is asked only its price and volume. This test is about a question the run
+    // measured as IGNORE, so its opening needs an established volume: a funnel measured on the offer derives it.
+    await recordCardFact({ projectId, opportunityId: a.id, field: 'conversionRates', kind: 'EVIDENCE', value: '12 signed from 60 quotes sent to listed property managers.', claimId: `clm_conv_${a.id}`, decidedBy: 'BRAIN' });
     const id = await goal(500_000, 30);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
-    const fake = { ...reading, researchPriority: reading.considered.map((one) => ({ variable: 'o1_days', opportunityId: one.opportunityId, field: 'timeToFirstCash', value: 0, changesDecision: false, decision: 'IGNORE' as const, reason: 'whatever the answer, the same choice is best, so researching it buys nothing' })) };
+    // With that volume the plan sells it, and an opening being sold is researched beside the sale whatever the run
+    // ranked (pathResearch `sold`); the measured IGNORE this test is about governs an opening that is not being sold.
+    const fake = { ...reading, sales: [], researchPriority: reading.considered.map((one) => ({ variable: 'o1_days', opportunityId: one.opportunityId, field: 'timeToFirstCash', value: 0, changesDecision: false, decision: 'IGNORE' as const, reason: 'whatever the answer, the same choice is best, so researching it buys nothing' })) };
     const trace: string[] = [];
     await researchGoalPaths({ reading: fake, projectId, now, trace, dryRun: true });
     expect(trace.join('\n')).toMatch(/timeToFirstCash: not asked — ignore: whatever the answer/);

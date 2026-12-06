@@ -42,6 +42,16 @@ const REWARD_FOR = /\b(?:rewards?|awards?|prizes?|pays?(?: out)?|paid(?: out)?)\
 const GRANT_MONEY = /(?:\$|usd\s?)[\d,.]+\s*[km]?\b(?:\s+[\w-]+){0,2}?\s+(?:grants?|scholarships?|fellowships?|stipends?|subsid(?:y|ies)|donations?|endowments?|bursar(?:y|ies)|funding)\b(?!\s+(?:applications?|proposals?|writ\w*|submissions?|reports?|packages?|consult\w*|services?))|\b(?:grants?|scholarships?|fellowships?|stipends?|subsid(?:y|ies)|donations?|bursar(?:y|ies))\s+(?:of|worth|totall?ing|up to|ranging from|between|from|averaging)\s+(?:up to\s+|about\s+|approximately\s+)?(?:\$|usd)/i;
 /** A grant body paying out, or a grant reimbursing an applicant. */
 const GRANT_ACT = /\bgrants?\b[^.;]{0,40}?\b(?:reimburses?|covers?|funds?|awards?|provides?|pays?)\b|\b(?:awarded|receives?|received|won)\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?grants?\b/i;
+/**
+ * An award's amount (glass balls M1, 2026-12-05: "an SBIR Phase I award of $150,000" was filed, PROVEN, as the price
+ * an applicant pays for proposal writing, wst_2e93): "an award of / up to $X", "$X awards", "$X Phase I award". A
+ * contract award is a purchase by its awarding body and is read by the rules after this one.
+ */
+const AWARD_MONEY = /\bawards?\b(?!-)\s+(?:of|up to|averag\w*|typically|ranging|range|worth|totall?ing|are|is|between|from|amounts?|caps?|capped|limits?)\s+(?:[\w-]+\s+){0,3}?(?:\$|usd)|(?:\$|usd\s?)[\d,.]+\s*[km]?\b(?:\s+[\w-]+){0,3}?\s+awards?\b(?!-)/i;
+/** A contract award: the awarding body buys a deliverable. */
+const CONTRACT_AWARD = /\bcontract\s+awards?\b|\bawards?\s+(?:a\s+|the\s+)?contracts?\b/i;
+/** A price stated beside an award (a success fee, a writer's charge): the purchase decides, not the award it is for. */
+const AWARD_PRICED = /\b(?:fees?|charges?|charged|priced|commissions?|retainers?|percent)\b|%/i;
 /** Money returned or compensated, not exchanged for a deliverable. */
 const TRANSFER = /(?:\$|usd\s?)[\d,.]+\s*[km]?\b(?:\s+[\w-]+){0,2}?\s+(?:rebates?|refunds?|reimbursements?|settlements?|cash ?back|damages|royalt(?:y|ies)|claim payouts?)\b(?!\s+(?:applications?|filings?|forms?|claims? (?:filed|prepared)|processing|services?|paperwork|packets?))|\b(?:rebates?|refunds?|reimbursements?|settlements?|cash ?back|damages)\s+(?:of|worth|totall?ing|up to)\s+(?:up to\s+)?(?:\$|usd)|\breimburses?\b/i;
 /** Money paid out per approved claim: an insurer's or a program's claim payout, not a sale. */
@@ -99,6 +109,9 @@ export function paymentNatureOf(text: string | null | undefined): PaymentNatureR
   if (prize) return { nature: 'CONTINGENT_REWARD', cue: prize };
   const program = hit(REWARD_PROGRAM);
   if (program && !PURCHASE.test(t)) return { nature: 'CONTINGENT_REWARD', cue: program };
+  // An award a funder pays its recipient ("the SBIR Phase I award is up to $150,000"): money the buyer receives, never what it pays.
+  const award = hit(AWARD_MONEY);
+  if (award && !CONTRACT_AWARD.test(award) && !AWARD_PRICED.test(t)) return { nature: 'GRANT', cue: award };
   const grant = hit(GRANT_MONEY) ?? (PURCHASE.test(t) ? null : hit(GRANT_ACT));
   if (grant) return { nature: 'GRANT', cue: grant };
   const transfer = hit(TRANSFER) ?? hit(CLAIM_PAYOUT) ?? (PURCHASE.test(t) ? null : hit(TRANSFER_ACT));
@@ -397,6 +410,8 @@ const AGGREGATE_VALUE = new RegExp(
     String.raw`\btotal\s+(?:(?:contract|award|obligated|obligation|potential|current|estimated|program(?:me)?|project|annual|aggregate)\s+){0,3}(?:value|amount|obligations?|spend(?:ing)?|budget|outlays?|funding)\b`,
     String.raw`\b(?:potential|current|cumulative|lifetime|aggregate|combined)\s+(?:total\s+)?(?:contract|award)\s+(?:value|amount)\b`,
     String.raw`\bobligated\s+(?:amount|value|to date)\b|\bamount\s+obligated\b|\bobligations?\s+(?:of|totall?ing)\b`,
+    // "a PA DGS contract total of $1,000,000–$5,000,000" (glass balls M1, wst_a532): the contract's sum, never one sale's.
+    String.raw`\b(?:contract|award|agreement|program(?:me)?|statewide)\s+totals?\b|\btotal\s+(?:of\s+)?(?:the\s+|each\s+|a\s+)?(?:contract|award|agreement)s?\b`,
     String.raw`\b(?:contract|award|program(?:me)?|idiq|bpa|vehicle)\s+ceiling\b|\bceiling\s+(?:value|amount|of)\b`,
     String.raw`\bbase\s+(?:period\s+)?(?:and|plus)\s+(?:all\s+)?options?\b`,
     String.raw`\b(?:idiq|indefinite[- ]delivery|indefinite[- ]quantity|multiple[- ]award|blanket purchase agreement)\b`,

@@ -129,7 +129,10 @@ describe('a goal round files the whole route its answer established', () => {
     const strategy = plan.strategies.find((one) => one.opportunityIds.includes(o.id));
     expect(strategy, JSON.stringify(plan.excluded)).toBeDefined();
     expect(strategy!.constraintsFailed).toEqual([]);
-    expect(strategy!.links.filter((l) => !l.ok).map((l) => l.link)).toEqual(['CONVERSION']);
+    // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): "about 2,400 dental practices are licensed" is a
+    // population (a532's licence-count shape), so it is no longer an established deal volume; the volume link is open
+    // beside the close rate until selling measures a funnel that derives it.
+    expect(strategy!.links.filter((l) => !l.ok).map((l) => l.link)).toEqual(['CONVERSION', 'MARKET_VOLUME']);
     const operations = plan.steps.map((one) => one.executor?.operation);
     expect(operations).toContain('SEND_OFFER');
     expect(operations).toContain('COLLECT_PAYMENT');

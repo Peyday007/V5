@@ -92,10 +92,16 @@ describe('rule 2: what a count counts', () => {
     it('reads a per-period price as one subscription per buyer, whatever the service frequency', async () => {
       const subscription = await model({ price: '$90 a month', priceCents: 9_000, volume: { text: '140 dental offices in the county each need their filters changed weekly.', kind: 'EVIDENCE' } });
       expect(subscription.repeatable).toBe(true);
-      expect(subscription.volume.value).toBe(140);
-      // A price per job keeps the buyers times how often each buys.
+      // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): 140 offices in a county is a population, so it no
+      // longer becomes a proven volume of 140 (that was the defect: 785,000 / 55,000 / licence counts read as deals).
+      // What this test protects still holds on the sweep's bound: a per-period price is at most one subscription per
+      // buyer, a per-job price the buyers times how often each buys.
+      expect(subscription.volume.measures).toBe('POPULATION');
+      expect(subscription.volume.value).toBeNull();
+      expect(subscription.volume.high).toBe(140);
       const perJob = await model({ price: '$90', priceCents: 9_000, volume: { text: '140 dental offices in the county each need their filters changed weekly.', kind: 'EVIDENCE' } });
-      expect(perJob.volume.value).toBeGreaterThan(140);
+      expect(perJob.volume.measures).toBe('POPULATION');
+      expect(perJob.volume.high!).toBeGreaterThan(140);
     });
 
     it('reads agreements per contact as the measured close through the card', async () => {

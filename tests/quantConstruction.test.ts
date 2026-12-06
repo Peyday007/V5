@@ -166,8 +166,12 @@ describe('a market volume is read, never assumed', () => {
     reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
     const small = reading.strategies.find((s) => s.opportunityIds[0] === unknown.id)!;
     expect(small.links.find((l) => l.link === 'MARKET_VOLUME')).toMatchObject({ ok: false });
-    expect(small.constraintsFailed.join(' ')).toMatch(/at most 1500/);
-    expect(reading.considered.find((c) => c.opportunityId === unknown.id)!.supportedReach).toBe(1_500);
+    // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): this used to hold 3 listed firms as 3 proven deals
+    // (supported reach 1,500), the defect itself — a registry count is the population that can be asked. The plan
+    // still cannot pretend more: the volume link names the 3 buyers as fewer than the deals needed, and the supported
+    // reach is the one sale the price proves.
+    expect(small.links.find((l) => l.link === 'MARKET_VOLUME')!.basis).toMatch(/3 counted buyer\(s\) are the population that can be asked \(fewer than the 10 needed/);
+    expect(reading.considered.find((c) => c.opportunityId === unknown.id)!.supportedReach).toBe(500);
   });
 
   it('makes a one-off repeatable only when research shows it sells again', async () => {
@@ -181,7 +185,10 @@ describe('a market volume is read, never assumed', () => {
     expect(trace.join('\n')).toMatch(/Arrange one freight load buyerVolume: would ask/);
     await recordCardFact({ projectId, opportunityId: o.id, field: 'buyerVolume', kind: 'EVIDENCE', value: 'The load board lists 60 shippers posting this lane, each weekly.', claimId: 'clm_vol2', decidedBy: 'BRAIN' });
     reading = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;
-    expect(reading.considered.find((c) => c.opportunityId === o.id)!.supportedReach).toBe(4_000);
+    // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): 60 shippers on a load board is a population, not 10
+    // proven loads; the supported reach stays one sale at the proven price until a funnel measured on this offer
+    // derives the volume (tests/quantityMeasureNotVolume.test.ts). It was 4,000 — the defect this repair removes.
+    expect(reading.considered.find((c) => c.opportunityId === o.id)!.supportedReach).toBe(400);
     expect(reading.pool.conclusion).toBe('POOL_COULD_REACH');
   });
 });
@@ -278,6 +285,9 @@ describe('arrangements Brain constructs from what it knows', () => {
     await fact('timeToFirstCash', '14 days');
     await fact('directCosts', '$20');
     await fact('buyerVolume', 'The state veterinary board lists 900 independent veterinary clinics; each pays monthly.');
+    // Since the glass-ball M1 repair (GB2 G4, 2026-12-06) the board's 900 clinics are a population; the chain reaches
+    // an established volume only through a funnel measured on the offer, which derives it.
+    await fact('conversionRates', '12 signed from 60 quotes sent to listed veterinary clinics.');
     await updateOpportunity(o.id, { payer: 'Independent veterinary clinics', price_cents: 30_000, offer_scope: 'After-hours call coverage for one month', reachable_channel: 'Published clinic emails', buying_signal: 'Posted asking', signal_observed_at: inDays(-3), peak_funding_cents: 0, human_hours: 1, fulfillment_owner: 'Remote answering services' });
     await recordCardFact({ projectId, opportunityId: o.id, field: 'fulfillment', kind: 'EVIDENCE', value: 'Remote answering services', claimId: filed[0]!.claimId, decidedBy: 'BRAIN' });
     const after = (await readGoalPlan({ goalId: id, evaluations: 2_000 }))!;

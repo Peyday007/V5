@@ -597,13 +597,17 @@ export function evidencedReach(legs: readonly CommitteeLeg[], metric: 'GROSS_REC
        */
       const population = num(p.population ?? null);
       const conversionHigh = p.conversion && (EVIDENCED(p.conversion) || p.conversion.measured === true) ? (num(p.conversion.high) ?? num(p.conversion.value)) : null;
-      const deals = !EVIDENCED(p.volume) || has(leg, 'ONE_PAYER_REPEATS')
+      // A population no longer stands as an evidenced volume (glass balls M1 G4): its deals are derived from it × a
+      // measured conversion whatever the swept volume's status, capped by that volume's top.
+      const deals = has(leg, 'ONE_PAYER_REPEATS')
         ? oneBuyer
-        : population === null
-          ? volumeHigh
-          : conversionHigh === null
+        : population !== null
+          ? conversionHigh === null
             ? oneBuyer
-            : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(population * conversionHigh)));
+            : Math.max(oneBuyer, Math.min(volumeHigh, Math.floor(population * conversionHigh)))
+          : !EVIDENCED(p.volume)
+            ? oneBuyer
+            : volumeHigh;
       const net = Math.max(0, metric === 'GROSS_RECEIPTS' ? priceHigh : priceHigh - costLow);
       /*
        * Written agreements are proven money whatever the volume says: before a population stopped reading as proven
