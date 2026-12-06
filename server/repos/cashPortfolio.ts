@@ -112,7 +112,8 @@ function mapOpportunity(row: CashOpportunityRow): CashOpportunity {
 
 export interface NewOpportunity {
   projectId: string;
-  cashModeId: string;
+  /** The sprint it was found under; null when the standing discovery found it under no sprint (migration 171). */
+  cashModeId: string | null;
   ownerUserId: string;
   title: string;
   mechanism: CashMechanism;
