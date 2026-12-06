@@ -11,6 +11,19 @@ const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
 const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
 const localModel = 'qwen2.5-coder-7b';
+
+function checkLocalScope() {
+  const patch = readFileSync('case/diff.patch', 'utf8');
+  if (existsSync('case/truncated.txt') || !patch.startsWith('diff --git ')) {
+    throw new Error('Keyless review requires a complete diff.');
+  }
+  const deletesCheck = /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m;
+  const changesTests = patch.split(/(?=^diff --git )/m)
+    .some((file) => /^--- a\/tests\//m.test(file) && (deletesCheck.test(file) || /^deleted file mode /m.test(file)));
+  if (changesTests) {
+    throw new Error('Keyless review is unavailable for changes that remove test cases or assertions. No local verdict was produced.');
+  }
+}
 const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
 The diff in this pass contains only changed test files with removed lines. Use it only to flag
 removed protections. A complete review of the full diff is still required to approve the change.
@@ -192,7 +205,9 @@ async function judge() {
   }
 }
 
-if (probe) {
+if (process.argv.includes('--check-local-scope')) {
+  checkLocalScope();
+} else if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
   const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')
     .catch((error) => {

@@ -164,8 +164,8 @@ so no session can use it.
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
 7. The judge tries GitHub Models with the Actions token and `models: read`, then runs the pinned
-   local Qwen model without credentials. Its focused review can block a test safeguard regression.
-   Approval requires a verdict on the complete diff. The optional `MERGE_JUDGE_CODEX_API_KEY` in
+   local Qwen model without credentials. Keyless review declines changes that remove test cases or
+   assertions. Approval requires a verdict on the complete diff. The optional `MERGE_JUDGE_CODEX_API_KEY` in
    `production` allows `gpt-5.4` through the Responses API if both earlier backends fail to return
    a verdict. A PR stays unapproved if no backend returns a usable approval.
 
