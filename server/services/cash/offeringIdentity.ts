@@ -353,12 +353,28 @@ const TAKEN = new Set(['READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
  * priced one, then the oldest, then id. The tick's link and the plan's read choose the same survivor.
  */
 export function offeringSurvivorFirst(a: CashOpportunity, b: CashOpportunity): number {
-  return (
-    Number(TAKEN.has(b.state)) - Number(TAKEN.has(a.state)) ||
-    b.validationRounds - a.validationRounds ||
-    Number(b.priceCents !== null) - Number(a.priceCents !== null) ||
-    (a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  );
+  return Number(TAKEN.has(b.state)) - Number(TAKEN.has(a.state)) || survivorFirst({ opportunity: a, hasWork: a.priceCents !== null }, { opportunity: b, hasWork: b.priceCents !== null });
+}
+
+/** A record and whether somebody has already answered or asked something on it (`duplicates.ts`'s document identity). */
+export interface SurvivorCandidate {
+  opportunity: CashOpportunity;
+  hasWork: boolean;
+}
+
+/**
+ * The order a survivor is chosen in: dived further first, then one somebody
+ * has already answered or asked something on (the guarded write would refuse
+ * to mark it anyway), then oldest, then id. One order for the document
+ * identity (`duplicates.ts`) and the offering identity above.
+ */
+export function survivorFirst(a: SurvivorCandidate, b: SurvivorCandidate): number {
+  const x = a.opportunity;
+  const y = b.opportunity;
+  if (x.validationRounds !== y.validationRounds) return y.validationRounds - x.validationRounds;
+  if (a.hasWork !== b.hasWork) return a.hasWork ? -1 : 1;
+  if (x.createdAt !== y.createdAt) return x.createdAt < y.createdAt ? -1 : 1;
+  return x.id < y.id ? -1 : 1;
 }
 
 /** A record the tick's guarded write (`markOpportunitySameOffering`) could link, read from the row alone. */

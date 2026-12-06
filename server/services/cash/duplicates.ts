@@ -33,7 +33,7 @@ import { recordCashEvent } from '../../repos/cashMode.ts';
 import { closeNeed } from './needs.ts';
 import type { CashOpportunity, OpportunitySignal } from '../../domain/types.ts';
 import { OPENING_FAMILY } from '../../domain/opportunitySignals.ts';
-import { offeringGroups, offeringSurvivorFirst } from './offeringIdentity.ts';
+import { offeringGroups, offeringSurvivorFirst, survivorFirst, type SurvivorCandidate } from './offeringIdentity.ts';
 
 /*
  * The offering identity is pure and lives in `offeringIdentity.ts`, so the quant engine's worker threads and the
@@ -166,24 +166,8 @@ function identity(
   return key && signal ? `${OPENING_FAMILY[signal]}|${key}` : null;
 }
 
-interface Opening {
-  opportunity: CashOpportunity;
-  hasWork: boolean;
-}
-
-/**
- * The order a survivor is chosen in: dived further first, then one somebody
- * has already answered or asked something on (the guarded write would refuse
- * to mark it anyway), then oldest, then id.
- */
-function survivorFirst(a: Opening, b: Opening): number {
-  const x = a.opportunity;
-  const y = b.opportunity;
-  if (x.validationRounds !== y.validationRounds) return y.validationRounds - x.validationRounds;
-  if (a.hasWork !== b.hasWork) return a.hasWork ? -1 : 1;
-  if (x.createdAt !== y.createdAt) return x.createdAt < y.createdAt ? -1 : 1;
-  return x.id < y.id ? -1 : 1;
-}
+/** A record and whether it carries work (`survivorFirst`, one order with the offering identity). */
+type Opening = SurvivorCandidate;
 
 async function identities(projectId: string): Promise<Map<string, Opening[]>> {
   const groups = new Map<string, Opening[]>();
