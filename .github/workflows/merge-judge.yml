@@ -84,7 +84,10 @@ jobs:
           head=$(jq -r .head.sha case/pr.json)
           gh api -H 'Accept: application/vnd.github.v3.diff' "$path" > case/diff.patch
           gh api --paginate "$path/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > case/files.txt
-          node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt > case/protected.txt
+          # Use the same file-only policy evaluation as the protected review. Never run code from the PR checkout.
+          git fetch --no-tags --depth=1 origin "$head"
+          git worktree add --detach review-head "$head"
+          node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt . review-head > case/protected.txt
           [ ! -s case/protected.txt ]
           printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
           env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
