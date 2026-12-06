@@ -241,7 +241,9 @@ if (postgresOnly) {
     const result = spawnSync('sh', ['scripts/test-postgres.sh', 'run', '--', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
     process.exit(result.status ?? 1);
   }
-  process.exit(run(['run', ...postgresSelection]));
+  const partition = process.env.IMPACTED_POSTGRES_PARTITION;
+  const shard = partition && partition !== '1/1' ? [`--shard=${partition}`] : [];
+  process.exit(run(['run', ...shard, ...postgresSelection]));
 }
 
 if (transitive) {
