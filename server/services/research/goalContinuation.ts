@@ -229,17 +229,56 @@ async function leftUnresolved(packet: PacketRow): Promise<boolean> {
    * goal's own packet ceiling, which asks a person when it is reached.
    */
   if (packet.status === 'FAILED') return true;
+  return (await unresolvedMandatory(packet.id)).length > 0;
+}
+
+/**
+ * The mandatory research requirements a packet left unresolved, by their own
+ * statements: the requirement half of `leftUnresolved`, so the two cannot read
+ * a packet differently. A requirement with no coverage row is unresolved.
+ */
+export async function unresolvedMandatory(packetId: string): Promise<string[]> {
   const [requirements, coverage] = await Promise.all([
-    listRequirements(packet.id),
-    listCoverage(packet.id),
+    listRequirements(packetId),
+    listCoverage(packetId),
   ]);
   const latest = new Map<string, string>();
   for (const row of coverage) latest.set(row.requirementId, row.status);
-  return requirements.some((requirement) => {
-    if (requirement.necessity !== 'MANDATORY' || requirement.kind !== 'RESEARCH') return false;
-    const status = latest.get(requirement.id);
-    return status === undefined || !SETTLED_COVERAGE.has(status);
-  });
+  return requirements
+    .filter((requirement) => {
+      if (requirement.necessity !== 'MANDATORY' || requirement.kind !== 'RESEARCH') return false;
+      const status = latest.get(requirement.id);
+      return status === undefined || !SETTLED_COVERAGE.has(status);
+    })
+    .map((requirement) => requirement.statement);
+}
+
+/** At most this many rounds' packets are read for their gaps in one call: bounded, because a tick pays for it. */
+export const ROUND_GAPS_READ_LIMIT = 80;
+
+/**
+ * What each discovery round's latest packet left unanswered, by the round's
+ * idea (GB2 progressive deepening). Only a packet that finished — its round was
+ * HARVESTED — can leave a gap a next round can carry; one still running has not
+ * answered yet. A packet filed short with no requirement rows names that fact
+ * rather than nothing. Rounds with no gap are absent from the map.
+ */
+export async function roundGaps(candidateIds: readonly string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const ids = [...new Set(candidateIds)].slice(0, ROUND_GAPS_READ_LIMIT);
+  if (ids.length === 0) return out;
+  const { missionsForRounds } = await import('../russell/roundMissions.ts');
+  const { getOrchestration } = await import('../../repos/research.ts');
+  for (const [candidateId, entry] of await missionsForRounds(ids)) {
+    const packetId = entry.orchestrationIds[entry.orchestrationIds.length - 1];
+    if (!packetId || entry.outcome !== 'HARVESTED') continue;
+    const gaps = await unresolvedMandatory(packetId);
+    if (gaps.length === 0 && (await getOrchestration(packetId))?.status === 'COMPLETE_WITH_GAPS') {
+      gaps.push('The last round filed its research with gaps it did not name; establish what it left unanswered first.');
+    }
+    if (gaps.length > 0) out.set(candidateId, gaps);
+  }
+  return out;
 }
 
 type Ceiling = 'PACKETS' | 'FRAGMENTS' | 'DEADLINE';
