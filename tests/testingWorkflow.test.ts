@@ -179,10 +179,7 @@ describe('the Postgres half of the developer gate runs on the pull request, not 
   });
 
   it('runs only the database-reaching impacted selection, never the suite', () => {
-    expect(code).toContain('node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF" --postgres-shard "${{ matrix.shard }}/4"');
-    expect(code).toContain('shard: [1, 2, 3, 4]');
-    expect(read('scripts/test-impacted.mjs')).toContain("run(['run', ...shardArgs, ...postgresSelection])");
-    expect(read('scripts/test-impacted.mjs')).toContain("['--shard', shard, '--passWithNoTests']");
+    expect(code).toContain('node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"');
     expect(code).toContain('fetch-depth: 0');
     expect(code).not.toMatch(/\bvitest\b|\bnpm (run )?test\b|--shard|--transitive/);
     expect(code).not.toMatch(/secrets\./);

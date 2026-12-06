@@ -43,11 +43,7 @@ permissions:
 
 jobs:
   impacted:
-    name: The impacted tests that reach the database, against Postgres (${{ matrix.shard }}/4)
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+    name: The impacted tests that reach the database, against Postgres
     # The OS the full suite pins, for its OCR reason.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -67,7 +63,7 @@ jobs:
       # the same reviewed script a developer uses (`npm run test:pg`): no sudo,
       # no service container, no credential in this file.
       - name: The selection, against Postgres
-        run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF" --postgres-shard "${{ matrix.shard }}/4"
+        run: node scripts/test-impacted.mjs --postgres --base "origin/$GITHUB_BASE_REF"
 
   judgment:
     # Every merge into production needs the merge judge's approval of the head being merged (ruleset 28783475), and
