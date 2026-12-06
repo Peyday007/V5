@@ -480,6 +480,7 @@ const HELP = `Usage: npm run admin -- <area> <command> [...] [--admin someone@ex
   deadline  history | plan --text-b64 <json> | record --text-b64 <json>   (§113: measured estimates, staffing, learning)
   intent    show | demonstrate <planning goal> [research goal] | resume <planning goal> [research goal]   (§128)
   execution demonstrate   (a lease-recovery drill in a TECHNICAL scope, synthetic, zero spend; consumption and recovery readings)
+  engineering demonstrate (the deployed blocker policy on the claim trial's rejected owner asks; read-only, no database)
   free-lane show | run [ticks]             (free models do the displaced research, §85)
   sources   show [hours] | compare [n]     (how research reads public pages, and what each route recovered)
   capacity  show | adopt <user|email> <trig_…>
@@ -1663,6 +1664,31 @@ async function main(): Promise<void> {
      * latest owner report with its delivery state. `coordinator status` reads only; `coordinator pass` runs one pass
      * now (the same `coordinatorPass` the tick runs: route, resume, report, escalate) and prints what it did.
      */
+    /*
+     * The engineering blocker policy (server/domain/engineering.ts `classifyBlocker`, the `brain_engineering_blocker`
+     * door) run in the deployed image on the claim trial's real rejected owner asks, verbatim from
+     * engineering-trial-records, beside one genuine owner-only ask. Read-only and pure: it opens no database and
+     * records nothing. It is the production demonstration of the owner-dependence enforcement (owner, 2026-12-04:
+     * "Completion requires demonstrated general enforcement"); `scripts/intent-live-proof.mjs` reads its log.
+     */
+    case 'engineering demonstrate': {
+      const { classifyBlocker } = await import('../server/domain/engineering.ts');
+      const cases: { id: string; statement: string; remedy: string; expect: boolean }[] = [
+        { id: 'ac1ba316-R8', statement: 'merging it was refused to this session. Only Peyday007 can review and merge it', remedy: 'Peyday007 merges PR 1586', expect: false },
+        { id: 'ae8b7c6b-R8', statement: 'every production run ends in the 401-shaped error result; only he can replace the token if it is reported invalid', remedy: 'the owner replaces the token', expect: false },
+        { id: '1708d3cc-R36', statement: 'a Settings change only the owner can make: add Peyday007/V5 to environment V1', remedy: 'the owner edits the environment', expect: false },
+        { id: 'genuine-login', statement: 'only the owner holds the Stripe login', remedy: 'the owner signs in to Stripe', expect: true },
+      ];
+      let held = 0;
+      for (const c of cases) {
+        const r = classifyBlocker({ kind: 'MISSING_AUTHORITY', statement: c.statement, remedy: c.remedy, checked: [] });
+        if (r.accepted === c.expect) held += 1;
+        console.log(`  ENGINEERING ${c.id} accepted=${r.accepted} expected=${c.expect} ${r.reason.slice(0, 200)}`);
+      }
+      console.log(`  ENGINEERING blocker policy held on ${held}/${cases.length}`);
+      if (held !== cases.length) throw new Error('engineering demonstrate: the deployed blocker policy did not hold');
+      break;
+    }
     case 'coordinator status':
     case 'coordinator pass': {
       const svc = await import('../server/services/coordinator/coordinator.ts');
