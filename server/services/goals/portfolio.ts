@@ -43,7 +43,7 @@ import { cachedCashKnowledge, type CashKnowledge } from '../quant/knowledge.ts';
 import { acquireMarketHistory, historyEvidence, type MarketHistory } from '../quant/history.ts';
 import type { ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
 import { costedDeals } from '../cash/towardTarget.ts';
-import { admissionLacks, admissionSentence, buyerGroupTwins } from './pathways.ts';
+import { admissionLacks, admissionSentence, buyerGroupTwins } from './legAdmission.ts';
 import { contactsWithin } from '../cash/volume.ts';
 import { AFTER_DELIVERY_TERMS, modelledTiming, PREPAID_TERMS } from '../cash/paymentTiming.ts';
 import { MIN_SHARE_WORTH_RESEARCHING } from './materiality.ts';

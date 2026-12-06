@@ -1,5 +1,5 @@
 import type { GoalPortfolio } from '../goals/portfolio.ts';
-import { ADMISSION_REFUSAL } from '../goals/pathways.ts';
+import { ADMISSION_REFUSAL } from '../goals/legAdmission.ts';
 
 /**
  * The verdict of a goal model with no found opening to model (`composeGoalModel`).

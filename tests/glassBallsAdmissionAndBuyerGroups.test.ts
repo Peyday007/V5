@@ -20,7 +20,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { offeringGroups, offeringTwins, sameBuyers, sameOffering, type OfferingCard } from '../server/services/cash/offeringIdentity.ts';
-import { buyerGroupTwins, legAdmissionOf, livingPortfolio, pathwayOf, readPathways, type BrainCapabilities, type TransactionPathway } from '../server/services/goals/pathways.ts';
+import { buyerGroupTwins } from '../server/services/goals/legAdmission.ts';
+import { legAdmissionOf, livingPortfolio, pathwayOf, readPathways, type BrainCapabilities, type TransactionPathway } from '../server/services/goals/pathways.ts';
 import { evaluateGoalPortfolio, type PlannedOpening } from '../server/services/goals/portfolio.ts';
 import { judgeAcceptance, legOfferings, type StrategyReading } from '../server/services/goals/plan.ts';
 import type { CardContest, ModelInput, ModelledOpportunity } from '../server/services/cash/goalScenario.ts';
