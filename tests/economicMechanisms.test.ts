@@ -397,6 +397,9 @@ describe('the live goal: a structurally new arrangement becomes an opening and m
     await fact('timeToFirstCash', '5 days');
     await fact('directCosts', '$70');
     await fact('buyerVolume', 'The county lists 300 neighbourhood associations; each books once a season.');
+    // Since the glass-ball M1 repair (GB2 G4, 2026-12-06) the county's 300 associations are a population, not 300 proven
+    // bookings; the opening reaches an established volume only through a funnel measured on the offer, which derives it.
+    await fact('conversionRates', '12 signed from 60 quotes sent to listed associations.');
     await updateOpportunity(o.id, { payer: 'Neighbourhood associations', price_cents: 12_000, offer_scope: 'One home in a shared autumn gutter run', reachable_channel: 'Published association emails', buying_signal: 'Posted group booking', signal_observed_at: inDays(-3), peak_funding_cents: 0, human_hours: 1, fulfillment_owner: 'Local gutter crews' });
     await recordCardFact({ projectId, opportunityId: o.id, field: 'fulfillment', kind: 'EVIDENCE', value: 'Local gutter crews', claimId: filed[0]!.claimId, decidedBy: 'BRAIN' });
     const after = (await readGoalPlan({ goalId: id, evaluations: 1_000 }))!;

@@ -97,9 +97,13 @@ describe('through the card read and the committee rebuild: a state census is not
     expect(rebuilt.total).toBeLessThanOrEqual(2186);
   });
 
-  it('still proves a reachable list in the same state', async () => {
+  it('still reads a reachable list in the same state as its prospects, not as census', async () => {
     const modelled = await model('400 condominium associations are listed in the Florida directory; each orders yearly.');
-    expect(modelled.volume.value).toBe(400);
-    expect(modelled.volume.provenance).toBe('EVIDENCE');
+    // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): volume 400 PROVEN encoded the defect — a list of
+    // buyers is a population, not a deal count. What this test protects is that a same-state list is not swept as a
+    // census: it is still the 400 the plan can ask.
+    expect(modelled.population).toBe(400);
+    expect(modelled.volume.measures).toBe('POPULATION');
+    expect(modelled.volume.provenance).not.toBe('EVIDENCE');
   });
 });

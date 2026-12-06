@@ -112,10 +112,15 @@ describe('through the real card read: a census volume on evidence is not a prove
     expect(modelled.prospects).toBeNull();
   });
 
-  it('still proves a reachable buyer list on evidence', async () => {
+  it('still reads a reachable buyer list as the prospects outreach can ask', async () => {
     const modelled = await model('400 property managers are listed in the state directory; each orders monthly.');
-    expect(modelled.volume.value).toBe(400);
-    expect(modelled.volume.provenance).toBe('EVIDENCE');
+    // Changed with the glass-ball M1 repair (GB2 G4, 2026-12-06): this assertion used to require volume 400 PROVEN,
+    // which is the defect itself — a count of buyers is the population that can be asked, never the deals it takes
+    // (2e93's 785,000, 5e3a's 55,000, a532's licence counts). The list still bounds the prospects; the volume is
+    // derived only once a funnel is measured (tests/quantityMeasureNotVolume.test.ts).
     expect(modelled.prospects).toBe(400);
+    expect(modelled.population).toBe(400);
+    expect(modelled.volume.measures).toBe('POPULATION');
+    expect(modelled.volume.provenance).not.toBe('EVIDENCE');
   });
 });
