@@ -5,6 +5,7 @@
  * PLANNING_FORECAST event when the forecast changed, so later finishes can measure the estimate's bias.
  */
 import { getDb } from '../../db/database.ts';
+import { latestObjectiveReading } from '../../repos/objectiveReadings.ts';
 import { getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../../repos/register.ts';
 import type { DurationSample } from '../../domain/deadlinePlan.ts';
 import { digestOf } from '../../domain/sessionPlanning.ts';
@@ -273,6 +274,18 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   };
   const goal = await getWorkstream(goalId);
   if (!goal) throw new Error(`no goal ${goalId}`);
+  const objectiveLoop = goal.target ? null : await latestObjectiveReading(goalId).then((reading) => reading ? {
+    readingId: reading.id,
+    readAt: reading.createdAt,
+    verdict: reading.verdict,
+    elapsedMs: reading.decision.elapsedMs ?? null,
+    iterations: reading.decision.iterations ?? null,
+    failedRound: reading.decision.failedRound ?? null,
+    acrossReadings: reading.decision.acrossReadings ?? null,
+    research: reading.decision.research ?? null,
+    error: reading.error,
+  } : null).catch((error: unknown) => ({ error: `objective reading unavailable: ${String((error as Error)?.message ?? error).slice(0, 300)}` }));
+  lap('objectiveReading');
   const projectId = goal.target?.projectId ?? goal.projectId ?? null;
   const { planningState, planningContinuation } = await import('./sessionPlanning.ts');
   const state = await planningState(goalId);
@@ -371,7 +384,7 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
   const progressShown = progressClaim && progressClaim.verdict === 'PASS'
     ? meter.progress
     : { ...meter.progress, satisfied: [], withheld: { count: meter.progress.satisfied.length, reason: progressClaim ? progressClaim.violations.map((v) => `${v.code}: ${v.detail}`).join('; ') : 'the instruction gate reached no verdict on the progress claim' } };
-  return { ...meter, progress: progressShown, timing, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
+  return { ...meter, progress: progressShown, timing, objectiveLoop, failureMemory, structural: structuralShown, research, readiness: { governs: false, supersededBy: 'structural (owner correction 2026-12-01, release-02)', ...readiness }, intent };
 }
 
 async function researchHandoffOf(
