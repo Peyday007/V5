@@ -31,7 +31,7 @@ import { breaksOperatingModel, fulfillerParty, goalOwnerLabour, operatingFactsOf
 import { excludedBy, exclusionLabel, goalExclusions, type ExclusionClass } from './exclusions.ts';
 import { listOpportunities } from '../../repos/cashPortfolio.ts';
 import { cardFactList, cardFactMap, cardFactsForMany } from '../../repos/cashCardFacts.ts';
-import { namesOnlyATool, sourceContradiction, type ContradictionScope } from './sourceFit.ts';
+import { fulfillerIsATool, marketMismatch, offerShapeContradiction, sourceContradictions, type ContradictionScope, type SourceContradiction } from './sourceFit.ts';
 import { foldSameOffering, offeringGroups, offeringRecordFoldable, offeringSurvivorFirst } from './duplicates.ts';
 import { agreementsFor } from '../../repos/cashJourney.ts';
 import { isOneTimeCost, perDealCostFigures, readMoneyFigures, readSettlementDays, withoutExampleBases } from './figures.ts';
@@ -175,12 +175,42 @@ export interface CardContest {
  * address", "delivery unknown") demotes its own fact only. A person's word is never demoted: nothing automatic replaces
  * it. Any fact may state the contradiction, Brain's own proposal included. Pure.
  */
-export function contestedCard(facts: readonly CashCardFact[]): { fact: (field: string) => CashCardFact | null; contests: CardContest[] } {
+export function contestedCard(
+  facts: readonly CashCardFact[],
+  /**
+   * The opening's own columns (glass balls N1, second evaluation 2026-12-05 21:30Z). Read beside the facts, because a
+   * column carries the same sentence when no fact was filed for it (MWDOC's "the population does not match" sat on the
+   * payer column of wst_a532's CCR sale), and because three contradictions are only visible between fields: a fact
+   * whose stated market is not these buyers, a source whose purchase is not this offer's shape, and a supplier whose
+   * own price is not below the sale price or above the fulfil cost the card states.
+   */
+  opening: CardOpening | null = null,
+  /** The clock a stated deadline is read against; without it no deadline is read. */
+  now: Date | null = null,
+): { fact: (field: string) => CashCardFact | null; contests: CardContest[]; supplierFloor: number | null } {
   const contests: CardContest[] = [];
-  for (const f of facts) {
-    const c = sourceContradiction(f.value);
-    if (c) contests.push({ field: f.field, scope: c.scope, quote: c.quote });
+  const add = (field: string, c: SourceContradiction | null) => {
+    if (c && !contests.some((one) => one.field === field && one.quote === c.quote)) contests.push({ field, scope: c.scope, quote: c.quote });
+  };
+  const said: { field: string; text: string }[] = facts.map((f) => ({ field: f.field, text: f.value }));
+  if (opening) {
+    for (const column of Object.keys(CARD_COLUMN_FACT) as CardColumn[]) {
+      const text = opening[column];
+      if (text && !said.some((one) => one.field === CARD_COLUMN_FACT[column] && one.text === text)) said.push({ field: CARD_COLUMN_FACT[column], text });
+    }
   }
+  const offer = opening ? [opening.offerScope, opening.title, ...facts.filter((f) => f.field === 'offer').map((f) => f.value)].filter(Boolean).join(' ') : '';
+  const buyers = opening ? [opening.payer, opening.title, opening.offerScope, opening.industry, ...facts.filter((f) => f.field === 'payer' || f.field === 'offer').map((f) => f.value)].filter(Boolean).join(' ') : '';
+  for (const { field, text } of said) {
+    for (const c of sourceContradictions(text, now)) add(c.field ?? field, c);
+    if (!opening) continue;
+    // A source about another population, read on any field but the buyer's own.
+    if (field !== 'payer') add(field, marketMismatch(text, buyers));
+    // A purchase of another shape, read where the source describes the purchase — never a cost or a fulfiller's terms.
+    if (SHAPE_FIELDS.has(field)) add(field, offerShapeContradiction(text, offer));
+  }
+  const supplier = opening ? supplierPriceContests(facts, opening) : { contests: [], floor: null };
+  for (const c of supplier.contests) add('directCosts', c);
   const wholeCard = contests.some((c) => c.scope === 'OPENING');
   const fields = new Set(contests.map((c) => c.field));
   const byField = new Map(
@@ -191,7 +221,46 @@ export function contestedCard(facts: readonly CashCardFact[]): { fact: (field: s
         : f,
     ]),
   );
-  return { fact: (field) => byField.get(field) ?? null, contests };
+  return { fact: (field) => byField.get(field) ?? null, contests, supplierFloor: supplier.floor };
+}
+
+/** What `contestedCard` reads of the opening itself: its text columns, its price and its currency. */
+export type CardOpening = Pick<CashOpportunity, CardColumn | 'title' | 'priceCents' | 'currency'> & { industry?: string | null };
+
+/** The fields whose source describes the purchase itself, where an offer of another shape is read. */
+const SHAPE_FIELDS = new Set(['payer', 'buyingEvidence', 'price', 'revenueRange']);
+
+/** Words that say a figure in a supplier's description is what it charges. */
+const SUPPLIER_PRICE_CUE = /\b(?:charges?|charging|costs?|price[sd]?|pricing|fees?|rates?|typical(?:ly)?|lists?|listed|listing|quoted?|quotes|starts?\s+at|from|per|each)\b/i;
+
+/**
+ * A named supplier's own price, read against the sale and the fulfil cost (glass balls N1, 2026-12-05 21:30Z). The
+ * lowest figure the fulfiller's own description gives for a whole job (never a rate per hour or word, a monthly plan or
+ * one buyer's share of a slot) is the least buying its work can cost. When it is not below the sale price nothing is
+ * left per sale (wst_2e93: Accessible.org "$1,250-$2,750 typical" against a $750 price); when the fulfil cost the card
+ * states is below it, that cost is not what this supplier charges (wst_5e3a: a Thumbtack listing at $79 read as the
+ * buyer's price, with a fulfil cost of $10). The least figure is the cautious one: a smaller figure in the same text only
+ * lowers the floor, so a description never contests a card by naming more prices. Pure.
+ */
+export function supplierPriceContests(facts: readonly CashCardFact[], opening: Pick<CardOpening, 'fulfillmentOwner' | 'priceCents' | 'currency'>): { contests: SourceContradiction[]; floor: number | null } {
+  const texts = [...new Set([opening.fulfillmentOwner, ...facts.filter((f) => f.field === 'fulfillment').map((f) => f.value)].filter((t): t is string => !!t && SUPPLIER_PRICE_CUE.test(t)))];
+  const figures = texts.flatMap((t) => readMoneyFigures(withoutExampleBases(t), opening.currency).filter((one) => !one.perMeasure && !one.perPeriod && !one.perParticipant).map((one) => ({ value: one.cents / 100, text: t })));
+  if (figures.length === 0) return { contests: [], floor: null };
+  const least = figures.reduce((low, one) => (one.value < low.value ? one : low));
+  const floor = least.value;
+  if (floor <= 0) return { contests: [], floor: null };
+  const contests: SourceContradiction[] = [];
+  const price = opening.priceCents !== null && opening.priceCents > 0 ? opening.priceCents / 100 : null;
+  const name = least.text.replace(/\s+/g, ' ').trim().slice(0, 90);
+  if (price !== null && floor >= price) {
+    contests.push({ scope: 'FIELD', quote: `the named supplier's own price (from ${floor}) is not below the sale price of ${price}: "${name}"`.slice(0, 160) });
+  }
+  const costFact = facts.find((f) => f.field === 'directCosts');
+  const costs = costFact && !isOneTimeCost(costFact.value) ? perDealCostFigures(costFact.value, opening.currency).map((one) => one.cents / 100) : [];
+  if (costs.length > 0 && Math.max(...costs) < floor) {
+    contests.push({ scope: 'FIELD', quote: `the fulfil cost of ${Math.max(...costs)} is below the named supplier's own price (from ${floor}): "${name}"`.slice(0, 160) });
+  }
+  return { contests, floor: contests.length > 0 ? floor : null };
 }
 
 /** The card's text columns a transaction pathway shows, and the card fact each is answered by. */
@@ -2521,7 +2590,7 @@ export async function modelOpportunity(
   twinPrices: readonly number[] = [],
 ): Promise<ModelledOpportunity | { reason: string }> {
   // A fact whose own source contradicts the opening is read as a proposal, never as proof (glass balls N1).
-  const { fact, contests } = contestedCard(await cardFactList(opportunity.id, opportunity.projectId ?? undefined));
+  const { fact, contests, supplierFloor } = contestedCard(await cardFactList(opportunity.id, opportunity.projectId ?? undefined), opportunity, now);
   const ref: SourceRef = { kind: 'CASH_OPPORTUNITY', ref: opportunity.id };
 
   // Price: the column, else the low end of a published revenue range.
@@ -2639,7 +2708,7 @@ export async function modelOpportunity(
   const delivery = deliveryFact && deliveryFact.kind !== 'RECOMMENDATION' ? deliveryFact.value : null;
   const hours =
     opportunity.humanHours !== null
-      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION' && !namesOnlyATool(opportunity.fulfillmentOwner), ref, delivery, fulfilmentStated ? kindToProvenance(fulfilmentStated) : null) ??
+      ? statedHoursNotOwners(opportunity, delivers, !!fulfilmentStated && fulfilmentStated.kind !== 'RECOMMENDATION' && !fulfillerIsATool(opportunity.fulfillmentOwner, { description: fulfilmentStated.value, offer: `${opportunity.offerScope ?? ''} ${opportunity.title}` }), ref, delivery, fulfilmentStated ? kindToProvenance(fulfilmentStated) : null) ??
         known(opportunity.humanHours, hoursFact ? kindToProvenance(hoursFact).provenance : 'ASSUMPTION', ref, 'hours of work per deal')
       : foundOwnerHours(opportunity, delivers, ref, delivery) ?? unknown(1, 40, 'nobody has established the hours; swept from 1 to 40 per deal');
 
@@ -2665,12 +2734,17 @@ export async function modelOpportunity(
     if (setup.length > 0) capital = known(Math.max(...setup.map((one) => one.cents)) / 100, kindToProvenance(costFact).provenance, kindToProvenance(costFact).source, 'a one-time setup cost paid before the first deal');
   }
   const statedFree = !!costFact && costFact.kind !== 'RECOMMENDATION' && costFigures.length === 0 && statesNoCost(costFact.value);
-  const directCost =
+  const statedCost =
     costFigures.length > 0
       ? known(Math.max(...costFigures.map((one) => one.cents)) / 100, kindToProvenance(costFact).provenance, kindToProvenance(costFact).source, 'the highest published direct cost')
       : statedFree
         ? known(0, kindToProvenance(costFact).provenance, kindToProvenance(costFact).source, 'the source states no fee or cost to take part')
       : inferOr(knowledge, 'costShare', opportunity, now, unknown(0, Math.max(1, top * 0.6), 'nobody has established the direct cost; swept from nothing to 60% of the price'), top, ' as a share of the top price');
+  // The named supplier's own price is the least its work costs (glass balls N1): a cost below it is read at it, and contested.
+  const directCost =
+    supplierFloor !== null && (statedCost.high ?? statedCost.value ?? 0) < supplierFloor
+      ? known(supplierFloor, 'ASSUMPTION', ref, `contested: the named supplier's own price starts at ${supplierFloor}, above the ${statedCost.provenance === 'UNKNOWN' ? 'swept' : 'stated'} cost; read at the supplier's price until somebody settles it`)
+      : statedCost;
   /*
    * Nothing goes out before the buyer pays when a source states taking part
    * costs nothing and nothing else is published as money tied up (decisive-10,
@@ -2827,7 +2901,7 @@ export async function modelOpportunity(
   const fulfilmentFact = fulfilmentStated;
   // A tool somebody would operate is not who does the work (glass balls M5): "Klaviyo publishes a free plan …" names nobody.
   const fulfilledBy =
-    fulfilmentFact && fulfilmentFact.kind !== 'RECOMMENDATION' && opportunity.fulfillmentOwner && !namesOnlyATool(opportunity.fulfillmentOwner)
+    fulfilmentFact && fulfilmentFact.kind !== 'RECOMMENDATION' && opportunity.fulfillmentOwner && !fulfillerIsATool(opportunity.fulfillmentOwner, { description: fulfilmentFact.value, offer: `${opportunity.offerScope ?? ''} ${opportunity.title}` })
       ? { value: opportunity.fulfillmentOwner, ...kindToProvenance(fulfilmentFact) }
       : null;
 
@@ -3339,8 +3413,10 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
    * combination and strategy, the pathways' portfolio leaves it out, and the plan's fallbacks read the same.
    */
   const capabilities: BrainCapabilities | null = input.capabilities !== undefined ? input.capabilities : input.delivers ? { delivers: [...input.delivers], puzzleFormats: [] } : null;
-  candidates.forEach((one, i) => (candidates[i] = { ...one, admission: legAdmissionOf(one, capabilities) }));
-  estimates.forEach((one, i) => (estimates[i] = { ...one, admission: legAdmissionOf(one, capabilities) }));
+  // Whether the owner works on this goal, as the plan's pathway read states it (glass balls M5): the owner fulfils only then.
+  const ownerWorks = (target.hoursCeiling ?? 0) > 0 || ownerLabour.offered;
+  candidates.forEach((one, i) => (candidates[i] = { ...one, admission: legAdmissionOf(one, capabilities, ownerWorks) }));
+  estimates.forEach((one, i) => (estimates[i] = { ...one, admission: legAdmissionOf(one, capabilities, ownerWorks) }));
   /*
    * Which openings take the engine's few slots is decided by what each could
    * put toward *this* goal, not by how far along it is. Production,

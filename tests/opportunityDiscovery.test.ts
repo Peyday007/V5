@@ -18,7 +18,10 @@ import { getCashMode } from '../server/repos/cashMode.ts';
 import { registerSource, writeFacts, listSources, type NewFact } from '../server/repos/commercialKnowledge.ts';
 import { recordIndustryTitles } from '../server/services/knowledge/comprehend.ts';
 import { parseQcew, type BytesTransport } from '../server/services/knowledge/acquire.ts';
-import { branchOrder, buyersOf, discoveryRecord, runGoalDiscovery, discoveryRouteKey } from '../server/services/knowledge/discovery.ts';
+import { branchOrder, buyersOf, discoveryRecord, runGoalDiscovery, discoveryRouteKey, discoverForLiveGoals, DISCOVERY_FAILED_EVENT, type DiscoveryDeps } from '../server/services/knowledge/discovery.ts';
+import { contentWords } from '../server/domain/commercialKnowledge.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { workstreamEventsOfKind } from '../server/repos/register.ts';
 import { discoveryAskedDetail, routeContext, routePrompt, ROUTE_EVENT } from '../server/services/goals/routeProposal.ts';
 import { recordWorkstreamEvent } from '../server/repos/register.ts';
 import { readTarget } from '../server/services/goals/target.ts';
@@ -484,6 +487,70 @@ describe('novelty across discovery passes', () => {
     expect(await discOpenings(goalId)).toHaveLength(0);
     expect(one.noveltyExhausted).toBe(true);
     expect(one.noveltySkipped.map((x) => x.why).join(' ')).toMatch(/set it aside in revision rev_t: the owner ruled chat assistants/);
+  });
+});
+
+describe('the clock’s turn: every live goal, each on its own', () => {
+  async function goal(objective: string, project = projectId): Promise<string> {
+    const created = await createGoal({ projectId: project, objective, actorRef: 'test', userId: owner });
+    return (created as { goal: { id: string } }).goal.id;
+  }
+  /** A second cash project: one money goal per ledger, so two live goals need two projects. */
+  async function otherProject(): Promise<string> {
+    const id = (await createProject({ name: 'Second ledger', slug: `od-two-${Math.random().toString(36).slice(2, 10)}` })).id;
+    expect((await activate({ projectId: id, ownerUserId: owner, actorUserId: owner, objective: 'Maximize usable cash.' })).ok).toBe(true);
+    return id;
+  }
+
+  it('a buyer description that says "constructor" is screened on the default path, not thrown out of the pass (production, 2026-12-05)', async () => {
+    // "constructor" is a property of Object.prototype: the synonym table read the inherited function and iterated it.
+    expect(contentWords('Residential constructor and remodeler firms')).toEqual(['residential', 'constructor', 'remodeler']);
+    await censusFacts();
+    const [price] = await claims(['HVAC contractors pay $500 for an AI chat assistant setup.']);
+    await opening({ title: 'AI chat assistant for HVAC contractors', payer: 'HVAC contractors and residential constructor firms', offer: 'AI chat assistant setup', channel: 'cold email outreach', priceClaim: price!, price: '$500', time: '7 days after delivery' });
+    const goalId = await goal('Collect 10000 dollars in customer payments within 30 days. No physical work by the owner.');
+    // As the knowledge pass calls it: no injected deliverables, Brain's own execution frame.
+    const [pass] = await discoverForLiveGoals({ transport }, new Date('2026-11-29T12:00:00.000Z'));
+    expect(pass).toMatchObject({ goalId, outcome: 'SCREENED' });
+    expect(pass!.offersHeld).toBe(1);
+  });
+
+  it('a goal that throws is recorded with its error class and stack, the next goal still runs, and the next pass starts behind it', async () => {
+    await censusFacts();
+    const ids = [await goal('Collect 10000 dollars in customer payments within 30 days.'), await goal('Collect 5000 dollars in customer payments within 30 days.', await otherProject())].sort();
+    const [a, b] = [ids[0]!, ids[1]!];
+    const ran: string[] = [];
+    const discoverGoal: DiscoveryDeps['discoverGoal'] = async (goalId, options, deps) => {
+      ran.push(goalId);
+      if (goalId === a) throw new TypeError('function is not iterable');
+      return runGoalDiscovery(goalId, { ...options, maxBranches: 2 }, deps);
+    };
+    const passAt = async (at: string, maxGoals = 2) => {
+      ran.length = 0;
+      return discoverForLiveGoals({ transport, discoverGoal }, new Date(at), maxGoals);
+    };
+
+    // One goal throwing loses nothing else: the next goal runs, and the throw is on the failing goal's record.
+    const first = await passAt('2026-11-29T12:00:00.000Z');
+    expect(ran).toEqual([a, b]);
+    expect(first.map((p) => [p.goalId, p.outcome])).toEqual([[a, 'FAILED'], [b, 'SCREENED']]);
+    expect(first[0]!.reason).toBe('TypeError: function is not iterable');
+    const [failed] = await workstreamEventsOfKind(a, DISCOVERY_FAILED_EVENT, '1970-01-01T00:00:00.000Z', 5);
+    expect(failed!.detail).toMatchObject({ errorClass: 'TypeError', message: 'function is not iterable', stack: expect.stringContaining('TypeError: function is not iterable') });
+    // The research record counts passes that screened; a failure is not one.
+    expect(((await discoveryRecord(a)) as Record<string, unknown>).passes).toBe(0);
+    // Within the clock neither is due again: a failure is an attempt, not a retry every quarter hour.
+    expect(await passAt('2026-11-29T13:00:00.000Z')).toEqual([]);
+
+    // Fair rotation, one goal a pass: the failing goal is not picked first every time.
+    await passAt('2026-11-29T19:00:00.000Z', 1);
+    expect(ran).toEqual([a]);
+    await passAt('2026-11-29T19:15:00.000Z', 1);
+    expect(ran).toEqual([b]);
+    await passAt('2026-11-30T01:10:00.000Z', 1);
+    expect(ran).toEqual([a]);
+    await passAt('2026-11-30T01:25:00.000Z', 1);
+    expect(ran).toEqual([b]);
   });
 });
 

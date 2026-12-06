@@ -192,6 +192,31 @@ describe('a proposal is critiqued, replaced where it fails and ranked', () => {
     expect(event.summary).toMatch(/3 rejected \(3 failed the critique\), ranked by a critique/);
   });
 
+  it('shows the held plan\'s committee defects to the proposer, and repairs a dropped route before replacing it (§117)', async () => {
+    const fails = (index: number, rule: string) => ({ index, verdict: 'DROP', scores: { OWNER_FIT: 0, [rule]: 1 }, failed: ['OWNER_FIT', rule], why: 'ignores the owner\'s Spanish, van and Columbus for a product that fits anyone' });
+    const repaired = { ...MENU[0]!, payer: 'Columbus Spanish-speaking small businesses', channel: 'Walking in to Columbus businesses with a Spanish sample', ownerFit: 'Uses the owner\'s fluent Spanish and Columbus location', repairs: 'Market research reports' };
+    const { deps, asked } = scripted(
+      [{ owner: OWNER, routes: MENU.slice(0, 3) }, { routes: [repaired, LOCAL[0]] }],
+      [{ owner: OWNER, reviews: [fails(1, 'CHANNEL'), fails(2, 'CHANNEL'), fails(3, 'CAPITAL')], ranking: [] }],
+    );
+    const held = JSON.stringify({ committee: { roles: [{ role: 'QUANT', defects: [{ opportunityId: null, fact: 'reach', critical: true, claim: 'a 96% reach', why: 'the proven legs support $150 of the $1,500 still needed' }] }] } });
+    const outcome = await proposeGoalRoutes({ goalId, now: new Date() }, { ...deps, heldReading: async () => held });
+    expect(outcome).toMatchObject({ kind: 'PROPOSED', critique: 'CRITIQUED' });
+    // The committee's defect reaches the first ask, the critic, and the repair ask.
+    expect(asked.proposer[0]).toMatch(/FAILED THE INVESTMENT COMMITTEE[^\n]*\n- the plan as a whole: QUANT \(critical\): the proven legs support \$150/);
+    expect(asked.critic[0]).toMatch(/FAILED THE INVESTMENT COMMITTEE/);
+    expect(asked.proposer).toHaveLength(2);
+    expect(asked.proposer[1]).toMatch(/Market research reports: the critique dropped it \(fails OWNER_FIT, CHANNEL\)/);
+    expect(asked.proposer[1]).toMatch(/REPAIR FIRST[^\n]*"repairs": "<its title exactly>"/);
+    expect(asked.proposer[1]).toMatch(/the plan as a whole: QUANT \(critical\)/);
+
+    const critique = (await lastEvent()).detail['critique'] as CritiqueRecord;
+    expect(critique).toMatchObject({ replacementsAsked: true, repairs: 1, replacements: 1 });
+    // The repaired route ranks before the replacement.
+    expect(critique.ranking).toEqual(['Market research reports', 'Weekend van moves']);
+    expect((await routes()).map((one) => one.title).sort()).toEqual(['Market research reports', 'Weekend van moves']);
+  });
+
   it('with no critic answering, the single pass stands unranked and the record says so', async () => {
     const { deps, asked } = scripted([{ owner: OWNER, routes: LOCAL }], ['I would rather not judge these.']);
     const outcome = await proposeGoalRoutes({ goalId, now: new Date() }, deps);

@@ -60,7 +60,8 @@
 import { commercialRealityOf } from './commercialReality.ts';
 import { fulfillerParty } from '../../domain/operatingModel.ts';
 import type { CardContest, ModelInput, ModelledOpportunity } from '../cash/goalScenario.ts';
-import { namesOnlyATool } from '../cash/sourceFit.ts';
+import { fulfillerIsATool } from '../cash/sourceFit.ts';
+import { fulfillerIsOwner } from '../cash/goalScenario.ts';
 import { offeringSurvivorFirst, offeringTwins } from '../cash/offeringIdentity.ts';
 import { agreedToward } from '../cash/towardTarget.ts';
 import { contactsWithin, payerNounWords } from '../cash/volume.ts';
@@ -622,12 +623,25 @@ export function brainProduces(text: string, caps: BrainCapabilities | null): str
     return `${format} (Brain's generator, solver-checked)`;
   }
   if (/\b(?:transcri|audio|video|physical|deliver(?:y|ies) of goods|install)/i.test(text)) return null;
+  // Work done inside the buyer's own account is a service somebody operates, not a deliverable Brain hands over (glass balls M5).
+  if (ACCOUNT_SERVICE.test(text)) return null;
+  // What the work is done with is not what is sold: "GBP setup using Merchynt's Paige software" sells no software.
+  const sold = text.replace(INSTRUMENT, ' ');
   for (const label of caps.delivers) {
     const re = DELIVERS_WORDS[label];
-    if (re && re.test(text)) return label;
+    if (re && re.test(sold)) return label;
   }
   return null;
 }
+
+/*
+ * A service performed in an account the buyer holds — a Google Business Profile, a listing, reviews, ads, social media —
+ * is operated, not produced: "Brain produces it: programming" stood for GBP setup and optimisation (wst_5e3a, wst_a532).
+ */
+const ACCOUNT_SERVICE = /\b(?:google\s+business\s+profiles?|gbp|google\s+my\s+business|gmb|business\s+listings?|listings?\s+(?:management|optimi[sz]ation|setup)|reviews?\s+(?:management|requests?|generation)|reputation\s+management|(?:social\s+media|ads?|ppc|account|community)\s+management|local\s+seo)\b/i;
+
+/** The phrase naming what the work is done with: "using X software", "via the Y API", "powered by Z". */
+const INSTRUMENT = /\b(?:using|via|through|powered\s+by|built\s+(?:on|with)|with\s+the\s+help\s+of)\s+(?:[\w'’.-]+\s+){0,4}?(?:software|scripts?|automations?|plugins?|integrations?|apis?|tools?|apps?|platforms?)(?:\s+(?:software|scripts?|automations?|plugins?|integrations?|apis?|tools?|apps?|platforms?))*\b/gi;
 
 export const ACQUISITION_METHODS = ['DIRECT_DEMAND', 'MARKETPLACE', 'PARTNER', 'DIRECTORY', 'COLD_OUTREACH', 'UNKNOWN'] as const;
 export type AcquisitionMethod = (typeof ACQUISITION_METHODS)[number];
@@ -715,7 +729,7 @@ const QUOTED_PARTY = /\b(?:quoted|quotes?|quotation)\b/i;
  * `legAdmissionOf` admits or refuses the leg on them, so the pathway reading and every combination read one set of
  * facts. Pure.
  */
-export function linkFactsOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null): {
+export function linkFactsOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null, ownerWorks?: boolean): {
   channel: PathFact;
   fulfiller: PathFact;
   produces: string | null;
@@ -733,8 +747,20 @@ export function linkFactsOf(one: ModelledOpportunity, capabilities: BrainCapabil
     ? { value: one.fulfilledBy.value.slice(0, 240), low: null, high: null, status: (one.fulfilledBy.provenance === 'EVIDENCE' || one.fulfilledBy.provenance === 'HISTORICAL' ? 'PROVEN' : 'ESTIMATED') as FactStatus, basis: 'the card names who does the work' }
     : textFact(o.fulfillmentOwner, 'who does the work', columnStatus(one.columns?.fulfillmentOwner));
   // A tool is not a fulfiller: "Klaviyo publishes a free plan …" names software the buyer operates, nobody who does the work (glass balls M5).
-  if (named.status !== 'UNKNOWN' && namesOnlyATool(String(named.value))) {
+  // The offer is read beside the name: an offer "using Merchynt's Paige" makes "Merchynt Paige" its instrument (glass balls M5, 2026-12-05 21:30Z).
+  if (named.status !== 'UNKNOWN' && fulfillerIsATool(String(named.value), { offer: `${o.offerScope ?? ''} ${o.title}` })) {
     named.basis = `the card names a tool ("${String(named.value).slice(0, 80)}"), not a person or firm who does the work`;
+    named.value = null;
+    named.status = 'UNKNOWN';
+  }
+  /*
+   * The owner is a fulfiller only where somebody said the owner works on this goal (glass balls M5, 2026-12-05 21:30Z):
+   * "The owner, personally" is a route proposal's hypothesis, and what this company can do is established by a person,
+   * never derived (invariant 42). A goal that states none of the owner's hours and whose words offer no labour names
+   * nobody, unless a person put the owner on this card. Read only where the caller states the goal's terms.
+   */
+  if (named.status !== 'UNKNOWN' && ownerWorks === false && fulfillerIsOwner(String(named.value)) && one.fulfilledBy?.source?.note !== 'a person said so') {
+    named.basis = 'the card names the owner to do the work, but the goal states none of the owner\'s hours and no person said the owner would do it';
     named.value = null;
     named.status = 'UNKNOWN';
   }
@@ -806,8 +832,8 @@ export function admissionFrom(facts: { channel: PathFact; revenuePerDeal: PathFa
 }
 
 /** Whether a modelled opening may enter any combination (`ADMISSION_LINKS`). Pure. */
-export function legAdmissionOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null): LegAdmission {
-  const f = linkFactsOf(one, capabilities);
+export function legAdmissionOf(one: ModelledOpportunity, capabilities: BrainCapabilities | null, ownerWorks?: boolean): LegAdmission {
+  const f = linkFactsOf(one, capabilities, ownerWorks);
   return admissionFrom({ ...f, contested: (one.contested ?? []).length > 0 });
 }
 
@@ -862,7 +888,7 @@ export function buyerGroupTwins(openings: readonly (ModelledOpportunity & { mark
 export function pathwayOf(
   one: ModelledOpportunity,
   judged: Pick<ConsideredOpening, 'missing' | 'paysOnce' | 'competitiveAward' | 'volumeEstablished'> | null,
-  input: { remaining: number; daysLeft: number; currency: string; perArrangement: number | null; outreachPerDay: number; permissionsMissing: string[]; now: Date; capabilities?: BrainCapabilities | null },
+  input: { remaining: number; daysLeft: number; currency: string; perArrangement: number | null; outreachPerDay: number; permissionsMissing: string[]; now: Date; capabilities?: BrainCapabilities | null; ownerWorks?: boolean },
 ): TransactionPathway {
   const o = one.opportunity;
   const constructed = !!one.estimated;
@@ -871,7 +897,7 @@ export function pathwayOf(
   const motivation = constructed
     ? { value: null, low: null, high: null, status: 'UNKNOWN' as const, basis: 'no dated buying signal yet: the design is a hypothesis about why they would buy' }
     : textFact(o.buyingSignal ? `${o.buyingSignal}${o.signalObservedAt ? ` (observed ${o.signalObservedAt.slice(0, 10)})` : ''}` : null, 'why the buyer pays now', columnStatus(one.columns?.buyingSignal));
-  const { channel, fulfiller, produces, revenuePerDeal, fulfilmentCost, acquisitionCost, netLow, netHigh, netMid } = linkFactsOf(one, input.capabilities ?? null);
+  const { channel, fulfiller, produces, revenuePerDeal, fulfilmentCost, acquisitionCost, netLow, netHigh, netMid } = linkFactsOf(one, input.capabilities ?? null, input.ownerWorks);
   const offer = textFact(o.offerScope, 'the offer', columnStatus(one.columns?.offerScope));
   const acquisition = constructed ? { method: 'UNKNOWN' as AcquisitionMethod, basis: 'a constructed design: its buyers are not found yet' } : acquisitionOf(o.reachableChannel, o.buyingSignal ?? o.title);
   const weakest = (a: FactStatus, b: FactStatus): FactStatus => (a === 'UNKNOWN' || b === 'UNKNOWN' ? 'UNKNOWN' : a === 'ESTIMATED' || b === 'ESTIMATED' ? 'ESTIMATED' : 'PROVEN');
@@ -1850,6 +1876,8 @@ export function readPathways(input: {
   rounds: GoalRoundOutcome[];
   now: Date;
   capabilities?: BrainCapabilities | null;
+  /** Whether the goal states the owner's hours or its words offer the owner's labour; absent, an owner named as fulfiller is not judged. */
+  ownerWorks?: boolean;
 }): PathwayReading {
   const remaining = input.target.remainingCents / 100;
   const daysLeft = Math.max(0, input.target.daysLeft ?? 0);
@@ -1867,7 +1895,7 @@ export function readPathways(input: {
   // One record of each offering is counted (`buyerGroupTwins`), read over the same openings the quant engine reads.
   const twins = buyerGroupTwins(input.modelled);
   const pathways = chosen.map((one) => {
-    const p = pathwayOf(one, judged.get(one.opportunity.id) ?? null, { remaining, daysLeft, currency: input.target.currency, perArrangement, outreachPerDay: outreach.high, permissionsMissing: input.permissionsMissing, now: input.now, capabilities: input.capabilities ?? null });
+    const p = pathwayOf(one, judged.get(one.opportunity.id) ?? null, { remaining, daysLeft, currency: input.target.currency, perArrangement, outreachPerDay: outreach.high, permissionsMissing: input.permissionsMissing, now: input.now, capabilities: input.capabilities ?? null, ...(input.ownerWorks !== undefined ? { ownerWorks: input.ownerWorks } : {}) });
     const twin = twins.get(one.opportunity.id);
     return twin ? { ...p, sameOfferingAs: twin } : p;
   });

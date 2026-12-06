@@ -41,7 +41,7 @@
  * 2026-11-21).
  */
 import { planningReport, planningReportLines } from '../server/services/goals/planningReport.ts';
-import { committeeLines } from '../server/services/goals/committee.ts';
+import { committeeLines, defectIterationLine, historyDefectsOf } from '../server/services/goals/committee.ts';
 import { bestLabel, candidateLine, outcomeLines, planHeaderLines, reconcileFigures } from '../server/services/goals/figures.ts';
 import { closeDatabase, initDatabase } from '../server/db/database.ts';
 import { finishesWithin } from './boundedChild.ts';
@@ -564,6 +564,12 @@ async function printPlan(reading: PlanReading): Promise<void> {
   for (const v of reading.integrity ?? []) console.log(`  integrity   ${v.rule}: ${v.detail}`);
   // The investment committee (§117): each role's verdict and the defects it cites.
   if (reading.committee) for (const line of committeeLines(reading.committee)) console.log(line);
+  // This iteration's defect record against the reading before it (§117): whether the loop repaired anything.
+  if (reading.defectIteration) {
+    console.log(`  iteration   ${defectIterationLine(reading.defectIteration)}`);
+    for (const k of reading.defectIteration.fixedKeys.slice(0, 5)) console.log(`    fixed     ${k}`);
+    for (const k of reading.defectIteration.introducedKeys.slice(0, 5)) console.log(`    new       ${k}`);
+  }
   // One plan (C-6): which plan this is, and whether the reconstruction below is only hypothetical.
   for (const line of planHeaderLines(reading, figures)) console.log(line);
   if (reading.infeasible) {
@@ -900,7 +906,7 @@ async function plan(): Promise<void> {
     console.log(`  timing      search and digging listed in ${Date.now() - searching} ms`);
     const history = await listReadings(goalId);
     if (!listing) return;
-    for (const row of history.slice(-10)) console.log(`  history     ${row.created_at} ${row.verdict} chosen=${row.chosen_strategy ?? '—'}${row.scenario_run_id ? ` run=${row.scenario_run_id}` : ''}`);
+    for (const row of history.slice(-10)) console.log(`  history     ${row.created_at} ${row.verdict} chosen=${row.chosen_strategy ?? '—'}${row.scenario_run_id ? ` run=${row.scenario_run_id}` : ''}${historyDefectsOf(row.forecast) ?? ''}`);
   }
   listing = false;
   if (!listed) console.log(`  timing      the search listing did not finish within ${PLAN_LISTING_MS / 1000}s and was left; the plan above is the read`);

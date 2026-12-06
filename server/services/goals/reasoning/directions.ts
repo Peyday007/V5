@@ -884,6 +884,38 @@ export function assumedMovesOf(changes: readonly StrategyChange[]): StrategyChan
 }
 
 /**
+ * The committee's order between two variants (§117): negative when `a` is the sounder plan, positive when `b` is, zero
+ * when either was not reviewed, either reaches nothing, or the two are level. Fewer critical defects first; between equals, the more money the
+ * members' own evidence rebuilds (beyond a dollar). Reach and median cash are read only after this, by the caller. Pure.
+ */
+export function defectOrder(a: Pick<VariantReading, 'defects'> & { reach?: number }, b: Pick<VariantReading, 'defects'> & { reach?: number }): number {
+  const x = a.defects;
+  const y = b.defects;
+  // A variant that reaches the target in no world is no plan, and is not ranked on its defects.
+  if (!x || !y || (a.reach !== undefined && a.reach <= 0) || (b.reach !== undefined && b.reach <= 0)) return 0;
+  if (x.critical !== y.critical) return x.critical - y.critical;
+  if (Math.abs(x.evidenced - y.evidenced) > 1) return y.evidenced - x.evidenced;
+  return 0;
+}
+
+/**
+ * Directions that repair what the committee fails §99's plan on (§117): each opening it carries a critical defect in,
+ * left out, and — where the reserve holds a cut arrangement — replaced by one. Seeded first when the greedy plan is not
+ * defensible, so an exploration of a plan whose reach is already high still has something to do. Pure.
+ */
+export function repairDirections(ctx: Pick<ExploreContext, 'greedyReading' | 'base' | 'reserve'>): Direction[] {
+  const failing = ctx.greedyReading.defects?.failing ?? [];
+  const out: Direction[] = [];
+  const titleOf = (id: string) => (ctx.base.openings.find((o) => o.opportunity.id === id)?.opportunity.title ?? id).slice(0, 50);
+  for (const id of failing) {
+    out.push(makeDirection({ name: `Repair: leave out "${titleOf(id)}"`, stance: 'REPAIR', origin: 'ALGORITHM', thinking: 'The investment committee finds a critical defect in this leg\'s evidence; rebuild the plan without it.', from: 'GREEDY', program: [{ op: 'DROP', scope: `id:${id}` }] }));
+    for (const r of (ctx.reserve ?? []).slice(0, 3))
+      out.push(makeDirection({ name: `Repair: "${r.opportunity.title.slice(0, 50)}" in place of "${titleOf(id)}"`, stance: 'REPAIR', origin: 'ALGORITHM', thinking: 'Replace the leg the committee fails with one the first cut left out, and let the engine judge it.', from: 'GREEDY', program: [{ op: 'INCLUDE', key: r.opportunity.id }, { op: 'DROP', scope: `id:${id}` }] }));
+  }
+  return out;
+}
+
+/**
  * A direction's ranking score (invariant 39, owner 2026-11-20: "uncertainty
  * never silently becomes favorable evidence"). Its reach counts only as far as
  * it holds with every assumed move taken away (`bare`): the reach its
@@ -1006,7 +1038,10 @@ export async function exploreDirections(ctx: ExploreContext): Promise<Exploratio
   greedyRow.challenged = greedyChallenge.weaker;
   greedyRow.bare = greedyChallenge.bare;
   greedyRow.score = scoreOf(ctx.greedyReading, greedyRow.challenged, greedyRow.bare);
-  const budget = explorationBudget({ openings: ctx.base.openings.length + (ctx.heldOpenings ?? 0), operators: ctx.operators.length, binding: ctx.binding.filter((b) => b.liftReach > 0).length, reach: Math.min(ctx.greedyReading.reach, greedyRow.challenged?.reach ?? 0), required: ctx.required, structural: ctx.structural });
+  const reachBudget = explorationBudget({ openings: ctx.base.openings.length + (ctx.heldOpenings ?? 0), operators: ctx.operators.length, binding: ctx.binding.filter((b) => b.liftReach > 0).length, reach: Math.min(ctx.greedyReading.reach, greedyRow.challenged?.reach ?? 0), required: ctx.required, structural: ctx.structural });
+  // A plan the committee fails critically is not done however high its reach (§117): it is explored for repairs.
+  const repairs = (ctx.greedyReading.defects?.critical ?? 0) > 0 ? repairDirections(ctx) : [];
+  const budget = repairs.length > 0 ? Math.max(reachBudget, MIN_DIRECTIONS) : reachBudget;
   evaluationCap = Math.min(MAX_EVALUATIONS, evaluations + EVALUATIONS_PER_DIRECTION * budget);
 
   // 1–2. Generate and screen: the library first (what worked), then the cheap seeds, kept distinct.
@@ -1016,7 +1051,7 @@ export async function exploreDirections(ctx: ExploreContext): Promise<Exploratio
   const library = (ctx.library ?? []).map((d) => resolveRoles(d, roleIds)).filter((d): d is Direction => !!d);
   // The seeds' share of the budget is allocated by stance, by what each stance has yielded across goals (S-10).
   const seeds = allocateSeeds(seedDirections(ctx), Math.max(0, budget - library.length), ctx.stancePrior);
-  const pool = budget > 0 ? distinct([...swept, ...library, ...seeds], budget + swept.length) : [];
+  const pool = budget > 0 ? distinct([...swept, ...repairs, ...library, ...seeds], budget + swept.length + repairs.length) : [];
   await run(pool, 1);
 
   // The model's directions join as soon as they arrive.
@@ -1048,12 +1083,13 @@ export async function exploreDirections(ctx: ExploreContext): Promise<Exploratio
 
   // 3. Evolve: the leaders challenge, combine, modify and replace one another.
   // Every direction that improves the plan as held is challenged, not only the most optimistic: a robust plan is often not the one with the highest reach.
-  const improving = (rows: DirectionReading[]) => rows.filter((r) => r.reading.feasible && r.reading.reach >= ctx.baselineReading.reach + MATERIAL);
+  const improving = (rows: DirectionReading[]) => rows.filter((r) => r.reading.feasible && (r.reading.reach >= ctx.baselineReading.reach + MATERIAL || defectOrder(r.reading, ctx.greedyReading) < 0));
   await challenge(improving(all));
   let leaders: DirectionReading[];
   leaders = diverseLeaders([greedyRow, ...all.filter(plausible)]);
   let generations = 1;
   let bestScore = leaders[0]?.score ?? greedyRow.score;
+  let bestLeader: DirectionReading | undefined = leaders[0];
   for (let g = 2; g <= MAX_GENERATIONS && budget > 0 && !late(); g++) {
     const parents = leaders.filter((l) => l !== greedyRow);
     const children: Direction[] = [];
@@ -1071,15 +1107,20 @@ export async function exploreDirections(ctx: ExploreContext): Promise<Exploratio
     await challenge(improving(evaluated));
     leaders = diverseLeaders([greedyRow, ...all.filter(plausible)]);
     const top = leaders[0]?.score ?? bestScore;
-    if (top < bestScore + MATERIAL / 2) break;
-    bestScore = top;
+    // A generation that removed a critical defect improved the plan, whatever its score (§117).
+    const repaired = !!leaders[0] && !!bestLeader && defectOrder(leaders[0].reading, bestLeader.reading) < 0;
+    bestLeader = leaders[0] ?? bestLeader;
+    if (top < bestScore + MATERIAL / 2 && !repaired) break;
+    bestScore = Math.max(bestScore, top);
   }
 
   // 4. Conclude.
   const ranked = rank([greedyRow, ...all]);
   // The strongest direction that may win: plausible, and holding once challenged (C-4, C-15).
   const top = ranked.find((r) => r === greedyRow || eligible(r)) ?? greedyRow;
-  const winner = top !== greedyRow && top.score > greedyRow.score + MATERIAL / 4 ? top : null;
+  // Fewer critical defects wins outright; between equals, a materially higher score (§117).
+  const order = top === greedyRow ? 0 : defectOrder(top.reading, greedyRow.reading);
+  const winner = top !== greedyRow && (order < 0 || (order === 0 && top.score > greedyRow.score + MATERIAL / 4)) ? top : null;
   const baseReach = ctx.baselineReading.reach;
   const stanceOf = (s: string) => s.split('+');
   const stanceMap = new Map<string, { directions: number; improved: number; bestLift: number }>();
@@ -1149,7 +1190,7 @@ export function explorationAdoption(e: Exploration, adopted: boolean, reason: st
 }
 
 function rank(rows: DirectionReading[]): DirectionReading[] {
-  return [...rows].sort((a, b) => b.score - a.score || b.reading.reach - a.reading.reach || b.reading.settledP50 - a.reading.settledP50 || (a.direction.signature < b.direction.signature ? -1 : a.direction.signature > b.direction.signature ? 1 : 0));
+  return [...rows].sort((a, b) => defectOrder(a.reading, b.reading) || b.score - a.score || b.reading.reach - a.reading.reach || b.reading.settledP50 - a.reading.settledP50 || (a.direction.signature < b.direction.signature ? -1 : a.direction.signature > b.direction.signature ? 1 : 0));
 }
 
 /** The strongest directions that are not near-copies of a stronger one: leaders must disagree to challenge one another. */

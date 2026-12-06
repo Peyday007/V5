@@ -77,6 +77,8 @@ export const DISCOVERY_ROUTE_KEY = 'disc-';
 export interface DiscoveryDeps extends KnowledgeDeps {
   /** Brain's proved deliverables (people's labels); read from the execution frame when absent. */
   delivers?: string[];
+  /** One goal's pass, as `discoverForLiveGoals` runs it; `runGoalDiscovery` when absent. */
+  discoverGoal?: (goalId: string, options: DiscoveryOptions, deps: DiscoveryDeps) => Promise<DiscoveryPassReport>;
 }
 
 export interface DiscoveryOptions {
@@ -90,7 +92,8 @@ export interface DiscoveryOptions {
 
 export interface DiscoveryPassReport {
   goalId: string;
-  outcome: 'SCREENED' | 'SKIPPED';
+  /** FAILED: the pass threw; `reason` is the error class and message, the stack is on the goal's `GOAL_DISCOVERY_FAILED` event. */
+  outcome: 'SCREENED' | 'SKIPPED' | 'FAILED';
   reason?: string;
   branches: string[];
   buyersScreened: number;
@@ -698,22 +701,59 @@ async function fileDiscovered(goal: Workstream, c: DiscoveryCandidate, offer: He
 
 /* ------------------------------------------------------- the clock's turn */
 
-/** Live cash goals the knowledge pass screens, those never screened or screened longest ago first. */
+/**
+ * A goal's pass that threw, on the goal's own record. Kept apart from `DISCOVERY_EVENT` so the research record
+ * (`discoveryRecord`, `unexploredForRouteAsk`, `discoveryRejections`) reads only passes that screened, while the
+ * clock's rotation reads both: a goal that failed waits its turn like one that screened.
+ */
+export const DISCOVERY_FAILED_EVENT = 'GOAL_DISCOVERY_FAILED';
+
+async function lastAttemptAt(goalId: string, since: string): Promise<number | null> {
+  let last: number | null = null;
+  for (const kind of [DISCOVERY_EVENT, DISCOVERY_FAILED_EVENT]) {
+    const e = (await workstreamEventsOfKind(goalId, kind, since, 1))[0];
+    if (e) last = Math.max(last ?? 0, Date.parse(e.createdAt));
+  }
+  return last;
+}
+
+/**
+ * Live cash goals the knowledge pass screens, those never attempted or attempted longest ago first. Each goal is
+ * its own unit: one that throws is recorded on its own record (error class and stack) and reported FAILED, and the
+ * pass continues with the next; because the failure is an attempt, the next pass starts with the goals behind it
+ * rather than the same failing goal (production, 2026-12-01 to 12-05: one goal's throw silenced every goal's pass).
+ */
 export async function discoverForLiveGoals(deps: DiscoveryDeps = {}, now = new Date(), maxGoals = 2): Promise<DiscoveryPassReport[]> {
   const goals = await getDb().all<{ id: string }>(
     `SELECT id FROM workstreams WHERE target_metric IS NOT NULL AND target_project_id IS NOT NULL AND archived_at IS NULL AND cancelled_at IS NULL AND paused_at IS NULL ORDER BY id`,
   );
   const due: { id: string; last: number }[] = [];
   for (const g of goals) {
-    const last = (await workstreamEventsOfKind(g.id, DISCOVERY_EVENT, new Date(now.getTime() - DISCOVERY_EVERY_MS).toISOString(), 1))[0];
-    if (!last) {
-      const ever = (await workstreamEventsOfKind(g.id, DISCOVERY_EVENT, '1970-01-01T00:00:00.000Z', 1))[0];
-      due.push({ id: g.id, last: ever ? Date.parse(ever.createdAt) : 0 });
-    }
+    if ((await lastAttemptAt(g.id, new Date(now.getTime() - DISCOVERY_EVERY_MS).toISOString())) !== null) continue;
+    due.push({ id: g.id, last: (await lastAttemptAt(g.id, '1970-01-01T00:00:00.000Z')) ?? 0 });
   }
+  const run = deps.discoverGoal ?? runGoalDiscovery;
   const out: DiscoveryPassReport[] = [];
-  for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) {
-    out.push(await runGoalDiscovery(g.id, { maxReads: 4, now }, deps));
+  for (const g of due.sort((a, b) => a.last - b.last || a.id.localeCompare(b.id)).slice(0, maxGoals)) {
+    try {
+      out.push(await run(g.id, { maxReads: 4, now }, deps));
+    } catch (thrown: unknown) {
+      const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+      const errorClass = error.name || error.constructor?.name || 'Error';
+      const message = String(error.message).slice(0, 300);
+      await recordWorkstreamEvent({
+        workstreamId: g.id,
+        kind: DISCOVERY_FAILED_EVENT,
+        summary: `Discovery failed: ${errorClass}: ${message}`.slice(0, 400),
+        actorRef: 'BRAIN',
+        at: now.toISOString(),
+        detail: { errorClass, message, stack: String(error.stack ?? '').slice(0, 4000) },
+      }).catch(() => undefined);
+      out.push({
+        goalId: g.id, outcome: 'FAILED', reason: `${errorClass}: ${message}`.slice(0, 300), branches: [], buyersScreened: 0, offersHeld: 0, combinationsEvaluated: 0,
+        candidates: 0, sourcedCandidates: 0, rejected: 0, promising: [], noveltyExhausted: false, noveltySkipped: [], reads: [], unresolved: [],
+      });
+    }
   }
   return out;
 }
