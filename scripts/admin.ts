@@ -1941,7 +1941,7 @@ async function main(): Promise<void> {
       // The corpus, against the intents production stores.
       const { runCorpus } = await import('../server/domain/instructionFidelityCorpus.ts');
       const { moneyGoalFixture } = await import('./intent.ts');
-      const rows = runCorpus({ planner: all.filter((i) => i.intentId === gate.PLANNER_INTENT), fidelity: all.find((i) => i.intentId === gate.FIDELITY_INTENT)!, moneyGoal: moneyGoalFixture() });
+      const rows = runCorpus({ planner: all.filter((i) => i.intentId === gate.PLANNER_INTENT), fidelity: all.find((i) => i.intentId === gate.FIDELITY_INTENT)!, moneyGoal: moneyGoalFixture(), planningLoop: await gate.governing(gate.PLANNING_LOOP_INTENT), discovery: await gate.governing(gate.DISCOVERY_INTENT) });
       for (const r of rows) console.log(`  corpus ${r.ok ? 'ok  ' : 'MISS'} ${r.id} ${r.got} — ${r.title}`);
       expect(rows.every((r) => r.ok), `the regression corpus: ${rows.filter((r) => r.ok).length}/${rows.length} as expected on production's stored intents`);
       if (failures.length) throw new Error(`intent demonstrate: ${failures.length} expectation(s) failed: ${failures.join('; ')}`);

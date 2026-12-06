@@ -20,6 +20,8 @@
 /docs/engineering-trial/ACCEPTANCE.md        @Peyday007
 /docs/engineering-trial/REVIEW-*.md          @Peyday007
 /scripts/merge-judge.mjs                     @Peyday007
+/scripts/merge-judge-openai.mjs              @Peyday007
+/.github/scripts/merge-judge-local.sh                @Peyday007
 /tests/mergeJudge.test.ts                    @Peyday007
 
 # Credential access: what holds, configures or moves a secret.
@@ -32,13 +34,18 @@
 
 # What the owner asked for, and the independent trial that measures it.
 /objectives/intents/                         @Peyday007
-/scripts/intent.ts                           @Peyday007
-/scripts/intent-live-proof.mjs               @Peyday007
-/server/services/intent/                     @Peyday007
-/scripts/engineering-trial.ts                @Peyday007
-/server/domain/engineeringTrial.ts           @Peyday007
-/tests/engineeringTrial.test.ts              @Peyday007
+# The registry alone may also take the judge's review, and the judge's own script still refuses it unless the whole
+# change is the registration of owner messages the judge's workflow read from the authenticated source
+# (`scripts/merge-judge.mjs`, `verifyOwnerRegistration`; owner, 2026-12-06). Anything else in it waits for the owner.
+/objectives/intents/registry.json            @tonycapecod @Peyday007
+# Owner-message adapters, one per assistant provider (owner, 2026-12-06: "Do not require another owner approval to add
+# support for Codex later"). A new provider's adapter is the judge's to review under the brief's adapter rules, within
+# the providers and hosts `scripts/merge-judge.mjs` lists; the adapter in use today stays the owner's.
+/scripts/owner-sources/                      @tonycapecod @Peyday007
+/scripts/owner-sources/anthropic*.json       @Peyday007
+/tests/ownerSources.test.ts                  @Peyday007
 
+# Referee, intent gate, and engineering enforcement code inherit the independent judge from the catch-all.
 # Workflows that hold no secret, use no environment and run on no privileged trigger are ordinary engineering: the
 # judge reviews them, and refuses one whose old or new text would hold a secret (`scripts/merge-judge.mjs`).
 /.github/workflows/bench.yml                 @tonycapecod @Peyday007

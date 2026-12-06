@@ -163,10 +163,43 @@ so no session can use it.
    Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
-7. Give the judge a model to think with. On 2026-12-04 the `Integrations` run reported
-   `HAS_CLAUDE_CODE_OAUTH_TOKEN: false`, so this secret does not exist and the judge cannot judge. On your computer:
-   - `claude setup-token` (sign in as the Claude account whose plan should pay for judging; it prints a token
-     beginning `sk-ant-oat01-`).
-   - `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env production --repo Peyday007/V5` and paste it.
+7. The judge tries GitHub Models with the Actions token and `models: read`. If it cannot return a
+   verdict, set `MERGE_JUDGE_CODEX_API_KEY` in `production` to an OpenAI project key that can
+   run `gpt-5.4` through the Responses API. Local Qwen is available in the read-only probe while
+   its safeguard regression qualification is unresolved. If neither production backend returns a
+   verdict, the PR stays unapproved.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
+
+---
+
+## Addendum, 2026-12-06 — registering your instructions without your GitHub approval
+
+Your message of 2026-12-06T00:26Z (`objectives/programs/instruction-fidelity/release-04.md`). The facts and the design
+are in `objectives/programs/instruction-fidelity/WORK-RECORD.md`, "Release 04".
+
+**One approval.** The pull request that adds this addendum changes the judge, its brief, `CODEOWNERS` and the judge's
+workflow, and carries #1669's content. It needs your review once. After it, a pull request that only registers an
+instruction you typed is reviewed by the merge judge, which reads your message from the session transcript itself.
+
+**Possibly one credential, and only if the first run says so.** The judge reads the transcript with the
+`CLAUDE_CODE_OAUTH_TOKEN` already in the `production` environment. A session cannot see whether that token may read
+your sessions. The step "The owner's messages, from the authenticated source" prints the status of each request. If it
+prints 401 or 403, the token cannot read sessions: registrations then keep waiting for you exactly as before, and the
+remedy is a token for your Claude account that can, stored under the same name. Nothing else changes.
+
+**What stays yours:** the judge and its brief, `CODEOWNERS`, the rulesets, credentials and every workflow that holds
+one, `evidence-exemptions.json`, any edit to an
+existing registry entry, binding or source record, and any instruction that would relax independent review.
+
+**Addendum to the addendum, 2026-12-06 01:32Z** (`release-05.md`: Claude and Codex). The same approval now also covers
+a provider-neutral reader and the review backends. Referee and enforcement repairs require the judge’s review under the same no-weakening criteria as other engineering PRs. The source credentials apply only to instruction registration:
+
+| secret | what it is for | minimum it needs |
+|---|---|---|
+| `OWNER_SOURCE_ANTHROPIC_TOKEN` | reading your Claude Code messages, if the judge's own token cannot | read your sessions |
+| `OWNER_SOURCE_OPENAI_TOKEN` | reading messages you type in Codex, once a Codex adapter exists | read your own conversation records (the exact scope OpenAI offers is unverified) |
+| `MERGE_JUDGE_CODEX_API_KEY` | optional API fallback when GitHub Models cannot judge | run the model |
+
+Adding a Codex adapter later is a pull request the merge judge reviews, not you. Changing the list of providers and
+hosts, the Anthropic adapter, the brief or the workflow stays yours.

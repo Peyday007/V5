@@ -6,7 +6,9 @@
  */
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { contractWeakenings, currentVersion, evaluatorConformance, headerOf, milestoneOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
+import { POLICY, contractWeakenings, currentVersion, evaluatorConformance, headerOf, milestoneOf, refereeVerdict, type OwnerIntent, type RequirementProposal } from '../server/domain/instructionFidelity.ts';
+import { soundPlan } from '../server/domain/instructionFidelityCorpus.ts';
+import { GLASS_BALL_DEFINITION } from '../server/services/intent/registry.ts';
 import { finishGate, registryIntents } from '../scripts/intent.ts';
 import { PLANNING_GOAL, PLANNING_GOAL_SOURCE, SUPERSEDED_READINESS } from '../server/domain/planningCycle.ts';
 import { EVOLUTION_SUITES } from '../server/domain/evolutionSuites.ts';
@@ -185,5 +187,74 @@ describe('the planning evaluator is subordinate to the referee', () => {
     expect(evaluatorConformance({ ...input, suiteTarget: { accuracy: 0.9 } }, planning).firstDivergence?.code).toBe('EVALUATOR_NUMERIC_THRESHOLD');
     expect(evaluatorConformance({ ...input, evaluatorGoalText: 'Plans are good when they score 0.9.' }, planning).firstDivergence?.code).toBe('EVALUATOR_DEFINITION_NOT_OWNER');
     expect(evaluatorConformance({ ...input, superseded: [] }, planning).firstDivergence?.code).toBe('SUPERSEDED_NOT_EXCLUDED');
+  });
+});
+
+/**
+ * The glass balls' definitions (owner, 2026-12-05: planning-system release 05, research-system release 07), "Use the
+ * permanent referee to enforce the original objectives and prevent further drift." Each definition is its own owner
+ * intent beside its glass ball's goal: the goal keeps governing with the same digest, so nothing bound to it is
+ * invalidated, and the definition is enforced by the referee's policies P15 and P16 at every transition.
+ */
+describe('the referee enforces the owner\'s definitions of GB1 and GB2', () => {
+  const loop = currentVersion(chain('INT-PLANNING-LOOP'))!;
+  const discovery = currentVersion(chain('INT-RESEARCH-DISCOVERY-ENGINE'))!;
+  const research = currentVersion(chain('INT-RESEARCH-SYSTEM'))!;
+  const release05 = fs.readFileSync('objectives/programs/planning-system/release-05.md', 'utf8');
+  const release07 = fs.readFileSync('objectives/programs/research-system/release-07.md', 'utf8');
+  const flat = (s: string) => s.replace(/\s+/g, ' ');
+
+  it('registers both definitions verbatim as owner intents, and adds them without superseding any earlier owner words', () => {
+    expect(loop.verbatim.startsWith('GB1 is not a collection of accepted plans.')).toBe(true);
+    expect(release05).toContain(loop.verbatim);
+    expect(discovery.verbatim.startsWith('GB2 is fundamentally an independent commercial')).toBe(true);
+    expect(release07).toContain(discovery.verbatim);
+    // The goals they define keep governing, unchanged: a published plan or a stamped research fragment stays current.
+    expect(planning).toMatchObject({ version: 2, digest: '5ee846a62f1097c94d94be3e603f89f8e6094675bf35900105627d5fdf71e46a' });
+    expect(research).toMatchObject({ version: 1, digest: '1e5ad32df3f043fb72ab5ca93b5f19248ee6658f85d63e500e80b36377701db9' });
+    expect(research.verbatim).toContain('Do not invent revenue targets, spending limits or deadlines.');
+    expect(planning.verbatim).toContain('structurally sound');
+    // The policies quote the definitions they enforce.
+    expect(flat(loop.verbatim)).toContain(POLICY.ACCEPTED_PLANS_NOT_LOOP.ownerText);
+    expect(flat(discovery.verbatim)).toContain(POLICY.CASH_PLAN_NOT_DISCOVERY.ownerText);
+    expect(GLASS_BALL_DEFINITION).toEqual({ 'INT-PLANNING-SYSTEM': 'INT-PLANNING-LOOP', 'INT-RESEARCH-SYSTEM': 'INT-RESEARCH-DISCOVERY-ENGINE' });
+  });
+
+  it('rejects a GB2 DONE claim that rests on a cash goal\'s accepted plan, under either research intent', () => {
+    const claim = { kind: 'COMPLETION' as const, subject: 'RESEARCH_OUTCOME' as const, evidence: [{ kind: 'CASH_GOAL_PLAN_ACCEPTED' as const, ref: 'goal wst_a: plan accepted' }], producer: 'glass-ball evaluator', scope: { system: true, examples: ['wst_a', 'wst_b'] } };
+    for (const g of [discovery, research]) {
+      const v = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb2', carries: headerOf(g), claim }, g);
+      expect(v.verdict).toBe('REJECTED');
+      expect(v.firstDivergence?.code).toBe('CASH_PLAN_AS_DISCOVERY');
+    }
+  });
+
+  it('rejects GB2 readiness resting on GB1\'s loop or accepted plans, and accepts goal-free discovery with a cash plan set aside', () => {
+    const ready = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb2', carries: headerOf(discovery), claim: { kind: 'PROGRESS', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'LOOP_ITERATION', ref: 'GB1 iteration' }, { kind: 'ACCEPTED_PLAN', ref: 'plan' }], producer: 'e' } }, discovery);
+    expect(ready.divergences.map((d) => d.code)).toContain('CASH_PLAN_AS_DISCOVERY');
+    const faithful = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb2', carries: headerOf(discovery), claim: { kind: 'COMPLETION', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'OUTCOME_OBSERVED', ref: 'openings discovered with no goal' }, { kind: 'CASH_GOAL_PLAN_ACCEPTED', ref: 'a plan one fed' }], producer: 'e' } }, discovery);
+    expect(faithful.verdict).toBe('ACCEPTED');
+  });
+
+  it('rejects a GB1 claim resting on accepted plans without iterations of Brain\'s own loop', () => {
+    const accepted = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb1', carries: headerOf(planning), claim: { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'ACCEPTED_PLAN', ref: 'rev_3' }, { kind: 'ACCEPTED_PLAN', ref: 'rev_7' }, { kind: 'STRUCTURAL_CHECK', ref: 'rubric' }], producer: 'e' } }, planning);
+    expect(accepted.verdict).toBe('REJECTED');
+    expect(accepted.firstDivergence?.code).toBe('ACCEPTED_PLANS_AS_LOOP');
+  });
+
+  it('rejects a GB1 claim resting on Claude-written or session-dispatched plans standing in for the loop', () => {
+    const session = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb1', carries: headerOf(loop), claim: { kind: 'COMPLETION', subject: 'PLANNER_READINESS', evidence: [{ kind: 'SESSION_PLAN', ref: 'session revision' }, { kind: 'STRUCTURAL_CHECK', ref: 'check' }], producer: 'session' } }, loop);
+    expect(session.firstDivergence).toMatchObject({ code: 'ACCEPTED_PLANS_AS_LOOP' });
+    expect(session.firstDivergence?.detail).toContain('written or dispatched by a session');
+    // Even beside loop iterations, a plan an assistant constructed does not stand in for Brain's loop.
+    const assistant = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb1', carries: headerOf(loop), claim: { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', plan: soundPlan({ producer: 'ASSISTANT' }), evidence: [{ kind: 'LOOP_ITERATION', ref: 'iteration' }], producer: 'session' } }, loop);
+    expect(assistant.divergences.map((d) => d.code)).toContain('ACCEPTED_PLANS_AS_LOOP');
+    const faithful = refereeVerdict({ kind: 'DONE_CLAIM', ref: 'gb1', carries: headerOf(loop), claim: { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'LOOP_ITERATION', ref: 'goal A: rejected rev_1 reconstructed' }, { kind: 'ACCEPTED_PLAN', ref: 'final plan' }], producer: 'e' } }, loop);
+    expect(faithful.verdict).toBe('ACCEPTED');
+  });
+
+  it('the planning evaluator still applies the planning goal\'s structural soundness with no numerical threshold', () => {
+    const input = { evaluatorGoalText: PLANNING_GOAL, evaluatorGoalSource: PLANNING_GOAL_SOURCE, suiteTarget: EVOLUTION_SUITES.find((s) => s.name === 'planningReliability')?.target ?? null, superseded: SUPERSEDED_READINESS, readinessCriteriaText: 'structural readiness' };
+    expect(evaluatorConformance(input, planning).verdict).toBe('ACCEPTED');
   });
 });

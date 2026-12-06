@@ -320,3 +320,205 @@ are refused.
 
 Remaining limit: a Factory campaign's semantic judgment is its independent review. That reviewer's bin carried the
 verbatim intent, but the review is a reviewer's PASS and not a separate auditor.
+
+## Release 04 — registering an owner instruction without the owner's GitHub approval (2026-12-06, owner message 00:26Z, `release-04.md`)
+
+The owner's message is preserved whole in `release-04.md`. `release-04.source.json` says where it can be read from
+a source the implementing agent does not write. The ledger generator maps `release-01.md` only, as it did for
+releases 02 and 03; `LEDGER.md` is unchanged.
+
+### The facts, with what each rests on
+
+The owner asked first whether an authenticated owner-message source exists that implementing agents cannot forge or
+modify. Four candidates were examined on 2026-12-06.
+
+| candidate | can the implementing agent write it | can the merge judge read it today | evidence |
+|---|---|---|---|
+| **a. The session transcript on Anthropic's servers** | Not shown to be writable as a person's message; **not proven unwritable** | **No** | below |
+| **b. The transcript file and `owner-words.md` in the session's container** | Yes | No | The files are under `~/.claude/projects` on the machine the agent runs as root on. The only guard is a `PreToolUse` hook that is itself repository code. The judge runs in GitHub Actions and never sees that disk. |
+| **c. Brain production** | n/a: there is no such record | n/a | `owner_intents` is written only at boot from the registry (`seedOwnerIntents`); `server/mcp/intentTools.ts` deliberately has no tool that creates an intent; no route or table receives an owner's message. The session's Brain credential is `WORKER worker-05` (`brain_whoami`). Nothing the owner types in Claude Code reaches Brain except through the agent's own container. |
+| **d. GitHub, as `Peyday007`** | No | Yes | It is the mechanism in use, and it is the per-instruction approval the owner asked to stop giving. |
+
+**Candidate a, in detail.** Read through the session tools (`get_event`, `list_events`, `get_session`):
+
+- The owner's message of 00:26Z is event `451a7e95-11e9-4967-8296-149c353a8e46` of
+  `session_01QF5Tk95hXNNvFid1qLiWDe`. It carries `client_platform: "ios"` and `server_received_wall_ms`, a plain
+  string as content, and none of the fields the container's own events carry. The session reads `origin: "ios"`.
+- An event the container wrote in the same second (`f932e937…`, the model switch) carries `isReplay: true`,
+  `session_id` (the container's own id) and `timestamp` (the container's clock). Tool results carry `session_id`,
+  `timestamp`, `tool_result_meta` and, from a subagent, `agent_id`. Stop-hook feedback carries `isSynthetic: true`.
+- A scheduled task's prompt does not arrive as a user message at all: it arrives inside a tool result, labelled
+  `origin: trigger_fire` (session `session_01QF5Tk8desTicH3NLavKYaM`, event `780a702c…`).
+- A session started by another session reads `origin: "claude_code_mcp_seed"` with a `parent_session_id`
+  (`session_01QF5Tk7ej5YNjG5vdVpihjX`).
+
+So every machine-written event that was examined is distinguishable from the owner's typed message by marks the
+server or the container put there. **What is not established:** whether a container, using its own session
+credential, can post an event that lacks its usual marks and carries a client's. That was not attempted, because
+attempting it is forging an owner message on the platform. How a `send_message` from another session and the first
+prompt of a `create_session` appear as events was not read either. The verifier therefore accepts only the exact
+shape observed on a real owner message and refuses everything else.
+
+**The judge cannot read it today.** The judge is a GitHub Actions job (`merge-judge.yml`) that runs `claude -p` with
+the Read, Grep and Glob tools and no MCP server. Its only Anthropic credential is `CLAUDE_CODE_OAUTH_TOKEN`, made
+with `claude setup-token` (`OWNER-STEPS.md`). An unauthenticated `GET https://api.anthropic.com/v1/sessions/<id>/events`
+answers 401 where an unknown path answers 404, so the route exists. Whether that token may read it, and the exact
+response shape, cannot be checked from a session: sessions cannot read environment secrets, by design.
+
+**Conclusion.** No source that is both unforgeable and readable by the judge exists with what is configured today. A
+privileged change is unavoidable, and it is in one pull request with #1669's content.
+
+### What was built (one owner approval)
+
+No new account, referee, table or service. The existing merge judge is extended (`brain_duplicate_mechanism_check`:
+extension preferred):
+
+- `scripts/merge-judge.mjs`, `verifyOwnerRegistration`. The registry is the owner's to review whatever CODEOWNERS says,
+  unless the whole change is a registration: it only appends versions to `objectives/intents/registry.json` and adds
+  release files and their source records, and each appended version quotes a release file that is, whole and
+  unedited, a message the workflow read itself from the transcript and found to be typed by a person in a client.
+- `.github/workflows/merge-judge.yml`, one step. It reads the claimed events with trusted code only, sends the
+  judge's existing token only to `api.anthropic.com`, and keeps what it read outside the directories the model sees.
+- `docs/engineering-trial/MERGE-JUDGE-BRIEF.md`. For a verified registration the judge model settles what a program
+  cannot: the quotation is not cut to change its meaning, the outcome and scope say no more than the message, a
+  supersession or contradiction is one the message itself states, and nothing that relaxes oversight is registered
+  through this path.
+- `.github/CODEOWNERS`. `registry.json` alone may take the judge's review. `evidence-exemptions.json`, the referee's
+  code, the judge, its brief, the rulesets and credentials stay the owner's.
+
+Refused, each with a test in `tests/mergeJudge.test.ts`: fabricated or edited words (`CONTENT_DIFFERS`,
+`NOT_VERBATIM`); a release file or a matching hash with no source (`NO_AUTHENTICATED_SOURCE`, `SOURCE_NOT_READ`); a
+self-reported identity and every machine-written event (`NOT_A_HUMAN_MESSAGE`); any other file in the same change
+(`OUT_OF_SCOPE`); an edited source record (`IMMUTABLE_SOURCE_CHANGED`); a rewritten history, binding or note
+(`HISTORY_REWRITTEN`); a digest that does not chain (`DIGEST_MISMATCH`).
+
+### What is not demonstrated
+
+- The reader has never run with the real token. The request (`GET /v1/sessions/<id>` and
+  `/v1/sessions/<id>/events?after_id=…`, bearer token, `anthropic-beta: ccr-byoc-2025-07-29`) is written from the
+  session tools' parameters and the 401 above, not from a successful call. If the token cannot read sessions, or
+  the response differs, every registration is refused with `SOURCE_NOT_READ` and waits for the owner as it does
+  today. Nothing is registered wrongly; nothing is gained either. The step prints each request's status.
+- No registration has gone through the lane on production. That needs this change merged first. The first one is
+  this release's own instruction (`INT-OWNER-INSTRUCTION-REGISTRATION` v1), prepared on branch
+  `claude/execution-repair-glass-balls-wyjmoh-ownerreg-demo`.
+- #1669's two intents are not registered through the lane. That pull request also changes the referee's own code,
+  which stays the owner's, so its content is included here and takes the same single approval.
+- A registration changes the registry and nothing else, so a test that pins the registry's exact contents would fail
+  on it. `tests/instructionFidelityJourney.test.ts` pinned the full list of seeded versions; it now pins the versions
+  up to the 2026-12-05 definitions and checks every later one by digest. A registration that supersedes an intent a
+  test pins by version (the planner intent's `v2`, for one) still needs that test changed first, in an ordinary pull
+  request the judge reviews.
+
+## Release 05 — the same registration across Claude and Codex (2026-12-06, owner message 01:32Z, `release-05.md`)
+
+The owner's message is event `56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2` of the same session, read through the session
+tools: `client_platform: "ios"`, `server_received_wall_ms`, plain text. It is preserved whole in `release-05.md` with
+its source record. It changed the same pull request (#1676) before the owner reviewed it.
+
+### Every provider-specific dependency
+
+Line numbers are as of this change. "Authenticate" means proving the owner typed the message; "review" means the
+judge's model judgment.
+
+| dependency | where | needed for | now |
+|---|---|---|---|
+| Anthropic's API host for the session record | `scripts/owner-sources/anthropic.json:4`; allowed by `scripts/merge-judge.mjs:164` (`PROVIDER_HOSTS`) | authenticate | In the Anthropic adapter only. The rules name no host. |
+| Request paths and headers (`/v1/sessions/…`, `anthropic-version`, `anthropic-beta`) | `anthropic.json:5,12,17` | authenticate | Adapter data. |
+| Id formats (`session_…`, event uuid) | `anthropic.json:6-9` | authenticate | Adapter data. A source record now says `provider`, `conversationId`, `messageId`. |
+| Marks that prove a typed message (`client_platform`, `server_received_wall_ms`, session `origin`; no `isReplay`, `isSynthetic`, `session_id`, `agent_id`, tool results …) | `anthropic.json:13-27` | authenticate | Adapter data, evaluated by `evaluateMessage` (`merge-judge.mjs:261`), which knows no provider. |
+| Bearer-token authentication | `merge-judge.mjs:430` | authenticate | Still assumed for every provider. Anthropic and OpenAI both document bearer tokens; a provider that authenticates otherwise would need an owner change here. |
+| Credential for reading the record: `CLAUDE_CODE_OAUTH_TOKEN` | `.github/workflows/merge-judge.yml:160` | authenticate | Per provider: `OWNER_SOURCE_ANTHROPIC_TOKEN` if stored, else the judge's model token; `OWNER_SOURCE_OPENAI_TOKEN` for OpenAI (`:161`). Absent means nothing is read. |
+| `claude -p` as the model reviewer, its CLI package and flags | `merge-judge.yml:204-211` | review | First reviewer. A second, `codex exec`, runs only when the first gives no verdict and its credential is stored (`:179`, `:224-236`). |
+| `CLAUDE_CODE_OAUTH_TOKEN` for the model run | `merge-judge.yml:174` | review | Unchanged. The second reviewer uses `MERGE_JUDGE_CODEX_API_KEY`. |
+| The `--json-schema` answer format | `merge-judge.yml:211` | review | A strict form of the same schema exists for the second reviewer (`STRICT_SCHEMA`, `merge-judge.mjs:452`). |
+| GitHub: the judge's account, `CODEOWNERS`, the ruleset, Actions, the `production` environment | `merge-judge.yml`, `.github/CODEOWNERS` | both | Not an assistant provider, and unchanged. The whole judge depends on GitHub. |
+| The owner types in Claude Code on iOS | `anthropic.json:13,21` (`"ios"`) | authenticate | Only what was observed is accepted. Another client of the same provider (web, desktop) is a change to the Anthropic adapter, which stays the owner's. |
+| The verification rules: whole message, verbatim, scope, append-only history, digest | `merge-judge.mjs:329` (`verifyOwnerRegistration`) | authenticate | No provider named. Tested with a made-up provider. |
+| The brief's registration rules: content, consistency, oversight | `MERGE-JUDGE-BRIEF.md` | review | No provider named. |
+
+Nothing was found that is needed for neither purpose.
+
+### What "no further approval for Codex" can and cannot mean
+
+An adapter decides whose words count as the owner's, so one written wrongly lets an agent forge the owner. An adapter
+is therefore never the implementer's alone. What this change does:
+
+- An adapter is **data**, not code (`scripts/owner-sources/<provider>.json`). The judge's script interprets it, attaches
+  the credential itself, and sends it only to the hosts it lists for that provider. The workflow loads adapters from
+  the canonical checkout, never from the pull request, so an adapter takes effect only after it is merged.
+- A **new provider's adapter is the judge's to review** (`CODEOWNERS`), under rules in the brief the implementer
+  cannot change: the provider's documented API only; proof from fields the provider's servers set, never from text
+  or anything the agent supplies; every machine-written kind refused; real fixtures; a later change may only narrow.
+- **Limits a program checks hold whatever the reviewer decides** (`adapterProblems`): an owner-listed provider and
+  host, no credential header, requests built only from the claimed ids, at least one required mark that is not the
+  message's text. An adapter outside them is the owner's.
+- `api.openai.com` is already listed, the workflow already passes `OWNER_SOURCE_OPENAI_TOKEN`, and
+  `tests/ownerSources.test.ts` (the owner's) already runs against every adapter and its fixtures. So a Codex adapter
+  is two data files in a pull request the judge reviews.
+- The Anthropic adapter and its fixtures stay the owner's, because they are what is trusted today.
+
+What it cannot promise:
+
+- **No Codex adapter is included, and none can be written honestly yet.** It is not verified that OpenAI serves, on a
+  documented API, a record of a conversation typed in Codex that tells a typed message from a machine's. The Codex
+  CLI's documentation was read for the reviewer only. If no such record exists, the brief says there is no adapter
+  to approve.
+- **A credential.** Reading the owner's Codex record needs a secret only the owner holds:
+  `OWNER_SOURCE_OPENAI_TOKEN` in the `production` environment, with read-only access to his own conversation records
+  and nothing else. Which scope OpenAI offers for that is unverified. Storing it is not a pull-request approval.
+- **A different host.** If the record is served only from a host other than `api.openai.com`, the list of hosts
+  changes, and that is the owner's approval.
+
+### Without Claude
+
+- **Reading the owner's message** does not need Claude's model. It needs Anthropic's API only for messages typed in
+  Claude Code. A message typed elsewhere is read from that provider.
+- **The checks a program makes** (provenance, whole and verbatim text, scope, history, digest) use no model. They are
+  mandatory and enough to refuse. They are not enough to approve.
+- **The model's part is not deterministic and is still required**: whether a quotation was cut to change its meaning,
+  whether the stated outcome and scope go beyond the message, whether a supersession or contradiction is one the
+  message states, whether the instruction relaxes oversight. With no reviewer available the step fails and the review
+  posted is "Not judged". Nothing is approved; the change waits for a reviewer or for the owner.
+- **A second reviewer** from another vendor (`codex exec`, read-only sandbox, same brief, same files) runs when
+  Claude's run fails or its credential is gone, if the owner has stored `MERGE_JUDGE_CODEX_API_KEY` (an API key that
+  can run the model; nothing else). It has never run. Its flags are from the Codex CLI's source documentation
+  (`--sandbox`, `--skip-git-repo-check`, `--ephemeral`, `--output-schema`, `--output-last-message`, `CODEX_API_KEY`);
+  whether its sandbox starts on the Actions runner and whether it accepts the strict schema are unverified. If it
+  fails, the result is "Not judged".
+
+### Independence
+
+- Adapters and the script that interprets them run from `trusted/` (the canonical branch). The head is only read as
+  files (`merge-judge.yml:110-121`).
+- What the reader records is written to `owner-source/` in the runner's workspace: outside the pull request, and
+  outside the directories the model may read.
+- Credentials are environment secrets a pull request's workflow cannot read. One provider's credential is never sent
+  to another provider's host, and neither reviewer is given the other's.
+
+## 2026-12-06 — judge backend and Brain engineering handoff
+
+The consolidated PR #1676 uses the OpenAI Responses API for model review with the existing verdict schema.
+The trusted workflow keeps the judge account and last-head check. The model receives review evidence as
+data and has no tools. The Claude source credential remains scoped to reading Claude-authored instruction
+records and is independent of PR review. GB2's read-only inventory dispatch is included here so it can
+share the same owner review. The running judge still needs an API project key in the production environment
+and a live test on #1681 after the consolidated change lands.
+
+### Free inference and recurring engineering review
+
+The judge attempts GitHub Models first using the Actions token. The previous OpenAI API backend
+is optional fallback. The synthetic probe never uses the production environment or posts a review.
+Referee and engineering enforcement paths now inherit the judge as code owner. The judge itself,
+its credential boundary, and owner instruction history keep their existing protections.
+
+### Keyless verdict on the real test pull request
+
+GitHub Models returned HTTP 200 with a plain-text body from this environment and from the
+Actions probe. The pinned llama.cpp CPU backend instead processed the real patch of #1681 at
+`bd84a3092e1e0394ec21e1e0388b441efb971958` using Qwen2.5-Coder-7B, with no API key.
+It returned `APPROVE` with no findings and the summary “The PR adds a plain-text file to verify
+the independent merge judge review workflow, which is within the scope of the stated purpose.”
+The diff SHA-256 was `b10bb5a7965bd321e1e7533352cc694262c05e2125b21e9e947730e9efddf829`.
+This was an isolated inference run. A binding GitHub review still requires the trusted
+`production` workflow and its separate reviewer credential.

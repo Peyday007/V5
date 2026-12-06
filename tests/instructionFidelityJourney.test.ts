@@ -34,9 +34,30 @@ afterAll(async () => {
 describe('owner intents in the database', () => {
   it('boot seeds every registry version, and the stored digests are the registry\'s', async () => {
     const gate = await import('../server/services/intent/gate.ts');
-    const seeded = await gate.seedOwnerIntents();
+    // Production as it stood before the owner's 2026-12-05 definitions: the registry without GB1's and GB2's intents.
+    const before = path.join(dir, 'before');
+    fs.cpSync('objectives', path.join(before, 'objectives'), { recursive: true });
+    const old = gate.readRegistry();
+    // The registry only ever grows at its end, so everything from GB1's intent on arrived later.
+    old.intents = old.intents.slice(0, old.intents.findIndex((i) => i.intentId === gate.PLANNING_LOOP_INTENT));
+    fs.writeFileSync(path.join(before, gate.REGISTRY_PATH), JSON.stringify(old));
+    const seeded = await gate.seedOwnerIntents(before);
     expect(seeded.problems).toEqual([]);
     expect(seeded.inserted).toEqual(['INT-PLANNER-READINESS v1', 'INT-PLANNER-READINESS v2', 'INT-PLANNING-SYSTEM v1', 'INT-PLANNING-SYSTEM v2', 'INT-FINANCIAL-90 v1', 'INT-INSTRUCTION-FIDELITY v1', 'INT-INSTRUCTION-REFEREE v1', 'INT-RESEARCH-SYSTEM v1', 'INT-COORDINATOR v1']);
+    // Work in flight under the glass balls' goals: a published plan and a dispatched research fragment.
+    await gate.bindArtifact('PLAN', 'final:wst_inflight:rev_1', [], gate.PLANNING_SYSTEM_INTENT);
+    await gate.bindArtifact('SPECIFICATION', `${gate.FRAGMENT_STAMP}frg_inflight`, [], gate.RESEARCH_INTENT);
+    const { listFailureEvents } = await import('../server/repos/failureMemory.ts');
+    const invalidatedBefore = (await listFailureEvents({ kinds: ['INVALIDATED'], mechanismIds: ['M-INSTRUCTION-DRIFT'] })).length;
+    // The definitions arrive as intents of their own: the goals keep governing, so nothing in flight goes stale.
+    const definitions = await gate.seedOwnerIntents();
+    // An instruction registered after them (owner, 2026-12-06: on the judge's review) is seeded behind them; each one's
+    // digest is checked against the registry below, so this list does not have to be edited for every registration.
+    expect(definitions).toMatchObject({ invalidated: 0, problems: [] });
+    expect(definitions.inserted.slice(0, 2)).toEqual(['INT-PLANNING-LOOP v1', 'INT-RESEARCH-DISCOVERY-ENGINE v1']);
+    expect(definitions.inserted.slice(2).every((x) => /^INT-[A-Z0-9-]+ v\d+$/.test(x))).toBe(true);
+    expect((await listFailureEvents({ kinds: ['INVALIDATED'], mechanismIds: ['M-INSTRUCTION-DRIFT'] })).length).toBe(invalidatedBefore);
+    for (const ref of ['final:wst_inflight:rev_1', `${gate.FRAGMENT_STAMP}frg_inflight`]) expect((await gate.fidelityStatus({ artifactRef: ref })).bindings.map((b) => b.state)).toEqual(['CURRENT']);
     const reg = gate.readRegistry();
     const { intents } = await gate.storedIntents();
     for (const decl of reg.intents) decl.versions.forEach((v, i) => expect(intents.find((x) => x.intentId === decl.intentId && x.version === i + 1)?.digest).toBe(v.digest));

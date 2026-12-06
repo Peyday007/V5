@@ -387,7 +387,7 @@ function flag(argv: string[], name: string): string | undefined {
  * The session running a judging command, from its environment. A judge, an adjudicator or a reading is refused in the
  * session that made the claim; a typed flag never stands in for it (review 2026-12-03, H1).
  */
-const runnerSession = () => process.env['CLAUDE_CODE_SESSION_ID'] ?? '';
+const runnerSession = () => process.env['CLAUDE_CODE_SESSION_ID'] ?? process.env['CODEX_THREAD_ID'] ?? '';
 
 interface SessionLedger {
   status?: string;

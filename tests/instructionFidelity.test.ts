@@ -29,7 +29,7 @@ import { EXEMPTIONS_FILE, EXEMPTIONS_SHA256, exemptionKey, exemptionsOf, finishG
 import { finalizationClaim, producerOf, readingOfRevision } from '../server/services/intent/planning.ts';
 import type { GoalContract, PlanRevision } from '../server/domain/sessionPlanning.ts';
 
-const { intents, problems, planner, fidelity } = registryIntents();
+const { intents, problems, planner, fidelity, planningLoop, discovery } = registryIntents();
 const governing = [...planner].sort((a, b) => b.version - a.version)[0]!;
 
 describe('A. immutable owner intent', () => {
@@ -93,10 +93,17 @@ describe('B. requirement provenance', () => {
 });
 
 describe('D. the historical regression corpus', () => {
-  const rows = runCorpus({ planner, fidelity: fidelity!, moneyGoal: moneyGoalFixture() });
+  const rows = runCorpus({ planner, fidelity: fidelity!, moneyGoal: moneyGoalFixture(), planningLoop, discovery });
   it('covers the fifteen mutations the owner listed and the valid controls', () => {
     expect(CORPUS.filter((c) => c.id.startsWith('MUT-'))).toHaveLength(15);
     expect(CORPUS.filter((c) => c.id.startsWith('CTRL-')).length).toBeGreaterThanOrEqual(3);
+    // The glass balls' definitions (owner, 2026-12-05): each drift refused, and each faithful reading accepted.
+    expect(CORPUS.filter((c) => c.id.startsWith('GB-')).map((c) => c.id)).toEqual(['GB-01', 'GB-02', 'GB-03', 'GB-04']);
+    expect(CORPUS.filter((c) => /^CTRL-GB/.test(c.id)).map((c) => c.id)).toEqual(['CTRL-GB1', 'CTRL-GB2']);
+  });
+  it('a definition case run without its intent is a miss, never a pass', () => {
+    const without = runCorpus({ planner, fidelity: fidelity!, moneyGoal: moneyGoalFixture() }).filter((r) => /GB/.test(r.id));
+    expect(without.every((r) => !r.ok)).toBe(true);
   });
   for (const r of rows) {
     it(`${r.id} ${r.title} → ${r.expect}`, () => {

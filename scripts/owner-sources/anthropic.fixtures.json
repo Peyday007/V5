@@ -1,0 +1,20 @@
+{
+  "note": "Records in the shape Anthropic's session transcript returned them on 2026-12-06, for tests/ownerSources.test.ts: one message a person typed, and what machines write. Long texts are shortened; ids are real where the record was observed.",
+  "claim": { "provider": "anthropic", "conversationId": "session_01QF5Tk95hXNNvFid1qLiWDe", "messageId": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2" },
+  "human": {
+    "conversation": { "ccr": { "id": "session_01QF5Tk95hXNNvFid1qLiWDe", "origin": "ios", "environment_kind": "anthropic_cloud" } },
+    "message": { "created_at": "2026-12-06T01:32:44.652832Z", "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "client_platform": "ios", "message": { "content": "Identify any provider-specific dependencies.", "role": "user" }, "priority": "later", "server_received_wall_ms": 1796520764634, "trace_context": "00-9e-d5-00" } } },
+    "text": "Identify any provider-specific dependencies."
+  },
+  "machine": [
+    { "name": "a replay the session's container wrote", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "isReplay": true, "message": { "content": "Identify any provider-specific dependencies.", "role": "user" }, "parent_tool_use_id": null, "session_id": "7b034413-e2aa-5354-8c4e-e731881dafdd", "timestamp": "2026-12-06T00:26:15.722Z" } } } },
+    { "name": "stop-hook feedback", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "isSynthetic": true, "message": { "content": [{ "type": "text", "text": "Stop hook feedback" }], "role": "user" }, "session_id": "bbe9ab2c-7615-5549-87e4-01e33f84cf2b", "timestamp": "2026-12-05T19:01:06.432Z" } } } },
+    { "name": "a subagent's tool result", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "agent_id": "a8020471b89b99ec1", "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_011VRDq7c5u2dR7SqptZR4t4", "content": "EXIT 137" }], "role": "user" }, "session_id": "7b034413-e2aa-5354-8c4e-e731881dafdd", "subagent_type": "general-purpose", "timestamp": "2026-12-06T00:23:04.745Z" } } } },
+    { "name": "a scheduled task's prompt, delivered as a tool result", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_01RM4di9dC3fo18fWXQEjUSr", "content": "origin: scheduled trigger" }], "role": "user" }, "session_id": "bbe9ab2c-7615-5549-87e4-01e33f84cf2b", "timestamp": "2026-12-05T18:47:55.099Z", "tool_use_result": { "notifications": [{ "origin": "trigger_fire" }] } } } } },
+    { "name": "a typed-looking message with a machine's mark added", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "client_platform": "ios", "inbound_origin": "session", "message": { "content": "Identify any provider-specific dependencies.", "role": "user" }, "server_received_wall_ms": 1796520764634 } } } },
+    { "name": "a message with no client and no server receipt", "message": { "user": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "internal_anthropic_catchall": { "message": { "content": "Identify any provider-specific dependencies.", "role": "user" } } } } },
+    { "name": "an assistant message", "message": { "assistant": { "uuid": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2", "message": { "content": "Identify any provider-specific dependencies.", "role": "assistant" } } } },
+    { "name": "a typed message in a session another session started", "conversation": { "ccr": { "id": "session_01QF5Tk95hXNNvFid1qLiWDe", "origin": "claude_code_mcp_seed", "parent_session_id": "session_01QF5Tk8desTicH3NLavKYaM" } } },
+    { "name": "another session's record", "conversation": { "ccr": { "id": "session_01QF5Tk8desTicH3NLavKYaM", "origin": "ios" } } }
+  ]
+}

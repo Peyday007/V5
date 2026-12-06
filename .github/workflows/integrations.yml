@@ -196,6 +196,9 @@ jobs:
           HAS_OMNIROUTE_API_KEY: ${{ secrets.OMNIROUTE_API_KEY != '' }}
           HAS_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           HAS_MERGE_JUDGE_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN != '' }}
+          HAS_OWNER_SOURCE_ANTHROPIC_TOKEN: ${{ secrets.OWNER_SOURCE_ANTHROPIC_TOKEN != '' }}
+          HAS_OWNER_SOURCE_OPENAI_TOKEN: ${{ secrets.OWNER_SOURCE_OPENAI_TOKEN != '' }}
+          HAS_MERGE_JUDGE_CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY != '' }}
           HAS_SECRETS_ADMIN_TOKEN: ${{ secrets.SECRETS_ADMIN_TOKEN != '' }}
           HAS_OMNIROUTE_PASSWORD: ${{ secrets.OMNIROUTE_PASSWORD != '' }}
           # Whether each syncable credential has a GitHub secret to copy from.

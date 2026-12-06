@@ -520,7 +520,14 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     name: 'Merge judge (GitHub reviewer account)',
     purpose: 'The independent reviewer whose approval every merge into production needs; it reviews as its own account, whose token only production-branch workflows can read.',
     heldBy: 'BRAIN',
-    credentials: [actions('MERGE_JUDGE_TOKEN', { required: false })],
+    // The last three are read only if the owner ever stores them (OWNER-STEPS.md, addendum of 2026-12-06): a dedicated
+    // token for reading his Claude Code messages, one for messages typed in Codex, and a second model reviewer's key.
+    credentials: [
+      actions('MERGE_JUDGE_TOKEN', { required: false }),
+      actions('OWNER_SOURCE_ANTHROPIC_TOKEN', { required: false }),
+      actions('OWNER_SOURCE_OPENAI_TOKEN', { required: false }),
+      actions('MERGE_JUDGE_CODEX_API_KEY', { required: false }),
+    ],
     consumers: [{ component: 'Merge judge', path: '.github/workflows/merge-judge.yml' }],
     capabilities: ['DEPLOY'],
     probe: null,

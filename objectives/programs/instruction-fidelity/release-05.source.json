@@ -1,0 +1,8 @@
+{
+  "note": "Where the owner's message can be read from a source the implementing agent does not write. This file is a claim, never proof: the merge judge's trusted workflow reads the message itself from the provider and compares it with release-05.md (scripts/merge-judge.mjs, verifyOwnerRegistration).",
+  "provider": "anthropic",
+  "conversationId": "session_01QF5Tk95hXNNvFid1qLiWDe",
+  "messageId": "56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2",
+  "precedingMessageId": "0bec5aaf-f6c3-490a-8655-6412bb91545a",
+  "receivedAt": "2026-12-06T01:32:44.652832Z"
+}

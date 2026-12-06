@@ -19,10 +19,7 @@
 #   a review by any other identity (a session, or `github-actions[bot]`) does not count.
 # - A pull request touching a code-owned path is never approved here. It needs the owner's review, so the judge
 #   cannot be talked into approving a change to itself, the brief, the rulesets or the verification code.
-# - Nothing from the pull request is executed. Its head is checked out as files the model may read; the model runs
-#   in a directory the pull request did not write, with project settings, hooks, skills and CLAUDE.md not loaded,
-#   only the Read, Grep and Glob tools, and those confined to the working directories (`--restricted`). A review that
-#   carries a credential is never posted. The pull request's text is data, and the brief says so.
+# - The judge sends the review evidence to the model as data. The model has no tools, checkout access or credentials.
 name: Merge judge
 
 on:
@@ -38,6 +35,10 @@ on:
         description: 'A pull request number to judge now (empty: every open one not yet judged at its head)'
         required: false
         default: ''
+      probe_models:
+        description: 'Check GitHub Models on synthetic input, or local inference on the supplied PR without posting a review'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -46,11 +47,52 @@ permissions:
   actions: write
 
 concurrency:
-  group: merge-judge-${{ github.event.pull_request.number || inputs.pr || 'sweep' }}
+  group: merge-judge-${{ inputs.probe_models && format('probe-{0}', github.run_id) || github.event.pull_request.number || inputs.pr || 'sweep' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:
+  probe-models:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.probe_models }}
+    permissions:
+      contents: read
+      models: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate a structured verdict from GitHub Models
+        if: ${{ inputs.pr == '' }}
+        env:
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
+        run: node scripts/merge-judge-openai.mjs --probe
+
+      - name: Get a local verdict on a real PR without posting a review
+        if: ${{ inputs.pr != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          mkdir case
+          ln -s "$PWD" trusted
+          path="repos/$GITHUB_REPOSITORY/pulls/$PR"
+          gh api "$path" > case/pr.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.head.repo.full_name == $repo and .base.ref == "production" and .state == "open" and .changed_files <= 3000' case/pr.json > /dev/null
+          head=$(jq -r .head.sha case/pr.json)
+          gh api -H 'Accept: application/vnd.github.v3.diff' "$path" > case/diff.patch
+          gh api --paginate "$path/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > case/files.txt
+          node scripts/merge-judge.mjs protected .github/CODEOWNERS case/files.txt > case/protected.txt
+          [ ! -s case/protected.txt ]
+          printf '%s\n' '{"applies":false,"ok":false,"refusals":[]}' > case/owner-registration.json
+          env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh > case/verdict.json
+          [ "$(gh api "$path" --jq .head.sha)" = "$head" ]
+          echo "PR #$PR at $head: $(jq -r .verdict case/verdict.json)"
+
   plan:
+    if: ${{ !inputs.probe_models }}
     environment: production
     name: Which pull requests need a judgment
     runs-on: ubuntu-latest
@@ -94,6 +136,11 @@ jobs:
           echo "prs=$out" >> "$GITHUB_OUTPUT"
 
   judge:
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+      models: read
     needs: plan
     if: needs.plan.outputs.prs != '[]' && needs.plan.outputs.prs != ''
     strategy:
@@ -142,13 +189,37 @@ jobs:
           done
           [ "$page" -lt 30 ] || echo "FILE LIST TRUNCATED at 3000 files." > case/truncated.txt
           sort -u -o case/files.txt case/files.txt
-          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head > case/protected.txt
+
+      # Owner, 2026-12-06: registering an owner instruction does not wait for the owner's GitHub approval when the
+      # judge can read the instruction from a source the implementing agent does not write. A change that only appends
+      # owner-intent versions to the registry names, per release file, the message it quotes and the provider that
+      # holds it; this step reads that message itself and the trusted script decides. Nothing here trusts the pull
+      # request: what cannot be read or does not match leaves the registry on the owner-reviewed list exactly as before.
+      #
+      # No provider is named in the rules. Each provider is an adapter under trusted/scripts/owner-sources (data, read
+      # from the canonical branch, never from the pull request), and each has its own credential here, sent only to
+      # the hosts scripts/merge-judge.mjs lists for it. A provider with no adapter or no credential reads nothing.
+      # - Anthropic: OWNER_SOURCE_ANTHROPIC_TOKEN if the owner stored one, else the judge's own model credential.
+      # - OpenAI (messages typed in Codex): OWNER_SOURCE_OPENAI_TOKEN. Not stored today, and no adapter exists yet.
+      # The answers stay outside the directories the model can read.
+      - name: The owner's messages, from the authenticated source
+        env:
+          OWNER_SOURCE_TOKEN_ANTHROPIC: ${{ secrets.OWNER_SOURCE_ANTHROPIC_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OWNER_SOURCE_TOKEN_OPENAI: ${{ secrets.OWNER_SOURCE_OPENAI_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ ! -f case/stale ] || exit 0
+          node trusted/scripts/merge-judge.mjs owner-events case/files.txt trusted head owner-source || echo "the authenticated source was not read"
+          node trusted/scripts/merge-judge.mjs owner-registration case/files.txt trusted head owner-source > case/owner-registration.json
+          jq -c '{applies, ok, refusals}' case/owner-registration.json
+          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head owner-source > case/protected.txt
           echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
 
       - name: Judge
         id: judge
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -156,43 +227,21 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          # `claude setup-token` prints the token wrapped to the terminal's width, and the stored secret kept the wrap (the
-          # CLI refused it: "it contains a line break at character 71", 2026-12-04). A token has no whitespace in it, so
-          # whitespace in the secret is the paste's, never the token's.
-          CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
-          # The joined value is not the stored secret, so Actions would not mask it on its own.
-          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
-          export CLAUDE_CODE_OAUTH_TOKEN
-          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
-          # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
-          # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
-          npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
-          claude --version
-          cp trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md case/BRIEF.md
-          cd case
-          claude -p "Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files." \
-            --restricted --disable-slash-commands --setting-sources user --strict-mcp-config \
-            --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
-            --add-dir ../head ../trusted \
-            --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
-            || code=$?
-          # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
-          # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
-          # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
-          if [ "${code:-0}" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
-            echo "::error::the judge's model run failed (exit ${code:-0}): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
-            exit 1
+          # Local Qwen missed a safeguard regression in the historical replay. Its verdicts stay in
+          # the credential-free probe until qualification. Production requires a usable remote verdict.
+          if ! node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp; then
+            node trusted/scripts/merge-judge-openai.mjs --openai-only > case/verdict.json.tmp
           fi
-          node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
-          cat verdict.json
+          mv case/verdict.json.tmp case/verdict.json
 
       - name: Review as the judge
         # Never on cancellation: a cancelled run (a newer push) must never post its review.
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
-          # Read only to refuse posting a review that carries either credential.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUB_MODELS_TOKEN: ${{ github.token }}
+          # Read only to refuse posting a review that carries any reviewer's credential.
+          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
           JUDGE_OUTCOME: ${{ steps.judge.outcome }}
@@ -203,8 +252,12 @@ jobs:
           [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
           node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
           # The review is for the head that was judged, and only while it is still the head.
-          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          account=$(gh api user --jq .login)
+          [ "$account" = tonycapecod ] || { echo "::error::Unexpected merge judge identity."; exit 1; }
+          live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          now=$(jq -r .head.sha <<<"$live")
           [ "$now" = "$HEAD_SHA" ] || { echo "the head moved to $now after judging; nothing posted"; exit 0; }
+          [ "$(jq -r .user.login <<<"$live")" != "$account" ] || { echo "::error::The judge cannot review its own PR."; exit 1; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD_SHA" \
             -f event="$(jq -r .event review.json)" -f body="$(jq -r .body review.json)" --jq '.state'
 
