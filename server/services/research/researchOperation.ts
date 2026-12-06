@@ -875,7 +875,11 @@ export async function runResearchFunnel(
   const header = dispatch.intent!;
   // The referee now admits a pass it held: the held work was corrected and resumes. Close the hold's signature in the
   // failure memory (REPAIRED + RESUMED, once per hold), so its investigation is not left unactioned (INVESTIGATION_UNACTIONED).
-  await closeRefereeHold(goalId, projectId, header).catch(() => null);
+  // A close that fails is said, not swallowed: the investigation stays open, the next admitted pass tries again
+  // (closeRefereeHold is idempotent per hold), and the reason it is still unactioned is in the log meanwhile.
+  await closeRefereeHold(goalId, projectId, header).catch((error: unknown) => {
+    console.warn(`research funnel: instruction referee: closing the hold of research_funnel on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  });
   /*
    * The goal's terms are read before anything is selected (audit F-03). A goal that states no term is unconstrained by
    * it; terms that could not be read are unknown, and selecting as if the goal stated none would research what its terms

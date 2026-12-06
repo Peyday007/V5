@@ -7,7 +7,21 @@
  * referee admitted the pass, no REPAIRED row was written — so 72 h later the coordinator reported
  * INVESTIGATION_UNACTIONED. Synthetic rows stand in for the world: this is test evidence, not a production observation.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// A switch that makes the failure memory refuse a REPAIRED row, so a failing close of a hold can be reproduced. Off by
+// default: every other call goes to the real repository.
+const refuse = vi.hoisted(() => ({ repaired: false }));
+vi.mock('../server/repos/failureMemory.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../server/repos/failureMemory.ts')>();
+  return {
+    ...real,
+    recordFailureEvent: (async (input: Parameters<typeof real.recordFailureEvent>[0]) => {
+      if (refuse.repaired && input.kind === 'REPAIRED') throw new Error('failure memory refused the write');
+      return real.recordFailureEvent(input);
+    }) as typeof real.recordFailureEvent,
+  };
+});
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
@@ -27,6 +41,12 @@ beforeEach(async () => {
   userId = (await createUser({ email: `rh-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
   expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Find fast cash with little capital.' })).ok).toBe(true);
   gate.forgetIntentCache();
+  refuse.repaired = false;
+});
+
+afterEach(() => {
+  refuse.repaired = false;
+  vi.restoreAllMocks();
 });
 
 async function goal(title: string, intent: string): Promise<string> {
@@ -90,5 +110,25 @@ describe('a research pass the referee held is closed in the failure memory when 
     const changed = await runResearchFunnel(goalId, new Date(Date.now() + 2 * 60 * 60_000));
     expect(changed.reason).not.toMatch(/unchanged since/);
     expect(await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 10)).toHaveLength(2);
+  });
+
+  it('a close that fails is logged with its reason, not swallowed, and the next admitted pass closes the hold', async () => {
+    const goalId = await goal('Clear the research queue', 'Clear the research queue to zero.');
+    expect((await runResearchFunnel(goalId)).held?.code).toBeTruthy();
+    await getDb().run(`UPDATE workstreams SET title = ?, intent = ? WHERE id = ?`, ['Earn the first revenue', 'Earn the first $1,000 of revenue from a service people pay for.', goalId]);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    refuse.repaired = true;
+    const admitted = await runResearchFunnel(goalId);
+    expect(admitted.held).toBeUndefined();
+    expect(await rows(goalId, 'REPAIRED')).toHaveLength(0);
+    const said = warn.mock.calls.map((c) => String(c[0])).filter((m) => m.includes('closing the hold') && m.includes(goalId));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/failure memory refused the write/);
+
+    refuse.repaired = false;
+    await runResearchFunnel(goalId, new Date(Date.now() + 2 * 3_600_000));
+    expect(await rows(goalId, 'REPAIRED')).toHaveLength(1);
+    expect(await rows(goalId, 'RESUMED')).toHaveLength(1);
   });
 });
