@@ -415,12 +415,21 @@ describe('the planning cycle on real Brain services', () => {
     const c = await svc.establishContract({ goalId, words, source: { kind: 'OWNER_MESSAGE', ref: 't', at: '2026-11-30' }, terms: terms as never, actor: AUTHOR });
     expect(c.contract.terms.targetCents).toBeNull();
     expect(c.contract.words).toBe(words);
+    const { insertObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
+    const iterations = [{ round: 1, found: [], fixed: [], introduced: [] }];
+    const research = { asked: 1, opened: 1, answers: 0 };
+    const { reading } = await insertObjectiveReading({
+      goalId, readingKey: 'meter-test', inputsDigest: 'fixture', verdict: 'NEEDS_EVIDENCE', chosenStrategy: null,
+      interpretation: {}, strategies: [], critique: [], decision: { iterations, research }, calls: {}, error: null,
+      createdAt: new Date().toISOString(),
+    });
     // The report reads it: no requested deadline invented, readiness reported, every figure labelled.
     const { planningReport } = await import('../server/services/planning/planningMeter.ts');
     const report = await planningReport(goalId);
     expect(report.errors).toEqual([]);
     expect('error' in report.forecast ? null : report.forecast.requestedDeadline).toMatchObject({ at: null, kind: 'UNKNOWN' });
     expect(report.progress.readiness.goalStatus).toBe('NO_PUBLISHED_PLAN');
+    expect(report.objectiveLoop).toMatchObject({ readingId: reading.id, verdict: 'NEEDS_EVIDENCE', elapsedMs: null, iterations, research });
     await (await import('../server/repos/register.ts')).archiveWorkstream(goalId, 'next test case');
   }, 300_000);
 
