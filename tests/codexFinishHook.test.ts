@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The hook is executable plain JavaScript.
 import { codexHook } from '../.codex/hooks/finish-job.mjs';
+// @ts-expect-error The existing finish ledger is executable plain JavaScript.
+import { codexClaimOwner } from '../.claude/hooks/finish-job.mjs';
 
 const session = 'codex-test-session';
 const send = (name: string, extra = {}) => codexHook({ hook_event_name: name, session_id: session, ...extra });
@@ -53,5 +56,22 @@ describe('Codex uses the shared finish ledger', () => {
       hookSpecificOutput: { permissionDecision: 'deny' },
     });
     expect(codexHook({ hook_event_name: 'Stop', session_id: 'unrelated-session' })).toEqual({});
+  });
+});
+
+describe('Codex claims use the active native owner turns', () => {
+  const digest = (text: string) => createHash('sha256').update(text.trim()).digest('hex');
+  const header = (id: string) => ({ type: 'session_meta', payload: { id } });
+  const event = (message: string, type = 'user_message') => ({ type: 'event_msg', timestamp: '2026-12-06T10:00:00Z', payload: { type, message } });
+  const encode = (entries: object[]) => entries.map((entry) => JSON.stringify(entry)).join('\n');
+
+  it('recovers the verbatim matched owner turns without accepting continuation feedback or assistant text', () => {
+    const more = 'Verify the exact deployed SHA.';
+    const jsonl = encode([header(session), event(assignment), event(more, 'agent_message'),
+      event('FINISH-JOB CODEX CONTINUATION\nTry again.'), event(more), event(assignment)]);
+    expect(codexClaimOwner(jsonl, session, [digest(assignment), digest(more)]).map((row: { text: string }) => row.text))
+      .toEqual([assignment, more]);
+    expect(codexClaimOwner(jsonl, 'someone-else', [digest(assignment)])).toEqual([]);
+    expect(codexClaimOwner(jsonl, session, [digest(assignment), digest('missing')])).toEqual([]);
   });
 });

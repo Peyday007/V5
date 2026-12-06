@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { cli, hook, loadLedger, returnRejected, sessionContext } from '../../.claude/hooks/finish-job.mjs';
+import { captureCodexTerminal, cli, hook, loadLedger, returnRejected, sessionContext } from '../../.claude/hooks/finish-job.mjs';
 import { engineeringRefusal } from '../../.claude/hooks/engineering-guard.mjs';
 
 const continuationPrefix = 'FINISH-JOB CODEX CONTINUATION\n';
@@ -55,7 +55,11 @@ export function codexHook(event) {
   if (name === 'Stop') {
     const correction = returnRejected(session);
     const ledger = loadLedger(session);
-    if (!ledger || closed.has(ledger.status)) return {};
+    if (!ledger) return {};
+    if (closed.has(ledger.status)) {
+      if (ledger.status === 'DONE') captureCodexTerminal(session);
+      return {};
+    }
     const result = cli(['check', '--session', session]);
     if (releaseStop.test(result.out)) return {};
     const details = result.out.split('\n').filter((line) => !line.startsWith('FINISH-JOB-LEDGER ')).join('\n');
@@ -70,6 +74,15 @@ function main() {
   process.env.FINISH_JOB_STOP_DRIVER = 'codex';
   const event = JSON.parse(readFileSync(0, 'utf8'));
   try {
+    const session = event.session_id;
+    if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(session) ||
+        (process.env.CODEX_THREAD_ID && process.env.CODEX_THREAD_ID !== session)) {
+      throw new Error('The native hook session does not match its launcher identity.');
+    }
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    delete process.env.FINISH_JOB_CODEX_TRANSCRIPT;
+    process.env.CODEX_THREAD_ID = session;
+    if (typeof event.transcript_path === 'string') process.env.FINISH_JOB_CODEX_TRANSCRIPT = event.transcript_path;
     process.stdout.write(JSON.stringify(codexHook(event)));
   } catch (error) {
     if (event.hook_event_name === 'Stop') {
