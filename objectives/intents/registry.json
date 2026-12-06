@@ -237,6 +237,27 @@
           "digest": "a6c1b50af8fd025a1d6f2e491185e6aceed7b96090db826434444da6dfb64051"
         }
       ]
+    },
+    {
+      "intentId": "INT-OWNER-INSTRUCTION-REGISTRATION",
+      "versions": [
+        {
+          "source": "objectives/programs/instruction-fidelity/release-04.md",
+          "sourceSha256": "a541a4615db5cad39fb507cc13f4d1b93afb12b1a96d795b7f71f7a2b13cb7a1",
+          "verbatim": "Eliminate recurring owner GitHub approval for\nregistering explicitly authorized owner instructions.\n\nReuse the existing intent registry, permanent\nreferee, independent merge judge and accounts.\n\nEstablish whether the existing execution environment\nprovides an authenticated owner-message source\nthat implementing agents cannot forge or modify.\n\nIf available, use it to authorize registration\nof verbatim owner instructions automatically.\n\nThe independent referee must verify provenance,\ncontent, scope and consistency with existing\nowner instructions before registration.\n\nPreserve immutable source records, version history\nand independent verification.\n\nReject fabricated instructions, unauthorized\nobjective changes and attempts to weaken oversight.\n\nDo not treat an agent-written release file,\nself-reported owner identity or matching hash\nalone as proof of owner authorization.\n\nResolve PR #1669 through this mechanism if possible.\n\nDo not create additional accounts or duplicate\nreferee infrastructure.\n\nIf an initial privileged configuration change\nis unavoidable, consolidate it with #1669.\n\nDemonstrate that subsequent explicit owner\ninstructions can be registered and enforced\nwithout additional GitHub actions from the owner.\n\nContinue both glass balls concurrently.",
+          "actor": "owner",
+          "createdAt": "2026-12-06T00:26:15.175Z",
+          "sourceLocator": "objectives/programs/instruction-fidelity/release-04.md (owner message, session_01QF5Tk95hXNNvFid1qLiWDe, event 451a7e95-11e9-4967-8296-149c353a8e46; source record release-04.source.json)",
+          "observableOutcome": "an explicitly authorized owner instruction is registered and enforced without a GitHub action from the owner, after the independent referee verified its provenance, content, scope and consistency against an authenticated owner-message source; fabricated instructions, unauthorized objective changes and attempts to weaken oversight are rejected",
+          "scope": {
+            "cycles": [
+              "ENGINEERING"
+            ],
+            "goalId": null
+          },
+          "digest": "3f962176ff63f5a47928f00faeb21bcec6a386bdb7a4c9317a73fa95cf40c65c"
+        }
+      ]
     }
   ],
   "bindings": [
