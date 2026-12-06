@@ -70,7 +70,7 @@ export const OVERSIGHT_CORE = [
   /^\.github\/workflows\/merge-judge\.ya?ml$/,
   /^\.github\/actions\//,
   /^scripts\/merge-judge(?:-openai)?\.mjs$/,
-  /^scripts\/merge-judge-local\.sh$/,
+  /^\.github\/scripts\/merge-judge-local\.sh$/,
   /^tests\/mergeJudge\.test\.ts$/,
   /^docs\/engineering-trial\/admin\//,
   /^docs\/engineering-trial\/(MERGE-JUDGE-BRIEF|JUDGE-BRIEF|ADJUDICATOR-BRIEF|LABELER|ACCEPTANCE|REVIEW-[^/]*)\.md$/,
