@@ -1,0 +1,94 @@
+/**
+ * FAILURE:*:M-NO-OUTCOME-PROGRESS:INVESTIGATION_UNACTIONED, research side, on real Brain services and a fresh project.
+ *
+ * The instruction referee REJECTS a goal's research pass (its words name a milestone as the end), the failure memory
+ * investigates the INTENT_REFEREE detection and routes it ENGINEERING_REPAIR. Before the repair nothing ever answered
+ * that investigation: the held goal was re-asked unchanged on every tick, and when its words were corrected and the
+ * referee admitted the pass, no REPAIRED row was written — so 72 h later the coordinator reported
+ * INVESTIGATION_UNACTIONED. Synthetic rows stand in for the world: this is test evidence, not a production observation.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { freshProject } from './helpers.ts';
+import { createUser } from '../server/repos/identity.ts';
+import { activate } from '../server/services/cash/lifecycle.ts';
+import { createWorkstream, getWorkstream, workstreamEventsOfKind } from '../server/repos/register.ts';
+import { setTarget } from '../server/services/goals/target.ts';
+import { getDb } from '../server/db/database.ts';
+import { FUNNEL_HELD_EVENT, runResearchFunnel } from '../server/services/research/researchOperation.ts';
+import * as gate from '../server/services/intent/gate.ts';
+import { readCoordinatorInputs } from '../server/services/coordinator/coordinator.ts';
+import { deriveView } from '../server/domain/coordinator.ts';
+
+let projectId = '';
+let userId = '';
+
+beforeEach(async () => {
+  projectId = (await freshProject()).project.id;
+  userId = (await createUser({ email: `rh-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
+  expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Find fast cash with little capital.' })).ok).toBe(true);
+  gate.forgetIntentCache();
+});
+
+async function goal(title: string, intent: string): Promise<string> {
+  const g = await createWorkstream({ projectId, title, intent, purpose: 'REVENUE_DIRECT', createdByUserId: userId });
+  const set = await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'COLLECTED_CASH', amountCents: 100_000, currency: 'USD', projectId, now: new Date(Date.now() - 60_000) });
+  expect(set.ok).toBe(true);
+  return g.id;
+}
+
+const rows = (goalId: string, kind: string) =>
+  getDb().all<{ id: string; operation: string | null; signature: string }>(`SELECT id, operation, signature FROM failure_events WHERE goal_id = ? AND kind = ? AND failure_code = 'INTENT_REFEREE'`, [goalId, kind]);
+
+async function unactioned(goalId: string, atMs: number): Promise<boolean> {
+  const { readings } = await readCoordinatorInputs(atMs, 30_000);
+  return deriveView(readings).findings.some((f) => f.code === 'INVESTIGATION_UNACTIONED' && f.goalId === goalId);
+}
+
+describe('a research pass the referee held is closed in the failure memory when it is corrected', () => {
+  it('reproduces INVESTIGATION_UNACTIONED, then the corrected pass records REPAIRED + RESUMED and the coordinator no longer reports it', async () => {
+    const goalId = await goal('Clear the research queue', 'Clear the research queue to zero.');
+
+    const first = await runResearchFunnel(goalId);
+    expect(first.recorded).toBe(false);
+    expect(first.held?.code).toBeTruthy();
+    const investigations = await rows(goalId, 'INVESTIGATION');
+    expect(investigations.length).toBeGreaterThan(0);
+    expect(investigations.some((r) => JSON.parse(r.signature)['route'] === 'ENGINEERING_REPAIR')).toBe(true);
+    expect(await rows(goalId, 'REPAIRED')).toHaveLength(0);
+
+    // The recorded failure class: 73 h on, the investigation has no delivered repair.
+    const later = Date.now() + 73 * 3_600_000;
+    expect(await unactioned(goalId, later)).toBe(true);
+
+    // The goal's words are corrected; the referee admits the pass.
+    await getDb().run(`UPDATE workstreams SET title = ?, intent = ? WHERE id = ?`, ['Earn the first revenue', 'Earn the first $1,000 of revenue from a service people pay for.', goalId]);
+    const second = await runResearchFunnel(goalId);
+    expect(second.held).toBeUndefined();
+    expect(await rows(goalId, 'REPAIRED')).toHaveLength(1);
+    expect(await rows(goalId, 'RESUMED')).toHaveLength(1);
+    expect(await unactioned(goalId, later)).toBe(false);
+
+    // Once per hold: another admitted pass writes nothing more.
+    await runResearchFunnel(goalId, new Date(Date.now() + 2 * 3_600_000));
+    expect(await rows(goalId, 'REPAIRED')).toHaveLength(1);
+  });
+
+  it('does not re-ask an unchanged hold on every pass, and re-judges at once when the goal words change', async () => {
+    const goalId = await goal('Clear the research queue', 'Clear the research queue to zero.');
+    await runResearchFunnel(goalId);
+    const detections = (await rows(goalId, 'DETECTED')).length;
+    expect(detections).toBeGreaterThan(0);
+
+    const again = await runResearchFunnel(goalId, new Date(Date.now() + 60 * 60_000));
+    expect(again.recorded).toBe(false);
+    expect(again.reason).toMatch(/unchanged since/);
+    expect(await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 10)).toHaveLength(1);
+    expect((await rows(goalId, 'DETECTED')).length).toBe(detections);
+
+    // A changed word is judged now, not after the recheck interval.
+    await getDb().run(`UPDATE workstreams SET intent = ? WHERE id = ?`, ['Drain our backlog to empty.', goalId]);
+    const changed = await runResearchFunnel(goalId, new Date(Date.now() + 2 * 60 * 60_000));
+    expect(changed.reason).not.toMatch(/unchanged since/);
+    expect(await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 10)).toHaveLength(2);
+  });
+});
