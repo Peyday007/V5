@@ -11,10 +11,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
-import { createWorkstream, getWorkstream, workstreamEventsOfKind } from '../server/repos/register.ts';
+import { createWorkstream, getWorkstream, recordWorkstreamEvent, workstreamEventsOfKind } from '../server/repos/register.ts';
 import { setTarget } from '../server/services/goals/target.ts';
 import { getDb } from '../server/db/database.ts';
-import { FUNNEL_HELD_EVENT, runResearchFunnel } from '../server/services/research/researchOperation.ts';
+import { FUNNEL_EVENT, FUNNEL_HELD_EVENT, researchFunnelTick, runResearchFunnel } from '../server/services/research/researchOperation.ts';
 import * as gate from '../server/services/intent/gate.ts';
 import { readCoordinatorInputs } from '../server/services/coordinator/coordinator.ts';
 import { deriveView } from '../server/domain/coordinator.ts';
@@ -29,9 +29,10 @@ beforeEach(async () => {
   gate.forgetIntentCache();
 });
 
-async function goal(title: string, intent: string): Promise<string> {
+/** One live target per project, currency and metric: goals that share a project differ by currency. */
+async function goal(title: string, intent: string, currency = 'USD'): Promise<string> {
   const g = await createWorkstream({ projectId, title, intent, purpose: 'REVENUE_DIRECT', createdByUserId: userId });
-  const set = await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'COLLECTED_CASH', amountCents: 100_000, currency: 'USD', projectId, now: new Date(Date.now() - 60_000) });
+  const set = await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'COLLECTED_CASH', amountCents: 100_000, currency, projectId, now: new Date(Date.now() - 60_000) });
   expect(set.ok).toBe(true);
   return g.id;
 }
@@ -90,5 +91,30 @@ describe('a research pass the referee held is closed in the failure memory when 
     const changed = await runResearchFunnel(goalId, new Date(Date.now() + 2 * 60 * 60_000));
     expect(changed.reason).not.toMatch(/unchanged since/);
     expect(await workstreamEventsOfKind(goalId, FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 10)).toHaveLength(2);
+  });
+  it('the tick does not hand unchanged held goals the slots of a goal that can progress, after the first interval too', async () => {
+    // Held first, so every hold is older than the admissible goal's last pass and would sort ahead of it.
+    const heldGoals: string[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const id = await goal(`Clear the research queue ${i}`, 'Clear the research queue to zero.', ['USD', 'EUR', 'GBP'][i]);
+      expect((await runResearchFunnel(id)).held?.code).toBeTruthy();
+      heldGoals.push(id);
+    }
+    const open = await goal('Earn the first revenue', 'Earn the first $1,000 of revenue from a service people pay for.', 'CAD');
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await runResearchFunnel(open)).held).toBeUndefined();
+    // Its last recorded pass is newer than every hold (a pass needs live discoveries; the row stands in for one).
+    await recordWorkstreamEvent({ workstreamId: open, kind: FUNNEL_EVENT, summary: 'SYNTHETIC earlier pass', detail: {}, actorRef: 'test' });
+
+    // Two hours on: past FUNNEL_EVERY_MS for every goal, inside FUNNEL_HELD_RECHECK_MS for the unchanged holds.
+    const out = await researchFunnelTick(new Date(Date.now() + 2 * 60 * 60_000), 3);
+    expect(out.map((r) => r.goalId)).toEqual([open]);
+    for (const id of heldGoals) expect(await workstreamEventsOfKind(id, FUNNEL_HELD_EVENT, '1970-01-01T00:00:00.000Z', 10)).toHaveLength(1);
+
+    // A changed word is due at the next tick, not after the recheck interval.
+    await getDb().run(`UPDATE workstreams SET intent = ? WHERE id = ?`, ['Drain our backlog to empty.', heldGoals[0]]);
+    const next = await researchFunnelTick(new Date(Date.now() + 3 * 60 * 60_000), 3);
+    expect(next.map((r) => r.goalId)).toContain(heldGoals[0]);
+    expect(next.find((r) => r.goalId === heldGoals[0])?.reason).not.toMatch(/unchanged since/);
   });
 });

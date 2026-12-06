@@ -875,7 +875,9 @@ export async function runResearchFunnel(
   const header = dispatch.intent!;
   // The referee now admits a pass it held: the held work was corrected and resumes. Close the hold's signature in the
   // failure memory (REPAIRED + RESUMED, once per hold), so its investigation is not left unactioned (INVESTIGATION_UNACTIONED).
-  await closeRefereeHold(goalId, projectId, header).catch(() => null);
+  await closeRefereeHold(goalId, projectId, header).catch((error: unknown) => {
+    console.warn(`research funnel: closing the referee hold on ${goalId}: ${String((error as Error)?.message ?? error).slice(0, 200)}`);
+  });
   /*
    * The goal's terms are read before anything is selected (audit F-03). A goal that states no term is unconstrained by
    * it; terms that could not be read are unknown, and selecting as if the goal stated none would research what its terms
@@ -1020,6 +1022,12 @@ async function unchangedHold(goalId: string, intentId: string, purpose: string, 
   return { goalId, recorded: false, reason, held: { code, reason: (h.detail['reason'] as string | null) ?? null }, intent: h.detail['intent'] };
 }
 
+/** Whether the goal's open referee hold would be returned unchanged by its next pass (nothing to re-judge yet). */
+async function heldUnchanged(goalId: string, now: Date): Promise<boolean> {
+  const gate = await import('../intent/gate.ts');
+  return !!(await unchangedHold(goalId, gate.RESEARCH_INTENT, await goalWords(goalId), now).catch(() => null));
+}
+
 /**
  * A pass the referee had held is now admitted: the held subject was corrected (its words, its terms or the governing
  * intent changed) and the work resumes. The hold's INTENT_REFEREE investigation for this goal gets its REPAIRED and
@@ -1145,7 +1153,12 @@ export async function researchFunnelTick(now: Date = new Date(), maxGoals = 3): 
     const last = (await workstreamEventsOfKind(g.id, FUNNEL_EVENT, SINCE_EVER, 1))[0];
     const lastHeld = (await workstreamEventsOfKind(g.id, FUNNEL_HELD_EVENT, SINCE_EVER, 1))[0];
     const lastMs = Math.max(last ? Date.parse(last.createdAt) : 0, lastHeld ? Date.parse(lastHeld.createdAt) : 0);
-    if (now.getTime() - lastMs >= FUNNEL_EVERY_MS) due.push({ id: g.id, last: lastMs });
+    if (now.getTime() - lastMs < FUNNEL_EVERY_MS) continue;
+    // An unchanged referee hold appends no event, so its age alone would make the goal due on every tick for the whole
+    // recheck interval, sorted first (oldest) and taking a slot from a goal that can progress. It is due again only when
+    // its words or the governing intent changed, or after FUNNEL_HELD_RECHECK_MS — the same test the pass itself applies.
+    if (lastHeld && (!last || lastHeld.createdAt > last.createdAt) && (await heldUnchanged(g.id, now))) continue;
+    due.push({ id: g.id, last: lastMs });
   }
   const out: FunnelPassResult[] = [];
   for (const g of due.sort((a, b) => a.last - b.last).slice(0, maxGoals)) {
