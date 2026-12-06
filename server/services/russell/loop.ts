@@ -2108,46 +2108,6 @@ async function tickOnce(owner: string): Promise<TickReport> {
       }
     });
 
-    await runPass(report, 'industry-kernels', async () => {
-      // Standing discovery must get a turn even when a sibling project pass
-      // is still draining. The kernel continues to apply its research grant checks.
-      const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
-      for (const project of projects) {
-        try {
-          const kernel = await runIndustryKernel(project.id);
-          if (
-            kernel.opened.length > 0 ||
-            kernel.absorbed.nodes.length > 0 ||
-            kernel.absorbed.constraints.length > 0 ||
-            kernel.absorbed.capital.length > 0 ||
-            kernel.absorbed.settled.length > 0
-          ) {
-            report.industryKernel.push({
-              projectId: project.id,
-              opened: kernel.opened.map((one) => ({
-                purpose: one.purpose,
-                roundId: one.roundId,
-                why: one.why,
-              })),
-              subjects: kernel.absorbed.nodes.map((one) => one.id),
-              constraints: kernel.absorbed.constraints.map((one) => one.id),
-              capital: kernel.absorbed.capital.map((one) => one.id),
-              settled: kernel.absorbed.settled.map((one) => one.roundId),
-            });
-          }
-          for (const failure of kernel.failures ?? []) {
-            report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: failure });
-            console.error(`[brain] industry kernel ${project.id}: ${failure}`);
-          }
-        } catch (error) {
-          // Recorded, never swallowed: a silent kernel is how the map stopped growing.
-          const message = error instanceof Error ? error.message : String(error);
-          report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
-          console.error(`[brain] industry kernel ${project.id}: ${message}`);
-        }
-      }
-    });
-
     /*
      * 1e-iii. Re-read where each project's understanding runs out.
      *
@@ -2622,6 +2582,47 @@ async function tickOnce(owner: string): Promise<TickReport> {
           await releaseUnworthyResearch(project.id, cashNow());
         } catch {
           /* retried next tick */
+        }
+      }
+    });
+
+    await runPass(report, 'industry-kernels', async () => {
+      // Preserve the ordinary sprint discovery entrance before the industry scan.
+      // A timed-out project pass still returns here, and later ticks skip its
+      // outstanding run without skipping standing discovery.
+      const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+      for (const project of projects) {
+        try {
+          const kernel = await runIndustryKernel(project.id);
+          if (
+            kernel.opened.length > 0 ||
+            kernel.absorbed.nodes.length > 0 ||
+            kernel.absorbed.constraints.length > 0 ||
+            kernel.absorbed.capital.length > 0 ||
+            kernel.absorbed.settled.length > 0
+          ) {
+            report.industryKernel.push({
+              projectId: project.id,
+              opened: kernel.opened.map((one) => ({
+                purpose: one.purpose,
+                roundId: one.roundId,
+                why: one.why,
+              })),
+              subjects: kernel.absorbed.nodes.map((one) => one.id),
+              constraints: kernel.absorbed.constraints.map((one) => one.id),
+              capital: kernel.absorbed.capital.map((one) => one.id),
+              settled: kernel.absorbed.settled.map((one) => one.roundId),
+            });
+          }
+          for (const failure of kernel.failures ?? []) {
+            report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: failure });
+            console.error(`[brain] industry kernel ${project.id}: ${failure}`);
+          }
+        } catch (error) {
+          // Recorded, never swallowed: a silent kernel is how the map stopped growing.
+          const message = error instanceof Error ? error.message : String(error);
+          report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
+          console.error(`[brain] industry kernel ${project.id}: ${message}`);
         }
       }
     });

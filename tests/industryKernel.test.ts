@@ -750,7 +750,7 @@ describe('research prioritization', () => {
     const projects = loop.indexOf("await runPass(report, 'project-kernels'");
     expect(industry).toBeGreaterThanOrEqual(0);
     expect(call).toBeGreaterThan(industry);
-    expect(projects).toBeGreaterThan(call);
+    expect(projects).toBeLessThan(industry);
     expect(loop.match(/await runIndustryKernel\(project\.id\)/g)).toHaveLength(1);
   });
 
