@@ -306,12 +306,61 @@ export class DispatchPassTimeout extends Error {
   }
 }
 
+/**
+ * A pass whose earlier invocation has not settled is not started again.
+ *
+ * A timed-out pass is not cancelled, so a pass that hangs persistently (waiting on a pool connection, a fetch nobody
+ * answers) would otherwise be re-entered on every tick and its hung instances would accumulate one per tick until
+ * they exhausted the shared resource they wait on — the pool the core path needs too. One instance per pass name is
+ * in flight at a time: a tick that finds its predecessor's still outstanding records that once per hung instance
+ * (DISPATCH_PASS_STILL_OUTSTANDING) and rejects into the same catch a timeout reaches, and the pass runs again on
+ * the first tick after the hung instance finally settles.
+ */
+const inFlightPasses = new Map<string, { since: number; reported: boolean }>();
+
+export class DispatchPassStillOutstanding extends Error {
+  constructor(readonly pass: string, readonly sinceMs: number) {
+    super(`dispatch pass ${pass} is still outstanding from an earlier tick (${sinceMs} ms); not started again`);
+    this.name = 'DispatchPassStillOutstanding';
+  }
+}
+
+/** Tests: forget every outstanding pass (a test's deliberately hung promise must not leak into the next test). */
+export function forgetInFlightPassesForTests(): void {
+  inFlightPasses.clear();
+}
+
 async function boundedPass<T>(pass: string, fn: () => Promise<T>): Promise<T> {
+  const outstanding = inFlightPasses.get(pass);
+  if (outstanding) {
+    const sinceMs = Date.now() - outstanding.since;
+    if (!outstanding.reported) {
+      outstanding.reported = true;
+      void recordBinEvent({
+        eventType: 'DISPATCH_PASS_STILL_OUTSTANDING',
+        outcome: 'SKIPPED',
+        reason: `dispatch pass ${pass} is still outstanding from an earlier tick; it is not started again until it settles`,
+        measures: { pass, sinceMs },
+      }).catch(() => undefined);
+    }
+    throw new DispatchPassStillOutstanding(pass, sinceMs);
+  }
+  const entry = { since: Date.now(), reported: false };
+  inFlightPasses.set(pass, entry);
+  const release = () => {
+    if (inFlightPasses.get(pass) === entry) inFlightPasses.delete(pass);
+  };
   const boundMs = passTimeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const work = fn();
+  let work: Promise<T>;
+  try {
+    work = fn();
+  } catch (err) {
+    release();
+    throw err;
+  }
   // A pass that rejects after its bound has nobody awaiting it; its rejection must not become unhandled.
-  work.catch(() => undefined);
+  work.then(release, release);
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       void recordBinEvent({
