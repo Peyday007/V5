@@ -170,3 +170,24 @@ so no session can use it.
    - `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env production --repo Peyday007/V5` and paste it.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
+
+---
+
+## Addendum, 2026-12-06 — registering your instructions without your GitHub approval
+
+Your message of 2026-12-06T00:26Z (`objectives/programs/instruction-fidelity/release-04.md`). The facts and the design
+are in `objectives/programs/instruction-fidelity/WORK-RECORD.md`, "Release 04".
+
+**One approval.** The pull request that adds this addendum changes the judge, its brief, `CODEOWNERS` and the judge's
+workflow, and carries #1669's content. It needs your review once. After it, a pull request that only registers an
+instruction you typed is reviewed by the merge judge, which reads your message from the session transcript itself.
+
+**Possibly one credential, and only if the first run says so.** The judge reads the transcript with the
+`CLAUDE_CODE_OAUTH_TOKEN` already in the `production` environment. A session cannot see whether that token may read
+your sessions. The step "The owner's messages, from the authenticated source" prints the status of each request. If it
+prints 401 or 403, the token cannot read sessions: registrations then keep waiting for you exactly as before, and the
+remedy is a token for your Claude account that can, stored under the same name. Nothing else changes.
+
+**What stays yours:** the judge and its brief, `CODEOWNERS`, the rulesets, credentials and every workflow that holds
+one, the referee's code (`server/services/intent/`, `scripts/intent.ts`), `evidence-exemptions.json`, any edit to an
+existing registry entry, binding or source record, and any instruction that would relax independent review.

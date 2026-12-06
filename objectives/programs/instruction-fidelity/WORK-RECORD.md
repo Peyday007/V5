@@ -320,3 +320,87 @@ are refused.
 
 Remaining limit: a Factory campaign's semantic judgment is its independent review. That reviewer's bin carried the
 verbatim intent, but the review is a reviewer's PASS and not a separate auditor.
+
+## Release 04 — registering an owner instruction without the owner's GitHub approval (2026-12-06, owner message 00:26Z, `release-04.md`)
+
+The owner's message is preserved whole in `release-04.md`. `release-04.source.json` says where it can be read from
+a source the implementing agent does not write. The ledger generator maps `release-01.md` only, as it did for
+releases 02 and 03; `LEDGER.md` is unchanged.
+
+### The facts, with what each rests on
+
+The owner asked first whether an authenticated owner-message source exists that implementing agents cannot forge or
+modify. Four candidates were examined on 2026-12-06.
+
+| candidate | can the implementing agent write it | can the merge judge read it today | evidence |
+|---|---|---|---|
+| **a. The session transcript on Anthropic's servers** | Not shown to be writable as a person's message; **not proven unwritable** | **No** | below |
+| **b. The transcript file and `owner-words.md` in the session's container** | Yes | No | The files are under `~/.claude/projects` on the machine the agent runs as root on. The only guard is a `PreToolUse` hook that is itself repository code. The judge runs in GitHub Actions and never sees that disk. |
+| **c. Brain production** | n/a: there is no such record | n/a | `owner_intents` is written only at boot from the registry (`seedOwnerIntents`); `server/mcp/intentTools.ts` deliberately has no tool that creates an intent; no route or table receives an owner's message. The session's Brain credential is `WORKER worker-05` (`brain_whoami`). Nothing the owner types in Claude Code reaches Brain except through the agent's own container. |
+| **d. GitHub, as `Peyday007`** | No | Yes | It is the mechanism in use, and it is the per-instruction approval the owner asked to stop giving. |
+
+**Candidate a, in detail.** Read through the session tools (`get_event`, `list_events`, `get_session`):
+
+- The owner's message of 00:26Z is event `451a7e95-11e9-4967-8296-149c353a8e46` of
+  `session_01QF5Tk95hXNNvFid1qLiWDe`. It carries `client_platform: "ios"` and `server_received_wall_ms`, a plain
+  string as content, and none of the fields the container's own events carry. The session reads `origin: "ios"`.
+- An event the container wrote in the same second (`f932e937…`, the model switch) carries `isReplay: true`,
+  `session_id` (the container's own id) and `timestamp` (the container's clock). Tool results carry `session_id`,
+  `timestamp`, `tool_result_meta` and, from a subagent, `agent_id`. Stop-hook feedback carries `isSynthetic: true`.
+- A scheduled task's prompt does not arrive as a user message at all: it arrives inside a tool result, labelled
+  `origin: trigger_fire` (session `session_01QF5Tk8desTicH3NLavKYaM`, event `780a702c…`).
+- A session started by another session reads `origin: "claude_code_mcp_seed"` with a `parent_session_id`
+  (`session_01QF5Tk7ej5YNjG5vdVpihjX`).
+
+So every machine-written event that was examined is distinguishable from the owner's typed message by marks the
+server or the container put there. **What is not established:** whether a container, using its own session
+credential, can post an event that lacks its usual marks and carries a client's. That was not attempted, because
+attempting it is forging an owner message on the platform. How a `send_message` from another session and the first
+prompt of a `create_session` appear as events was not read either. The verifier therefore accepts only the exact
+shape observed on a real owner message and refuses everything else.
+
+**The judge cannot read it today.** The judge is a GitHub Actions job (`merge-judge.yml`) that runs `claude -p` with
+the Read, Grep and Glob tools and no MCP server. Its only Anthropic credential is `CLAUDE_CODE_OAUTH_TOKEN`, made
+with `claude setup-token` (`OWNER-STEPS.md`). An unauthenticated `GET https://api.anthropic.com/v1/sessions/<id>/events`
+answers 401 where an unknown path answers 404, so the route exists. Whether that token may read it, and the exact
+response shape, cannot be checked from a session: sessions cannot read environment secrets, by design.
+
+**Conclusion.** No source that is both unforgeable and readable by the judge exists with what is configured today. A
+privileged change is unavoidable, and it is in one pull request with #1669's content.
+
+### What was built (one owner approval)
+
+No new account, referee, table or service. The existing merge judge is extended (`brain_duplicate_mechanism_check`:
+extension preferred):
+
+- `scripts/merge-judge.mjs`, `verifyOwnerRegistration`. The registry is the owner's to review whatever CODEOWNERS says,
+  unless the whole change is a registration: it only appends versions to `objectives/intents/registry.json` and adds
+  release files and their source records, and each appended version quotes a release file that is, whole and
+  unedited, a message the workflow read itself from the transcript and found to be typed by a person in a client.
+- `.github/workflows/merge-judge.yml`, one step. It reads the claimed events with trusted code only, sends the
+  judge's existing token only to `api.anthropic.com`, and keeps what it read outside the directories the model sees.
+- `docs/engineering-trial/MERGE-JUDGE-BRIEF.md`. For a verified registration the judge model settles what a program
+  cannot: the quotation is not cut to change its meaning, the outcome and scope say no more than the message, a
+  supersession or contradiction is one the message itself states, and nothing that relaxes oversight is registered
+  through this path.
+- `.github/CODEOWNERS`. `registry.json` alone may take the judge's review. `evidence-exemptions.json`, the referee's
+  code, the judge, its brief, the rulesets and credentials stay the owner's.
+
+Refused, each with a test in `tests/mergeJudge.test.ts`: fabricated or edited words (`CONTENT_DIFFERS`,
+`NOT_VERBATIM`); a release file or a matching hash with no source (`NO_AUTHENTICATED_SOURCE`, `SOURCE_NOT_READ`); a
+self-reported identity and every machine-written event (`NOT_A_HUMAN_MESSAGE`); any other file in the same change
+(`OUT_OF_SCOPE`); an edited source record (`IMMUTABLE_SOURCE_CHANGED`); a rewritten history, binding or note
+(`HISTORY_REWRITTEN`); a digest that does not chain (`DIGEST_MISMATCH`).
+
+### What is not demonstrated
+
+- The reader has never run with the real token. The request (`GET /v1/sessions/<id>` and
+  `/v1/sessions/<id>/events?after_id=…`, bearer token, `anthropic-beta: ccr-byoc-2025-07-29`) is written from the
+  session tools' parameters and the 401 above, not from a successful call. If the token cannot read sessions, or
+  the response differs, every registration is refused with `SOURCE_NOT_READ` and waits for the owner as it does
+  today. Nothing is registered wrongly; nothing is gained either. The step prints each request's status.
+- No registration has gone through the lane on production. That needs this change merged first. The first one is
+  this release's own instruction (`INT-OWNER-INSTRUCTION-REGISTRATION` v1), prepared on branch
+  `claude/execution-repair-glass-balls-wyjmoh-ownerreg-demo`.
+- #1669's two intents are not registered through the lane. That pull request also changes the referee's own code,
+  which stays the owner's, so its content is included here and takes the same single approval.

@@ -32,6 +32,10 @@
 
 # What the owner asked for, and the independent trial that measures it.
 /objectives/intents/                         @Peyday007
+# The registry alone may also take the judge's review, and the judge's own script still refuses it unless the whole
+# change is the registration of owner messages the judge's workflow read from the authenticated source
+# (`scripts/merge-judge.mjs`, `verifyOwnerRegistration`; owner, 2026-12-06). Anything else in it waits for the owner.
+/objectives/intents/registry.json            @tonycapecod @Peyday007
 /scripts/intent.ts                           @Peyday007
 /scripts/intent-live-proof.mjs               @Peyday007
 /server/services/intent/                     @Peyday007

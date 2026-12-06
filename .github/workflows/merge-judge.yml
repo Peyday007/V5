@@ -142,7 +142,23 @@ jobs:
           done
           [ "$page" -lt 30 ] || echo "FILE LIST TRUNCATED at 3000 files." > case/truncated.txt
           sort -u -o case/files.txt case/files.txt
-          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head > case/protected.txt
+
+      # Owner, 2026-12-06: registering an owner instruction does not wait for the owner's GitHub approval when the
+      # judge can read the instruction from a source the implementing agent does not write. A change that only appends
+      # owner-intent versions to the registry names, per release file, the session message it quotes; this step reads
+      # that message itself, with the judge's own model credential and only from api.anthropic.com, and the trusted
+      # script decides. Nothing here trusts the pull request: what cannot be read or does not match leaves the registry
+      # on the owner-reviewed list exactly as before. The messages stay outside the directories the model can read.
+      - name: The owner's messages, from the authenticated source
+        env:
+          OWNER_SOURCE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ ! -f case/stale ] || exit 0
+          node trusted/scripts/merge-judge.mjs owner-events case/files.txt trusted head owner-source || echo "the authenticated source was not read"
+          node trusted/scripts/merge-judge.mjs owner-registration case/files.txt trusted head owner-source > case/owner-registration.json
+          jq -c '{applies, ok, refusals}' case/owner-registration.json
+          node trusted/scripts/merge-judge.mjs protected trusted/.github/CODEOWNERS case/files.txt trusted head owner-source > case/protected.txt
           echo "changed files: $(wc -l < case/files.txt); owner-reviewed among them: $(wc -l < case/protected.txt)"
 
       - name: Judge
