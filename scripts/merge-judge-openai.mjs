@@ -11,10 +11,13 @@ async function infer(url, token, payload, provider) {
     method: 'POST',
     redirect: 'error',
     signal: AbortSignal.timeout(240_000),
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(payload),
   });
   if (!response.ok) throw new Error(`${provider} returned HTTP ${response.status}.`);
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error(`${provider} returned HTTP ${response.status} with a non-JSON response.`);
+  }
   return response.json();
 }
 
@@ -84,8 +87,8 @@ async function judge() {
       return verdict;
     } catch (error) {
       // Provider responses and model text may include untrusted data. Log only the HTTP status if available.
-      const status = /^GitHub Models returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
-      console.error(status ? `GitHub Models returned HTTP ${status}.` : 'GitHub Models did not return a usable verdict.');
+      const diagnostic = /^GitHub Models returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
+      console.error(diagnostic ?? 'GitHub Models did not return a usable verdict.');
     }
   }
   if (!apiKey) throw new Error('No verdict from GitHub Models and no optional OpenAI fallback key.');
@@ -94,8 +97,8 @@ async function judge() {
     console.error('Judge backend: OpenAI Responses API');
     return verdict;
   } catch (error) {
-    const status = /^OpenAI returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
-    throw new Error(status ? `OpenAI returned HTTP ${status}.` : 'OpenAI did not return a usable verdict.');
+    const diagnostic = /^OpenAI returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
+    throw new Error(diagnostic ?? 'OpenAI did not return a usable verdict.');
   }
 }
 
@@ -103,8 +106,8 @@ if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
   const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')
     .catch((error) => {
-      const status = /^GitHub Models returned HTTP (\d{3})\.$/.exec(error.message)?.[1];
-      throw new Error(status ? `GitHub Models returned HTTP ${status}.` : 'GitHub Models did not return a usable synthetic verdict.');
+      const diagnostic = /^GitHub Models returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
+      throw new Error(diagnostic ?? 'GitHub Models did not return a usable synthetic verdict.');
     });
   if (JSON.parse(verdict).verdict !== 'REQUEST_CHANGES') throw new Error('The synthetic verdict was unexpected.');
   console.log('GitHub Models returned the expected structured verdict.');
