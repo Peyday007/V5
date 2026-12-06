@@ -239,11 +239,11 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
 }
 
 /**
- * Identifies the ideas owned by live target-bearing goals.
+ * Identifies the ideas owned by live goals, including open free-form evidence questions.
  * @param c SQL alias for the candidate row.
  * @returns A parameter-free SQL predicate for that row.
  */
-function targetGoalIdeaSql(c: string): string {
+export function goalIdeaSql(c: string): string {
   /*
    * Only a live goal's project (fresh batch fm1126b, 2026-11-26): the clauses
    * below named ideas by how they were made, never by whether the goal behind
@@ -252,7 +252,7 @@ function targetGoalIdeaSql(c: string): string {
    * live goals' first ideas waited behind them. A paused or cancelled goal's
    * ideas drop to the ordinary order, as `LIVE_GOAL_IDS_SQL` already says.
    */
-  return `(${c}.project_id IN (${LIVE_GOAL_PROJECT_IDS_SQL}) AND (${c}.id IN (SELECT gr.candidate_id FROM cash_discovery_rounds gr
+  return `((${c}.project_id IN (${LIVE_GOAL_PROJECT_IDS_SQL}) AND (${c}.id IN (SELECT gr.candidate_id FROM cash_discovery_rounds gr
                       WHERE gr.bucket_id LIKE 'goal-%' AND gr.candidate_id IS NOT NULL)
     OR ${c}.id IN (SELECT gop.candidate_id FROM cash_opportunities gop
                      JOIN cash_discovery_rounds gr2 ON gr2.id = gop.discovery_round_id
@@ -268,7 +268,7 @@ function targetGoalIdeaSql(c: string): string {
     OR ${c}.id IN (SELECT gn4.candidate_id FROM cash_needs gn4
                     WHERE gn4.state = 'OPEN' AND gn4.candidate_id IS NOT NULL
                       AND gn4.opportunity_id IN (${liveGoalOpeningIdsSql()}))
-    OR ${c}.id IN (${liveGoalCandidateIdsSql()})))`;
+    OR ${c}.id IN (${liveGoalCandidateIdsSql()}))) OR ${objectiveQuestionSql(c)})`;
 }
 
 /**
@@ -288,11 +288,6 @@ export function objectiveQuestionSql(c: string): string {
        AND objective.archived_at IS NULL AND objective.cancelled_at IS NULL AND objective.paused_at IS NULL
        AND substr(n.blocked_action, 1, length(${scope})) = ${scope}
   ))`;
-}
-
-/** A boolean SQL expression over a `russell_candidates` row aliased `c`; true for the goal's own ideas. No parameters. */
-export function goalIdeaSql(c: string): string {
-  return `(${targetGoalIdeaSql(c)} OR ${objectiveQuestionSql(c)})`;
 }
 
 /**
@@ -387,7 +382,7 @@ export function planQuestionSql(n: string): string {
 export const GOAL_TIER_NONE = 4;
 
 export function goalFirstSql(c: string): string {
-  return `CASE WHEN ${goalPriceSql(c)} OR ${objectiveQuestionSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 WHEN ${targetGoalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE} END`;
+  return `CASE WHEN ${goalPriceSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 WHEN ${goalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE} END`;
 }
 
 /**

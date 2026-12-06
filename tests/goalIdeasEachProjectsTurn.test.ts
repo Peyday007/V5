@@ -92,6 +92,7 @@ async function goalIdea(
 const hoursAgo = (h: number, i = 0) => new Date(Date.now() - h * 3_600_000 + i * 1000).toISOString();
 
 describe('a fresh goal beside an older goal’s backlog', () => {
+  // Free-form evidence uses the same goal tier as ordinary linked ideas and loses that tier when paused or withdrawn.
   it('prioritizes research linked to a live free-form objective through judging and launch', async () => {
     // The suite opens a fresh database before each case and tears it down afterward.
     const { sendNeeds } = await import('../server/services/quant/needs.ts');
@@ -116,7 +117,7 @@ describe('a fresh goal beside an older goal’s backlog', () => {
       );
       return { objective: Boolean(row?.objective), owned: Boolean(row?.owned), tier: Number(row?.tier) };
     };
-    expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 0 });
+    expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 3 });
     expect(await rank(unrelated.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
     expect(await rank(targeted)).toEqual({ objective: false, owned: true, tier: 3 });
     const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
