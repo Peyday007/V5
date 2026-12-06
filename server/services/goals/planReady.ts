@@ -170,8 +170,10 @@ export async function planReadyFacts(goalId: string, reading: PlanReading): Prom
 }
 
 /**
- * Why the engine's own challenge stops this plan, or null when it does not (OPERATOR:CAPABILITY_BELOW_TARGET:
- * b584478dc470a6b5). A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge
+ * Why the engine's own challenge stops this plan, or null when it does not. This guards one failure class: an
+ * ACCEPTED reading announced as ready beside the challenge's refusal. It was added under OPERATOR:CAPABILITY_BELOW_TARGET:
+ * b584478dc470a6b5 but is not that deficiency's cause or fix: those readings were NEEDS_EVIDENCE, which the cheap
+ * refusal in `notifyPlanReady` already stops before this is read, so this neither creates nor clears them. A REFUSE means an invariant failed and the conclusion cannot stand as computed; a challenge
  * that could not run is not a pass. `applyChallengeToAssurance` withdraws only a claim of at least 90%, so a goal
  * whose acceptance needs no such claim could be ACCEPTED beside a refusal, and nothing here read it. The assurance
  * judged is the one computed on the accepted combination: the priced search's when that is what was accepted.

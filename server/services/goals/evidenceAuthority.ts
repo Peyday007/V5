@@ -20,32 +20,18 @@
  * Nothing here reads prose for authority: the defects are computed from the
  * record's own counts against named, sourced thresholds.
  *
- * What this module does not own, and why (OPERATOR:CAPABILITY_BELOW_TARGET:
- * b584478dc470a6b5 / 76de0a43a519d0bd). Goal readings sat in NEEDS_EVIDENCE
- * while the plan-ready flow still finalized a plan beside the plan challenge's
- * REFUSE (or a challenge that could not run, CHALLENGE_FAILED). That refusal is
- * not handled here, and extending this module to handle it cannot work:
- *
- *  - The input is different. `assessOutreachRecord` receives one outreach
- *    record's counts and an opening id. A challenge verdict is computed over a
- *    whole portfolio's assurance (`applyChallengeToAssurance`,
- *    server/services/quant/portfolio.ts) on the combination a reading accepted;
- *    neither the reading, the assurance nor the challenge ever reaches this
- *    function, and passing them in would make an evidence-transfer rule depend
- *    on a plan-level verdict it does not judge.
- *  - The decision point is different. What must stop is the PLAN_READY notice
- *    for an ACCEPTED reading. That decision is taken in
- *    server/services/goals/planReady.ts, so the refusal lives there as
- *    `challengeRefusal`: a REFUSE or CHALLENGE_FAILED returns NOT_READY with
- *    each BLOCKING finding's assumption and the evidence that would test it,
- *    and records nothing (tests/needsEvidenceRefusal.test.ts).
- *  - A second copy here would be a second gate for one rule (CLAUDE.md rule 6).
- *
- * This module's part in that flow is unchanged and is what keeps the missing
- * evidence visible: a record that is CONTEXT_ONLY or NOISE never binds the
- * estimate, so a plan resting on it cannot reach a challenge as if it were
- * measured. Lowering these thresholds to clear NEEDS_EVIDENCE would lower an
- * evidence bar, and is refused by the same objective.
+ * What this module does not cause (OPERATOR:CAPABILITY_BELOW_TARGET:
+ * b584478dc470a6b5 / 76de0a43a519d0bd, repair F2). The recorded deficiency is
+ * goal readings that stay NEEDS_EVIDENCE (dfx_f43341455318, dfx_2b3162168954,
+ * dfx_59a123ffe23d, dfx_95c76e385169). It was not reproduced from this module:
+ * both callers (`goals/portfolio.ts`, `planning/revisionModel.ts`) judge the
+ * workspace record, and its CONTEXT_ONLY or NOISE authority only decides how a
+ * measured reply rate is applied (BINDS, FLOOR_OF_RANGE or AS_IS_FLOOR_ONLY);
+ * it never sets a reading's verdict. Lowering these thresholds to clear
+ * NEEDS_EVIDENCE would lower an evidence bar, and is refused by the same
+ * objective. The plan-ready refusal of a challenge REFUSE
+ * (`planReady.challengeRefusal`) guards a different failure class, an ACCEPTED
+ * reading announced beside a refusal, and is not a fix for the stuck readings.
  */
 
 /** One campaign's own counts, as the provider reports them. */

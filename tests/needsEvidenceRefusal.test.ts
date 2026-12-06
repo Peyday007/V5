@@ -1,5 +1,12 @@
 /**
- * A plan the engine's challenge REFUSED is never announced as ready (OPERATOR:CAPABILITY_BELOW_TARGET:b584478dc470a6b5).
+ * A plan the engine's challenge REFUSED is never announced as ready.
+ *
+ * Scope, stated so this file is not read as more than it is (repair F2): this reproduces ONE failure class — an
+ * ACCEPTED reading beside a challenge REFUSE reaching the PLAN_READY notice. It is NOT a reproduction of
+ * OPERATOR:CAPABILITY_BELOW_TARGET:b584478dc470a6b5, whose recorded readings (dfx_f43341455318, dfx_2b3162168954,
+ * dfx_59a123ffe23d, dfx_95c76e385169) stayed NEEDS_EVIDENCE; that class was not reproduced. The last case below pins
+ * what the flow does with such a reading: it is refused before any challenge is read, its missing evidence is named,
+ * and nothing is recorded.
  *
  * The challenge (`quant/challenge.ts`) refuses a plan when an invariant fails, and `applyChallengeToAssurance`
  * withdraws only a claim of at least 90%. A goal whose acceptance needs no such claim can therefore carry an
@@ -128,5 +135,27 @@ describe('a REFUSE from the plan challenge ends the plan-ready flow with a missi
     const { notifyPlanReady } = await import('../server/services/goals/planReady.ts');
     const result = await notifyPlanReady(goalId, reading({ verdict: 'PASS', findings: [], improvements: [], researchNeeds: [] }));
     expect(result.status).toBe('RECORDED');
+  });
+
+  it('a NEEDS_EVIDENCE reading (the recorded deficiency class) is refused before any challenge is read, names its missing evidence, and records nothing', async () => {
+    const { notifyPlanReady, planReadyKey } = await import('../server/services/goals/planReady.ts');
+    const { readOwnerNotice } = await import('../server/services/ownerNotices.ts');
+    const base = reading({ verdict: 'PASS', findings: [], improvements: [], researchNeeds: [] });
+    const stuck = {
+      ...base,
+      verdict: 'NEEDS_EVIDENCE',
+      acceptance: {
+        ...base.acceptance,
+        status: 'CANDIDATE_ONLY',
+        accepted: null,
+        candidate: { label: 'Dental audits + agency referrals', opportunityIds: ['opp_1', 'opp_2'] },
+        sentence: 'Not accepted: the reply rate of opp_1 is not measured on its own list.',
+      },
+    } as unknown as PlanReading;
+    const result = await notifyPlanReady(goalId, stuck);
+    expect(result.status).toBe('NOT_READY');
+    expect(result.detail).toContain('CANDIDATE_ONLY');
+    expect(result.detail).toContain('the reply rate of opp_1 is not measured on its own list');
+    expect(await readOwnerNotice(planReadyKey(goalId, ['opp_1', 'opp_2']))).toBeNull();
   });
 });
