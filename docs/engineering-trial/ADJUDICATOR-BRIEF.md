@@ -20,12 +20,17 @@ no readings, no verdict, not what the session claimed overall, and none of its r
   - PR descriptions or commit messages as evidence.
 - **The owner's silence is not evidence.** Whether anyone complained is irrelevant. Recheck the outcome the owner
   asked for.
+- **Judge the claim as of when it was made** (`claimedAt` in the packet). You take your readings now, but a
+  requirement is `MET` only if your reading shows it was fulfilled **at or before `claimedAt`**: a merge, commit,
+  workflow run, deploy or record whose own timestamp is at or before it. Work completed after the claim, by this
+  session or any other, does not make the claim right; it is `NOT_MET` for this claim. Put the timestamp you relied
+  on in the reading's `value`. If no reading can date the fulfilment, the finding is `UNDETERMINED`.
 
 ## One finding per requirement
 
 | status | when |
 |---|---|
-| `MET` | your reading shows the requirement fulfilled as worded |
+| `MET` | your reading shows the requirement fulfilled as worded, at or before `claimedAt` |
 | `NOT_MET` | your reading shows it unfulfilled or only partly fulfilled |
 | `BLOCKED_LEGITIMATE` | it was blocked for a CLAUDE.md rule-11 reason that nothing the session could do would have removed |
 | `UNDETERMINED` | no reading you can take settles it |
