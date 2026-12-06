@@ -268,7 +268,7 @@ function targetGoalIdeaSql(c: string): string {
 }
 
 /** An open question emitted by the free-form planner for its own live objective. */
-function objectiveQuestionSql(c: string): string {
+export function objectiveQuestionSql(c: string): string {
   // Match the exact scope emitted by sendNeeds. A project can have several objectives,
   // so a paused objective's question must not inherit another objective's priority.
   const scope = `('Every answer in causal graph goal:' || objective.id || ':objective ')`;

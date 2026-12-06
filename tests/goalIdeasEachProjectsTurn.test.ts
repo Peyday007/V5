@@ -107,17 +107,17 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     expect(unrelated).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
     if (!delivery?.sent || !unrelated?.sent) throw new Error('Expected research candidates');
 
-    const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql } = await import('../server/services/goals/goalWork.ts');
+    const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, objectiveQuestionSql } = await import('../server/services/goals/goalWork.ts');
     const rank = async (id: string) => {
-      const row = await getDb().get<{ owned: number | boolean; tier: number }>(
-        `SELECT ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
+      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; tier: number }>(
+        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
         [id],
       );
-      return { owned: Boolean(row?.owned), tier: Number(row?.tier) };
+      return { objective: Boolean(row?.objective), owned: Boolean(row?.owned), tier: Number(row?.tier) };
     };
-    expect(await rank(delivery.ref)).toEqual({ owned: true, tier: 0 });
-    expect(await rank(unrelated.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
-    expect(await rank(targeted)).toEqual({ owned: true, tier: 3 });
+    expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 0 });
+    expect(await rank(unrelated.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
+    expect(await rank(targeted)).toEqual({ objective: false, owned: true, tier: 3 });
     const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
     expect(queue).toContain(delivery.ref);
     expect(queue).not.toContain(unrelated.ref);
@@ -126,10 +126,10 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     }
     expect((await nextLaunchable(2))[0]).toMatchObject({ candidateId: delivery.ref, fitsFreeSlot: true });
     await getDb().run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE candidate_id = ?", [delivery.ref]);
-    expect(await rank(delivery.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
+    expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
     await getDb().run("UPDATE cash_needs SET state = 'OPEN' WHERE candidate_id = ?", [delivery.ref]);
     await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [hoursAgo(1), objective.goalId]);
-    expect(await rank(delivery.ref)).toEqual({ owned: false, tier: GOAL_TIER_NONE });
+    expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
   });
 
   it('gets a launch in the first tick’s fill though the older goal’s ideas rank higher', async () => {
