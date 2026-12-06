@@ -185,6 +185,23 @@ function modelled(s: Shape, index: number): ModelledOpportunity {
 }
 
 /** As the goal compose reads them: each leg's admission stamped with Brain's capabilities (`composeGoalModel`). */
+it('reads a proved deliverable from the evidenced delivery statement without admitting physical or account work', () => {
+  const caps = { delivers: ['spreadsheet'], puzzleFormats: [] };
+  const opening = modelled({
+    id: 'delivery-proof', title: 'Permit packages for solar installers', payer: 'Solar installers',
+    offer: 'Interconnection permit packages', channel: 'Published installer email', fulfiller: null,
+    price: fixed(400), cost: fixed(20),
+  }, 1);
+  const withDelivery = { ...opening, delivery: 'A spreadsheet Brain produces.' };
+  expect(legAdmissionOf(opening, caps).lacks).toContain('FULFILLER');
+  expect(legAdmissionOf(withDelivery, caps)).toEqual({ admitted: true, lacks: [] });
+  expect(legAdmissionOf({ ...opening, delivery: 'Brain cannot produce the spreadsheet.' }, caps).lacks).toContain('FULFILLER');
+  for (const offerScope of ['Solar panel installation', 'Google Business Profile management']) {
+    const differentOffer = { ...withDelivery, opportunity: { ...withDelivery.opportunity, offerScope } };
+    expect(legAdmissionOf(differentOffer, caps).lacks).toContain('FULFILLER');
+  }
+});
+
 const composed = (shapes: Shape[]): PlannedOpening[] => shapes.map((s, i) => modelled(s, i + 1)).map((one) => ({ ...one, admission: legAdmissionOf(one, CAPS) }));
 
 // wst_a532 (contribution of $1 in 30 days; Pennsylvania): the legs the leading combination and the held plan carried.

@@ -622,7 +622,7 @@ export function brainProduces(text: string, caps: BrainCapabilities | null): str
     if (new RegExp(`\\bvariant[ -]?${word.replace(/ /g, '[ -]?')}`, 'i').test(text) || /\bvariant\b/i.test(text)) return null;
     return `${format} (Brain's generator, solver-checked)`;
   }
-  if (/\b(?:transcri|audio|video|physical|deliver(?:y|ies) of goods|install)/i.test(text)) return null;
+  if (/\b(?:transcri|audio|video|physical|deliver(?:y|ies) of goods|install(?:s|ed|ing|ations?)?\b)/i.test(text)) return null;
   // Work done inside the buyer's own account is a service somebody operates, not a deliverable Brain hands over (glass balls M5).
   if (ACCOUNT_SERVICE.test(text)) return null;
   // What the work is done with is not what is sold: "GBP setup using Merchynt's Paige software" sells no software.
@@ -771,7 +771,8 @@ export function linkFactsOf(one: ModelledOpportunity, capabilities: BrainCapabil
     named.basis = 'the card names the buyer itself as who does the work, which names nobody';
   }
   // Brain's own proven capability is a fulfiller nobody needs to find (§93): estimated, because the buyer's bar is not established.
-  const produces = constructed ? null : brainProduces(`${o.offerScope ?? ''} ${o.title} ${o.buyingSignal ?? ''}`, capabilities);
+  const delivery = one.delivery && /\b(?:Brain (?:itself )?(?:produces|makes|builds|delivers)|(?:produced|made|built|delivered) by Brain)\b/i.test(one.delivery) ? one.delivery : '';
+  const produces = constructed ? null : brainProduces(`${o.offerScope ?? ''} ${o.title} ${o.buyingSignal ?? ''} ${delivery}`, capabilities);
   const fulfiller: PathFact =
     named.status === 'UNKNOWN' && produces
       ? { value: `Brain produces it: ${produces}`, low: null, high: null, status: 'ESTIMATED', basis: 'a capability Brain has proved it delivers; whether it meets this buyer\'s bar is not established' }

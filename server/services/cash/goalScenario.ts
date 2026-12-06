@@ -361,6 +361,8 @@ export interface ModelledOpportunity {
    * logistics or resale opening.
    */
   fulfilledBy: { value: string; provenance: VariableProvenance; source: SourceRef | null } | null;
+  /** The delivery statement already used to determine who performs the work. */
+  delivery?: string;
   /**
    * Where each text column of the card stands (W2, 2026-11-17): its card fact's
    * kind through `kindToProvenance` — EVIDENCE only for a gated claim, a
@@ -2925,6 +2927,7 @@ export async function modelOpportunity(
     agreedValue: agreements.reduce((sum, one) => sum + one.amountCents, 0) / 100,
     agreedDeals: agreements.length,
     fulfilledBy,
+    ...(delivery ? { delivery } : {}),
     columns: Object.fromEntries((Object.keys(CARD_COLUMN_FACT) as CardColumn[]).map((column) => [column, kindToProvenance(fact(CARD_COLUMN_FACT[column])).provenance])),
     competitiveAward: agreements.length === 0 && isCompetitiveAward(opportunity),
     comparableDemand: await comparableDemandOf(fact(COMPARABLE_DEMAND_FIELD)),
