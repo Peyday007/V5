@@ -40,7 +40,8 @@ export { withoutExampleBases };
 import { cashOutcomeLessons, INBOUND_MIN_VISITORS, LESSON_MIN_SAMPLE } from './journey/learning.ts';
 import { isTestFirstPlay } from './tier.ts';
 import { readTrialVolume, readVolume } from './volume.ts';
-import { acquisitionOf } from '../goals/pathways.ts';
+import { acquisitionOf, legAdmissionOf, type BrainCapabilities } from '../goals/pathways.ts';
+import { admissionLacks, buyerGroupTwins, type LegAdmission } from '../goals/legAdmission.ts';
 import { frontierTiers } from './shared.ts';
 import type { CashMechanism, CashOpportunity, CashCardFact } from '../../domain/types.ts';
 import { claimsByIds } from '../../repos/research.ts';
@@ -381,6 +382,8 @@ export interface ModelledOpportunity {
    * logistics or resale opening.
    */
   fulfilledBy: { value: string; provenance: VariableProvenance; source: SourceRef | null } | null;
+  /** The delivery statement already used to determine who performs the work. */
+  delivery?: string;
   /**
    * Where each text column of the card stands (W2, 2026-11-17): its card fact's
    * kind through `kindToProvenance` — EVIDENCE only for a gated claim, a
@@ -430,6 +433,13 @@ export interface ModelledOpportunity {
    * SOURCE_CONTRADICTS gap, so it is not a supported leg. Absent on an arrangement, which has no card.
    */
   contested?: CardContest[];
+  /**
+   * Whether any combination may count it (`legAdmissionOf`, pathways.ts: a channel, a price, a fulfiller, a source
+   * that fits, a margin), read once by the goal compose with Brain's capabilities and carried to the quant engine, the
+   * strategies and the pathways (glass balls M3). Absent on an opening built outside the compose, which the engine
+   * reads on its card as it stands.
+   */
+  admission?: LegAdmission;
 }
 
 /** The id an estimated arrangement takes in a goal model. Never a row. */
@@ -3005,6 +3015,7 @@ export async function modelOpportunity(
     agreedValue: agreements.reduce((sum, one) => sum + one.amountCents, 0) / 100,
     agreedDeals: agreements.length,
     fulfilledBy,
+    ...(delivery ? { delivery } : {}),
     columns: Object.fromEntries((Object.keys(CARD_COLUMN_FACT) as CardColumn[]).map((column) => [column, kindToProvenance(fact(CARD_COLUMN_FACT[column])).provenance])),
     competitiveAward: agreements.length === 0 && isCompetitiveAward(opportunity),
     comparableDemand: await comparableDemandOf(fact(COMPARABLE_DEMAND_FIELD)),
@@ -3263,7 +3274,7 @@ export function arrangementOutOfScope(
   return null;
 }
 
-export async function composeGoalModel(input: { goal: Workstream; target: TargetReading; now?: Date; arrangements?: readonly ConstructedArrangement[]; delivers?: readonly string[]; onlyOpportunityIds?: readonly string[]; evaluatePortfolio?: boolean }): Promise<GoalModel> {
+export async function composeGoalModel(input: { goal: Workstream; target: TargetReading; now?: Date; arrangements?: readonly ConstructedArrangement[]; delivers?: readonly string[]; capabilities?: BrainCapabilities | null; onlyOpportunityIds?: readonly string[]; evaluatePortfolio?: boolean }): Promise<GoalModel> {
   const { goal, target } = input;
   const excluded: GoalModel['excluded'] = [];
   const candidates: ModelledOpportunity[] = [];
@@ -3488,6 +3499,16 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
         (why.length ? `; cuts: ${why.map(({ reason, count }) => `${count}× ${reason}`).join(' · ')}` : ''),
     );
   }
+  /*
+   * Each leg's admission, read once here with Brain's capabilities (glass balls M3, `legAdmissionOf`): the quant
+   * engine refuses a leg that lacks a channel, a price, a fulfiller, a fitting source or a margin from every
+   * combination and strategy, the pathways' portfolio leaves it out, and the plan's fallbacks read the same.
+   */
+  const capabilities: BrainCapabilities | null = input.capabilities !== undefined ? input.capabilities : input.delivers ? { delivers: [...input.delivers], puzzleFormats: [] } : null;
+  // Whether the owner works on this goal, as the plan's pathway read states it (glass balls M5): the owner fulfils only then.
+  const ownerWorks = (target.hoursCeiling ?? 0) > 0 || ownerLabour.offered;
+  candidates.forEach((one, i) => (candidates[i] = { ...one, admission: legAdmissionOf(one, capabilities, ownerWorks) }));
+  estimates.forEach((one, i) => (estimates[i] = { ...one, admission: legAdmissionOf(one, capabilities, ownerWorks) }));
   /*
    * Which openings take the engine's few slots is decided by what each could
    * put toward *this* goal, not by how far along it is. Production,
@@ -3739,18 +3760,25 @@ export async function composeGoalModel(input: { goal: Workstream; target: Target
     }
     if (used.length > 1) add({ key, label: `${label}: ${used.map((one) => one.opportunity.title.slice(0, 30)).join(' + ')}`.slice(0, 160), set });
   };
-  if (included.length > 1) {
+  /*
+   * A combination strategy combines only admitted legs, one record of each offering (glass balls M2/M3): the rule the
+   * quant engine and the pathway portfolio read (`admissionLacks`, `buyerGroupTwins`). A single-opening strategy still
+   * reads every opening, so what one lacks is reported against it.
+   */
+  const twinned = buyerGroupTwins(included);
+  const combinable = included.filter((one) => admissionLacks(one).length === 0 && !twinned.has(one.opportunity.id));
+  if (combinable.length > 1) {
     const reach = (one: ModelledOpportunity) => bestCaseReach(one, target.remainingCents / 100, target.daysLeft!, false, net);
-    combine('combine_reach', 'Combined, largest reach first', [...included].sort((a, b) => Number(b.agreed) - Number(a.agreed) || reach(b) - reach(a)));
+    combine('combine_reach', 'Combined, largest reach first', [...combinable].sort((a, b) => Number(b.agreed) - Number(a.agreed) || reach(b) - reach(a)));
     const days = (one: ModelledOpportunity) => (one.daysToCash.value !== null ? one.daysToCash.value : Number.POSITIVE_INFINITY);
-    combine('combine_fast', 'Combined, fastest money first', [...included].sort((a, b) => Number(b.agreed) - Number(a.agreed) || days(a) - days(b) || reach(b) - reach(a)));
+    combine('combine_fast', 'Combined, fastest money first', [...combinable].sort((a, b) => Number(b.agreed) - Number(a.agreed) || days(a) - days(b) || reach(b) - reach(a)));
     const evidence = (one: ModelledOpportunity) =>
       [one.close, one.price, one.daysToCash, one.directCost, one.capital].filter((input) => input.provenance === 'EVIDENCE' || input.provenance === 'HISTORICAL').length;
-    combine('combine_evidence', 'Combined, best-evidenced first', [...included].sort((a, b) => Number(b.agreed) - Number(a.agreed) || evidence(b) - evidence(a) || reach(b) - reach(a)));
+    combine('combine_evidence', 'Combined, best-evidenced first', [...combinable].sort((a, b) => Number(b.agreed) - Number(a.agreed) || evidence(b) - evidence(a) || reach(b) - reach(a)));
     add({
       key: 'basket_all',
       label: 'Every modelled opening at full reach',
-      set: { ...none(), ...Object.fromEntries(included.map((one) => [`o${one.index}_n`, dealsFor(one)])) },
+      set: { ...none(), ...Object.fromEntries(combinable.map((one) => [`o${one.index}_n`, dealsFor(one)])) },
     });
   }
   // Single-opening strategies fill what the engine's strategy limit leaves, after
