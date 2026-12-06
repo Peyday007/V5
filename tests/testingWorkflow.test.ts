@@ -185,6 +185,13 @@ describe('the Postgres half of the developer gate runs on the pull request, not 
     expect(code).not.toMatch(/secrets\./);
   });
 
+  it('partitions a large impacted selection across runners without changing the selection', () => {
+    expect(code).toContain("partition: \${{ fromJSON(needs.selection.outputs.matrix) }}");
+    expect(code).toContain('["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]');
+    expect(code).toContain('["1/1"]');
+    expect(read('scripts/test-impacted.mjs')).toContain("run(['run', ...shard, ...postgresSelection])");
+  });
+
   it('is what release-wait refuses a merge on, and Deploy never reads it', () => {
     const wait = read('scripts/release-wait.ts');
     expect(wait).toContain("PR_POSTGRES_WORKFLOW = 'postgres-impacted.yml'");
