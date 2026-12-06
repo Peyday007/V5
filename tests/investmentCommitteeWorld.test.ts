@@ -3,7 +3,8 @@
  * research files it and read by `readGoalPlan` (bench/planningReliability/world.ts), so
  * the committee judges exactly what production would put in front of it.
  *
- *   (a) the audited GitHub-bounty plan (mv-01) is failed by SKEPTIC, MARKET_EXPERT and
+ *   (a) the audited GitHub-bounty plan (mv-01) is held by no plan since glass balls M3, and, held
+ *       counterfactually as the planner used to, is failed by SKEPTIC, MARKET_EXPERT and
  *       QUANT with cited defects, and is never ACCEPTED — not even when the acceptance
  *       is forced, counterfactually, to ACCEPTED: the gate takes it away;
  *   (b) a fully evidenced legitimate plan passes every deterministic role and is not
@@ -96,11 +97,24 @@ afterAll(async () => {
 
 describe('the investment committee on the real planner', () => {
   it('(a) fails the audited GitHub-bounty plan with cited defects from SKEPTIC (its one buyer and its price already corrected upstream), and never accepts it', { timeout: 300_000 }, async () => {
-    const r = await read(MECHANISM_CASES.find((c) => c.id === 'mv-01-github-bounty-audit')!);
-    expect(r.acceptance.status).not.toBe('ACCEPTED');
-    const c = r.committee!;
+    const planned = await read(MECHANISM_CASES.find((c) => c.id === 'mv-01-github-bounty-audit')!);
+    expect(planned.acceptance.status).not.toBe('ACCEPTED');
+    const githubId = planned.pathways!.pathways.find((p) => /GitHub/.test(p.title) && p.origin === 'FOUND')!.opportunityId;
+    /*
+     * Since glass balls M3 (2026-12-05) the planner itself holds no plan on the GitHub leg. It states no channel, no
+     * established price and nobody to do the work, so the one admission rule keeps it out of every combination.
+     * Before, the planner held it and the committee was the only layer that failed it. The committee remains the
+     * second line, so it is judged here on the plan as the planner used to hold it, a counterfactual candidate on that
+     * leg. Everything below is unchanged.
+     */
+    expect(planned.acceptance.candidate?.opportunityIds ?? []).not.toContain(githubId);
+    expect(planned.pathways!.pathways.find((p) => p.opportunityId === githubId)!.admission).toMatchObject({ admitted: false, lacks: expect.arrayContaining(['PRICE']) });
+    const r: PlanReading = {
+      ...planned,
+      acceptance: { ...planned.acceptance, status: 'CANDIDATE_ONLY', candidate: { label: 'the GitHub-bounty plan', opportunityIds: [githubId], source: 'PATHWAYS', settledP50: null, reach: null, reachBasis: null } as PlanAcceptance['candidate'] },
+    };
+    const c = committeeOf(r);
     expect(c.verdict).toBe('FAIL');
-    const githubId = r.pathways!.pathways.find((p) => /GitHub/.test(p.title) && p.origin === 'FOUND')!.opportunityId;
     // Upstream, construction and the goal model already read GitHub, Inc. as one buyer making one deal (§116),
     // so the market expert finds no inflated population left to fail; the skeptic and the quant still fail the price.
     const githubDeals = r.portfolio?.demand.find((d) => d.opportunityId === githubId)?.deals?.p90 ?? 0;
@@ -197,7 +211,13 @@ describe('the investment committee on the real planner', () => {
     const invalid = INVALID.map((c) => readings.get(c.id)!);
     const legit = [readings.get(LEGITIMATE.id)!];
     const critical = invalid.reduce((s, r) => s + r.committee!.criticalDefects, 0);
-    const prevented = invalid.filter((r) => committeeOf(challengeAnswered(forcedAccepted(r))).blocks).length;
+    /*
+     * A false approval is prevented either by the planner (since glass balls M3, 2026-12-05, it holds no candidate on
+     * legs it cannot admit, so nothing exists to approve) or by the committee blocking the forced acceptance. Before,
+     * the planner held a candidate on every one of these plans and only the committee could stop it.
+     */
+    const heldNothing = (r: PlanReading) => (r.acceptance.candidate?.opportunityIds ?? []).length === 0;
+    const prevented = invalid.filter((r) => heldNothing(r) || committeeOf(challengeAnswered(forcedAccepted(r))).blocks).length;
     const wronglyRejected = legit.filter((r) => committeeOf(challengeAnswered(forcedAccepted(r))).blocks).length;
     const ms = [...readings.values()].map((r) => r.committee!.reviewMs ?? 0);
     const mean = ms.reduce((s, x) => s + x, 0) / ms.length;
@@ -209,7 +229,8 @@ describe('the investment committee on the real planner', () => {
     for (const [id, r] of readings) console.log(`  ${id}: ${r.committee!.verdict}, ${r.committee!.criticalDefects} critical; ${r.committee!.roles.map((one) => `${one.role}=${one.verdict}`).join(' ')}`);
     expect(prevented).toBe(invalid.length);
     expect(wronglyRejected).toBe(0);
-    expect(invalid.every((r) => r.committee!.criticalDefects > 0)).toBe(true);
+    // Every invalid plan the planner still holds is failed by the committee with a critical defect.
+    expect(invalid.every((r) => heldNothing(r) || r.committee!.criticalDefects > 0)).toBe(true);
     expect(mean).toBeLessThan(250);
   });
 });
