@@ -884,10 +884,34 @@ async function evaluateFactoryDelivery(bin: Bin): Promise<ContractVerdict> {
 async function evaluatePlanReview(bin: Bin): Promise<ContractVerdict> {
   const items = await listWorkItemsForBin({ id: bin.id, orchestrationId: null });
   const open = items.filter((item) => item.state !== 'SUCCEEDED' && item.state !== 'CANCELLED');
-  const observed = { items: items.length, open: open.length };
+  /*
+   * An open item is workable only while a worker can still take it: LEASED (being worked, whatever its count), or
+   * QUEUED under its own attempt ceiling — the rule `claimWork` and `openWorkForSession` already apply. A FAILED item,
+   * or a QUEUED one at its ceiling, can never be claimed again. Answering it "claim it" (RETRY) handed the bin to
+   * activation after activation that could do nothing, until its six attempts were spent and reconcileBins escalated
+   * it anyway: 46 of 114 PLAN_REVIEW bins in seven days (2026-12). It is the same decision, named at once and truly.
+   * Read from the rows only, never the clock, so the verdict stays deterministic.
+   */
+  const unworkable = open.filter(
+    (item) => item.state !== 'LEASED' && (item.state !== 'QUEUED' || item.attemptCount >= item.maxAttempts),
+  );
+  const observed = { items: items.length, open: open.length, unworkable: unworkable.length };
   if (items.length === 0) return refuse('HUMAN', ['The bin carries no review item, so there is nothing to review.'], observed);
+  if (open.length && unworkable.length === open.length) {
+    return refuse(
+      'HUMAN',
+      unworkable.map(
+        (item) =>
+          `The ${item.workType} item ${item.id} is ${item.state} at ${item.attemptCount}/${item.maxAttempts} attempts, so no ` +
+          'worker can claim it and further assignments of this bin cannot complete it. Decide whether to re-queue the ' +
+          'item with a fresh attempt budget, or close the bin unfinished.',
+      ),
+      observed,
+    );
+  }
   if (open.length) {
-    return refuse('RETRY', [`The ${open.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
+    const workable = open.filter((item) => !unworkable.includes(item));
+    return refuse('RETRY', [`The ${workable.map((item) => item.workType).join(', ')} item is not complete: claim it with brain_bin_next_item, record brain_planning_review (or brain_planning_verify_research), then brain_complete_work.`], observed);
   }
   return satisfied(observed);
 }
