@@ -132,7 +132,7 @@ import {
   reconcileCompletedMission,
 } from './completionLinks.ts';
 import { outcomeOf, writeBack } from './writeback.ts';
-import { launch, repairLaunches, researchMissionSlots, type LaunchInput } from './launch.ts';
+import { launch, repairLaunches, researchMissionSlotsByProject, type LaunchInput } from './launch.ts';
 import { applyTurn } from './turn.ts';
 import {
   applyDeclaredLaunchOrdinals,
@@ -3183,17 +3183,16 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
   const rows = await getDb().all<{ project_id: string; n: number | string }>(
     `SELECT c.project_id, COUNT(*) AS n FROM ${LAUNCHABLE_CANDIDATES} GROUP BY c.project_id`,
   );
-  const out: ProjectLaunchSlots[] = [];
-  for (const row of rows) {
-    const slots = await researchMissionSlots(row.project_id).catch(() => null);
-    out.push({
+  const capacity = await researchMissionSlotsByProject(rows.map((row) => row.project_id)).catch(() => null);
+  return rows.map((row) => {
+    const slots = capacity?.get(row.project_id) ?? null;
+    return {
       projectId: row.project_id,
       waiting: Number(row.n),
       slots,
       free: slots ? Math.max(0, slots.cap - slots.live) : 0,
-    });
-  }
-  return out;
+    };
+  });
 }
 
 /**
