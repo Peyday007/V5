@@ -241,7 +241,9 @@ if (postgresOnly) {
     const result = spawnSync('sh', ['scripts/test-postgres.sh', 'run', '--', process.execPath, ...process.argv.slice(1)], { stdio: 'inherit' });
     process.exit(result.status ?? 1);
   }
-  process.exit(run(['run', ...postgresSelection]));
+  const shard = argValue('--postgres-shard');
+  const shardArgs = shard ? ['--shard', shard, '--passWithNoTests'] : [];
+  process.exit(run(['run', ...shardArgs, ...postgresSelection]));
 }
 
 if (transitive) {
