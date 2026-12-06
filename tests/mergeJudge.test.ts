@@ -518,8 +518,9 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf(localFallback));
     expect(judgeStep.indexOf(localFallback)).toBeLessThan(judgeStep.indexOf('--openai-only'));
     const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
-    const localBranch = localBackend.split('if (localOnly) {')[1]!.split('if (!openaiOnly')[0]!;
-    expect(localBranch.indexOf('if (safeguard.verdict !==')).toBeLessThan(localBranch.indexOf('await localReview(instructions, input)'));
+    const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
+    expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
+    expect(launcher.indexOf('--check-local-scope')).toBeLessThan(launcher.indexOf('llama-server'));
     expect(localBackend).toContain("reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES'");
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');

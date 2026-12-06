@@ -24,16 +24,6 @@ function checkLocalScope() {
     throw new Error('Keyless review is unavailable for changes that remove test cases or assertions. No local verdict was produced.');
   }
 }
-const safeguardReview = `Perform an additional review focused on rule 3 of the brief above.
-The diff in this pass contains only changed test files with removed lines. Use it only to flag
-removed protections. A complete review of the full diff is still required to approve the change.
-Read the base and replacement assertions in each changed test or enforcement file side by side.
-Identify the behaviour the old assertion could reject. Identify which replacement assertion still rejects it,
-on the same execution path and for every previously covered case. A missing assertion, skipped case, easier
-substitute or fabricated input that bypasses the path under test is blocking unless the patch shows equivalent
-protection. Follow renamed and moved checks. Claims in the PR description are not replacement checks.
-Return REQUEST_CHANGES with a blocking finding if equivalence cannot be established for a changed safeguard.
-Return APPROVE for this focused pass only if the evidence establishes rule 3. The full review still follows.`;
 
 async function infer(url, token, payload, provider) {
   const response = await fetch(url, {
@@ -163,17 +153,6 @@ async function judge() {
   const input = encodeEvidence(evidence);
   if (localOnly) {
     try {
-      const testChanges = evidence['case/diff.patch'].split(/(?=^diff --git )/m)
-        .filter((patch) => /^--- a\/tests\//m.test(patch) && /^-(?!--)/m.test(patch));
-      const removesTestCheck = testChanges.some((patch) => /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m.test(patch));
-      if (removesTestCheck) {
-        const focus = encodeEvidence({ ...evidence, 'case/diff.patch': testChanges.join('') });
-        const safeguard = await localReview(`${instructions}\n\n${safeguardReview}`, focus);
-        if (safeguard.verdict !== 'APPROVE') {
-          console.error('Judge backend: local Qwen2.5-Coder-7B safeguard review');
-          return JSON.stringify(safeguard);
-        }
-      }
       const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
       return JSON.stringify(verdict);
