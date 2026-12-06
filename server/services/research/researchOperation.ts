@@ -857,7 +857,8 @@ export async function runResearchFunnel(
   const intentId = deps.intentId ?? gate.RESEARCH_INTENT;
   const purpose = deps.purpose ?? (await goalWords(goalId));
   // An unchanged referee hold is not re-asked every tick (probe seams always ask): same code, intent and words → same verdict.
-  if (deps.intentId === undefined && deps.purpose === undefined && deps.carries === undefined) {
+  const probe = deps.intentId !== undefined || deps.purpose !== undefined || deps.carries !== undefined;
+  if (!probe) {
     const unchanged = await unchangedHold(goalId, intentId, purpose, now);
     if (unchanged) return unchanged;
   }
@@ -868,7 +869,9 @@ export async function runResearchFunnel(
     intentId,
     { kind: 'RESEARCH', ref: `research:${goalId}:funnel`, optimizes: milestoneOf(purpose), ...(deps.carries !== undefined ? { carries: deps.carries } : {}) },
   );
-  if (!dispatch.allowed) return held(goalId, dispatch, intentId, purpose);
+  // A probe's hold is not stamped with the goal's words: it judged another objective or header, so the goal's own
+  // next pass is never taken for the same, unchanged hold.
+  if (!dispatch.allowed) return held(goalId, dispatch, intentId, probe ? undefined : purpose);
   const header = dispatch.intent!;
   // The referee now admits a pass it held: the held work was corrected and resumes. Close the hold's signature in the
   // failure memory (REPAIRED + RESUMED, once per hold), so its investigation is not left unactioned (INVESTIGATION_UNACTIONED).
@@ -983,7 +986,7 @@ async function goalWords(goalId: string): Promise<string> {
 const REFEREE = 'the instruction referee';
 
 /** A pass the referee held: recorded on the goal with its reason, nothing dispatched; re-judged when its inputs change. */
-async function held(goalId: string, t: import('../intent/gate.ts').TransitionDecision, intentId: string, purpose: string): Promise<FunnelPassResult> {
+async function held(goalId: string, t: import('../intent/gate.ts').TransitionDecision, intentId: string, purpose: string | undefined): Promise<FunnelPassResult> {
   return holdPass(goalId, t.code, t.reason, intentId, t.intent, REFEREE, purpose);
 }
 
