@@ -238,8 +238,8 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
   return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
 }
 
-/** A boolean SQL expression over a `russell_candidates` row aliased `c`; true for the goal's own ideas. No parameters. */
-export function goalIdeaSql(c: string): string {
+/** A target-bearing goal's own ideas. */
+function targetGoalIdeaSql(c: string): string {
   /*
    * Only a live goal's project (fresh batch fm1126b, 2026-11-26): the clauses
    * below named ideas by how they were made, never by whether the goal behind
@@ -265,6 +265,26 @@ export function goalIdeaSql(c: string): string {
                     WHERE gn4.state = 'OPEN' AND gn4.candidate_id IS NOT NULL
                       AND gn4.opportunity_id IN (${liveGoalOpeningIdsSql()}))
     OR ${c}.id IN (${liveGoalCandidateIdsSql()})))`;
+}
+
+/** An open question emitted by the free-form planner for its own live objective. */
+function objectiveQuestionSql(c: string): string {
+  // Match the exact scope emitted by sendNeeds. A project can have several objectives,
+  // so a paused objective's question must not inherit another objective's priority.
+  const scope = `('Every answer in causal graph goal:' || objective.id || ':objective ')`;
+  return `(${c}.id IN (
+    SELECT n.candidate_id FROM cash_needs n
+      JOIN workstreams objective ON objective.project_id = n.project_id
+     WHERE n.state = 'OPEN' AND n.candidate_id IS NOT NULL AND n.request_key LIKE 'causal-%'
+       AND objective.target_metric IS NULL AND TRIM(objective.intent) <> ''
+       AND objective.archived_at IS NULL AND objective.cancelled_at IS NULL AND objective.paused_at IS NULL
+       AND substr(n.blocked_action, 1, length(${scope})) = ${scope}
+  ))`;
+}
+
+/** A boolean SQL expression over a `russell_candidates` row aliased `c`; true for the goal's own ideas. No parameters. */
+export function goalIdeaSql(c: string): string {
+  return `(${targetGoalIdeaSql(c)} OR ${objectiveQuestionSql(c)})`;
 }
 
 /**
@@ -359,7 +379,7 @@ export function planQuestionSql(n: string): string {
 export const GOAL_TIER_NONE = 4;
 
 export function goalFirstSql(c: string): string {
-  return `CASE WHEN ${goalPriceSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 WHEN ${goalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE} END`;
+  return `CASE WHEN ${goalPriceSql(c)} OR ${objectiveQuestionSql(c)} THEN 0 WHEN ${goalRoundSql(c)} THEN 1 WHEN ${goalDiveSql(c)} THEN 2 WHEN ${targetGoalIdeaSql(c)} THEN 3 ELSE ${GOAL_TIER_NONE} END`;
 }
 
 /**

@@ -92,6 +92,33 @@ async function goalIdea(
 const hoursAgo = (h: number, i = 0) => new Date(Date.now() - h * 3_600_000 + i * 1000).toISOString();
 
 describe('a fresh goal beside an older goal’s backlog', () => {
+  it('prioritizes research linked to a live free-form objective through judging and launch', async () => {
+    const { sendNeeds } = await import('../server/services/quant/needs.ts');
+    const { objectiveScope } = await import('../server/services/goals/objectivePlan.ts');
+    const older = await goalProject('older research backlog', 5);
+    const objective = await goalProject('accessibility migration', 5);
+    await getDb().run(`UPDATE workstreams SET purpose = 'LONG_TERM', target_metric = NULL, target_amount_cents = NULL, target_currency = NULL WHERE id = ?`, [objective.goalId]);
+    for (let i = 0; i < GOAL_JUDGMENTS_PER_TICK + 1; i += 1) await goalIdea(older, `older ${i}`, hoursAgo(24, i), null);
+    const question = { subject: 'published caption requirements', question: 'Which published standards govern the captions?', route: 'RESEARCH' as const, permissions: [] };
+    const [delivery] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(objective.goalId), needs: [question] });
+    const [unrelated] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(older.goalId), needs: [question] });
+    expect(delivery).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
+    expect(unrelated).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
+    if (!delivery?.sent || !unrelated?.sent) throw new Error('Expected research candidates');
+
+    const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
+    expect(queue).toContain(delivery.ref);
+    expect(queue).not.toContain(unrelated.ref);
+    for (const candidateId of [delivery.ref, unrelated.ref]) {
+      await recordJudgment({ candidateId, state: 'QUEUED', priority: 'WORTH_DOING', reason: 'test', judgment: { missionSpec: { projectId: objective.projectId, objective: question.question } } });
+    }
+    expect((await nextLaunchable(2))[0]).toMatchObject({ candidateId: delivery.ref, fitsFreeSlot: true });
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [hoursAgo(1), objective.goalId]);
+    const { GOAL_TIER_NONE, goalFirstSql } = await import('../server/services/goals/goalWork.ts');
+    const closed = await getDb().get<{ tier: number }>(`SELECT ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`, [delivery.ref]);
+    expect(Number(closed?.tier)).toBe(GOAL_TIER_NONE);
+  });
+
   it('gets a launch in the first tick’s fill though the older goal’s ideas rank higher', async () => {
     const older = await goalProject('older goal', 20);
     const fresh = await goalProject('fresh goal', 6);
