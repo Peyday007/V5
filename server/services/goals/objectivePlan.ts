@@ -1746,7 +1746,7 @@ export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: De
 
 type RepairOutcome =
   | { ok: true; iterations: RepairIteration[] }
-  | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[] };
+  | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[]; failedRound: Pick<RepairIteration, 'round' | 'elapsedMs' | 'revisionMs' | 'critiqueMs'> };
 
 async function repairLoop(
   model: ObjectiveModel,
@@ -1806,7 +1806,8 @@ async function repairLoop(
     );
     if (!answer.ok) {
       for (const j of toRevise) rejectOnLast(j);
-      return { ok: false, stage: 'revision', unavailable: answer.unavailable, pending: [], iterations };
+      const revisionMs = Math.round(performance.now() - started);
+      return { ok: false, stage: 'revision', unavailable: answer.unavailable, pending: [], iterations, failedRound: { round, elapsedMs: revisionMs, revisionMs } };
     }
     const revised: ObjectiveStrategy[] = [];
     const unparsed: string[] = [];
@@ -1825,7 +1826,7 @@ async function repairLoop(
       revised.push(parsed);
     }
     const revisionMs = Math.round(performance.now() - started);
-    let critiqueMs = 0;
+    let critiqueMs: number | undefined;
     if (revised.length) {
       const critiqueStarted = performance.now();
       const next = await critique(model, log, deadline, interp, evidence, revised);
@@ -1841,7 +1842,7 @@ async function repairLoop(
           }
           rejectOnLast(j);
         }
-        return { ok: false, stage: 're-critique', unavailable: next.unavailable, pending: [...before.keys()], iterations };
+        return { ok: false, stage: 're-critique', unavailable: next.unavailable, pending: [...before.keys()], iterations, failedRound: { round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs } };
       }
       rounds.push({ round, findings: [...next.findings.values()].flat(), refuted: [...next.refuted.values()].flat() });
       for (const j of judged) {
@@ -1983,7 +1984,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const first = await critique(model, log, deadline, interp, evidence, strategies);
   const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok)
-    return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable);
+    return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable, { failedRound: { stage: 'initial-critique', round: 1, ...initialTiming } });
   const rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() }];
 
   // 4. Repair: revise what is critical, critique the revisions, and go on while rounds fix something (`repairLoop`).
@@ -1993,7 +1994,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
-    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings });
+    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
   }
 
   // 4b. Every strategy failed on its own money: ask once for a different money flow before the verdict is final.

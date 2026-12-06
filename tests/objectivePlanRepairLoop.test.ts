@@ -129,6 +129,7 @@ describe('the repair loop', () => {
     const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
     const it = iterationsOf(reading);
     expect(it[1]).toMatchObject({ round: 2, unparsed: ['S1'], revised: [] });
+    expect(it[1]!.critiqueMs).toBeUndefined();
     expect(it[2]).toMatchObject({ round: 3, revised: ['S1'] });
     expect(s1(reading).status).toBe('SURVIVED');
     expect(JSON.stringify(reading.strategies)).not.toMatch(/no valid revision/);

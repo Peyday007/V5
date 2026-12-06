@@ -126,6 +126,8 @@ describe('the production shape: brokering/resale, $1,500 in 14 days, $200 cap (w
     expect(reading.verdict).toBe('DEGRADED');
     expect(reading.error).toMatch(/^CRITIC unavailable on the re-critique after 2 attempts \(The operation was aborted due to timeout\)/);
     expect(reading.error).toMatch(/revisions of S1, S2 were not critiqued/);
+    expect(reading.decision.failedRound).toMatchObject({ stage: 're-critique', round: 2, elapsedMs: expect.any(Number), revisionMs: expect.any(Number), critiqueMs: expect.any(Number) });
+    expect(reading.decision.iterations).toHaveLength(1);
     expect((reading.decision as { unavailable: { role: string; attempts: number } }).unavailable).toMatchObject({ role: 'CRITIC', attempts: 2 });
     // No questions manufactured from the failure, and nothing sent to research.
     expect((reading.decision as { questions?: unknown }).questions).toBeUndefined();
@@ -180,6 +182,8 @@ describe('a first critique that cannot be had (mobile dog grooming, Lisbon)', ()
     expect(reading.verdict).toBe('DEGRADED');
     expect(reading.error).toMatch(/^CRITIC unavailable on the first critique after 2 attempts \(fetch failed: ECONNRESET\)/);
     expect(reading.error).toMatch(/critique was refused/);
+    expect(reading.decision.failedRound).toMatchObject({ stage: 'initial-critique', round: 1, elapsedMs: expect.any(Number), critiqueMs: expect.any(Number) });
+    expect(reading.decision.iterations).toBeUndefined();
     expect((reading.strategies as { status?: string }[]).some((s) => s.status === 'REJECTED')).toBe(false);
 
     // The pass does not hammer a lane that just failed: not due inside the retry interval…
@@ -230,6 +234,8 @@ describe('a novel objective (translation-memory licensing to German engineering 
     const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
     expect(reading.verdict).toBe('DEGRADED');
     expect(reading.error).toMatch(/^REVISER unavailable on the revision after 2 attempts \(answer refused \(off-shape\)\)/);
+    expect(reading.decision.failedRound).toEqual({ stage: 'revision', round: 2, elapsedMs: expect.any(Number), revisionMs: expect.any(Number) });
+    expect(reading.decision.iterations).toHaveLength(1);
     const judged = reading.strategies as Judged[];
     noAvailabilityRejections(judged);
     const s1 = judged.find((j) => j.strategy.key === 'S1')!;

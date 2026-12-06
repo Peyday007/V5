@@ -256,7 +256,7 @@ async function read(): Promise<void> {
         console.log(`EVAL_OBJECTIVE ${kase} ${objectiveReading?.error ?? 'no stored reading'}`);
       } else {
         const { id, verdict, chosenStrategy, decision, createdAt } = objectiveReading;
-        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, error: objectiveReading.error })}`);
+        console.log(`EVAL_OBJECTIVE ${kase} ${JSON.stringify({ id, verdict, chosenStrategy, createdAt, elapsedMs: decision.elapsedMs, failedRound: decision.failedRound, error: objectiveReading.error })}`);
         const iterations = Array.isArray(decision.iterations) ? decision.iterations : [];
         for (const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } of iterations) {
           console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);

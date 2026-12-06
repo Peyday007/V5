@@ -280,6 +280,7 @@ export async function planningReport(goalId: string, now: Date = new Date(), opt
     verdict: reading.verdict,
     elapsedMs: reading.decision.elapsedMs ?? null,
     iterations: reading.decision.iterations ?? null,
+    failedRound: reading.decision.failedRound ?? null,
     acrossReadings: reading.decision.acrossReadings ?? null,
     research: reading.decision.research ?? null,
     error: reading.error,
