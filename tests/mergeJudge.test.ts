@@ -172,7 +172,8 @@ describe('owner, 2026-12-06: an owner instruction is registered on the judge\'s 
   const ownerSession = { ccr: { id: SESSION, title: 'Execution repair and glass ball objectives', origin: 'ios', environment_kind: 'anthropic_cloud' } };
 
   /** A registry that appends one version quoting `body`, with the digest the referee itself computes. */
-  function registryWith(body: string, change: (r: Registry, v: RegistryVersion) => void = () => {}, intentId = 'INT-OWNER-INSTRUCTION-REGISTRATION'): string {
+  // The fixture's id is never a registered one, so registering the real instruction later does not move these tests.
+  function registryWith(body: string, change: (r: Registry, v: RegistryVersion) => void = () => {}, intentId = 'INT-FIXTURE-NEVER-REGISTERED'): string {
     const reg = JSON.parse(baseRegistry) as Registry;
     const existing = reg.intents.find((i) => i.intentId === intentId);
     const prior = chainsFromRegistry(JSON.parse(baseRegistry) as Registry).intents.filter((i) => i.intentId === intentId).at(-1) ?? null;
@@ -195,7 +196,7 @@ describe('owner, 2026-12-06: an owner instruction is registered on the judge\'s 
   it('accepts a whole, unedited owner message the source confirms, and only then lets the judge review the registry', () => {
     const r = verifyOwnerRegistration(FILES, registration(), source());
     expect(r).toMatchObject({ applies: true, ok: true, refusals: [] });
-    expect(r.registrations).toEqual([{ intentId: 'INT-OWNER-INSTRUCTION-REGISTRATION', version: 1, supersedesVersion: null, source: RELEASE, sessionId: SESSION, eventUuid: EVENT, receivedAtMs: 1796516775175 }]);
+    expect(r.registrations).toEqual([{ intentId: 'INT-FIXTURE-NEVER-REGISTERED', version: 1, supersedesVersion: null, source: RELEASE, sessionId: SESSION, eventUuid: EVENT, receivedAtMs: 1796516775175 }]);
     expect(protectedFiles(OWNERS, FILES, registration(), r.ok)).toEqual([]);
     // The release file and its source record may already be on the canonical branch: only the registry changes.
     const later = reader({ ...onBase, [RELEASE]: words, [SIDECAR]: sidecar }, { [REG]: registryWith(words), [RELEASE]: words, [SIDECAR]: sidecar });
