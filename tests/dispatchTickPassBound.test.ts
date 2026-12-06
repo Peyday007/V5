@@ -8,7 +8,19 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const calls = vi.hoisted(() => ({ liveness: 0, enforce: 0 }));
+const calls = vi.hoisted(() => ({ liveness: 0, enforce: 0, hangSnapshot: false }));
+
+vi.mock('../server/services/dispatch/candidates.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../server/services/dispatch/candidates.ts')>();
+  return {
+    ...actual,
+    // A core-path step with no bound of its own (no pass guard reaches it): what the stall guard must name.
+    fleetSnapshot: async (...args: Parameters<typeof actual.fleetSnapshot>) => {
+      if (calls.hangSnapshot) return await new Promise<never>(() => undefined);
+      return await actual.fleetSnapshot(...args);
+    },
+  };
+});
 
 vi.mock('../server/services/bins/brainOnly.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../server/services/bins/brainOnly.ts')>();
@@ -40,7 +52,9 @@ import {
   DISPATCH_PASS_TIMEOUT_MS,
   DISPATCH_TICK_STUCK_MS,
   dispatchTick,
+  heldDispatchStage,
   setDispatchPassTimeoutForTests,
+  setDispatchTickThresholdsForTests,
   startDispatcher,
   stopDispatcher,
 } from '../server/services/dispatch/loop.ts';
@@ -63,7 +77,9 @@ async function waitFor(predicate: () => Promise<boolean> | boolean, timeoutMs: n
 
 afterEach(() => {
   stopDispatcher();
+  calls.hangSnapshot = false;
   setDispatchPassTimeoutForTests();
+  setDispatchTickThresholdsForTests();
   vi.useRealTimers();
 });
 
@@ -118,5 +134,34 @@ describe('a dispatch pass that never settles', () => {
     expect(await countEvents('DISPATCH_PASS_TIMED_OUT')).toBeGreaterThanOrEqual(1);
     expect(await countEvents('DISPATCH_TICK_STUCK')).toBe(0);
     expect(await countEvents('DISPATCH_TICK_ABANDONED')).toBe(0);
+  }, 40_000);
+
+  it('a tick held on its core path is recorded with the step it is held in, not only that it has not settled', async () => {
+    await freshProject();
+    setDispatchPassTimeoutForTests(BOUND_MS);
+    setDispatchTickThresholdsForTests(2_500, 5_000);
+    calls.hangSnapshot = true;
+
+    startDispatcher(1_000);
+    const stalled = async () =>
+      await getDb().all<{ event_type: string; reason: string; measures: string | null }>(
+        "SELECT event_type, reason, measures FROM bin_events WHERE event_type IN ('DISPATCH_TICK_STUCK', 'DISPATCH_TICK_ABANDONED') ORDER BY at",
+      );
+    expect(await waitFor(async () => (await stalled()).some((r) => r.event_type === 'DISPATCH_TICK_ABANDONED'), 20_000)).toBe(true);
+    stopDispatcher();
+
+    const rows = await stalled();
+    const stuck = rows.find((r) => r.event_type === 'DISPATCH_TICK_STUCK');
+    const abandoned = rows.find((r) => r.event_type === 'DISPATCH_TICK_ABANDONED');
+    for (const row of [stuck, abandoned]) {
+      expect(row?.reason).toContain('held in fleetSnapshot for ');
+      const measures = JSON.parse(row?.measures ?? '{}') as { stage?: string; stageHeldMs?: number; heldMs?: number };
+      expect(measures.stage).toBe('fleetSnapshot');
+      expect(measures.stageHeldMs).toBeGreaterThan(0);
+      expect(measures.heldMs).toBeGreaterThanOrEqual(measures.stageHeldMs ?? 0);
+    }
+    // The abandoned tick no longer speaks for the loop: the stage now read, if any, is the next tick's own record.
+    const now = heldDispatchStage();
+    if (now) expect(now.heldMs).toBeLessThan(JSON.parse(abandoned?.measures ?? '{}').stageHeldMs as number);
   }, 40_000);
 });

@@ -51,6 +51,7 @@
  * attempt. That is Step 10's job — a correct basic dispatcher — and
  * capacity-aware routing is explicitly Step 11's.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { withActivity } from '../../db/infra.ts';
 import type { Bin } from '../../domain/types.ts';
 import { getDb } from '../../db/database.ts';
@@ -306,9 +307,54 @@ export class DispatchPassTimeout extends Error {
   }
 }
 
+/**
+ * Where the tick holding the loop is, named by the tick itself (§129, EXECUTION:dispatch_tick_stuck, attempt 2).
+ *
+ * Bounding the optional passes named a hung *optional* pass, but every DISPATCH_TICK_STUCK and DISPATCH_TICK_ABANDONED
+ * still said only "a tick has not settled": a hang anywhere on the core path — a pool acquisition `statement_timeout`
+ * never starts, the fire loop, a re-arm — left the culprit to be guessed, and the recorded episodes were repaired by
+ * guessing (eight occurrences, the same failure on unchanged input). Each tick the loop starts now carries one stage
+ * record of its own (an `AsyncLocalStorage` store, so an abandoned tick that wakes and a tick another caller runs
+ * write only to theirs), every bounded pass and every core step names itself in it as it starts, and the stall guard
+ * reads the stage of the tick that holds the loop: the stuck and abandoned records, and the failure-memory finding,
+ * name the step the tick is held in and how long it has been there. The next occurrence is diagnosed by its own row.
+ */
+export interface DispatchTickStage {
+  /** The pass or core step the tick entered last, e.g. `fleetSnapshot`, `fireRoutine`, `pass:enforceBrainOnly`. */
+  name: string;
+  /** The item the step is working on, when it has one (the intent being fired). */
+  detail: string | null;
+  since: number;
+}
+interface TickStageHolder {
+  stage: DispatchTickStage;
+}
+const tickStageStore = new AsyncLocalStorage<TickStageHolder>();
+/** The stage record of the tick that holds the loop (set where `current` is). */
+let currentStage: TickStageHolder | null = null;
+
+/** Name the step the running tick is entering. A no-op outside a tick the loop started. */
+function enterStage(name: string, detail: string | null = null): void {
+  const holder = tickStageStore.getStore();
+  if (holder) holder.stage = { name, detail, since: Date.now() };
+}
+
+/** Where the tick holding the loop is, and for how long it has been there; null when no loop tick holds it. */
+export function heldDispatchStage(nowMs = Date.now()): { name: string; detail: string | null; heldMs: number } | null {
+  if (!running || !currentStage) return null;
+  const { name, detail, since } = currentStage.stage;
+  return { name, detail, heldMs: Math.max(0, nowMs - since) };
+}
+
+function describeStage(stage: ReturnType<typeof heldDispatchStage>): string {
+  if (!stage) return 'in an unrecorded step';
+  return `in ${stage.name}${stage.detail ? ` (${stage.detail})` : ''} for ${Math.round(stage.heldMs / 1_000)} s`;
+}
+
 async function boundedPass<T>(pass: string, fn: () => Promise<T>): Promise<T> {
   const boundMs = passTimeoutMs;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  enterStage(`pass:${pass}`);
   const work = fn();
   // A pass that rejects after its bound has nobody awaiting it; its rejection must not become unhandled.
   work.catch(() => undefined);
@@ -328,6 +374,7 @@ async function boundedPass<T>(pass: string, fn: () => Promise<T>): Promise<T> {
     return await Promise.race([work, timeout]);
   } finally {
     if (timer) clearTimeout(timer);
+    enterStage(`after:${pass}`);
   }
 }
 
@@ -428,6 +475,7 @@ export async function dispatchTick(
     }
   }
 
+  enterStage('supersedeStaleIntents');
   result.superseded = await supersedeStaleIntents();
 
   /*
@@ -463,6 +511,7 @@ export async function dispatchTick(
    * re-arm now asks a routing question and must ask it against the same numbers
    * the fire will be decided on.
    */
+  enterStage('fleetSnapshot');
   const snapshot = await fleetSnapshot();
   result.missingSecrets = snapshot.missingSecrets.length;
 
@@ -488,6 +537,7 @@ export async function dispatchTick(
    * admission, where being wrong records something false, and leaves the fire
    * free to be wrong at the cost of one activation.
    */
+  enterStage('rearmSurfaceDeferredIntents');
   result.rearmed = await rearmSurfaceDeferredIntents({
     kinds: OPERATOR_RESOLVED_KINDS,
     routesNow: async (bin) => {
@@ -526,6 +576,7 @@ export async function dispatchTick(
    * running. It used to be the thirty-minute `IN_FLIGHT_WINDOW_MS`, which made
    * every no-show cost half an hour (see `NO_SHOW_WINDOW_MS`).
    */
+  enterStage('reopenNoShowDispatches');
   const reopened = await reopenNoShowDispatches(NO_SHOW_WINDOW_MS, 50);
   for (const entry of reopened) {
     if (entry.outcome === 'REOPENED') result.reopenedNoShows += 1;
@@ -539,6 +590,7 @@ export async function dispatchTick(
    * it. The surfaces that did not answer have usually been quarantined since,
    * so the revived intent is routed somewhere else, or deferred uncharged.
    */
+  enterStage('reviveAbandonedNoShowDispatches');
   result.revivedAbandoned = (await reviveAbandonedNoShowDispatches(20)).length;
 
   /*
@@ -549,6 +601,7 @@ export async function dispatchTick(
    * while the pass it asked for had nothing to send. Level-driven, not edge-
    * driven: the tick asks of the state it sees, not of the transition it missed.
    */
+  enterStage('rearmStrandedIntents');
   result.revivedStranded = (await rearmStrandedIntents(20)).length;
 
   /*
@@ -592,6 +645,7 @@ export async function dispatchTick(
    * The answering transition is `fleet set-state`, and it is reachable without
    * touching the database — §24's rule that an escalation needs one.
    */
+  enterStage('quarantineUnansweredSurfaces');
   const newestNoShow =
     (
       await getDb().get<{ newest: string | null }>(
@@ -694,6 +748,7 @@ export async function dispatchTick(
   // advances the generation supersedes this one through the ordinary path.
   // Bins out of attempts are excluded by the same query, because firing at a
   // bin no worker is allowed to take burns an activation for nothing.
+  enterStage('ensureDispatchIntents');
   for (const bin of await listDispatchableBinHeads(200, { onlyWithoutIntent: true })) {
     if (options.projectIds && !options.projectIds.includes(bin.projectId)) continue;
     if (await ensureDispatchIntent(bin)) result.intentsCreated += 1;
@@ -722,6 +777,7 @@ export async function dispatchTick(
    * eligibility, no scope and no fire slot. A registered fleet with nothing
    * routable waits; it never falls back.
    */
+  enterStage('countRoutines');
   const registryEmpty =
     snapshot.candidates.length === 0 &&
     snapshot.missingSecrets.length === 0 &&
@@ -736,6 +792,7 @@ export async function dispatchTick(
   const config = fireConfig();
 
   for (let sent = 0; sent < burst; sent += 1) {
+    enterStage('claimDispatchIntent');
     const intent = await claimDispatchIntent();
     if (!intent) break;
 
@@ -743,6 +800,7 @@ export async function dispatchTick(
     // pass ran at the top of this tick, but a worker may have taken the bin in
     // the milliseconds since, and an activation for a bin somebody already
     // holds is a wasted one.
+    enterStage('routeIntent', intent.id);
     const bin = await getBin(intent.binId);
     /*
      * A bin still READY at the intent's generation that is only waiting — its fire backoff has not ended, or a goal
@@ -1085,7 +1143,9 @@ export async function dispatchTick(
       });
     }
 
+    enterStage('fireRoutine', intent.id);
     const outcome = await fireRoutine(target ? { target } : {});
+    enterStage('recordFireOutcome', intent.id);
     if (outcome.ok) {
       await markDispatchSent(intent.id, {
         routineRef: outcome.routineId,
@@ -1277,26 +1337,39 @@ let currentSettled = true;
  */
 export const DISPATCH_TICK_STUCK_MS = 5 * 60_000;
 export const DISPATCH_TICK_ABANDON_MS = 20 * 60_000;
+let stuckMs = DISPATCH_TICK_STUCK_MS;
+let abandonMs = DISPATCH_TICK_ABANDON_MS;
+
+/** Tests: shorten (or restore, with no arguments) the stall and abandonment thresholds. */
+export function setDispatchTickThresholdsForTests(stuck: number = DISPATCH_TICK_STUCK_MS, abandon: number = DISPATCH_TICK_ABANDON_MS): void {
+  stuckMs = stuck;
+  abandonMs = abandon;
+}
 
 function noteStuckTick(): void {
   if (!running || runningSince === 0) return;
   const held = Date.now() - runningSince;
-  if (held >= DISPATCH_TICK_STUCK_MS && stuckRecordedFor !== runningSince) {
+  const stage = heldDispatchStage();
+  const where = describeStage(stage);
+  const measures = { heldMs: held, stage: stage?.name ?? null, stageDetail: stage?.detail ?? null, stageHeldMs: stage?.heldMs ?? null };
+  if (held >= stuckMs && stuckRecordedFor !== runningSince) {
     stuckRecordedFor = runningSince;
     void recordBinEvent({
       eventType: 'DISPATCH_TICK_STUCK',
       outcome: 'STALLED',
-      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled`,
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} has not settled; it is held ${where}`,
+      measures,
     }).catch(() => undefined);
-    reportTickDefect('dispatch_tick_stuck', `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling.`);
+    reportTickDefect('dispatch_tick_stuck', `A dispatch tick has held the loop ${Math.round(held / 60_000)} min without settling, held ${where}.`);
   }
-  if (held >= DISPATCH_TICK_ABANDON_MS) {
+  if (held >= abandonMs) {
     void recordBinEvent({
       eventType: 'DISPATCH_TICK_ABANDONED',
       outcome: 'ABANDONED',
-      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min; the next tick starts`,
+      reason: `a dispatch tick started ${new Date(runningSince).toISOString()} held the loop ${Math.round(held / 60_000)} min, held ${where}; the next tick starts`,
+      measures,
     }).catch(() => undefined);
-    reportTickDefect('dispatch_tick_abandoned', `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned.`);
+    reportTickDefect('dispatch_tick_abandoned', `A dispatch tick held the loop ${Math.round(held / 60_000)} min without settling and was abandoned, held ${where}.`);
     running = false;
   }
 }
@@ -1367,7 +1440,9 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
     runningSince = Date.now();
     currentSettled = false;
     let failed = false;
-    const tick: Promise<unknown> = withActivity('dispatch:tick', () => dispatchTick())
+    // This tick's own stage record: only it writes there, so a tick abandoned earlier that wakes cannot misname this one.
+    const stage: TickStageHolder = { stage: { name: 'start', detail: null, since: runningSince } };
+    const tick: Promise<unknown> = tickStageStore.run(stage, () => withActivity('dispatch:tick', () => dispatchTick()))
       .catch(async (error: unknown) => {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
@@ -1384,6 +1459,7 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
         superviseCoordinatorFromDispatch();
       });
     current = tick;
+    currentStage = stage;
   }, Math.max(1_000, intervalMs));
   timer.unref?.();
 }
