@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { request } from 'node:http';
-import { carriesSecret, extractVerdict, STRICT_SCHEMA } from './merge-judge.mjs';
+import { carriesSecret, extractVerdict, reviewFor, STRICT_SCHEMA } from './merge-judge.mjs';
 
 const apiKey = process.env.CODEX_API_KEY?.trim();
 const modelsToken = process.env.GITHUB_MODELS_TOKEN?.trim();
@@ -9,6 +9,21 @@ const localOnly = process.argv.includes('--local');
 const githubOnly = process.argv.includes('--github-only');
 const openaiOnly = process.argv.includes('--openai-only');
 const format = { name: 'merge_judge_verdict', strict: true, schema: STRICT_SCHEMA };
+const localEndpoint = 'http://127.0.0.1:18791/v1/chat/completions';
+const localModel = 'qwen2.5-coder-7b';
+
+function checkLocalScope() {
+  const patch = readFileSync('case/diff.patch', 'utf8');
+  if (existsSync('case/truncated.txt') || !patch.startsWith('diff --git ')) {
+    throw new Error('Keyless review requires a complete diff.');
+  }
+  const deletesCheck = /^-(?!--).*\b(?:expect|assert|it|test)(?:\.[a-zA-Z]+)?\s*\(/m;
+  const changesTests = patch.split(/(?=^diff --git )/m)
+    .some((file) => /^--- a\/tests\//m.test(file) && (deletesCheck.test(file) || /^deleted file mode /m.test(file)));
+  if (changesTests) {
+    throw new Error('Keyless review is unavailable for changes that remove test cases or assertions. No local verdict was produced.');
+  }
+}
 
 async function infer(url, token, payload, provider) {
   const response = await fetch(url, {
@@ -86,6 +101,13 @@ async function chatVerdict(url, token, model, instructions, input, provider) {
   return verdictFrom(answer.message.content);
 }
 
+async function localReview(instructions, input) {
+  const verdict = JSON.parse(await chatVerdict(localEndpoint, undefined, localModel, instructions, input, 'Local model'));
+  // Count the same blocking findings the production reviewer would count.
+  if (reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES') verdict.verdict = 'REQUEST_CHANGES';
+  return verdict;
+}
+
 function githubModels(instructions, input) {
   return chatVerdict('https://models.github.ai/inference/chat/completions', modelsToken,
     'openai/gpt-4.1', instructions, input, 'GitHub Models');
@@ -127,13 +149,13 @@ async function judge() {
   };
   const instructions = readFileSync('trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md', 'utf8');
   // Qwen's chat control markers begin with '<'. Escape the marker in PR data while preserving the JSON string value.
-  const input = JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const encodeEvidence = (evidence) => JSON.stringify(evidence).replaceAll('<', '\\u003c');
+  const input = encodeEvidence(evidence);
   if (localOnly) {
     try {
-      const verdict = await chatVerdict('http://127.0.0.1:18791/v1/chat/completions', undefined,
-        'qwen2.5-coder-7b', instructions, input, 'Local model');
+      const verdict = await localReview(instructions, input);
       console.error('Judge backend: local Qwen2.5-Coder-7B');
-      return verdict;
+      return JSON.stringify(verdict);
     } catch (error) {
       const diagnostic = /^Local model returned HTTP \d{3}(?: with a non-JSON response)?\.$/.exec(error.message)?.[0];
       throw new Error(diagnostic ?? 'The local model did not return a usable verdict.');
@@ -162,7 +184,9 @@ async function judge() {
   }
 }
 
-if (probe) {
+if (process.argv.includes('--check-local-scope')) {
+  checkLocalScope();
+} else if (probe) {
   if (!modelsToken) throw new Error('The probe requires an Actions token with models: read.');
   const verdict = await githubModels('Return a REQUEST_CHANGES verdict with a blocking finding for an empty patch.', 'Synthetic fixture: empty patch.')
     .catch((error) => {

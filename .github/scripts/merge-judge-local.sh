@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Decline excluded cases before starting the model or downloading artifacts.
+env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope
+
 # Download only the pinned public artifacts. Neither the server nor its client receives repository credentials.
 runner=$(mktemp -d)
 server_pid=''

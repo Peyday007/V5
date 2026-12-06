@@ -512,9 +512,16 @@ describe('owner, 2026-12-06: registration names no provider — the same rules f
     expect(judgeStep).not.toMatch(/CLAUDE_CODE_OAUTH_TOKEN|OWNER_SOURCE_TOKEN_/);
     expect(judgeStep).toContain('set -euo pipefail');
     expect(judgeStep).toContain('node trusted/scripts/merge-judge-openai.mjs --github-only > case/verdict.json.tmp');
-    expect(judgeStep).not.toContain('merge-judge-local.sh');
+    const localFallback = 'env -u CODEX_API_KEY -u GITHUB_MODELS_TOKEN bash trusted/.github/scripts/merge-judge-local.sh > case/verdict.json.tmp';
+    expect(judgeStep).toContain(localFallback);
     expect(wf.split('  probe-models:')[1]!.split('  plan:')[0]).toContain('env -u GH_TOKEN bash .github/scripts/merge-judge-local.sh');
-    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    expect(judgeStep.indexOf('--github-only')).toBeLessThan(judgeStep.indexOf(localFallback));
+    expect(judgeStep.indexOf(localFallback)).toBeLessThan(judgeStep.indexOf('--openai-only'));
+    const localBackend = fs.readFileSync('scripts/merge-judge-openai.mjs', 'utf8');
+    const launcher = fs.readFileSync('.github/scripts/merge-judge-local.sh', 'utf8');
+    expect(launcher).toContain('env -i PATH="$PATH" node trusted/scripts/merge-judge-openai.mjs --check-local-scope');
+    expect(launcher.indexOf('--check-local-scope')).toBeLessThan(launcher.indexOf('llama-server'));
+    expect(localBackend).toContain("reviewFor(verdict, [], 'success').event === 'REQUEST_CHANGES'");
     expect(protectedFiles(OWNERS, ['.github/scripts/merge-judge-local.sh'], checkoutReader('.', '.'))).toEqual(['.github/scripts/merge-judge-local.sh']);
     expect(judgeStep).toContain('mv case/verdict.json.tmp case/verdict.json');
     expect(reviewFor({ verdict: 'APPROVE', summary: 's', findings: [] }, [], 'failure').event).toBe('COMMENT');
