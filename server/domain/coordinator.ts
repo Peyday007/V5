@@ -33,7 +33,7 @@ export const OBJECTIVE_TITLE: Record<ObjectiveClass, string> = {
  * instruction team registering its intent is picked up without a change here.
  */
 export function objectiveClassOf(intentId: string): ObjectiveClass | null {
-  if (intentId === 'INT-PLANNING-SYSTEM' || intentId === 'INT-PLANNER-READINESS') return 'PLANNING_SYSTEM';
+  if (intentId === 'INT-PLANNING-SYSTEM' || intentId === 'INT-PLANNER-READINESS' || intentId === 'INT-PLANNING-LOOP') return 'PLANNING_SYSTEM';
   if (/^INT-RESEARCH/.test(intentId) || /^INT-.*(DISCOVERY|MONEY-FINDING)/.test(intentId)) return 'RESEARCH_SYSTEM';
   if (intentId === 'INT-INSTRUCTION-FIDELITY' || intentId === 'INT-INSTRUCTION-REFEREE' || /^INT-COORDINAT/.test(intentId) || /^INT-SCHEDUL/.test(intentId)) return 'SUPPORT_INFRASTRUCTURE';
   // A money goal's own probability bar is a commercial goal's term, never a glass ball's (INT-FINANCIAL-90 says so itself).

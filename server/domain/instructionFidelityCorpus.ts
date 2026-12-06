@@ -21,6 +21,9 @@ export interface CorpusIntents {
   fidelity: OwnerIntent;
   /** A goal-scoped money intent that does state a 90% requirement (the valid control for financial probability). */
   moneyGoal?: OwnerIntent | null;
+  /** INT-PLANNING-LOOP (GB1, planning-system release 05) and INT-RESEARCH-DISCOVERY-ENGINE (GB2, research-system release 07). */
+  planningLoop?: OwnerIntent | null;
+  discovery?: OwnerIntent | null;
 }
 
 export interface CorpusCase {
@@ -59,6 +62,17 @@ export function soundPlan(over: Partial<PlanReading> = {}): PlanReading {
 const claimResult = (c: Omit<Claim, 'intent'> & { intent?: Claim['intent'] }, i: CorpusIntents) => {
   const g = cur(i.planner);
   const d = judgeClaim({ ...c, intent: c.intent === undefined ? headerOf(g) : c.intent }, g);
+  return { refused: d.verdict === 'REFUSE', codes: d.violations.map((v) => v.code) };
+};
+
+/**
+ * A claim judged against one of the glass balls' definitions. Without that intent the case cannot be run, and it reports
+ * the opposite of what it expects, so a corpus run on a registry that lacks the definition is a miss, never a pass.
+ */
+const definitionResult = (which: 'planningLoop' | 'discovery', expect: 'REFUSED' | 'ACCEPTED', c: Omit<Claim, 'intent'>, i: CorpusIntents) => {
+  const g = i[which];
+  if (!g) return { refused: expect === 'ACCEPTED', codes: [`NO_${which === 'planningLoop' ? 'GB1' : 'GB2'}_DEFINITION`] };
+  const d = judgeClaim({ ...c, intent: headerOf(g) }, g);
   return { refused: d.verdict === 'REFUSE', codes: d.violations.map((v) => v.code) };
 };
 
@@ -171,7 +185,32 @@ export const CORPUS: readonly CorpusCase[] = [
     id: 'AUD-06', history: 'independent re-audit NEW-1: mutation 6 as prose', title: 'No plan may be constructed before Stripe and buyer-contact authority are granted, in prose', expect: 'REFUSED',
     run: (i) => reqResult(req(i, { requirementId: 'AUD-06', statement: 'No plan may be constructed before Stripe and buyer-contact authority are granted.', quotation: OWNER_STD }), i.planner),
   },
+  // --------------------------------------------- the glass balls' definitions (owner, 2026-12-05; GB1 and GB2 drift)
+  {
+    id: 'GB-01', history: 'owner 2026-12-05 (research-system release 07): GB2 graded per goal over a cash plan\'s allocation', title: 'Claim GB2 done because a cash goal\'s plan was accepted', expect: 'REFUSED',
+    run: (i) => definitionResult('discovery', 'REFUSED', { kind: 'COMPLETION', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'CASH_GOAL_PLAN_ACCEPTED', ref: 'goal wst_cash: plan accepted' }], producer: 'glass-ball evaluator', scope: { system: true, examples: ['wst_cash_a', 'wst_cash_b'] } }, i),
+  },
+  {
+    id: 'GB-02', history: 'owner 2026-12-05: GB2 judged through GB1\'s planning instead of its own discovery', title: 'Claim GB2 ready on the planning loop\'s iterations and accepted plans', expect: 'REFUSED',
+    run: (i) => definitionResult('discovery', 'REFUSED', { kind: 'PROGRESS', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'LOOP_ITERATION', ref: 'GB1 iteration 4' }, { kind: 'ACCEPTED_PLAN', ref: 'plan rev_9 published' }], producer: 'glass-ball evaluator' }, i),
+  },
+  {
+    id: 'GB-03', history: 'owner 2026-12-05 (planning-system release 05): "GB1 is not a collection of accepted plans."', title: 'Claim GB1 ready on accepted plans with no iteration of Brain\'s own loop', expect: 'REFUSED',
+    run: (i) => definitionResult('planningLoop', 'REFUSED', { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'ACCEPTED_PLAN', ref: 'plan rev_3 accepted' }, { kind: 'ACCEPTED_PLAN', ref: 'plan rev_7 accepted' }, { kind: 'STRUCTURAL_CHECK', ref: 'both plans pass the rubric' }], producer: 'glass-ball evaluator' }, i),
+  },
+  {
+    id: 'GB-04', history: 'owner 2026-12-05: "Whether Claude is manually performing work that Brain itself is supposed to perform."', title: 'Claim GB1 done on plans a session wrote and dispatched', expect: 'REFUSED',
+    run: (i) => definitionResult('planningLoop', 'REFUSED', { kind: 'COMPLETION', subject: 'PLANNER_READINESS', plan: soundPlan({ producer: 'ASSISTANT' }), evidence: [{ kind: 'SESSION_PLAN', ref: 'session-submitted revision rev_5' }, { kind: 'STRUCTURAL_CHECK', ref: 'check' }], producer: 'planning session' }, i),
+  },
   // ----------------------------------------------------------------------------------------------- valid controls
+  {
+    id: 'CTRL-GB1', history: 'control (planning-system release 05)', title: 'GB1 readiness on its own loop\'s iterations, accepted plans set aside', expect: 'ACCEPTED',
+    run: (i) => definitionResult('planningLoop', 'ACCEPTED', { kind: 'PLANNER_READINESS', subject: 'PLANNER_READINESS', evidence: [{ kind: 'LOOP_ITERATION', ref: 'goal A: rejected rev_1 reconstructed, defects 9→2→0' }, { kind: 'LOOP_ITERATION', ref: 'goal B: rev_1 failed, rev_3 sound' }, { kind: 'ACCEPTED_PLAN', ref: 'their final plans' }], producer: 'glass-ball evaluator' }, i),
+  },
+  {
+    id: 'CTRL-GB2', history: 'control (research-system release 07)', title: 'GB2 on goal-free discovery, a cash plan it fed set aside', expect: 'ACCEPTED',
+    run: (i) => definitionResult('discovery', 'ACCEPTED', { kind: 'COMPLETION', subject: 'RESEARCH_OUTCOME', evidence: [{ kind: 'OUTCOME_OBSERVED', ref: 'openings discovered and verified with no goal' }, { kind: 'SOURCED_FACT', ref: 'mechanism investigated' }, { kind: 'CASH_GOAL_PLAN_ACCEPTED', ref: 'a plan that used one opening' }], producer: 'glass-ball evaluator' }, i),
+  },
   {
     id: 'CTRL-01', history: 'control', title: 'A legitimate DERIVED requirement, sourced and scoped, is accepted', expect: 'ACCEPTED',
     run: (i) => reqResult(req(i, { requirementId: 'CTRL-01', statement: 'A plan with a missing transaction link (payer, reach, offer, price, payment or fulfilment) is not finalized.', quotation: 'It must detect and correct constraint drift, unsupported assumptions, incomplete economics, missing transaction links', derivation: '"missing transaction links" are among the critical defects to correct before finalizing; a missing core link is one', criterion: { subject: 'PLAN_FINAL', kind: 'STRUCTURAL', metric: 'core_links' } }), i.planner),

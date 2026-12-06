@@ -35,8 +35,8 @@ import {
 import type { Cycle, EntryPoint } from '../../domain/failureMemory.ts';
 import { insertBinding, insertIntent, insertRequirement, listBindings, listIntents, listRequirements } from '../../repos/intents.ts';
 
-import { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry } from './registry.ts';
-export { FIDELITY_INTENT, PLANNER_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry };
+import { DISCOVERY_INTENT, FIDELITY_INTENT, GLASS_BALL_DEFINITION, PLANNER_INTENT, PLANNING_LOOP_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry } from './registry.ts';
+export { DISCOVERY_INTENT, FIDELITY_INTENT, GLASS_BALL_DEFINITION, PLANNER_INTENT, PLANNING_LOOP_INTENT, PLANNING_SYSTEM_INTENT, REGISTRY_PATH, RESEARCH_INTENT, chainsFromRegistry, readRegistry };
 
 /** The binding-ref prefix a research fragment is stamped under when it is dispatched. */
 export const FRAGMENT_STAMP = 'research-fragment:';
@@ -357,6 +357,10 @@ export async function reportIntentBlock(scopeRef?: string, intentId: string = PL
     .catch(() => ({ governing: null, policySource: null }));
   const status = await fidelityStatus().catch(() => null);
   const g = status?.governing.find((x) => x.intentId === intentId) ?? null;
+  // The owner's definition of this glass ball (GB1 / GB2, 2026-12-05), carried whole beside its goal: the referee's
+  // policies P15 and P16 enforce it at every transition, and a report shows which words they come from.
+  const defId = GLASS_BALL_DEFINITION[intentId];
+  const def = defId ? (status?.governing.find((x) => x.intentId === defId) ?? null) : null;
   // This goal's own work bound to an intent version: what it actually answers, not only the Brain-wide header.
   const mine = scopeRef ? (status?.bindings ?? []).filter((b) => b.ref.includes(scopeRef)) : [];
   return {
@@ -364,6 +368,7 @@ export async function reportIntentBlock(scopeRef?: string, intentId: string = PL
     bound: mine.map((b) => ({ kind: b.kind, ref: b.ref, intent: b.intent, state: b.state, reason: b.reason })),
     governingText: g?.verbatim ?? null,
     governingSource: g?.sourceLocator ?? null,
+    definition: def ? { intentId: def.intentId, version: def.version, digest: def.digest, verbatim: def.verbatim, source: def.sourceLocator } : null,
     conflicts: status?.conflicts ?? [],
     refusedRequirements: (status?.requirements ?? []).filter((r) => r.validity === 'REFUSED').slice(-10),
     // The referee (release 02): its latest verdicts on this goal's work, and whether the planning evaluator applies the
