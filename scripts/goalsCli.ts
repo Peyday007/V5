@@ -1195,7 +1195,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
   const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= now.toISOString();
 
-  const standing = { rounds: new Map<string, number>(), openings: 0 };
+  const standing = { rounds: new Map<string, number>(), openings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
   const sectors = new Map<string, number>();
   const countries = new Map<string, number>();
   const mechanisms = new Map<string, number>();
@@ -1221,7 +1221,14 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     if (kernelRounds.length + lensRounds.length + opportunities.length + nodes.length === 0) continue;
 
     // X1: rounds and openings with no sprint behind them.
-    for (const round of kernelRounds) if (round.cashModeId === null && inWindow(round.openedAt)) bump(standing.rounds, round.purpose);
+    for (const round of kernelRounds) {
+      if (round.cashModeId !== null) continue;
+      if (inWindow(round.openedAt)) bump(standing.rounds, round.purpose);
+      if (round.purpose === 'SCAN' && round.round >= 2 && round.state === 'HARVESTED' && inWindow(round.harvestedAt)) {
+        standing.followupsHarvested += 1;
+        if (round.found > 0) standing.followupsWithOpenings += 1;
+      }
+    }
     const fresh = opportunities.filter((one) => inWindow(one.createdAt));
     standing.openings += fresh.filter((one) => one.cashModeId === null).length;
 
@@ -1363,7 +1370,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${now.toISOString()}`,
     `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint`,
     `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}]`,
-    `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked reached round 2 or later (${pct(subjects.deepened, subjects.asked)}); ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
+    `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
     `X4 verification: ${verified} of ${openings} opening(s) have payer, price and fulfiller resting on evidence (${pct(verified, openings)}); contradictions opened ${opened}, resolved ${resolved}`,
     `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,
     `X6 pricing: ${priced.totals} opening(s) priced from a total or census figure; ${priced.costOverPrice} with cost at or above price`,

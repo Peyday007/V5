@@ -254,6 +254,11 @@ describe('progressive deepening', () => {
     expect(round2!.question).toContain('(KE)');
     // The idea Russell launches carries the same words.
     expect((await getCandidate(round2!.candidateId))!.statement).toContain(gaps[0]);
+    const deepening = async () => (await inventoryLines()).find((line) => line.startsWith('X3 '));
+    expect(await deepening()).toMatch(/had a round 2 or later opened .* 0 standing follow-up scan\(s\) harvested in the window, 0 yielding an opening/);
+    await answer(round2!.candidateId, { unresolved: gaps });
+    await runIndustryKernel(projectId);
+    expect(await deepening()).toContain('1 standing follow-up scan(s) harvested in the window, 0 yielding an opening');
   });
 
   it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
