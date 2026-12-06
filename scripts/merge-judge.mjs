@@ -9,8 +9,10 @@
  *                                             intent registry unless the change is a verified owner-instruction
  *                                             registration)
  *   owner-events <files.txt> <base-dir> <head-dir> <owner-source-dir>
- *                                             read, from the authenticated source, the owner messages a registration
- *                                             claims (token in OWNER_SOURCE_TOKEN); writes what it read, never fails
+ *                                             read, from each provider through its adapter, the owner messages a
+ *                                             registration claims (credentials in OWNER_SOURCE_TOKEN_<PROVIDER>);
+ *                                             records each answer, never fails
+ *   schema [strict]                           (strict: the form some model runners require)
  *   owner-registration <files.txt> <base-dir> <head-dir> <owner-source-dir>
  *                                             the verdict on an owner-instruction registration, for the judge's case
  *   schema                                    the JSON schema the judge's answer must satisfy
@@ -22,6 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 /** CODEOWNERS patterns are gitignore-style: anchored with a leading slash, a trailing slash means a directory. */
 export function patternToRegExp(pattern) {
@@ -101,6 +104,15 @@ export function protectedFiles(codeowners, files, read = null, registrationVerif
     if (!f) return false;
     if (OVERSIGHT_CORE.some((re) => re.test(f))) return true;
     if (f === REGISTRY) return registrationVerified !== true;
+    // Owner-message adapters are data. Anything else in their directory, an adapter the judge cannot read, and one
+    // that leaves the limits a program can check (an unlisted provider or host, a credential header, no mark of the
+    // provider's own) are the owner's. A sound one falls to CODEOWNERS, which names the judge for a new provider.
+    if (f.startsWith(`${ADAPTER_DIR}/`)) {
+      if (!f.endsWith('.json') || !read) return true;
+      const adapter = ADAPTER_FILE.exec(f);
+      const head = adapter ? read('head', f) : null;
+      if (adapter && head !== null && adapterProblems(parse(head), adapter[1]).length) return true;
+    }
     if (isWorkflow(f) && (!read || workflowHoldsCredentials(read('base', f)) || workflowHoldsCredentials(read('head', f)))) return true;
     let last = null;
     for (const r of rules) if (r.re.test(f)) last = r;
@@ -130,27 +142,39 @@ export function checkoutReader(baseDir, headDir) {
 //
 // A registration is a change that only appends owner-intent versions to the registry, each quoting a preserved owner
 // release file. The registry stays the owner's to review unless every appended version rests on a message this
-// workflow read itself from the source the implementing agent does not write: the Claude Code session transcript held
-// on Anthropic's servers, where a message a person typed in a client carries marks the session's own machine does not
-// put on what it writes. The release file's `.source.json` only says where to look. Nothing the pull request contains
-// is evidence of who wrote the words.
+// workflow read itself from a source the implementing agent does not write: the record the owner's assistant provider
+// keeps of the conversation on its own servers, where a message a person typed in a client carries marks the session's
+// own machine does not put on what it writes. The release file's `.source.json` only says where to look. Nothing the
+// pull request contains is evidence of who wrote the words.
+//
+// Owner, 2026-12-06 (release-05.md): "across Claude and Codex, without requiring Claude to remain available … Do not
+// require another owner approval to add support for Codex later." So the rules below name no provider. A provider is
+// an adapter: data that says how to ask that provider for the message and which of its marks prove a person typed it.
 
 export const REGISTRY = 'objectives/intents/registry.json';
 const RELEASE_FILE = /^objectives\/programs\/[a-z0-9-]+\/release-\d+\.md$/;
 const SOURCE_FILE = /^objectives\/programs\/[a-z0-9-]+\/release-\d+\.source\.json$/;
 export const sourceFileOf = (release) => release.replace(/\.md$/, '.source.json');
-const SESSION_ID = /^session_[A-Za-z0-9]{10,64}$/;
-const EVENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * The clients a person types in, as the server names them on a message (`client_platform`) and on a session
- * (`origin`). Only what has been observed on the owner's own messages is listed (2026-12-06: `ios`); a session started
- * by another session reads `claude_code_mcp_seed` and carries `parent_session_id`. Adding a value is the owner's change.
+ * The providers an owner's message may be read from, and the only hosts each one's credential is ever sent to. These
+ * are each vendor's own API host. `openai` is listed so that a reader for messages typed in Codex can be added as an
+ * adapter the judge reviews, with no change to this file. Changing this list is the owner's.
  */
-export const HUMAN_CLIENTS = ['ios'];
+export const PROVIDER_HOSTS = { anthropic: ['api.anthropic.com'], openai: ['api.openai.com'] };
 
-/** Marks only the session's own machine, a hook, a tool or another session puts on an event. Any of them refuses. */
-const MACHINE_MARKS = ['isSynthetic', 'isReplay', 'isMeta', 'isCompactSummary', 'parent_tool_use_id', 'agent_id', 'subagent_type', 'tool_use_result', 'tool_result_meta', 'local_command_run', 'inbound_origin', 'session_id', 'timestamp', 'task_id'];
+/**
+ * Adapters are data, one file per provider: which requests return the conversation and the message, and which marks
+ * of the provider's own record prove a person typed it. This file interprets them; no adapter is code, so the judge's
+ * workflow still runs nothing a pull request delegated. A new adapter is the judge's to review under the brief's
+ * rules; one that breaks a rule a program can check (`adapterProblems`) is the owner's whatever CODEOWNERS says.
+ */
+export const ADAPTER_DIR = 'scripts/owner-sources';
+const ADAPTER_FILE = /^scripts\/owner-sources\/([a-z][a-z0-9]{1,30})\.json$/;
+const PROVIDER = /^[a-z][a-z0-9]{1,30}$/;
+const SAFE_ID = /^[A-Za-z0-9_-]{6,128}$/;
+/** The environment variable the workflow puts a provider's credential in. Absent or empty: nothing is read. */
+export const tokenVariable = (provider) => `OWNER_SOURCE_TOKEN_${String(provider).toUpperCase()}`;
 
 const sha256 = (s) => createHash('sha256').update(s).digest('hex');
 /** The same canonical form `server/domain/instructionFidelity.ts` digests (tests/mergeJudge.test.ts holds them equal). */
@@ -166,7 +190,7 @@ export function intentDigest(i) {
 const parse = (text) => {
   try { return text == null ? null : JSON.parse(text); } catch { return null; }
 };
-/** The first value of `key` anywhere in a JSON value, or undefined. Events arrive wrapped differently by each reader. */
+/** The first value of `key` anywhere in a JSON value, or undefined. A record arrives wrapped differently by each reader. */
 function find(value, key) {
   if (!value || typeof value !== 'object') return undefined;
   if (!Array.isArray(value) && Object.prototype.hasOwnProperty.call(value, key)) return value[key];
@@ -178,35 +202,95 @@ function find(value, key) {
 }
 const present = (v) => v !== undefined && v !== null && v !== false;
 const comparable = (text) => String(text).replace(/\r\n/g, '\n').replace(/\s+$/, '');
+const text = (v) => typeof v === 'string' && v.length > 0;
 
 /**
- * Why an event is not a message a person typed in a client, or [] when it is. `event` is one transcript event and
- * `session` its session, both as the authenticated source returned them.
+ * What is wrong with an adapter, as far as a program can tell; [] when nothing is. These are the limits no adapter
+ * may leave, whoever reviewed it: an owner-listed provider and host, no header that carries a credential, requests
+ * built only from the claimed ids, and at least one mark of the provider's own (never the message's text) that a
+ * typed message must carry. Whether a mark really is the provider's own is the judge's to settle (the brief).
  */
-export function notAHumanMessage(event, session, claim) {
-  if (!event || typeof event !== 'object') return ['the event was not read from the authenticated source'];
-  if (!session || typeof session !== 'object') return ['the session was not read from the authenticated source'];
-  const why = [];
-  for (const kind of ['assistant', 'system', 'control_request', 'control_response', 'result', 'tool_progress']) if (present(event[kind])) why.push(`it is a ${kind} event`);
-  if (!present(event.user) && event.type !== 'user') why.push('it is not a user event');
-  if (find(event, 'uuid') !== claim.eventUuid) why.push('its id is not the one claimed');
-  const message = find(event, 'message');
-  if (!message || message.role !== 'user') why.push('its role is not user');
-  if (typeof message?.content !== 'string') why.push('its content is not plain typed text');
-  for (const mark of MACHINE_MARKS) if (present(find(event, mark))) why.push(`it carries ${mark}, which a typed message does not`);
-  if (!HUMAN_CLIENTS.includes(find(event, 'client_platform'))) why.push('it carries no client a person types in');
-  if (!Number.isFinite(find(event, 'server_received_wall_ms'))) why.push('the server did not record receiving it from a client');
-  if (find(session, 'id') !== claim.sessionId) why.push('the session read is not the one claimed');
-  if (!HUMAN_CLIENTS.includes(find(session, 'origin'))) why.push('its session was not started by a person in a client');
-  if (present(find(session, 'parent_session_id'))) why.push('its session was started by another session');
-  return why;
+export function adapterProblems(spec, provider) {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return ['it is not an adapter description'];
+  if (!Object.prototype.hasOwnProperty.call(PROVIDER_HOSTS, provider)) return [`${provider} is not a provider the owner listed`];
+  const problems = [];
+  const keys = (v) => Array.isArray(v) && v.every(text);
+  const marks = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every((x) => x === 'number' || (Array.isArray(x) && x.length > 0 && x.every(text)));
+  const route = (t, needs) => text(t) && t.startsWith('/') && !t.startsWith('//') && !/[\s\\@#]|\.\./.test(t) && !/[{}]/.test(t.replace(/\{(conversation|message|preceding)\}/g, '')) && t.includes(needs);
+  if (spec.provider !== provider) problems.push('its provider is not its file name');
+  if (!PROVIDER_HOSTS[provider].includes(spec.host)) problems.push(`its host is not one the owner listed for ${provider}`);
+  const headers = spec.headers ?? {};
+  if (typeof headers !== 'object' || Array.isArray(headers) || Object.entries(headers).some(([k, v]) => !/^[a-z][a-z0-9-]*$/.test(k) || ['authorization', 'proxy-authorization', 'cookie', 'host'].includes(k) || typeof v !== 'string' || /[\r\n]/.test(v))) problems.push('a header is malformed, or is one only the judge sets');
+  for (const kind of ['conversation', 'message']) {
+    const pattern = spec.ids?.[kind];
+    let ok = text(pattern) && pattern.startsWith('^') && pattern.endsWith('$');
+    if (ok) try { new RegExp(pattern); } catch { ok = false; }
+    if (!ok) problems.push(`its ${kind} id pattern is missing or not anchored`);
+  }
+  const c = spec.conversation;
+  const m = spec.message;
+  if (!c || typeof c !== 'object' || !route(c.path, '{conversation}') || !text(c.idKey) || !marks(c.require ?? {}) || !keys(c.forbid ?? [])) problems.push('its conversation request or marks are malformed');
+  if (!m || typeof m !== 'object' || !Array.isArray(m.paths) || !m.paths.length || !m.paths.every((p) => route(p, '{conversation}')) || !text(m.idKey) || !text(m.textKey) || !marks(m.require) || !keys(m.forbid ?? []) || (m.listKey !== undefined && !text(m.listKey))) problems.push('its message request or marks are malformed');
+  else {
+    if (Object.keys(m.require).includes(m.textKey)) problems.push('it reads proof from the message\'s own text');
+    if (!Object.keys(m.require).some((k) => k !== m.textKey && k !== m.idKey && k !== 'role')) problems.push('it names no mark of the provider\'s own record that a typed message must carry');
+  }
+  return problems;
 }
 
-/** What a release file's `.source.json` claims, or null when it is absent or names nothing readable. */
-export function sourceClaim(text) {
-  const c = parse(text);
-  if (!c || c.kind !== 'claude-code-session-event' || !SESSION_ID.test(String(c.sessionId)) || !EVENT_UUID.test(String(c.eventUuid))) return null;
-  return { sessionId: c.sessionId, eventUuid: c.eventUuid, precedingEventUuid: EVENT_UUID.test(String(c.precedingEventUuid)) ? c.precedingEventUuid : null };
+/** The adapters beside this script — the canonical branch's, since the workflow runs this file from its trusted checkout. */
+export function loadAdapters(dir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'owner-sources')) {
+  const adapters = {};
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return adapters; }
+  for (const name of names) {
+    const hit = ADAPTER_FILE.exec(`${ADAPTER_DIR}/${name}`);
+    if (!hit) continue;
+    let spec = null;
+    try { spec = parse(fs.readFileSync(path.join(dir, name), 'utf8')); } catch { /* unreadable: no adapter */ }
+    if (adapterProblems(spec, hit[1]).length === 0) adapters[hit[1]] = spec;
+  }
+  return adapters;
+}
+
+/**
+ * The adapter contract's answer for one claimed message: `{ provider, conversationId, messageId, text, typedByHuman,
+ * evidence }`. `typedByHuman` is true only when the conversation and the message are the ones claimed and carry every
+ * mark the adapter requires and none it forbids; `text` is then the message, and otherwise null.
+ */
+export function evaluateMessage(spec, conversation, message, claim) {
+  const why = [];
+  const check = (record, rule, what) => {
+    for (const [k, allowed] of Object.entries(rule.require ?? {})) {
+      const v = find(record, k);
+      if (allowed === 'number' ? !Number.isFinite(v) : !allowed.includes(v)) why.push(`the ${what} does not carry ${k} as a typed message's does`);
+    }
+    for (const k of rule.forbid ?? []) if (present(find(record, k))) why.push(`the ${what} carries ${k}, which a typed message's does not`);
+  };
+  if (!conversation || typeof conversation !== 'object') why.push('the conversation was not read from the provider');
+  else {
+    if (find(conversation, spec.conversation.idKey) !== claim.conversationId) why.push('the conversation read is not the one claimed');
+    check(conversation, spec.conversation, 'conversation');
+  }
+  let typed = null;
+  if (!message || typeof message !== 'object') why.push('the message was not read from the provider');
+  else {
+    if (find(message, spec.message.idKey) !== claim.messageId) why.push('the message read is not the one claimed');
+    check(message, spec.message, 'message');
+    typed = find(message, spec.message.textKey);
+    if (typeof typed !== 'string' || !typed.trim()) why.push('its content is not plain typed text');
+  }
+  const proven = why.length === 0;
+  const evidence = proven ? [`read from ${spec.host}`, ...Object.keys(spec.message.require).map((k) => `message ${k}=${JSON.stringify(find(message, k))}`), ...Object.keys(spec.conversation.require ?? {}).map((k) => `conversation ${k}=${JSON.stringify(find(conversation, k))}`)] : why;
+  return { provider: spec.provider, conversationId: claim.conversationId, messageId: claim.messageId, text: proven ? typed : null, typedByHuman: proven, evidence };
+}
+
+/** What a release file's `.source.json` claims, or null when it is absent or names nothing that can be looked up. */
+export function sourceClaim(recordText) {
+  const c = parse(recordText);
+  const id = (v) => typeof v === 'string' && SAFE_ID.test(v);
+  if (!c || typeof c !== 'object' || typeof c.provider !== 'string' || !PROVIDER.test(c.provider) || !id(c.conversationId) || !id(c.messageId)) return null;
+  return { provider: c.provider, conversationId: c.conversationId, messageId: c.messageId, precedingMessageId: id(c.precedingMessageId) ? c.precedingMessageId : null };
 }
 
 /** The versions the head registry adds to the base registry, and why it is not a pure append when it is not. */
@@ -235,11 +319,12 @@ export function addedVersions(baseText, headText) {
 }
 
 /**
- * Whether a change is the registration of owner instructions the authenticated source confirms.
+ * Whether a change is the registration of owner instructions an authenticated source confirms. Nothing here knows a
+ * provider: the rules are the same for every one.
  *
- * `read(side, file)` reads the two checkouts; `authenticated(kind, sessionId, eventUuid)` returns what the trusted
- * workflow read from the source ('session' or 'event'), or null. `applies` is false when the registry is untouched.
- * `ok` is true only when nothing was refused; every refusal names its reason.
+ * `read(side, file)` reads the two checkouts; `authenticated(claim)` returns the adapter contract's answer the trusted
+ * workflow recorded for that claim, or null. `applies` is false when the registry is untouched. `ok` is true only when
+ * nothing was refused; every refusal names its reason.
  */
 export function verifyOwnerRegistration(files, read, authenticated = () => null) {
   const changed = files.filter(Boolean);
@@ -258,7 +343,7 @@ export function verifyOwnerRegistration(files, read, authenticated = () => null)
   for (const a of added) {
     const v = a.entry && typeof a.entry === 'object' ? a.entry : {};
     const at = `${a.intentId} v${a.version}`;
-    const no = (code, text) => refusals.push(`${code}: ${at}: ${text}`);
+    const no = (code, reason) => refusals.push(`${code}: ${at}: ${reason}`);
     if (typeof v.source !== 'string' || !RELEASE_FILE.test(v.source)) { no('NOT_A_RELEASE_FILE', 'its source is not a preserved owner release file'); continue; }
     const body = read('head', v.source);
     if (body === null) { no('SOURCE_MISSING', `${v.source} does not exist`); continue; }
@@ -272,18 +357,16 @@ export function verifyOwnerRegistration(files, read, authenticated = () => null)
     // Provenance. A release file and a matching hash are what the implementing agent wrote; only the source decides.
     const claim = sourceClaim(read('head', sourceFileOf(v.source)));
     if (!claim) { no('NO_AUTHENTICATED_SOURCE', `${sourceFileOf(v.source)} names no authenticated owner message; a release file and its hash alone are not the owner's authorization`); continue; }
-    const event = authenticated('event', claim.sessionId, claim.eventUuid);
-    const session = authenticated('session', claim.sessionId, claim.eventUuid);
-    if (!event || !session) { no('SOURCE_NOT_READ', 'the judge could not read the claimed message from the authenticated source'); continue; }
-    const why = notAHumanMessage(event, session, claim);
-    if (why.length) { no('NOT_A_HUMAN_MESSAGE', why.join('; ')); continue; }
-    if (comparable(find(event, 'message').content) !== comparable(body)) { no('CONTENT_DIFFERS', `${v.source} is not the message as the owner sent it, whole and unedited`); continue; }
-    registrations.push({ intentId: a.intentId, version: a.version, supersedesVersion, source: v.source, sessionId: claim.sessionId, eventUuid: claim.eventUuid, receivedAtMs: find(event, 'server_received_wall_ms') });
+    const got = authenticated(claim);
+    if (!got || typeof got !== 'object' || got.provider !== claim.provider || got.conversationId !== claim.conversationId || got.messageId !== claim.messageId) { no('SOURCE_NOT_READ', `the judge did not read the claimed message from ${claim.provider} (no adapter for it, no credential, or no answer)`); continue; }
+    if (got.typedByHuman !== true || typeof got.text !== 'string') { no('NOT_A_HUMAN_MESSAGE', (Array.isArray(got.evidence) ? got.evidence : []).join('; ') || 'the provider\'s record does not prove a person typed it'); continue; }
+    if (comparable(got.text) !== comparable(body)) { no('CONTENT_DIFFERS', `${v.source} is not the message as the owner sent it, whole and unedited`); continue; }
+    registrations.push({ intentId: a.intentId, version: a.version, supersedesVersion, source: v.source, provider: claim.provider, conversationId: claim.conversationId, messageId: claim.messageId, evidence: got.evidence });
   }
   return { applies: true, ok: refusals.length === 0, refusals, registrations: refusals.length === 0 ? registrations : [] };
 }
 
-/** The messages a registration claims, for the reader: only well-formed ids ever reach a request. */
+/** The messages a registration claims, for the reader. */
 export function ownerClaims(files, read) {
   if (!files.includes(REGISTRY)) return [];
   const claims = new Map();
@@ -291,58 +374,105 @@ export function ownerClaims(files, read) {
     const source = a.entry?.source;
     if (typeof source !== 'string' || !RELEASE_FILE.test(source)) continue;
     const c = sourceClaim(read('head', sourceFileOf(source)));
-    if (c) claims.set(`${c.sessionId}/${c.eventUuid}`, c);
+    if (c) claims.set(`${c.provider}/${c.conversationId}/${c.messageId}`, c);
   }
   return [...claims.values()];
 }
 
-/** What the reader wrote for a claim, read back: a file per session and per event, absent when it could not be read. */
+const answerFile = (dir, c) => path.join(dir, `${c.provider}.${c.conversationId}.${c.messageId}.json`);
+
+/** What the reader recorded for a claim, read back; null when it recorded nothing. */
 export function sourceDirReader(dir) {
-  return (kind, sessionId, eventUuid) => {
-    if (!dir || !SESSION_ID.test(sessionId) || !EVENT_UUID.test(eventUuid)) return null;
-    const file = path.join(dir, kind === 'session' ? `${sessionId}.session.json` : `${sessionId}.${eventUuid}.event.json`);
-    try { return parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  return (claim) => {
+    const id = (v) => typeof v === 'string' && SAFE_ID.test(v);
+    if (!dir || !claim || typeof claim.provider !== 'string' || !PROVIDER.test(claim.provider) || !id(claim.conversationId) || !id(claim.messageId)) return null;
+    try { return parse(fs.readFileSync(answerFile(dir, claim), 'utf8')); } catch { return null; }
   };
 }
 
-/** One event out of a page of them, whatever envelope the page came in. */
-export function eventIn(page, uuid) {
+/** One message out of a page of them, whatever envelope the page came in. */
+export function messageIn(page, rule, id) {
   if (!page || typeof page !== 'object') return null;
-  const list = find(page, 'data');
+  const list = rule.listKey ? find(page, rule.listKey) : undefined;
   const items = Array.isArray(list) ? list : [page];
-  return items.find((e) => e && typeof e === 'object' && find(e, 'uuid') === uuid && present(find(e, 'message'))) ?? null;
+  return items.find((e) => e && typeof e === 'object' && find(e, rule.idKey) === id) ?? null;
 }
 
-export const OWNER_SOURCE = 'https://api.anthropic.com';
+/** Each listed provider's credential, from the workflow's environment. */
+export function tokensFrom(env) {
+  return Object.fromEntries(Object.keys(PROVIDER_HOSTS).map((p) => [p, String(env[tokenVariable(p)] ?? '').replace(/\s+/g, '')]));
+}
 
 /**
- * Read each claimed session and event from the authenticated source and write them under `dir`. It never throws and
- * never prints the token: what it could not read is simply absent, and an absent source registers nothing.
+ * Read each claimed message from its provider through that provider's adapter and record the contract's answer under
+ * `dir`. The credential is attached here, never by an adapter, and goes only to a host the owner listed for that
+ * provider, over TLS, with redirects refused. It never throws and never prints a credential: a provider with no
+ * adapter or no credential, or one that does not answer, records nothing, and nothing recorded registers nothing.
  */
-export async function readOwnerEvents(claims, dir, token, request = fetch) {
-  if (!token) return ['no token: nothing read'];
+export async function readOwnerMessages(claims, dir, tokens, request = fetch, adapters = loadAdapters()) {
   const log = [];
   fs.mkdirSync(dir, { recursive: true });
-  const get = async (url) => {
-    try {
-      const r = await request(url, { headers: { authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'ccr-byoc-2025-07-29' } });
-      log.push(`${r.status} ${url.replace(OWNER_SOURCE, '')}`);
-      return r.status === 200 ? await r.json() : null;
-    } catch (error) {
-      log.push(`failed ${url.replace(OWNER_SOURCE, '')}: ${String(error?.message ?? error).slice(0, 120)}`);
-      return null;
-    }
-  };
   for (const c of claims.slice(0, 20)) {
-    const base = `${OWNER_SOURCE}/v1/sessions/${c.sessionId}`;
-    const session = await get(base);
-    if (session) fs.writeFileSync(path.join(dir, `${c.sessionId}.session.json`), JSON.stringify(session));
-    let event = c.precedingEventUuid ? eventIn(await get(`${base}/events?after_id=${c.precedingEventUuid}&limit=20`), c.eventUuid) : null;
-    event ??= eventIn(await get(`${base}/events/${c.eventUuid}`), c.eventUuid);
-    if (event) fs.writeFileSync(path.join(dir, `${c.sessionId}.${c.eventUuid}.event.json`), JSON.stringify(event));
+    const spec = Object.prototype.hasOwnProperty.call(adapters, c.provider) ? adapters[c.provider] : null;
+    if (!spec || adapterProblems(spec, c.provider).length) { log.push(`${c.provider}: no adapter; nothing read`); continue; }
+    const token = tokens?.[c.provider];
+    if (!token) { log.push(`${c.provider}: no credential in ${tokenVariable(c.provider)}; nothing read`); continue; }
+    const ids = { conversation: c.conversationId, message: c.messageId, preceding: c.precedingMessageId };
+    if (!new RegExp(spec.ids.conversation).test(ids.conversation) || !new RegExp(spec.ids.message).test(ids.message)) { log.push(`${c.provider}: the claimed ids are not this provider's; nothing read`); continue; }
+    if (ids.preceding && !new RegExp(spec.ids.message).test(ids.preceding)) ids.preceding = null;
+    const get = async (template) => {
+      if (template.includes('{preceding}') && !ids.preceding) return null;
+      const route = template.replace(/\{(conversation|message|preceding)\}/g, (_all, k) => encodeURIComponent(ids[k]));
+      let url;
+      try { url = new URL(`https://${spec.host}${route}`); } catch { return null; }
+      if (url.protocol !== 'https:' || url.host !== spec.host || !PROVIDER_HOSTS[c.provider].includes(url.host)) return null;
+      try {
+        const r = await request(url.href, { redirect: 'error', headers: { ...(spec.headers ?? {}), authorization: `Bearer ${token}` } });
+        log.push(`${c.provider}: ${r.status} ${url.pathname}`);
+        return r.status === 200 ? await r.json() : null;
+      } catch (error) {
+        log.push(`${c.provider}: failed ${url.pathname}: ${String(error?.message ?? error).split(token).join('…').slice(0, 120)}`);
+        return null;
+      }
+    };
+    const conversation = await get(spec.conversation.path);
+    let message = null;
+    for (const template of spec.message.paths) {
+      message = messageIn(await get(template), spec.message, c.messageId);
+      if (message) break;
+    }
+    const answer = evaluateMessage(spec, conversation, message, c);
+    if (conversation || message) fs.writeFileSync(answerFile(dir, c), JSON.stringify(answer));
+    log.push(`${c.provider}: ${answer.typedByHuman ? 'a typed message, read' : `not proven typed (${answer.evidence[0]})`}`);
   }
   return log;
 }
+
+/** The judge's answer, in the stricter form some model runners require: every property present, none unexpected. */
+export const STRICT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdict', 'summary', 'findings'],
+  properties: {
+    verdict: { type: 'string', enum: ['APPROVE', 'REQUEST_CHANGES'] },
+    summary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['severity', 'file', 'line', 'problem', 'fix'],
+        properties: {
+          severity: { type: 'string', enum: ['blocking', 'non-blocking'] },
+          file: { type: ['string', 'null'] },
+          line: { type: ['integer', 'null'] },
+          problem: { type: 'string' },
+          fix: { type: ['string', 'null'] },
+        },
+      },
+    },
+  },
+};
 
 export const SCHEMA = {
   type: 'object',
@@ -416,7 +546,7 @@ function main(argv) {
     const files = fs.readFileSync(a, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     return JSON.stringify(verifyOwnerRegistration(files, checkoutReader(b, c), sourceDirReader(d)), null, 2);
   }
-  if (cmd === 'schema') return JSON.stringify(SCHEMA);
+  if (cmd === 'schema') return JSON.stringify(a === 'strict' ? STRICT_SCHEMA : SCHEMA);
   if (cmd === 'verdict') {
     let r = null;
     try { r = JSON.parse(fs.readFileSync(a, 'utf8')); } catch { /* malformed */ }
@@ -428,7 +558,7 @@ function main(argv) {
     const prot = fs.existsSync(b) ? fs.readFileSync(b, 'utf8').split('\n').filter(Boolean) : [];
     const review = reviewFor(v, prot, c);
     // Never post a credential: the judge read files a prompt could have pointed it at.
-    if (carriesSecret(JSON.stringify(review), [process.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
+    if (carriesSecret(JSON.stringify(review), [process.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.CODEX_API_KEY, process.env.GH_TOKEN, process.env.MERGE_JUDGE_TOKEN])) {
       return JSON.stringify({ event: 'COMMENT', body: `${MARK}\n**Not judged**: the judge's answer was withheld because it carried a credential. No approval.` });
     }
     return JSON.stringify(review);
@@ -441,7 +571,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (argv[0] === 'owner-events') {
     const files = fs.readFileSync(argv[1], 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     const claims = ownerClaims(files, checkoutReader(argv[2], argv[3]));
-    const log = claims.length ? await readOwnerEvents(claims, argv[4], String(process.env.OWNER_SOURCE_TOKEN ?? '').replace(/\s+/g, '')) : ['no owner-instruction registration in this change'];
+    const log = claims.length ? await readOwnerMessages(claims, argv[4], tokensFrom(process.env)) : ['no owner-instruction registration in this change'];
     process.stdout.write(`${log.join('\n')}\n`);
   } else {
     const out = main(argv);

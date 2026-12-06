@@ -191,3 +191,16 @@ remedy is a token for your Claude account that can, stored under the same name. 
 **What stays yours:** the judge and its brief, `CODEOWNERS`, the rulesets, credentials and every workflow that holds
 one, the referee's code (`server/services/intent/`, `scripts/intent.ts`), `evidence-exemptions.json`, any edit to an
 existing registry entry, binding or source record, and any instruction that would relax independent review.
+
+**Addendum to the addendum, 2026-12-06 01:32Z** (`release-05.md`: Claude and Codex). The same approval now also covers
+a provider-neutral reader and a second reviewer. Three secrets are read from the `production` environment if you ever
+store them, and nothing changes while they are absent:
+
+| secret | what it is for | minimum it needs |
+|---|---|---|
+| `OWNER_SOURCE_ANTHROPIC_TOKEN` | reading your Claude Code messages, if the judge's own token cannot | read your sessions |
+| `OWNER_SOURCE_OPENAI_TOKEN` | reading messages you type in Codex, once a Codex adapter exists | read your own conversation records (the exact scope OpenAI offers is unverified) |
+| `MERGE_JUDGE_CODEX_API_KEY` | a second model reviewer when Claude gives no verdict | run the model |
+
+Adding a Codex adapter later is a pull request the merge judge reviews, not you. Changing the list of providers and
+hosts, the Anthropic adapter, the brief or the workflow stays yours.

@@ -1,0 +1,28 @@
+{
+  "note": "How the merge judge reads a message the owner typed in Claude Code from Anthropic's own record of the session, and which server-side marks prove a person typed it (observed 2026-12-06 on the owner's messages: client_platform and server_received_wall_ms on the message, origin on the session). Data only: scripts/merge-judge.mjs interprets it, sends the credential itself and only to the host it allows for this provider. The request shape has not yet been exercised with a real credential.",
+  "provider": "anthropic",
+  "host": "api.anthropic.com",
+  "headers": { "anthropic-version": "2023-06-01", "anthropic-beta": "ccr-byoc-2025-07-29" },
+  "ids": {
+    "conversation": "^session_[A-Za-z0-9]{10,64}$",
+    "message": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+  },
+  "conversation": {
+    "path": "/v1/sessions/{conversation}",
+    "idKey": "id",
+    "require": { "origin": ["ios"] },
+    "forbid": ["parent_session_id"]
+  },
+  "message": {
+    "paths": ["/v1/sessions/{conversation}/events?after_id={preceding}&limit=20", "/v1/sessions/{conversation}/events/{message}"],
+    "listKey": "data",
+    "idKey": "uuid",
+    "textKey": "content",
+    "require": { "role": ["user"], "client_platform": ["ios"], "server_received_wall_ms": "number" },
+    "forbid": [
+      "assistant", "system", "control_request", "control_response", "result", "tool_progress",
+      "isSynthetic", "isReplay", "isMeta", "isCompactSummary", "parent_tool_use_id", "agent_id", "subagent_type",
+      "tool_use_result", "tool_result_meta", "local_command_run", "inbound_origin", "session_id", "timestamp", "task_id"
+    ]
+  }
+}

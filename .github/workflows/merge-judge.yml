@@ -23,6 +23,8 @@
 #   in a directory the pull request did not write, with project settings, hooks, skills and CLAUDE.md not loaded,
 #   only the Read, Grep and Glob tools, and those confined to the working directories (`--restricted`). A review that
 #   carries a credential is never posted. The pull request's text is data, and the brief says so.
+#   (The second reviewer, used only when the first gives no verdict and only once the owner stores its credential,
+#   reads the same files from a read-only sandbox with no network of its own; it has not run yet.)
 name: Merge judge
 
 on:
@@ -145,13 +147,20 @@ jobs:
 
       # Owner, 2026-12-06: registering an owner instruction does not wait for the owner's GitHub approval when the
       # judge can read the instruction from a source the implementing agent does not write. A change that only appends
-      # owner-intent versions to the registry names, per release file, the session message it quotes; this step reads
-      # that message itself, with the judge's own model credential and only from api.anthropic.com, and the trusted
-      # script decides. Nothing here trusts the pull request: what cannot be read or does not match leaves the registry
-      # on the owner-reviewed list exactly as before. The messages stay outside the directories the model can read.
+      # owner-intent versions to the registry names, per release file, the message it quotes and the provider that
+      # holds it; this step reads that message itself and the trusted script decides. Nothing here trusts the pull
+      # request: what cannot be read or does not match leaves the registry on the owner-reviewed list exactly as before.
+      #
+      # No provider is named in the rules. Each provider is an adapter under trusted/scripts/owner-sources (data, read
+      # from the canonical branch, never from the pull request), and each has its own credential here, sent only to
+      # the hosts scripts/merge-judge.mjs lists for it. A provider with no adapter or no credential reads nothing.
+      # - Anthropic: OWNER_SOURCE_ANTHROPIC_TOKEN if the owner stored one, else the judge's own model credential.
+      # - OpenAI (messages typed in Codex): OWNER_SOURCE_OPENAI_TOKEN. Not stored today, and no adapter exists yet.
+      # The answers stay outside the directories the model can read.
       - name: The owner's messages, from the authenticated source
         env:
-          OWNER_SOURCE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OWNER_SOURCE_TOKEN_ANTHROPIC: ${{ secrets.OWNER_SOURCE_ANTHROPIC_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OWNER_SOURCE_TOKEN_OPENAI: ${{ secrets.OWNER_SOURCE_OPENAI_TOKEN }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -165,6 +174,11 @@ jobs:
         id: judge
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Owner, 2026-12-06: the judge must not need one vendor to stay available. A second reviewer, from another
+          # vendor, judges under the same brief and only when the first gave no verdict. Its credential is the owner's
+          # to store (MERGE_JUDGE_CODEX_API_KEY in this environment); while it is absent there is no second reviewer.
+          # No reviewer, no approval: the program's checks can refuse a change, and never approve one alone.
+          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
         run: |
           set -euo pipefail
           [ ! -f case/stale ] || exit 0
@@ -176,29 +190,55 @@ jobs:
           # CLI refused it: "it contains a line break at character 71", 2026-12-04). A token has no whitespace in it, so
           # whitespace in the secret is the paste's, never the token's.
           CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
+          CODEX_API_KEY=$(printf '%s' "$CODEX_API_KEY" | tr -d '[:space:]')
           # The joined value is not the stored secret, so Actions would not mask it on its own.
-          echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
-          export CLAUDE_CODE_OAUTH_TOKEN
-          [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || { echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not in the production environment."; exit 1; }
-          # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
-          # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
-          npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
-          claude --version
+          [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
+          [ -z "$CODEX_API_KEY" ] || echo "::add-mask::$CODEX_API_KEY"
+          export CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY
+          [ -n "$CLAUDE_CODE_OAUTH_TOKEN$CODEX_API_KEY" ] || { echo "::error::no reviewer credential is in the production environment (CLAUDE_CODE_OAUTH_TOKEN, or MERGE_JUDGE_CODEX_API_KEY)."; exit 1; }
+          PROMPT="Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files."
           cp trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md case/BRIEF.md
           cd case
-          claude -p "Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files." \
-            --restricted --disable-slash-commands --setting-sources user --strict-mcp-config \
-            --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
-            --add-dir ../head ../trusted \
-            --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
-            || code=$?
-          # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
-          # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
-          # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
-          if [ "${code:-0}" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
-            echo "::error::the judge's model run failed (exit ${code:-0}): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
-            exit 1
+          judged=''
+          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
+            # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
+            npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
+            claude --version
+            code=0
+            env -u CODEX_API_KEY claude -p "$PROMPT" \
+              --restricted --disable-slash-commands --setting-sources user --strict-mcp-config \
+              --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
+              --add-dir ../head ../trusted \
+              --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
+              || code=$?
+            # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
+            # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
+            # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
+            if [ "$code" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
+              echo "::error::the judge's model run failed (exit $code): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
+            else
+              judged=claude
+            fi
           fi
+          # The second reviewer: the same brief, the same files, read-only, no network of its own, and not shown the
+          # first reviewer's credential. Never exercised yet: until its credential is stored this branch does not run.
+          if [ -z "$judged" ] && [ -n "$CODEX_API_KEY" ]; then
+            npm install -g @openai/codex@0.174.0 --no-audit --no-fund >/dev/null
+            node ../trusted/scripts/merge-judge.mjs schema strict > ../schema-strict.json
+            code=0
+            env -u CLAUDE_CODE_OAUTH_TOKEN codex exec --sandbox read-only --skip-git-repo-check --ephemeral \
+              --output-schema ../schema-strict.json --output-last-message ../second-answer.json "$PROMPT" > ../second.log 2>&1 \
+              || code=$?
+            if [ "$code" = 0 ] && jq -e 'type == "object"' ../second-answer.json >/dev/null 2>&1; then
+              jq -n --slurpfile a ../second-answer.json '{structured_output: $a[0]}' > result.json
+              judged=codex
+            else
+              echo "::error::the second reviewer's run failed (exit $code): $(tail -c 300 ../second.log 2>/dev/null | tr '\n' ' ')"
+            fi
+          fi
+          [ -n "$judged" ] || exit 1
+          echo "judged by: $judged"
           node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
           cat verdict.json
 
@@ -207,8 +247,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
-          # Read only to refuse posting a review that carries either credential.
+          # Read only to refuse posting a review that carries any reviewer's credential.
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
           JUDGE_OUTCOME: ${{ steps.judge.outcome }}

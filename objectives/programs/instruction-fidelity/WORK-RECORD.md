@@ -409,3 +409,89 @@ self-reported identity and every machine-written event (`NOT_A_HUMAN_MESSAGE`); 
   up to the 2026-12-05 definitions and checks every later one by digest. A registration that supersedes an intent a
   test pins by version (the planner intent's `v2`, for one) still needs that test changed first, in an ordinary pull
   request the judge reviews.
+
+## Release 05 — the same registration across Claude and Codex (2026-12-06, owner message 01:32Z, `release-05.md`)
+
+The owner's message is event `56ea48fe-d8b5-4e41-9064-0fb0e68fe5c2` of the same session, read through the session
+tools: `client_platform: "ios"`, `server_received_wall_ms`, plain text. It is preserved whole in `release-05.md` with
+its source record. It changed the same pull request (#1676) before the owner reviewed it.
+
+### Every provider-specific dependency
+
+Line numbers are as of this change. "Authenticate" means proving the owner typed the message; "review" means the
+judge's model judgment.
+
+| dependency | where | needed for | now |
+|---|---|---|---|
+| Anthropic's API host for the session record | `scripts/owner-sources/anthropic.json:4`; allowed by `scripts/merge-judge.mjs:164` (`PROVIDER_HOSTS`) | authenticate | In the Anthropic adapter only. The rules name no host. |
+| Request paths and headers (`/v1/sessions/…`, `anthropic-version`, `anthropic-beta`) | `anthropic.json:5,12,17` | authenticate | Adapter data. |
+| Id formats (`session_…`, event uuid) | `anthropic.json:6-9` | authenticate | Adapter data. A source record now says `provider`, `conversationId`, `messageId`. |
+| Marks that prove a typed message (`client_platform`, `server_received_wall_ms`, session `origin`; no `isReplay`, `isSynthetic`, `session_id`, `agent_id`, tool results …) | `anthropic.json:13-27` | authenticate | Adapter data, evaluated by `evaluateMessage` (`merge-judge.mjs:261`), which knows no provider. |
+| Bearer-token authentication | `merge-judge.mjs:430` | authenticate | Still assumed for every provider. Anthropic and OpenAI both document bearer tokens; a provider that authenticates otherwise would need an owner change here. |
+| Credential for reading the record: `CLAUDE_CODE_OAUTH_TOKEN` | `.github/workflows/merge-judge.yml:160` | authenticate | Per provider: `OWNER_SOURCE_ANTHROPIC_TOKEN` if stored, else the judge's model token; `OWNER_SOURCE_OPENAI_TOKEN` for OpenAI (`:161`). Absent means nothing is read. |
+| `claude -p` as the model reviewer, its CLI package and flags | `merge-judge.yml:204-211` | review | First reviewer. A second, `codex exec`, runs only when the first gives no verdict and its credential is stored (`:179`, `:224-236`). |
+| `CLAUDE_CODE_OAUTH_TOKEN` for the model run | `merge-judge.yml:174` | review | Unchanged. The second reviewer uses `MERGE_JUDGE_CODEX_API_KEY`. |
+| The `--json-schema` answer format | `merge-judge.yml:211` | review | A strict form of the same schema exists for the second reviewer (`STRICT_SCHEMA`, `merge-judge.mjs:452`). |
+| GitHub: the judge's account, `CODEOWNERS`, the ruleset, Actions, the `production` environment | `merge-judge.yml`, `.github/CODEOWNERS` | both | Not an assistant provider, and unchanged. The whole judge depends on GitHub. |
+| The owner types in Claude Code on iOS | `anthropic.json:13,21` (`"ios"`) | authenticate | Only what was observed is accepted. Another client of the same provider (web, desktop) is a change to the Anthropic adapter, which stays the owner's. |
+| The verification rules: whole message, verbatim, scope, append-only history, digest | `merge-judge.mjs:329` (`verifyOwnerRegistration`) | authenticate | No provider named. Tested with a made-up provider. |
+| The brief's registration rules: content, consistency, oversight | `MERGE-JUDGE-BRIEF.md` | review | No provider named. |
+
+Nothing was found that is needed for neither purpose.
+
+### What "no further approval for Codex" can and cannot mean
+
+An adapter decides whose words count as the owner's, so one written wrongly lets an agent forge the owner. An adapter
+is therefore never the implementer's alone. What this change does:
+
+- An adapter is **data**, not code (`scripts/owner-sources/<provider>.json`). The judge's script interprets it, attaches
+  the credential itself, and sends it only to the hosts it lists for that provider. The workflow loads adapters from
+  the canonical checkout, never from the pull request, so an adapter takes effect only after it is merged.
+- A **new provider's adapter is the judge's to review** (`CODEOWNERS`), under rules in the brief the implementer
+  cannot change: the provider's documented API only; proof from fields the provider's servers set, never from text
+  or anything the agent supplies; every machine-written kind refused; real fixtures; a later change may only narrow.
+- **Limits a program checks hold whatever the reviewer decides** (`adapterProblems`): an owner-listed provider and
+  host, no credential header, requests built only from the claimed ids, at least one required mark that is not the
+  message's text. An adapter outside them is the owner's.
+- `api.openai.com` is already listed, the workflow already passes `OWNER_SOURCE_OPENAI_TOKEN`, and
+  `tests/ownerSources.test.ts` (the owner's) already runs against every adapter and its fixtures. So a Codex adapter
+  is two data files in a pull request the judge reviews.
+- The Anthropic adapter and its fixtures stay the owner's, because they are what is trusted today.
+
+What it cannot promise:
+
+- **No Codex adapter is included, and none can be written honestly yet.** It is not verified that OpenAI serves, on a
+  documented API, a record of a conversation typed in Codex that tells a typed message from a machine's. The Codex
+  CLI's documentation was read for the reviewer only. If no such record exists, the brief says there is no adapter
+  to approve.
+- **A credential.** Reading the owner's Codex record needs a secret only the owner holds:
+  `OWNER_SOURCE_OPENAI_TOKEN` in the `production` environment, with read-only access to his own conversation records
+  and nothing else. Which scope OpenAI offers for that is unverified. Storing it is not a pull-request approval.
+- **A different host.** If the record is served only from a host other than `api.openai.com`, the list of hosts
+  changes, and that is the owner's approval.
+
+### Without Claude
+
+- **Reading the owner's message** does not need Claude's model. It needs Anthropic's API only for messages typed in
+  Claude Code. A message typed elsewhere is read from that provider.
+- **The checks a program makes** (provenance, whole and verbatim text, scope, history, digest) use no model. They are
+  mandatory and enough to refuse. They are not enough to approve.
+- **The model's part is not deterministic and is still required**: whether a quotation was cut to change its meaning,
+  whether the stated outcome and scope go beyond the message, whether a supersession or contradiction is one the
+  message states, whether the instruction relaxes oversight. With no reviewer available the step fails and the review
+  posted is "Not judged". Nothing is approved; the change waits for a reviewer or for the owner.
+- **A second reviewer** from another vendor (`codex exec`, read-only sandbox, same brief, same files) runs when
+  Claude's run fails or its credential is gone, if the owner has stored `MERGE_JUDGE_CODEX_API_KEY` (an API key that
+  can run the model; nothing else). It has never run. Its flags are from the Codex CLI's source documentation
+  (`--sandbox`, `--skip-git-repo-check`, `--ephemeral`, `--output-schema`, `--output-last-message`, `CODEX_API_KEY`);
+  whether its sandbox starts on the Actions runner and whether it accepts the strict schema are unverified. If it
+  fails, the result is "Not judged".
+
+### Independence
+
+- Adapters and the script that interprets them run from `trusted/` (the canonical branch). The head is only read as
+  files (`merge-judge.yml:110-121`).
+- What the reader records is written to `owner-source/` in the runner's workspace: outside the pull request, and
+  outside the directories the model may read.
+- Credentials are environment secrets a pull request's workflow cannot read. One provider's credential is never sent
+  to another provider's host, and neither reviewer is given the other's.

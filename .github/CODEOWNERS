@@ -36,6 +36,12 @@
 # change is the registration of owner messages the judge's workflow read from the authenticated source
 # (`scripts/merge-judge.mjs`, `verifyOwnerRegistration`; owner, 2026-12-06). Anything else in it waits for the owner.
 /objectives/intents/registry.json            @tonycapecod @Peyday007
+# Owner-message adapters, one per assistant provider (owner, 2026-12-06: "Do not require another owner approval to add
+# support for Codex later"). A new provider's adapter is the judge's to review under the brief's adapter rules, within
+# the providers and hosts `scripts/merge-judge.mjs` lists; the adapter in use today stays the owner's.
+/scripts/owner-sources/                      @tonycapecod @Peyday007
+/scripts/owner-sources/anthropic*.json       @Peyday007
+/tests/ownerSources.test.ts                  @Peyday007
 /scripts/intent.ts                           @Peyday007
 /scripts/intent-live-proof.mjs               @Peyday007
 /server/services/intent/                     @Peyday007
