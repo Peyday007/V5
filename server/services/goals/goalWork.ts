@@ -238,7 +238,11 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
   return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
 }
 
-/** A target-bearing goal's own ideas. */
+/**
+ * Identifies the ideas owned by live target-bearing goals.
+ * @param c SQL alias for the candidate row.
+ * @returns A parameter-free SQL predicate for that row.
+ */
 function targetGoalIdeaSql(c: string): string {
   /*
    * Only a live goal's project (fresh batch fm1126b, 2026-11-26): the clauses
@@ -267,7 +271,11 @@ function targetGoalIdeaSql(c: string): string {
     OR ${c}.id IN (${liveGoalCandidateIdsSql()})))`;
 }
 
-/** An open question emitted by the free-form planner for its own live objective. */
+/**
+ * Identifies open evidence questions emitted for a live free-form objective in the same project.
+ * @param c SQL alias for the candidate row.
+ * @returns A parameter-free SQL predicate for that row.
+ */
 export function objectiveQuestionSql(c: string): string {
   // Match the exact scope emitted by sendNeeds. A project can have several objectives,
   // so a paused objective's question must not inherit another objective's priority.

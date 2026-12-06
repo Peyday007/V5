@@ -93,6 +93,7 @@ const hoursAgo = (h: number, i = 0) => new Date(Date.now() - h * 3_600_000 + i *
 
 describe('a fresh goal beside an older goal’s backlog', () => {
   it('prioritizes research linked to a live free-form objective through judging and launch', async () => {
+    // The suite opens a fresh database before each case and tears it down afterward.
     const { sendNeeds } = await import('../server/services/quant/needs.ts');
     const { objectiveScope } = await import('../server/services/goals/objectivePlan.ts');
     const older = await goalProject('older research backlog', 5);
