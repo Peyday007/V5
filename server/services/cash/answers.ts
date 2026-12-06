@@ -495,7 +495,13 @@ async function applyOne(input: {
   need: CashNeed;
   claim: ResearchClaim;
 }): Promise<true | EvidenceRefusal> {
-  const written = await writeEvidenceAnswerOrWhy({ opportunity: input.opportunity, field: input.field, claim: input.claim, needId: input.need.id });
+  const written = await writeEvidenceAnswerOrWhy({
+    opportunity: input.opportunity,
+    field: input.field,
+    claim: input.claim,
+    needId: input.need.id,
+    exactQuantity: input.need.requestKey ? estimateQuestionField(input.opportunity.id, input.need.requestKey) === input.field : false,
+  });
   if (written !== true) return written;
   await closeNeed({
     needId: input.need.id,
@@ -548,6 +554,12 @@ export async function writeEvidenceAnswerOrWhy(input: {
   field: string;
   claim: ResearchClaim;
   needId: string | null;
+  /**
+   * The answer is to the plan's own exact-quantity question on this field (`estimateQuestionKey`, raised by
+   * pathResearch only because the field's recorded evidence does not establish the quantity the plan estimates). Its
+   * accepted answer replaces that earlier evidence — never a person's answer — and the event names what it replaced.
+   */
+  exactQuantity?: boolean;
 }): Promise<true | EvidenceRefusal> {
   /*
    * The buying signal is written to its own column below, with its date
@@ -578,7 +590,16 @@ export async function writeEvidenceAnswerOrWhy(input: {
   if (!column && !engineOnly) return 'NO_DESTINATION';
 
   const existing = await cardFact(input.opportunity.id, input.field);
-  if (!mayReplace(existing, 'EVIDENCE')) return 'OUTRANKED';
+  /*
+   * Evidence never replaces evidence on a field question — except the plan's exact-quantity question, whose need is
+   * complete only when "a source establishing the exact quantity the plan estimates is recorded as this card's field".
+   * Refusing it there OUTRANKED every such answer with the very fact the plan had said does not establish the quantity:
+   * the question was asked again by another method, answered, refused again, and the plan read NEEDS_EVIDENCE across
+   * repeated readings despite the searches (OPERATOR:CAPABILITY_BELOW_TARGET:e0cd4cdd75159374). The claim has passed
+   * the same gate; a person's answer still outranks it.
+   */
+  const supersedes = input.exactQuantity === true && existing?.kind === 'EVIDENCE';
+  if (!supersedes && !mayReplace(existing, 'EVIDENCE')) return 'OUTRANKED';
 
   const value = execution ?? clamp(input.claim.claim, 600);
   /*
@@ -650,6 +671,8 @@ export async function writeEvidenceAnswerOrWhy(input: {
       claimId: input.claim.id,
       needId: input.needId,
       sourceUrl: input.claim.sourceUrl,
+      // Invariant 17: evidence replaced is never replaced silently. The earlier claim's row is untouched.
+      ...(supersedes ? { replacedClaimId: existing?.claimId ?? null, replacedValue: existing?.value ?? null } : {}),
     },
   });
   return true;

@@ -193,33 +193,61 @@ describe('the gate', () => {
     expect(reading.strategies[0]!.constraintsFailed.join(' ')).toMatch(/more than the 500 the owner said this goal may commit/);
   });
 
-  it('a complete chain whose cautious numbers reach the target is a candidate, not an accepted plan, without a defensible probability', async () => {
+  it('a complete chain for a goal stating no likelihood qualifies on structure, and the committee still holds it for its required model challenge', async () => {
     // Fulfilment is a real proof: Brain renders and verifies a sample of the deliverable.
     expect((await proveCapabilities()).SPREADSHEET.available).toBe(true);
     const o = await play({ title: 'Agreed monthly reports', priceCents: 400_000, days: 7, capitalCents: 0, hours: 3, costCents: 2_000 });
     await insertAgreement({ projectId, opportunityId: o.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-1', recordedBy: 'PERSON', requestKey: 'agree-1' });
     const id = await goal(1_000_000);
     const reading = (await readGoalPlan({ goalId: id, evaluations: 2_000, persist: true }))!;
-    // A point reading is not a defensible probability; the goal states no likelihood, so no 90% is required (F-04).
+    // The goal states no likelihood, so none is required (F-04, INT-PLANNER-READINESS): the missing record of earlier
+    // plans is no longer what holds a structurally complete plan back — no "point reading" shortfall is raised.
+    expect(reading.strategies[0]!.chainComplete).toBe(true);
+    expect(reading.strategies[0]!.links.every((one) => one.ok)).toBe(true);
+    expect(reading.measuredChance).toBeNull();
+    expect(reading.acceptance.required).toBeNull();
+    expect(reading.acceptance.shortfalls.join(' ')).not.toMatch(/point reading|too few finished accepted plans/);
+    // The investment committee (§117) can only take an acceptance away, and here it does: this plan earns a deep
+    // review and its independent model challenge has not answered. No gate is lowered and no probability is claimed.
+    expect(reading.committee?.tier).toBe('FULL');
+    expect(reading.committee?.blocks).toBe(true);
+    expect(reading.acceptance.status).toBe('CANDIDATE_ONLY');
+    expect(reading.acceptance.shortfalls.join(' ')).toMatch(/committee SKEPTIC has not settled the independent model challenge/);
+    expect(reading.acceptance.probability).toBeNull();
+    expect(reading.acceptance.accepted).toBeNull();
+    expect(reading.acceptance.candidate?.opportunityIds).toContain(o.id);
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+    // The candidate is still pursued — it is the strongest provisional plan.
+    expect((await listLinks(id)).some((one) => one.kind === 'OPPORTUNITY' && one.ref === o.id && one.relation === 'PURSUES')).toBe(true);
+    expect(reading.scenarioRunId).toBeTruthy();
+    // The persisted reading records the acceptance, not just the verdict.
+    const row = (await listReadings(id))[0]!;
+    expect(row.verdict).toBe('NEEDS_EVIDENCE');
+    expect(JSON.parse(row.forecast!).acceptance.status).toBe('CANDIDATE_ONLY');
+  });
+
+  it('a goal stating a likelihood keeps the complete chain a candidate without a defensible probability: a point reading is not one', async () => {
+    await proveCapabilities();
+    const o = await play({ title: 'Agreed monthly reports', priceCents: 400_000, days: 7, capitalCents: 0, hours: 3, costCents: 2_000 });
+    await insertAgreement({ projectId, opportunityId: o.id, amountCents: 1_200_000, currency: 'USD', deliverable: 'reports', acceptanceCondition: 'delivered', evidenceKind: 'WRITTEN_ACCEPTANCE', evidenceRef: 'email-2', recordedBy: 'PERSON', requestKey: 'agree-2' });
+    const g = await createWorkstream({ projectId, title: 'Collect cash fast', intent: 'Collect settled cash within the window with a 90% chance of reaching the target.', purpose: 'REVENUE_DIRECT', createdByUserId: userId });
+    await setTerms(g.id, { dueAt: new Date(now.getTime() + 30 * 86_400_000).toISOString(), ownerUserId: userId }, `person:${userId}`);
+    expect((await setTarget({ goal: (await getWorkstream(g.id))!, metric: 'SETTLED_CASH', amountCents: 1_000_000, currency: 'USD', projectId, capitalCeilingCents: null, hoursCeiling: 200, now: new Date(now.getTime() - 60_000) })).ok).toBe(true);
+    const reading = (await readGoalPlan({ goalId: g.id, evaluations: 2_000, persist: true }))!;
+    expect(reading.acceptance.required).toBe(0.9);
     expect(reading.verdict).toBe('NEEDS_EVIDENCE');
     expect(reading.strategies.some((one) => one.verdict === 'RECOMMENDABLE')).toBe(false);
     expect(reading.acceptance.status).toBe('CANDIDATE_ONLY');
     expect(reading.acceptance.probability).toBeNull();
     expect(reading.acceptance.accepted).toBeNull();
     expect(reading.acceptance.candidate?.opportunityIds).toContain(o.id);
-    expect(reading.acceptance.shortfalls.join(' ')).toMatch(/point reading, not a defensible probability/);
+    expect(reading.acceptance.shortfalls.join(' ')).toMatch(/point reading, not a 90% probability/);
     expect(reading.summary).toMatch(reading.adoption.source === 'RECONSTRUCTED' ? /^The plan is the reconstruction/ : /qualified candidate, not an accepted plan/);
     expect(reading.strategies[0]!.chainComplete).toBe(true);
-    expect(reading.strategies[0]!.links.every((one) => one.ok)).toBe(true);
     // Keeps constructing, modifying and comparing while nothing is accepted.
     expect(reading.needsMoreOpenings).toBe(true);
-    // No success percentage: there is no record of earlier accepted plans.
     expect(reading.measuredChance).toBeNull();
-    // The candidate is still pursued — it is the strongest provisional plan.
-    expect((await listLinks(id)).some((one) => one.kind === 'OPPORTUNITY' && one.ref === o.id && one.relation === 'PURSUES')).toBe(true);
-    expect(reading.scenarioRunId).toBeTruthy();
-    // The persisted reading records the acceptance, not just the verdict.
-    const row = (await listReadings(id))[0]!;
+    const row = (await listReadings(g.id))[0]!;
     expect(row.verdict).toBe('NEEDS_EVIDENCE');
     expect(JSON.parse(row.forecast!).acceptance.status).toBe('CANDIDATE_ONLY');
   });
