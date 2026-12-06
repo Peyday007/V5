@@ -163,11 +163,9 @@ so no session can use it.
    Actions to create and approve pull requests"** is **unticked**. It is unticked today, which is why Factory's
    revert pull requests are refused. If it were ticked, a workflow a session wrote could approve its own pull request.
 
-7. Give the judge a model to think with. On 2026-12-04 the `Integrations` run reported
-   `HAS_CLAUDE_CODE_OAUTH_TOKEN: false`, so this secret does not exist and the judge cannot judge. On your computer:
-   - `claude setup-token` (sign in as the Claude account whose plan should pay for judging; it prints a token
-     beginning `sk-ant-oat01-`).
-   - `gh secret set CLAUDE_CODE_OAUTH_TOKEN --env production --repo Peyday007/V5` and paste it.
+7. Store an OpenAI API project key with access to the Responses API and `gpt-5.4` as
+   `MERGE_JUDGE_CODEX_API_KEY` in the GitHub Actions `production` environment. No Claude
+   subscription is required for PR review. Keep the existing judge identity and production-only environment.
 
 **Session check afterwards:** the next pull request receives a review from the new account.
 
@@ -193,14 +191,13 @@ one, the referee's code (`server/services/intent/`, `scripts/intent.ts`), `evide
 existing registry entry, binding or source record, and any instruction that would relax independent review.
 
 **Addendum to the addendum, 2026-12-06 01:32Z** (`release-05.md`: Claude and Codex). The same approval now also covers
-a provider-neutral reader and a second reviewer. Three secrets are read from the `production` environment if you ever
-store them, and nothing changes while they are absent:
+a provider-neutral reader and the OpenAI reviewer. The model key is required for ordinary PR review. The source credentials are optional and apply to instruction registration:
 
 | secret | what it is for | minimum it needs |
 |---|---|---|
 | `OWNER_SOURCE_ANTHROPIC_TOKEN` | reading your Claude Code messages, if the judge's own token cannot | read your sessions |
 | `OWNER_SOURCE_OPENAI_TOKEN` | reading messages you type in Codex, once a Codex adapter exists | read your own conversation records (the exact scope OpenAI offers is unverified) |
-| `MERGE_JUDGE_CODEX_API_KEY` | a second model reviewer when Claude gives no verdict | run the model |
+| `MERGE_JUDGE_CODEX_API_KEY` | the independent OpenAI reviewer | run the model |
 
 Adding a Codex adapter later is a pull request the merge judge reviews, not you. Changing the list of providers and
 hosts, the Anthropic adapter, the brief or the workflow stays yours.

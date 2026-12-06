@@ -495,3 +495,12 @@ What it cannot promise:
   outside the directories the model may read.
 - Credentials are environment secrets a pull request's workflow cannot read. One provider's credential is never sent
   to another provider's host, and neither reviewer is given the other's.
+
+## 2026-12-06 — judge backend and Brain engineering handoff
+
+The consolidated PR #1676 uses the OpenAI Responses API for model review with the existing verdict schema.
+The trusted workflow keeps the judge account and last-head check. The model receives review evidence as
+data and has no tools. The Claude source credential remains scoped to reading Claude-authored instruction
+records and is independent of PR review. GB2's read-only inventory dispatch is included here so it can
+share the same owner review. The running judge still needs an API project key in the production environment
+and a live test on #1681 after the consolidated change lands.

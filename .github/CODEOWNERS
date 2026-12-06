@@ -20,6 +20,7 @@
 /docs/engineering-trial/ACCEPTANCE.md        @Peyday007
 /docs/engineering-trial/REVIEW-*.md          @Peyday007
 /scripts/merge-judge.mjs                     @Peyday007
+/scripts/merge-judge-openai.mjs              @Peyday007
 /tests/mergeJudge.test.ts                    @Peyday007
 
 # Credential access: what holds, configures or moves a secret.

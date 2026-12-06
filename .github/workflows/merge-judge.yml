@@ -19,12 +19,7 @@
 #   a review by any other identity (a session, or `github-actions[bot]`) does not count.
 # - A pull request touching a code-owned path is never approved here. It needs the owner's review, so the judge
 #   cannot be talked into approving a change to itself, the brief, the rulesets or the verification code.
-# - Nothing from the pull request is executed. Its head is checked out as files the model may read; the model runs
-#   in a directory the pull request did not write, with project settings, hooks, skills and CLAUDE.md not loaded,
-#   only the Read, Grep and Glob tools, and those confined to the working directories (`--restricted`). A review that
-#   carries a credential is never posted. The pull request's text is data, and the brief says so.
-#   (The second reviewer, used only when the first gives no verdict and only once the owner stores its credential,
-#   reads the same files from a read-only sandbox with no network of its own; it has not run yet.)
+# - The judge sends the review evidence to the model as data. The model has no tools, checkout access or credentials.
 name: Merge judge
 
 on:
@@ -173,11 +168,6 @@ jobs:
       - name: Judge
         id: judge
         env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Owner, 2026-12-06: the judge must not need one vendor to stay available. A second reviewer, from another
-          # vendor, judges under the same brief and only when the first gave no verdict. Its credential is the owner's
-          # to store (MERGE_JUDGE_CODEX_API_KEY in this environment); while it is absent there is no second reviewer.
-          # No reviewer, no approval: the program's checks can refuse a change, and never approve one alone.
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
         run: |
           set -euo pipefail
@@ -186,61 +176,8 @@ jobs:
             echo '{"verdict":"OWNER_REVIEW","summary":"","findings":[]}' > case/verdict.json
             exit 0
           fi
-          # `claude setup-token` prints the token wrapped to the terminal's width, and the stored secret kept the wrap (the
-          # CLI refused it: "it contains a line break at character 71", 2026-12-04). A token has no whitespace in it, so
-          # whitespace in the secret is the paste's, never the token's.
-          CLAUDE_CODE_OAUTH_TOKEN=$(printf '%s' "$CLAUDE_CODE_OAUTH_TOKEN" | tr -d '[:space:]')
-          CODEX_API_KEY=$(printf '%s' "$CODEX_API_KEY" | tr -d '[:space:]')
-          # The joined value is not the stored secret, so Actions would not mask it on its own.
-          [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "::add-mask::$CLAUDE_CODE_OAUTH_TOKEN"
-          [ -z "$CODEX_API_KEY" ] || echo "::add-mask::$CODEX_API_KEY"
-          export CLAUDE_CODE_OAUTH_TOKEN CODEX_API_KEY
-          [ -n "$CLAUDE_CODE_OAUTH_TOKEN$CODEX_API_KEY" ] || { echo "::error::no reviewer credential is in the production environment (CLAUDE_CODE_OAUTH_TOKEN, or MERGE_JUDGE_CODEX_API_KEY)."; exit 1; }
-          PROMPT="Follow BRIEF.md in this directory for the pull request in pr.json. The head of the pull request is ../head and the canonical branch is ../trusted; read them as files."
-          cp trusted/docs/engineering-trial/MERGE-JUDGE-BRIEF.md case/BRIEF.md
-          cd case
-          judged=''
-          if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
-            # The CLI's native binary is put in place by its install script, which npm now skips unless the package is
-            # allowed by name; without it `claude` exits 1 and nothing is judged (2026-12-04, PR 1586).
-            npm install -g @anthropic-ai/claude-code@2.1.336 --allow-scripts=@anthropic-ai/claude-code --no-audit --no-fund >/dev/null
-            claude --version
-            code=0
-            env -u CODEX_API_KEY claude -p "$PROMPT" \
-              --restricted --disable-slash-commands --setting-sources user --strict-mcp-config \
-              --tools Read,Grep,Glob --allowed-tools Read,Grep,Glob \
-              --add-dir ../head ../trusted \
-              --output-format json --json-schema "$(node ../trusted/scripts/merge-judge.mjs schema)" > result.json \
-              || code=$?
-            # A nonzero exit, or an error result (is_error: the API's refusal, e.g. a rejected token or a usage limit), is
-            # reported with what the API said. Until 2026-12-04 a nonzero exit printed only "success true" (the
-            # 16:03Z sweep and the 19:57Z dispatch of PR 1570), so a failed run never said why.
-            if [ "$code" != 0 ] || [ "$(jq -r '.is_error' result.json 2>/dev/null)" = true ]; then
-              echo "::error::the judge's model run failed (exit $code): $(jq -r '[(.subtype // .type // "no output"), (.api_error_status // empty | tostring), (.result // "" | tostring | .[0:300])] | join(" ")' result.json 2>/dev/null || echo 'no output')"
-            else
-              judged=claude
-            fi
-          fi
-          # The second reviewer: the same brief, the same files, read-only, no network of its own, and not shown the
-          # first reviewer's credential. Never exercised yet: until its credential is stored this branch does not run.
-          if [ -z "$judged" ] && [ -n "$CODEX_API_KEY" ]; then
-            npm install -g @openai/codex@0.174.0 --no-audit --no-fund >/dev/null
-            node ../trusted/scripts/merge-judge.mjs schema strict > ../schema-strict.json
-            code=0
-            env -u CLAUDE_CODE_OAUTH_TOKEN codex exec --sandbox read-only --skip-git-repo-check --ephemeral \
-              --output-schema ../schema-strict.json --output-last-message ../second-answer.json "$PROMPT" > ../second.log 2>&1 \
-              || code=$?
-            if [ "$code" = 0 ] && jq -e 'type == "object"' ../second-answer.json >/dev/null 2>&1; then
-              jq -n --slurpfile a ../second-answer.json '{structured_output: $a[0]}' > result.json
-              judged=codex
-            else
-              echo "::error::the second reviewer's run failed (exit $code): $(tail -c 300 ../second.log 2>/dev/null | tr '\n' ' ')"
-            fi
-          fi
-          [ -n "$judged" ] || exit 1
-          echo "judged by: $judged"
-          node ../trusted/scripts/merge-judge.mjs verdict result.json > verdict.json
-          cat verdict.json
+          node trusted/scripts/merge-judge-openai.mjs > case/verdict.json.tmp
+          mv case/verdict.json.tmp case/verdict.json
 
       - name: Review as the judge
         # Never on cancellation: a cancelled run (a newer push) must never post its review.
@@ -248,7 +185,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.MERGE_JUDGE_TOKEN }}
           # Read only to refuse posting a review that carries any reviewer's credential.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CODEX_API_KEY: ${{ secrets.MERGE_JUDGE_CODEX_API_KEY }}
           PR: ${{ matrix.pr.number }}
           HEAD_SHA: ${{ matrix.pr.sha }}
@@ -260,8 +196,12 @@ jobs:
           [ -f case/verdict.json ] || echo '{"verdict":"ERROR","summary":"the judge did not finish","findings":[]}' > case/verdict.json
           node trusted/scripts/merge-judge.mjs review case/verdict.json case/protected.txt "$JUDGE_OUTCOME" > review.json
           # The review is for the head that was judged, and only while it is still the head.
-          now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          account=$(gh api user --jq .login)
+          [ "$account" = tonycapecod ] || { echo "::error::Unexpected merge judge identity."; exit 1; }
+          live=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          now=$(jq -r .head.sha <<<"$live")
           [ "$now" = "$HEAD_SHA" ] || { echo "the head moved to $now after judging; nothing posted"; exit 0; }
+          [ "$(jq -r .user.login <<<"$live")" != "$account" ] || { echo "::error::The judge cannot review its own PR."; exit 1; }
           gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f commit_id="$HEAD_SHA" \
             -f event="$(jq -r .event review.json)" -f body="$(jq -r .body review.json)" --jq '.state'
 
