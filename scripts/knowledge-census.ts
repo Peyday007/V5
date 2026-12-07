@@ -374,22 +374,26 @@ async function moneyTreeLines(): Promise<string[]> {
   }
 }
 
+/** Shared authorization audit for the census and the scope-only inventory read. */
+export async function standingDiscoveryAuthorityLines(): Promise<string[]> {
+  const projects = await standingDiscoveryAuthority();
+  const mapped = projects.filter((project) => project.liveNodes > 0 && project.kernelSkip === null).length;
+  return [
+    `CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints, ${mapped} with live map nodes and no kernel skip; revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`,
+    `CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`,
+  ];
+}
+
 async function main(): Promise<void> {
   await initDatabase();
   try {
     // Record access before the large money-tree and catalog queries, which can outlast the remote session.
-    const standingOnly = process.argv.includes('--standing');
     try {
-      const projects = await standingDiscoveryAuthority();
-      console.log(`CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints, ${projects.filter((project) => project.liveNodes > 0 && project.kernelSkip === null).length} with live map nodes and no kernel skip; revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
-      if (process.argv.includes('--json')) console.log(`CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`);
+      const [summary, projects] = await standingDiscoveryAuthorityLines();
+      console.log(summary);
+      if (process.argv.includes('--json')) console.log(projects);
     } catch (error) {
       console.log(`CENSUS standing discovery authority UNMEASURED — ${message(error)}`);
-      if (standingOnly) throw error;
-    }
-    if (standingOnly) {
-      console.log('GOALS: OK');
-      return;
     }
     const lines = await census();
     console.log(`CENSUS at ${new Date().toISOString()} revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
