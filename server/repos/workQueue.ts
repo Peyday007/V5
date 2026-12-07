@@ -597,18 +597,23 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
      * later fragments ran. Fair across projects, a new goal's decisive question
      * is asked within a turn, and no project's backlog holds another's.
      */
+    // Rank only the scheduling fields, then load payloads for the bounded
+    // page. The join is in the same statement and preserves the ranked order.
     const candidates = await db.all<WorkItemRow>(
-      `SELECT * FROM (
-         SELECT work_items.*,
-                CASE WHEN ${tier.sql} THEN 0 ELSE 1 END AS claim_tier,
-                ROW_NUMBER() OVER (PARTITION BY project_id, priority ORDER BY available_at, created_at, id) AS project_turn
-           FROM work_items
-          WHERE ${CLAIMABLE_SQL}
-            AND project_id IN (${projectIds.map(() => '?').join(', ')})${typeClause}
-            AND (target_worker_id IS NULL OR target_worker_id = ?)${seenClause}
-       ) turns
-        ORDER BY priority DESC, claim_tier, project_turn, available_at, created_at, id
-        LIMIT ${pageLimit}`,
+      `SELECT work_items.*
+         FROM (
+           SELECT id, priority, available_at, created_at,
+                  CASE WHEN ${tier.sql} THEN 0 ELSE 1 END AS claim_tier,
+                  ROW_NUMBER() OVER (PARTITION BY project_id, priority ORDER BY available_at, created_at, id) AS project_turn
+             FROM work_items
+            WHERE ${CLAIMABLE_SQL}
+              AND project_id IN (${projectIds.map(() => '?').join(', ')})${typeClause}
+              AND (target_worker_id IS NULL OR target_worker_id = ?)${seenClause}
+            ORDER BY priority DESC, claim_tier, project_turn, available_at, created_at, id
+            LIMIT ${pageLimit}
+         ) turns
+         JOIN work_items ON work_items.id = turns.id
+        ORDER BY turns.priority DESC, turns.claim_tier, turns.project_turn, turns.available_at, turns.created_at, turns.id`,
       params,
     );
     if (candidates.length === 0) break;
