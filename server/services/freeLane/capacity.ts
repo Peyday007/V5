@@ -80,6 +80,8 @@ export interface Pressure {
   db: boolean;
   /** Contended: callers waited for a connection since the last step. Holds growth; does not shrink. */
   dbContended?: boolean;
+  /** The inputs to the database decision for the current controller step. */
+  databaseSample?: Parameters<typeof databaseSaturation>[0];
   lagMs: number;
   /** The busier of the server's own loop and the whole machine, 0–1 (`brainCpu`). */
   cpu: number;
@@ -430,17 +432,18 @@ function readPressure(): Pressure {
   }
   const longest = longestCheckoutSince(lastPressureAt);
   lastPressureAt = now;
-  const { db, dbContended } = databaseSaturation({
+  const databaseSample = {
     failures,
     peakWaiting,
     peakControlWaiting,
     workloadMax: pools?.workload.max ?? 0,
     longestWorkloadWaitMs: longest.WORKLOAD ?? 0,
     longestControlWaitMs: longest.CONTROL ?? 0,
-  });
+  };
+  const { db, dbContended } = databaseSaturation(databaseSample);
   peakWaiting = 0;
   peakControlWaiting = 0;
-  return { db, dbContended, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
+  return { db, dbContended, databaseSample, lagMs: Number.isFinite(lagMs) ? lagMs : 0, cpu, loop: Number.isFinite(loop) ? loop : 0, processCpu: processCoreSeconds / seconds, machine: processCoreSeconds / seconds / CORES };
 }
 let lastPressureAt = Date.now();
 
@@ -883,7 +886,7 @@ export async function controlStep(): Promise<ControlReading | null> {
         workloadClass: pool.worker.model,
         outcome: decision.target > pool.target ? 'GROW' : 'SHRINK',
         reason: `${pool.target} -> ${decision.target}: ${decision.reason}`.slice(0, 340) + (granted.applied && !decision.reason.includes(`(allocation ${grant!.fingerprint})`) ? ` (allocation ${grant!.fingerprint})` : ''),
-        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false },
+        measures: { waiting, busy: pool.busy, peakBusy: peak, ...(granted.applied ? { granted: grant!.units } : {}), ...window, lagMs: Math.round(pressure.lagMs), cpu: Number(pressure.cpu.toFixed(2)), ...(pressure.loop !== undefined ? { loop: Number(pressure.loop.toFixed(2)), processCpu: Number((pressure.processCpu ?? 0).toFixed(2)), ...(pressure.machine !== undefined ? { machine: Number(pressure.machine.toFixed(2)) } : {}) } : {}), db: pressure.db, dbContended: pressure.dbContended ?? false, ...(pressure.databaseSample ? { databaseSample: pressure.databaseSample } : {}) },
         evidenceClass: 'MEASURED',
       });
     }

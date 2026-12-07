@@ -164,7 +164,15 @@ describe('the adaptive pool on a real queue', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(await waitingNow()).toBe(30);
     // Brain calm by construction: this test is about growth, and the pressure rules have their own.
-    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => calm }, 60_000);
+    const databaseSample = {
+      failures: 0,
+      peakWaiting: 1,
+      peakControlWaiting: 0,
+      workloadMax: 8,
+      longestWorkloadWaitMs: 24,
+      longestControlWaitMs: 0,
+    };
+    startAdaptivePool({ config: CONFIG, completer, fetchSource, search: async () => [], pressure: () => ({ ...calm, databaseSample }) }, 60_000);
     const succeeded = async (): Promise<number> =>
       Number((await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM work_items WHERE work_type = 'RESEARCH_FRAGMENT' AND state = 'SUCCEEDED'", []))?.n ?? 0);
     // Until every job has finished, not merely been taken.
@@ -186,6 +194,10 @@ describe('the adaptive pool on a real queue', () => {
     expect(Math.min(...rows.map((r) => r.stableHigh))).toBeGreaterThanOrEqual(1);
     const grew = await getDb().get<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND outcome = 'GROW'", []);
     expect(Number(grew?.n)).toBeGreaterThan(0);
+    const growth = await getDb().get<{ measures: string }>(
+      "SELECT measures FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND outcome = 'GROW' LIMIT 1", [],
+    );
+    expect(JSON.parse(growth!.measures)).toMatchObject({ databaseSample });
   }, 60_000);
 });
 
