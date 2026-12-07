@@ -4151,7 +4151,7 @@ export function afterBootGrace(name: string, work: () => void, staggerMs = 0): v
 }
 
 export function createGoalPlanningPass(
-  targeted = advanceGoalPlans,
+  targeted: typeof advanceGoalPlans = (now, options) => advanceGoalPlans(now, options),
   objective = advanceObjectivePlans,
 ): (options: { maxReads?: number }) => Promise<void> {
   let objectiveTurn = true;
