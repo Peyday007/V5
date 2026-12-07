@@ -504,11 +504,13 @@ const USEFUL_OPENING_STATES = new Set(['EVIDENCE_CARD', 'READY', 'EXECUTING', 'D
  * looking are. A failure reads as nothing to deepen — never as a favourable signal.
  */
 export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<SubjectSignals, 'deepen' | 'yields'>> {
+  const standingScans = snapshot.rounds.filter((round) => round.cashModeId === null && round.purpose === 'SCAN');
+  if (standingScans.length === 0) return {};
   try {
     const listed = new Set(SEARCH_BUCKETS.map((one) => one.id));
     const last = new Map<string, (typeof snapshot.rounds)[number]>();
-    for (const round of snapshot.rounds) {
-      if (round.purpose !== 'SCAN' || !round.nodeId || !round.bucketId || !listed.has(round.bucketId) || round.state === 'OPEN') continue;
+    for (const round of standingScans) {
+      if (!round.nodeId || !round.bucketId || !listed.has(round.bucketId) || round.state === 'OPEN') continue;
       const held = last.get(round.nodeId);
       const at = (one: typeof round) => one.harvestedAt ?? one.openedAt;
       if (!held || at(round) > at(held)) last.set(round.nodeId, round);
@@ -523,14 +525,15 @@ export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<Su
     }
     // What each subject's searches yielded, as `discoveryYield` rows keyed by subject, through `yieldBalance`.
     const rows = new Map<string, { key: string; rounds: number; failedRounds: number; fragments: number; openings: number; useful: number; qualified: number; duplicates: number }>();
-    for (const round of snapshot.rounds) {
-      if (round.purpose !== 'SCAN' || !round.nodeId) continue;
+    for (const round of standingScans) {
+      if (!round.nodeId) continue;
       const row = rows.get(round.nodeId) ?? { key: round.nodeId, rounds: 0, failedRounds: 0, fragments: 0, openings: 0, useful: 0, qualified: 0, duplicates: 0 };
       row.rounds += 1;
       if (round.state === 'ABANDONED') row.failedRounds += 1;
       rows.set(round.nodeId, row);
     }
     for (const opening of snapshot.opportunities) {
+      if (opening.cashModeId !== null) continue;
       const row = opening.industryNodeId ? rows.get(opening.industryNodeId) : undefined;
       if (!row) continue;
       if (opening.duplicateOfId) row.duplicates += 1;

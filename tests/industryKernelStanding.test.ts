@@ -22,7 +22,7 @@ import { compileMission } from '../server/services/russell/compiler.ts';
 import { getCandidate, listCandidates } from '../server/repos/russellCandidates.ts';
 import { activate, setLifecycle, launchableUnderCashMode } from '../server/services/cash/lifecycle.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
-import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { deepeningSignals, runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import {
   allocate,
   BOOTSTRAP_REFRESH_MS,
@@ -70,6 +70,18 @@ async function standingGrant(): Promise<string> {
 }
 
 describe('the map grows with no sprint, under the standing authority', () => {
+  it('reads only standing scan history for goal-free follow-up and yield', async () => {
+    const subject = node('ind_subject', 'Commercial laundry services');
+    const standingBucket = SEARCH_BUCKETS[0]!.id;
+    const sprintBucket = SEARCH_BUCKETS[1]!.id;
+    const sprint = round({ purpose: 'SCAN', nodeId: subject.id, bucketId: sprintBucket, cashModeId: 'cm_sprint', found: 9, harvestedAt: at(DAY) });
+    expect(await deepeningSignals(snapshotOf([subject], [sprint], at(2 * DAY)))).toEqual({});
+
+    const standing = round({ purpose: 'SCAN', nodeId: subject.id, bucketId: standingBucket, found: 1 });
+    const result = await deepeningSignals(snapshotOf([subject], [standing, sprint], at(2 * DAY)));
+    expect(result.deepen?.get(subject.id)).toEqual({ bucketId: standingBucket, gaps: [] });
+  });
+
   it('opens structural rounds with no sprint, filed with no sprint and worded neutrally', async () => {
     const grantId = await standingGrant();
     const seed = await seedSubject({ projectId, name: 'Specialty food wholesale', actorRef: userId });
