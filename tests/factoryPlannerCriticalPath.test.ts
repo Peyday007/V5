@@ -2,15 +2,59 @@
  * The planner's share of campaign cycle time (OPERATOR:RECURRING_OPERATIONAL_FAILURE:b0a030f31d243bc1).
  *
  * The recorded failure, verbatim: "ROOT_CAUSE_CONFIRMED for dfx_3c36a2378748, Factory idle", with
- * development cycle time 335min against a 185min target. Factory idle is free lanes beside a
- * campaign that is not finished. The planner's part in it: the claim order (`orderCandidates`,
- * critical path first) read the model's `criticalPath` flag verbatim, so lanes went to side units
- * the model guessed were critical while the head of the longest chain waited. Every later round of
- * that chain then ran alone with the other lanes idle, and the campaign took more rounds than its
- * graph needs. The first block below drives the real claim order over a fixed number of lanes and
- * measures exactly that — rounds (cycle time) and idle lane-rounds — before and after validatePlan.
+ * development cycle time 335min against a 185min target. Factory idle is the line's own term
+ * (line.ts, FACTORY_IDLE_STARTED): free Factory surfaces, nothing running, beside work that is not
+ * finished. The recorded reading had twelve Routines with nothing running beside a Factory bin the
+ * router refused `NO_SURFACE_SERVES_THIS_PROJECT`. The first block below drives exactly that state
+ * through the real admission (`admitQueued`) and line reading (`readLine`): with the default
+ * admission limit of one, the campaign no clock will move held the only slot, so a queued objective
+ * on a project the free surface serves never started. Lane contention never occurs in that state,
+ * so the claim-order blocks further down are not that failure; they pin a separate property of the
+ * planner's schedule (rounds and idle lane-rounds when ready units outnumber lanes).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/*
+ * One Factory surface: enabled, bound to an active worker, free unless `fleet.busy`, and serving
+ * exactly the projects `fleet.servesProjects` names. Only the line's admission and reading read it.
+ */
+const fleet = vi.hoisted(() => ({ servesProjects: [] as string[], busy: false }));
+vi.mock('../server/services/dispatch/candidates.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../server/services/dispatch/candidates.ts')>();
+  const snapshot = async () => ({
+    candidates: [
+      {
+        routine: {
+          id: 'rtn_factory_idle',
+          name: 'Factory surface',
+          routineRef: 'trig_factory_idle',
+          capabilities: ['repository'],
+          state: 'ENABLED',
+          workerId: 'wkr_factory_idle',
+          retryAt: null,
+        },
+        account: { name: 'Factory account', state: 'ENABLED', retryAt: null },
+        workerActive: true,
+        servesProjects: fleet.servesProjects,
+        servesFamilies: null,
+        routineInFlight: fleet.busy ? 1 : 0,
+        routineTarget: 1,
+        accountInFlight: fleet.busy ? 1 : 0,
+        accountTarget: 1,
+      },
+    ],
+    fleetPolicy: null,
+    fleetInFlight: 0,
+    factoryInFlight: 0,
+    missingSecrets: [],
+  });
+  return { ...actual, fleetSnapshot: snapshot, sharedFleetSnapshot: snapshot };
+});
+vi.mock('../server/services/dispatch/router.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../server/services/dispatch/router.ts')>();
+  return { ...actual, surfaceIneligibility: () => null };
+});
+
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,7 +64,11 @@ import { cycleOrigin, developmentByOrigin, type CycleRecord } from '../server/do
 import { PLANNER_DEVELOPMENT_TARGET_MINUTES } from '../server/services/engineering/cycle.ts';
 import { orderCandidates, type SchedulableUnit } from '../server/services/factory/scheduler.ts';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
-import { ensureCampaign } from '../server/repos/factory.ts';
+import { ensureCampaign, ensureChangeRequest, getCampaignByChangeRequest, patchCampaign } from '../server/repos/factory.ts';
+import { createBin } from '../server/repos/bins.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { getDb } from '../server/db/database.ts';
+import { admitQueued, queueObjective, readLine } from '../server/services/factory/line.ts';
 import { listFactoryEvents } from '../server/repos/factoryFleet.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { approveObjective, submitObjective } from '../server/services/factory/contract.ts';
@@ -126,7 +174,143 @@ function runCampaign(units: UnitSpec[], lanes: number): { rounds: number; idleLa
   return { rounds, idleLaneRounds };
 }
 
-describe('Factory idle: lanes beside an unfinished campaign, and the cycle time it costs', () => {
+describe('Factory idle: free surfaces and nothing running beside work a free surface could take', () => {
+  let fixture: TestProject;
+  let adminId = '';
+
+  beforeEach(async () => {
+    fixture = await freshProject();
+    fleet.servesProjects = [fixture.project.id];
+    fleet.busy = false;
+    adminId = (
+      await createUser({
+        email: `factory-idle-${Math.random().toString(36).slice(2, 10)}@test.local`,
+        displayName: 'The approver',
+        password: 'a-long-enough-password',
+        isBrainAdmin: true,
+      })
+    ).id;
+  });
+
+  afterEach(async () => {
+    await teardown();
+  });
+
+  async function changeRequestOn(projectId: string, scope: string): Promise<string> {
+    const { changeRequest } = await ensureChangeRequest({
+      projectId,
+      submissionKey: `factory-idle-${Math.random().toString(36).slice(2)}`,
+      objective: `Change ${scope}`,
+      expectedOutcome: `${scope} changed`,
+      nonGoals: [],
+      acceptanceConditions: [{ id: 'A01', statement: 'it changed', verification: 'npm test', mandatory: true }],
+      repository: 'not-a-forge-remote',
+      baseBranch: 'production',
+      baseSha: 'a'.repeat(40),
+      environment: 'LOCAL',
+      riskClass: 'LOW',
+      mutationScope: [`${scope}/**`],
+      deploymentPolicy: 'NONE',
+      rollbackRequirement: 'discard the branch',
+      verificationCommands: [],
+    });
+    return changeRequest.id;
+  }
+
+  /** A campaign admitted, EXECUTING, with one READY stage bin on `projectId` — the recorded reading's campaign. */
+  async function executingCampaignOn(projectId: string): Promise<string> {
+    const changeRequestId = await changeRequestOn(projectId, 'server/unserved');
+    await queueObjective({ changeRequestId, userId: adminId, priority: 5 });
+    const campaignId = (await admitQueued()).admitted[0]!.campaignId;
+    await patchCampaign(campaignId, { state: 'EXECUTING' });
+    await getDb().run(`DELETE FROM bins WHERE factory_campaign_id = ?`, [campaignId]);
+    await createBin({
+      projectId,
+      kind: 'FACTORY_PLAN',
+      title: 'plan',
+      objective: 'Plan the stage.',
+      manifest: {
+        objective: 'Plan the stage.',
+        why: 'factory idle test',
+        lineage: { projectId, layerId: null, goal: null, orchestrationId: null },
+        units: [{ key: 'plan', establishes: 'a plan', input: '{}', transform: 'FACTORY_PLAN', dependsOn: [] }],
+        acceptableSources: [],
+        excludedSources: [],
+        evidence: ['a plan'],
+        outputs: ['one plan'],
+        authorizedActions: ['plan'],
+        prohibitedActions: ['anything else'],
+        budgetUnits: null,
+        retry: { maxAttempts: 2, backoffSeconds: 60 },
+        stoppingConditions: ['a plan'],
+      },
+      completionContract: 'FACTORY_PLAN_V1',
+      createdByType: 'SYSTEM',
+      createdById: 'test',
+      ready: true,
+      factoryCampaignId: campaignId,
+    });
+    return campaignId;
+  }
+
+  it('reproduces the recorded state, then starts the objective the free surface serves', async () => {
+    // The recorded reading: the free surface serves this project only; the executing campaign is
+    // on a project no Routine serves, so the router refuses its bin NO_SURFACE_SERVES_THIS_PROJECT.
+    const unserved = await createProject({ name: 'Unserved', slug: `unserved-${Math.random().toString(36).slice(2, 8)}` });
+    const stuck = await executingCampaignOn(unserved.id);
+    const servedRequest = await changeRequestOn(fixture.project.id, 'server/served');
+    await queueObjective({ changeRequestId: servedRequest, userId: adminId, priority: 1 });
+
+    const before = await readLine();
+    expect(before.policy.maxActive).toBe(1);
+    expect(before.capacity.freeSurfaces).toBe(1);
+    expect(before.active.leasedBins).toBe(0);
+    expect(before.active.arriving).toBe(0);
+    const stuckRow = before.campaigns.find((row) => row.campaign.id === stuck)!;
+    expect(stuckRow.bins[0]!.waiting).toMatch(/NO_SURFACE_SERVES_THIS_PROJECT/);
+    // A campaign only an operator's write can move holds no slot, and says what that write is.
+    expect(stuckRow.working).toBe(false);
+    expect(stuckRow.blocked?.kind).toBe('NO_SURFACE_SERVES_THIS_PROJECT');
+    expect(stuckRow.blocked?.wait).toBe('PERSON');
+    expect(stuckRow.blocked?.remedy).toMatch(/access grant/);
+    // So the queued objective the free surface serves is executable now — the line no longer
+    // reads "queued behind 1 working campaign" over a free surface with nothing running.
+    expect(before.queue[0]!.executableNow).toBe(true);
+    expect(before.unexplainedIdle).toBe(true);
+
+    const admission = await admitQueued();
+    expect(admission.admitted.map((row) => row.changeRequestId)).toEqual([servedRequest]);
+    expect((await getCampaignByChangeRequest(servedRequest))?.id).toBe(admission.admitted[0]!.campaignId);
+  });
+
+  it('keeps the slot with a campaign the router would place, so the admission limit is not lowered', async () => {
+    const elsewhere = await createProject({ name: 'Served too', slug: `served-${Math.random().toString(36).slice(2, 8)}` });
+    fleet.servesProjects = [fixture.project.id, elsewhere.id];
+    const moving = await executingCampaignOn(elsewhere.id);
+    const queued = await changeRequestOn(fixture.project.id, 'server/served');
+    await queueObjective({ changeRequestId: queued, userId: adminId, priority: 1 });
+
+    const line = await readLine();
+    expect(line.campaigns.find((row) => row.campaign.id === moving)!.working).toBe(true);
+    expect(line.queue[0]!.executableNow).toBe(false);
+    expect((await admitQueued()).admitted).toEqual([]);
+  });
+
+  it('keeps the slot with a campaign waiting on capacity, which resolves by itself', async () => {
+    const elsewhere = await createProject({ name: 'Busy', slug: `busy-${Math.random().toString(36).slice(2, 8)}` });
+    fleet.servesProjects = [fixture.project.id, elsewhere.id];
+    const waiting = await executingCampaignOn(elsewhere.id);
+    fleet.busy = true;
+    const queued = await changeRequestOn(fixture.project.id, 'server/served');
+    await queueObjective({ changeRequestId: queued, userId: adminId, priority: 1 });
+
+    const line = await readLine();
+    expect(line.campaigns.find((row) => row.campaign.id === waiting)!.working).toBe(true);
+    expect((await admitQueued()).admitted).toEqual([]);
+  });
+});
+
+describe('claim order under lane contention: rounds and idle lane-rounds when ready units outnumber lanes', () => {
   // A four-round chain aaa -> bbb -> ccc -> ddd, and two one-round side units the model called critical.
   const proposal = () => [
     unit('aaa', []),
@@ -137,7 +321,7 @@ describe('Factory idle: lanes beside an unfinished campaign, and the cycle time 
     unit('side2', [], true),
   ];
 
-  it('reproduces the recorded failure when the model\'s flags are taken verbatim', () => {
+  it('takes an extra round when the model\'s flags are taken verbatim', () => {
     // What the claim loop did before: both lanes go to the side units in round one, the chain's head
     // waits, and every later chain round runs alone beside an idle lane.
     const verbatim = runCampaign(proposal() as unknown as UnitSpec[], 2);
