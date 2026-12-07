@@ -59,6 +59,7 @@ import {
   type SearchBucket,
 } from '../cash/discovery.ts';
 import { standingOf, type WatchContext } from './verdict.ts';
+import { deepeningOrder } from '../../domain/discoveryDeepening.ts';
 import type { GraphSnapshot, NodeCoverage } from './graph.ts';
 import type { CashOpportunity, IndustryRound, IndustryRoundPurpose } from '../../domain/types.ts';
 
@@ -193,6 +194,8 @@ export interface SubjectSignals {
    * Absent reads as nothing to deepen.
    */
   deepen?: ReadonlyMap<string, { bucketId: string; gaps: readonly string[] }>;
+  /** Per node, what its searches yielded and whether `yieldBalance` reads it as exploited. */
+  yields?: ReadonlyMap<string, { openings: number; useful: number; exploit: boolean }>;
 }
 
 export const NO_SIGNALS: SubjectSignals = Object.freeze({
@@ -231,6 +234,8 @@ interface Candidate {
   asked: number;
   lastAskedAt: string | null;
   depth: number;
+  /** GB2: whether its ask deepens, and what the subject has yielded, for `deepeningOrder`. */
+  value?: { deepens: boolean; exploit: boolean; yield: { openings: number; useful: number } | null };
 }
 
 export function allocate(input: AllocationInput): Allocation {
@@ -485,12 +490,18 @@ export function allocate(input: AllocationInput): Allocation {
     if (options.length === 0) continue;
     /* One question per subject per pass, so breadth is not starved: its best one, a deepening first. */
     options.sort((a, b) => Number(b.deepens ?? false) - Number(a.deepens ?? false) || b.score!.total - a.score!.total || purposeOrder(a) - purposeOrder(b));
+    const yields = signals.yields?.get(nodeId);
     candidates.push({
       ask: options[0]!,
       key: nodeId,
       asked: mineRounds.length,
       lastAskedAt: coverage.lastAskedAt,
       depth: coverage.depth,
+      value: {
+        deepens: options[0]!.deepens === true,
+        exploit: yields?.exploit ?? false,
+        yield: yields ? { openings: yields.openings, useful: yields.useful } : null,
+      },
     });
   }
 
@@ -526,10 +537,10 @@ function select(input: {
     asks.push(ask);
   }
 
-  // Follow up an unfinished or productive search first, then use the existing score.
+  // A deepening first, by what its subject yielded (GB2); then by score, as before.
   const byScore = [...input.candidates].sort(
     (a, b) =>
-      Number(b.ask.deepens ?? false) - Number(a.ask.deepens ?? false) ||
+      deepeningOrder(a.value ?? NOT_DEEPENED, b.value ?? NOT_DEEPENED) ||
       b.ask.score!.total - a.ask.score!.total ||
       a.ask.since.localeCompare(b.ask.since) ||
       compareAsk(a.ask, b.ask),
@@ -586,6 +597,8 @@ function select(input: {
   }
   return { asks, declined };
 }
+
+const NOT_DEEPENED = Object.freeze({ deepens: false, exploit: false, yield: null });
 
 function scored(parts: Omit<AskScore, 'total' | 'pick'>): AskScore {
   const clamp = (value: number) => Math.max(0, Math.min(1, value));
