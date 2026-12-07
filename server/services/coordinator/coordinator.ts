@@ -148,20 +148,6 @@ export async function postTeamStatus(raw: unknown, by: string): Promise<{ stored
 
 // --------------------------------------------------------------------------------------------- readings
 
-let readDeadline = Number.POSITIVE_INFINITY;
-async function safe<T>(fallback: T, read: () => Promise<T>, missing: string[], what: string): Promise<T> {
-  if (Date.now() > readDeadline) {
-    missing.push(`${what} (skipped: the coordinator's read budget ran out)`);
-    return fallback;
-  }
-  try {
-    return await read();
-  } catch (error) {
-    missing.push(`${what} (could not be read: ${String((error as Error)?.message ?? error).slice(0, 120)})`);
-    return fallback;
-  }
-}
-
 async function readGoals(nowMs: number): Promise<GoalReading[]> {
   const rows = await getDb().all<{ id: string; title: string; purpose: string; project_id: string | null; target_project_id: string | null; paused_at: string | null; target_amount_cents: number | null; target_currency: string | null; capital_ceiling_cents: number | null; due_at: string | null; execution_window_days: number | null }>(
     `SELECT id, title, purpose, project_id, target_project_id, paused_at, target_amount_cents, target_currency, capital_ceiling_cents, due_at, execution_window_days
@@ -360,66 +346,76 @@ async function readNotices(anchor: string, nowMs: number): Promise<NoticeReading
 }
 
 export async function readCoordinatorInputs(nowMs = Date.now(), budgetMs = COORDINATOR_READ_BUDGET_MS): Promise<{ readings: CoordinatorReadings; anchor: string | null; previous: ReportSnapshot | null }> {
-  readDeadline = Date.now() + budgetMs;
+  const readDeadline = Date.now() + budgetMs;
   const missing: string[] = [];
-  try {
-    const anchor = await coordinatorAnchor();
-    const now = new Date(nowMs).toISOString();
-    // The coordinator's own small reads come first (2026-12-02, production: the heavy reads spent the budget and left
-    // routed findings, cadence and delivery rows unread, which would have re-routed every finding).
-    let statusEvents: TeamStatusEventV1[] = [];
-    let routed: Record<string, string> = {};
-    let resumptions: Record<string, string> = {};
-    let lastPassAt: string | null = null;
-    let notices: NoticeReading[] = [];
-    let cadence = EXISTING_OWNER_CADENCE;
-    let previous: ReportSnapshot | null = null;
-    if (anchor) {
-      statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), missing, 'team status events');
-      routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), missing, 'routed findings');
-      // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
-      resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).filter((r) => !String(parse(r.payload)['outcome'] ?? '').startsWith('refused')).reverse().map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), missing, 'resumptions');
-      lastPassAt = await safe(null, async () => (await anchorEvents(anchor, COORDINATION_EVENTS.pass, isoDaysAgo(nowMs, 30), 1))[0]?.created_at ?? null, missing, 'last coordinator pass');
-      notices = await safe([], () => readNotices(anchor, nowMs), missing, 'owner notice delivery rows');
-      cadence = await safe(EXISTING_OWNER_CADENCE, () => readCadence(anchor), missing, 'cadence');
-      previous = await safe(null, async () => {
-        const { OWNER_NOTICE_EVENTS } = await import('../ownerNotices.ts');
-        const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND payload LIKE ? ORDER BY entity_id DESC LIMIT 1`, [anchor, OWNER_NOTICE_EVENTS.COORDINATION, '%"status":"READY"%']);
-        return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
-      }, missing, 'previous report');
-    } else missing.push('anchor project (no project exists)');
-    const { storedIntents } = await import('../intent/gate.ts');
-    const intents = await safe([], async () => {
-      const { intents: all } = await storedIntents();
-      const latest = new Map<string, (typeof all)[number]>();
-      for (const i of all) if (!latest.has(i.intentId) || latest.get(i.intentId)!.version < i.version) latest.set(i.intentId, i);
-      return [...latest.values()].map((i) => ({ intentId: i.intentId, version: i.version, digest: i.digest, observableOutcome: i.observableOutcome, source: i.sourceLocator }));
-    }, missing, 'owner intents');
-    const goals = await safe([], () => readGoals(nowMs), missing, 'goals and their planning/research events');
-    const verdicts = await safe([], async () => {
-      const { listVerdicts } = await import('../../repos/intents.ts');
-      return (await listVerdicts({ limit: 400 })).filter((v) => v.evaluatorKind === 'REFEREE').map((v) => ({ subjectKind: v.subjectKind, subjectRef: v.subjectRef, verdict: v.verdict, intentId: v.intent?.intentId ?? null, firstDivergence: v.firstDivergence ? JSON.stringify(v.firstDivergence).slice(0, 300) : null, at: v.createdAt }));
-    }, missing, 'referee verdicts');
-    const failures = await safe([], () => readFailures(nowMs), missing, 'failure memory');
-    const duplicateWork = await safe([], () => readDuplicateWork(), missing, 'duplicate work items');
-    const researchScreens = await safe(null, () => readResearchScreens(nowMs), missing, 'research screening decisions');
-    const execution = await safe(null, () => readExecution(nowMs), missing, 'execution chain (work queue, leases, workers)');
-    const lifecycle = await safe(null, async () => {
-      const { executionLifecycle } = await import('../engineering/watchdog.ts');
-      return (await executionLifecycle(new Date(nowMs))) as unknown as CoordinatorReadings['lifecycle'];
-    }, missing, "execution owner's lifecycle reading");
-    const operatorRuns = await safe(null, async () => (await getDb().all<{ id: string; state: string; started_at: string; tool_calls: string | null; error: string | null }>(
-      `SELECT id, state, started_at, tool_calls, error FROM operator_runs WHERE started_at >= ? AND state IN ('DONE', 'FAILED') ORDER BY started_at DESC LIMIT 12`,
-      [new Date(nowMs - 6 * 3_600_000).toISOString()],
-    )).map((x) => ({ id: x.id, state: x.state, startedAt: x.started_at, reachedTools: /brain_operator_/.test(x.tool_calls ?? ''), error: x.error })), missing, 'operator runs');
-    const pools = await safe([], async () => {
-      const { brainUtilization } = await import('../engineering/watchdog.ts');
-      return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting, because: p.because }));
-    }, missing, 'capacity pools');
-    return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, researchScreens, execution, operatorRuns, lifecycle } };
-  } finally {
-    readDeadline = Number.POSITIVE_INFINITY;
+  async function safe<T>(fallback: T, read: () => Promise<T>, what: string): Promise<T> {
+    if (Date.now() > readDeadline) {
+      missing.push(`${what} (skipped: the coordinator's read budget ran out)`);
+      return fallback;
+    }
+    try {
+      return await read();
+    } catch (error) {
+      missing.push(`${what} (could not be read: ${String((error as Error)?.message ?? error).slice(0, 120)})`);
+      return fallback;
+    }
   }
+
+  const anchor = await coordinatorAnchor();
+  const now = new Date(nowMs).toISOString();
+  // The coordinator's own small reads come first (2026-12-02, production: the heavy reads spent the budget and left
+  // routed findings, cadence and delivery rows unread, which would have re-routed every finding).
+  let statusEvents: TeamStatusEventV1[] = [];
+  let routed: Record<string, string> = {};
+  let resumptions: Record<string, string> = {};
+  let lastPassAt: string | null = null;
+  let notices: NoticeReading[] = [];
+  let cadence = EXISTING_OWNER_CADENCE;
+  let previous: ReportSnapshot | null = null;
+  if (anchor) {
+    statusEvents = await safe([], async () => (await anchorEvents(anchor, COORDINATION_EVENTS.status, isoDaysAgo(nowMs, 7), 500)).map((r) => parse(r.payload) as unknown as TeamStatusEventV1).filter((e) => e.schema === STATUS_SCHEMA), 'team status events');
+    routed = await safe({}, () => openEpisodes(anchor, nowMs).then((m) => Object.fromEntries([...m].map(([k, v]) => [k, v.at]))), 'routed findings');
+    // A resumption counts only when the planning owner accepted it; a refused one leaves the finding open.
+    resumptions = await safe({}, async () => Object.fromEntries((await anchorEvents(anchor, COORDINATION_EVENTS.resume, isoDaysAgo(nowMs, HISTORY_DAYS), 1000)).filter((r) => !String(parse(r.payload)['outcome'] ?? '').startsWith('refused')).reverse().map((r) => [String(parse(r.payload)['key'] ?? ''), r.created_at])), 'resumptions');
+    lastPassAt = await safe(null, async () => (await anchorEvents(anchor, COORDINATION_EVENTS.pass, isoDaysAgo(nowMs, 30), 1))[0]?.created_at ?? null, 'last coordinator pass');
+    notices = await safe([], () => readNotices(anchor, nowMs), 'owner notice delivery rows');
+    cadence = await safe(EXISTING_OWNER_CADENCE, () => readCadence(anchor), 'cadence');
+    previous = await safe(null, async () => {
+      const { OWNER_NOTICE_EVENTS } = await import('../ownerNotices.ts');
+      const row = await getDb().get<{ payload: string }>(`SELECT payload FROM project_events WHERE project_id = ? AND event_type = ? AND payload LIKE ? ORDER BY entity_id DESC LIMIT 1`, [anchor, OWNER_NOTICE_EVENTS.COORDINATION, '%"status":"READY"%']);
+      return row ? ((parse(row.payload)['snapshot'] as ReportSnapshot | undefined) ?? null) : null;
+    }, 'previous report');
+  } else missing.push('anchor project (no project exists)');
+  const { storedIntents } = await import('../intent/gate.ts');
+  const intents = await safe([], async () => {
+    const { intents: all } = await storedIntents();
+    const latest = new Map<string, (typeof all)[number]>();
+    for (const i of all) if (!latest.has(i.intentId) || latest.get(i.intentId)!.version < i.version) latest.set(i.intentId, i);
+    return [...latest.values()].map((i) => ({ intentId: i.intentId, version: i.version, digest: i.digest, observableOutcome: i.observableOutcome, source: i.sourceLocator }));
+  }, 'owner intents');
+  // Worker and release telemetry must survive a slow goal or research history read.
+  const execution = await safe(null, () => readExecution(nowMs), 'execution chain (work queue, leases, workers)');
+  const goals = await safe([], () => readGoals(nowMs), 'goals and their planning/research events');
+  const verdicts = await safe([], async () => {
+    const { listVerdicts } = await import('../../repos/intents.ts');
+    return (await listVerdicts({ limit: 400 })).filter((v) => v.evaluatorKind === 'REFEREE').map((v) => ({ subjectKind: v.subjectKind, subjectRef: v.subjectRef, verdict: v.verdict, intentId: v.intent?.intentId ?? null, firstDivergence: v.firstDivergence ? JSON.stringify(v.firstDivergence).slice(0, 300) : null, at: v.createdAt }));
+  }, 'referee verdicts');
+  const failures = await safe([], () => readFailures(nowMs), 'failure memory');
+  const duplicateWork = await safe([], () => readDuplicateWork(), 'duplicate work items');
+  const researchScreens = await safe(null, () => readResearchScreens(nowMs), 'research screening decisions');
+  const lifecycle = await safe(null, async () => {
+    const { executionLifecycle } = await import('../engineering/watchdog.ts');
+    return (await executionLifecycle(new Date(nowMs))) as unknown as CoordinatorReadings['lifecycle'];
+  }, "execution owner's lifecycle reading");
+  const operatorRuns = await safe(null, async () => (await getDb().all<{ id: string; state: string; started_at: string; tool_calls: string | null; error: string | null }>(
+    `SELECT id, state, started_at, tool_calls, error FROM operator_runs WHERE started_at >= ? AND state IN ('DONE', 'FAILED') ORDER BY started_at DESC LIMIT 12`,
+    [new Date(nowMs - 6 * 3_600_000).toISOString()],
+  )).map((x) => ({ id: x.id, state: x.state, startedAt: x.started_at, reachedTools: /brain_operator_/.test(x.tool_calls ?? ''), error: x.error })), 'operator runs');
+  const pools = await safe([], async () => {
+    const { brainUtilization } = await import('../engineering/watchdog.ts');
+    return (await brainUtilization(new Date(nowMs))).map((p) => ({ pool: p.pool, idle: p.idle ? Math.max(0, p.capacity - p.running) : 0, waiting: p.waiting, because: p.because }));
+  }, 'capacity pools');
+  return { anchor, previous, readings: { now, intents, goals, verdicts, failures, statusEvents, pools, routed, resumptions, missing, lastPassAt, notices, cadence, duplicateWork, researchScreens, execution, operatorRuns, lifecycle } };
 }
 
 // ---------------------------------------------------------------------------------------------- acting

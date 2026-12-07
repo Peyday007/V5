@@ -289,12 +289,14 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
       reading.kind === 'CASH' && reading.amount !== null && reading.amount > 0 && (reading.currency === null || reading.currency === 'USD')
         ? { amountUsd: reading.amount, metric: reading.metric ?? 'SETTLED_CASH', net: reading.metric !== 'COLLECTED_CASH' }
         : null,
-    commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text),
+    commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text) || GRANT_FUNDING.test(text),
   };
 }
 
 /** Words that put a sale in the objective: someone is to pay for something. */
-const SELLS = /\b(?:sell\w*|resell\w*|resale|broker\w*|flip\w*|customers?|clients?|buyers?|revenue|profit\w*|earn\w*|income|paid|commission\w*|grants?)\b/i;
+const SELLS = /\b(?:sell\w*|resell\w*|resale|broker\w*|flip\w*|customers?|clients?|buyers?|revenue|profit\w*|earn\w*|income|paid|commission\w*)\b/i;
+// A bare "grant" can be a permission verb, as in "cannot grant a vendor access".
+const GRANT_FUNDING = /\b(?:grants?[- ](?:funding|funded|applications?|awards?)|(?:apply for|secure|obtain|receive|win|get|find)\s+(?:(?:a|an|the|some)\s+)?(?:[a-z-]+\s+){0,2}grants?)\b/i;
 
 /** "$1,500 in 14 days": the amount the words say is to be brought in, as an observable result. */
 function amountMeasure(reading: ReturnType<typeof readObjective>, deadline: ObjectiveConstraint | null): string {
@@ -1717,6 +1719,10 @@ export interface DefectRef {
 
 export interface RepairIteration {
   round: number;
+  /** Wall time for this round, including model retries and local checks. */
+  elapsedMs?: number;
+  revisionMs?: number;
+  critiqueMs?: number;
   /** Strategies whose revision was critiqued in this round. */
   revised: string[];
   /** Strategies whose revision did not parse: asked for again, not rejected. */
@@ -1742,7 +1748,7 @@ export function defectDiff(before: DefectRef[], after: DefectRef[]): { fixed: De
 
 type RepairOutcome =
   | { ok: true; iterations: RepairIteration[] }
-  | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[] };
+  | { ok: false; stage: 'revision' | 're-critique'; unavailable: ModelUnavailable; pending: string[]; iterations: RepairIteration[]; failedRound: Pick<RepairIteration, 'round' | 'elapsedMs' | 'revisionMs' | 'critiqueMs'> };
 
 async function repairLoop(
   model: ObjectiveModel,
@@ -1754,8 +1760,9 @@ async function repairLoop(
   judged: JudgedStrategy[],
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
   previously: ReadonlyMap<string, string[]>,
+  initialTiming: Pick<RepairIteration, 'elapsedMs' | 'critiqueMs'>,
 ): Promise<RepairOutcome> {
-  const iterations: RepairIteration[] = [{ round: 1, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
+  const iterations: RepairIteration[] = [{ round: 1, ...initialTiming, revised: [], unparsed: [], found: confirmedDefects(judged), fixed: [], introduced: [] }];
   const lastRound = new Map(judged.map((j) => [j.strategy.key, 1]));
   const label = (key: string) => (lastRound.get(key) === 1 ? 'first critique' : `critique round ${lastRound.get(key)}`);
   // Rejected on its own confirmed defects from the last critique it had — never on an outage or a refused answer.
@@ -1786,6 +1793,7 @@ async function repairLoop(
       break;
     }
     round += 1;
+    const started = performance.now();
     const answer = await ask(
       model,
       log,
@@ -1800,7 +1808,8 @@ async function repairLoop(
     );
     if (!answer.ok) {
       for (const j of toRevise) rejectOnLast(j);
-      return { ok: false, stage: 'revision', unavailable: answer.unavailable, pending: [], iterations };
+      const revisionMs = Math.round(performance.now() - started);
+      return { ok: false, stage: 'revision', unavailable: answer.unavailable, pending: [], iterations, failedRound: { round, elapsedMs: revisionMs, revisionMs } };
     }
     const revised: ObjectiveStrategy[] = [];
     const unparsed: string[] = [];
@@ -1818,8 +1827,12 @@ async function repairLoop(
       j.strategy = parsed;
       revised.push(parsed);
     }
+    const revisionMs = Math.round(performance.now() - started);
+    let critiqueMs: number | undefined;
     if (revised.length) {
+      const critiqueStarted = performance.now();
       const next = await critique(model, log, deadline, interp, evidence, revised);
+      critiqueMs = Math.round(performance.now() - critiqueStarted);
       if (!next.ok) {
         // The revisions were never judged: each strategy stands as it was last critiqued, rejected on its own defects.
         for (const j of toRevise) {
@@ -1831,7 +1844,7 @@ async function repairLoop(
           }
           rejectOnLast(j);
         }
-        return { ok: false, stage: 're-critique', unavailable: next.unavailable, pending: [...before.keys()], iterations };
+        return { ok: false, stage: 're-critique', unavailable: next.unavailable, pending: [...before.keys()], iterations, failedRound: { round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs } };
       }
       rounds.push({ round, findings: [...next.findings.values()].flat(), refuted: [...next.refuted.values()].flat() });
       for (const j of judged) {
@@ -1843,7 +1856,7 @@ async function repairLoop(
     }
     const found = confirmedDefects(judged);
     const diff = defectDiff(iterations[iterations.length - 1]!.found, found);
-    iterations.push({ round, revised: [...before.keys()], unparsed, found, ...diff });
+    iterations.push({ round, elapsedMs: Math.round(performance.now() - started), revisionMs, critiqueMs, revised: [...before.keys()], unparsed, found, ...diff });
     stalled = diff.fixed.length ? 0 : stalled + 1;
   }
   iterations[iterations.length - 1]!.stopped = stopped;
@@ -1912,6 +1925,7 @@ export interface ObjectivePlanResult {
  * makes no model call.
  */
 export async function planObjective(goalId: string, options: ObjectivePlanOptions = {}): Promise<ObjectivePlanResult | null> {
+  const readingStarted = performance.now();
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
   if (!goal || goal.target || !goal.intent.trim()) return null;
@@ -1934,7 +1948,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
       chosen: null,
       strategies,
       critique: critiqueRounds,
-      decision: { constructionNote: construction.note, ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
+      decision: { constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
       log,
       error,
     });
@@ -1968,19 +1982,21 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
     );
 
   // 3. Independent critique.
+  const critiqueStarted = performance.now();
   const first = await critique(model, log, deadline, interp, evidence, strategies);
+  const initialTiming = { elapsedMs: Math.round(performance.now() - readingStarted), critiqueMs: Math.round(performance.now() - critiqueStarted) };
   if (!first.ok)
-    return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable);
+    return degraded(`${unavailableText(first.unavailable, 'the first critique')}: the critique was refused; no plan is judged without an independent critique`, strategies, [], first.unavailable, { failedRound: { stage: 'initial-critique', round: 1, ...initialTiming } });
   const rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[] = [{ round: 1, findings: [...first.findings.values()].flat(), refuted: [...first.refuted.values()].flat() }];
 
   // 4. Repair: revise what is critical, critique the revisions, and go on while rounds fix something (`repairLoop`).
   const judged: JudgedStrategy[] = strategies.map((s) => ({ strategy: s, original: null, status: 'SURVIVED', findings: first.findings.get(s.key) ?? [], rejectedBecause: [], refuted: first.refuted.get(s.key) ?? [] }));
-  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously);
+  const repair = await repairLoop(model, log, deadline, interp, evidence, sources, judged, rounds, seed.previously, initialTiming);
   const iterations = repair.iterations;
   const acrossReadings = seed.previous ? acrossReadingsRecord(seed, judged, rounds[0]!.findings) : null;
   if (!repair.ok) {
     const what = repair.stage === 'revision' ? 'no revision was made' : `the revisions of ${repair.pending.join(', ')} were not critiqued`;
-    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings });
+    return degraded(`${unavailableText(repair.unavailable, repair.stage === 'revision' ? 'the revision' : 'the re-critique')}: ${what}, so no plan is judged`, judged, rounds, repair.unavailable, { iterations, acrossReadings, failedRound: { stage: repair.stage, ...repair.failedRound } });
   }
 
   // 4b. Every strategy failed on its own money: ask once for a different money flow before the verdict is final.
@@ -2011,7 +2027,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
+    decision: { ...decision, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });

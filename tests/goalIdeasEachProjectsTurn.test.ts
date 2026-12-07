@@ -92,6 +92,48 @@ async function goalIdea(
 const hoursAgo = (h: number, i = 0) => new Date(Date.now() - h * 3_600_000 + i * 1000).toISOString();
 
 describe('a fresh goal beside an older goal’s backlog', () => {
+  // Free-form evidence uses the same goal tier as ordinary linked ideas and loses that tier when paused or withdrawn.
+  it('prioritizes research linked to a live free-form objective through judging and launch', async () => {
+    // The suite opens a fresh database before each case and tears it down afterward.
+    const { sendNeeds } = await import('../server/services/quant/needs.ts');
+    const { objectiveScope } = await import('../server/services/goals/objectivePlan.ts');
+    const older = await goalProject('older research backlog', 5);
+    const objective = await goalProject('accessibility migration', 5);
+    await getDb().run(`UPDATE workstreams SET purpose = 'LONG_TERM', target_metric = NULL, target_amount_cents = NULL, target_currency = NULL WHERE id = ?`, [objective.goalId]);
+    const targeted = await goalIdea(older, 'older linked research', hoursAgo(25), null);
+    for (let i = 0; i < GOAL_JUDGMENTS_PER_TICK; i += 1) await goalIdea(older, `older ${i}`, hoursAgo(24, i), null);
+    const question = { subject: 'published caption requirements', question: 'Which published standards govern the captions?', route: 'RESEARCH' as const, permissions: [] };
+    const [delivery] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(objective.goalId), needs: [question] });
+    const [unrelated] = await sendNeeds({ projectId: objective.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(older.goalId), needs: [question] });
+    expect(delivery).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
+    expect(unrelated).toMatchObject({ sent: true, to: 'RESEARCH_CANDIDATE' });
+    if (!delivery?.sent || !unrelated?.sent) throw new Error('Expected research candidates');
+
+    const { GOAL_TIER_NONE, goalFirstSql, goalIdeaSql, objectiveQuestionSql } = await import('../server/services/goals/goalWork.ts');
+    const rank = async (id: string) => {
+      const row = await getDb().get<{ objective: number | boolean; owned: number | boolean; tier: number }>(
+        `SELECT ${objectiveQuestionSql('c')} AS objective, ${goalIdeaSql('c')} AS owned, ${goalFirstSql('c')} AS tier FROM russell_candidates c WHERE c.id = ?`,
+        [id],
+      );
+      return { objective: Boolean(row?.objective), owned: Boolean(row?.owned), tier: Number(row?.tier) };
+    };
+    expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 3 });
+    expect(await rank(unrelated.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
+    expect(await rank(targeted)).toEqual({ objective: false, owned: true, tier: 3 });
+    const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
+    expect(queue).toContain(delivery.ref);
+    expect(queue).not.toContain(unrelated.ref);
+    for (const candidateId of [delivery.ref, unrelated.ref]) {
+      await recordJudgment({ candidateId, state: 'QUEUED', priority: 'WORTH_DOING', reason: 'test', judgment: { missionSpec: { projectId: objective.projectId, objective: question.question } } });
+    }
+    expect((await nextLaunchable(2))[0]).toMatchObject({ candidateId: delivery.ref, fitsFreeSlot: true });
+    await getDb().run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE candidate_id = ?", [delivery.ref]);
+    expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
+    await getDb().run("UPDATE cash_needs SET state = 'OPEN' WHERE candidate_id = ?", [delivery.ref]);
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [hoursAgo(1), objective.goalId]);
+    expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
+  });
+
   it('gets a launch in the first tick’s fill though the older goal’s ideas rank higher', async () => {
     const older = await goalProject('older goal', 20);
     const fresh = await goalProject('fresh goal', 6);

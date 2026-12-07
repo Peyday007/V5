@@ -114,6 +114,10 @@ describe('the repair loop', () => {
     expect(calls.filter((c) => c.role === 'REVISER')).toHaveLength(OBJECTIVE_REPAIR_STALL_ROUNDS);
     const it = iterationsOf(reading);
     expect(it.slice(1).every((one) => one.fixed.length === 0)).toBe(true);
+    expect(reading.decision.elapsedMs).toEqual(expect.any(Number));
+    for (const round of it.slice(1)) {
+      expect(round).toMatchObject({ elapsedMs: expect.any(Number), revisionMs: expect.any(Number), critiqueMs: expect.any(Number) });
+    }
     expect(it[it.length - 1]!.stopped).toBe('NO_PROGRESS');
     expect(s1(reading).status).toBe('REJECTED');
     expect(s1(reading).rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, critique round 3\)/);
@@ -125,6 +129,7 @@ describe('the repair loop', () => {
     const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
     const it = iterationsOf(reading);
     expect(it[1]).toMatchObject({ round: 2, unparsed: ['S1'], revised: [] });
+    expect(it[1]!.critiqueMs).toBeUndefined();
     expect(it[2]).toMatchObject({ round: 3, revised: ['S1'] });
     expect(s1(reading).status).toBe('SURVIVED');
     expect(JSON.stringify(reading.strategies)).not.toMatch(/no valid revision/);

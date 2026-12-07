@@ -22,7 +22,7 @@
  */
 import { createHash } from 'node:crypto';
 import { getDb } from '../../db/database.ts';
-import { sectorOf, chooseIndustries, NAICS_SECTORS, type NaicsTitle } from '../../domain/commercialKnowledge.ts';
+import { sectorOf, chooseIndustries, marketCodeIn, NAICS_SECTORS, type NaicsTitle } from '../../domain/commercialKnowledge.ts';
 import { NAICS_BRANCHES, branchOf, naicsBranches, qcewAnnualYear, qcewIndustryCode } from '../../domain/naicsIndex.ts';
 import {
   candidateSignature,
@@ -257,9 +257,17 @@ function factComponent(kind: Component['kind'], f: KnowledgeFactRow, tier: Compo
 }
 
 /** A branch's buyer populations: its most specific industries with a published establishment count, each with its figures as components. Pure over the facts. */
-export function buyersOf(branch: string, titles: ReadonlyMap<string, string>, facts: readonly KnowledgeFactRow[]): BuyerPopulation[] {
+export function buyersOf(branch: string, titles: ReadonlyMap<string, string>, facts: readonly KnowledgeFactRow[], geo = 'US'): BuyerPopulation[] {
+  /*
+   * The goal's own market (GB2 finding 5): its figures where Brain holds them;
+   * a US state with none falls back to the national figure it is part of; a
+   * market with no published figure holds no buyers here — never another
+   * country's count.
+   */
+  const held = facts.some((f) => f.geo_code === geo && f.naics.startsWith(branch));
+  const read = held ? geo : geo.startsWith('US-') ? 'US' : geo;
   const byCode = new Map<string, KnowledgeFactRow[]>();
-  for (const f of facts) if (f.geo_code === 'US' && f.naics.startsWith(branch)) byCode.set(f.naics, [...(byCode.get(f.naics) ?? []), f]);
+  for (const f of facts) if (f.geo_code === read && f.naics.startsWith(branch)) byCode.set(f.naics, [...(byCode.get(f.naics) ?? []), f]);
   const pick = (rows: readonly KnowledgeFactRow[], metric: string, size = 'ALL'): KnowledgeFactRow | undefined =>
     rows
       .filter((f) => f.metric === metric && f.size_class === size)
@@ -362,6 +370,8 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
   const read = await constraintsFor(goal, now);
   if (!read) return empty('no target, time or money left to plan for');
   const { constraints, projectId, currency } = read;
+  // The market the goal's own words name (GB2 finding 5); none stated reads the national figures, as before.
+  const market = marketCodeIn([goal.title, goal.intent].filter(Boolean).join(' ')) ?? 'US';
   const exclusionTest = (text: string) => excludedBy(text, constraints.exclusions);
 
   const stored = await industryTitles();
@@ -393,7 +403,7 @@ export async function runGoalDiscovery(goalId: string, options: DiscoveryOptions
       }
     }
     const codes = [...titleMap.keys()].filter((c) => c.startsWith(branch));
-    const buyers = buyersOf(branch, titleMap, await currentFactsFor(codes.length > 0 ? codes : [branch], ['US']));
+    const buyers = buyersOf(branch, titleMap, await currentFactsFor(codes.length > 0 ? codes : [branch], market === 'US' ? ['US'] : [market, 'US']), market);
     buyersScreened += buyers.length;
     // Alternatives some held offer's evidence shows for buyers of this branch: never imported from another branch.
     const local = offers.filter((o) => !o.refuted && o.naics.some((c) => c.startsWith(branch) || branch.startsWith(c.slice(0, branch.length))));

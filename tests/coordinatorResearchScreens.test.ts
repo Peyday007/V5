@@ -8,7 +8,7 @@
  * shapes are recorded, the coordinator's own read gathers them, the derived research view counts them by criterion
  * and decider, and the report states the figure. A screen is reported as a decision, never as verified progress.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { freshProject, teardown } from './helpers.ts';
 import {
   EXISTING_OWNER_CADENCE,
@@ -84,5 +84,45 @@ describe('the coordinator reads both writers of RESEARCH_BRANCH_RETIRED', () => 
     expect(research.screening).toMatchObject({ total: 2, undocumented: 0, byCriterion: { OPENING_DUPLICATE: 1, NO_DECISION_CONSUMES: 1 } });
     const { text } = renderCoordinatorReport(view, { prev: null, cadence: readings.cadence, periodEnd: readings.now, deliveryLine: null });
     expect(text).toMatch(/Screening decisions \(24 h\): 2 research branch\(es\) retired with a recorded criterion/);
+  });
+
+  it('keeps the execution reading and its own deadline across a slow history query and an overlapping report', async () => {
+    const { getDb } = await import('../server/db/database.ts');
+    const { readCoordinatorInputs } = await import('../server/services/coordinator/coordinator.ts');
+    const db = getDb();
+    const all = db.all.bind(db);
+    let wall = Date.now();
+    const now = wall;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => wall);
+    let paused = false;
+    let signalHistory!: () => void;
+    const atHistory = new Promise<void>((resolve) => { signalHistory = resolve; });
+    let resumeHistory!: () => void;
+    const resume = new Promise<void>((resolve) => { resumeHistory = resolve; });
+    const query = vi.spyOn(db, 'all').mockImplementation((async (sql: string, params?: Parameters<typeof db.all>[1]) => {
+      if (!paused && sql.includes('FROM workstreams WHERE archived_at IS NULL')) {
+        paused = true;
+        signalHistory();
+        await resume;
+      }
+      return all(sql, params);
+    }) as typeof db.all);
+    const first = readCoordinatorInputs(now, 100);
+    try {
+      await atHistory;
+      wall += 101;
+      const overlap = await readCoordinatorInputs(now, 100);
+      expect(overlap.readings.researchScreens).toHaveLength(2);
+      resumeHistory();
+      const { readings } = await first;
+      expect(readings.execution).toMatchObject({ readAt: new Date(now).toISOString() });
+      expect(readings.researchScreens).toBeNull();
+      expect(readings.missing).toContain("research screening decisions (skipped: the coordinator's read budget ran out)");
+    } finally {
+      resumeHistory();
+      await first;
+      query.mockRestore();
+      clock.mockRestore();
+    }
   });
 });

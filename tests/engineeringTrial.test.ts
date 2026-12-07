@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACCEPTANCE, adjudicatorInputs, gateVerdict, judgeInputs, outcomeLabel, scoreTrial, trialAcceptance, TrialError, type ClaimRecord, type Finding, type Reading, type TrialVerdict } from '../server/domain/engineeringTrial.ts';
 import { claimFrom, dirStore, due, gitStore, main, takeReadings, unfinished } from '../scripts/engineering-trial.ts';
 
@@ -79,6 +79,18 @@ describe('the gate verdict: material requirements fulfilled, on readings the tri
   it('a MET resting only on a failed reading is refused', () => {
     const failed = [{ ...R[0]!, ok: false, value: { status: null } }, R[1]!];
     expect(() => gateVerdict(claim(), [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], failed, 'j', T0)).toThrow(/FAILED_READING/);
+  });
+
+  it('refuses repeated requirement, finding, and reading IDs before deciding a verdict', () => {
+    const c = claim();
+    const findings = [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')];
+    expect(() => gateVerdict({ ...c, requirements: [...c.requirements, c.requirements[0]!] }, findings, R, 'j', T0))
+      .toThrow(/DUPLICATE_REQUIREMENT/);
+    expect(() => gateVerdict(c, [...findings, f('R1', 'NOT_MET', ['T1'])], R, 'j', T0))
+      .toThrow(/DUPLICATE_FINDING/);
+    expect(() => gateVerdict(c, findings, [...R, { ...R[0]!, ok: false }], 'j', T0))
+      .toThrow(/DUPLICATE_READING/);
+    expect(gateVerdict(c, findings, R, 'j', T0).word).toBe('ACCEPT');
   });
 
   it('judges an owner instruction the ledger\'s split missed, if it quotes the owner verbatim', () => {
@@ -290,11 +302,13 @@ describe('the CLI over a store', () => {
   let store: string;
   let work: string;
   beforeEach(() => {
+    vi.stubEnv('CODEX_THREAD_ID', undefined);
     store = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-store-'));
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'trial-work-'));
     process.env['ENGINEERING_TRIAL_STORE'] = store;
     process.env['ENGINEERING_TRIAL_OFFLINE'] = '1';
   });
+  afterEach(() => vi.unstubAllEnvs());
   const as = (sid: string | undefined) => {
     if (sid === undefined) delete process.env['CLAUDE_CODE_SESSION_ID'];
     else process.env['CLAUDE_CODE_SESSION_ID'] = sid;
@@ -304,6 +318,23 @@ describe('the CLI over a store', () => {
     fs.writeFileSync(p, JSON.stringify(v));
     return p;
   };
+
+  it('binds a native Codex claim and refuses the same native session as its judge', () => {
+    as(undefined);
+    vi.stubEnv('CODEX_THREAD_ID', 'codex-native');
+    const ledger = {
+      sessionId: 'codex-native',
+      requirements: claim().requirements,
+      lastCheck: { word: 'DONE', rows: [] },
+      owner: claim().owner,
+    };
+    const other = file('other.json', { ...ledger, sessionId: 'someone-else' });
+    expect(main(['capture', '--ledger', other], work).out).toContain('cannot record a claim for session someone-else');
+    expect(main(['capture', '--ledger', file('native.json', ledger)], work, () => T0).code).toBe(0);
+    const [id] = fs.readdirSync(path.join(store, 'claims'));
+    expect(id).toMatch(/^codex-native-/);
+    expect(main(['verdict', id!, '--findings', file('unused.json', {})], work).out).toContain('made the claim');
+  });
 
   it('captures, judges once, refuses the claiming session as judge, readings-taker or adjudicator, refuses an early or same-session label, then scores', () => {
     as('sess-1');

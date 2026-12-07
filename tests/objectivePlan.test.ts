@@ -90,6 +90,17 @@ function fakeModel(script: { generate: (intentRef: string) => string; critique?:
 }
 
 describe('interpretation', () => {
+  it('distinguishes granting access from seeking grant funding', () => {
+    const objective = { title: 'Archive migration', outcome: null, dueAt: null };
+    const migration = interpretObjective({
+      ...objective,
+      intent: 'Migrate a public lecture archive with 180 captioned videos. Preserve URLs and accessibility. The maintainers cannot grant a vendor access to the source repository.',
+    }, now);
+    expect(migration.commercial).toBe(false);
+    expect(migration.constraints.some((one) => one.statement.includes('grant a vendor access'))).toBe(true);
+    expect(interpretObjective({ ...objective, intent: 'Apply for a preservation grant for the archive' }, now).commercial).toBe(true);
+  });
+
   it('reads constraints, the success measure, and says when none is stated', () => {
     const conflicted = interpretObjective({ title: 'Stores', intent: 'Open 50 stores in 2 weeks with $1,000', outcome: null, dueAt: null }, now);
     expect(conflicted.constraints.map((c) => [c.id, c.value])).toEqual([

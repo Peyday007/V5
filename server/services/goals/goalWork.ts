@@ -238,7 +238,11 @@ export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: s
   return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
 }
 
-/** A boolean SQL expression over a `russell_candidates` row aliased `c`; true for the goal's own ideas. No parameters. */
+/**
+ * Identifies the ideas owned by live goals, including open free-form evidence questions.
+ * @param c SQL alias for the candidate row.
+ * @returns A parameter-free SQL predicate for that row.
+ */
 export function goalIdeaSql(c: string): string {
   /*
    * Only a live goal's project (fresh batch fm1126b, 2026-11-26): the clauses
@@ -248,7 +252,7 @@ export function goalIdeaSql(c: string): string {
    * live goals' first ideas waited behind them. A paused or cancelled goal's
    * ideas drop to the ordinary order, as `LIVE_GOAL_IDS_SQL` already says.
    */
-  return `(${c}.project_id IN (${LIVE_GOAL_PROJECT_IDS_SQL}) AND (${c}.id IN (SELECT gr.candidate_id FROM cash_discovery_rounds gr
+  return `((${c}.project_id IN (${LIVE_GOAL_PROJECT_IDS_SQL}) AND (${c}.id IN (SELECT gr.candidate_id FROM cash_discovery_rounds gr
                       WHERE gr.bucket_id LIKE 'goal-%' AND gr.candidate_id IS NOT NULL)
     OR ${c}.id IN (SELECT gop.candidate_id FROM cash_opportunities gop
                      JOIN cash_discovery_rounds gr2 ON gr2.id = gop.discovery_round_id
@@ -264,7 +268,26 @@ export function goalIdeaSql(c: string): string {
     OR ${c}.id IN (SELECT gn4.candidate_id FROM cash_needs gn4
                     WHERE gn4.state = 'OPEN' AND gn4.candidate_id IS NOT NULL
                       AND gn4.opportunity_id IN (${liveGoalOpeningIdsSql()}))
-    OR ${c}.id IN (${liveGoalCandidateIdsSql()})))`;
+    OR ${c}.id IN (${liveGoalCandidateIdsSql()}))) OR ${objectiveQuestionSql(c)})`;
+}
+
+/**
+ * Identifies open evidence questions emitted for a live free-form objective in the same project.
+ * @param c SQL alias for the candidate row.
+ * @returns A parameter-free SQL predicate for that row.
+ */
+export function objectiveQuestionSql(c: string): string {
+  // Match the exact scope emitted by sendNeeds. A project can have several objectives,
+  // so a paused objective's question must not inherit another objective's priority.
+  const scope = `('Every answer in causal graph goal:' || objective.id || ':objective ')`;
+  return `(${c}.id IN (
+    SELECT n.candidate_id FROM cash_needs n
+      JOIN workstreams objective ON objective.project_id = n.project_id
+     WHERE n.state = 'OPEN' AND n.candidate_id IS NOT NULL AND n.request_key LIKE 'causal-%'
+       AND objective.target_metric IS NULL AND TRIM(objective.intent) <> ''
+       AND objective.archived_at IS NULL AND objective.cancelled_at IS NULL AND objective.paused_at IS NULL
+       AND substr(n.blocked_action, 1, length(${scope})) = ${scope}
+  ))`;
 }
 
 /**
