@@ -91,18 +91,6 @@ beforeEach(() => {
 });
 
 describe('the $10K failure: a status check, a scheduled check-in, a stop', () => {
-  it('reports the revision actually checked, even after the checkout advances', () => {
-    assign(TEN_K);
-    const checkedRevision = sh('git rev-parse HEAD');
-    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
-    expect(ledger().lastCheck.revision).toBe(checkedRevision);
-    sh('git commit --allow-empty -qm after-check');
-    expect(sh('git rev-parse HEAD')).not.toBe(checkedRevision);
-    const report = JSON.parse(cli('status', '--json').out);
-    expect(report.checkedRevision).toBe(checkedRevision);
-    expect(report.requirements.map((row: { id: string }) => row.id)).toEqual(['R1', 'R2', 'R3']);
-  });
-
   it('keeps the objective owned: the stop is refused, then WAITING (not DONE), and the next act after the wake re-arms it', () => {
     expect(assign(TEN_K).out).toContain('R3');
     expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([

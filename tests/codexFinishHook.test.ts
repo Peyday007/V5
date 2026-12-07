@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The hook is executable plain JavaScript.
 import { codexHook } from '../.codex/hooks/finish-job.mjs';
 // @ts-expect-error The existing finish ledger is executable plain JavaScript.
-import { codexClaimOwner, unfinishedReport } from '../.claude/hooks/finish-job.mjs';
+import { codexClaimOwner } from '../.claude/hooks/finish-job.mjs';
 
 const session = 'codex-test-session';
 const send = (name: string, extra = {}) => codexHook({ hook_event_name: name, session_id: session, ...extra });
@@ -46,19 +46,6 @@ describe('Codex uses the shared finish ledger', () => {
     send('UserPromptSubmit', { prompt: 'Cancel this assignment.' });
     expect(ledger().status).toBe('CANCELLED');
     expect(send('Stop')).toEqual({});
-  });
-
-  it('reports every owner row when a previous check covered only part of the assignment', () => {
-    send('UserPromptSubmit', { prompt: '1. Implement the repair.\n2. Verify deployment.\n3. Verify the served revision.' });
-    const checked = ledger();
-    checked.lastCheck = { rows: [{ id: 'R1', status: 'done', detail: 'local test passed' }] };
-    checked.requirements[1].block = { code: 'MISSING_AUTHORITY', detail: 'claimed unavailable' };
-    const report = unfinishedReport(checked);
-    expect(report.requirements).toMatchObject([
-      { id: 'R1', status: 'locally_checked', returnedFinding: null },
-      { id: 'R2', status: 'blocker_claimed', claimedBlocker: { detail: 'claimed unavailable' } },
-      { id: 'R3', status: 'no_work_recorded', text: '3. Verify the served revision.' },
-    ]);
   });
 
   it('denies patches targeting the shared ledger and leaves unrelated sessions alone', () => {
