@@ -171,7 +171,83 @@ export function geoCode(stateFips: string | null): string {
 
 export function geoLabel(code: string): string {
   if (code === 'US') return 'United States';
+  if (/^[A-Z]{2}$/.test(code)) return COUNTRIES[code]?.[0] ?? code;
   return US_STATES[code.slice(3)] ?? code;
+}
+
+/**
+ * Countries a subject's or a goal's own words may name, by ISO 3166-1 alpha-2
+ * code: the name first (it is the label), then other words that name the same
+ * market. Names only, never an adjective, which names a cuisine or a product
+ * as often as a place ("Thai restaurants"). A vocabulary for *reading* a
+ * stated market, never a list of where Brain looks: a subject that names no
+ * market is asked about every market.
+ */
+export const COUNTRIES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  GB: ['United Kingdom', 'UK', 'Britain', 'England', 'Scotland', 'Wales'],
+  IE: ['Ireland'],
+  CA: ['Canada'],
+  MX: ['Mexico'],
+  BR: ['Brazil'],
+  AR: ['Argentina'],
+  CL: ['Chile'],
+  CO: ['Colombia'],
+  DE: ['Germany'],
+  FR: ['France'],
+  ES: ['Spain'],
+  IT: ['Italy'],
+  NL: ['Netherlands'],
+  BE: ['Belgium'],
+  CH: ['Switzerland'],
+  AT: ['Austria'],
+  SE: ['Sweden'],
+  NO: ['Norway'],
+  DK: ['Denmark'],
+  FI: ['Finland'],
+  PL: ['Poland'],
+  PT: ['Portugal'],
+  GR: ['Greece'],
+  TR: ['Turkiye'],
+  IN: ['India'],
+  CN: ['China'],
+  JP: ['Japan'],
+  KR: ['South Korea'],
+  SG: ['Singapore'],
+  ID: ['Indonesia'],
+  PH: ['Philippines'],
+  VN: ['Vietnam'],
+  TH: ['Thailand'],
+  MY: ['Malaysia'],
+  AU: ['Australia'],
+  NZ: ['New Zealand'],
+  ZA: ['South Africa'],
+  NG: ['Nigeria'],
+  KE: ['Kenya'],
+  EG: ['Egypt'],
+  AE: ['United Arab Emirates', 'UAE'],
+  SA: ['Saudi Arabia'],
+  IL: ['Israel'],
+});
+
+/**
+ * The one market a text names, as a code: `US-<fips>` for one state or metro,
+ * `US` for the United States, an ISO alpha-2 code for another country — else
+ * null, which means *no market stated*, never "the United States". Two
+ * different markets named is null too: the text does not settle one. Pure.
+ */
+export function marketCodeIn(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const state = stateNamedIn(text);
+  // A state's own name is not a country ("New Mexico" is not Mexico).
+  let lower = ` ${text.toLowerCase().replace(/[^a-z ]+/g, ' ')} `;
+  for (const name of Object.values(US_STATES)) lower = lower.split(` ${name.toLowerCase()} `).join(' ');
+  const found = new Set<string>();
+  if (state) found.add(geoCode(state));
+  else if (/ (united states|usa|u s a|u s) /.test(lower)) found.add('US');
+  for (const [code, names] of Object.entries(COUNTRIES)) {
+    if (names.some((name) => lower.includes(` ${name.toLowerCase()} `))) found.add(code);
+  }
+  return found.size === 1 ? [...found][0]! : null;
 }
 
 /** The one state a text names (or a metro the operator's words used), else null: a count is national unless a market is stated. */

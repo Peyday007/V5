@@ -329,6 +329,17 @@ beforeEach(async () => {
 });
 
 describe('a discovery pass on a goal', () => {
+  it('does not screen US buyer counts for a goal that names Kenya', async () => {
+    await censusFacts();
+    const now = new Date('2026-11-29T12:00:00.000Z');
+    const created = await createGoal({ projectId, objective: 'Collect 10000 dollars in customer payments within 30 days. Serve customers in Kenya.', actorRef: 'test', userId: owner });
+    if (!created.ok) throw new Error(created.reason);
+    const kenya = await runGoalDiscovery(created.goal.id, { now, promising: 0 }, { delivers: ['document'], transport });
+    expect(kenya.outcome).toBe('SCREENED');
+    expect(await discoveryRecord(created.goal.id)).toMatchObject({ sources: { factsReused: 0 } });
+    expect(kenya.unresolved.some((question) => /^how many .* exist/.test(question))).toBe(true);
+  });
+
   it('screens the whole index, files the strongest sourced candidate as a goal opening, and records only sourced work', async () => {
     await censusFacts();
     const [hvacPrice, acctPrice] = await claims(['HVAC contractors pay $500 for an AI chat assistant setup.', 'Accounting firms pay $300 for profile work.']);
