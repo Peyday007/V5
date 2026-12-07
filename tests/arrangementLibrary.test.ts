@@ -52,6 +52,7 @@ import {
   arrangementEvaluations,
   arrangementForLegacyKey,
   arrangementsBySignature,
+  constructedArrangementsPage,
   listConstructedArrangements,
   listPaths,
   pathFact,
@@ -155,6 +156,21 @@ async function constructedRows(): Promise<number> {
 }
 
 describe('a constructed arrangement is a library row', () => {
+  it('pages by creation date and id through rows with identical timestamps', async () => {
+    await sector('Veterinary care', VET);
+    await readGoalPlan({ goalId: await goal(600_000), now, evaluations: 500 });
+    const sameTime = now.toISOString();
+    await getDb().run(
+      'UPDATE monetization_paths SET created_at = ? WHERE project_id = ? AND design_signature IS NOT NULL',
+      [sameTime, projectId],
+    );
+    const all = await listConstructedArrangements(projectId);
+    expect(all.length).toBeGreaterThan(2);
+    const first = await constructedArrangementsPage(projectId, null, 2);
+    const rest = await constructedArrangementsPage(projectId, { createdAt: sameTime, pathId: first[1]!.pathId }, all.length);
+    expect([...first, ...rest].map((row) => row.pathId)).toEqual(all.map((row) => row.pathId));
+  });
+
   it('survives a restart, and the next construction reuses it instead of composing it again', async () => {
     await sector('Veterinary care', VET);
     // The buyer's claim states where it holds; the arrangement carries that, by reference to the claim (K-8).
