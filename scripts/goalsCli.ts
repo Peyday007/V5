@@ -1181,7 +1181,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const { cardFactsForProject } = await import('../server/repos/cashCardFacts.ts');
   const { contradictionCounts } = await import('../server/repos/commercialKnowledge.ts');
   const { claimsByIds } = await import('../server/repos/research.ts');
-  const { listCashEventsFor } = await import('../server/repos/cashMode.ts');
+  const { cashEventsOfKindInProject, listCashEventsFor } = await import('../server/repos/cashMode.ts');
   const { listGoals } = await import('../server/repos/russellAuthority.ts');
   const { missionsForRounds } = await import('../server/services/russell/roundMissions.ts');
   const { roundGaps } = await import('../server/services/research/goalContinuation.ts');
@@ -1195,7 +1195,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const since = new Date(now.getTime() - days * 86_400_000).toISOString();
   const inWindow = (at: string | null | undefined) => !!at && at >= since && at <= now.toISOString();
 
-  const standing = { rounds: new Map<string, number>(), openings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
+  const standing = { rounds: new Map<string, number>(), openings: 0, sourcedScanOpenings: 0, evidencedScanOpenings: 0, followupsHarvested: 0, followupsWithOpenings: 0 };
   const sectors = new Map<string, number>();
   const countries = new Map<string, number>();
   const mechanisms = new Map<string, number>();
@@ -1273,7 +1273,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     subjects.deepened += [...askedSubjects.values()].filter(Boolean).length;
 
     // X4 and X6: what each fresh opening's card rests on.
-    const facts = new Map<string, { field: string; kind: string; value: string; basis: string | null }[]>();
+    const facts = new Map<string, Awaited<ReturnType<typeof cardFactsForProject>>>();
     for (const fact of await cardFactsForProject(projectId)) facts.set(fact.opportunityId, [...(facts.get(fact.opportunityId) ?? []), fact]);
     for (const one of fresh) {
       if (one.duplicateOfId) continue;
@@ -1288,7 +1288,35 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     }
 
     // X5: a fresh opening whose source an earlier opening already holds is a duplicate; caught when it is linked.
-    const claims = new Map((await claimsByIds(opportunities.map((one) => one.sourceClaimId).filter((id): id is string => !!id))).map((one) => [one.id, one]));
+    const sourceClaimIds = opportunities.map((one) => one.sourceClaimId).filter((id): id is string => !!id);
+    const standingScans = kernelRounds.filter((round) => round.cashModeId === null && round.purpose === 'SCAN');
+    const potentialStandingOpenings = fresh.filter((one) => one.cashModeId === null && !one.duplicateOfId && one.sourceClaimId);
+    let scanOpenings = new Set<string>();
+    if (potentialStandingOpenings.length > 0 && standingScans.length > 0) {
+      const missions = await missionsForRounds(standingScans.map((round) => round.candidateId));
+      const scanPackets = new Set([...missions.values()].flatMap((mission) => mission.orchestrationIds));
+      const events = await cashEventsOfKindInProject(projectId, 'CASH_OPPORTUNITY_HARVESTED');
+      scanOpenings = new Set(events.flatMap((event) =>
+        event.actorRef === 'BRAIN' && event.opportunityId && typeof event.detail.orchestrationId === 'string' &&
+        scanPackets.has(event.detail.orchestrationId) ? [event.opportunityId] : [],
+      ));
+    }
+    const fromStandingScans = potentialStandingOpenings.filter((one) => scanOpenings.has(one.id));
+    const standingFactIds = fromStandingScans.flatMap((one) => (facts.get(one.id) ?? []).flatMap((fact) =>
+      fact.kind === 'EVIDENCE' && fact.claimId && VERIFIED_FIELDS.some((field) => field === fact.field) ? [fact.claimId] : [],
+    ));
+    const claims = new Map((await claimsByIds([...new Set([...sourceClaimIds, ...standingFactIds])])).map((one) => [one.id, one]));
+    const sourced = (claimId: string | null): boolean => {
+      const claim = claimId ? claims.get(claimId) : undefined;
+      return !!(claim?.accepted && claim.sourced && claim.sourceUrl);
+    };
+    for (const one of fromStandingScans) {
+      if (!sourced(one.sourceClaimId)) continue;
+      standing.sourcedScanOpenings += 1;
+      if (VERIFIED_FIELDS.every((field) => (facts.get(one.id) ?? []).some((fact) =>
+        fact.field === field && fact.kind === 'EVIDENCE' && sourced(fact.claimId),
+      ))) standing.evidencedScanOpenings += 1;
+    }
     const firstAt = new Map<string, string>();
     for (const one of [...opportunities].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       const key = openingSourceKey(one.sourceClaimId ? claims.get(one.sourceClaimId)?.sourceUrl : null);
@@ -1368,7 +1396,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const standingTotal = [...standing.rounds.values()].reduce((s, v) => s + v, 0);
   return [
     `goals inventory: Brain-wide and goal-independent, ${days} day(s) from ${since} to ${now.toISOString()}`,
-    `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint`,
+    `X1 standing discovery: ${standingTotal} round(s) opened with no sprint (${top(standing.rounds) }), ${standing.openings} opening(s) filed with no sprint; ${standing.sourcedScanOpenings} distinct sourced opening(s) from autonomous standing scans, ${standing.evidencedScanOpenings} with sourced payer, price and fulfiller`,
     `X2 breadth: ${sectors.size} sector(s) [${top(sectors)}]; ${countries.size} market(s) [${top(countries)}]; ${mechanisms.size} mechanism(s) [${top(mechanisms)}]`,
     `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
     `X4 verification: ${verified} of ${openings} opening(s) have payer, price and fulfiller resting on evidence (${pct(verified, openings)}); contradictions opened ${opened}, resolved ${resolved}`,

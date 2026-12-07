@@ -391,6 +391,7 @@ describe('goals inventory', () => {
     const standingRounds = (await listIndustryRounds(projectId)).filter((one) => one.cashModeId === null).length;
     expect(text).toMatch(new RegExp(`X1 standing discovery: ${standingRounds} round\\(s\\) opened with no sprint .*SCAN`));
     expect(text).toMatch(/X1 .* 2 opening\(s\) filed with no sprint/);
+    expect(text).toContain('1 distinct sourced opening(s) from autonomous standing scans, 0 with sourced payer, price and fulfiller');
     expect(text).toContain(seed.market);
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
