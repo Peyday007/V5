@@ -4150,23 +4150,38 @@ export function afterBootGrace(name: string, work: () => void, staggerMs = 0): v
   setTimeout(work, wait).unref?.();
 }
 
-export function startGoalPlans(
-  report: Pick<TickReport, 'passFailures' | 'deferred'>,
-  run: (options: { maxReads?: number }) => Promise<unknown> = async (options) => {
+export function createGoalPlanningPass(
+  targeted = advanceGoalPlans,
+  objective = advanceObjectivePlans,
+): (options: { maxReads?: number }) => Promise<void> {
+  let objectiveTurn = true;
+  return async (options) => {
+    if (options.maxReads !== undefined) {
+      // Each throttled pass can still read only one goal. Alternate the first
+      // chance so sustained pressure cannot indefinitely exclude either path.
+      const tryObjective = objectiveTurn;
+      objectiveTurn = !objectiveTurn;
+      if (tryObjective && (await objective()).goalId !== null) return;
+    }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
-    const failure = await advanceGoalPlans(new Date(), options).then(
+    const failure = await targeted(new Date(), options).then(
       () => null,
       (error: unknown) => {
         if (error instanceof GoalReadsFailedError) return error;
         throw error;
       },
     );
-    // Goals with no cash target are planned beside them (planning recovery G-1), but not while the pass is
-    // throttled under pressure: model calls of up to a minute each would hold the next cash read (review F9).
-    if (options.maxReads === undefined) await advanceObjectivePlans();
+    if (options.maxReads === undefined) await objective();
     if (failure) throw failure;
-  },
+  };
+}
+
+const runGoalPlanningPass = createGoalPlanningPass();
+
+export function startGoalPlans(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  run: (options: { maxReads?: number }) => Promise<unknown> = runGoalPlanningPass,
 ): void {
   if (goalPlansFailure) {
     report.passFailures.push({ pass: 'goal-plans', error: goalPlansFailure });

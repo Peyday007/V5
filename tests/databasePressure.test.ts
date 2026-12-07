@@ -15,7 +15,7 @@ import {
   throttleUnderPressure,
 } from '../server/db/pressure.ts';
 import { countDatabaseFailure, noteStall, noteStatement, resetInfraCounters, resetStallLog } from '../server/db/infra.ts';
-import { DEFERRABLE_UNDER_PRESSURE, researchFunnelPass, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
+import { createGoalPlanningPass, DEFERRABLE_UNDER_PRESSURE, researchFunnelPass, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
 
 const fast = (n = MIN_SAMPLES) => Array.from({ length: n }, () => 40);
 const slow = (n = MIN_SAMPLES) => Array.from({ length: n }, () => ENTER_P90_MS + 1);
@@ -204,6 +204,27 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     expect(throttleUnderPressure('goal-plans', now)).toBe('THROTTLED');
     expect(throttleUnderPressure('goal-plans', now + SHEDDING_THROTTLE_INTERVAL_MS - 1)).toBe('DEFERRED');
     expect(throttleUnderPressure('goal-plans', now + SHEDDING_THROTTLE_INTERVAL_MS)).toBe('THROTTLED');
+  });
+
+  it('gives free-form planning a turn under sustained pressure without spending a second read', async () => {
+    const calls: string[] = [];
+    let due = true;
+    const run = createGoalPlanningPass(
+      async (_now, options) => {
+        expect(options?.maxReads).toBe(1);
+        calls.push('targeted');
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        calls.push('objective');
+        return { read: Number(due), goalId: due ? 'wst_due' : null, verdict: null, skipped: due ? null : 'no goal due' };
+      },
+    );
+    await run({ maxReads: 1 });
+    await run({ maxReads: 1 });
+    due = false;
+    await run({ maxReads: 1 });
+    expect(calls).toEqual(['objective', 'targeted', 'objective', 'targeted']);
   });
 
   it('runs goal-plans unthrottled when the database is answering', async () => {
