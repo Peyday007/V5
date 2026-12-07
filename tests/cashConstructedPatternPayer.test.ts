@@ -74,6 +74,37 @@ describe('a constructed pattern claim must say who pays (CONSTRUCTION.ROUNDS_FIL
     for (const one of out) expect(one.question).toContain(PATTERN_PAYER_SENTENCE);
   });
 
+  it('uses only the matching buyer observations for every design in a construction batch', async () => {
+    const input = job();
+    input.sectors[0]!.demand.push(
+      { name: 'office managers', ref: 'ref:office', claimId: null, from: 'INDUSTRY_MAP' },
+      { name: 'warehouse operators', ref: 'ref:warehouse', claimId: null, from: 'INDUSTRY_MAP' },
+    );
+    const price = (id: string, payer: string, value: number, arrangement = 'repeat') => ({
+      id,
+      context: { payer, industry: 'facilities', arrangement },
+      value: { kind: 'POINT' as const, value },
+      lineage: [id],
+      source: { kind: 'CLAIM' as const, ref: id },
+      measures: 'recorded buyer payment',
+    });
+    input.priced = [
+      price('property-singular', 'property manager', 200),
+      price('office', 'office manager', 500),
+      price('property-plural', 'property managers', 300),
+      price('property-one-off', 'property managers', 100, 'one-off'),
+    ];
+
+    const arrangements = await composeConstruction(input);
+    const repeats = (name: string) => arrangements.filter((one) => one.demand.name === name).map((one) => one.repeatBusiness);
+    expect(repeats('property managers').length).toBeGreaterThan(1);
+    expect(repeats('property managers')).toEqual(repeats('property managers').map(() => ({ observations: 2, statedValueCents: 50_000 })));
+    expect(repeats('office managers').length).toBeGreaterThan(0);
+    expect(repeats('office managers')).toEqual(repeats('office managers').map(() => ({ observations: 1, statedValueCents: 50_000 })));
+    expect(repeats('warehouse operators').length).toBeGreaterThan(0);
+    expect(repeats('warehouse operators')).toEqual(repeats('warehouse operators').map(() => ({ observations: 0, statedValueCents: 0 })));
+  });
+
   it('the construction owner exports no second copy of the harvest rule that production never reads (F5)', () => {
     // The harvest's rule lives in repos/research.ts; an alias in construct.ts
     // was a producer without a consumer, read only by this test.
