@@ -120,6 +120,23 @@ describe('interpretation', () => {
     expect(cleaning.successMeasure).toBeNull();
     expect(cleaning.questions[0]).toMatch(/success measure|observable result/i);
   });
+
+  it.each([
+    ['Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.', 'a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6'],
+    ['Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5.', 'relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5'],
+    ['Prepare a plan to copy the archive into the sealed repository by the end of shift 2.', 'copy the archive into the sealed repository by the end of shift 2'],
+  ])('keeps the stated operational result in %s', (intent, statement) => {
+    const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
+    expect(interpretation.successMeasure).toEqual({ statement, from: 'STATED' });
+    expect(interpretation.questions).toEqual([]);
+  });
+
+  it('does not treat a deadline for writing a plan as a stated operating result', () => {
+    const intent = 'Produce an executable plan before the end of slot 6. There is one technician available.';
+    const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
+    expect(interpretation.successMeasure).toBeNull();
+    expect(interpretation.questions).toHaveLength(1);
+  });
 });
 
 describe('planObjective', () => {

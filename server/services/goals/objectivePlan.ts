@@ -183,6 +183,17 @@ const RESTRICTS = /(?:^|[\s(])(?:no(?![-\w'])|not|never|without|avoid\w*|exclud\
 const ABSENT_MEASURE = /^\s*(?:there\s+is\s+)?no\s+(?:[a-z-]+\s+){0,2}(?:target|quota|goal|deadline|time\s+limit|minimum)s?[\s.;,!?]*$/i;
 /** "win the first paying customer", "get a first paying client": the first sale is the stated result. */
 const FIRST_SALE = /\b(?:win|get|land|sign|close|find|secure|acquire)\s+(?:the|a|our|my|its)\s+first\s+(?:paying\s+)?(customer|client|buyer|sale|order|contract|subscriber)s?\b/i;
+/** Read the owner's explicit job and numbered cutoff from a bounded operational plan request. */
+function statedOperationalResult(clauses: string[]): string | null {
+  const request = /^(?:produce|prepare|create|design|develop|draft|write|make|build|provide)\s+(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}plan\s+(?:for|to)\s+(.+?\s+(?:by|before)\s+(?:the\s+)?end\s+of\s+(?:slot|shift|stage|round|day|week|hour|minute)\s+[1-9]\d*)$/i;
+  const operation = /^(?:.+?\s+to\s+)?(?:mov(?:e|ing)|relocat(?:e|ing)|transfer(?:ring)?|cop(?:y|ying)|migrat(?:e|ing)|install(?:ing)?|assembl(?:e|ing)|deliver(?:ing)?|packag(?:e|ing)|seal(?:ing)?|restor(?:e|ing)|reconcil(?:e|ing)|validat(?:e|ing)|calibrat(?:e|ing))\s+/i;
+  for (const clause of clauses) {
+    const result = request.exec(clause)?.[1];
+    if (result && operation.test(result)) return result;
+  }
+  return null;
+}
+
 const negated = (text: string, index: number): boolean => {
   const clause = clauseBefore(text, index);
   return NEGATORS.test(clause) || /\b(?:no|not|exclud\w*|leave out|leaving out|skip|other than)\b/i.test(clause);
@@ -264,6 +275,7 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   }
   const outcome = goal.outcome?.trim();
   const firstSale = FIRST_SALE.exec(text);
+  const operationalResult = statedOperationalResult(clauses);
   const successMeasure = outcome
     ? { statement: outcome, from: 'OUTCOME' as const }
     : rate
@@ -274,7 +286,9 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
           ? { statement: amountMeasure(reading, constraints.find((c) => c.kind === 'DEADLINE') ?? null), from: 'STATED' as const }
           : firstSale
             ? { statement: `the first paying ${firstSale[1]!.toLowerCase()} has paid (the owner's words: "${firstSale[0]}")`, from: 'STATED' as const }
-            : null;
+            : operationalResult
+              ? { statement: operationalResult, from: 'STATED' as const }
+              : null;
   const questions = successMeasure ? [] : ['What observable result would show this objective is achieved, and by when? (No success measure is stated; an unknown never makes a plan ready.)'];
   const resources = [...intent.assets, ...(capital && !conditionalOnly ? [`capital ${usd(capital.high)}`] : [])];
   return {
