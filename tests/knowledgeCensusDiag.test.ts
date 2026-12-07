@@ -59,6 +59,8 @@ describe('census DIAG', () => {
   it('reads standing research authority outside active sprints, including a project without a map', async () => {
     const standing = await createProject({ name: 'Standing discovery without a map' });
     const expired = await createProject({ name: 'Expired discovery grant' });
+    const mapped = await createProject({ name: 'Standing discovery with a map' });
+    await seedSubject({ projectId: mapped.id, name: 'Commercial laundry services', actorRef: ownerId });
     const now = new Date();
     const past = new Date(now.getTime() - 3600_000).toISOString();
     const issue = (projectId: string, expiresAt: string | null) => createGoal({
@@ -67,10 +69,16 @@ describe('census DIAG', () => {
       startsAt: past, expiresAt,
     });
     await issue(standing.id, null);
+    await issue(mapped.id, null);
     await issue(expired.id, new Date(now.getTime() - 1000).toISOString());
     await issue(projectId, null);
 
-    expect(await standingDiscoveryAuthority(now)).toEqual([standing.id]);
+    const scopes = await standingDiscoveryAuthority(now);
+    expect(scopes).toHaveLength(2);
+    expect(scopes).toEqual(expect.arrayContaining([
+      { projectId: standing.id, liveNodes: 0, kernelSkip: expect.stringContaining('no map') },
+      { projectId: mapped.id, liveNodes: 1, kernelSkip: null },
+    ]));
   });
 
   it('keeps a mapped project without a cash sprint in the bounded sample', async () => {

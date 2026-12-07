@@ -162,9 +162,13 @@ export async function diagProjectIds(limit = DIAG_PROJECTS): Promise<string[]> {
 }
 
 /** Standing grants outside active sprints, including projects whose map is still empty. */
-export async function standingDiscoveryAuthority(now = new Date()): Promise<string[]> {
+export async function standingDiscoveryAuthority(now = new Date()): Promise<
+  { projectId: string; liveNodes: number; kernelSkip: string | null }[]
+> {
+  const { getCashMode } = await import('../server/repos/cashMode.ts');
+  const { countLiveNodes } = await import('../server/repos/industry.ts');
   const { listGoals } = await import('../server/repos/russellAuthority.ts');
-  const { standingWorldGrant } = await import('../server/services/industry/kernel.ts');
+  const { kernelSkips, standingWorldGrant } = await import('../server/services/industry/kernel.ts');
   const rows = await getDb().all<{ project_id: string }>(
     `SELECT DISTINCT g.project_id FROM russell_goals g
        WHERE g.purpose = 'STANDING' AND g.state = 'ACTIVE'
@@ -172,9 +176,13 @@ export async function standingDiscoveryAuthority(now = new Date()): Promise<stri
        ORDER BY g.project_id`,
   );
   const at = now.toISOString();
-  const projects: string[] = [];
+  const projects: { projectId: string; liveNodes: number; kernelSkip: string | null }[] = [];
   for (const { project_id: projectId } of rows) {
-    if (standingWorldGrant(await listGoals(projectId), at)) projects.push(projectId);
+    const mode = await getCashMode(projectId);
+    if (mode?.state === 'ACTIVE' || !standingWorldGrant(await listGoals(projectId), at)) continue;
+    const liveNodes = await countLiveNodes(projectId);
+    const kernelSkip = await kernelSkips(projectId, mode);
+    projects.push({ projectId, liveNodes, kernelSkip });
   }
   return projects;
 }
@@ -370,12 +378,18 @@ async function main(): Promise<void> {
   await initDatabase();
   try {
     // Record access before the large money-tree and catalog queries, which can outlast the remote session.
+    const standingOnly = process.argv.includes('--standing');
     try {
       const projects = await standingDiscoveryAuthority();
-      console.log(`CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints`);
+      console.log(`CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints, ${projects.filter((project) => project.liveNodes > 0 && project.kernelSkip === null).length} with live map nodes and no kernel skip; revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
       if (process.argv.includes('--json')) console.log(`CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`);
     } catch (error) {
       console.log(`CENSUS standing discovery authority UNMEASURED — ${message(error)}`);
+      if (standingOnly) throw error;
+    }
+    if (standingOnly) {
+      console.log('GOALS: OK');
+      return;
     }
     const lines = await census();
     console.log(`CENSUS at ${new Date().toISOString()} revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
