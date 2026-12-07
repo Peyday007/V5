@@ -79,8 +79,8 @@ export interface UnitSpec {
   /** Which acceptance conditions this unit serves. */
   serves: string[];
   /**
-   * What `shapeSchedule` changed about this unit (an edge it no longer lists, a
-   * critical-path mark the model did not set). Factory-derived — never read from a
+   * What `shapeSchedule` changed about this unit (a critical-path mark the model
+   * did not set). Factory-derived — never read from a
    * proposal — and recorded by installPlan on the PLAN_REWRITTEN ledger beside the
    * ownership rewrites. Absent when the schedule changed nothing about the unit.
    */
@@ -132,12 +132,12 @@ export interface PlanValidation {
  * A change `shapeSchedule` made to the proposal. It is a rewrite like the
  * ownership ones and reaches the same PLAN_REWRITTEN ledger at install, so what
  * the factory changed about a plan is read from one place, not partly from a
- * warning string. `from`/`to` are the edge for a dropped edge, and the unit
- * itself (both sides) for a critical-path mark; `paths` is always empty.
+ * warning string. `from`/`to` are the unit itself (both sides); `paths` is always
+ * empty.
  */
 export interface ScheduleRewrite {
-  action: 'DROP_REDUNDANT_EDGE' | 'MARK_CRITICAL_PATH';
-  reason: 'TRANSITIVELY_IMPLIED' | 'LONGEST_CHAIN';
+  action: 'MARK_CRITICAL_PATH';
+  reason: 'LONGEST_CHAIN';
   from: string;
   to: string;
   paths: string[];
@@ -324,55 +324,32 @@ export function validatePlan(
 /**
  * The schedule a validated graph actually implies, rather than the one the model said.
  *
- * Every `dependsOn` edge costs a whole implement-and-integrate round before the
- * dependent unit may start, and installPlan gives `criticalPath` units the claim
- * priority. Both used to be taken from the proposal verbatim, so the priority
- * landed on whatever the model guessed and an edge already implied by two others
- * was installed and counted in every unit's downstream count. Here, in place:
+ * Each round of a dependency chain is one implement-and-integrate round, and the
+ * claim order (`orderCandidates`) puts `criticalPath` units first. That flag used
+ * to be taken from the proposal verbatim, so lanes went to whatever side units the
+ * model guessed were critical while the head of the longest chain waited. Here, in
+ * place:
  *
- *   * an edge implied transitively by the unit's other dependencies is removed —
- *     reachability between every pair of units is exactly what it was;
  *   * every unit on a longest dependency chain is marked `criticalPath`, OR-ed
  *     with the model's flag (a flag the model set is never cleared);
- *   * the serial depth (rounds) and the removed edges are returned as one warning.
+ *   * the serial depth (rounds) is returned as a warning.
+ *
+ * The proposal's edges are installed exactly as given. An edge already implied by
+ * the unit's other dependencies changes nothing the scheduler reads — promotion
+ * waits on those same units anyway, `downstream_count` is a transitive set, and
+ * the longest chain is a function of reachability — so removing one would be a
+ * rewrite of the model's plan with no effect on cycle time.
  *
  * Assumes an acyclic graph with known keys, which `validatePlan` has established
  * before this runs. Exported for the test.
  */
 export function shapeSchedule(units: UnitSpec[]): {
   serialDepth: number;
-  removedEdges: Array<{ from: string; to: string }>;
   rewrites: ScheduleRewrite[];
   warning: string | null;
 } {
   const byKey = new Map(units.map((unit) => [unit.key, unit]));
   const depsOf = (unit: UnitSpec): string[] => [...new Set(unit.dependsOn)].filter((key) => byKey.has(key));
-
-  const reach = new Map<string, Set<string>>();
-  const reachOf = (key: string, trail: Set<string> = new Set()): Set<string> => {
-    const known = reach.get(key);
-    if (known) return known;
-    const out = new Set<string>();
-    const unit = byKey.get(key);
-    if (unit && !trail.has(key)) {
-      trail.add(key);
-      for (const dep of depsOf(unit)) {
-        out.add(dep);
-        for (const further of reachOf(dep, trail)) out.add(further);
-      }
-      trail.delete(key);
-    }
-    reach.set(key, out);
-    return out;
-  };
-
-  const removedEdges: Array<{ from: string; to: string }> = [];
-  for (const unit of units) {
-    const deps = depsOf(unit);
-    const kept = deps.filter((dep) => !deps.some((other) => other !== dep && reachOf(other).has(dep)));
-    for (const dep of deps) if (!kept.includes(dep)) removedEdges.push({ from: unit.key, to: dep });
-    if (kept.length !== unit.dependsOn.length) unit.dependsOn = kept;
-  }
 
   const depth = new Map<string, number>();
   const depthOf = (key: string, trail: Set<string> = new Set()): number => {
@@ -400,14 +377,7 @@ export function shapeSchedule(units: UnitSpec[]): {
     const unit = byKey.get(key)!;
     for (const dep of depsOf(unit)) if (depthOf(dep) === depthOf(key) - 1) stack.push(dep);
   }
-  const rewrites: ScheduleRewrite[] = removedEdges.map((edge) => ({
-    action: 'DROP_REDUNDANT_EDGE',
-    reason: 'TRANSITIVELY_IMPLIED',
-    from: edge.from,
-    to: edge.to,
-    paths: [],
-    detail: `${edge.from} no longer lists ${edge.to} directly: it already waits for it through another dependency.`,
-  }));
+  const rewrites: ScheduleRewrite[] = [];
   // A single-round plan has no chain to prioritise; every unit starts at once.
   if (serialDepth > 1) {
     for (const unit of units) {
@@ -429,18 +399,11 @@ export function shapeSchedule(units: UnitSpec[]): {
     if (own.length > 0) unit.scheduleRewrites = own;
   }
 
-  if (serialDepth <= 1 && removedEdges.length === 0) return { serialDepth, removedEdges, rewrites, warning: null };
-  const parts = [
+  if (serialDepth <= 1) return { serialDepth, rewrites, warning: null };
+  const warning =
     `The plan runs in ${serialDepth} serial implement-and-integrate round(s); critical path: ` +
-      `${units.filter((unit) => onLongest.has(unit.key) && serialDepth > 1).map((unit) => unit.key).join(', ') || 'none'}.`,
-  ];
-  if (removedEdges.length > 0) {
-    parts.push(
-      `Removed ${removedEdges.length} redundant dependency edge(s) already implied by others: ` +
-        `${removedEdges.map((edge) => `${edge.from} -> ${edge.to}`).join(', ')}.`,
-    );
-  }
-  return { serialDepth, removedEdges, rewrites, warning: parts.join(' ') };
+    `${units.filter((unit) => onLongest.has(unit.key)).map((unit) => unit.key).join(', ')}.`;
+  return { serialDepth, rewrites, warning };
 }
 
 function asStringArray(value: unknown): string[] {

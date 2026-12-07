@@ -185,15 +185,27 @@ describe('the planner derives the schedule from the graph', () => {
     expect(validation.warnings.join('\n')).toMatch(/3 serial implement-and-integrate round/);
   });
 
-  it('removes a transitively redundant edge without changing what waits for what', () => {
-    const proposed = [unit('aaa', []), unit('bbb', ['aaa']), unit('ccc', ['bbb', 'aaa'])];
-    const before = reachability(proposed as unknown as UnitSpec[]);
-    const validation = validatePlan({ units: proposed }, changeRequest);
+  it('keeps a transitively implied edge as proposed, because it changes nothing the scheduler reads', () => {
+    // ccc -> aaa is implied by ccc -> bbb -> aaa. Dropping it would rewrite the model's plan for no
+    // gain: downstream counts are a transitive set, promotion already waits on bbb (which waits on
+    // aaa), and the rounds the campaign takes are set by reachability. Prove that, then prove the
+    // planner leaves the edge alone.
+    const withEdge = [unit('aaa', []), unit('bbb', ['aaa']), unit('ccc', ['bbb', 'aaa'])] as unknown as UnitSpec[];
+    const withoutEdge = [unit('aaa', []), unit('bbb', ['aaa']), unit('ccc', ['bbb'])] as unknown as UnitSpec[];
+    expect(reachability(withEdge)).toEqual(reachability(withoutEdge));
+    expect(downstreamCounts(withEdge)).toEqual(downstreamCounts(withoutEdge));
+    for (let lanes = 1; lanes <= 3; lanes += 1) {
+      expect(runCampaign(withEdge, lanes)).toEqual(runCampaign(withoutEdge, lanes));
+    }
+    expect(shapeSchedule(withEdge).serialDepth).toBe(shapeSchedule(withoutEdge).serialDepth);
+
+    const validation = validatePlan(
+      { units: [unit('aaa', []), unit('bbb', ['aaa']), unit('ccc', ['bbb', 'aaa'])] },
+      changeRequest,
+    );
     expect(validation.ok).toBe(true);
-    const ccc = validation.units.find((u) => u.key === 'ccc')!;
-    expect(ccc.dependsOn).toEqual(['bbb']);
-    expect(reachability(validation.units)).toEqual(before);
-    expect(validation.warnings.join('\n')).toMatch(/ccc -> aaa/);
+    expect(validation.units.find((u) => u.key === 'ccc')!.dependsOn).toEqual(['bbb', 'aaa']);
+    expect(validation.warnings.join('\n')).not.toMatch(/redundant/);
   });
 
   it('adds nothing to a plan whose units all start at once', () => {
@@ -220,8 +232,8 @@ describe('the planner derives the schedule from the graph', () => {
 });
 
 describe('what the schedule changed about the proposal is a rewrite, not only a warning', () => {
-  it('carries every dropped edge and every critical-path mark it added as a rewrite on the unit it changed', () => {
-    // ccc -> aaa is implied by ccc -> bbb -> aaa; aaa and bbb were not flagged, ccc was.
+  it('carries every critical-path mark it added as a rewrite on the unit it changed', () => {
+    // aaa and bbb were not flagged, ccc was; the implied edge ccc -> aaa is not a change it makes.
     const validation = validatePlan(
       { units: [unit('aaa', []), unit('bbb', ['aaa']), unit('ccc', ['bbb', 'aaa'], true)] },
       changeRequest,
@@ -231,7 +243,6 @@ describe('what the schedule changed about the proposal is a rewrite, not only a 
     expect(scheduled.map((r) => [r.action, r.from, r.to])).toEqual([
       ['MARK_CRITICAL_PATH', 'aaa', 'aaa'],
       ['MARK_CRITICAL_PATH', 'bbb', 'bbb'],
-      ['DROP_REDUNDANT_EDGE', 'ccc', 'aaa'],
     ]);
     // A flag the model already set is not a change the factory made.
     expect(scheduled.some((r) => r.from === 'ccc' && r.action === 'MARK_CRITICAL_PATH')).toBe(false);
@@ -317,7 +328,6 @@ describe('what the schedule changed about the proposal is a rewrite, not only a 
       expect(events.map((e) => [e.detail['action'], e.detail['from'], e.detail['to']])).toEqual([
         ['MARK_CRITICAL_PATH', 'aaa', 'aaa'],
         ['MARK_CRITICAL_PATH', 'bbb', 'bbb'],
-        ['DROP_REDUNDANT_EDGE', 'ccc', 'aaa'],
         ['MARK_CRITICAL_PATH', 'ccc', 'ccc'],
       ]);
     });
