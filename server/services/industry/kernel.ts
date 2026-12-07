@@ -242,7 +242,8 @@ export async function kernelSkips(projectId: string, mode: CashMode | null): Pro
   return null;
 }
 
-export async function runIndustryKernel(projectId: string): Promise<KernelPass> {
+export async function runIndustryKernel(projectId: string, onPhase?: (phase: string) => void): Promise<KernelPass> {
+  onPhase?.('eligibility');
   const mode = await getCashMode(projectId);
   if ((await kernelSkips(projectId, mode)) !== null) return EMPTY;
 
@@ -262,12 +263,14 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
    */
   let harvested = 0;
   if (!mode) {
+    onPhase?.('harvest');
     try {
       harvested = (await harvest({ projectId, limit: 10 })).length;
     } catch (error) {
       failures.push(`harvest: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  onPhase?.('absorb');
   let absorbed: Absorbed;
   try {
     absorbed = await absorb({ projectId });
@@ -293,6 +296,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
      * the back-fill below can file its price this very pass (2026-11-15:
      * production's 49 priced payers matched none of its 11 buyer types).
      */
+    onPhase?.('payer mapping');
     try {
       const mapped = await mapPricedPayers(projectId);
       payersMapped = mapped.created.length;
@@ -300,6 +304,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
     } catch (error) {
       failures.push(`map payers: ${error instanceof Error ? error.message : String(error)}`);
     }
+    onPhase?.('fact backfill');
     try {
       const pass = await backfillClaimFacts(projectId);
       backfilled = pass.filed.length + pass.refiled.length;
@@ -315,6 +320,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
    * 2026-11-24): composition, not discovery, so it runs under either authority
    * or none, yields to pressure inside, and never stops the pass.
    */
+  onPhase?.('library composition');
   let libraryStored = 0;
   try {
     const { standingLibraryPass } = await import('../cash/arrangementLibrary.ts');
@@ -324,11 +330,13 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
     failures.push(`library: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  onPhase?.('map snapshot');
   const snapshot = await graphSnapshot(projectId);
   const counts = {
     nodes: snapshot.nodes.filter((one) => one.retiredAt === null).length,
     openRounds: snapshot.rounds.filter((one) => one.state === 'OPEN').length,
   };
+  onPhase?.('authority');
   const authority = await kernelAuthority(projectId, { mode });
   if (!authority.allowed) {
     return {
@@ -371,6 +379,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
     }
   }
 
+  onPhase?.('allocation');
   const cap = kernelConcurrency({ spare: await spareSurfaces(projectId), grantCap: authority.grantCap });
   const plan = await planFrom(snapshot, { cap, purposes: authority.purposes });
   /*
@@ -380,6 +389,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
    * leaves free; while none is open, one slot is held for one, taken from the
    * plan's lowest-ranked ask — the same reservation role questions get.
    */
+  onPhase?.('transfer');
   let planned = plan.asks;
   let transfers: Ask[] = [];
   try {
@@ -395,6 +405,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
   } catch (error) {
     failures.push(`transfer: ${error instanceof Error ? error.message : String(error)}`);
   }
+  onPhase?.('open rounds');
   let opened: OpenedRound[] = [];
   try {
     opened = await openAsks({

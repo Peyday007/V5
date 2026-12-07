@@ -86,7 +86,11 @@ describe('the map grows with no sprint, under the standing authority', () => {
     const grantId = await standingGrant();
     const seed = await seedSubject({ projectId, name: 'Specialty food wholesale', actorRef: userId });
 
-    const pass = await runIndustryKernel(projectId);
+    const phases: string[] = [];
+    const pass = await runIndustryKernel(projectId, (phase) => phases.push(phase));
+    expect(phases).toContain('library composition');
+    expect(phases).toContain('allocation');
+    expect(phases.at(-1)).toBe('open rounds');
     expect(pass.failures ?? []).toEqual([]);
     expect(pass.basis).toBe('STANDING');
     expect(pass.opened.length).toBeGreaterThan(0);
