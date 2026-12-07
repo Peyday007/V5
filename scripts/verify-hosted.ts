@@ -1550,7 +1550,20 @@ async function scenarioChecks(fixtures: Fixtures, cookie: string): Promise<void>
       `n=${health.length} max=${maxHealth}ms failures=${healthFailures}`,
     );
 
-    const again = await call(`${root}/${demoId}/runs/${String(run['id'])}/reproduce`, { method: 'POST', cookie, origin: base });
+    // Reproduction takes the same slot. Brain can acquire it between the
+    // completed run and this request. Retry only an explicit busy refusal.
+    const reproducePath = `${root}/${demoId}/runs/${String(run['id'])}/reproduce`;
+    const reproduceWaitStarted = Date.now();
+    const reproduceDeadline = reproduceWaitStarted + 120_000;
+    const retryDelay = 3_000;
+    let again = await call(reproducePath, { method: 'POST', cookie, origin: base });
+    let reproduceWaits = 0;
+    while (isBusy(again) && Date.now() + retryDelay < reproduceDeadline) {
+      await new Promise((r) => setTimeout(r, retryDelay));
+      reproduceWaits++;
+      again = await call(reproducePath, { method: 'POST', cookie, origin: base });
+    }
+    if (reproduceWaits > 0) console.log(`  (reproduction waited ${Math.round((Date.now() - reproduceWaitStarted) / 1000)} s over ${reproduceWaits} busy refusal(s))`);
     const reproduction = ((again.json ?? {}) as { reproduction?: Record<string, unknown> }).reproduction ?? {};
     record(
       'and re-running its recorded configuration reproduces the same digest',
