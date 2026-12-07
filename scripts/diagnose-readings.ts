@@ -10,6 +10,7 @@
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
 import { DISPATCHABLE_SQL, FIREABLE_SQL, ownerDirectedGoalBinSql, purposeAdmitsSql, workReadySql } from '../server/repos/bins.ts';
 import * as binsRepo from '../server/repos/bins.ts';
+import { parseJson } from '../server/repos/util.ts';
 
 async function fragmentFailures(): Promise<void> {
   /*
@@ -215,8 +216,8 @@ async function freeLaneYield(): Promise<void> {
  */
 async function laneCapacity(): Promise<void> {
   const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
-  const rows = await getDb().all<{ at: string; workload_class: string | null; outcome: string | null; reason: string | null }>(
-    `SELECT at, workload_class, outcome, reason FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND at >= ? ORDER BY at LIMIT 20000`,
+  const rows = await getDb().all<{ at: string; workload_class: string | null; outcome: string | null; reason: string | null; measures: string | null }>(
+    `SELECT at, workload_class, outcome, reason, measures FROM bin_events WHERE event_type = 'FREE_LANE_CAPACITY' AND at >= ? ORDER BY at LIMIT 20000`,
     [since],
   );
   const cause = (reason: string | null): string =>
@@ -245,6 +246,15 @@ async function laneCapacity(): Promise<void> {
       WHERE event_type = 'FREE_LANE_ITEM' AND at >= ? GROUP BY SUBSTR(at, 1, 13), outcome ORDER BY hour`,
     [since],
   );
+  const databaseShrinks = rows.filter((row) => row.outcome === 'SHRINK' && cause(row.reason) === 'Brain database saturated');
+  const sampled = databaseShrinks.flatMap((row) => {
+    const sample = parseJson<{ databaseSample?: unknown }>(row.measures, {}).databaseSample;
+    return sample && typeof sample === 'object' ? [{ row, sample }] : [];
+  });
+  console.log(`DIAGNOSE: database shrink samples ${sampled.length}/${databaseShrinks.length}`);
+  for (const { row, sample } of sampled.slice(-8)) {
+    console.log(`  ${row.at} ${row.workload_class} ${JSON.stringify(sample)}`);
+  }
   console.log('DIAGNOSE: lane-capacity items per hour by outcome');
   for (const row of accepted) console.log(`  ${row.hour} ${String(row.outcome ?? '-').padEnd(12)} ${Number(row.n)}`);
   const restarts = await getDb().all<{ ended_at: string }>(
