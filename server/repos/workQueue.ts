@@ -309,6 +309,17 @@ export async function listWorkItemsForOrchestration(orchestrationId: string): Pr
   return rows.map(mapWorkItem);
 }
 
+/** Whether this packet has a work item in the given states, or any history when states are omitted. */
+export async function hasWorkItemsForOrchestration(orchestrationId: string, states?: readonly WorkItemState[]): Promise<boolean> {
+  if (states?.length === 0) return false;
+  const stateClause = states ? ` AND state IN (${states.map(() => '?').join(', ')})` : '';
+  const row = await getDb().get<{ present: number }>(
+    `SELECT 1 AS present FROM work_items WHERE orchestration_id = ?${stateClause} LIMIT 1`,
+    [orchestrationId, ...(states ?? [])],
+  );
+  return !!row;
+}
+
 /** The attempt history for one item, oldest first. */
 export async function listLeases(workItemId: string): Promise<WorkLease[]> {
   const rows = await getDb().all<WorkLeaseRow>(

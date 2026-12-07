@@ -19,7 +19,9 @@ import { freshProject } from './helpers.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration } from '../server/repos/research.ts';
 import {
+  cancelWork,
   enqueueWork,
+  hasWorkItemsForOrchestration,
   listWorkItems,
   listWorkItemsForOrchestration,
 } from '../server/repos/workQueue.ts';
@@ -100,6 +102,21 @@ async function researchItems(orchestrationId: string) {
 }
 
 describe('a packet in a project with more work than one page', () => {
+  it('distinguishes live work, terminal work history and another packet’s items', async () => {
+    const packet = await researchingPacket();
+    const other = await researchingPacket();
+    expect(await hasWorkItemsForOrchestration(packet.id)).toBe(false);
+
+    await advancePacket(packet.id);
+    const [queued] = await researchItems(packet.id);
+    expect(await hasWorkItemsForOrchestration(packet.id, ['QUEUED', 'LEASED'])).toBe(true);
+    expect(await hasWorkItemsForOrchestration(other.id)).toBe(false);
+
+    await cancelWork(queued!.id, 'cancelled in the existence-read fixture');
+    expect(await hasWorkItemsForOrchestration(packet.id, ['QUEUED', 'LEASED'])).toBe(false);
+    expect(await hasWorkItemsForOrchestration(packet.id)).toBe(true);
+  });
+
   it('sees its own work, enqueues it once, and converges across restart and concurrent ticks', async () => {
     const packet = await researchingPacket();
     const first = await advancePacket(packet.id);
