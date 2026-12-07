@@ -1263,7 +1263,7 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
 /** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
-export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: { timeoutMs?: number }) => Promise<string>;
+export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: { timeoutMs?: number; retry?: boolean }) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
 export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: LaneConfig | null; completer?: Completer } = {}): ObjectiveModel | null {
@@ -1273,7 +1273,12 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
   if (!config || config.models.length === 0) return null;
   const complete = options.completer ?? httpCompleter;
   return (role, system, prompt, options) => {
-    const model = role === 'CRITIC' ? config.models[1 % config.models.length]! : config.models[0]!;
+    const writer = config.models[0]!;
+    const critic = config.models[1 % config.models.length]!;
+    const alternate = config.alternateModel;
+    // Retry on the already configured independent route when it is available.
+    const retryCritic = alternate && alternate !== writer && alternate !== config.fallbackModel ? alternate : critic;
+    const model = role === 'CRITIC' ? (options?.retry ? retryCritic : critic) : writer;
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
     return Promise.race([
       complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000 }),
@@ -1577,7 +1582,7 @@ async function ask<T>(
     const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') => (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome });
     let answer: string;
     try {
-      answer = await model(role, system, prompt, { timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left) });
+      answer = await model(role, system, prompt, { timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left), retry: attempt > 0 });
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);
