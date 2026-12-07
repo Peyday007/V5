@@ -271,6 +271,12 @@ export function validatePlan(
   }
   for (const rewrite of rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
 
+  // Only over a graph that is about to install: a refused plan has nothing to schedule.
+  if (errors.length === 0) {
+    const shaped = shapeSchedule(finalUnits);
+    if (shaped.warning) warnings.push(shaped.warning);
+  }
+
   const served = new Set(finalUnits.flatMap((unit) => unit.serves));
   const uncoveredConditions = changeRequest.acceptanceConditions
     .filter((condition) => condition.mandatory && !served.has(condition.id))
@@ -285,6 +291,101 @@ export function validatePlan(
     issues: verdict.issues,
     rewrites,
   };
+}
+
+/**
+ * The schedule a validated graph actually implies, rather than the one the model said.
+ *
+ * Every `dependsOn` edge costs a whole implement-and-integrate round before the
+ * dependent unit may start, and installPlan gives `criticalPath` units the claim
+ * priority. Both used to be taken from the proposal verbatim, so the priority
+ * landed on whatever the model guessed and an edge already implied by two others
+ * was installed and counted in every unit's downstream count. Here, in place:
+ *
+ *   * an edge implied transitively by the unit's other dependencies is removed —
+ *     reachability between every pair of units is exactly what it was;
+ *   * every unit on a longest dependency chain is marked `criticalPath`, OR-ed
+ *     with the model's flag (a flag the model set is never cleared);
+ *   * the serial depth (rounds) and the removed edges are returned as one warning.
+ *
+ * Assumes an acyclic graph with known keys, which `validatePlan` has established
+ * before this runs. Exported for the test.
+ */
+export function shapeSchedule(units: UnitSpec[]): {
+  serialDepth: number;
+  removedEdges: Array<{ from: string; to: string }>;
+  warning: string | null;
+} {
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const depsOf = (unit: UnitSpec): string[] => [...new Set(unit.dependsOn)].filter((key) => byKey.has(key));
+
+  const reach = new Map<string, Set<string>>();
+  const reachOf = (key: string, trail: Set<string> = new Set()): Set<string> => {
+    const known = reach.get(key);
+    if (known) return known;
+    const out = new Set<string>();
+    const unit = byKey.get(key);
+    if (unit && !trail.has(key)) {
+      trail.add(key);
+      for (const dep of depsOf(unit)) {
+        out.add(dep);
+        for (const further of reachOf(dep, trail)) out.add(further);
+      }
+      trail.delete(key);
+    }
+    reach.set(key, out);
+    return out;
+  };
+
+  const removedEdges: Array<{ from: string; to: string }> = [];
+  for (const unit of units) {
+    const deps = depsOf(unit);
+    const kept = deps.filter((dep) => !deps.some((other) => other !== dep && reachOf(other).has(dep)));
+    for (const dep of deps) if (!kept.includes(dep)) removedEdges.push({ from: unit.key, to: dep });
+    if (kept.length !== unit.dependsOn.length) unit.dependsOn = kept;
+  }
+
+  const depth = new Map<string, number>();
+  const depthOf = (key: string, trail: Set<string> = new Set()): number => {
+    const known = depth.get(key);
+    if (known !== undefined) return known;
+    const unit = byKey.get(key);
+    let rounds = 1;
+    if (unit && !trail.has(key)) {
+      trail.add(key);
+      for (const dep of depsOf(unit)) rounds = Math.max(rounds, depthOf(dep, trail) + 1);
+      trail.delete(key);
+    }
+    depth.set(key, rounds);
+    return rounds;
+  };
+  const serialDepth = units.reduce((max, unit) => Math.max(max, depthOf(unit.key)), 0);
+
+  // Walk back from every chain end at full depth through dependencies exactly one round shallower.
+  const onLongest = new Set<string>();
+  const stack = units.filter((unit) => depthOf(unit.key) === serialDepth).map((unit) => unit.key);
+  while (stack.length > 0) {
+    const key = stack.pop()!;
+    if (onLongest.has(key)) continue;
+    onLongest.add(key);
+    const unit = byKey.get(key)!;
+    for (const dep of depsOf(unit)) if (depthOf(dep) === depthOf(key) - 1) stack.push(dep);
+  }
+  // A single-round plan has no chain to prioritise; every unit starts at once.
+  if (serialDepth > 1) for (const key of onLongest) byKey.get(key)!.criticalPath = true;
+
+  if (serialDepth <= 1 && removedEdges.length === 0) return { serialDepth, removedEdges, warning: null };
+  const parts = [
+    `The plan runs in ${serialDepth} serial implement-and-integrate round(s); critical path: ` +
+      `${units.filter((unit) => onLongest.has(unit.key) && serialDepth > 1).map((unit) => unit.key).join(', ') || 'none'}.`,
+  ];
+  if (removedEdges.length > 0) {
+    parts.push(
+      `Removed ${removedEdges.length} redundant dependency edge(s) already implied by others: ` +
+        `${removedEdges.map((edge) => `${edge.from} -> ${edge.to}`).join(', ')}.`,
+    );
+  }
+  return { serialDepth, removedEdges, warning: parts.join(' ') };
 }
 
 function asStringArray(value: unknown): string[] {
