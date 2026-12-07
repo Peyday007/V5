@@ -290,6 +290,15 @@ export function objectiveQuestionSql(c: string): string {
   ))`;
 }
 
+/** Whether this exact candidate belongs to a live, open objective evidence need in its own project. */
+export async function isLiveObjectiveQuestion(projectId: string, candidateId: string): Promise<boolean> {
+  return !!(await getDb().get<{ id: string }>(
+    `SELECT c.id FROM russell_candidates c
+      WHERE c.project_id = ? AND c.id = ? AND ${objectiveQuestionSql('c')}`,
+    [projectId, candidateId],
+  ));
+}
+
 /**
  * A boolean SQL expression: this idea is the deep dive of an opening a live
  * goal links (`liveGoalOpeningIdsSql`) — the qualification its plan is judged

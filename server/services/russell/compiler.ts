@@ -67,6 +67,7 @@ import { getMessage, listTurns } from '../../repos/russellConversations.ts';
 import {
   fillAssignmentTemplate,
   getApprovalEnvelope,
+  OBJECTIVE_EVIDENCE_ENVELOPE_ID,
   type ApprovalEnvelope,
 } from '../research/approvalEnvelope.ts';
 import { properName, statesNamedIn } from '../../domain/jurisdiction.ts';
@@ -76,7 +77,7 @@ import { getClaim } from '../../repos/research.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
 import { DEFAULT_CASH_ENVELOPE, isSelectableCashEnvelope, liveStandingGrant } from '../cash/lifecycle.ts';
 import { goalMechanismProfile, goalPriceProfile, profileFor, validationScreenProfile, type CompilerProfile } from './compilerProfiles.ts';
-import { GOAL_PRICE_KEY_PREFIX } from '../goals/goalWork.ts';
+import { GOAL_PRICE_KEY_PREFIX, isLiveObjectiveQuestion } from '../goals/goalWork.ts';
 import { getDb } from '../../db/database.ts';
 
 /** Whether a goal's own price question (`goal-price-` need) points at this idea. Read from the need row, never inferred. */
@@ -332,7 +333,10 @@ async function envelopeIdFor(
   if (declared) return declared;
 
   const mode = await getCashMode(project.id);
-  if (!mode) return null;
+  if (!mode) {
+    const owned = await isLiveObjectiveQuestion(project.id, candidate.id);
+    return owned && await liveStandingGrant(project.id) ? OBJECTIVE_EVIDENCE_ENVELOPE_ID : null;
+  }
   /*
    * A deep dive on one opening is a different question from the bucket that
    * found it, so it is judged against a different assignment.
