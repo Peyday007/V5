@@ -148,10 +148,14 @@ function message(error: unknown): string {
   return error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
 }
 
-/** The projects holding an industry map or a cash mode row, bounded. */
+/** The bounded census sample starts with projects that can run independently of a sprint. */
 export async function diagProjectIds(limit = DIAG_PROJECTS): Promise<string[]> {
   const rows = (await getDb().all(
-    `SELECT project_id FROM (SELECT DISTINCT project_id FROM industry_nodes UNION SELECT project_id FROM cash_modes) p ORDER BY project_id LIMIT ?`,
+    `SELECT p.project_id
+       FROM (SELECT project_id FROM industry_nodes UNION SELECT project_id FROM cash_modes) p
+       LEFT JOIN cash_modes m ON m.project_id = p.project_id
+      ORDER BY CASE WHEN m.project_id IS NULL THEN 0 WHEN m.state <> 'ACTIVE' THEN 1 ELSE 2 END, p.project_id
+      LIMIT ?`,
     [limit],
   )) as { project_id: string }[];
   return rows.map((row) => row.project_id);

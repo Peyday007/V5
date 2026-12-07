@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
+import { createProject } from '../server/repos/projects.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate, setLifecycle } from '../server/services/cash/lifecycle.ts';
 import { createRun } from '../server/repos/runs.ts';
@@ -54,6 +55,16 @@ async function unitEconomicClaims(qualifiers: (string | null)[]): Promise<void> 
 }
 
 describe('census DIAG', () => {
+  it('keeps a mapped project without a cash sprint in the bounded sample', async () => {
+    const standing = await createProject({ name: 'Standing industry map' });
+    const standingId = 'prj_zz_census_standing';
+    await getDb().run('UPDATE projects SET id = ? WHERE id = ?', [standingId, standing.id]);
+    await seedSubject({ projectId: standingId, name: 'Commercial laundry services', actorRef: ownerId });
+
+    expect(await diagProjectIds(1)).toEqual([standingId]);
+    expect(await diagProjectIds(2)).toEqual([standingId, projectId]);
+  });
+
   it('reports the back-fill pool as the writer computes it, with each rejection’s reason, and writes nothing', async () => {
     const root = await seedSubject({ projectId, name: 'Food service', actorRef: ownerId });
     await seedSubject({ projectId, name: 'Independent restaurants', kind: 'BUYER_TYPE', parentId: root.node.id, actorRef: ownerId });
