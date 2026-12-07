@@ -1,3 +1,4 @@
+import { runIndustryProjectSlice } from '../server/services/russell/loop.ts';
 /**
  * The self-expanding industry kernel: where Brain looks, and how it decides.
  *
@@ -741,6 +742,23 @@ describe('research prioritization', () => {
     const opened = loop.lastIndexOf('try {', at);
     // The nearest enclosing try is not the shed-guarded one.
     expect(opened).toBeGreaterThan(guard + 'if (!shedKernels) '.length);
+  });
+
+  it('resumes a time-limited sweep after priorities change and starts fresh once it finishes', async () => {
+    const first = { id: 'first' };
+    const second = { id: 'second' };
+    const third = { id: 'third' };
+    const visited = new Set<string>();
+    const calls: string[] = [];
+    const visit = async (project: { id: string }) => { calls.push(project.id); };
+
+    expect(await runIndustryProjectSlice([first, second, third], visited, () => true, visit)).toBe(2);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(1);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(0);
+    expect(calls).toEqual(['first', 'third', 'second']);
+    expect(visited.size).toBe(0);
+    expect(await runIndustryProjectSlice([first, third, second], visited, () => true, visit)).toBe(2);
+    expect(calls).toEqual(['first', 'third', 'second', 'first']);
   });
 
   it('runs independently of the project pass that can be held by feeds or another kernel', () => {

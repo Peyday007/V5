@@ -1029,6 +1029,25 @@ function passLimitMs(): number {
   return Number.isFinite(raw) && raw >= 1_000 ? raw : RUSSELL_PASS_LIMIT_MS;
 }
 
+// Keep completed project IDs for the current sweep, even when project priority changes.
+const industrySweepVisited = new Set<string>();
+
+export async function runIndustryProjectSlice<Project extends { id: string }>(
+  projects: readonly Project[],
+  visited: Set<string>,
+  shouldYield: () => boolean,
+  visit: (project: Project) => Promise<void>,
+): Promise<number> {
+  const pending = projects.filter((project) => !visited.has(project.id));
+  for (const [index, project] of pending.entries()) {
+    if (index > 0 && shouldYield()) return pending.length - index;
+    await visit(project);
+    visited.add(project.id);
+  }
+  visited.clear();
+  return 0;
+}
+
 /** Tests: which passes are still running past their bound. */
 export function hungRussellPasses(): string[] {
   return [...hungPasses.keys()];
@@ -2593,13 +2612,16 @@ async function tickOnce(owner: string): Promise<TickReport> {
       industryProgress.since = performance.now();
     };
     const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
+    const industryLimit = passLimitMs();
     await runPass(report, 'industry-kernels', async () => {
+      // Leave time for the last in-flight project to settle before the hard guard.
+      const yieldAt = performance.now() + industryLimit - Math.min(60_000, industryLimit / 2);
       // Preserve the ordinary sprint discovery entrance before the industry scan.
       // A timed-out project pass still returns here, and later ticks skip its
       // outstanding run without skipping standing discovery.
       const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
       industryProgress.total = projects.length;
-      for (const project of projects) {
+      const remaining = await runIndustryProjectSlice(projects, industrySweepVisited, () => performance.now() >= yieldAt, async (project) => {
         industryProgress.projectId = project.id;
         try {
           const kernel = await runIndustryKernel(project.id);
@@ -2635,8 +2657,9 @@ async function tickOnce(owner: string): Promise<TickReport> {
         } finally {
           industryProgress.processed++;
         }
-      }
-    }, undefined, () => {
+      });
+      if (remaining > 0) (report.deferred ??= []).push(`industry-kernels (${remaining} projects remain in this sweep)`);
+    }, industryLimit, () => {
       const { projectId, phase, since, processed, total } = industryProgress;
       return `${phase} ${Math.round((performance.now() - since) / 1000)}s${projectId ? ` on ${projectId} (${processed}/${total} processed)` : ''}`;
     });
