@@ -8,7 +8,7 @@
  * them sat in a project whose research grant was full, so `launch()` refused
  * each `AT_ONCE` and the ideas with a free slot were never reached.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -79,7 +79,16 @@ describe('ideas the reader calls launchable are in the launch window', () => {
     expect(fits).not.toContain(c);
 
     // The reader counts exactly what the window will launch.
-    expect(await researchSlotsFree()).toBe(fits.length);
+    const queries = vi.spyOn(getDb(), 'all');
+    try {
+      expect(await researchSlotsFree()).toBe(fits.length);
+      const launchableCounts = queries.mock.calls.filter(([sql]) =>
+        sql.includes('SELECT c.project_id, COUNT(*) AS n FROM russell_candidates'),
+      );
+      expect(launchableCounts).toHaveLength(1);
+    } finally {
+      queries.mockRestore();
+    }
     const slots = (await brainUtilization()).find((one) => one.pool === 'RESEARCH_SLOTS')!;
     expect(slots.idle).toBe(true);
     expect(slots.because).toMatch(/^2 launchable idea/);

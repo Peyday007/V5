@@ -3186,7 +3186,10 @@ export async function launchableByProject(): Promise<ProjectLaunchSlots[]> {
  * So an unjudged candidate simply is not eligible here, and stays queued until
  * the judgment pass compiles one.
  */
-export async function nextLaunchable(limit: number): Promise<
+export async function nextLaunchable(
+  limit: number,
+  projectSlots?: readonly ProjectLaunchSlots[],
+): Promise<
   {
     candidateId: string;
     /** The mission this idea follows on from, when it is a follow-on. */
@@ -3232,7 +3235,8 @@ export async function nextLaunchable(limit: number): Promise<
    * says nothing about another's; the turn each project gets within one tick
    * is what decides whether a goal waits on someone else's.
    */
-  const projects = await launchableByProject();
+  // The capacity meter already read these slots to size this window.
+  const projects = projectSlots ?? await launchableByProject();
   const budgets = projects.filter((one) => one.free > 0);
   const budgetSql = budgets.length
     ? `CASE c.project_id ${budgets.map(() => 'WHEN ? THEN ?').join(' ')} ELSE 0 END`
