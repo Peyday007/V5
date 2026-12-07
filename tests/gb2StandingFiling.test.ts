@@ -25,7 +25,7 @@ it('files accepted commercial evidence once under a standing grant without a spr
   const [fragment] = await createFragments([{
     projectId: project.id, layerId: layer.id, orchestrationId: orchestration.id,
     fragmentIndex: 0, fragmentKey: 'market-signal', question: 'Who buys linen services?', geography: 'Germany',
-    requiredEvidence: [{ id: 'demand_pattern', description: 'Published recurring purchase', necessity: 'REQUIRED', minSources: 1 }],
+    requiredEvidence: [{ id: 'demand_pattern', description: 'Published recurring purchase', necessity: 'REQUIRED' }],
     acceptableSourceTypes: ['buyer notice'], excludedSourceTypes: [], completionCriteria: ['Name buyer and transaction'],
     dependsOn: [], minIndependentSources: 1,
   }]);
