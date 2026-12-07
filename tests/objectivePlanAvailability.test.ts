@@ -14,6 +14,7 @@ import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
 import {
   advanceObjectivePlans,
+  laneObjectiveModel,
   OBJECTIVE_DEGRADED_RETRY_MS,
   planObjective,
   type ObjectiveModel,
@@ -66,14 +67,19 @@ type Critic = (keys: string[], call: number) => string | Promise<string>;
 
 /** A scripted lane. `critic` is called with the strategy keys and the critic call's ordinal (retries count). */
 function lane(specs: Spec[], critic: Critic, options: { reviser?: (keys: string[], ref: string) => string | Promise<string> } = {}) {
-  const calls: { role: ObjectiveRole; timeoutMs: number | undefined }[] = [];
+  const calls: { role: ObjectiveRole; timeoutMs: number | undefined; retry: boolean | undefined }[] = [];
   let critiques = 0;
   const model: ObjectiveModel = async (role, _system, prompt, opts) => {
-    calls.push({ role, timeoutMs: opts?.timeoutMs });
+    calls.push({ role, timeoutMs: opts?.timeoutMs, retry: opts?.retry });
+    opts?.onRequested?.(role);
     const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
     const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((m) => m[1]!);
     if (role === 'STRATEGIST') return JSON.stringify({ strategies: specs.map((s) => strategy(s, ref)) });
-    if (role === 'CRITIC') return critic(keys, ++critiques);
+    if (role === 'CRITIC') {
+      const answer = await critic(keys, ++critiques);
+      opts?.onServed?.(role);
+      return answer;
+    }
     if (options.reviser) return options.reviser(keys, ref);
     return JSON.stringify({ strategies: keys.map((k) => strategy({ ...specs[Number(k.slice(1)) - 1]!, brokenDependency: false }, ref, k)) });
   };
@@ -219,10 +225,15 @@ const LICENSING: Spec[] = [
 describe('a novel objective (translation-memory licensing to German engineering firms)', () => {
   it('a re-critique that times out once and answers on the retry is a real plan, not a degraded one', async () => {
     const id = await goal('License our translation memory to two German engineering firms within 60 days', 'Two signed annual licences');
-    const { model } = lane(LICENSING, (_keys, n) => (n === 2 ? timesOut() : '{"findings":[]}'));
+    const { model, calls } = lane(LICENSING, (_keys, n) => (n === 2 ? timesOut() : '{"findings":[]}'));
     const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
     expect(reading.verdict).not.toBe('DEGRADED');
     expect((reading.calls as { retries: number }).retries).toBe(1);
+    expect(calls.filter((call) => call.role === 'CRITIC').map((call) => call.retry)).toEqual([false, false, true]);
+    expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: 'CRITIC' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', requestedModel: 'CRITIC', servedModel: 'CRITIC' }),
+    ]));
     noAvailabilityRejections(reading.strategies);
     // S1's broken dependency was revised and the revision critiqued on the retry: it survives.
     expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')!.status).toBe('SURVIVED');
@@ -243,4 +254,23 @@ describe('a novel objective (translation-memory licensing to German engineering 
     expect(s1.rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, first critique\)/);
     expect(judged.filter((j) => j.status === 'REJECTED')).toHaveLength(1);
   });
+});
+
+it('retries a critic on the configured independent model while keeping the writer on its route', async () => {
+  const models: string[] = [];
+  const config = {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, fallbackModel: 'writer-fallback', alternateModel: 'alternate-critic',
+  };
+  const completer = async (_config: unknown, model: string) => {
+    models.push(model);
+    return '{}';
+  };
+  const model = laneObjectiveModel({ config, completer })!;
+  await model('CRITIC', '', '');
+  await model('CRITIC', '', '', { retry: true });
+  await model('REVISER', '', '', { retry: true });
+  const sameAsWriterFallback = laneObjectiveModel({ config: { ...config, alternateModel: 'writer-fallback' }, completer })!;
+  await sameAsWriterFallback('CRITIC', '', '', { retry: true });
+  expect(models).toEqual(['critic', 'alternate-critic', 'writer', 'critic']);
 });
