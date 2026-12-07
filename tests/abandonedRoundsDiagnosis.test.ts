@@ -15,7 +15,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
@@ -343,7 +343,17 @@ describe('the abandoned rounds are classified by Brain, not only by the report',
       delete stripped.failureClass;
       await getDb().run('UPDATE cash_events SET detail = ? WHERE id = ?', [JSON.stringify(stripped), legacy.id]);
 
+      const queries = vi.spyOn(getDb(), 'all');
       const diagnosis = await diagnoseAbandonedRounds(projectId);
+      const candidateReads = queries.mock.calls.filter(([sql]) =>
+        sql.includes('FROM russell_candidates WHERE id IN') && !sql.startsWith('SELECT id, state FROM'),
+      );
+      queries.mockRestore();
+      expect(candidateReads).toHaveLength(1);
+      const [candidateSql, candidateIds] = candidateReads[0]!;
+      expect(candidateSql).not.toMatch(/SELECT \*/);
+      expect(candidateIds).toContain(archive.candidateId);
+      expect(candidateIds).not.toContain(parse.candidateId);
       expect(diagnosis.total).toBe(rounds.filter((r) => r.state === 'ABANDONED').length);
       const byRound = new Map(diagnosis.rounds.map((r) => [r.roundId, r]));
       expect(byRound.get(roundOf(timeout).id)).toMatchObject({ failureClass: 'TRAIL_TIMEOUT', source: 'EVENT' });
