@@ -101,9 +101,11 @@ import {
 import { listConstraintsForProject, listNodes, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
 import { OPPORTUNITY_ORIGINS, opportunityField, rankSubjectMarkets, seedsFromFirstPrinciples, type GoalRow, type OpportunityOrigin, type OpportunitySeed } from '../industry/construction/origins.ts';
 import { getWorkstream } from '../../repos/register.ts';
+import { carriedGaps, carriedGapsSentence, DEEPEN_BREADTH_EVERY, deepeningOrder, deepens, marketSentence } from '../../domain/discoveryDeepening.ts';
+import { geoLabel, marketCodeIn } from '../../domain/commercialKnowledge.ts';
 import { commercialRoles, roleLensSeeds, type RoleLensSeed } from '../industry/construction/roles.ts';
 import { openWorldLensSeedsFor, type OpenWorldLensSeed, type OpenWorldRecord } from '../industry/construction/openWorld.ts';
-import { discoveryYield, yieldGuidance } from './discoveryYield.ts';
+import { discoveryYield, yieldBalance, yieldGuidance } from './discoveryYield.ts';
 import { commonTo, exclusionSentence, type ExclusionClass } from './exclusions.ts';
 import { liveGoalLimits } from './worthResearching.ts';
 import { GOAL_REQUEST_LANE, getClaim, signalledClaims } from '../../repos/research.ts';
@@ -893,7 +895,9 @@ export async function roleLensSeedsFor(nodes: IndustryNode[], constraints: Oppor
   for (const root of nodes.filter((n) => n.parentId === null && !n.retiredAt)) {
     const map = evidenceFromMap(subtreeFor(nodes, root.name), constraints);
     if (map.flows.length === 0) continue;
-    const evidence = assembleEvidence({ text: root.name, industry: root.name, geography: null, map, recorded: [] });
+    // The market the subject's own words name, never a fixed one (GB2 finding 5).
+    const market = marketCodeIn(`${root.name} ${root.description ?? ''}`);
+    const evidence = assembleEvidence({ text: root.name, industry: root.name, geography: market ? geoLabel(market) : null, map, recorded: [] });
     out.push(...roleLensSeeds(root.name, commercialRoles(evidence)));
   }
   return out;
@@ -1258,15 +1262,42 @@ export async function openGoalDiscovery(input: {
    */
   const open = openWorldLenses(await openWorldLensSeedsFor({ nodes, constraints, opportunities, seeds: field }));
   const lenses: GoalLens[] = [...fixedLenses(backward), ...industries, ...originLenses(field), ...roles, ...open];
-  const choices = lenses.map((lens, index) => {
+  const due = lenses.map((lens, index) => {
     const id = `${prefix}-${lens.id}`;
     const history = mine.filter((one) => one.bucketId === id);
     return { lens, index, id, history, next: nextGoalRoundFor(history, now) };
   })
-    .filter((one): one is typeof one & { next: number } => one.next !== null)
-    // A field lens ranks as if asked once already: it is asked whenever the fixed angles and the
-    // industries are cooling off, and never pushes ahead of re-asking one of them that is due.
-    .sort((a, b) => a.history.length + fieldPenalty(a.lens) - (b.history.length + fieldPenalty(b.lens)) || a.index - b.index);
+    .filter((one): one is typeof one & { next: number } => one.next !== null);
+  /*
+   * Progressive deepening (GB2): a lens whose last round finished and filed an
+   * opening, or left a mandatory requirement unresolved, is asked before any
+   * lens that does not — by what its way of looking has yielded
+   * (`yieldBalance`), never by rotation — and its next question carries what
+   * was left open. Least-asked rotation alone reached a lens again only after
+   * every other one (production: 122 rounds, no round 2). One pick in
+   * `DEEPEN_BREADTH_EVERY` keeps the rotation, so new ground is still reached.
+   */
+  const reading = await discoveryYield(t.projectId);
+  const exploit = new Set(yieldBalance(reading, due.map((one) => one.id)).exploit);
+  const yieldOf = new Map(reading.byMethod.map((one) => [one.key, one]));
+  const lastOf = (history: readonly CashDiscoveryRound[]) => [...history].sort((a, b) => b.round - a.round)[0] ?? null;
+  const { roundGaps } = await import('../research/goalContinuation.ts');
+  const gapsByIdea = await roundGaps(due.map((one) => lastOf(one.history)).filter((one): one is CashDiscoveryRound => one?.state === 'HARVESTED').map((one) => one.candidateId));
+  const breadthTurn = mine.length % DEEPEN_BREADTH_EVERY === DEEPEN_BREADTH_EVERY - 1;
+  const choices = due
+    .map((one) => {
+      const last = lastOf(one.history);
+      const gaps = last ? carriedGaps(last.round, gapsByIdea.get(last.candidateId) ?? []) : [];
+      return { ...one, gaps, value: { deepens: deepens(last, gaps), exploit: exploit.has(one.id), yield: yieldOf.get(one.id) ?? null } };
+    })
+    .sort(
+      (a, b) =>
+        (breadthTurn ? 0 : deepeningOrder(a.value, b.value)) ||
+        // A field lens ranks as if asked once already: it is asked whenever the fixed angles and the
+        // industries are cooling off, and never pushes ahead of re-asking one of them that is due.
+        a.history.length + fieldPenalty(a.lens) - (b.history.length + fieldPenalty(b.lens)) ||
+        a.index - b.index,
+    );
   const choice = choices[0];
   if (!choice) return null;
   // The chosen lens has no OPEN round, so the round retired here is never the one asked next.
@@ -1309,7 +1340,7 @@ export async function openGoalDiscovery(input: {
     last && roundFoundNothing(last)
       ? 'The last search from this angle found nothing usable, so start with how such openings are actually found: name the specific directories, public registers, feeds, trade associations and search terms where buyers of this kind publish what they need, open each, say which produced live openings and which did not, and report the openings found through the ones that worked. '
       : '';
-  const learned = yieldGuidance(await discoveryYield(t.projectId));
+  const learned = yieldGuidance(reading);
   const bucket = goalBucket(
     input.goal.id,
     input.goal.title,
@@ -1339,6 +1370,11 @@ export async function openGoalDiscovery(input: {
           'Look in different industries, markets, regions and kinds of buyer than those.'
         : ' Earlier searches from this angle found nothing usable, so search differently: other industries, other regions, other kinds of buyer, and other kinds of source.';
   }
+  // What the last round left unresolved, verbatim (GB2 deepening), and the market the lens names (GB2 finding 5).
+  const carried = carriedGapsSentence(choice.gaps);
+  if (carried) bucket.question += ` ${carried}`;
+  const market = marketCodeIn(lens.angle) ?? marketCodeIn(goalRow?.intent ?? input.goal.title);
+  if (market) bucket.question += ` ${marketSentence(market, geoLabel(market))}`;
   const round = await openBucketRound({
     projectId: t.projectId,
     mode,
@@ -2853,6 +2889,18 @@ async function expireUnlaunchedGoalRound(round: CashDiscoveryRound, candidateId:
   // Not while every research mission slot is held: that wait is the grant's, not the idea's,
   // and rejecting the idea for it would discard a question that was simply queued.
   if (await unlaunchedWaitIsTheGrants(round.projectId)) return false;
+  /*
+   * Nor while its idea is QUEUED: judged, specified and waiting its turn in the
+   * launch queue (GB2, 2026-12-05). That wait is the backlog's, not the idea's:
+   * production retired a third of its discovery rounds ABANDONED unlaunched
+   * after six hours while 6.4k ideas stood in the queue ahead of them, so the
+   * question was asked, discarded and asked again without ever being answered.
+   * What is still retired is an idea that met something that will not answer by
+   * itself — never judged (CAPTURED, PROMOTED) or parked by a refusal (PARKED).
+   * The goal's live cap keeps it from admitting more behind the queue
+   * (`roundsHoldingSlots`), and the full-grant replacement is unchanged.
+   */
+  if ((await getCandidate(candidateId))?.state === 'QUEUED') return false;
   return rejectUnlaunchedIdea(candidateId);
 }
 
