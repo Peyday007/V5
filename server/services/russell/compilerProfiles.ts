@@ -686,6 +686,15 @@ const COMMERCIAL_VALIDATION_SCREEN: CompilerProfile = {
  * when somebody says what kind of opening it is. Same envelope, same source
  * classes, same gate, the same verification and audit roles.
  */
+export const ROUTE_FULFILLER_LANE = {
+  id: 'route_fulfiller',
+  description:
+    'Who performs, produces or supplies the work for a way found here: a named supplier, a ' +
+    'kind of contractor with published rates, or a marketplace where such work is bought, with ' +
+    'its URL. Name the population the claim is about.',
+  necessity: 'CONDITIONAL' as const,
+};
+
 /** The route parts a goal's own round asks for, one lane each (see `GOAL_MECHANISM`). */
 export const ROUTE_LANES = [
   {
@@ -696,14 +705,7 @@ export const ROUTE_LANES = [
       'Name the population the claim is about.',
     necessity: 'CONDITIONAL' as const,
   },
-  {
-    id: 'route_fulfiller',
-    description:
-      'Who performs, produces or supplies the work for a way found here: a named supplier, a ' +
-      'kind of contractor with published rates, or a marketplace where such work is bought, with ' +
-      'its URL. Name the population the claim is about.',
-    necessity: 'CONDITIONAL' as const,
-  },
+  ROUTE_FULFILLER_LANE,
   {
     id: 'route_cost',
     description:

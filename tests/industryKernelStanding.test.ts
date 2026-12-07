@@ -123,6 +123,26 @@ describe('the map grows with no sprint, under the standing authority', () => {
     expect(refused.ok).toBe(false);
   });
 
+  it('gives standing scans a lane for a sourced fulfiller without requiring a cash goal', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: 'Commercial laundry in Germany', actorRef: userId });
+    const pass = await runIndustryKernel(projectId);
+    const scan = pass.opened.find((round) => round.purpose === 'SCAN' && round.nodeId === seed.node.id);
+    expect(pass.basis).toBe('STANDING');
+    expect(scan).toBeDefined();
+    const candidate = (await getCandidate(scan!.candidateId))!;
+    const project = (await getProject(projectId))!;
+    const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) throw new Error(compiled.reason);
+    expect(compiled.mission.envelopeId).toBe('RUSSELL_CASH_DISCOVERY_V1');
+    expect(compiled.mission.fragments[0]!.requiredEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'demand_signal', necessity: 'REQUIRED' }),
+      expect.objectContaining({ id: 'economics', necessity: 'CONDITIONAL' }),
+      expect.objectContaining({ id: 'route_fulfiller', necessity: 'CONDITIONAL' }),
+    ]));
+  });
+
   it('stops when the person revokes the standing grant', async () => {
     const grantId = await standingGrant();
     await seedSubject({ projectId, name: 'Specialty food wholesale', actorRef: userId });
