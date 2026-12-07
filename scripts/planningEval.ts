@@ -217,6 +217,15 @@ async function read(): Promise<void> {
         GROUP BY 1, 2, 3, 4 ORDER BY n DESC`,
       [project.id],
     ).catch(() => []);
+    const objectiveNeedPrefix = `Every answer in causal graph goal:${goal.id}:objective `;
+    const parkedEvidence = await getDb().all<{ candidate: string; reason: string | null; updated_at: string }>(
+      `SELECT DISTINCT c.id AS candidate, SUBSTR(c.reason, 1, 240) AS reason, c.updated_at
+         FROM cash_needs n
+         JOIN russell_candidates c ON c.id = n.candidate_id AND c.project_id = n.project_id
+        WHERE n.project_id = ? AND SUBSTR(n.blocked_action, 1, LENGTH(?)) = ? AND c.state = 'PARKED'
+        ORDER BY c.updated_at DESC, c.id LIMIT 20`,
+      [project.id, objectiveNeedPrefix, objectiveNeedPrefix],
+    ).catch((error: unknown) => ({ error: String(error instanceof Error ? error.message : error).slice(0, 240) }));
     const missions = await getDb().all<{ state: string; n: number }>(
       `SELECT state, COUNT(*) AS n FROM russell_missions WHERE project_id = ? GROUP BY state ORDER BY n DESC`,
       [project.id],
@@ -282,6 +291,7 @@ async function read(): Promise<void> {
       missions,
       dives,
       unjudged,
+      parkedEvidence,
       goalEvents: goalEvents.map((e) => ({ at: e.created_at, kind: e.kind, summary: e.summary.slice(0, 300) })),
       cashEvents,
     };
