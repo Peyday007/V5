@@ -98,6 +98,7 @@ import {
   cancelWork,
   enqueueWork,
   failExhaustedExpiredLeases,
+  hasWorkItemsForOrchestration,
   listWorkItemsForOrchestration,
   queueNow,
 } from '../../repos/workQueue.ts';
@@ -113,7 +114,7 @@ import { recomputeProject } from '../stateEngine.ts';
 const TERMINAL_FRAGMENT = new Set(['ACCEPTED', 'BLOCKED', 'REJECTED', 'CANCELLED']);
 
 /** A work item that is still going to happen or is happening. */
-const LIVE_ITEM = new Set(['QUEUED', 'LEASED']);
+const LIVE_ITEM = new Set<WorkItem['state']>(['QUEUED', 'LEASED']);
 
 export interface AdvanceResult {
   orchestrationId: string;
@@ -3044,9 +3045,7 @@ export async function advanceIdlePackets(
       failure = error instanceof Error ? error.message : String(error);
     }
     const after = await getOrchestration(row.id);
-    const minted = (await listWorkItemsForOrchestration(row.id)).some((item) =>
-      LIVE_ITEM.has(item.state),
-    );
+    const minted = await hasWorkItemsForOrchestration(row.id, [...LIVE_ITEM]);
     if (!after || !result || (after.status === before.status && !minted && after.updatedAt === before.updatedAt)) {
       idleNoopAt.set(row.id, nowMs);
       if (after && after.status === before.status && after.updatedAt === before.updatedAt && !minted) {
@@ -3546,7 +3545,7 @@ export async function resumePulledPackets(): Promise<number> {
   for (const orchestration of await listPendingOrchestrations()) {
     // Only packets that are actually worker-driven. A push-model orchestration
     // has no work items and enqueueing some would start it a second way.
-    const isPulled = (await listWorkItemsForOrchestration(orchestration.id)).length > 0;
+    const isPulled = await hasWorkItemsForOrchestration(orchestration.id);
     if (!isPulled) continue;
 
     /**
