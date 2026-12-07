@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { FactoryChangeRequest } from '../server/domain/factory.ts';
-import { installPlan, shapeSchedule, validatePlan, type UnitSpec } from '../server/services/factory/planner.ts';
+import { installPlan, plannerCycleReading, shapeSchedule, validatePlan, type UnitSpec } from '../server/services/factory/planner.ts';
+import { cycleOrigin, developmentByOrigin, type CycleRecord } from '../server/domain/engineeringCycle.ts';
+import { PLANNER_DEVELOPMENT_TARGET_MINUTES } from '../server/services/engineering/cycle.ts';
 import { orderCandidates, type SchedulableUnit } from '../server/services/factory/scheduler.ts';
 import { freshProject, teardown, type TestProject } from './helpers.ts';
 import { ensureCampaign } from '../server/repos/factory.ts';
@@ -331,5 +333,105 @@ describe('what the schedule changed about the proposal is a rewrite, not only a 
         ['MARK_CRITICAL_PATH', 'ccc', 'ccc'],
       ]);
     });
+  });
+});
+
+/*
+ * The reviewer's finding (repair-F2-2): "Nothing shows cycle time returning to 185 min or
+ * less ... likely NOT_MEASURED in practice." These are the forge's own figures, read with
+ * `gh api` on 2026-12-07 for every pull request merged into production between
+ * 2026-11-28T21:00Z and 2026-12-03T16:00Z (182 of them): DEVELOPMENT is the earliest
+ * commit author date on the pull request to the pull request's created_at, in whole
+ * minutes, exactly as measureCycles defines the stage. Nothing here is invented: the
+ * pull request numbers and head branches can be checked against the forge.
+ */
+const FACTORY_CAMPAIGN_PULLS: [number, string, number][] = [
+  [1379, 'factory/campaign/fcp_1a9213c310994a2db2e4', 570],
+  [1429, 'factory/campaign/fcp_5630ec81348b4a62a7df', 489],
+  [1550, 'factory/campaign/fcp_bde6d0a9c59d4e1c8933', 48],
+  [1552, 'factory/campaign/fcp_ad394fb71d9c4cfb985f', 170],
+  [1553, 'factory/campaign/fcp_d147ac1f4aec4f1db290', 36],
+  [1556, 'factory/campaign/fcp_3e0f0a9cf038463f91f3', 198],
+  [1571, 'factory/campaign/fcp_a9d12b93f1134c51ad48', 69],
+  [1574, 'factory/campaign/fcp_8deee5d4d29f4d3fb784', 106],
+  [1576, 'factory/campaign/fcp_4c88a373a58a4482a586', 647],
+];
+const OTHER_PULL_DEVELOPMENT_MINUTES: [number, number][] = [
+  [1381, 820], [1382, 927], [1383, 976], [1384, 1030], [1385, 1147], [1386, 1238], [1387, 1317], [1388, 1392],
+  [1389, 1485], [1390, 2104], [1391, 0], [1392, 0], [1393, 0], [1394, 37], [1395, 0], [1396, 52],
+  [1397, 53], [1398, 139], [1399, 168], [1400, 0], [1401, 1], [1402, 0], [1403, 9], [1404, 35],
+  [1405, 316], [1406, 0], [1407, 0], [1408, 290], [1409, 16], [1410, 14], [1411, 2], [1412, 44],
+  [1413, 131], [1415, 930], [1416, 0], [1417, 4], [1418, 485], [1419, 517], [1420, 1], [1421, 1061],
+  [1422, 591], [1423, 90], [1424, 0], [1425, 682], [1426, 1171], [1427, 0], [1428, 2], [1430, 0],
+  [1431, 3], [1432, 164], [1433, 205], [1435, 2], [1436, 0], [1437, 7], [1438, 0], [1439, 0],
+  [1440, 404], [1441, 5], [1442, 452], [1443, 8], [1444, 0], [1445, 539], [1446, 0], [1447, 578],
+  [1448, 0], [1449, 12], [1450, 81], [1451, 681], [1452, 0], [1453, 0], [1454, 746], [1455, 185],
+  [1456, 251], [1457, 0], [1458, 0], [1459, 1], [1460, 0], [1461, 327], [1462, 291], [1463, 5],
+  [1464, 397], [1465, 0], [1466, 501], [1467, 0], [1468, 0], [1469, 662], [1470, 682], [1471, 0],
+  [1472, 0], [1473, 718], [1474, 0], [1475, 807], [1476, 8], [1477, 0], [1478, 35], [1479, 45],
+  [1480, 42], [1481, 22], [1482, 106], [1483, 0], [1485, 27], [1486, 232], [1487, 10], [1488, 0],
+  [1489, 9], [1490, 0], [1491, 303], [1492, 38], [1493, 0], [1495, 0], [1496, 0], [1497, 381],
+  [1499, 35], [1500, 0], [1501, 429], [1502, 0], [1503, 0], [1505, 0], [1506, 508], [1507, 0],
+  [1508, 0], [1509, 0], [1510, 590], [1511, 629], [1512, 4], [1513, 0], [1514, 3], [1515, 0],
+  [1516, 2], [1517, 0], [1518, 118], [1519, 27], [1520, 82], [1521, 56], [1522, 65], [1523, 0],
+  [1524, 0], [1526, 4], [1527, 0], [1529, 0], [1530, 17], [1531, 0], [1532, 0], [1533, 0],
+  [1534, 1], [1535, 40], [1536, 1], [1537, 0], [1538, 0], [1539, 1], [1540, 0], [1541, 6],
+  [1542, 0], [1543, 0], [1544, 31], [1546, 0], [1547, 0], [1548, 0], [1549, 9], [1551, 0],
+  [1555, 47], [1557, 4], [1560, 0], [1562, 242], [1564, 72], [1566, 4], [1567, 6], [1568, 0],
+  [1569, 157], [1573, 411], [1575, 328], [1577, 0], [1578, 0],
+];
+
+const minutesToCycle = (pr: number, head: string, minutes: number): Pick<CycleRecord, 'stages' | 'origin'> => ({
+  stages: { DEVELOPMENT: minutes / 60, INTEGRATION_WAIT: 0, RELEASE_QUEUE: 0, TEST: 0, RELEASE: 0, VERIFICATION: 0 },
+  origin: cycleOrigin({ head: { ref: head } } as Parameters<typeof cycleOrigin>[0]),
+});
+
+describe("the Factory campaigns' DEVELOPMENT share, measured on the forge's own pull requests", () => {
+  const factory = FACTORY_CAMPAIGN_PULLS.map(([pr, head, minutes]) => minutesToCycle(pr, head, minutes));
+  const other = OTHER_PULL_DEVELOPMENT_MINUTES.map(([pr, minutes]) => minutesToCycle(pr, `claude/pr-${pr}`, minutes));
+  const cycles = [...factory, ...other] as CycleRecord[];
+  const allMinutes = [...FACTORY_CAMPAIGN_PULLS.map((p) => p[2]), ...OTHER_PULL_DEVELOPMENT_MINUTES.map((p) => p[1])].sort((a, b) => a - b);
+  const reading = {
+    from: '2026-11-28T21:00:00.000Z',
+    to: '2026-12-03T16:00:00.000Z',
+    cycles,
+    developmentByOrigin: developmentByOrigin(cycles),
+    stages: {
+      DEVELOPMENT: { samples: allMinutes.length, medianHours: allMinutes[Math.floor(allMinutes.length / 2)]! / 60, p90Hours: null, totalHours: 0, share: 0 },
+    } as Parameters<typeof plannerCycleReading>[0]['stages'],
+  };
+
+  it('attributes every Factory campaign pull request to FACTORY from its head branch, so the share is measured, not NOT_MEASURED', () => {
+    expect(factory.every((c) => c.origin === 'FACTORY')).toBe(true);
+    expect(other.every((c) => c.origin === 'OTHER')).toBe(true);
+    expect(reading.developmentByOrigin.FACTORY.samples).toBe(9);
+    expect(reading.developmentByOrigin.UNKNOWN.samples).toBe(0);
+  });
+
+  it('reads the Factory DEVELOPMENT median at or below the 185 min target the deficiency set', () => {
+    const planner = plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES);
+    expect(PLANNER_DEVELOPMENT_TARGET_MINUTES).toBe(185);
+    expect(planner.state).toBe('MEASURED');
+    expect(planner.samples).toBe(9);
+    expect(planner.medianMinutes).toBe(170);
+    expect(planner.withinTarget).toBe(true);
+    // The forge-wide figure is shown beside the Factory share, never instead of it.
+    expect(planner.allOriginsMedianMinutes).not.toBe(planner.medianMinutes);
+    expect(planner.detail).toContain('within the 185 min target');
+  });
+
+  it('would say over target, not within, if the Factory share regressed past 185 min', () => {
+    const slower = factory.map((c) => ({ ...c, stages: { ...c.stages, DEVELOPMENT: c.stages.DEVELOPMENT + 0.5 } }));
+    const regressed = { ...reading, developmentByOrigin: developmentByOrigin([...slower, ...other] as CycleRecord[]) };
+    const planner = plannerCycleReading(regressed, PLANNER_DEVELOPMENT_TARGET_MINUTES);
+    expect(planner.medianMinutes).toBe(200);
+    expect(planner.withinTarget).toBe(false);
+  });
+
+  it('never reads an absent Factory sample as a pass', () => {
+    const none = { ...reading, cycles: other as CycleRecord[], developmentByOrigin: developmentByOrigin(other) };
+    const planner = plannerCycleReading(none, PLANNER_DEVELOPMENT_TARGET_MINUTES);
+    expect(planner.state).toBe('NOT_MEASURED');
+    expect(planner.withinTarget).toBeNull();
   });
 });
