@@ -16,6 +16,19 @@ afterEach(() => {
 });
 
 describe('runPass bound', () => {
+  it('retains the active stage in the existing timeout reading', async () => {
+    let release!: () => void;
+    const work = new Promise<void>((resolve) => { release = resolve; });
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    try {
+      const finished = await runPass(report, 'measured-pass', () => work, 10, () => 'library composition 1s on prj_example (4/88 processed)');
+      expect(finished).toBe(false);
+      expect(report.passFailures[0]?.error).toMatch(/^library composition 1s on prj_example \(4\/88 processed\): did not settle/);
+    } finally {
+      release();
+    }
+  });
+
   it('records a pass that never settles, goes on, and skips it until it settles', async () => {
     let release: () => void = () => undefined;
     const never = new Promise<void>((resolve) => (release = resolve));

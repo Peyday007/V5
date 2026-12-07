@@ -933,16 +933,16 @@ export async function releaseStartedJudgeRoundStalls(limit = 200): Promise<strin
  * failure is recorded rather than swallowed, on the report and on the cycle
  * row, so a pass that keeps failing is visible rather than silent.
  *
- * It deliberately does not race a pass against a timer: a pass abandoned
- * mid-flight would still hold its connection and keep writing beside the next
- * one. Each statement is bounded by the database's own statement timeout and
- * the pool's checkout timeout, which is what bounds a pass.
+ * A timed-out pass can still run in the background, so later ticks skip that
+ * pass until it settles. A caller can supply its current stage for the timeout
+ * record. Statement and checkout timeouts remain independently enforced.
  */
 export async function runPass(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
   name: string,
   fn: () => Promise<unknown>,
   limitMs?: number,
+  timeoutContext?: () => string,
 ): Promise<boolean> {
   if (DEFERRABLE_UNDER_PRESSURE.has(name)) {
     // Optional work waits out the boot grace, as the goal-plan pass does.
@@ -976,7 +976,8 @@ export async function runPass(
     await boundedPass(name, () => withActivity(`russell:${name}`, fn), limitMs);
     return true;
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+    const detail = error instanceof PassTimedOut && timeoutContext ? `${timeoutContext()}: ` : '';
+    const message = (detail + (error instanceof Error ? error.message : String(error))).slice(0, 300);
     report.passFailures.push({
       pass: name,
       error: classifyInfraFailure(error) ? `${INFRA_MARK}${message}` : message,
@@ -2586,14 +2587,21 @@ async function tickOnce(owner: string): Promise<TickReport> {
       }
     });
 
+    const industryProgress = { projectId: '', phase: 'project list', since: performance.now(), processed: 0, total: 0 };
+    const industryPhase = (phase: string) => {
+      industryProgress.phase = phase;
+      industryProgress.since = performance.now();
+    };
     await runPass(report, 'industry-kernels', async () => {
       // Preserve the ordinary sprint discovery entrance before the industry scan.
       // A timed-out project pass still returns here, and later ticks skip its
       // outstanding run without skipping standing discovery.
       const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+      industryProgress.total = projects.length;
       for (const project of projects) {
+        industryProgress.projectId = project.id;
         try {
-          const kernel = await runIndustryKernel(project.id);
+          const kernel = await runIndustryKernel(project.id, industryPhase);
           if (
             kernel.opened.length > 0 ||
             kernel.absorbed.nodes.length > 0 ||
@@ -2623,8 +2631,13 @@ async function tickOnce(owner: string): Promise<TickReport> {
           const message = error instanceof Error ? error.message : String(error);
           report.passFailures.push({ pass: `industry-kernel ${project.id}`, error: message });
           console.error(`[brain] industry kernel ${project.id}: ${message}`);
+        } finally {
+          industryProgress.processed++;
         }
       }
+    }, undefined, () => {
+      const { projectId, phase, since, processed, total } = industryProgress;
+      return `${phase} ${Math.round((performance.now() - since) / 1000)}s${projectId ? ` on ${projectId} (${processed}/${total} processed)` : ''}`;
     });
 
     /*
