@@ -292,3 +292,46 @@ describe('every rebuild in the chain, not only the first', () => {
     }
   });
 });
+
+it('allows standing discoveries while preserving sprint-linked opportunities', async () => {
+  const migration = loadMigrationFiles(MIGRATIONS).find((file) => file.filename.endsWith('_standing_openings.sql'));
+  if (!migration) throw new Error('Standing openings migration is missing');
+
+  const dbPath = path.join(workspace, 'brain.db');
+  const db = openSqlite(dbPath);
+  try {
+    await runMigrations(db, dbPath, chainUpTo(migration.version - 1));
+    const projectId = 'standing-openings-fixture';
+    const at = '2026-01-01T00:00:00.000Z';
+    await db.run(
+      `INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES (?, ?, 'Fixture', ?, ?)`,
+      [projectId, projectId, at, at],
+    );
+    await db.run(
+      `INSERT INTO cash_modes (id, project_id, owner_user_id, objective, horizon_days,
+         envelope_id, state, activated_at, created_by_user_id, created_at, updated_at)
+       VALUES ('sprint', ?, 'owner', 'Find one buyer', 7, 'fixture', 'ACTIVE', ?, 'owner', ?, ?)`,
+      [projectId, at, at, at],
+    );
+    const insertOpening = (id: string, cashModeId: string | null) => db.run(
+      `INSERT INTO cash_opportunities (id, project_id, cash_mode_id, owner_user_id,
+         title, mechanism, currency, required_capabilities, state, created_at, updated_at)
+       VALUES (?, ?, ?, 'owner', 'Opening', 'fixture', 'USD', '[]', 'DISCOVERED', ?, ?)`,
+      [id, projectId, cashModeId, at, at],
+    );
+    await insertOpening('legacy', 'sprint');
+    await expect(insertOpening('standing', null)).rejects.toThrow(/NOT NULL.*cash_mode_id/);
+    const readLegacy = () => db.get('SELECT rowid, * FROM cash_opportunities WHERE id = ?', ['legacy']);
+    const legacy = await readLegacy();
+
+    await runMigrations(db, dbPath, chainUpTo(migration.version));
+
+    expect(await readLegacy()).toEqual(legacy);
+    await insertOpening('standing', null);
+    expect(await db.get('SELECT cash_mode_id FROM cash_opportunities WHERE id = ?', ['standing']))
+      .toEqual({ cash_mode_id: null });
+    await expect(insertOpening('broken', 'missing-sprint')).rejects.toThrow(/FOREIGN KEY/);
+  } finally {
+    await db.close();
+  }
+});
