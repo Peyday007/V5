@@ -196,9 +196,10 @@ export interface AllocationInput {
   capitalDecomposed: ReadonlySet<string>;
   signals?: SubjectSignals;
   /**
-   * Which purposes may be asked. The standing authority asks only BOOTSTRAP
-   * and MAP: an opening search files openings into a sprint's portfolio, and
-   * with no sprint there is none to file them into. Omitted, every purpose.
+   * Which purposes may be asked. The standing authority asks BOOTSTRAP, MAP
+   * and SCAN (GB2): an opening search with no sprint files its openings into
+   * the Brain's shared frontier with no sprint (migration 171). CAPITAL stays
+   * the sprint's. Omitted, every purpose.
    */
   purposes?: readonly IndustryRoundPurpose[];
 }

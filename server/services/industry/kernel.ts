@@ -25,9 +25,10 @@
  * - **STANDING** — no active sprint, and a live standing research grant other
  *   than the sprint's own (§80's grant shape). Its rounds are filed with no
  *   sprint (`cash_mode_id` NULL, migration 150), carry the neutral standing
- *   context line, and ask only the structural questions (BOOTSTRAP and MAP):
- *   an opening search files openings into a sprint's portfolio, and there is
- *   none. Revoking or letting that grant expire is what stops it. The sprint's
+ *   context line, and ask the structural questions and the opening search
+ *   (`STANDING_PURPOSES`, GB2): what a standing search finds is filed with no
+ *   sprint (migration 171) by the `harvest` this pass runs where the project
+ *   holds no sprint row. Revoking or letting that grant expire is what stops it. The sprint's
  *   own grant never counts here, because a person winding the sprint down has
  *   said to stop the discovery that grant carried. It runs only in a project
  *   that already holds economic work — a sprint row, a map, or a live money
@@ -118,8 +119,15 @@ export interface KernelAuthority {
   reason: string;
 }
 
-/** The structural questions: all the standing authority asks. */
-export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP']);
+/**
+ * What the standing authority asks: the structural questions, and — since GB2
+ * (2026-12-05) — the opening search. Discovery is the Brain's, not a sprint's
+ * (§34): a standing SCAN is worded neutrally (where money is made in the
+ * subject, through any mechanism and in any market), and `harvest` files what
+ * it finds with no sprint. CAPITAL stays the sprint's: it decomposes an opening
+ * a sprint already holds.
+ */
+export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP', 'SCAN']);
 
 const NOTHING_ABSORBED: Absorbed = { nodes: [], constraints: [], capital: [], settled: [], refused: [] };
 

@@ -91,6 +91,7 @@ import {
 } from '../../domain/industry.ts';
 import { listProjectFacts, recordClaimFact, type RecordedFact } from '../../repos/construction.ts';
 import { readNonPriceFact } from './nonPriceFacts.ts';
+import { geoLabel, marketCodeIn } from '../../domain/commercialKnowledge.ts';
 import { FACT_KEYS, isFactKey, type FactKey } from '../../domain/construction.ts';
 import {
   bootstrapQuestion,
@@ -502,6 +503,8 @@ async function compose(input: {
 
   const bucket = bucketById(ask.bucketId);
   if (!bucket) return null;
+  // The market the subject's own words name (GB2 finding 5): never a default country.
+  const market = marketCodeIn([...path, input.byId.get(ask.nodeId)?.description ?? ''].join(' '));
   return {
     title: scanTitle(bucket, path),
     question: scanQuestion({
@@ -510,6 +513,7 @@ async function compose(input: {
       objective: mode.objective,
       round: ask.round,
       foundSoFar: coverage?.scanFound ?? 0,
+      market: market ? { code: market, label: geoLabel(market) } : null,
     }),
   };
 }
