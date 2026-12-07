@@ -437,12 +437,49 @@ export interface PlannerCycleReading {
   unattributed: number;
   /** The forge-wide DEVELOPMENT median, shown beside — never instead of — the Factory share. */
   allOriginsMedianMinutes: number | null;
+  /**
+   * Whether this reading can speak to a planner change's effect at all, given
+   * when that change landed (`changeLandedAt`):
+   *
+   *   * AFTER_CHANGE — the whole window starts at or after it: the only kind of
+   *     reading that can show the change moved DEVELOPMENT.
+   *   * BASELINE — the whole window ends before it: what the line did without
+   *     the change. A baseline within target says the target was already met,
+   *     never that the change met it.
+   *   * SPANS_CHANGE — the window straddles it: mixed, attributable to neither.
+   *   * NOT_ASSESSED — no landing time was given, so nothing is attributed.
+   *
+   * `withinTarget` is the measurement; this is what it may be cited as.
+   */
+  attribution: PlannerChangeAttribution;
   detail: string;
 }
+
+export type PlannerChangeAttribution = 'AFTER_CHANGE' | 'BASELINE' | 'SPANS_CHANGE' | 'NOT_ASSESSED';
+
+/** Where a reading's window sits against a change's landing time (ISO-8601 UTC strings compare in order). */
+export function plannerChangeAttribution(window: { from: string; to: string }, changeLandedAt?: string | null): PlannerChangeAttribution {
+  if (!changeLandedAt) return 'NOT_ASSESSED';
+  const landed = Date.parse(changeLandedAt);
+  const from = Date.parse(window.from);
+  const to = Date.parse(window.to);
+  if (![landed, from, to].every(Number.isFinite)) return 'NOT_ASSESSED';
+  if (from >= landed) return 'AFTER_CHANGE';
+  if (to <= landed) return 'BASELINE';
+  return 'SPANS_CHANGE';
+}
+
+const ATTRIBUTION_NOTE: Record<PlannerChangeAttribution, string> = {
+  AFTER_CHANGE: '',
+  BASELINE: ' This reading predates the change and is its baseline: it cannot show the change\'s effect.',
+  SPANS_CHANGE: ' This reading spans the change and cannot be attributed to it or to the line without it.',
+  NOT_ASSESSED: '',
+};
 
 export function plannerCycleReading(
   reading: Pick<CycleReading, 'from' | 'to' | 'stages' | 'cycles' | 'developmentByOrigin'>,
   targetMinutes: number,
+  options: { changeLandedAt?: string | null } = {},
 ): PlannerCycleReading {
   const toMinutes = (h: number | null | undefined): number | null =>
     h === null || h === undefined ? null : Math.round(h * 600) / 10;
@@ -451,6 +488,7 @@ export function plannerCycleReading(
   const unattributed = byOrigin ? byOrigin.UNKNOWN.samples : reading.cycles.length;
   const allOriginsMedianMinutes = toMinutes(reading.stages.DEVELOPMENT?.medianHours ?? null);
   const window = `${reading.from}..${reading.to}`;
+  const attribution = plannerChangeAttribution(reading, options.changeLandedAt);
   if (factory.samples === 0 || factory.medianHours === null) {
     return {
       state: 'NOT_MEASURED',
@@ -461,6 +499,7 @@ export function plannerCycleReading(
       withinTarget: null,
       unattributed,
       allOriginsMedianMinutes,
+      attribution,
       detail:
         `No Factory campaign cycle was measured in ${window}` +
         (unattributed > 0 ? ` (${unattributed} cycle(s) carried no head branch to attribute)` : '') +
@@ -478,10 +517,12 @@ export function plannerCycleReading(
     withinTarget,
     unattributed,
     allOriginsMedianMinutes,
+    attribution,
     detail:
       `Factory campaign DEVELOPMENT median ${medianMinutes} min over ${factory.samples} cycle(s) in ${window}, ` +
       `${withinTarget ? 'within' : 'over'} the ${targetMinutes} min target` +
-      (allOriginsMedianMinutes === null ? '.' : ` (all origins: ${allOriginsMedianMinutes} min).`),
+      (allOriginsMedianMinutes === null ? '.' : ` (all origins: ${allOriginsMedianMinutes} min).`) +
+      ATTRIBUTION_NOTE[attribution],
   };
 }
 

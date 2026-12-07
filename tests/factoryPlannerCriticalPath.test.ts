@@ -592,16 +592,52 @@ describe("the Factory campaigns' DEVELOPMENT share, measured on the forge's own 
     expect(reading.developmentByOrigin.UNKNOWN.samples).toBe(0);
   });
 
-  it('reads the Factory DEVELOPMENT median at or below the 185 min target the deficiency set', () => {
-    const planner = plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES);
+  /*
+   * Every pull request in this fixture merged before this change existed (the window ends
+   * 2026-12-03T16:00Z; the planner change is integrated after the figures were read on
+   * 2026-12-07). So this reading is the line *without* the change: a Factory median within
+   * 185 min here says the target was already met on that population, never that this change
+   * met it. Only a reading whose window starts after the change lands can show its effect,
+   * and the post-deploy improvement loop is what judges that.
+   */
+  const CHANGE_LANDED_AFTER_THE_FIXTURE = '2026-12-07T00:00:00.000Z';
+
+  it('measures the Factory DEVELOPMENT median on the pre-change pull requests as a baseline, not as the change\'s effect', () => {
+    const planner = plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES, { changeLandedAt: CHANGE_LANDED_AFTER_THE_FIXTURE });
     expect(PLANNER_DEVELOPMENT_TARGET_MINUTES).toBe(185);
     expect(planner.state).toBe('MEASURED');
     expect(planner.samples).toBe(9);
     expect(planner.medianMinutes).toBe(170);
     expect(planner.withinTarget).toBe(true);
+    // What it may be cited as: the baseline, and the detail says so in words.
+    expect(planner.attribution).toBe('BASELINE');
+    expect(planner.detail).toContain('within the 185 min target');
+    expect(planner.detail).toContain('cannot show the change\'s effect');
     // The forge-wide figure is shown beside the Factory share, never instead of it.
     expect(planner.allOriginsMedianMinutes).not.toBe(planner.medianMinutes);
-    expect(planner.detail).toContain('within the 185 min target');
+  });
+
+  it('attributes nothing to a change it was not told about, and nothing to a window that spans it', () => {
+    expect(plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES).attribution).toBe('NOT_ASSESSED');
+    const spans = plannerCycleReading(reading, PLANNER_DEVELOPMENT_TARGET_MINUTES, { changeLandedAt: '2026-12-01T00:00:00.000Z' });
+    expect(spans.attribution).toBe('SPANS_CHANGE');
+    expect(spans.detail).toContain('cannot be attributed');
+  });
+
+  it('only a reading wholly after the change lands can speak to its effect, and it still says over target when it is', () => {
+    const after = { ...reading, from: '2026-12-08T00:00:00.000Z', to: '2026-12-09T00:00:00.000Z' };
+    const within = plannerCycleReading(after, PLANNER_DEVELOPMENT_TARGET_MINUTES, { changeLandedAt: CHANGE_LANDED_AFTER_THE_FIXTURE });
+    expect(within.attribution).toBe('AFTER_CHANGE');
+    expect(within.withinTarget).toBe(true);
+    expect(within.detail).not.toContain('baseline');
+    const slower = factory.map((c) => ({ ...c, stages: { ...c.stages, DEVELOPMENT: c.stages.DEVELOPMENT + 0.5 } }));
+    const regressed = plannerCycleReading(
+      { ...after, developmentByOrigin: developmentByOrigin([...slower, ...other] as CycleRecord[]) },
+      PLANNER_DEVELOPMENT_TARGET_MINUTES,
+      { changeLandedAt: CHANGE_LANDED_AFTER_THE_FIXTURE },
+    );
+    expect(regressed.attribution).toBe('AFTER_CHANGE');
+    expect(regressed.withinTarget).toBe(false);
   });
 
   it('would say over target, not within, if the Factory share regressed past 185 min', () => {
