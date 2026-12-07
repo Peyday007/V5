@@ -157,6 +157,32 @@ export async function getCandidates(ids: readonly string[]): Promise<Map<string,
   return out;
 }
 
+export type CandidateRejectionInputs = Pick<RussellCandidate, 'state' | 'overrideUserId' | 'overrideAt' | 'updatedAt' | 'judgment'>;
+
+/** Read the decision fields for historical rejection classification without loading full candidate payloads. */
+export async function candidateRejectionInputs(ids: readonly string[]): Promise<Map<string, CandidateRejectionInputs>> {
+  const out = new Map<string, CandidateRejectionInputs>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 200) {
+    const slice = unique.slice(i, i + 200);
+    const rows = await getDb().all<Pick<RussellCandidateRow, 'id' | 'state' | 'override_user_id' | 'override_at' | 'updated_at' | 'judgment'>>(
+      `SELECT id, state, override_user_id, override_at, updated_at, judgment
+         FROM russell_candidates WHERE id IN (${slice.map(() => '?').join(',')})`,
+      slice,
+    );
+    for (const row of rows) {
+      out.set(row.id, {
+        state: row.state as CandidateState,
+        overrideUserId: row.override_user_id,
+        overrideAt: row.override_at,
+        updatedAt: row.updated_at,
+        judgment: parseJson<Record<string, unknown>>(row.judgment, {}),
+      });
+    }
+  }
+  return out;
+}
+
 /** The state of each named idea, keyed. An id with no row is simply absent. */
 export async function candidateStates(
   ids: readonly string[],

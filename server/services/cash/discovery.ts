@@ -89,7 +89,7 @@ import {
 import { APPROVAL_ENVELOPES } from '../research/approvalEnvelope.ts';
 import { describesOwnAction } from '../research/actorScope.ts';
 import { statesNamedIn } from '../../domain/jurisdiction.ts';
-import { createCandidate, getCandidate, getCandidates, transitionCandidate } from '../../repos/russellCandidates.ts';
+import { candidateRejectionInputs, createCandidate, getCandidate, transitionCandidate, type CandidateRejectionInputs } from '../../repos/russellCandidates.ts';
 import {
   closeRound,
   countSettledRoundOpening,
@@ -2677,7 +2677,7 @@ const PERSON_REJECTED = 'PERSON';
  * sweep later retired is not credited with rejecting it. Otherwise the stored judgment's `decidedBy`, or null.
  * Undefined when the idea's row is gone: nothing then says what rejected it, and the caller keeps what it had.
  */
-export function rejectedByOfIdea(idea: Pick<RussellCandidate, 'state' | 'overrideUserId' | 'overrideAt' | 'updatedAt' | 'judgment'> | null | undefined): string | null | undefined {
+export function rejectedByOfIdea(idea: CandidateRejectionInputs | null | undefined): string | null | undefined {
   if (!idea) return undefined;
   const overrideWroteIt =
     !!idea.overrideUserId && !!idea.overrideAt && idea.state === 'REJECTED' && Date.parse(idea.updatedAt) - Date.parse(idea.overrideAt) <= 1_000;
@@ -2789,9 +2789,13 @@ export async function diagnoseAbandonedRounds(projectId: string): Promise<Abando
   }
   const missing = abandoned.filter((one) => !recorded.has(one.id));
   const missions = missing.length ? await missionsForRounds(missing.map((one) => one.candidateId)) : new Map<string, RoundMissions>();
-  // The ideas a cause may have to read, in bounded batches rather than one read per round per tick (§61).
-  const ideas = await getCandidates(
-    abandoned.filter((one) => !recorded.has(one.id) || recorded.get(one.id) === 'ARCHIVE_ANSWERED').map((one) => one.candidateId),
+  // A mission already determines an unrecorded round's cause. Read candidate
+  // decision fields only when reconstructing a round that still needs them.
+  const ideas = await candidateRejectionInputs(
+    abandoned.filter((one) => {
+      const cause = recorded.get(one.id);
+      return cause === 'ARCHIVE_ANSWERED' || (!cause && !missions.get(one.candidateId)?.latest);
+    }).map((one) => one.candidateId),
   );
   const byClass = Object.fromEntries(ABANDONED_FAILURE_CLASSES.map((one) => [one, 0])) as Record<AbandonedFailureClass, number>;
   const rounds: AbandonedRoundDiagnosis['rounds'] = [];
