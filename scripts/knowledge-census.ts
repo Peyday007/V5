@@ -161,6 +161,32 @@ export async function diagProjectIds(limit = DIAG_PROJECTS): Promise<string[]> {
   return rows.map((row) => row.project_id);
 }
 
+/** Standing grants outside active sprints, including projects whose map is still empty. */
+export async function standingDiscoveryAuthority(now = new Date()): Promise<
+  { projectId: string; liveNodes: number; kernelSkip: string | null }[]
+> {
+  const { getCashMode } = await import('../server/repos/cashMode.ts');
+  const { countLiveNodes } = await import('../server/repos/industry.ts');
+  const { listGoals } = await import('../server/repos/russellAuthority.ts');
+  const { kernelSkips, standingWorldGrant } = await import('../server/services/industry/kernel.ts');
+  const rows = await getDb().all<{ project_id: string }>(
+    `SELECT DISTINCT g.project_id FROM russell_goals g
+       WHERE g.purpose = 'STANDING' AND g.state = 'ACTIVE'
+         AND NOT EXISTS (SELECT 1 FROM cash_modes m WHERE m.project_id = g.project_id AND m.state = 'ACTIVE')
+       ORDER BY g.project_id`,
+  );
+  const at = now.toISOString();
+  const projects: { projectId: string; liveNodes: number; kernelSkip: string | null }[] = [];
+  for (const { project_id: projectId } of rows) {
+    const mode = await getCashMode(projectId);
+    if (mode?.state === 'ACTIVE' || !standingWorldGrant(await listGoals(projectId), at)) continue;
+    const liveNodes = await countLiveNodes(projectId);
+    const kernelSkip = await kernelSkips(projectId, mode);
+    projects.push({ projectId, liveNodes, kernelSkip });
+  }
+  return projects;
+}
+
 async function countBy(sql: string, params: string[]): Promise<Record<string, number>> {
   const rows = (await getDb().all(sql, params)) as { k: string; n: number | string }[];
   return Object.fromEntries(rows.map((row) => [row.k, Number(row.n)]));
@@ -348,9 +374,27 @@ async function moneyTreeLines(): Promise<string[]> {
   }
 }
 
+/** Shared authorization audit for the census and the scope-only inventory read. */
+export async function standingDiscoveryAuthorityLines(): Promise<string[]> {
+  const projects = await standingDiscoveryAuthority();
+  const mapped = projects.filter((project) => project.liveNodes > 0 && project.kernelSkip === null).length;
+  return [
+    `CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints, ${mapped} with live map nodes and no kernel skip; revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`,
+    `CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`,
+  ];
+}
+
 async function main(): Promise<void> {
   await initDatabase();
   try {
+    // Record access before the large money-tree and catalog queries, which can outlast the remote session.
+    try {
+      const [summary, projects] = await standingDiscoveryAuthorityLines();
+      console.log(summary);
+      if (process.argv.includes('--json')) console.log(projects);
+    } catch (error) {
+      console.log(`CENSUS standing discovery authority UNMEASURED — ${message(error)}`);
+    }
     const lines = await census();
     console.log(`CENSUS at ${new Date().toISOString()} revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
     for (const one of lines) console.log(`CENSUS ${one.layer.padEnd(9)} ${one.key.padEnd(28)} ${one.value === null ? '-' : String(one.value).padStart(8)}  ${one.label}${one.note ? ` — ${one.note}` : ''}`);

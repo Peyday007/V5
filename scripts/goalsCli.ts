@@ -1416,8 +1416,14 @@ function dollars(text: string): number | null {
 }
 
 async function inventory(): Promise<void> {
-  const days = Number(flag('days') ?? words()[1] ?? 7);
-  for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
+  const [, scope] = words();
+  if (scope === 'standing') {
+    const { standingDiscoveryAuthorityLines } = await import('./knowledge-census.ts');
+    for (const line of await standingDiscoveryAuthorityLines()) console.log(line);
+  } else {
+    const days = Number(flag('days') ?? scope ?? 7);
+    for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
+  }
   console.log('GOALS: OK');
 }
 
