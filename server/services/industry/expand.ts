@@ -514,6 +514,7 @@ async function compose(input: {
       round: ask.round,
       foundSoFar: coverage?.scanFound ?? 0,
       market: market ? { code: market, label: geoLabel(market) } : null,
+      gaps: ask.gaps ?? [],
     }),
   };
 }

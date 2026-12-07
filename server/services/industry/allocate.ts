@@ -59,6 +59,7 @@ import {
   type SearchBucket,
 } from '../cash/discovery.ts';
 import { standingOf, type WatchContext } from './verdict.ts';
+import { deepeningOrder } from '../../domain/discoveryDeepening.ts';
 import type { GraphSnapshot, NodeCoverage } from './graph.ts';
 import type { CashOpportunity, IndustryRound, IndustryRoundPurpose } from '../../domain/types.ts';
 
@@ -100,6 +101,13 @@ export interface Ask {
   why: string;
   /** The score parts this ask was chosen on. Absent on asks made elsewhere (role asks). */
   score?: AskScore;
+  /**
+   * What the subject's previous round left unresolved, carried into this
+   * round's question (GB2 deepening). Absent when nothing was left open.
+   */
+  gaps?: string[];
+  /** True when this ask deepens a subject whose last round paid off or left a gap. */
+  deepens?: boolean;
 }
 
 /**
@@ -180,6 +188,14 @@ export interface SubjectSignals {
   goalReachedAt: ReadonlyMap<string, string>;
   /** Distinct unpriced fact keys over the open positions of each node's subtree. */
   unpriced: ReadonlyMap<string, number>;
+  /**
+   * GB2 deepening: per node whose last opening search finished and filed an
+   * opening or left a gap, that round's mechanism and what it left unresolved.
+   * Absent reads as nothing to deepen.
+   */
+  deepen?: ReadonlyMap<string, { bucketId: string; gaps: readonly string[] }>;
+  /** Per node, what its searches yielded and whether `yieldBalance` reads it as exploited. */
+  yields?: ReadonlyMap<string, { openings: number; useful: number; exploit: boolean }>;
 }
 
 export const NO_SIGNALS: SubjectSignals = Object.freeze({
@@ -218,6 +234,8 @@ interface Candidate {
   asked: number;
   lastAskedAt: string | null;
   depth: number;
+  /** GB2: whether its ask deepens, and what the subject has yielded, for `deepeningOrder`. */
+  value?: { deepens: boolean; exploit: boolean; yield: { openings: number; useful: number } | null };
 }
 
 export function allocate(input: AllocationInput): Allocation {
@@ -349,8 +367,43 @@ export function allocate(input: AllocationInput): Allocation {
       coverage.node.origin === 'SEED' ? 'a person seeded it' : null,
     ].filter((one): one is string => one !== null);
 
+    /*
+     * A deepening (GB2): the subject's last opening search finished and filed an
+     * opening, or its packet left a mandatory requirement unresolved. A gap is
+     * asked again under the same mechanism, carrying what was left open; a
+     * productive subject is asked its next mechanism at once, with no cool-off.
+     * The candidate ranks ahead of every subject that does not deepen (`select`).
+     */
+    const deepen = allowed('SCAN') && !coverage.scanOpen ? signals.deepen?.get(nodeId) : undefined;
+    if (deepen) {
+      const carried = deepen.gaps.length > 0;
+      const bucket = carried
+        ? (SEARCH_BUCKETS.find((one) => one.id === deepen.bucketId) ?? null)
+        : (productiveUnasked[0] ?? unasked[0] ?? leastAsked(snapshot.rounds, nodeId));
+      const bucketId = carried ? deepen.bucketId : bucket!.id;
+      const parts = scored({ information: carried ? 1 : 0.7 + 0.3 * unpriced, relevance, transfer: bucket && productive.has(bucket.id) ? 1 : 0, novelty });
+      options.push({
+        purpose: 'SCAN',
+        nodeId,
+        bucketId,
+        opportunityId: null,
+        round: nextRound(snapshot.rounds, 'SCAN', nodeId, bucketId, null, snapshot.at),
+        rank: rankOf(parts),
+        subject,
+        since: coverage.node.createdAt,
+        why: because(
+          carried
+            ? `The last search of ${subject} finished with ${deepen.gaps.length} mandatory requirement${deepen.gaps.length === 1 ? '' : 's'} unresolved, so the next round carries ${deepen.gaps.length === 1 ? 'it' : 'them'}.`
+            : `The last search of ${subject} filed ${coverage.scanFound} opening${coverage.scanFound === 1 ? '' : 's'}, so it is deepened before new ground.`,
+        ),
+        score: parts,
+        deepens: true,
+        ...(carried ? { gaps: [...deepen.gaps] } : {}),
+      });
+    }
+
     /* An opening search: a mechanism never asked of it, or a re-read past the cool-off. */
-    if (allowed('SCAN') && !coverage.scanOpen) {
+    if (allowed('SCAN') && !coverage.scanOpen && !deepen) {
       if (unasked.length > 0) {
         const bucket = productiveUnasked[0] ?? unasked[0]!;
         const parts = scored({
@@ -435,14 +488,20 @@ export function allocate(input: AllocationInput): Allocation {
     }
 
     if (options.length === 0) continue;
-    /* One question per subject per pass, so breadth is not starved: its best one. */
-    options.sort((a, b) => b.score!.total - a.score!.total || purposeOrder(a) - purposeOrder(b));
+    /* One question per subject per pass, so breadth is not starved: its best one, a deepening first. */
+    options.sort((a, b) => Number(b.deepens ?? false) - Number(a.deepens ?? false) || b.score!.total - a.score!.total || purposeOrder(a) - purposeOrder(b));
+    const yields = signals.yields?.get(nodeId);
     candidates.push({
       ask: options[0]!,
       key: nodeId,
       asked: mineRounds.length,
       lastAskedAt: coverage.lastAskedAt,
       depth: coverage.depth,
+      value: {
+        deepens: options[0]!.deepens === true,
+        exploit: yields?.exploit ?? false,
+        yield: yields ? { openings: yields.openings, useful: yields.useful } : null,
+      },
     });
   }
 
@@ -478,8 +537,13 @@ function select(input: {
     asks.push(ask);
   }
 
+  // A deepening first, by what its subject yielded (GB2); then by score, as before.
   const byScore = [...input.candidates].sort(
-    (a, b) => b.ask.score!.total - a.ask.score!.total || a.ask.since.localeCompare(b.ask.since) || compareAsk(a.ask, b.ask),
+    (a, b) =>
+      deepeningOrder(a.value ?? NOT_DEEPENED, b.value ?? NOT_DEEPENED) ||
+      b.ask.score!.total - a.ask.score!.total ||
+      a.ask.since.localeCompare(b.ask.since) ||
+      compareAsk(a.ask, b.ask),
   );
   const byExploration = [...input.candidates].sort(
     (a, b) =>
@@ -533,6 +597,8 @@ function select(input: {
   }
   return { asks, declined };
 }
+
+const NOT_DEEPENED = Object.freeze({ deepens: false, exploit: false, yield: null });
 
 function scored(parts: Omit<AskScore, 'total' | 'pick'>): AskScore {
   const clamp = (value: number) => Math.max(0, Math.min(1, value));

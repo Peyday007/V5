@@ -58,7 +58,9 @@ import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
 import { discoveryAllowed } from '../cash/lifecycle.ts';
-import { harvest } from '../cash/discovery.ts';
+import { harvest, SEARCH_BUCKETS } from '../cash/discovery.ts';
+import { yieldBalance } from '../cash/discoveryYield.ts';
+import { carriedGaps, deepens } from '../../domain/discoveryDeepening.ts';
 import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
@@ -488,7 +490,62 @@ export async function subjectSignals(snapshot: GraphSnapshot): Promise<SubjectSi
   } catch {
     /* no goal signal */
   }
-  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot) };
+  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot), ...(await deepeningSignals(snapshot)) };
+}
+
+/** Opening states past a bare signal: the card is complete or better, so somebody's payment is evidenced. */
+const USEFUL_OPENING_STATES = new Set(['EVIDENCE_CARD', 'READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+
+/**
+ * GB2 deepening, read beside the snapshot: per subject, its last settled
+ * opening search, whether it deepens (`deepens`: finished and filed something,
+ * or left a mandatory requirement unresolved, `roundGaps`), and what its
+ * searches yielded, ranked through `yieldBalance` exactly as a goal's ways of
+ * looking are. A failure reads as nothing to deepen — never as a favourable signal.
+ */
+export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<SubjectSignals, 'deepen' | 'yields'>> {
+  try {
+    const listed = new Set(SEARCH_BUCKETS.map((one) => one.id));
+    const last = new Map<string, (typeof snapshot.rounds)[number]>();
+    for (const round of snapshot.rounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId || !round.bucketId || !listed.has(round.bucketId) || round.state === 'OPEN') continue;
+      const held = last.get(round.nodeId);
+      const at = (one: typeof round) => one.harvestedAt ?? one.openedAt;
+      if (!held || at(round) > at(held)) last.set(round.nodeId, round);
+    }
+    const harvested = [...last.values()].filter((one) => one.state === 'HARVESTED');
+    const { roundGaps } = await import('../research/goalContinuation.ts');
+    const gaps = await roundGaps(harvested.sort((a, b) => (b.harvestedAt ?? '').localeCompare(a.harvestedAt ?? '')).map((one) => one.candidateId));
+    const deepen = new Map<string, { bucketId: string; gaps: readonly string[] }>();
+    for (const [nodeId, round] of last) {
+      const left = carriedGaps(round.round, gaps.get(round.candidateId) ?? []);
+      if (deepens(round, left)) deepen.set(nodeId, { bucketId: round.bucketId!, gaps: left });
+    }
+    // What each subject's searches yielded, as `discoveryYield` rows keyed by subject, through `yieldBalance`.
+    const rows = new Map<string, { key: string; rounds: number; failedRounds: number; fragments: number; openings: number; useful: number; qualified: number; duplicates: number }>();
+    for (const round of snapshot.rounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId) continue;
+      const row = rows.get(round.nodeId) ?? { key: round.nodeId, rounds: 0, failedRounds: 0, fragments: 0, openings: 0, useful: 0, qualified: 0, duplicates: 0 };
+      row.rounds += 1;
+      if (round.state === 'ABANDONED') row.failedRounds += 1;
+      rows.set(round.nodeId, row);
+    }
+    for (const opening of snapshot.opportunities) {
+      const row = opening.industryNodeId ? rows.get(opening.industryNodeId) : undefined;
+      if (!row) continue;
+      if (opening.duplicateOfId) row.duplicates += 1;
+      else {
+        row.openings += 1;
+        if (USEFUL_OPENING_STATES.has(opening.state)) row.useful += 1;
+      }
+    }
+    const balance = yieldBalance({ byMethod: [...rows.values()], bySource: [] });
+    const exploit = new Set(balance.exploit);
+    const yields = new Map([...rows.values()].map((row) => [row.key, { openings: row.openings, useful: row.useful, exploit: exploit.has(row.key) }]));
+    return { deepen, yields };
+  } catch {
+    return {};
+  }
 }
 
 /**
