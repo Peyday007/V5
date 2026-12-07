@@ -17,7 +17,9 @@ import { createUser } from '../server/repos/identity.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
-import { listCandidates } from '../server/repos/russellCandidates.ts';
+import { getProject } from '../server/repos/projects.ts';
+import { compileMission } from '../server/services/russell/compiler.ts';
+import { getCandidate, listCandidates } from '../server/repos/russellCandidates.ts';
 import { activate, setLifecycle, launchableUnderCashMode } from '../server/services/cash/lifecycle.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
@@ -69,7 +71,7 @@ async function standingGrant(): Promise<string> {
 
 describe('the map grows with no sprint, under the standing authority', () => {
   it('opens structural rounds with no sprint, filed with no sprint and worded neutrally', async () => {
-    await standingGrant();
+    const grantId = await standingGrant();
     const seed = await seedSubject({ projectId, name: 'Specialty food wholesale', actorRef: userId });
 
     const pass = await runIndustryKernel(projectId);
@@ -91,10 +93,18 @@ describe('the map grows with no sprint, under the standing authority', () => {
     expect(rounds.length).toBe(pass.opened.length);
     for (const round of rounds) expect(round.cashModeId).toBeNull();
     // With no sprint at all the candidate is launchable; the grant authorizes it.
-    for (const round of rounds) {
+    const project = (await getProject(projectId))!;
+    const candidates = await Promise.all(rounds.map(async (round) => (await getCandidate(round.candidateId))!));
+    for (const [index, round] of rounds.entries()) {
+      const compiled = await compileMission({ candidate: candidates[index]!, project, archive: { claimsConsidered: 0, contradicting: [] } });
+      const envelopeId = round.purpose === 'SCAN' ? 'RUSSELL_CASH_DISCOVERY_V1' : 'RUSSELL_INDUSTRY_MAP_V1';
+      expect(compiled).toMatchObject({ ok: true, mission: { envelopeId } });
       expect(await launchableUnderCashMode({ candidateId: round.candidateId, mode: null })).toBe(true);
     }
     expect((await listCandidates({ projectId })).length).toBeGreaterThanOrEqual(rounds.length);
+    expect(await revokeGoal({ goalId: grantId, actorUserId: userId, reason: 'stop mapping' })).toBe(true);
+    const refused = await compileMission({ candidate: candidates[0]!, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    expect(refused.ok).toBe(false);
   });
 
   it('stops when the person revokes the standing grant', async () => {
