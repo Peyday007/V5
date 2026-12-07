@@ -1,15 +1,43 @@
+/**
+ * GB2: an independent commercial opportunity discovery engine.
+ *
+ * Owner, 2026-12-05: "GB2 must independently explore the commercial world,
+ * discover where money can be made, investigate opportunities, verify their
+ * value, and progressively deepen its discoveries. It must operate
+ * independently of cash goals and GB1's planning process."
+ *
+ * - With no goal and no sprint, the standing tick opens opening searches
+ *   (SCAN) under the standing research grant, worded neutrally, and files what
+ *   they find with no sprint (migration 171).
+ * - A goal round whose idea is queued behind the launch backlog is not retired.
+ * - The market a subject names reaches its question and the §124 fact read.
+ *
+ * Three industries in three markets: Germany, Texas, Kenya.
+ */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal } from '../server/repos/russellAuthority.ts';
+import { getCashMode } from '../server/repos/cashMode.ts';
+import { listIndustryRounds } from '../server/repos/industry.ts';
+import { listOpportunities } from '../server/repos/cashPortfolio.ts';
+import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { seedSubject } from '../server/services/industry/seed.ts';
+import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
+import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import type { KnowledgeFactRow } from '../server/domain/types.ts';
 
 let projectId = '';
 let userId = '';
+let seq = 0;
 
 beforeEach(async () => {
   const fixture = await freshProject();
@@ -22,11 +50,155 @@ beforeEach(async () => {
   userId = user.id;
 });
 
+async function standingGrant(): Promise<string> {
+  const goal = await createGoal({
+    projectId,
+    ownerUserId: userId,
+    createdByUserId: userId,
+    name: 'Standing research',
+    allowedWork: ['RESEARCH'],
+    maxMissions: 0,
+    maxFragments: 0,
+    maxConcurrent: 8,
+    maxProbes: 0,
+    workPolicy: 'UNCAPPED',
+  });
+  return goal.id;
+}
+
 const SUBJECTS = [
   { name: 'Commercial laundry services in Germany', market: 'DE' },
   { name: 'Dental laboratories in Texas', market: 'US-48' },
   { name: 'Cold-chain logistics in Kenya', market: 'KE' },
 ] as const;
+
+/**
+ * Answer a round's idea as research would: a mission DONE on a packet, with
+ * signalled, accepted claims.
+ */
+async function answer(
+  candidateId: string,
+  input: { openings?: { claim: string; url: string; population: string }[] } = {},
+): Promise<string> {
+  seq += 1;
+  const layer = (await listLayers(projectId))[0]!;
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'p' });
+  const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 't', assignment: 'a', provider: 'WORKER', autoApprove: false });
+  const [fragment] = await createFragments([
+    {
+      orchestrationId: orchestration.id,
+      projectId,
+      layerId: layer.id,
+      fragmentIndex: 0,
+      fragmentKey: 'k',
+      question: 'q',
+      geography: 'anywhere',
+      requiredEvidence: [{ id: 'demand_pattern', description: 'd', necessity: 'REQUIRED', minSources: 1 }],
+      acceptableSourceTypes: ['primary'],
+      excludedSourceTypes: [],
+      completionCriteria: ['c'],
+      dependsOn: [],
+      minIndependentSources: 1,
+    } as never,
+  ]);
+  if (input.openings?.length) {
+    await insertClaims(
+      input.openings.map((one, index) => ({
+        orchestrationId: orchestration.id,
+        fragmentId: fragment!.id,
+        passId: null,
+        passKey: 'TARGETED',
+        claim: one.claim,
+        sourceUrl: one.url,
+        sourceTitle: 'A buyer page',
+        sourcePublisher: 'A publisher',
+        sourceDate: new Date().toISOString().slice(0, 10),
+        evidenceExcerpt: one.claim,
+        evidenceLocator: 'the page',
+        evidenceLane: 'demand_pattern',
+        retrievedAt: new Date().toISOString(),
+        confidence: 0.9,
+        validationState: 'SOURCED',
+        validationDetail: null,
+        sourced: true,
+        accepted: true,
+        claimType: 'SOURCED_FACT',
+        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+        population: one.population,
+        contentHash: `${seq}-${index}`.padStart(64, 'g'),
+      })) as never,
+    );
+  }
+  const { mission } = await launchMission({
+    projectId,
+    visibility: 'SHARED',
+    objective: 'o',
+    whyNow: 'w',
+    idempotencyKey: `gb2-${candidateId}-${seq}`,
+    candidateId,
+    attempt: 1,
+  });
+  await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+  // The fragment's own verdict, as the gate records it: only an ACCEPTED (or BLOCKED) fragment's claims are harvested.
+  await getDb().run("UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?", [fragment!.id]);
+  await getDb().run("UPDATE russell_missions SET state = 'DONE' WHERE id = ?", [mission.id]);
+  return orchestration.id;
+}
+
+describe('standing discovery with no goal and no sprint', () => {
+  it('opens SCAN rounds under the standing grant, worded neutrally with the market each subject names, and files their openings with no sprint', async () => {
+    await standingGrant();
+    const seeds = [];
+    for (const one of SUBJECTS) seeds.push({ ...one, node: (await seedSubject({ projectId, name: one.name, actorRef: userId })).node });
+    expect(STANDING_PURPOSES).toContain('SCAN');
+    expect(await getCashMode(projectId)).toBeNull();
+
+    const first = await runIndustryKernel(projectId);
+    expect(first.failures ?? []).toEqual([]);
+    expect(first.basis).toBe('STANDING');
+    const scans = first.opened.filter((one) => one.purpose === 'SCAN');
+    expect(scans.length).toBeGreaterThanOrEqual(2);
+    for (const scan of scans) {
+      const seed = seeds.find((one) => one.node.id === scan.nodeId)!;
+      // Neutral: where money is made, through any mechanism and in any market; no goal, target or sprint.
+      expect(scan.question).toContain(STANDING_SCAN_LINE);
+      expect(scan.question).not.toContain('short cash sprint');
+      // The market the subject's own words name reaches the question.
+      expect(scan.question).toContain(`(${seed.market})`);
+    }
+    for (const round of await listIndustryRounds(projectId)) expect(round.cashModeId).toBeNull();
+
+    // Research answers the first scan with two openings; the next standing tick files them with no sprint.
+    const scan = scans[0]!;
+    const seed = seeds.find((one) => one.node.id === scan.nodeId)!;
+    await answer(scan.candidateId, {
+      openings: [
+        { claim: `Hotels in ${seed.name} pay 1.10 EUR per kg for outsourced linen, re-tendered every year.`, url: `https://buyers.example.test/${seq}/linen`, population: seed.name },
+        { claim: `Care homes in ${seed.name} contract weekly laundry at 900 EUR a month.`, url: `https://buyers.example.test/${seq}/care`, population: seed.name },
+      ],
+    });
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    expect(second.harvested).toBe(2);
+    const filed = await listOpportunities({ projectId });
+    expect(filed).toHaveLength(2);
+    for (const one of filed) {
+      expect(one.cashModeId).toBeNull();
+      expect(one.ownerUserId).toBe(userId);
+      expect(one.industryNodeId).toBe(seed.node.id);
+    }
+    // The round settled on what it filed.
+    const settled = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
+    expect(settled.state).toBe('HARVESTED');
+    expect(settled.found).toBe(2);
+  });
+
+  it('files nothing with neither a sprint row nor a live standing grant', async () => {
+    const { harvest } = await import('../server/services/cash/discovery.ts');
+    expect(await harvest({ projectId })).toEqual([]);
+  });
+});
+
 const T0 = '2026-11-01T00:00:00.000Z';
 
 describe('the market a subject names reaches the question and the fact read', () => {
@@ -39,6 +211,14 @@ describe('the market a subject names reaches the question and the fact read', ()
     expect(marketCodeIn('Solar installers in New Mexico')).toBe('US-35');
     expect(marketCodeIn('Commercial cleaning')).toBeNull();
     expect(marketCodeIn('Exporters between Germany and Kenya')).toBeNull();
+  });
+
+  it('puts the market, or every market, into a scan question', () => {
+    const bucket = SEARCH_BUCKETS[0]!;
+    const named = scanQuestion({ bucket, path: [SUBJECTS[0].name], objective: null, round: 1, foundSoFar: 0, market: { code: 'DE', label: 'Germany' } });
+    expect(named).toContain('Germany (DE)');
+    const open = scanQuestion({ bucket, path: ['Commercial cleaning'], objective: null, round: 1, foundSoFar: 0 });
+    expect(open).toContain('any country or region');
   });
 
   it('reads a state\'s own figures when Brain holds them, the nation\'s otherwise, and never another country\'s', () => {
@@ -56,6 +236,7 @@ describe('the market a subject names reaches the question and the fact read', ()
   });
 });
 
+// A goal round queued behind the launch backlog is not retired.
 describe('a queued round is not retired while the backlog holds it', () => {
   it('keeps the QUEUED idea\'s round OPEN past six hours and still retires one never judged', async () => {
     const { activate } = await import('../server/services/cash/lifecycle.ts');
@@ -91,3 +272,6 @@ describe('a queued round is not retired while the backlog holds it', () => {
     expect(after.find((r) => r.id === unjudged!.id)!.state).toBe('ABANDONED');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Geography.

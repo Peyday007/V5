@@ -101,6 +101,7 @@ import {
 import { listConstraintsForProject, listNodes, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
 import { OPPORTUNITY_ORIGINS, opportunityField, rankSubjectMarkets, seedsFromFirstPrinciples, type GoalRow, type OpportunityOrigin, type OpportunitySeed } from '../industry/construction/origins.ts';
 import { getWorkstream } from '../../repos/register.ts';
+import { listGoals } from '../../repos/russellAuthority.ts';
 import { carriedGaps, carriedGapsSentence, DEEPEN_BREADTH_EVERY, deepeningOrder, deepens, marketSentence } from '../../domain/discoveryDeepening.ts';
 import { geoLabel, marketCodeIn } from '../../domain/commercialKnowledge.ts';
 import { commercialRoles, roleLensSeeds, type RoleLensSeed } from '../industry/construction/roles.ts';
@@ -2121,6 +2122,20 @@ export function safeExclusion(text: string): boolean {
  * opening events out of the window this map came back empty and `harvest`
  * returned nothing at all.
  */
+/** The currency a standing opening is recorded in: a sprint's default, since no sprint chose one. */
+export const STANDING_OPENING_CURRENCY = 'USD';
+
+/**
+ * Who an opening is filed under in a project with no sprint row: the live
+ * standing research grant (the authority the industry kernel searches under),
+ * its owner as attribution, and no sprint. Null when no such grant is live.
+ */
+async function standingFiling(projectId: string): Promise<{ cashModeId: string | null; ownerUserId: string; currency: string } | null> {
+  const { standingWorldGrant } = await import('../industry/kernel.ts');
+  const grant = standingWorldGrant(await listGoals(projectId), new Date().toISOString());
+  return grant ? { cashModeId: null, ownerUserId: grant.ownerUserId, currency: STANDING_OPENING_CURRENCY } : null;
+}
+
 async function liveRounds(
   projectId: string,
 ): Promise<Map<string, { round: CashDiscoveryRound; bucket: SearchBucket }>> {
@@ -2190,8 +2205,17 @@ export async function harvest(input: {
   limit?: number;
   now?: Date;
 }): Promise<Harvested[]> {
+  /*
+   * Under whose name an opening is filed. A sprint row's, as always; with none,
+   * the live standing research grant's (GB2, 2026-12-05): the industry kernel
+   * searches for openings under that grant with no sprint, and what it finds
+   * belongs to the Brain's shared frontier (§34), filed with no sprint
+   * (`cash_mode_id` NULL, migration 171) and attributed to the grant's owner.
+   * With neither there is nothing authorized to file under, as before.
+   */
   const mode = await getCashMode(input.projectId);
-  if (!mode) return [];
+  const filing = mode ? { cashModeId: mode.id as string | null, ownerUserId: mode.ownerUserId, currency: mode.currency } : await standingFiling(input.projectId);
+  if (!filing) return [];
 
   const limit = Math.max(1, input.limit ?? 20);
   const now = input.now ?? new Date();
@@ -2357,8 +2381,8 @@ export async function harvest(input: {
     const created = await createOpportunity({
       duplicateOfId: twin ? twin.id : null,
       projectId: input.projectId,
-      cashModeId: mode.id,
-      ownerUserId: mode.ownerUserId,
+      cashModeId: filing.cashModeId,
+      ownerUserId: filing.ownerUserId,
       // Named from what it is — its kind, its buyers, its publisher — and never
       // from the source's sentence, which is kept whole as the buying signal.
       title: openingTitle({
@@ -2376,7 +2400,7 @@ export async function harvest(input: {
       // The signal itself as well as the mechanism it maps to. The mapping is
       // lossy on purpose and the tier turns on the signal — see `tier.ts`.
       opportunitySignal: signal,
-      currency: mode.currency,
+      currency: filing.currency,
       // A play round asked about one deliverable, so what it found needs that
       // deliverable produced — named here, never guessed from the claim's words.
       requiredCapabilities: context?.bucket.deliverable
@@ -2437,7 +2461,7 @@ export async function harvest(input: {
      * ten separate missions to establish again. A twin is a linked record of an
      * opening that already has its own card, so it is not joined.
      */
-    delivers ??= (await executionFrame(input.projectId, mode.currency).catch(() => null))?.delivers ?? [];
+    delivers ??= (await executionFrame(input.projectId, filing.currency).catch(() => null))?.delivers ?? [];
     const joined = twin ? { written: [] } : await joinRouteEvidence({ opportunity: withSignal ?? created, claim, orchestrationId: entry.orchestrationId, fragmentId: entry.fragmentId, delivers }).catch((error) => {
       console.warn(`route evidence join failed for ${created.id}: ${String((error as Error)?.message ?? error)}`);
       return { written: [] };
