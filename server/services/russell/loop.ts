@@ -160,7 +160,7 @@ import { parseJson } from '../../repos/util.ts';
 import { cashNow, getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { launchableUnderCashMode } from '../cash/lifecycle.ts';
 import { runDiscovery } from '../cash/discovery.ts';
-import { runIndustryKernel } from '../industry/kernel.ts';
+import { runIndustryKernel as runProjectIndustryKernel } from '../industry/kernel.ts';
 import { runLaborKernel } from '../labor/kernel.ts';
 import { runManufacturingKernel } from '../manufacturing/kernel.ts';
 import { runDealflowKernel } from '../dealflow/kernel.ts';
@@ -2592,6 +2592,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
       industryProgress.phase = phase;
       industryProgress.since = performance.now();
     };
+    const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
     await runPass(report, 'industry-kernels', async () => {
       // Preserve the ordinary sprint discovery entrance before the industry scan.
       // A timed-out project pass still returns here, and later ticks skip its
@@ -2601,7 +2602,7 @@ async function tickOnce(owner: string): Promise<TickReport> {
       for (const project of projects) {
         industryProgress.projectId = project.id;
         try {
-          const kernel = await runIndustryKernel(project.id, industryPhase);
+          const kernel = await runIndustryKernel(project.id);
           if (
             kernel.opened.length > 0 ||
             kernel.absorbed.nodes.length > 0 ||
