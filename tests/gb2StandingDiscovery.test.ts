@@ -18,7 +18,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { createGoal } from '../server/repos/russellAuthority.ts';
+import { getProject } from '../server/repos/projects.ts';
+import { compileMission } from '../server/services/russell/compiler.ts';
+import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode } from '../server/repos/cashMode.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { listOpportunities } from '../server/repos/cashPortfolio.ts';
@@ -147,7 +149,7 @@ async function answer(
 
 describe('standing discovery with no goal and no sprint', () => {
   it('opens SCAN rounds under the standing grant, worded neutrally with the market each subject names, and files their openings with no sprint', async () => {
-    await standingGrant();
+    const grantId = await standingGrant();
     const seeds = [];
     for (const one of SUBJECTS) seeds.push({ ...one, node: (await seedSubject({ projectId, name: one.name, actorRef: userId })).node });
     expect(STANDING_PURPOSES).toContain('SCAN');
@@ -167,6 +169,13 @@ describe('standing discovery with no goal and no sprint', () => {
       expect(scan.question).toContain(`(${seed.market})`);
     }
     for (const round of await listIndustryRounds(projectId)) expect(round.cashModeId).toBeNull();
+
+    const project = (await getProject(projectId))!;
+    for (const scan of scans) {
+      const candidate = (await getCandidate(scan.candidateId))!;
+      const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+      expect(compiled, scan.question).toMatchObject({ ok: true, mission: { envelopeId: 'RUSSELL_CASH_DISCOVERY_V1' } });
+    }
 
     // Research answers the first scan with two openings; the next standing tick files them with no sprint.
     const scan = scans[0]!;
@@ -188,6 +197,11 @@ describe('standing discovery with no goal and no sprint', () => {
       expect(one.industryNodeId).toBe(seed.node.id);
     }
     // The round settled on what it filed.
+    expect(await revokeGoal({ goalId: grantId, actorUserId: userId, reason: 'End standing research' })).toBe(true);
+    const pending = (await getCandidate(scans[1]!.candidateId))!;
+    expect(await compileMission({ candidate: pending, project, archive: { claimsConsidered: 0, contradicting: [] } }))
+      .toMatchObject({ ok: false });
+
     const settled = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
     expect(settled.state).toBe('HARVESTED');
     expect(settled.found).toBe(2);
