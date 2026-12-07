@@ -22,6 +22,9 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
+import { getDb } from '../server/db/database.ts';
+import { createProject } from '../server/repos/projects.ts';
+import { createWorkstream } from '../server/repos/register.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { createGoal } from '../server/repos/russellAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../server/services/russell/launch.ts';
@@ -89,6 +92,36 @@ async function grantAuthority(): Promise<void> {
     maxProbes: 5,
   });
 }
+
+describe('compiler-refused objective evidence resumes under standing authority', () => {
+  it('reuses the same needed candidate only when the objective and grant are live', async () => {
+    const { sendNeeds } = await import('../server/services/quant/needs.ts');
+    const { objectiveScope } = await import('../server/services/goals/objectivePlan.ts');
+    const { judgeCandidate } = await import('../server/services/russell/planning.ts');
+    projectId = (await createProject({ name: 'Objective evidence resumption' })).id;
+    const goal = await createWorkstream({
+      projectId, title: 'Migrate the caption archive', intent: 'Move the caption archive using published accessibility standards',
+      purpose: 'LONG_TERM', createdByUserId: userId,
+    });
+    const [sent] = await sendNeeds({
+      projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id),
+      needs: [{ subject: 'caption standards', question: 'Which published standards govern captions?', route: 'RESEARCH', permissions: [] }],
+    });
+    if (!sent?.sent) throw new Error('Expected a persisted research candidate');
+    const candidateId = sent.ref;
+    await judgeCandidate(candidateId);
+    expect(await getCandidate(candidateId)).toMatchObject({ state: 'PARKED', judgment: { decidedBy: 'COMPILER' } });
+    expect(await resumeParkedAcrossProjects()).toEqual([]);
+
+    await grantAuthority();
+    await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [new Date().toISOString(), goal.id]);
+    expect(await resumeParkedAcrossProjects()).toEqual([]);
+    await getDb().run('UPDATE workstreams SET paused_at = NULL WHERE id = ?', [goal.id]);
+    expect(await resumeParkedAcrossProjects()).toMatchObject([{ candidateId, projectId }]);
+    expect(await getCandidate(candidateId)).toMatchObject({ state: 'CAPTURED', priority: null });
+    expect(await resumeParkedAcrossProjects()).toEqual([]);
+  });
+});
 
 describe('a park for missing authority resumes on an ordinary project', () => {
   it('is judged again once a person grants standing authority and one tick runs', async () => {

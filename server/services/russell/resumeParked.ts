@@ -76,7 +76,12 @@ import { checkAuthority } from '../../repos/russellAuthority.ts';
 import { RESEARCH_WORK_CLASS } from './launch.ts';
 import { getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { getDb } from '../../db/database.ts';
-import { nowIso } from '../../repos/util.ts';
+import { nowIso, parseJson } from '../../repos/util.ts';
+import { getProject } from '../../repos/projects.ts';
+import { getCandidate } from '../../repos/russellCandidates.ts';
+import { objectiveQuestionSql } from '../goals/goalWork.ts';
+import { OBJECTIVE_EVIDENCE_ENVELOPE_ID } from '../research/approvalEnvelope.ts';
+import { compileMission } from './compiler.ts';
 
 export interface ResumedAuthorityCandidate {
   candidateId: string;
@@ -214,6 +219,26 @@ export async function resumeParkedAcrossProjects(
     [Math.max(1, limit ?? 25)],
   );
 
+  // Older GB1 evidence questions were refused before they reached the ordinary
+  // authority check. Read those exact live needs separately so unrelated parks
+  // ahead of them cannot displace them from the bounded sweep.
+  const now = nowIso();
+  const objectiveRows = await getDb().all<ParkedCandidateRow>(
+    `SELECT c.id, c.project_id, c.reason, c.judgment
+       FROM russell_candidates c JOIN projects p ON p.id = c.project_id
+      WHERE c.state = 'PARKED' AND c.priority = 'PARKED'
+        AND c.reason = 'Brain could not specify this: no standing research authorization is defined for the project "' || p.slug || '", so Brain has no limits to compile a mission inside'
+        AND ${objectiveQuestionSql('c')}
+        AND NOT EXISTS (SELECT 1 FROM cash_modes m WHERE m.project_id = c.project_id)
+        AND EXISTS (SELECT 1 FROM russell_goals g
+                     WHERE g.project_id = c.project_id AND g.state = 'ACTIVE' AND g.purpose = 'STANDING'
+                       AND g.starts_at <= ? AND (g.expires_at IS NULL OR g.expires_at > ?)
+                       AND g.allowed_work LIKE '%"RESEARCH"%')
+      ORDER BY c.created_at, c.rowid
+      LIMIT ?`,
+    [now, now, Math.max(1, limit ?? 25)],
+  );
+
   const authorized = new Map<string, boolean>();
   const runningCashMode = new Map<string, boolean>();
   const out: ResumedAuthorityCandidate[] = [];
@@ -253,5 +278,25 @@ export async function resumeParkedAcrossProjects(
     out.push(resumed);
   }
 
+  for (const row of objectiveRows) {
+    if (out.length >= Math.max(1, limit ?? 25)) break;
+    const judgment = parseJson<{ decidedBy?: string; refusal?: string }>(row.judgment, {});
+    if (judgment.decidedBy !== 'COMPILER' || row.reason !== `Brain could not specify this: ${judgment.refusal}`) continue;
+    const project = await getProject(row.project_id);
+    const candidate = await getCandidate(row.id);
+    if (!project || !candidate) continue;
+    const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    if (!compiled.ok || compiled.mission.envelopeId !== OBJECTIVE_EVIDENCE_ENVELOPE_ID) continue;
+    const resumed = await resumeRow(row);
+    if (!resumed) continue;
+    await recordCashEvent({
+      projectId: row.project_id,
+      kind: 'RUSSELL_AUTHORITY_PARK_RESUMED',
+      actorRef: 'BRAIN',
+      summary: 'An objective evidence question can now be compiled under live standing research authority.',
+      detail: { candidateId: row.id, previousReason: row.reason },
+    });
+    out.push(resumed);
+  }
   return out;
 }
