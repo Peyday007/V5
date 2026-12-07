@@ -122,6 +122,14 @@ describe('the scenario door', () => {
     expect(read.body.run.config.definition.variables.find((v: any) => v.key === 'materials').spec).toEqual({ kind: 'RANGE', min: 15, max: 45 });
     expect(read.body.run.result.strategies).toHaveLength(4);
 
+    const release = claimRunSlot();
+    try {
+      const busy = await call('POST', `/api/projects/${projectId}/scenarios/${modelId}/runs/${runId}/reproduce`);
+      expect(busy.status).toBe(429);
+      expect(busy.body.detail.retryable).toBe(true);
+    } finally {
+      release();
+    }
     const again = await call('POST', `/api/projects/${projectId}/scenarios/${modelId}/runs/${runId}/reproduce`);
     expect(again.status).toBe(200);
     expect(again.body.reproduction.reproduced).toBe(true);
