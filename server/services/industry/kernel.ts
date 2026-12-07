@@ -57,6 +57,7 @@ import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
 import { discoveryAllowed } from '../cash/lifecycle.ts';
+import { harvest } from '../cash/discovery.ts';
 import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
@@ -95,6 +96,8 @@ export interface KernelPass {
   payersMapped?: number;
   /** Arrangements the standing library pass stored or refreshed this pass, with no goal behind them. */
   libraryStored?: number;
+  /** Openings this pass's own `harvest` filed with no sprint row (GB2); runDiscovery harvests a sprint's. */
+  harvested?: number;
 }
 
 export type KernelBasis = 'SPRINT' | 'STANDING';
@@ -239,6 +242,22 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
    * A finding that will not absorb must not stop the map growing (2026-11-02).
    */
   const failures: string[] = [];
+  /*
+   * File what the standing opening searches found (GB2). A project with a
+   * sprint row is harvested by `runDiscovery`; one with none never reached
+   * `harvest`, so a standing SCAN's openings would have been asked and never
+   * filed. Here, before absorbing, for the same reason absorbing comes first:
+   * a round settles on the openings filed from it. `harvest` itself refuses
+   * with no sprint row and no live standing grant.
+   */
+  let harvested = 0;
+  if (!mode) {
+    try {
+      harvested = (await harvest({ projectId, limit: 10 })).length;
+    } catch (error) {
+      failures.push(`harvest: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   let absorbed: Absorbed;
   try {
     absorbed = await absorb({ projectId });
@@ -312,11 +331,12 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
       backfilled,
       payersMapped,
       libraryStored,
+      harvested,
     };
   }
   if (authority.basis === 'STANDING') {
     if (!mode && counts.nodes === 0 && !(await holdsMoneyGoal(projectId))) {
-      return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored };
+      return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored, harvested };
     }
     if (databasePressure().state === 'SHEDDING') {
       return {
@@ -335,7 +355,8 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
         failures,
         backfilled,
         payersMapped,
-      libraryStored,
+        libraryStored,
+        harvested,
       };
     }
   }
@@ -389,6 +410,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
     backfilled,
     payersMapped,
     libraryStored,
+    harvested,
   };
 }
 
