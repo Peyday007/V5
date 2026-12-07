@@ -2016,6 +2016,7 @@ export function selectCandidates(job: ConstructionJob): CandidateSelection {
 export async function composeConstruction(job: ConstructionJob, yieldEveryMs: number | null = null, plan: CompositionStep[] = compositionPlan(job)): Promise<ConstructedArrangement[]> {
   const { capability, priced, tiedUp, facts, input, limits, targets, exclusions, now } = job;
   const designs = allDesigns(STRUCTURE_KEYS);
+  const buyerObservations = indexBuyerObservations();
   const contractLimits = job.contractLimits ?? [];
   const ctx = { priced, tiedUp, facts, leverEvidence: job.leverEvidence ?? emptyLeverEvidence(), contractLimits, input, limits, targets, exclusions, now };
   const out: ConstructedArrangement[] = [];
@@ -2034,7 +2035,7 @@ export async function composeConstruction(job: ConstructionJob, yieldEveryMs: nu
     lastYield = Date.now();
   };
   const composeStep = ({ one, under }: CompositionStep): ConstructedArrangement => {
-    const made = keep(compose({ ...ctx, design: one.design, origin: one.transfer ? 'TRANSFER' : 'FORWARD', precedent: one.transfer, sector: one.sector, demand: one.demand, need: one.need, supply: one.supply, related: one.related }));
+    const made = keep(compose({ ...ctx, design: one.design, origin: one.transfer ? 'TRANSFER' : 'FORWARD', precedent: one.transfer, sector: one.sector, demand: one.demand, need: one.need, supply: one.supply, related: one.related }, buyerObservations));
     made.composedUnder = under;
     return made;
   };
@@ -2047,7 +2048,7 @@ export async function composeConstruction(job: ConstructionJob, yieldEveryMs: nu
     await breathe();
     out.push(composeStep(step));
   }
-  out.push(...reverseArrangements({ ...ctx, designs, capability }).map(keep));
+  out.push(...reverseArrangements({ ...ctx, designs, capability }, buyerObservations).map(keep));
   const ranked = rank(out, limits, targets);
   /*
    * A reused arrangement carries no levered form (the library stores the
@@ -2403,7 +2404,7 @@ function reverseArrangements(ctx: {
   targets: EconomicProperty[];
   exclusions: readonly ExclusionClass[];
   now: Date;
-}): Array<{ arrangement: ConstructedArrangement; levered: Arrangement }> {
+}, buyerObservations: BuyerObservations): Array<{ arrangement: ConstructedArrangement; levered: Arrangement }> {
   if (ctx.targets.length === 0) return [];
   const scored = ctx.designs
     .filter((d) => !STRUCTURES[d.base].needsDeliverable || ctx.capability)
@@ -2423,7 +2424,7 @@ function reverseArrangements(ctx: {
     const ref = `reverse:${designKey(design)}`;
     const demand: Primitive = { name: 'buyers to be found', claimId: null, from: 'REVERSE', ref };
     const supply = STRUCTURES[design.base].needsSupply ? null : ctx.capability;
-    return compose({ ...ctx, design, origin: 'REVERSE', precedent: null, sector: null, demand, need: null, supply, related: [] });
+    return compose({ ...ctx, design, origin: 'REVERSE', precedent: null, sector: null, demand, need: null, supply, related: [] }, buyerObservations);
   });
 }
 
@@ -2582,6 +2583,32 @@ export function buyerTermsOf(demand: Primitive, related: readonly CashOpportunit
   return terms.timing === 'UNKNOWN' ? {} : { buyerTerms: terms };
 }
 
+type BuyerObservations = (source: readonly Observation[] | undefined, buyer: string) => readonly Observation[];
+
+function observationBuyer(one: Observation): string {
+  return payerKey(String(one.context['payer'] ?? ''));
+}
+
+/** The input arrays are fixed for a composition. Keep their order within each buyer group. */
+function indexBuyerObservations(): BuyerObservations {
+  const indexes = new Map<readonly Observation[], Map<string, Observation[]>>();
+  return (source, buyer) => {
+    if (!source?.length) return [];
+    let index = indexes.get(source);
+    if (!index) {
+      index = new Map();
+      for (const observation of source) {
+        const key = observationBuyer(observation);
+        const group = index.get(key);
+        if (group) group.push(observation);
+        else index.set(key, [observation]);
+      }
+      indexes.set(source, index);
+    }
+    return index.get(buyer) ?? [];
+  };
+}
+
 function compose(args: {
   design: Design;
   origin: ConstructionOrigin;
@@ -2602,7 +2629,7 @@ function compose(args: {
   targets: EconomicProperty[];
   exclusions: readonly ExclusionClass[];
   now: Date;
-}): { arrangement: ConstructedArrangement; levered: Arrangement } {
+}, buyerObservations?: BuyerObservations): { arrangement: ConstructedArrangement; levered: Arrangement } {
   const { design, demand, need, input } = args;
   // Brain's capability is named by what these buyers pay for, never the deliverables list (identity unchanged).
   const supply = args.supply ? fittedDeliverable(args.supply, input.delivers, demand, need) : null;
@@ -2629,13 +2656,18 @@ function compose(args: {
   // These buyers by the map's identity (`payerKey`): a construction fact filed against the node
   // "Dental practices" is evidence about an opening's payer "Dental practice", and nothing wider.
   const buyerKey = payerKey(demand.name);
-  const ownBuyer = (one: Observation) => payerKey(String(one.context['payer'] ?? '')) === buyerKey;
-  const pricedObs = args.priced.filter(ownBuyer).map((one) => ({ ...one, broad: false }));
-  const riskObs = args.tiedUp.filter(ownBuyer).map((one) => ({ ...one, broad: false }));
+  const ownObservations = (source: readonly Observation[] | undefined) => {
+    const observations = buyerObservations
+      ? buyerObservations(source, buyerKey)
+      : source?.filter((one) => observationBuyer(one) === buyerKey) ?? [];
+    return observations.map((one) => ({ ...one, broad: false }));
+  };
+  const pricedObs = ownObservations(args.priced);
+  const riskObs = ownObservations(args.tiedUp);
   // What research observed supply is paid per unit for these buyers' work, and how much one of them buys (F2).
-  const unitCostObsAll = (args.facts?.unitCost ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false }));
+  const unitCostObsAll = ownObservations(args.facts?.unitCost);
   // What supply charges for one whole run for these buyers (B1j): a pooled run's fixed cost, or a single-buyer deal's supply cost.
-  const runCostObsAll = (args.facts?.runCost ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false }));
+  const runCostObsAll = ownObservations(args.facts?.runCost);
   /*
    * One fact never supplies both what these buyers pay and what serving them
    * costs (GH2, production 2026-11-18: The Puzzle Society's "$500 for each
@@ -2645,13 +2677,13 @@ function compose(args: {
    * else establishes.
    */
   const { value: valueObs, unitCost: unitCostObs, runCost: runCostObs } = withoutPriceCostOverlap({ value: pricedObs, unitCost: unitCostObsAll, runCost: runCostObsAll });
-  const volumeObs = (args.facts?.volume ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false }));
+  const volumeObs = ownObservations(args.facts?.volume);
   // What share of these buyers approached bought, and how many of them a stated market holds (R3): the demand side's conversion and buyers.
-  const conversionObs = (args.facts?.conversion ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false }));
-  const buyersObs = (args.facts?.buyers ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false }));
+  const conversionObs = ownObservations(args.facts?.conversion);
+  const buyersObs = ownObservations(args.facts?.buyers);
   // The share of these buyers' price an intermediary keeps: a BROKER's commission, a REFERRAL's fee as a share.
   const takes = design.base === 'BROKER' || design.base === 'REFERRAL';
-  const commissionObs = takes ? (args.facts?.commission ?? []).filter(ownBuyer).map((one) => ({ ...one, broad: false })) : [];
+  const commissionObs = takes ? ownObservations(args.facts?.commission) : [];
   const context = { payer: norm(demand.name), industry: norm(args.sector), arrangement: key };
   const captureFor = (): Parameters<typeof composeArrangement>[0]['capture'] =>
     def.capture === 'COMMISSION'
@@ -2775,7 +2807,7 @@ function compose(args: {
   const targetsMet = properties.filter((p) => args.targets.includes(p));
   const emergent = properties.filter((p) => !args.targets.includes(p));
   const evidenced = [demand, need, supply].filter((one) => one?.claimId).length;
-  const repeatObs = args.priced.filter((one) => one.context['arrangement'] === 'repeat' && ownBuyer(one));
+  const repeatObs = pricedObs.filter((one) => one.context['arrangement'] === 'repeat');
   const repeatBusiness = {
     observations: repeatObs.length,
     statedValueCents: repeatObs.reduce((t, one) => t + (one.value.kind === 'POINT' ? Math.round(one.value.value * 100) : 0), 0),
