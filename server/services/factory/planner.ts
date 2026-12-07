@@ -78,6 +78,13 @@ export interface UnitSpec {
   dependsOn: string[];
   /** Which acceptance conditions this unit serves. */
   serves: string[];
+  /**
+   * What `shapeSchedule` changed about this unit (an edge it no longer lists, a
+   * critical-path mark the model did not set). Factory-derived — never read from a
+   * proposal — and recorded by installPlan on the PLAN_REWRITTEN ledger beside the
+   * ownership rewrites. Absent when the schedule changed nothing about the unit.
+   */
+  scheduleRewrites?: ScheduleRewrite[];
 }
 
 const ALLOWED_UNIT_FIELDS = new Set([
@@ -114,9 +121,30 @@ export interface PlanValidation {
   uncoveredConditions: string[];
   /** The graph verdict, typed, after any rewrite. `errors` carries the same in words. */
   issues: OwnershipIssue[];
-  /** What the factory changed about the proposed graph to make it completable, in order. */
+  /**
+   * What the factory changed about the proposed graph's ownership to make it completable, in order.
+   * The schedule's own changes ride on each unit's `scheduleRewrites`, and installPlan records both.
+   */
   rewrites: PlanRewrite[];
 }
+
+/**
+ * A change `shapeSchedule` made to the proposal. It is a rewrite like the
+ * ownership ones and reaches the same PLAN_REWRITTEN ledger at install, so what
+ * the factory changed about a plan is read from one place, not partly from a
+ * warning string. `from`/`to` are the edge for a dropped edge, and the unit
+ * itself (both sides) for a critical-path mark; `paths` is always empty.
+ */
+export interface ScheduleRewrite {
+  action: 'DROP_REDUNDANT_EDGE' | 'MARK_CRITICAL_PATH';
+  reason: 'TRANSITIVELY_IMPLIED' | 'LONGEST_CHAIN';
+  from: string;
+  to: string;
+  paths: string[];
+  detail: string;
+}
+
+export type FactoryPlanRewrite = PlanRewrite | ScheduleRewrite;
 
 export const MAX_PLAN_UNITS = 24;
 
@@ -269,13 +297,13 @@ export function validatePlan(
         'what another needs; restructure the units so no unit owns a file a unit it waits for must change.',
     );
   }
-  for (const rewrite of rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
-
   // Only over a graph that is about to install: a refused plan has nothing to schedule.
   if (errors.length === 0) {
     const shaped = shapeSchedule(finalUnits);
+    for (const rewrite of shaped.rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
     if (shaped.warning) warnings.push(shaped.warning);
   }
+  for (const rewrite of rewrites) warnings.push(`Rewritten: ${rewrite.detail}`);
 
   const served = new Set(finalUnits.flatMap((unit) => unit.serves));
   const uncoveredConditions = changeRequest.acceptanceConditions
@@ -314,6 +342,7 @@ export function validatePlan(
 export function shapeSchedule(units: UnitSpec[]): {
   serialDepth: number;
   removedEdges: Array<{ from: string; to: string }>;
+  rewrites: ScheduleRewrite[];
   warning: string | null;
 } {
   const byKey = new Map(units.map((unit) => [unit.key, unit]));
@@ -371,10 +400,36 @@ export function shapeSchedule(units: UnitSpec[]): {
     const unit = byKey.get(key)!;
     for (const dep of depsOf(unit)) if (depthOf(dep) === depthOf(key) - 1) stack.push(dep);
   }
+  const rewrites: ScheduleRewrite[] = removedEdges.map((edge) => ({
+    action: 'DROP_REDUNDANT_EDGE',
+    reason: 'TRANSITIVELY_IMPLIED',
+    from: edge.from,
+    to: edge.to,
+    paths: [],
+    detail: `${edge.from} no longer lists ${edge.to} directly: it already waits for it through another dependency.`,
+  }));
   // A single-round plan has no chain to prioritise; every unit starts at once.
-  if (serialDepth > 1) for (const key of onLongest) byKey.get(key)!.criticalPath = true;
+  if (serialDepth > 1) {
+    for (const unit of units) {
+      if (!onLongest.has(unit.key) || unit.criticalPath) continue;
+      unit.criticalPath = true;
+      rewrites.push({
+        action: 'MARK_CRITICAL_PATH',
+        reason: 'LONGEST_CHAIN',
+        from: unit.key,
+        to: unit.key,
+        paths: [],
+        detail: `${unit.key} marked critical path: it lies on the longest chain of ${serialDepth} serial round(s).`,
+      });
+    }
+  }
 
-  if (serialDepth <= 1 && removedEdges.length === 0) return { serialDepth, removedEdges, warning: null };
+  for (const unit of units) {
+    const own = rewrites.filter((rewrite) => rewrite.from === unit.key);
+    if (own.length > 0) unit.scheduleRewrites = own;
+  }
+
+  if (serialDepth <= 1 && removedEdges.length === 0) return { serialDepth, removedEdges, rewrites, warning: null };
   const parts = [
     `The plan runs in ${serialDepth} serial implement-and-integrate round(s); critical path: ` +
       `${units.filter((unit) => onLongest.has(unit.key) && serialDepth > 1).map((unit) => unit.key).join(', ') || 'none'}.`,
@@ -385,7 +440,7 @@ export function shapeSchedule(units: UnitSpec[]): {
         `${removedEdges.map((edge) => `${edge.from} -> ${edge.to}`).join(', ')}.`,
     );
   }
-  return { serialDepth, removedEdges, warning: parts.join(' ') };
+  return { serialDepth, removedEdges, rewrites, warning: parts.join(' ') };
 }
 
 function asStringArray(value: unknown): string[] {
@@ -415,7 +470,7 @@ export interface InstallResult {
 export async function installPlan(
   campaignId: string,
   units: UnitSpec[],
-  options: { priorityBase?: number; rewrites?: PlanRewrite[] } = {},
+  options: { priorityBase?: number; rewrites?: FactoryPlanRewrite[] } = {},
 ): Promise<InstallResult> {
   let created = 0;
   let existing = 0;
@@ -500,8 +555,12 @@ export async function installPlan(
    * idempotent by the ledger itself rather than by whether units existed — a
    * crash between the units and these rows is finished by the next call.
    */
+  const allRewrites: FactoryPlanRewrite[] = [
+    ...(options.rewrites ?? []),
+    ...units.flatMap((spec) => spec.scheduleRewrites ?? []),
+  ];
   const recorded = new Set(
-    (options.rewrites ?? []).length === 0
+    allRewrites.length === 0
       ? []
       : (await listFactoryEvents(campaignId, { kinds: [FACTORY_EVENT_KINDS.planRewritten] })).map(
           (event) =>
@@ -510,7 +569,7 @@ export async function installPlan(
         ),
   );
   {
-    for (const rewrite of (options.rewrites ?? []).filter(
+    for (const rewrite of allRewrites.filter(
       (r) => !recorded.has(`${r.action}:${r.from}:${r.to}:${[...r.paths].sort().join(',')}`),
     )) {
       await recordFactoryEvent({
