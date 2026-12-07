@@ -1263,7 +1263,12 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
 /** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
-export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: { timeoutMs?: number; retry?: boolean }) => Promise<string>;
+export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: {
+  timeoutMs?: number;
+  retry?: boolean;
+  onRequested?: (model: string) => void;
+  onServed?: (model: string) => void;
+}) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
 export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: LaneConfig | null; completer?: Completer } = {}): ObjectiveModel | null {
@@ -1280,8 +1285,9 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
     const retryCritic = alternate && alternate !== writer && alternate !== config.fallbackModel ? alternate : critic;
     const model = role === 'CRITIC' ? (options?.retry ? retryCritic : critic) : writer;
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
+    options?.onRequested?.(model);
     return Promise.race([
-      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000 }),
+      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000, onServed: options?.onServed }),
       new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
   };
@@ -1542,7 +1548,7 @@ interface CallLog {
   /** Calls asked again after an availability failure. */
   retries?: number;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED' }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string }[];
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1579,10 +1585,18 @@ async function ask<T>(
     else if (role === 'CRITIC') log.critic += 1;
     else log.reviser += 1;
     const started = Date.now();
-    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') => (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome });
+    let requestedModel: string | undefined;
+    let servedModel: string | undefined;
+    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') =>
+      (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome, requestedModel, servedModel });
     let answer: string;
     try {
-      answer = await model(role, system, prompt, { timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left), retry: attempt > 0 });
+      answer = await model(role, system, prompt, {
+        timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
+        retry: attempt > 0,
+        onRequested: (name) => { requestedModel = name; },
+        onServed: (name) => { servedModel = name; },
+      });
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);

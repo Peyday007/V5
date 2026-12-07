@@ -71,10 +71,15 @@ function lane(specs: Spec[], critic: Critic, options: { reviser?: (keys: string[
   let critiques = 0;
   const model: ObjectiveModel = async (role, _system, prompt, opts) => {
     calls.push({ role, timeoutMs: opts?.timeoutMs, retry: opts?.retry });
+    opts?.onRequested?.(role);
     const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
     const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((m) => m[1]!);
     if (role === 'STRATEGIST') return JSON.stringify({ strategies: specs.map((s) => strategy(s, ref)) });
-    if (role === 'CRITIC') return critic(keys, ++critiques);
+    if (role === 'CRITIC') {
+      const answer = await critic(keys, ++critiques);
+      opts?.onServed?.(role);
+      return answer;
+    }
     if (options.reviser) return options.reviser(keys, ref);
     return JSON.stringify({ strategies: keys.map((k) => strategy({ ...specs[Number(k.slice(1)) - 1]!, brokenDependency: false }, ref, k)) });
   };
@@ -225,6 +230,10 @@ describe('a novel objective (translation-memory licensing to German engineering 
     expect(reading.verdict).not.toBe('DEGRADED');
     expect((reading.calls as { retries: number }).retries).toBe(1);
     expect(calls.filter((call) => call.role === 'CRITIC').map((call) => call.retry)).toEqual([false, false, true]);
+    expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: 'CRITIC', outcome: 'FAILED', requestedModel: 'CRITIC' }),
+      expect.objectContaining({ role: 'CRITIC', outcome: 'ANSWERED', requestedModel: 'CRITIC', servedModel: 'CRITIC' }),
+    ]));
     noAvailabilityRejections(reading.strategies);
     // S1's broken dependency was revised and the revision critiqued on the retry: it survives.
     expect((reading.strategies as Judged[]).find((j) => j.strategy.key === 'S1')!.status).toBe('SURVIVED');
