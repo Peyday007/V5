@@ -161,6 +161,24 @@ export async function diagProjectIds(limit = DIAG_PROJECTS): Promise<string[]> {
   return rows.map((row) => row.project_id);
 }
 
+/** Standing grants outside active sprints, including projects whose map is still empty. */
+export async function standingDiscoveryAuthority(now = new Date()): Promise<string[]> {
+  const { listGoals } = await import('../server/repos/russellAuthority.ts');
+  const { standingWorldGrant } = await import('../server/services/industry/kernel.ts');
+  const rows = await getDb().all<{ project_id: string }>(
+    `SELECT DISTINCT g.project_id FROM russell_goals g
+       WHERE g.purpose = 'STANDING' AND g.state = 'ACTIVE'
+         AND NOT EXISTS (SELECT 1 FROM cash_modes m WHERE m.project_id = g.project_id AND m.state = 'ACTIVE')
+       ORDER BY g.project_id`,
+  );
+  const at = now.toISOString();
+  const projects: string[] = [];
+  for (const { project_id: projectId } of rows) {
+    if (standingWorldGrant(await listGoals(projectId), at)) projects.push(projectId);
+  }
+  return projects;
+}
+
 async function countBy(sql: string, params: string[]): Promise<Record<string, number>> {
   const rows = (await getDb().all(sql, params)) as { k: string; n: number | string }[];
   return Object.fromEntries(rows.map((row) => [row.k, Number(row.n)]));
@@ -351,6 +369,14 @@ async function moneyTreeLines(): Promise<string[]> {
 async function main(): Promise<void> {
   await initDatabase();
   try {
+    // Record access before the large money-tree and catalog queries, which can outlast the remote session.
+    try {
+      const projects = await standingDiscoveryAuthority();
+      console.log(`CENSUS standing discovery authority: ${projects.length} project(s) outside active cash sprints`);
+      if (process.argv.includes('--json')) console.log(`CENSUS_STANDING_PROJECTS ${JSON.stringify(projects)}`);
+    } catch (error) {
+      console.log(`CENSUS standing discovery authority UNMEASURED — ${message(error)}`);
+    }
     const lines = await census();
     console.log(`CENSUS at ${new Date().toISOString()} revision ${process.env.BRAIN_REVISION ?? '<unstamped>'}`);
     for (const one of lines) console.log(`CENSUS ${one.layer.padEnd(9)} ${one.key.padEnd(28)} ${one.value === null ? '-' : String(one.value).padStart(8)}  ${one.label}${one.note ? ` — ${one.note}` : ''}`);
