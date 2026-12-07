@@ -363,8 +363,8 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
         failures,
         backfilled,
         payersMapped,
-      libraryStored,
-      harvested,
+        libraryStored,
+        harvested,
       };
     }
   }
