@@ -14,6 +14,7 @@
  * - Higher-yield subjects are asked first (`yieldBalance`), ahead of new ground.
  * - A goal round whose idea is queued behind the launch backlog is not retired.
  * - The market a subject names reaches its question and the §124 fact read.
+ * - `goals inventory` prints X1–X10 from the rows.
  *
  * Three industries in three markets: Germany, Texas, Kenya.
  */
@@ -24,9 +25,9 @@ import { createUser } from '../server/repos/identity.ts';
 import { getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
-import { getCashMode } from '../server/repos/cashMode.ts';
+import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
-import { listOpportunities } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
@@ -40,7 +41,8 @@ import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
 import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
-import type { KnowledgeFactRow } from '../server/domain/types.ts';
+import { inventoryLines, spearman } from '../scripts/goalsCli.ts';
+import type { IndustryNode, KnowledgeFactRow } from '../server/domain/types.ts';
 
 let projectId = '';
 let userId = '';
@@ -270,6 +272,11 @@ describe('progressive deepening', () => {
     expect(compiled.ok).toBe(true);
     if (!compiled.ok) throw new Error(compiled.reason);
     for (const gap of gaps) expect(compiled.mission.spec.assignment).toContain(gap);
+    const deepening = async () => (await inventoryLines()).find((line) => line.startsWith('X3 '));
+    expect(await deepening()).toMatch(/had a round 2 or later opened .* 0 standing follow-up scan\(s\) harvested in the window, 0 yielding an opening/);
+    await answer(round2!.candidateId, { unresolved: gaps });
+    await runIndustryKernel(projectId);
+    expect(await deepening()).toContain('1 standing follow-up scan(s) harvested in the window, 0 yielding an opening');
   });
 
   it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
@@ -356,5 +363,43 @@ describe('a queued round is not retired while the backlog holds it', () => {
     expect(after.find((r) => r.id === queued!.id)!.state).toBe('OPEN');
     expect((await getCandidate(queued!.candidateId))!.state).toBe('QUEUED');
     expect(after.find((r) => r.id === unjudged!.id)!.state).toBe('ABANDONED');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Measurement through operation.
+
+describe('goals inventory', () => {
+  it('prints X1–X10 from the rows, Brain-wide and with no goal', async () => {
+    await standingGrant();
+    const seeds: IndustryNode[] = [];
+    for (const one of SUBJECTS) seeds.push((await seedSubject({ projectId, name: one.name, actorRef: userId })).node);
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN')!;
+    const seed = SUBJECTS.find((one) => one.name === seeds.find((n) => n.id === scan.nodeId)!.name)!;
+    await answer(scan.candidateId, {
+      openings: [{ claim: `Buyers in ${seed.name} pay a published monthly fee for the service.`, url: `https://buyers.example.test/inv/${seq}`, population: seed.name }],
+    });
+    await runIndustryKernel(projectId);
+    // And one opening a person entered by hand: X10 counts it.
+    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening', mechanism: 'SERVICE' as never, currency: 'USD' });
+    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CREATED', actorRef: `person:${userId}`, summary: 'entered by hand' });
+
+    const lines = await inventoryLines({ days: 7 });
+    const text = lines.join('\n');
+    for (let x = 1; x <= 10; x += 1) expect(lines.some((line) => line.startsWith(`X${x} `))).toBe(true);
+    const standingRounds = (await listIndustryRounds(projectId)).filter((one) => one.cashModeId === null).length;
+    expect(text).toMatch(new RegExp(`X1 standing discovery: ${standingRounds} round\\(s\\) opened with no sprint .*SCAN`));
+    expect(text).toMatch(/X1 .* 2 opening\(s\) filed with no sprint/);
+    expect(text).toContain('1 distinct sourced opening(s) from autonomous standing scans, 0 with sourced payer, price and fulfiller');
+    expect(text).toContain(seed.market);
+    expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
+    expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('measures rank correlation exactly', () => {
+    expect(spearman([[1, 1], [2, 2], [3, 3]])).toBeCloseTo(1);
+    expect(spearman([[1, 3], [2, 2], [3, 1]])).toBeCloseTo(-1);
+    expect(spearman([[1, 1], [2, 1]])).toBeNull();
   });
 });
