@@ -1,3 +1,4 @@
+import type { ResearchFragment, ResearchOrchestration } from '../server/domain/types.ts';
 /**
  * A live goal's ideas are judged and launched in each project's turn, not in
  * the order of the Brain-wide backlog.
@@ -16,9 +17,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { freshProject, teardown } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { createGoal } from '../server/repos/russellAuthority.ts';
-import { createProject } from '../server/repos/projects.ts';
-import { createCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
+import { createGoal, listGoals, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { createProject, getProject } from '../server/repos/projects.ts';
+import { createCandidate, getCandidate, recordJudgment } from '../server/repos/russellCandidates.ts';
 import { SLOT_FILL_PER_TICK, GOAL_JUDGMENTS_PER_TICK, nextLaunchable, unjudgedGoalIdeas } from '../server/services/russell/loop.ts';
 
 let userId = '';
@@ -120,6 +121,29 @@ describe('a fresh goal beside an older goal’s backlog', () => {
     expect(await rank(delivery.ref)).toEqual({ objective: true, owned: true, tier: 3 });
     expect(await rank(unrelated.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
     expect(await rank(targeted)).toEqual({ objective: false, owned: true, tier: 3 });
+    const { compileMission } = await import('../server/services/russell/compiler.ts');
+    const project = (await getProject(objective.projectId))!;
+    const compile = async (candidateId: string) => compileMission({
+      candidate: (await getCandidate(candidateId))!,
+      project,
+      archive: { claimsConsidered: 0, contradicting: [] },
+    });
+    const compiled = await compile(delivery.ref);
+    expect(compiled).toMatchObject({ ok: true, mission: { envelopeId: 'RUSSELL_OBJECTIVE_EVIDENCE_V1' } });
+    if (!compiled.ok) throw new Error(compiled.reason);
+    const { envelopeAvailable, getApprovalEnvelope, planFitsEnvelope } = await import('../server/services/research/approvalEnvelope.ts');
+    const envelope = getApprovalEnvelope(compiled.mission.envelopeId)!;
+    const orchestration = { assignment: compiled.mission.spec.assignment } as ResearchOrchestration;
+    const fragments = compiled.mission.fragments as unknown as ResearchFragment[];
+    expect(planFitsEnvelope({ envelope, orchestration, fragments })).toMatchObject({ fits: true });
+    expect(await envelopeAvailable({ envelope, projectId: project.id, projectSlug: project.slug, orchestrationId: 'unlinked' }))
+      .toMatchObject({ available: false });
+    expect(planFitsEnvelope({
+      envelope, orchestration,
+      fragments: [{ ...fragments[0]!, question: 'Contact the provider to ask for private records.' }],
+    })).toMatchObject({ fits: false });
+    expect(await compile(unrelated.ref)).toMatchObject({ ok: false });
+
     const queue = (await unjudgedGoalIdeas(GOAL_JUDGMENTS_PER_TICK)).map(({ id }) => id);
     expect(queue).toContain(delivery.ref);
     expect(queue).not.toContain(unrelated.ref);
@@ -127,11 +151,35 @@ describe('a fresh goal beside an older goal’s backlog', () => {
       await recordJudgment({ candidateId, state: 'QUEUED', priority: 'WORTH_DOING', reason: 'test', judgment: { missionSpec: { projectId: objective.projectId, objective: question.question } } });
     }
     expect((await nextLaunchable(2))[0]).toMatchObject({ candidateId: delivery.ref, fitsFreeSlot: true });
+    const { createLayer } = await import('../server/repos/layers.ts');
+    const { launch } = await import('../server/services/russell/launch.ts');
+    const layer = await createLayer({ projectId: project.id, name: 'Planning evidence', orderIndex: 0 });
+    const launched = await launch({
+      ...compiled.mission.spec,
+      projectId: project.id,
+      layerId: layer.id,
+      candidateId: delivery.ref,
+      envelopeId: envelope.id,
+      plan: compiled.mission.fragments,
+      visibility: 'SHARED',
+      authorizedBy: userId,
+      startedBy: { kind: 'BRAIN', id: 'BRAIN' },
+    });
+    expect(launched, launched.reason).toMatchObject({ ok: true, mission: { orchestrationId: expect.any(String) } });
+    expect(await envelopeAvailable({
+      envelope, projectId: project.id, projectSlug: project.slug, orchestrationId: launched.mission!.orchestrationId!,
+    })).toMatchObject({ available: true });
+
     await getDb().run("UPDATE cash_needs SET state = 'WITHDRAWN' WHERE candidate_id = ?", [delivery.ref]);
     expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
     await getDb().run("UPDATE cash_needs SET state = 'OPEN' WHERE candidate_id = ?", [delivery.ref]);
     await getDb().run('UPDATE workstreams SET paused_at = ? WHERE id = ?', [hoursAgo(1), objective.goalId]);
     expect(await rank(delivery.ref)).toEqual({ objective: false, owned: false, tier: GOAL_TIER_NONE });
+    expect(await compile(delivery.ref)).toMatchObject({ ok: false });
+    await getDb().run('UPDATE workstreams SET paused_at = NULL WHERE id = ?', [objective.goalId]);
+    const [grant] = await listGoals(objective.projectId);
+    expect(await revokeGoal({ goalId: grant!.id, actorUserId: userId, reason: 'End the test research grant' })).toBe(true);
+    expect(await compile(delivery.ref)).toMatchObject({ ok: false });
   });
 
   it('gets a launch in the first tick’s fill though the older goal’s ideas rank higher', async () => {

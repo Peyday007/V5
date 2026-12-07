@@ -1,15 +1,52 @@
+/**
+ * GB2: an independent commercial opportunity discovery engine.
+ *
+ * Owner, 2026-12-05: "GB2 must independently explore the commercial world,
+ * discover where money can be made, investigate opportunities, verify their
+ * value, and progressively deepen its discoveries. It must operate
+ * independently of cash goals and GB1's planning process."
+ *
+ * - With no goal and no sprint, the standing tick opens opening searches
+ *   (SCAN) under the standing research grant, worded neutrally, and files what
+ *   they find with no sprint (migration 171).
+ * - A subject whose search paid off or left a gap is deepened first, and a gap
+ *   round's next question carries what was left unresolved.
+ * - Higher-yield subjects are asked first (`yieldBalance`), ahead of new ground.
+ * - A goal round whose idea is queued behind the launch backlog is not retired.
+ * - The market a subject names reaches its question and the §124 fact read.
+ * - `goals inventory` prints X1–X10 from the rows.
+ *
+ * Three industries in three markets: Germany, Texas, Kenya.
+ */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
-import { createGoal } from '../server/repos/russellAuthority.ts';
+import { getProject } from '../server/repos/projects.ts';
+import { compileMission } from '../server/services/russell/compiler.ts';
+import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
+import { listIndustryRounds } from '../server/repos/industry.ts';
+import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
+import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createRequirements } from '../server/repos/reconciliation.ts';
+import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { seedSubject } from '../server/services/industry/seed.ts';
+import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
+import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
+import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
-import type { KnowledgeFactRow } from '../server/domain/types.ts';
+import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
+import { inventoryLines, spearman } from '../scripts/goalsCli.ts';
+import type { IndustryNode, KnowledgeFactRow } from '../server/domain/types.ts';
 
 let projectId = '';
 let userId = '';
+let seq = 0;
 
 beforeEach(async () => {
   const fixture = await freshProject();
@@ -22,11 +59,238 @@ beforeEach(async () => {
   userId = user.id;
 });
 
+async function standingGrant(): Promise<string> {
+  const goal = await createGoal({
+    projectId,
+    ownerUserId: userId,
+    createdByUserId: userId,
+    name: 'Standing research',
+    allowedWork: ['RESEARCH'],
+    maxMissions: 0,
+    maxFragments: 0,
+    maxConcurrent: 8,
+    maxProbes: 0,
+    workPolicy: 'UNCAPPED',
+  });
+  return goal.id;
+}
+
 const SUBJECTS = [
   { name: 'Commercial laundry services in Germany', market: 'DE' },
   { name: 'Dental laboratories in Texas', market: 'US-48' },
   { name: 'Cold-chain logistics in Kenya', market: 'KE' },
 ] as const;
+
+/**
+ * Answer a round's idea as research would: a mission DONE on a packet, with
+ * signalled, accepted claims and, optionally, mandatory requirements nothing
+ * covered.
+ */
+async function answer(
+  candidateId: string,
+  input: { openings?: { claim: string; url: string; population: string }[]; unresolved?: string[] } = {},
+): Promise<string> {
+  seq += 1;
+  const layer = (await listLayers(projectId))[0]!;
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'p' });
+  const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 't', assignment: 'a', provider: 'WORKER', autoApprove: false });
+  const [fragment] = await createFragments([
+    {
+      orchestrationId: orchestration.id,
+      projectId,
+      layerId: layer.id,
+      fragmentIndex: 0,
+      fragmentKey: 'k',
+      question: 'q',
+      geography: 'anywhere',
+      requiredEvidence: [{ id: 'demand_pattern', description: 'd', necessity: 'REQUIRED', minSources: 1 }],
+      acceptableSourceTypes: ['primary'],
+      excludedSourceTypes: [],
+      completionCriteria: ['c'],
+      dependsOn: [],
+      minIndependentSources: 1,
+    } as never,
+  ]);
+  if (input.openings?.length) {
+    await insertClaims(
+      input.openings.map((one, index) => ({
+        orchestrationId: orchestration.id,
+        fragmentId: fragment!.id,
+        passId: null,
+        passKey: 'TARGETED',
+        claim: one.claim,
+        sourceUrl: one.url,
+        sourceTitle: 'A buyer page',
+        sourcePublisher: 'A publisher',
+        sourceDate: new Date().toISOString().slice(0, 10),
+        evidenceExcerpt: one.claim,
+        evidenceLocator: 'the page',
+        evidenceLane: 'demand_pattern',
+        retrievedAt: new Date().toISOString(),
+        confidence: 0.9,
+        validationState: 'SOURCED',
+        validationDetail: null,
+        sourced: true,
+        accepted: true,
+        claimType: 'SOURCED_FACT',
+        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+        population: one.population,
+        contentHash: `${seq}-${index}`.padStart(64, 'g'),
+      })) as never,
+    );
+  }
+  if (input.unresolved?.length) {
+    await createRequirements(
+      input.unresolved.map((statement, index) => ({
+        orchestrationId: orchestration.id,
+        projectId,
+        layerId: layer.id,
+        requirementKey: `req-${seq}-${index}`,
+        ordinal: index,
+        statement,
+        necessity: 'MANDATORY',
+        kind: 'RESEARCH',
+      })),
+    );
+  }
+  const { mission } = await launchMission({
+    projectId,
+    visibility: 'SHARED',
+    objective: 'o',
+    whyNow: 'w',
+    idempotencyKey: `gb2-${candidateId}-${seq}`,
+    candidateId,
+    attempt: 1,
+  });
+  await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+  // The fragment's own verdict, as the gate records it: only an ACCEPTED (or BLOCKED) fragment's claims are harvested.
+  await getDb().run("UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?", [fragment!.id]);
+  await getDb().run("UPDATE russell_missions SET state = 'DONE' WHERE id = ?", [mission.id]);
+  return orchestration.id;
+}
+
+describe('standing discovery with no goal and no sprint', () => {
+  it('opens SCAN rounds under the standing grant, worded neutrally with the market each subject names, and files their openings with no sprint', async () => {
+    const grantId = await standingGrant();
+    const seeds = [];
+    for (const one of SUBJECTS) seeds.push({ ...one, node: (await seedSubject({ projectId, name: one.name, actorRef: userId })).node });
+    expect(STANDING_PURPOSES).toContain('SCAN');
+    expect(await getCashMode(projectId)).toBeNull();
+
+    const first = await runIndustryKernel(projectId);
+    expect(first.failures ?? []).toEqual([]);
+    expect(first.basis).toBe('STANDING');
+    const scans = first.opened.filter((one) => one.purpose === 'SCAN');
+    expect(scans.length).toBeGreaterThanOrEqual(2);
+    for (const scan of scans) {
+      const seed = seeds.find((one) => one.node.id === scan.nodeId)!;
+      // Neutral: where money is made, through any mechanism and in any market; no goal, target or sprint.
+      expect(scan.question).toContain(STANDING_SCAN_LINE);
+      expect(scan.question).not.toContain('short cash sprint');
+      // The market the subject's own words name reaches the question.
+      expect(scan.question).toContain(`(${seed.market})`);
+    }
+    for (const round of await listIndustryRounds(projectId)) expect(round.cashModeId).toBeNull();
+
+    const project = (await getProject(projectId))!;
+    for (const scan of scans) {
+      const candidate = (await getCandidate(scan.candidateId))!;
+      const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+      expect(compiled, scan.question).toMatchObject({ ok: true, mission: { envelopeId: 'RUSSELL_CASH_DISCOVERY_V1' } });
+    }
+
+    // Research answers the first scan with two openings; the next standing tick files them with no sprint.
+    const scan = scans[0]!;
+    const seed = seeds.find((one) => one.node.id === scan.nodeId)!;
+    await answer(scan.candidateId, {
+      openings: [
+        { claim: `Hotels in ${seed.name} pay 1.10 EUR per kg for outsourced linen, re-tendered every year.`, url: `https://buyers.example.test/${seq}/linen`, population: seed.name },
+        { claim: `Care homes in ${seed.name} contract weekly laundry at 900 EUR a month.`, url: `https://buyers.example.test/${seq}/care`, population: seed.name },
+      ],
+    });
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    expect(second.harvested).toBe(2);
+    const filed = await listOpportunities({ projectId });
+    expect(filed).toHaveLength(2);
+    for (const one of filed) {
+      expect(one.cashModeId).toBeNull();
+      expect(one.ownerUserId).toBe(userId);
+      expect(one.industryNodeId).toBe(seed.node.id);
+    }
+    // The round settled on what it filed.
+    expect(await revokeGoal({ goalId: grantId, actorUserId: userId, reason: 'End standing research' })).toBe(true);
+    const pending = (await getCandidate(scans[1]!.candidateId))!;
+    expect(await compileMission({ candidate: pending, project, archive: { claimsConsidered: 0, contradicting: [] } }))
+      .toMatchObject({ ok: false });
+
+    const settled = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
+    expect(settled.state).toBe('HARVESTED');
+    expect(settled.found).toBe(2);
+    // It paid off, so the subject is deepened at once: its next mechanism, before new ground.
+    const deeper = second.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN');
+    expect(deeper).toBeDefined();
+    expect(deeper!.bucketId).not.toBe(scan.bucketId);
+    expect(deeper!.why).toMatch(/deepened before new ground/);
+  });
+
+  it('files nothing with neither a sprint row nor a live standing grant', async () => {
+    const { harvest } = await import('../server/services/cash/discovery.ts');
+    expect(await harvest({ projectId })).toEqual([]);
+  });
+});
+
+describe('progressive deepening', () => {
+  it('gives a subject whose round left gaps a round 2 whose question carries them', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[2].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN' && one.nodeId === seed.node.id)!;
+    expect(scan).toBeDefined();
+    expect(scan.round).toBe(1);
+    const gaps = [
+      'Which pharmaceutical distributors in Kenya pay for third-party cold storage, and at what published rate per pallet?',
+      'Who performs last-mile refrigerated delivery for them today?',
+    ];
+    await answer(scan.candidateId, { unresolved: gaps });
+
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    const closed = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
+    expect(closed.state).toBe('HARVESTED');
+    expect(closed.found).toBe(0);
+    const round2 = second.opened.find((one) => one.nodeId === seed.node.id && one.bucketId === scan.bucketId);
+    expect(round2).toBeDefined();
+    expect(round2!.round).toBe(2);
+    for (const gap of gaps) expect(round2!.question).toContain(gap);
+    expect(round2!.question).toContain('(KE)');
+    // The idea Russell launches carries the same words.
+    const candidate = (await getCandidate(round2!.candidateId))!;
+    expect(candidate.statement).toContain(gaps[0]);
+    const project = (await getProject(projectId))!;
+    const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) throw new Error(compiled.reason);
+    for (const gap of gaps) expect(compiled.mission.spec.assignment).toContain(gap);
+    const deepening = async () => (await inventoryLines()).find((line) => line.startsWith('X3 '));
+    expect(await deepening()).toMatch(/had a round 2 or later opened .* 0 standing follow-up scan\(s\) harvested in the window, 0 yielding an opening/);
+    await answer(round2!.candidateId, { unresolved: gaps });
+    await runIndustryKernel(projectId);
+    expect(await deepening()).toContain('1 standing follow-up scan(s) harvested in the window, 0 yielding an opening');
+  });
+
+  it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
+    expect(carriedGaps(1, ['g'])).toEqual(['g']);
+    expect(carriedGaps(MAX_GAP_ROUNDS, ['g'])).toEqual([]);
+    expect(deepens({ state: 'HARVESTED', found: 0 }, ['g'])).toBe(true);
+    expect(deepens({ state: 'HARVESTED', found: 3 })).toBe(true);
+    expect(deepens({ state: 'HARVESTED', found: 0 })).toBe(false);
+    expect(deepens({ state: 'ABANDONED', found: 0 }, ['g'])).toBe(false);
+    expect(carriedGapsSentence([])).toBe('');
+    expect(carriedGapsSentence(['Who pays?'])).toContain('(1) Who pays?');
+  });
+});
+
 const T0 = '2026-11-01T00:00:00.000Z';
 
 describe('the market a subject names reaches the question and the fact read', () => {
@@ -39,6 +303,14 @@ describe('the market a subject names reaches the question and the fact read', ()
     expect(marketCodeIn('Solar installers in New Mexico')).toBe('US-35');
     expect(marketCodeIn('Commercial cleaning')).toBeNull();
     expect(marketCodeIn('Exporters between Germany and Kenya')).toBeNull();
+  });
+
+  it('puts the market, or every market, into a scan question', () => {
+    const bucket = SEARCH_BUCKETS[0]!;
+    const named = scanQuestion({ bucket, path: [SUBJECTS[0].name], objective: null, round: 1, foundSoFar: 0, market: { code: 'DE', label: 'Germany' } });
+    expect(named).toContain('Germany (DE)');
+    const open = scanQuestion({ bucket, path: ['Commercial cleaning'], objective: null, round: 1, foundSoFar: 0 });
+    expect(open).toContain('any country or region');
   });
 
   it('reads a state\'s own figures when Brain holds them, the nation\'s otherwise, and never another country\'s', () => {
@@ -55,6 +327,8 @@ describe('the market a subject names reaches the question and the fact read', ()
     expect(buyersOf('621', titles, [fact('US', 130_000)])[0]?.establishments).toBe(130_000);
   });
 });
+
+// A goal round queued behind the launch backlog is not retired.
 
 describe('a queued round is not retired while the backlog holds it', () => {
   it('keeps the QUEUED idea\'s round OPEN past six hours and still retires one never judged', async () => {
@@ -89,5 +363,43 @@ describe('a queued round is not retired while the backlog holds it', () => {
     expect(after.find((r) => r.id === queued!.id)!.state).toBe('OPEN');
     expect((await getCandidate(queued!.candidateId))!.state).toBe('QUEUED');
     expect(after.find((r) => r.id === unjudged!.id)!.state).toBe('ABANDONED');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Measurement through operation.
+
+describe('goals inventory', () => {
+  it('prints X1–X10 from the rows, Brain-wide and with no goal', async () => {
+    await standingGrant();
+    const seeds: IndustryNode[] = [];
+    for (const one of SUBJECTS) seeds.push((await seedSubject({ projectId, name: one.name, actorRef: userId })).node);
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN')!;
+    const seed = SUBJECTS.find((one) => one.name === seeds.find((n) => n.id === scan.nodeId)!.name)!;
+    await answer(scan.candidateId, {
+      openings: [{ claim: `Buyers in ${seed.name} pay a published monthly fee for the service.`, url: `https://buyers.example.test/inv/${seq}`, population: seed.name }],
+    });
+    await runIndustryKernel(projectId);
+    // And one opening a person entered by hand: X10 counts it.
+    const byHand = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'A hand-entered opening', mechanism: 'SERVICE' as never, currency: 'USD' });
+    await recordCashEvent({ projectId, opportunityId: byHand.id, kind: 'CASH_OPPORTUNITY_CREATED', actorRef: `person:${userId}`, summary: 'entered by hand' });
+
+    const lines = await inventoryLines({ days: 7 });
+    const text = lines.join('\n');
+    for (let x = 1; x <= 10; x += 1) expect(lines.some((line) => line.startsWith(`X${x} `))).toBe(true);
+    const standingRounds = (await listIndustryRounds(projectId)).filter((one) => one.cashModeId === null).length;
+    expect(text).toMatch(new RegExp(`X1 standing discovery: ${standingRounds} round\\(s\\) opened with no sprint .*SCAN`));
+    expect(text).toMatch(/X1 .* 2 opening\(s\) filed with no sprint/);
+    expect(text).toContain('1 distinct sourced opening(s) from autonomous standing scans, 0 with sourced payer, price and fulfiller');
+    expect(text).toContain(seed.market);
+    expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
+    expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('measures rank correlation exactly', () => {
+    expect(spearman([[1, 1], [2, 2], [3, 3]])).toBeCloseTo(1);
+    expect(spearman([[1, 3], [2, 2], [3, 1]])).toBeCloseTo(-1);
+    expect(spearman([[1, 1], [2, 1]])).toBeNull();
   });
 });

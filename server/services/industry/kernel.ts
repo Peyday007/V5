@@ -25,9 +25,10 @@
  * - **STANDING** — no active sprint, and a live standing research grant other
  *   than the sprint's own (§80's grant shape). Its rounds are filed with no
  *   sprint (`cash_mode_id` NULL, migration 150), carry the neutral standing
- *   context line, and ask only the structural questions (BOOTSTRAP and MAP):
- *   an opening search files openings into a sprint's portfolio, and there is
- *   none. Revoking or letting that grant expire is what stops it. The sprint's
+ *   context line, and ask the structural questions and the opening search
+ *   (`STANDING_PURPOSES`, GB2): what a standing search finds is filed with no
+ *   sprint (migration 171) by the `harvest` this pass runs where the project
+ *   holds no sprint row. Revoking or letting that grant expire is what stops it. The sprint's
  *   own grant never counts here, because a person winding the sprint down has
  *   said to stop the discovery that grant carried. It runs only in a project
  *   that already holds economic work — a sprint row, a map, or a live money
@@ -57,6 +58,9 @@ import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
 import { discoveryAllowed } from '../cash/lifecycle.ts';
+import { harvest, SEARCH_BUCKETS } from '../cash/discovery.ts';
+import { yieldBalance } from '../cash/discoveryYield.ts';
+import { carriedGaps, deepens } from '../../domain/discoveryDeepening.ts';
 import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
@@ -95,6 +99,8 @@ export interface KernelPass {
   payersMapped?: number;
   /** Arrangements the standing library pass stored or refreshed this pass, with no goal behind them. */
   libraryStored?: number;
+  /** Openings this pass's own `harvest` filed with no sprint row (GB2); runDiscovery harvests a sprint's. */
+  harvested?: number;
 }
 
 export type KernelBasis = 'SPRINT' | 'STANDING';
@@ -115,8 +121,15 @@ export interface KernelAuthority {
   reason: string;
 }
 
-/** The structural questions: all the standing authority asks. */
-export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP']);
+/**
+ * What the standing authority asks: the structural questions, and — since GB2
+ * (2026-12-05) — the opening search. Discovery is the Brain's, not a sprint's
+ * (§34): a standing SCAN is worded neutrally (where money is made in the
+ * subject, through any mechanism and in any market), and `harvest` files what
+ * it finds with no sprint. CAPITAL stays the sprint's: it decomposes an opening
+ * a sprint already holds.
+ */
+export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP', 'SCAN']);
 
 const NOTHING_ABSORBED: Absorbed = { nodes: [], constraints: [], capital: [], settled: [], refused: [] };
 
@@ -239,6 +252,22 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
    * A finding that will not absorb must not stop the map growing (2026-11-02).
    */
   const failures: string[] = [];
+  /*
+   * File what the standing opening searches found (GB2). A project with a
+   * sprint row is harvested by `runDiscovery`; one with none never reached
+   * `harvest`, so a standing SCAN's openings would have been asked and never
+   * filed. Here, before absorbing, for the same reason absorbing comes first:
+   * a round settles on the openings filed from it. `harvest` itself refuses
+   * with no sprint row and no live standing grant.
+   */
+  let harvested = 0;
+  if (!mode) {
+    try {
+      harvested = (await harvest({ projectId, limit: 10 })).length;
+    } catch (error) {
+      failures.push(`harvest: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   let absorbed: Absorbed;
   try {
     absorbed = await absorb({ projectId });
@@ -312,11 +341,12 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
       backfilled,
       payersMapped,
       libraryStored,
+      harvested,
     };
   }
   if (authority.basis === 'STANDING') {
     if (!mode && counts.nodes === 0 && !(await holdsMoneyGoal(projectId))) {
-      return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored };
+      return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored, harvested };
     }
     if (databasePressure().state === 'SHEDDING') {
       return {
@@ -335,7 +365,8 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
         failures,
         backfilled,
         payersMapped,
-      libraryStored,
+        libraryStored,
+        harvested,
       };
     }
   }
@@ -389,6 +420,7 @@ export async function runIndustryKernel(projectId: string): Promise<KernelPass> 
     backfilled,
     payersMapped,
     libraryStored,
+    harvested,
   };
 }
 
@@ -458,7 +490,62 @@ export async function subjectSignals(snapshot: GraphSnapshot): Promise<SubjectSi
   } catch {
     /* no goal signal */
   }
-  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot) };
+  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot), ...(await deepeningSignals(snapshot)) };
+}
+
+/** Opening states past a bare signal: the card is complete or better, so somebody's payment is evidenced. */
+const USEFUL_OPENING_STATES = new Set(['EVIDENCE_CARD', 'READY', 'EXECUTING', 'DELIVERING', 'COLLECTED']);
+
+/**
+ * GB2 deepening, read beside the snapshot: per subject, its last settled
+ * opening search, whether it deepens (`deepens`: finished and filed something,
+ * or left a mandatory requirement unresolved, `roundGaps`), and what its
+ * searches yielded, ranked through `yieldBalance` exactly as a goal's ways of
+ * looking are. A failure reads as nothing to deepen — never as a favourable signal.
+ */
+export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<SubjectSignals, 'deepen' | 'yields'>> {
+  try {
+    const listed = new Set(SEARCH_BUCKETS.map((one) => one.id));
+    const last = new Map<string, (typeof snapshot.rounds)[number]>();
+    for (const round of snapshot.rounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId || !round.bucketId || !listed.has(round.bucketId) || round.state === 'OPEN') continue;
+      const held = last.get(round.nodeId);
+      const at = (one: typeof round) => one.harvestedAt ?? one.openedAt;
+      if (!held || at(round) > at(held)) last.set(round.nodeId, round);
+    }
+    const harvested = [...last.values()].filter((one) => one.state === 'HARVESTED');
+    const { roundGaps } = await import('../research/goalContinuation.ts');
+    const gaps = await roundGaps(harvested.sort((a, b) => (b.harvestedAt ?? '').localeCompare(a.harvestedAt ?? '')).map((one) => one.candidateId));
+    const deepen = new Map<string, { bucketId: string; gaps: readonly string[] }>();
+    for (const [nodeId, round] of last) {
+      const left = carriedGaps(round.round, gaps.get(round.candidateId) ?? []);
+      if (deepens(round, left)) deepen.set(nodeId, { bucketId: round.bucketId!, gaps: left });
+    }
+    // What each subject's searches yielded, as `discoveryYield` rows keyed by subject, through `yieldBalance`.
+    const rows = new Map<string, { key: string; rounds: number; failedRounds: number; fragments: number; openings: number; useful: number; qualified: number; duplicates: number }>();
+    for (const round of snapshot.rounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId) continue;
+      const row = rows.get(round.nodeId) ?? { key: round.nodeId, rounds: 0, failedRounds: 0, fragments: 0, openings: 0, useful: 0, qualified: 0, duplicates: 0 };
+      row.rounds += 1;
+      if (round.state === 'ABANDONED') row.failedRounds += 1;
+      rows.set(round.nodeId, row);
+    }
+    for (const opening of snapshot.opportunities) {
+      const row = opening.industryNodeId ? rows.get(opening.industryNodeId) : undefined;
+      if (!row) continue;
+      if (opening.duplicateOfId) row.duplicates += 1;
+      else {
+        row.openings += 1;
+        if (USEFUL_OPENING_STATES.has(opening.state)) row.useful += 1;
+      }
+    }
+    const balance = yieldBalance({ byMethod: [...rows.values()], bySource: [] });
+    const exploit = new Set(balance.exploit);
+    const yields = new Map([...rows.values()].map((row) => [row.key, { openings: row.openings, useful: row.useful, exploit: exploit.has(row.key) }]));
+    return { deepen, yields };
+  } catch {
+    return {};
+  }
 }
 
 /**

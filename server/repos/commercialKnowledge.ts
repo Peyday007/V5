@@ -358,8 +358,11 @@ export async function recordContradiction(row: Omit<KnowledgeContradictionRow, '
   return (result.changes ?? 0) > 0;
 }
 
-export async function contradictionCounts(): Promise<Record<string, number>> {
-  const rows = await getDb().all<{ resolution: string; n: number | string }>('SELECT resolution, COUNT(*) AS n FROM knowledge_contradictions GROUP BY resolution');
+export async function contradictionCounts(since?: string): Promise<Record<string, number>> {
+  const rows = await getDb().all<{ resolution: string; n: number | string }>(
+    `SELECT resolution, COUNT(*) AS n FROM knowledge_contradictions ${since ? 'WHERE created_at >= ?' : ''} GROUP BY resolution`,
+    since ? [since] : [],
+  );
   return Object.fromEntries(rows.map((r) => [r.resolution, Number(r.n)]));
 }
 

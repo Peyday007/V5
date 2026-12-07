@@ -1074,7 +1074,32 @@ const CASH_SOURCE_RULE =
 const CASH_FORBIDDEN_ACTIONS =
   /\b(purchase|paid api|api key|subscription fee|subscribe to|pay for access|paywall bypass|buy (?:the |a |an )?(?:list|data|access|leads)|telephone call|phone call|call the|cold call|email the|write to the|contact the|reach out to|message the|dm the|submit a (?:request|bid|proposal|application) to|file a (?:complaint|request|petition)|register with|apply for a|sign up (?:for|with)|place an? (?:ad|advert|order|bid)|run an? (?:ad|advert|campaign)|post to|publish (?:a|our|the report|this report|a listing)|list (?:it |the item )?for sale|negotiate with|agree terms with|commit (?:funds|money)|make a payment|send payment|hire|engage a contractor)\b/i;
 
+export const OBJECTIVE_EVIDENCE_ENVELOPE_ID = 'RUSSELL_OBJECTIVE_EVIDENCE_V1';
+
+const OBJECTIVE_EVIDENCE_ASSIGNMENT_TEMPLATE = `Assess the evidence for this planning assumption:
+
+{QUESTION}
+
+Scope: {JURISDICTION}. Preserve the timeframe, population and other limits named in the question.
+
+Read published sources only. For each finding provide the source URL, publisher, date and an exact supporting quotation. Distinguish what the source establishes from what remains an inference. Trace repeated accounts to their original source and count that source once. If the available evidence cannot resolve the assumption, record it as unresolved and identify the sources examined.
+
+Do no work beyond reading public material. No purchases, credentials for private sources, outreach, submissions, publication or external commitments are authorized.`;
+
 export const APPROVAL_ENVELOPES: Readonly<Record<string, ApprovalEnvelope>> = Object.freeze({
+  [OBJECTIVE_EVIDENCE_ENVELOPE_ID]: Object.freeze({
+    id: OBJECTIVE_EVIDENCE_ENVELOPE_ID,
+    authorization: 'An active standing research grant permits bounded read-only evidence gathering for an open assumption of a live planning objective in its project.',
+    assignmentTemplate: OBJECTIVE_EVIDENCE_ASSIGNMENT_TEMPLATE,
+    jurisdiction: 'the scope stated in the question',
+    maxFragments: 1,
+    geography: /\S/,
+    forbiddenScope: /(?!)/,
+    allowedSourceTypes: CASH_SOURCE_TYPES,
+    sourceRule: CASH_SOURCE_RULE,
+    forbiddenActions: CASH_FORBIDDEN_ACTIONS,
+    minIndependentSourcesFloor: 1,
+  } satisfies ApprovalEnvelope),
   /**
    * The standing authorization Russell's compiled missions run under.
    *
@@ -1945,6 +1970,20 @@ export async function envelopeAvailable(input: {
         `"${input.projectSlug}". An acceptance authorization must not approve a plan in a ` +
         'project holding real research, however exactly the assignment matches.',
     );
+  }
+
+  if (input.envelope.id === OBJECTIVE_EVIDENCE_ENVELOPE_ID) {
+    const { getMissionByOrchestration } = await import('../../repos/russellMissions.ts');
+    const { isLiveObjectiveQuestion } = await import('../goals/goalWork.ts');
+    const { liveStandingGrant } = await import('../cash/lifecycle.ts');
+    const mission = await getMissionByOrchestration(input.orchestrationId);
+    if (
+      mission?.projectId !== input.projectId || !mission.candidateId ||
+      !(await isLiveObjectiveQuestion(input.projectId, mission.candidateId)) ||
+      !(await liveStandingGrant(input.projectId))
+    ) {
+      reasons.push('This packet is not attached to a live objective evidence question with standing research authority in this project.');
+    }
   }
 
   if (input.envelope.oneUse) {

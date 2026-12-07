@@ -40,6 +40,7 @@ import type { EvidenceLane } from '../../domain/types.ts';
 
 export type CompilerProfileId =
   | 'PUBLIC_RECORDS'
+  | 'OBJECTIVE_EVIDENCE'
   | 'MARKET_DISCOVERY'
   | 'GOAL_MECHANISM'
   | 'GOAL_PRICE'
@@ -2330,7 +2331,35 @@ const PUZZLE_TERMS: CompilerProfile = {
   ],
 };
 
+const OBJECTIVE_EVIDENCE: CompilerProfile = {
+  id: 'OBJECTIVE_EVIDENCE',
+  fragmentKey: 'objective-evidence',
+  multipleJurisdictions: 'DESCRIBE',
+  launchOrdinal: 150,
+  proposedSources: [
+    'official published guidance, records or statistics',
+    'a standards body specification',
+    'a journal publication reporting original evidence',
+    'the responsible organisation’s own published policy, terms or documentation',
+  ],
+  excludedSources: ['a private source', 'an unattributed restatement', 'a forecast presented as a finding'],
+  lanes: [{
+    id: 'objective_evidence',
+    description: 'Quote a published observation that bears directly on the specified assumption, with its source and scope.',
+    evidenceKind: 'SPECIFIC_INSTANCE',
+    necessity: 'REQUIRED',
+  }],
+  expectedClaimTypes: ['SOURCED_FACT', 'NEGATIVE_EXISTENCE'],
+  failureConditions: ['No published source answers the assumption within the stated scope. Record the gap and searches made.'],
+  objective: ({ question, scope }) => `Establish what published evidence supports or refutes this planning assumption within ${scope}: ${question}`,
+  completionCriteria: (scope) => [
+    `State the result within ${scope}, with source URL, publisher, date and the supporting quotation.`,
+    'Identify evidence that disagrees and state the exact uncertainty the sources leave.',
+  ],
+};
+
 const BY_ENVELOPE: Readonly<Record<string, CompilerProfile>> = Object.freeze({
+  RUSSELL_OBJECTIVE_EVIDENCE_V1: OBJECTIVE_EVIDENCE,
   RUSSELL_PUBLIC_RECORDS_V1: PUBLIC_RECORDS,
   RUSSELL_STATE_LICENSING_V1: PUBLIC_RECORDS,
   STEP10_MICHIGAN_LICENSING_V1: PUBLIC_RECORDS,

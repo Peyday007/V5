@@ -7567,7 +7567,8 @@ export type OpportunityValidationState = (typeof OPPORTUNITY_VALIDATION_STATES)[
 export interface CashOpportunityRow {
   id: string;
   project_id: string;
-  cash_mode_id: string;
+  /** NULL for an opening the standing discovery filed under no sprint (migration 171). */
+  cash_mode_id: string | null;
   owner_user_id: string;
   title: string;
   mechanism: string;
@@ -7652,7 +7653,11 @@ export interface CashOpportunityRow {
 export interface CashOpportunity {
   id: string;
   projectId: string;
-  cashModeId: string;
+  /**
+   * The sprint it was found under, or null when the standing discovery found it
+   * under a standing research grant with no sprint (§34: discovery is shared).
+   */
+  cashModeId: string | null;
   ownerUserId: string;
   title: string;
   mechanism: CashMechanism;
