@@ -370,7 +370,7 @@ async function researchSlotRows(now: Date): Promise<{
     capacity += one.slots.cap;
   }
   const startable =
-    free > 0 ? (await nextLaunchable(free)).filter((entry) => entry.fitsFreeSlot).length : 0;
+    free > 0 ? (await nextLaunchable(free, projects)).filter((entry) => entry.fitsFreeSlot).length : 0;
   return { waiting, running, capacity, startable, atCeiling, ungoverned };
 }
 
