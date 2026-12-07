@@ -1485,8 +1485,16 @@ export function pullReturned(l, { force = false } = {}) {
     return null;
   }
   if (l.trial.returned?.claimId === newest.id) return null;
+  const ownerDigests = new Set(l.ownerDigests ?? []);
+  const knownTurns = (Array.isArray(newest.owner) ? newest.owner : [])
+    .filter((m) => typeof m?.text === 'string' && ownerDigests.has(createHash('sha256').update(m.text.trim()).digest('hex')));
   const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
-    .map((f) => ({ requirementId: String(f.requirementId), status: String(f.status), why: short(String(f.why ?? ''), 400) }));
+    .map((f) => {
+      const requirementId = String(f.requirementId);
+      const quote = typeof f.text === 'string' ? f.text.trim() : '';
+      const omission = /^X\d+$/.test(requirementId) && quote.length >= 8 && knownTurns.some((m) => m.text.includes(quote));
+      return { requirementId, status: String(f.status), why: short(String(f.why ?? ''), 400), ...(omission ? { ownerQuote: quote } : {}) };
+    });
   const byId = new Map(l.requirements.map((r) => [r.id, r]));
   l.trial.returned = {
     claimId: newest.id, word: v.word, judgedAt: v.at ?? null, returnedAt: new Date(now).toISOString(),
@@ -1515,7 +1523,7 @@ function correctionPrompt(l, ret) {
     `RETURNED FOR CORRECTION — an independent judge did not accept claim ${ret.claimId} (${ret.word}${ret.judgedAt ? `, ${ret.judgedAt}` : ''}).`,
     ...(ret.firstDivergence ? [`First divergence: ${ret.firstDivergence}`] : []),
     'Each finding is a deficiency to correct, not a point to argue:',
-    ...ret.findings.map((f) => `- ${f.requirementId} ${f.status}: ${f.why}`),
+    ...ret.findings.map((f) => `- ${f.requirementId} ${f.status}: ${f.why}${f.ownerQuote ? `\n  Omitted owner text: ${JSON.stringify(f.ownerQuote)}` : ''}`),
     '',
     continuePrompt(l, null),
   ].join('\n');

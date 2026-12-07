@@ -91,6 +91,35 @@ beforeEach(() => {
 });
 
 describe('the $10K failure: a status check, a scheduled check-in, a stop', () => {
+  it('returns the exact owner quote for an omitted requirement and excludes unbound text', () => {
+    assign(TEN_K);
+    const l = ledger();
+    l.requirements = l.requirements.slice(0, 2);
+    l.status = 'DONE';
+    l.trial = { captured: ['fixture'] };
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(l));
+    const store = path.join(dir, 'trial');
+    env.ENGINEERING_TRIAL_STORE = store;
+    const id = `${SID}-fixture`;
+    const record = path.join(store, 'claims', id);
+    fs.mkdirSync(record, { recursive: true });
+    const claimedAt = new Date().toISOString();
+    fs.writeFileSync(path.join(record, 'claim.json'), JSON.stringify({
+      id, claimedAt, owner: [{ at: claimedAt, text: TEN_K }, { at: claimedAt, text: 'Unbound text must not be quoted.' }],
+    }));
+    fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
+      word: 'REJECT', findings: [
+        { requirementId: 'X1', status: 'NOT_MET', why: 'Missing transaction outcome.', text: 'Start the first transactions the plan names.' },
+        { requirementId: 'X2', status: 'NOT_MET', why: 'Another finding.', text: 'Unbound text must not be quoted.' },
+      ],
+    }));
+    const reply = assign('Resume the existing work.');
+    const returned = JSON.parse(reply.out).hookSpecificOutput.additionalContext;
+    expect(returned).toContain('Omitted owner text: "Start the first transactions the plan names."');
+    expect(returned).not.toContain('Unbound text must not be quoted.');
+    expect(ledger().status).toBe('ACTIVE');
+  });
+
   it('keeps the objective owned: the stop is refused, then WAITING (not DONE), and the next act after the wake re-arms it', () => {
     expect(assign(TEN_K).out).toContain('R3');
     expect(ledger().requirements.map((r: { text: string }) => r.text)).toEqual([
