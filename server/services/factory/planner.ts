@@ -34,6 +34,7 @@
  *     changed and why.
  */
 import { minimumModelClassOf } from '../../domain/engineeringDirector.ts';
+import type { CycleReading } from '../../domain/engineeringCycle.ts';
 import type {
   FactoryChangeRequest,
   FactoryModelClass,
@@ -404,6 +405,84 @@ export function shapeSchedule(units: UnitSpec[]): {
     `The plan runs in ${serialDepth} serial implement-and-integrate round(s); critical path: ` +
     `${units.filter((unit) => onLongest.has(unit.key)).map((unit) => unit.key).join(', ')}.`;
   return { serialDepth, rewrites, warning };
+}
+
+/**
+ * What the planner's schedule is judged on, measured rather than asserted.
+ *
+ * `shapeSchedule` can only shorten a Factory campaign's DEVELOPMENT stage (first
+ * commit → pull request opened, §115), and only when ready units outnumber free
+ * lanes. The forge-wide DEVELOPMENT median mixes every merged pull request, most
+ * of which no Factory planner touched, so it cannot say whether a planner change
+ * moved anything. This reads the Factory campaigns' own share from a stored cycle
+ * reading (`developmentByOrigin`, domain/engineeringCycle.ts) and compares it with
+ * a target in minutes.
+ *
+ *   * MEASURED — at least one Factory campaign's cycle is in the reading;
+ *     `withinTarget` is its median against the target.
+ *   * NOT_MEASURED — none is (no Factory pull request shipped in the window, or
+ *     the reading predates origins, or its pull requests carry no head branch).
+ *     `withinTarget` is null: an absent measurement is never read as a pass or a
+ *     fail (invariant 39), and the forge-wide figure is not substituted for it.
+ */
+export interface PlannerCycleReading {
+  state: 'MEASURED' | 'NOT_MEASURED';
+  targetMinutes: number;
+  /** Factory campaign cycles whose DEVELOPMENT stage was measured. */
+  samples: number;
+  medianMinutes: number | null;
+  p90Minutes: number | null;
+  withinTarget: boolean | null;
+  /** Cycles whose origin the reading could not tell; they are counted for no one. */
+  unattributed: number;
+  /** The forge-wide DEVELOPMENT median, shown beside — never instead of — the Factory share. */
+  allOriginsMedianMinutes: number | null;
+  detail: string;
+}
+
+export function plannerCycleReading(
+  reading: Pick<CycleReading, 'from' | 'to' | 'stages' | 'cycles' | 'developmentByOrigin'>,
+  targetMinutes: number,
+): PlannerCycleReading {
+  const toMinutes = (h: number | null | undefined): number | null =>
+    h === null || h === undefined ? null : Math.round(h * 600) / 10;
+  const byOrigin = reading.developmentByOrigin;
+  const factory = byOrigin?.FACTORY ?? { samples: 0, medianHours: null, p90Hours: null };
+  const unattributed = byOrigin ? byOrigin.UNKNOWN.samples : reading.cycles.length;
+  const allOriginsMedianMinutes = toMinutes(reading.stages.DEVELOPMENT?.medianHours ?? null);
+  const window = `${reading.from}..${reading.to}`;
+  if (factory.samples === 0 || factory.medianHours === null) {
+    return {
+      state: 'NOT_MEASURED',
+      targetMinutes,
+      samples: 0,
+      medianMinutes: null,
+      p90Minutes: null,
+      withinTarget: null,
+      unattributed,
+      allOriginsMedianMinutes,
+      detail:
+        `No Factory campaign cycle was measured in ${window}` +
+        (unattributed > 0 ? ` (${unattributed} cycle(s) carried no head branch to attribute)` : '') +
+        `; the planner's effect on DEVELOPMENT against ${targetMinutes} min is not established by this reading.`,
+    };
+  }
+  const medianMinutes = toMinutes(factory.medianHours)!;
+  const withinTarget = medianMinutes <= targetMinutes;
+  return {
+    state: 'MEASURED',
+    targetMinutes,
+    samples: factory.samples,
+    medianMinutes,
+    p90Minutes: toMinutes(factory.p90Hours),
+    withinTarget,
+    unattributed,
+    allOriginsMedianMinutes,
+    detail:
+      `Factory campaign DEVELOPMENT median ${medianMinutes} min over ${factory.samples} cycle(s) in ${window}, ` +
+      `${withinTarget ? 'within' : 'over'} the ${targetMinutes} min target` +
+      (allOriginsMedianMinutes === null ? '.' : ` (all origins: ${allOriginsMedianMinutes} min).`),
+  };
 }
 
 function asStringArray(value: unknown): string[] {

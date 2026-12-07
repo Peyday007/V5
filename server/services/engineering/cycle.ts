@@ -217,7 +217,10 @@ export async function measureAndRecord(
       propertyKey: CYCLE_PROPERTY,
       status: 'PROVEN',
       source: 'CI',
-      evidenceRef: `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)`,
+      evidenceRef:
+        `forge workflow runs ${window.from}..${window.to}: ${reading.verified} verified cycle(s), ${reading.releases.dispatched} Deploy run(s)` +
+        // The Factory campaigns' share of DEVELOPMENT, which the planner is judged on (plannerCycleReading).
+        `, ${reading.developmentByOrigin?.FACTORY.samples ?? 0} Factory campaign cycle(s)`,
       recordedByType: options.recordedByType ?? 'OPERATOR',
       recordedById: options.recordedById ?? 'shell',
       metadata: { reading, change },
