@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The hook is executable plain JavaScript.
 import { codexHook } from '../.codex/hooks/finish-job.mjs';
 // @ts-expect-error The existing finish ledger is executable plain JavaScript.
-import { codexClaimOwner, hook, unfinishedReport } from '../.claude/hooks/finish-job.mjs';
+import { codexClaimOwner, unfinishedReport } from '../.claude/hooks/finish-job.mjs';
 
 const session = 'codex-test-session';
 const send = (name: string, extra = {}) => codexHook({ hook_event_name: name, session_id: session, ...extra });
@@ -121,12 +121,6 @@ describe('Codex uses the shared finish ledger', () => {
     delete pending.trial.returnPolledAt;
     fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify(pending));
     vi.stubEnv('ENGINEERING_TRIAL_STORE', store);
-    const claudeStop = hook({ hook_event_name: 'Stop', session_id: session });
-    expect(JSON.parse(claudeStop.out)).toMatchObject({
-      decision: 'block', reason: expect.stringContaining('R1 NOT_MET: Verify the deployed revision.'),
-    });
-    expect(hook({ hook_event_name: 'Stop', session_id: session })).toEqual({});
-    fs.writeFileSync(path.join(root, '.claude/finish-job', `${session}.json`), JSON.stringify(pending));
     expect(send('SessionStart', { source: 'resume' }).hookSpecificOutput.additionalContext)
       .toContain('R1 NOT_MET: Verify the deployed revision.');
     expect(ledger().status).toBe('ACTIVE');

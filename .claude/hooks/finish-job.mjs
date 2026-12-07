@@ -2293,12 +2293,6 @@ function subagentStop(e) {
 export function hook(e) {
   const name = e.hook_event_name;
   if (name === 'SubagentStop') return subagentStop(e);
-  if (name === 'Stop') {
-    // Ralph remains responsible for its normal stop loop. Surface a newly returned
-    // correction at top-level Stop even when the local check already said DONE.
-    const correction = returnRejected(e.session_id);
-    return correction ? { out: JSON.stringify({ decision: 'block', reason: correction }) } : {};
-  }
   if (name === 'UserPromptSubmit') {
     const back = returnRejected(e.session_id);
     const ctx = [back, hookUserPrompt(e)].filter(Boolean).join('\n\n');
