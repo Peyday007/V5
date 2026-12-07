@@ -81,6 +81,18 @@ describe('the gate verdict: material requirements fulfilled, on readings the tri
     expect(() => gateVerdict(claim(), [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')], failed, 'j', T0)).toThrow(/FAILED_READING/);
   });
 
+  it('refuses repeated requirement, finding, and reading IDs before deciding a verdict', () => {
+    const c = claim();
+    const findings = [f('R1', 'MET', ['T1']), f('R2', 'MET', ['T2'], 'REPOSITORY')];
+    expect(() => gateVerdict({ ...c, requirements: [...c.requirements, c.requirements[0]!] }, findings, R, 'j', T0))
+      .toThrow(/DUPLICATE_REQUIREMENT/);
+    expect(() => gateVerdict(c, [...findings, f('R1', 'NOT_MET', ['T1'])], R, 'j', T0))
+      .toThrow(/DUPLICATE_FINDING/);
+    expect(() => gateVerdict(c, findings, [...R, { ...R[0]!, ok: false }], 'j', T0))
+      .toThrow(/DUPLICATE_READING/);
+    expect(gateVerdict(c, findings, R, 'j', T0).word).toBe('ACCEPT');
+  });
+
   it('judges an owner instruction the ledger\'s split missed, if it quotes the owner verbatim', () => {
     const c = claim({ owner: [...claim().owner, { at: 'later', text: 'Also deploy it and verify /healthz on production.' }] });
     const x = { ...f('X1', 'NOT_MET', ['T1']), text: 'deploy it and verify /healthz on production' };
