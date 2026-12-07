@@ -58,7 +58,8 @@ import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
 import { discoveryAllowed } from '../cash/lifecycle.ts';
-import { harvest } from '../cash/discovery.ts';
+import { harvest, SEARCH_BUCKETS } from '../cash/discovery.ts';
+import { carriedGaps, deepens } from '../../domain/discoveryDeepening.ts';
 import { CASH_DISCOVERY_AUTHORITY_NAME } from '../cash/discoveryAuthority.ts';
 import { RESEARCH_WORK_CLASS } from '../russell/launch.ts';
 import {
@@ -488,7 +489,32 @@ export async function subjectSignals(snapshot: GraphSnapshot): Promise<SubjectSi
   } catch {
     /* no goal signal */
   }
-  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot) };
+  return { goalsReaching, goalReachedAt, unpriced: await unpricedBySubject(snapshot), ...(await deepeningSignals(snapshot)) };
+}
+
+/** Read each subject's last settled scan and the evidence its packet left unresolved. */
+export async function deepeningSignals(snapshot: GraphSnapshot): Promise<Pick<SubjectSignals, 'deepen'>> {
+  try {
+    const listed = new Set(SEARCH_BUCKETS.map((one) => one.id));
+    const last = new Map<string, (typeof snapshot.rounds)[number]>();
+    for (const round of snapshot.rounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId || !round.bucketId || !listed.has(round.bucketId) || round.state === 'OPEN') continue;
+      const held = last.get(round.nodeId);
+      const at = (one: typeof round) => one.harvestedAt ?? one.openedAt;
+      if (!held || at(round) > at(held)) last.set(round.nodeId, round);
+    }
+    const harvested = [...last.values()].filter((one) => one.state === 'HARVESTED');
+    const { roundGaps } = await import('../research/goalContinuation.ts');
+    const gaps = await roundGaps(harvested.sort((a, b) => (b.harvestedAt ?? '').localeCompare(a.harvestedAt ?? '')).map((one) => one.candidateId));
+    const deepen = new Map<string, { bucketId: string; gaps: readonly string[] }>();
+    for (const [nodeId, round] of last) {
+      const left = carriedGaps(round.round, gaps.get(round.candidateId) ?? []);
+      if (deepens(round, left)) deepen.set(nodeId, { bucketId: round.bucketId!, gaps: left });
+    }
+    return { deepen };
+  } catch {
+    return {};
+  }
 }
 
 /**

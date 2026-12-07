@@ -34,7 +34,7 @@
  * classification systems have revised since somebody typed it.
  */
 import { sprintGoalLine } from '../../domain/operatingModel.ts';
-import { marketSentence } from '../../domain/discoveryDeepening.ts';
+import { carriedGapsSentence, marketSentence } from '../../domain/discoveryDeepening.ts';
 import { SEARCH_BUCKETS, type SearchBucket } from '../cash/discovery.ts';
 import type { CashOpportunity } from '../../domain/types.ts';
 
@@ -74,7 +74,7 @@ export const STANDING_SCAN_LINE =
   'through any mechanism and in any country or region, whether or not it pays quickly, ' +
   'each with the source that establishes it.';
 
-export const BOOTSTRAP_TITLE = 'Which industries the economy is actually divided into';
+export const BOOTSTRAP_TITLE ='Which industries the economy is actually divided into';
 
 export const BOOTSTRAP_QUESTION =
   'Which top-level sectors and major industries do the authoritative industry classification ' +
@@ -181,6 +181,8 @@ export function scanQuestion(input: {
   foundSoFar: number;
   /** The market the subject's own words name (`marketCodeIn`), or null: then every market. */
   market?: { code: string; label: string } | null;
+  /** What the previous round's packet left unresolved, carried verbatim (GB2 deepening). */
+  gaps?: readonly string[];
 }): string {
   const subject = input.path.join(' → ');
   const parts = [
@@ -190,6 +192,8 @@ export function scanQuestion(input: {
   // Under the standing grant the question names no goal, target or limit: only where money is made.
   if (!(input.objective ?? '').trim()) parts.push(STANDING_SCAN_LINE);
   if (input.market || !(input.objective ?? '').trim()) parts.push(marketSentence(input.market?.code ?? null, input.market?.label ?? null));
+  const carried = carriedGapsSentence(input.gaps ?? []);
+  if (carried) parts.push(carried);
   if (input.round > 1) {
     parts.push(
       `Brain has asked this of this subject ${input.round - 1} time` +

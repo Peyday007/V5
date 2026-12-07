@@ -9,6 +9,9 @@
  * - With no goal and no sprint, the standing tick opens opening searches
  *   (SCAN) under the standing research grant, worded neutrally, and files what
  *   they find with no sprint (migration 171).
+ * - A subject whose search paid off or left a gap is deepened first, and a gap
+ *   round's next question carries what was left unresolved.
+ * - Higher-yield subjects are asked first (`yieldBalance`), ahead of new ground.
  * - A goal round whose idea is queued behind the launch backlog is not retired.
  * - The market a subject names reaches its question and the §124 fact read.
  *
@@ -27,6 +30,7 @@ import { listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
 import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
@@ -35,6 +39,7 @@ import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/qu
 import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import { buyersOf } from '../server/services/knowledge/discovery.ts';
 import { marketCodeIn } from '../server/domain/commercialKnowledge.ts';
+import { carriedGaps, carriedGapsSentence, deepens, MAX_GAP_ROUNDS } from '../server/domain/discoveryDeepening.ts';
 import type { KnowledgeFactRow } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -76,11 +81,12 @@ const SUBJECTS = [
 
 /**
  * Answer a round's idea as research would: a mission DONE on a packet, with
- * signalled, accepted claims.
+ * signalled, accepted claims and, optionally, mandatory requirements nothing
+ * covered.
  */
 async function answer(
   candidateId: string,
-  input: { openings?: { claim: string; url: string; population: string }[] } = {},
+  input: { openings?: { claim: string; url: string; population: string }[]; unresolved?: string[] } = {},
 ): Promise<string> {
   seq += 1;
   const layer = (await listLayers(projectId))[0]!;
@@ -129,6 +135,20 @@ async function answer(
         population: one.population,
         contentHash: `${seq}-${index}`.padStart(64, 'g'),
       })) as never,
+    );
+  }
+  if (input.unresolved?.length) {
+    await createRequirements(
+      input.unresolved.map((statement, index) => ({
+        orchestrationId: orchestration.id,
+        projectId,
+        layerId: layer.id,
+        requirementKey: `req-${seq}-${index}`,
+        ordinal: index,
+        statement,
+        necessity: 'MANDATORY',
+        kind: 'RESEARCH',
+      })),
     );
   }
   const { mission } = await launchMission({
@@ -205,11 +225,62 @@ describe('standing discovery with no goal and no sprint', () => {
     const settled = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
     expect(settled.state).toBe('HARVESTED');
     expect(settled.found).toBe(2);
+    // It paid off, so the subject is deepened at once: its next mechanism, before new ground.
+    const deeper = second.opened.find((one) => one.nodeId === seed.node.id && one.purpose === 'SCAN');
+    expect(deeper).toBeDefined();
+    expect(deeper!.bucketId).not.toBe(scan.bucketId);
+    expect(deeper!.why).toMatch(/deepened before new ground/);
   });
 
   it('files nothing with neither a sprint row nor a live standing grant', async () => {
     const { harvest } = await import('../server/services/cash/discovery.ts');
     expect(await harvest({ projectId })).toEqual([]);
+  });
+});
+
+describe('progressive deepening', () => {
+  it('gives a subject whose round left gaps a round 2 whose question carries them', async () => {
+    await standingGrant();
+    const seed = await seedSubject({ projectId, name: SUBJECTS[2].name, actorRef: userId });
+    const first = await runIndustryKernel(projectId);
+    const scan = first.opened.find((one) => one.purpose === 'SCAN' && one.nodeId === seed.node.id)!;
+    expect(scan).toBeDefined();
+    expect(scan.round).toBe(1);
+    const gaps = [
+      'Which pharmaceutical distributors in Kenya pay for third-party cold storage, and at what published rate per pallet?',
+      'Who performs last-mile refrigerated delivery for them today?',
+    ];
+    await answer(scan.candidateId, { unresolved: gaps });
+
+    const second = await runIndustryKernel(projectId);
+    expect(second.failures ?? []).toEqual([]);
+    const closed = (await listIndustryRounds(projectId)).find((one) => one.candidateId === scan.candidateId)!;
+    expect(closed.state).toBe('HARVESTED');
+    expect(closed.found).toBe(0);
+    const round2 = second.opened.find((one) => one.nodeId === seed.node.id && one.bucketId === scan.bucketId);
+    expect(round2).toBeDefined();
+    expect(round2!.round).toBe(2);
+    for (const gap of gaps) expect(round2!.question).toContain(gap);
+    expect(round2!.question).toContain('(KE)');
+    // The idea Russell launches carries the same words.
+    const candidate = (await getCandidate(round2!.candidateId))!;
+    expect(candidate.statement).toContain(gaps[0]);
+    const project = (await getProject(projectId))!;
+    const compiled = await compileMission({ candidate, project, archive: { claimsConsidered: 0, contradicting: [] } });
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) throw new Error(compiled.reason);
+    for (const gap of gaps) expect(compiled.mission.spec.assignment).toContain(gap);
+  });
+
+  it('stops carrying a gap after MAX_GAP_ROUNDS askings, and the rule reads only finished rounds', () => {
+    expect(carriedGaps(1, ['g'])).toEqual(['g']);
+    expect(carriedGaps(MAX_GAP_ROUNDS, ['g'])).toEqual([]);
+    expect(deepens({ state: 'HARVESTED', found: 0 }, ['g'])).toBe(true);
+    expect(deepens({ state: 'HARVESTED', found: 3 })).toBe(true);
+    expect(deepens({ state: 'HARVESTED', found: 0 })).toBe(false);
+    expect(deepens({ state: 'ABANDONED', found: 0 }, ['g'])).toBe(false);
+    expect(carriedGapsSentence([])).toBe('');
+    expect(carriedGapsSentence(['Who pays?'])).toContain('(1) Who pays?');
   });
 });
 
@@ -251,6 +322,7 @@ describe('the market a subject names reaches the question and the fact read', ()
 });
 
 // A goal round queued behind the launch backlog is not retired.
+
 describe('a queued round is not retired while the backlog holds it', () => {
   it('keeps the QUEUED idea\'s round OPEN past six hours and still retires one never judged', async () => {
     const { activate } = await import('../server/services/cash/lifecycle.ts');
@@ -286,6 +358,3 @@ describe('a queued round is not retired while the backlog holds it', () => {
     expect(after.find((r) => r.id === unjudged!.id)!.state).toBe('ABANDONED');
   });
 });
-
-// ---------------------------------------------------------------------------
-// Geography.
