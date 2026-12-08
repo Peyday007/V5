@@ -1396,11 +1396,14 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
   return [
     ...briefLines(interp, evidence),
     '',
-    'Each strategy below has critical findings, each confirmed by code against its own figures and steps. Revise each so it answers them, keeping its mechanism: ' +
-      'change the figures, steps, cost lines or obligations the findings name. If a finding cannot be answered, keep it visible in risks.',
+    'Revise each strategy below to address its critical findings while keeping its mechanism. ' +
+      'CODE marks a defect found by a deterministic check. MODEL marks a finding raised by the critic. ' +
+      'For a MODEL finding, check its claim against the exact stated premise and the affected step or figure before changing the plan. ' +
+      'Repair actual breaches and preserve work that already complies. If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
+      'Each revision will be checked and critiqued again.',
     ...items.map(
       (i) =>
-        `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
+        `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : ''),
     ),
     `Reply exactly: {"strategies":[{"key":"<the same key>", ...${STRATEGY_SHAPE.slice(1)}]}`,
