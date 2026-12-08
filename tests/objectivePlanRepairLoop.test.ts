@@ -242,8 +242,8 @@ describe('the repair loop', () => {
       expect(batch[0]?.[1]?.length).toBeLessThanOrEqual(9);
     } finally {
       releaseModel();
-      await preference;
       query.mockRestore();
+      await preference;
     }
     expect(await latestObjectiveReading(repair)).toMatchObject({
       readingKey: `${first.readingKey}~1`, decision: { schedulerTurn: 'PREFERRED_REPAIR' },

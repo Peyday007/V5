@@ -107,8 +107,7 @@ export async function latestObjectiveReading(goalId: string): Promise<ObjectiveR
   return row ? mapReading(row) : null;
 }
 
-
-export type ObjectiveTurnReading = Pick<ObjectiveReadingRecord, 'goalId' | 'inputsDigest' | 'verdict' | 'strategies' | 'decision' | 'createdAt'>;
+export type ObjectiveTurnReading = Pick<ObjectiveReadingRecord, 'inputsDigest' | 'verdict' | 'strategies' | 'decision' | 'createdAt'>;
 
 /** At most one latest reading per already bounded list of workstreams. */
 export async function latestObjectiveTurnReadings(goalIds: readonly string[]): Promise<Map<string, ObjectiveTurnReading>> {
@@ -123,7 +122,7 @@ export async function latestObjectiveTurnReadings(goalIds: readonly string[]): P
     [...goalIds],
   );
   return new Map(rows.map((row) => [row.workstream_id, {
-    goalId: row.workstream_id, inputsDigest: row.inputs_digest, verdict: row.verdict as ObjectiveVerdict,
+    inputsDigest: row.inputs_digest, verdict: row.verdict as ObjectiveVerdict,
     strategies: parseJson<unknown[]>(row.strategies, []), decision: parseJson<Record<string, unknown>>(row.decision, {}),
     createdAt: row.created_at,
   }]));
