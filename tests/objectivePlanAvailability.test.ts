@@ -8,7 +8,7 @@
  * is DEGRADED with the failure named, the strategies the first critique found critical stay rejected on those defects,
  * nothing is sent to research, and the next pass reads the goal again instead of holding the failure for six hours.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
@@ -274,6 +274,54 @@ it('retries a critic on the configured independent model while keeping the write
   const sameAsWriterFallback = laneObjectiveModel({ config: { ...config, alternateModel: 'writer-fallback' }, completer })!;
   await sameAsWriterFallback('CRITIC', '', '', { retry: true });
   expect(models).toEqual(['critic', 'alternate-critic', 'writer', 'critic']);
+});
+
+it('asks both critic routes for JSON through the existing HTTP adapter', async () => {
+  const calls: { model: string; json: string | null }[] = [];
+  const complete = async (_url: string, request: RequestInit) => {
+    const body = JSON.parse(String(request.body));
+    const json = body.response_format?.type ?? null;
+    calls.push({ model: body.model, json });
+    if (body.model === 'critic' && json) return new Response(null, { status: 422 });
+    return Response.json({ choices: [{ message: { content: '{"findings":[]}' } }] });
+  };
+  const model = laneObjectiveModel({ config: {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, alternateModel: 'alternate-critic',
+  } })!;
+  vi.stubGlobal('fetch', complete);
+  try {
+    await expect(model('CRITIC', '', '', { timeoutMs: 800 })).resolves.toBe('{"findings":[]}');
+    await model('CRITIC', '', '', { retry: true, timeoutMs: 400 });
+    await model('STRATEGIST', '', '', { timeoutMs: 300 });
+    await model('REVISER', '', '', { timeoutMs: 300 });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(calls).toEqual([
+    { model: 'critic', json: 'json_object' },
+    { model: 'critic', json: null },
+    { model: 'alternate-critic', json: 'json_object' },
+    { model: 'writer', json: null },
+    { model: 'writer', json: null },
+  ]);
+});
+
+it('records why a critique was refused without storing the reply or approving unjudged strategies', async () => {
+  const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+  const marker = 'unpersisted critic content';
+  const { model } = lane(LICENSING, (_keys, call) => (call === 1 ? `{"findings":[${marker}` : JSON.stringify({ result: marker })));
+  const reading = (await planObjective(id, { now, model, construction: false }))!.reading;
+
+  expect(reading.verdict).toBe('DEGRADED');
+  expect(reading.chosenStrategy).toBeNull();
+  expect(reading.error).toMatch(/answer refused \(off-shape\)/);
+  expect(reading.calls.attempts).toEqual([
+    expect.objectContaining({ role: 'STRATEGIST', outcome: 'ANSWERED' }),
+    expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: 'INVALID_JSON_OBJECT' }),
+    expect.objectContaining({ role: 'CRITIC', outcome: 'REFUSED', refusalCategory: 'NO_FINDINGS_ARRAY' }),
+  ]);
+  expect(JSON.stringify(reading)).not.toContain(marker);
 });
 
 it('uses the successful timeout retry for later re-critiques without carrying it into the next reading', async () => {
