@@ -203,6 +203,70 @@ describe('interpretation', () => {
 });
 
 describe('planObjective', () => {
+  it('asks the independent critic and reviser to account for the decoder objective’s explicitly requested deliverables', async () => {
+    const request = 'Give a dependency-ordered revised schedule with timing and resource totals and check all required conditions.';
+    const intent =
+      "Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6. " +
+      "The supplied facts are the complete authoritative operating record. " +
+      "No outside research, contacts, purchases, or additional data are needed. " +
+      "At the start of slot 1 the museum has six modules M1 through M6, one technician, and one calibration bench. " +
+      "Each slot is one hour and neither resource can perform two simultaneous jobs. " +
+      "Calibration uses both resources for a full slot and handles up to three modules in the same slot. " +
+      "Each module must be calibrated exactly once. " +
+      "For each batch, export uses the technician and no bench for one full slot after that batch is calibrated. " +
+      "A final validation uses both resources for one full slot after both exports and covers all six modules. " +
+      "Packaging uses the technician for one full slot after validation. " +
+      "No tasks other than these are required. " +
+      "The candidate to critique and repair says calibrate M1 to M3 and M4 to M6 simultaneously in slot 1, export the first and second batch together in slot 2, package in slot 3, and validate in slot 4. " +
+      "Regard that as the initial candidate, not as factual evidence. " +
+      request;
+    const id = await goal(intent);
+    const found = `The owner asked to "${request}", but resources list names only and no condition check is reported.`;
+    // Structural fields carried by the actual selected S4 in reading gor_5f02c49961e34c0b8207.
+    const storedCandidate = {
+      name: "Parallel Calibration, Staggered Export",
+      mechanism: "Calibrate all modules in two slots, then export each batch in separate slots while the other batch is still pending, followed by validation and packaging.",
+      summary: "By calibrating all modules first, we free the technician for export tasks in subsequent slots. This approach keeps the schedule tight and respects the one‑hour per task rule.",
+      steps: [
+        { id: "1", action: "Calibrate M1–M3 using technician and bench", dependsOn: [], days: 0.0416666667 },
+        { id: "2", action: "Calibrate M4–M6 using technician and bench", dependsOn: ["1"], days: 0.0416666667 },
+        { id: "3", action: "Export batch 1 (M1–M3) using technician only", dependsOn: ["2"], days: 0.0416666667 },
+        { id: "4", action: "Export batch 2 (M4–M6) using technician only", dependsOn: ["3"], days: 0.0416666667 },
+        { id: "5", action: "Validate all six modules using technician and bench", dependsOn: ["4"], days: 0.0416666667 },
+        { id: "6", action: "Package all modules using technician only", dependsOn: ["5"], days: 0.0416666667 },
+      ],
+      resources: ["technician", "bench"],
+      timeDays: { low: 0.25, high: 0.25 },
+      assumptions: [
+        { statement: "Calibration of each batch takes exactly one hour", basis: "ASSUMPTION", source: null },
+        { statement: "Export of each batch takes exactly one hour", basis: "ASSUMPTION", source: null },
+      ],
+    };
+    const { model, calls } = fakeModel({
+      generate: (ref) => JSON.stringify({ strategies: [
+        { ...strategy({ name: 'Decoder fixture', mechanism: 'Decoder fixture' }, ref), ...storedCandidate },
+        ...FIVE.slice(0, 3).map((s) => strategy(s, ref)),
+      ] }),
+      critique: (_keys, round) => JSON.stringify({ findings: round === 1
+        ? [{ strategy: 'S1', kind: 'OTHER', severity: 'CRITICAL', detail: found, constraint: '' }]
+        : [] }),
+      // Exercise prompt delivery only, without inventing the repair.
+      revise: () => '{"strategies":[]}',
+    });
+
+    const result = await planObjective(id, { now, model, construction: false });
+    expect(result?.created).toBe(true);
+    const critique = calls.find((call) => call.role === 'CRITIC')?.prompt;
+    expect(critique).toContain(request);
+    expect(critique).toContain('"resources":["technician","bench"]');
+    expect(critique).toContain('Check that the returned strategy contains each deliverable the owner explicitly requested');
+    expect(critique).toContain('Quote the request and identify the missing output or unverified condition');
+    const revision = calls.find((call) => call.role === 'REVISER')?.prompt;
+    expect(revision).toContain(found);
+    expect(revision).toContain('Put the missing deliverable in the returned strategy');
+    expect(revision).toContain('Do not infer a different deadline or claim a check passed without support');
+  });
+
   it('plans a business objective: four distinct strategies, critique, one revision, a code verdict', async () => {
     const id = await goal('Build or expand a cleaning business in Harrisburg');
     const { model, calls } = fakeModel({
