@@ -180,7 +180,8 @@ describe('interpretation', () => {
       ' Each slot is one hour and the final slot is 30 minutes.',
     ]) {
       const unknown = interpretObjective({ title, intent: request + extra, outcome: null, dueAt: null }, now);
-      expect(unknown.constraints).not.toContainEqual(expect.objectContaining({ kind: 'DEADLINE' }));
+      expect(unknown.constraints).not.toContainEqual(expect.objectContaining({ kind: 'DEADLINE', unit: 'days' }));
+      expect(unknown.constraints).toContainEqual(expect.objectContaining({ kind: 'DEADLINE', unit: 'slots', value: 6 }));
     }
   });
 });

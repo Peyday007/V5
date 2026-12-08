@@ -199,20 +199,23 @@ function statedSlotDeadline(result: string | null, clauses: string[]): Objective
   const end = /\b(?:by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
   const slots = Number(end?.[1]);
   if (!Number.isSafeInteger(slots)) return null;
+  const ordinal: ObjectiveConstraint = {
+    id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots}`, value: slots, unit: 'slots',
+  };
   const lengths = new Set<number>();
   for (const clause of clauses) {
     const length = /^each slot (?:is|lasts) (\d+(?:\.\d+)?|[a-z]+) (hour|minute)s?(?:\s+and\s+((?:neither|either|both|each|the|no|all)\b.+))?$/i.exec(clause);
     if (!length) continue;
-    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return null;
+    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return ordinal;
     const amount = count(length[1]!);
-    if (amount === null || amount <= 0) return null;
+    if (amount === null || amount <= 0) return ordinal;
     lengths.add(amount / (length[2]!.toLowerCase() === 'hour' ? 24 : 1440));
   }
-  if (lengths.size !== 1) return null;
+  if (lengths.size !== 1) return ordinal;
   const value = slots * [...lengths][0]!;
   return Number.isFinite(value) && value > 0
     ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days' }
-    : null;
+    : ordinal;
 }
 
 const negated = (text: string, index: number): boolean => {
@@ -354,6 +357,8 @@ export interface StrategyStep {
   action: string;
   dependsOn: string[];
   days: number | null;
+  startSlot?: number;
+  endSlot?: number;
 }
 
 export interface StrategyAssumption {
@@ -401,7 +406,7 @@ export interface ObjectiveStrategy {
   summary: string;
   steps: StrategyStep[];
   resources: string[];
-  timeDays: { low: number; high: number };
+  timeDays: { low: number; high: number } | null;
   costUsd: { low: number; high: number };
   risks: string[];
   assumptions: StrategyAssumption[];
@@ -480,23 +485,35 @@ function range(v: unknown): { low: number; high: number } | null {
 }
 
 /** One strategy, or null when it is off-shape. `sources` are the refs an EVIDENCE label may cite. */
-export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: string): ObjectiveStrategy | null {
+export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: string, allowOrdinal = false): ObjectiveStrategy | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') return null;
   const name = str(r['name'], 120);
   const mechanism = str(r['mechanism'], 300);
   const timeDays = range(r['timeDays']);
+  const ordinal = allowOrdinal && r['timeDays'] === null;
   const costUsd = range(r['costUsd']);
   const killCriteria = strList(r['killCriteria']);
-  if (!name || !mechanism || !timeDays || !costUsd || killCriteria.length === 0 || !Array.isArray(r['steps']) || !Array.isArray(r['assumptions'])) return null;
+  if (!name || !mechanism || (!timeDays && !ordinal) || !costUsd || killCriteria.length === 0 || !Array.isArray(r['steps']) || !Array.isArray(r['assumptions'])) return null;
   const steps: StrategyStep[] = [];
   for (const s of (r['steps'] as unknown[]).slice(0, MAX_STEPS)) {
     const x = s as Record<string, unknown> | null;
     const id = str(x?.['id'], 20);
     const action = str(x?.['action'], 300);
     if (!id || !action || steps.some((one) => one.id === id)) return null;
-    const days = Number(x?.['days']);
-    steps.push({ id, action, dependsOn: strList(x?.['dependsOn'], 12), days: Number.isFinite(days) && days >= 0 ? days : null });
+    const dependsOn = strList(x?.['dependsOn'], 12);
+    const startSlot = x?.['startSlot'];
+    const endSlot = x?.['endSlot'];
+    const days = x?.['days'];
+    if (ordinal) {
+      if (days != null || typeof startSlot !== 'number' || typeof endSlot !== 'number' ||
+          !Number.isSafeInteger(startSlot) || !Number.isSafeInteger(endSlot) || startSlot < 1 || endSlot < startSlot) return null;
+      steps.push({ id, action, dependsOn, days: null, startSlot, endSlot });
+    } else {
+      if (allowOrdinal && (startSlot !== undefined || endSlot !== undefined)) return null;
+      const calendarDays = Number(days);
+      steps.push({ id, action, dependsOn, days: Number.isFinite(calendarDays) && calendarDays >= 0 ? calendarDays : null });
+    }
   }
   const assumptions: StrategyAssumption[] = [];
   for (const a of (r['assumptions'] as unknown[]).slice(0, 12)) {
@@ -589,7 +606,7 @@ export function sameMechanism(a: string, b: string): boolean {
 }
 
 /** The strategies in an answer, numbered after `held`, distinct in mechanism from them and each other. */
-export function parseStrategies(text: string, sources: ReadonlySet<string>, held: ObjectiveStrategy[]): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
+export function parseStrategies(text: string, sources: ReadonlySet<string>, held: ObjectiveStrategy[], allowOrdinal = false): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
   const body = jsonBody(text);
   const list = body?.['strategies'];
   if (!Array.isArray(list)) return { strategies: [], proposed: 0, refused: 1, duplicate: 0 };
@@ -597,7 +614,7 @@ export function parseStrategies(text: string, sources: ReadonlySet<string>, held
   let refused = 0;
   let duplicate = 0;
   for (const raw of list.slice(0, MAX_STRATEGIES * 2)) {
-    const parsed = parseStrategy(raw, sources, `S${held.length + out.length + 1}`);
+    const parsed = parseStrategy(raw, sources, `S${held.length + out.length + 1}`, allowOrdinal);
     if (!parsed) {
       refused += 1;
       continue;
@@ -696,13 +713,38 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
           by: 'CODE',
         });
     }
-    if (c.kind === 'DEADLINE' && c.value !== null && s.timeDays.low > c.value)
-      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+    if (c.kind === 'DEADLINE' && c.value !== null) {
+      if (c.unit === 'slots') {
+        if (s.timeDays !== null) {
+          out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
+        } else {
+          const finish = Math.max(...s.steps.map((step) => step.endSlot!));
+          if (finish > c.value)
+            out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `it finishes in slot ${finish}, after the stated cutoff (${c.statement})`, constraint: c.id, by: 'CODE' });
+        }
+      } else if (s.timeDays && s.timeDays.low > c.value) {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+      }
+    }
     if (c.kind === 'EXCLUSION' && c.excludes) {
       // A mention the strategy itself negates ("never bid on Upwork") is honouring the exclusion, not breaking it.
       const text = [s.name, s.mechanism, s.summary, ...s.steps.map((one) => one.action), ...s.resources].join('. ');
       const hit = [...text.matchAll(new RegExp(EXCLUSION_CLASSES[c.excludes].matches.source, 'gi'))].find((m) => !negated(text, m.index ?? 0) && !outsideExclusion(c.excludes!, sentenceAt(text, m.index ?? 0)));
       if (hit) out.push({ strategy: s.key, kind: 'CONSTRAINT_CONFLICT', severity: 'CRITICAL', detail: `it relies on "${hit[0]}", which the owner excluded (${c.statement})`, constraint: c.id, by: 'CODE' });
+    }
+  }
+  if (s.timeDays === null) {
+    if (!ordinalSchedule(interp)) {
+      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'ordinal placement does not establish a calendar schedule', constraint: null, unknown: true, by: 'CODE' });
+    } else {
+      const placements = new Map(s.steps.map((step) => [step.id, step]));
+      for (const step of s.steps) {
+        for (const dep of step.dependsOn) {
+          const prior = placements.get(dep);
+          if (prior && prior.endSlot! >= step.startSlot!)
+            out.push({ strategy: s.key, kind: 'MISSING_DEPENDENCY', severity: 'CRITICAL', detail: `step ${step.id} starts in slot ${step.startSlot} before dependency ${dep} has finished its slot ${prior.endSlot}`, constraint: null, by: 'CODE' });
+        }
+      }
     }
   }
   const ids = new Set(s.steps.map((one) => one.id));
@@ -1098,6 +1140,8 @@ function stepAnswering(s: ObjectiveStrategy, detail: string): { step: StrategySt
 
 /** Whether a finding's content breaches the constraint it was tagged with, and why not when it does not. */
 function breaches(c: ObjectiveConstraint, f: CritiqueFinding, code: CritiqueFinding[]): string | null {
+  if (c.unit === 'slots' && code.some((one) => one.kind === 'INFEASIBLE_TIMING' && one.unknown))
+    return 'the strategy supplies no comparable ordinal schedule for code to verify';
   if (c.kind === 'BUDGET' || c.kind === 'SPEND_BEFORE_PAYMENT' || c.kind === 'DEADLINE' || c.kind === 'EXCLUSION')
     return code.some((one) => one.constraint === c.id) ? null : `code's own check of "${c.statement}" finds this strategy within it`;
   if (c.id === 'rule_no_physical_work')
@@ -1128,7 +1172,7 @@ function slotArithmeticAnswer(s: ObjectiveStrategy, interp: ObjectiveInterpretat
   const cutoff = interp.constraints.find((c) => c.id === 'deadline_slots' && c.kind === 'DEADLINE');
   const days = cutoff?.value;
   const slots = Number(/^done by the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
-  if (!days || slots !== s.steps.length || slots === 0) return null;
+  if (!s.timeDays || !days || slots !== s.steps.length || slots === 0) return null;
   // Allow decimal representations of a fraction of a day, to within one millisecond.
   const equal = (a: number, b: number) => Math.abs(a - b) <= 1 / 86_400_000;
   const slotDays = days / slots;
@@ -1434,9 +1478,20 @@ const STRATEGY_SHAPE =
   '"directCostUsd":{"low":<n>,"high":<n>},"costLines":[{"item":"what is paid for (goods, ads, platform fees, shipping, labour, tools)","usd":{"low":<n>,"high":<n>},"perSale":<true when paid on every sale>}],' +
   '"payoutUsd":{"low":<n>,"high":<n>}},"obligations":["each legal, licensing, refund, privacy or employment duty the offer creates: how a step handles it"]}';
 
+const ORDINAL_STRATEGY_SHAPE = STRATEGY_SHAPE.replace('"days":<number>', '"startSlot":<integer>,"endSlot":<integer>')
+  .replace('"timeDays":{"low":<n>,"high":<n>}', '"timeDays":null');
+
 export interface ObjectiveEvidence {
   ref: string;
   text: string;
+}
+
+function ordinalSchedule(interp: ObjectiveInterpretation): boolean {
+  return !interp.commercial && interp.constraints.some((c) => c.kind === 'DEADLINE' && c.unit === 'slots');
+}
+
+function strategyShape(interp: ObjectiveInterpretation): string {
+  return ordinalSchedule(interp) ? ORDINAL_STRATEGY_SHAPE : STRATEGY_SHAPE;
 }
 
 function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string[] {
@@ -1444,6 +1499,7 @@ function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
     `Objective: ${interp.objective}`,
     `Stated constraints: ${interp.constraints.length ? interp.constraints.map((c) => `[${c.id}] ${c.statement}`).join('; ') : 'none stated'}.`,
     interp.constraints.some((c) => c.id === 'deadline_slots') ? 'Use fractional days for each step’s days and for timeDays. For example, 1 hour is 1/24 day and 1 minute is 1/1440 day. Write numeric values in the JSON.' : '',
+    ordinalSchedule(interp) ? 'Schedule each step at numbered startSlot and endSlot, both inclusive. A one-slot step has equal startSlot and endSlot. Its successors start in later slots. Keep timeDays null. Do not assume a calendar length for a slot.' : '',
     `Success measure: ${interp.successMeasure ? interp.successMeasure.statement : 'NOT STATED (treat as an open question, never assume one)'}.`,
     `Resources stated: ${interp.resources.length ? interp.resources.join(', ') : 'none stated'}.`,
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
@@ -1459,7 +1515,7 @@ export function generatePrompt(interp: ObjectiveInterpretation, evidence: Object
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
     interp.commercial ? 'Give each strategy its economics: the buyer who pays, the price, the volume within the deadline, how payment settles, who does the work, what one sale costs to deliver (goods, supplier or subcontractor, fees), what is spent before the first customer pays, every cost line its steps incur, and the payout — price × volume less direct cost × volume less every cost line. Give the steps that reach the buyer and that collect the payment, and the obligations the offer creates with how each is handled. Leave a link null when you do not know it — never invent one; a missing link is reviewed as a finding.' : '',
-    `Reply exactly: {"strategies":[${STRATEGY_SHAPE}]}`,
+    `Reply exactly: {"strategies":[${strategyShape(interp)}]}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -1491,7 +1547,7 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
         `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : ''),
     ),
-    `Reply exactly: {"strategies":[{"key":"<the same key>", ...${STRATEGY_SHAPE.slice(1)}]}`,
+    `Reply exactly: {"strategies":[{"key":"<the same key>", ...${strategyShape(interp).slice(1)}]}`,
   ].join('\n');
 }
 
@@ -1954,7 +2010,7 @@ async function repairLoop(
     const before = new Map<string, ObjectiveStrategy>();
     for (const j of toRevise) {
       const raw = answer.value.find((one) => str((one as Record<string, unknown> | null)?.['key'], 20) === j.strategy.key);
-      const parsed = raw ? parseStrategy(raw, sources, j.strategy.key) : null;
+      const parsed = raw ? parseStrategy(raw, sources, j.strategy.key, ordinalSchedule(interp)) : null;
       if (!parsed) {
         if (raw) log.refused += 1;
         unparsed.push(j.strategy.key);
@@ -2012,7 +2068,7 @@ interface Seed {
 }
 
 /** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-async function seedFromPrevious(goalId: string, sources: ReadonlySet<string>): Promise<Seed> {
+async function seedFromPrevious(goalId: string, sources: ReadonlySet<string>, allowOrdinal: boolean): Promise<Seed> {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
   const prev = await latestObjectiveReading(goalId);
   if (!prev || prev.verdict === 'DEGRADED') return seed;
@@ -2020,7 +2076,7 @@ async function seedFromPrevious(goalId: string, sources: ReadonlySet<string>): P
   for (const row of rows) {
     if (row?.status !== 'REJECTED' || !row.strategy || seed.strategies.length >= MAX_STRATEGIES) continue;
     const key = `S${seed.strategies.length + 1}`;
-    const parsed = parseStrategy(row.strategy, sources, key);
+    const parsed = parseStrategy(row.strategy, sources, key, allowOrdinal);
     if (!parsed) continue;
     seed.strategies.push(parsed);
     seed.previously.set(key, (row.rejectedBecause ?? []).slice(0, 8));
@@ -2099,7 +2155,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   if (!model) return degraded('no model lane configured');
 
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = await seedFromPrevious(goal.id, sources);
+  const seed = await seedFromPrevious(goal.id, sources, ordinalSchedule(interp));
 
   // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
   let strategies: ObjectiveStrategy[] = seed.strategies;
@@ -2110,7 +2166,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       generationUnavailable = answer.unavailable;
       continue;
     }
-    const parsed = parseStrategies(answer.value, sources, strategies);
+    const parsed = parseStrategies(answer.value, sources, strategies, ordinalSchedule(interp));
     log.refused += parsed.refused;
     log.duplicate += parsed.duplicate;
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
