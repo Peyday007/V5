@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
+import type { Completer } from '../server/services/cheap/lane.ts';
 import {
   advanceObjectivePlans,
   laneObjectiveModel,
@@ -273,4 +274,42 @@ it('retries a critic on the configured independent model while keeping the write
   const sameAsWriterFallback = laneObjectiveModel({ config: { ...config, alternateModel: 'writer-fallback' }, completer })!;
   await sameAsWriterFallback('CRITIC', '', '', { retry: true });
   expect(models).toEqual(['critic', 'alternate-critic', 'writer', 'critic']);
+});
+
+it('uses the successful timeout retry for later re-critiques without carrying it into the next reading', async () => {
+  const id = await goal('License our translation memory to German engineering firms within 60 days', 'Two signed annual licences');
+  const nextId = await goal('License our translation memory to Swiss engineering firms within 60 days', 'Four signed annual licences');
+  const config = {
+    url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+    timeoutMs: 100, fallbackModel: 'writer-fallback', alternateModel: 'alternate-critic',
+  };
+  let primaryCritiques = 0;
+  let revisions = 0;
+  const complete: Completer = async (_config, route, _system, prompt, options) => {
+    if (route === 'critic' && ++primaryCritiques === 2) timesOut();
+    options?.onServed?.(route);
+    if (route !== 'writer') return '{"findings":[]}';
+    const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+    const keys = [...prompt.matchAll(/^- (S\d+) \|/gm)].map((match) => match[1]!);
+    if (!keys.length) return JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+    revisions += 1;
+    return JSON.stringify({ strategies: keys.map((key) => strategy({
+      ...LICENSING[Number(key.slice(1)) - 1]!,
+      brokenDependency: revisions === 1,
+    }, ref, key)) });
+  };
+  const model = laneObjectiveModel({ config, completer: complete })!;
+  const read = (goalId: string) => planObjective(goalId, { now, model, construction: false, sendNeeds: (async () => []) as never });
+  const reading = (await read(id))!.reading;
+  type Attempt = { role: ObjectiveRole; requestedModel?: string; outcome: string };
+  const attempts = reading.calls.attempts as Attempt[];
+  expect(reading.decision.iterations).toHaveLength(3);
+  expect((reading.strategies as Judged[]).find(({ strategy }) => strategy.key === 'S1')?.status).toBe('SURVIVED');
+  expect(attempts.filter(({ role }) => role === 'CRITIC').map(({ requestedModel, outcome }) => [requestedModel, outcome])).toEqual([
+    ['critic', 'ANSWERED'], ['critic', 'FAILED'], ['alternate-critic', 'ANSWERED'], ['alternate-critic', 'ANSWERED'],
+  ]);
+  expect(attempts.filter(({ role }) => role !== 'CRITIC').every(({ requestedModel }) => requestedModel === 'writer')).toBe(true);
+
+  const next = (await read(nextId))!.reading;
+  expect((next.calls.attempts as Attempt[]).find(({ role }) => role === 'CRITIC')?.requestedModel).toBe('critic');
 });

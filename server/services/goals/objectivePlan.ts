@@ -1280,6 +1280,7 @@ export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
 export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: {
   timeoutMs?: number;
   retry?: boolean;
+  preferAlternateCritic?: boolean;
   onRequested?: (model: string) => void;
   onServed?: (model: string) => void;
 }) => Promise<string>;
@@ -1295,9 +1296,10 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
     const writer = config.models[0]!;
     const critic = config.models[1 % config.models.length]!;
     const alternate = config.alternateModel;
-    // Retry on the already configured independent route when it is available.
-    const retryCritic = alternate && alternate !== writer && alternate !== config.fallbackModel ? alternate : critic;
-    const model = role === 'CRITIC' ? (options?.retry ? retryCritic : critic) : writer;
+    // Only the existing configured critic routes can be selected.
+    const alternateCritic = alternate && alternate !== writer && alternate !== config.fallbackModel ? alternate : critic;
+    const useAlternate = Boolean(options?.retry) !== Boolean(options?.preferAlternateCritic);
+    const model = role === 'CRITIC' ? (useAlternate ? alternateCritic : critic) : writer;
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
     options?.onRequested?.(model);
     return Promise.race([
@@ -1561,6 +1563,8 @@ interface CallLog {
   errors: string[];
   /** Calls asked again after an availability failure. */
   retries?: number;
+  /** Within this reading, which critic route last recovered a timeout. */
+  preferAlternateCritic?: boolean;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
   attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string }[];
 }
@@ -1590,6 +1594,8 @@ async function ask<T>(
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
+  let timedOutCritic: string | undefined;
+  const preferAlternateCritic = log.preferAlternateCritic ?? false;
   for (let attempt = 0; attempt < OBJECTIVE_CALL_ATTEMPTS; attempt++) {
     const left = deadline - Date.now();
     if (left < (attempt === 0 ? 1 : OBJECTIVE_RETRY_MIN_MS)) break;
@@ -1608,18 +1614,25 @@ async function ask<T>(
       answer = await model(role, system, prompt, {
         timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
         retry: attempt > 0,
+        preferAlternateCritic,
         onRequested: (name) => { requestedModel = name; },
         onServed: (name) => { servedModel = name; },
       });
     } catch (error) {
       record('FAILED');
       reason = String((error as Error)?.message ?? error).slice(0, 160);
+      if (role === 'CRITIC' && attempt === 0 && ((error as Error)?.name === 'TimeoutError' || /\b(timed out|timeout)\b/i.test(reason))) {
+        timedOutCritic = requestedModel;
+      }
       log.errors.push(`${role}: ${reason}`);
       continue;
     }
     const value = accept(answer);
     if (value !== null) {
       record('ANSWERED');
+      if (timedOutCritic && requestedModel && requestedModel !== timedOutCritic && servedModel === requestedModel) {
+        log.preferAlternateCritic = !preferAlternateCritic;
+      }
       return { ok: true, value };
     }
     record('REFUSED');
