@@ -129,6 +129,67 @@ export function linkFields(field: string): string[] {
   return [field, ...(SIBLING_FIELDS[field] ?? [])];
 }
 
+/** The cash event recorded when the card's price is settled from evidence Brain already held, with no research raised. */
+export const PRICE_FROM_HELD_EVIDENCE_EVENT = 'CASH_PRICE_FROM_HELD_EVIDENCE';
+
+/**
+ * Settle the card's `price` from a published price Brain already holds on the same OFFER_AND_PRICE link, instead of
+ * asking research for it again (ORIGINATED:UNMET_NEED:field-price, attempt 3).
+ *
+ * The route this replaces: the card's FIELD:price question ("Quote one price, read from what comparable work is
+ * published at") was answered only by research — the card asking, and this pass asking the same link as
+ * `revenueRange` — and handing it to research again ended REVERTED. But a sourced `revenueRange` answer is exactly
+ * "what comparable work is published at": an accepted, live claim the gate already passed, stating what buyers pay.
+ * Its figure never reached the card's price (the planner and `evidenceCard` read `price_cents`, never `revenueRange`),
+ * and once `revenueRange` was established `openingReadiness` held the link satisfied, so no path asked anything and
+ * the card's price question waited on research for ever (82 openings).
+ *
+ * So the price is applied from that held claim through the one evidence writer (`writeEvidenceAnswerOrWhy`): the same
+ * gate, the same money reading (`figureFor` — the lowest published figure, a per-unit rate refused, never a guess), the
+ * same authority order (a person's price or earlier evidence is never replaced), and the card's open price question
+ * closes because its completion condition is now true. No bar is lowered: a claim no longer accepted, invalidated, or
+ * stating no total figure in the opening's currency settles nothing, and the link falls through to the ordinary path.
+ * Spends no research capacity, so it runs for every opening considered, outside the caps.
+ */
+export async function settlePriceFromHeldEvidence(opportunityId: string, opts: { dryRun?: boolean } = {}): Promise<{ settled: boolean; why: string }> {
+  const own = await cardFact(opportunityId, 'price');
+  if (own && own.value !== null && own.kind !== 'RECOMMENDATION') return { settled: false, why: 'the card already holds a sourced or decided price' };
+  const range = await cardFact(opportunityId, 'revenueRange');
+  if (!range || range.kind !== 'EVIDENCE' || !range.claimId) return { settled: false, why: 'no sourced revenueRange is held on this link' };
+  const { getDb } = await import('../../db/database.ts');
+  const live = await getDb().get<{ id: string }>(`SELECT id FROM research_claims WHERE id = ? AND accepted = 1 AND invalidation_met_at IS NULL`, [range.claimId]);
+  if (!live) return { settled: false, why: `the revenueRange claim ${range.claimId} is no longer accepted and live` };
+  const { getClaim } = await import('../../repos/research.ts');
+  const claim = await getClaim(range.claimId);
+  const opportunity = await getOpportunity(opportunityId);
+  if (!claim || !opportunity) return { settled: false, why: 'the claim or the opening is gone' };
+  const { figureFor } = await import('../cash/answers.ts');
+  if (figureFor('price', claim.claim, opportunity.currency) === null) return { settled: false, why: `the held claim states no total figure in ${opportunity.currency}` };
+  if (opts.dryRun) return { settled: true, why: `would settle from held claim ${claim.id}` };
+  const openPrice = (await listNeeds({ projectId: opportunity.projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === opportunityId && n.blockerKey === 'FIELD:price');
+  const { writeEvidenceAnswerOrWhy, EVIDENCE_REFUSAL_TEXT } = await import('../cash/answers.ts');
+  const written = await writeEvidenceAnswerOrWhy({ opportunity, field: 'price', claim, needId: openPrice[0]?.id ?? null });
+  if (written !== true) return { settled: false, why: EVIDENCE_REFUSAL_TEXT[written] };
+  for (const need of openPrice) {
+    await closeNeed({
+      needId: need.id,
+      to: 'RESOLVED',
+      resolution: `Established from evidence already held on this link (claim ${claim.id}): ${claim.claim.replace(/\s+/g, ' ').slice(0, 200)}`,
+      actorUserId: 'BRAIN',
+      verifiedBy: 'BRAIN_READ_THE_ROW',
+    });
+  }
+  await recordCashEvent({
+    projectId: opportunity.projectId,
+    opportunityId,
+    kind: PRICE_FROM_HELD_EVIDENCE_EVENT,
+    actorRef: 'BRAIN',
+    summary: 'The price was settled from a published price already held on this link; no research was asked.',
+    detail: { claimId: claim.id, sourceUrl: claim.sourceUrl, closedNeeds: openPrice.map((n) => n.id) },
+  });
+  return { settled: true, why: `settled from held claim ${claim.id}` };
+}
+
 /** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
 function methodOfWords(nextStep: string | null): ResearchMethod {
   if (/comparable published cases/.test(nextStep ?? '')) return 'COMPARABLES';
@@ -438,6 +499,15 @@ export async function researchGoalPaths(input: {
   if (squeeze) order.sort((a, b) => Number(selling.has(b.opportunityId)) - Number(selling.has(a.opportunityId)));
   // The revision's own openings first: an answer there changes the plan that is being reviewed now.
   if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
+  /*
+   * The card's price is settled from a price already held on its link before any research is asked
+   * (`settlePriceFromHeldEvidence`): it spends no research capacity, so every opening considered gets it, outside
+   * the caps, and an opening whose OFFER_AND_PRICE link reads satisfied (no ask below) still gets its price.
+   */
+  for (const one of order) {
+    const settled = await settlePriceFromHeldEvidence(one.opportunityId, { dryRun: input.dryRun });
+    if (settled.settled) note(`${one.title.slice(0, 60)} price: ${input.dryRun ? 'would be ' : ''}settled from evidence already held — ${settled.why}`);
+  }
   for (const one of order) {
     const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
     if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
