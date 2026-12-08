@@ -10,10 +10,14 @@ import { createWorkstream, linkWorkstream, listWorkstreamEvents } from '../serve
 import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
+  codeFindings,
   decideObjective,
+  generatePrompt,
   interpretObjective,
   OBJECTIVE_REFRESH_MS,
+  parseStrategy,
   planObjective,
+  revisePrompt,
   type ObjectiveModel,
   type ObjectiveRole,
 } from '../server/services/goals/objectivePlan.ts';
@@ -136,6 +140,48 @@ describe('interpretation', () => {
     const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
     expect(interpretation.successMeasure).toBeNull();
     expect(interpretation.questions).toHaveLength(1);
+  });
+
+  it('checks the decoder reading’s actual day fields against its stated one-hour slots', () => {
+    const title = 'Move the museum decoder exhibition';
+    const request = 'Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.';
+    const intent = `${request} Each slot is one hour and neither resource can perform two simultaneous jobs.`;
+    const reading = interpretObjective({ title, intent, outcome: null, dueAt: null }, now);
+    expect(reading.constraints).toContainEqual(expect.objectContaining({ kind: 'DEADLINE', value: 6 / 24, unit: 'days' }));
+
+    // The chosen S2's step order and numeric fields from production evaluation 47969165289.
+    const raw = {
+      ...strategy({ name: 'Batch-First Calibration', mechanism: 'Calibrate and export each batch separately, then validate and package' }, ''),
+      steps: [
+        { id: '1', action: 'Calibrate M1–M3 using bench and technician', dependsOn: [], days: 1 },
+        { id: '2', action: 'Export batch 1 (M1–M3) using technician only', dependsOn: ['1'], days: 1 },
+        { id: '3', action: 'Calibrate M4–M6 using bench and technician', dependsOn: ['2'], days: 1 },
+        { id: '4', action: 'Export batch 2 (M4–M6) using technician only', dependsOn: ['3'], days: 1 },
+        { id: '5', action: 'Validate all modules using bench and technician', dependsOn: ['4'], days: 1 },
+        { id: '6', action: 'Package all modules using technician only', dependsOn: ['5'], days: 1 },
+      ],
+      timeDays: { low: 6, high: 6 },
+    };
+    const original = parseStrategy(raw, new Set(), 'S2')!;
+    expect(codeFindings(original, reading)).toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', by: 'CODE' }));
+    const fractionalDays = parseStrategy({
+      ...raw,
+      steps: raw.steps.map((step) => ({ ...step, days: 1 / 24 })),
+      timeDays: { low: 6 / 24, high: 6 / 24 },
+    }, new Set(), 'S2')!;
+    expect(codeFindings(fractionalDays, reading)).not.toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING' }));
+    expect(generatePrompt(reading, [], [], 4)).toContain('1 hour is 1/24 day');
+    expect(revisePrompt(reading, [], [{ strategy: original, findings: [] }])).toContain('1 hour is 1/24 day');
+
+    for (const extra of [
+      '',
+      ' Each slot is at least one hour.',
+      ' Each slot is one hour. Each slot is 30 minutes.',
+      ' Each slot is one hour and the final slot is 30 minutes.',
+    ]) {
+      const unknown = interpretObjective({ title, intent: request + extra, outcome: null, dueAt: null }, now);
+      expect(unknown.constraints).not.toContainEqual(expect.objectContaining({ kind: 'DEADLINE' }));
+    }
   });
 });
 
