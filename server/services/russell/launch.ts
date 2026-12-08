@@ -36,6 +36,7 @@
 import { createHash } from 'node:crypto';
 import { createBin, getBin } from '../../repos/bins.ts';
 import { getLayer } from '../../repos/layers.ts';
+import { industryRoundForCandidate } from '../../repos/industry.ts';
 import {
   countMissionsForCandidate,
   getMission,
@@ -237,6 +238,15 @@ export async function launch(input: LaunchInput): Promise<LaunchOutcome> {
   });
   if (!authority.ok || !authority.goal) {
     return refuse(authority.reason);
+  }
+  if (input.envelopeId === 'RUSSELL_INDUSTRY_MAP_V1' || input.envelopeId === 'RUSSELL_CASH_DISCOVERY_V1') {
+    const round = await industryRoundForCandidate(candidate.id);
+    if (round?.cashModeId === null) {
+      const { mayRunStandingIndustry } = await import('../industry/kernel.ts');
+      if (round.projectId !== input.projectId || !(await mayRunStandingIndustry(round.projectId, round.purpose === 'BOOTSTRAP', authority.goal))) {
+        return refuse('This economy map requires live standing commercial discovery authority.');
+      }
+    }
   }
 
   /*

@@ -323,7 +323,9 @@ async function envelopeIdFor(
   const kernel = await industryRoundForCandidate(candidate.id);
   // Standing rounds already record their scope independently of any cash sprint.
   if (kernel?.projectId === project.id && kernel.cashModeId === null) {
-    if (kernel.state !== 'OPEN' || !(await liveStandingGrant(project.id))) return null;
+    if (kernel.state !== 'OPEN') return null;
+    const { mayRunStandingIndustry } = await import('../industry/kernel.ts');
+    if (!(await mayRunStandingIndustry(project.id, kernel.purpose === 'BOOTSTRAP'))) return null;
     if (kernel.purpose === 'SCAN') return DEFAULT_CASH_ENVELOPE;
     if (kernel.purpose === 'BOOTSTRAP' || kernel.purpose === 'MAP') return 'RUSSELL_INDUSTRY_MAP_V1';
     return null;
