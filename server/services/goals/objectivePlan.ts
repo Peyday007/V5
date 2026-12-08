@@ -194,6 +194,27 @@ function statedOperationalResult(clauses: string[]): string | null {
   return null;
 }
 
+/** Convert a numbered operating cutoff only when the owner states an unambiguous fixed slot length. */
+function statedSlotDeadline(result: string | null, clauses: string[]): ObjectiveConstraint | null {
+  const end = /\b(?:by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
+  const slots = Number(end?.[1]);
+  if (!Number.isSafeInteger(slots)) return null;
+  const lengths = new Set<number>();
+  for (const clause of clauses) {
+    const length = /^each slot (?:is|lasts) (\d+(?:\.\d+)?|[a-z]+) (hour|minute)s?(?:\s+and\s+((?:neither|either|both|each|the|no|all)\b.+))?$/i.exec(clause);
+    if (!length) continue;
+    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return null;
+    const amount = count(length[1]!);
+    if (amount === null || amount <= 0) return null;
+    lengths.add(amount / (length[2]!.toLowerCase() === 'hour' ? 24 : 1440));
+  }
+  if (lengths.size !== 1) return null;
+  const value = slots * [...lengths][0]!;
+  return Number.isFinite(value) && value > 0
+    ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days' }
+    : null;
+}
+
 const negated = (text: string, index: number): boolean => {
   const clause = clauseBefore(text, index);
   return NEGATORS.test(clause) || /\b(?:no|not|exclud\w*|leave out|leaving out|skip|other than)\b/i.test(clause);
@@ -208,12 +229,15 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   const capital = intent.capital;
   const reading = readObjective(text, now);
   const clauses = clausesOf(text);
+  const operationalResult = statedOperationalResult(clauses);
   /** Clauses a constraint below already states, so the verbatim pass does not repeat them. */
   const covered = new Set<string>();
   const clauseWith = (re: RegExp): string | null => clauses.find((c) => re.test(c)) ?? null;
   const usd = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
   // "≤$200 before the first customer pays" is a limit until the first payment, not on the whole plan.
   const beforePayment = reading.beforeProof;
+  const industry = objectiveIndustry(text);
+  const commercial = reading.kind === 'CASH' || beforePayment !== null || industry !== null || SELLS.test(text) || GRANT_FUNDING.test(text);
   const conditionalOnly = capital !== null && beforePayment !== null && reading.capitalCeiling === null && capital.high === beforePayment;
   if (capital && !conditionalOnly) constraints.push({ id: 'budget', kind: 'BUDGET', statement: `spend at most ${usd(capital.high)}`, value: capital.high, unit: 'USD' });
   if (beforePayment !== null) {
@@ -234,6 +258,9 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   } else if (goal.dueAt) {
     const days = Math.max(0, daysLeftOf({ dueAt: goal.dueAt, executionWindowDays: goal.executionWindowDays ?? null, executionStartedAt: goal.executionStartedAt ?? null }, now) ?? 0);
     if (Number.isFinite(days)) constraints.push({ id: 'deadline', kind: 'DEADLINE', statement: goal.executionWindowDays && !goal.executionStartedAt ? `done within ${days} days of the start of commercial execution` : `done by ${goal.dueAt.slice(0, 10)} (${days} days)`, value: days, unit: 'days' });
+  } else if (!commercial) {
+    const slotDeadline = statedSlotDeadline(operationalResult, clauses);
+    if (slotDeadline) constraints.push(slotDeadline);
   }
   const quantity = /\b(?:open|opening|launch|build|hire|sign|win|reach|ship|close|serve|add|recruit|onboard)\s+(\d[\d,]*|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty)\s+(?:new\s+)?([a-z][a-z-]+)/i.exec(text);
   if (quantity) {
@@ -275,7 +302,6 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
   }
   const outcome = goal.outcome?.trim();
   const firstSale = FIRST_SALE.exec(text);
-  const operationalResult = statedOperationalResult(clauses);
   const successMeasure = outcome
     ? { statement: outcome, from: 'OUTCOME' as const }
     : rate
@@ -296,14 +322,14 @@ export function interpretObjective(goal: Pick<Workstream, 'title' | 'intent' | '
     constraints,
     successMeasure,
     resources,
-    industry: objectiveIndustry(text),
+    industry,
     geography: intent.geography ?? readGeography(text),
     questions,
     target:
       reading.kind === 'CASH' && reading.amount !== null && reading.amount > 0 && (reading.currency === null || reading.currency === 'USD')
         ? { amountUsd: reading.amount, metric: reading.metric ?? 'SETTLED_CASH', net: reading.metric !== 'COLLECTED_CASH' }
         : null,
-    commercial: reading.kind === 'CASH' || beforePayment !== null || objectiveIndustry(text) !== null || SELLS.test(text) || GRANT_FUNDING.test(text),
+    commercial,
   };
 }
 
@@ -1359,6 +1385,7 @@ function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
   return [
     `Objective: ${interp.objective}`,
     `Stated constraints: ${interp.constraints.length ? interp.constraints.map((c) => `[${c.id}] ${c.statement}`).join('; ') : 'none stated'}.`,
+    interp.constraints.some((c) => c.id === 'deadline_slots') ? 'Use fractional days for each step’s days and for timeDays. For example, 1 hour is 1/24 day and 1 minute is 1/1440 day. Write numeric values in the JSON.' : '',
     `Success measure: ${interp.successMeasure ? interp.successMeasure.statement : 'NOT STATED (treat as an open question, never assume one)'}.`,
     `Resources stated: ${interp.resources.length ? interp.resources.join(', ') : 'none stated'}.`,
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
