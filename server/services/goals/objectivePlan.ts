@@ -1470,6 +1470,9 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   return [
     ...briefLines(interp, evidence),
     '',
+    'Check that the returned strategy contains each deliverable the owner explicitly requested, even if the steps are otherwise consistent. ' +
+      'Quote the request and identify the missing output or unverified condition in the strategy. ' +
+      'When totals or condition checks are requested, look for the stated totals and the supporting steps or figures. Do not add requirements or change the severity rule.',
     'Strategies to attack (key | JSON):',
     ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
     '',
@@ -1486,6 +1489,8 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'CODE marks a defect found by a deterministic check. MODEL marks a finding raised by the critic. ' +
       'For a MODEL finding, check its claim against the exact stated premise and the affected step or figure before changing the plan. ' +
       'Repair actual breaches and preserve work that already complies. Update any mechanism, summary, resources or assumptions affected by the revised steps. ' +
+      'Put the missing deliverable in the returned strategy when the owner explicitly requested it. Show the steps or figures that support any requested totals or condition checks. ' +
+      'Do not infer a different deadline or claim a check passed without support. ' +
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Each revision will be checked and critiqued again.',
     ...items.map(
