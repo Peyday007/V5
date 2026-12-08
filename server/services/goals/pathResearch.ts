@@ -114,6 +114,21 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
   return { method, digest, tried, newEvidence, why };
 }
 
+/**
+ * Card fields that answer the same link as a research field, asked under their own keys by another path. The card's
+ * own `price` question (operate.ts, FIELD:price, "Quote one price, read from what comparable work is published at") is
+ * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` holds the link satisfied by either, and
+ * a figure a revenueRange answer cites is what `answers.ts` proposes as the price. Read separately, an ended FIELD:price
+ * question was invisible here: never counted as an attempt, its method never advanced, and a recorded price never
+ * stopped a second ask (ORIGINATED:UNMET_NEED:field-price, 82 openings).
+ */
+export const SIBLING_FIELDS: Readonly<Record<string, readonly string[]>> = { revenueRange: ['price'] };
+
+/** The field and every card field that answers the same link (pure). */
+export function linkFields(field: string): string[] {
+  return [field, ...(SIBLING_FIELDS[field] ?? [])];
+}
+
 /** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
 function methodOfWords(nextStep: string | null): ResearchMethod {
   if (/comparable published cases/.test(nextStep ?? '')) return 'COMPARABLES';
@@ -129,19 +144,20 @@ function methodOfWords(nextStep: string | null): ResearchMethod {
 export async function attemptHistory(opportunityId: string, field: string, key: string) {
   const { getDb } = await import('../../db/database.ts');
   const db = getDb();
-  const needs = await db.all<{ id: string; request_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
-    `SELECT id, request_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key = ?)`,
-    [opportunityId, key, `FIELD:${field}`],
+  const fields = linkFields(field);
+  const needs = await db.all<{ id: string; request_key: string | null; blocker_key: string | null; state: string; candidate_id: string | null; next_step: string | null }>(
+    `SELECT id, request_key, blocker_key, state, candidate_id, next_step FROM cash_needs WHERE opportunity_id = ? AND state <> 'RESOLVED' AND (request_key = ? OR blocker_key IN (${fields.map(() => '?').join(', ')}))`,
+    [opportunityId, key, ...fields.map((f) => `FIELD:${f}`)],
   );
   const recorded = new Map<string, ResearchMethod>();
   for (const e of await cashEventsOfKind(opportunityId, RESEARCH_ATTEMPT_EVENT)) {
     const d = e.detail as { needId?: unknown; method?: unknown };
     if (typeof d.needId === 'string' && RESEARCH_METHODS.includes(d.method as ResearchMethod)) recorded.set(d.needId, d.method as ResearchMethod);
   }
-  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null }> = [];
+  const attempts: Array<PriorAttempt & { state: string; requestKey: string | null; candidateId: string | null; reason: string | null; sibling: boolean }> = [];
   for (const n of needs) {
     const ending = await attemptEnding(n.candidate_id);
-    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id });
+    attempts.push({ needId: n.id, method: recorded.get(n.id) ?? methodOfWords(n.next_step), endedAt: ending?.at ?? null, reason: ending?.reason ?? null, state: n.state, requestKey: n.request_key, candidateId: n.candidate_id, sibling: n.request_key !== key && n.blocker_key !== `FIELD:${field}` });
   }
   const candidates = needs.map((n) => n.candidate_id).filter((c): c is string => !!c);
   const opp = await db.get<{ orchestration_id: string | null; validation_orchestration_id: string | null }>(`SELECT orchestration_id, validation_orchestration_id FROM cash_opportunities WHERE id = ?`, [opportunityId]);
@@ -158,8 +174,10 @@ export async function attemptHistory(opportunityId: string, field: string, key: 
         )
       ).map((c) => ({ id: c.id, at: c.created_at }))
     : [];
-  const fact = await cardFact(opportunityId, field);
-  if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  for (const one of fields) {
+    const fact = await cardFact(opportunityId, one);
+    if (fact && fact.kind === 'EVIDENCE' && fact.claimId) evidence.push({ id: `fact:${fact.claimId}`, at: fact.updatedAt });
+  }
   return { attempts, evidence };
 }
 
@@ -508,7 +526,13 @@ export async function researchGoalPaths(input: {
       let nextStep = ask;
       // Already established from a source or by a person: asking again would
       // be settled the instant it was raised and re-raised on the next read.
-      const known = await cardFact(opportunity.id, field);
+      let known = await cardFact(opportunity.id, field);
+      // A sibling field that answers the same link (the card's own `price`) established is this link established.
+      for (const sibling of SIBLING_FIELDS[field] ?? []) {
+        if (known && known.value !== null && known.kind !== 'RECOMMENDATION') break;
+        const other = await cardFact(opportunity.id, sibling);
+        if (other && other.value !== null && other.kind !== 'RECOMMENDATION') known = other;
+      }
       if (known && known.value !== null && known.kind !== 'RECOMMENDATION') {
         /*
          * …unless the plan under review still estimates a quantity this field stands for: then the recorded fact did
@@ -543,6 +567,8 @@ export async function researchGoalPaths(input: {
           lastReason = ended.reason;
           continue;
         }
+        // A sibling field's question nobody has started researching holds no research: it does not make this one wait.
+        if (a.sibling && !a.candidateId) continue;
         const alive = await researchAlive(a.candidateId);
         if (alive) actedHere = true;
         note(`${one.title.slice(0, 60)} ${field}: ${alive ? 'being researched' : 'ended less than a day ago, or its finished research is with the application pass'}${a.requestKey === key ? '' : ` (asked by another path: ${a.requestKey ?? a.needId})`}`);
