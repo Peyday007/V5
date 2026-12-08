@@ -4,30 +4,44 @@
  * saw. Path research asks the same OFFER_AND_PRICE link as `revenueRange`, and read only that field: an ended price
  * question was never counted as an attempt, so the link was asked again the same way (DIRECT) instead of moving to
  * another method, a price question still being researched was duplicated, and a recorded price never stopped the ask.
+ *
+ * And the deeper cause (review F1): the card's price question is settled only by `price_cents` (operate.ts filled-gap
+ * pass), and a `revenueRange` answer fills that only on a route opening (validation.ts). So asking the range beside an
+ * open price question unblocked nothing. While the card holds an open price question and no price, path research asks
+ * that question itself, under its own key: its answer writes `price_cents` (answers.ts) and the card is released.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
+import { createRun } from '../server/repos/runs.ts';
+import { createFragments, createOrchestration, currentFragments, decideClaim, insertClaims, updateFragment } from '../server/repos/research.ts';
+import { launchMission, linkMission, transitionMission } from '../server/repos/russellMissions.ts';
+import { applyResearchAnswers } from '../server/services/cash/answers.ts';
+import { questionKey } from '../server/services/cash/conditions.ts';
+import type { Layer } from '../server/domain/types.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { RESEARCH_ATTEMPT_EVENT, linkFields, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { RESEARCH_ATTEMPT_EVENT, askedField, linkFields, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
 let userId = '';
 let cashModeId = '';
+let layer: Layer;
 const DAY = 24 * 60 * 60 * 1000;
 const t0 = Date.parse('2026-11-20T00:00:00.000Z');
 const CARD_PRICE_TASK = 'Quote one price, read from what comparable work is published at. A missing supplier price is a research task, not a discount.';
 
 beforeEach(async () => {
-  projectId = (await freshProject()).project.id;
+  const fixture = await freshProject();
+  projectId = fixture.project.id;
+  layer = await fixture.layerByName('Discovery Logic');
   userId = (await createUser({ email: `price-${Math.random().toString(36).slice(2, 10)}@example.test`, displayName: 'Owner', password: 'correct horse battery staple' })).id;
   expect((await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize usable cash over the next few weeks.' })).ok).toBe(true);
   cashModeId = (await getCashMode(projectId))!.id;
@@ -69,18 +83,51 @@ async function endedAt(needId: string, at: number): Promise<void> {
   await getDb().run(`UPDATE russell_candidates SET state = 'PARKED', updated_at = ? WHERE id = ?`, [new Date(at).toISOString(), idea.id]);
 }
 
+/** A finished mission for the need's idea, whose fragment the gate accepted with these claims (as production lands one). */
+async function researched(needId: string, claims: string[]): Promise<void> {
+  const idea = await createCandidate({ projectId, title: `q ${needId}`, statement: 's' });
+  await setNeedCandidate(needId, idea.id);
+  const need = (await getDb().get<{ next_step: string }>('SELECT next_step FROM cash_needs WHERE id = ?', [needId]))!;
+  const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: need.next_step });
+  const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: need.next_step, assignment: need.next_step, provider: 'WORKER', autoApprove: false });
+  await createFragments([
+    {
+      orchestrationId: orchestration.id, projectId, layerId: layer.id, geography: 'the market', requiredEvidence: [{ id: 'lane', description: 'a published source', necessity: 'REQUIRED' }],
+      acceptableSourceTypes: ['published pages'], excludedSourceTypes: [], completionCriteria: ['a passage'], minIndependentSources: 1, maxRepairs: 2, fragmentIndex: 0, fragmentKey: 'q', question: need.next_step, dependsOn: [], attempt: 1,
+    },
+  ] as unknown as Parameters<typeof createFragments>[0]);
+  const [fragment] = await currentFragments(orchestration.id);
+  await updateFragment(fragment!.id, { status: 'ACCEPTED', completedAt: new Date().toISOString(), blockedReason: null });
+  const inserted = await insertClaims(
+    claims.map((claim) => ({
+      orchestrationId: orchestration.id, fragmentId: fragment!.id, passId: null, passKey: 'BROAD_SCAN' as const, claim, sourceUrl: 'https://example.test/rates', sourceTitle: 'Published rates', sourcePublisher: 'Org',
+      sourceDate: '2026-11-01', evidenceExcerpt: claim, evidenceLocator: 'body', evidenceLane: 'lane', retrievedAt: null, confidence: 0.9, validationState: 'SOURCED' as const, validationDetail: null, sourced: true, claimType: 'SOURCED_FACT' as const, contentHash: `${needId}|${claim}`,
+    })) as never,
+  );
+  for (const c of inserted) await decideClaim(c.id, { accepted: true });
+  const { mission } = await launchMission({ projectId, layerId: layer.id, visibility: 'SHARED', objective: need.next_step, whyNow: 'w', idempotencyKey: `m:${orchestration.id}`, candidateId: idea.id });
+  await linkMission({ missionId: mission.id, orchestrationId: orchestration.id });
+  await transitionMission({ missionId: mission.id, from: 'PLANNED', to: 'RUNNING' });
+  await transitionMission({ missionId: mission.id, from: 'RUNNING', to: 'DONE' });
+}
+
 const priceLinkNeeds = async (id: string) =>
   (await listNeeds({ projectId })).filter((n) => n.opportunityId === id && (n.blockerKey === 'FIELD:price' || n.blockerKey === 'FIELD:revenueRange'));
 
 const pass = (at: number, id: string) => researchGoalPaths({ reading: reading(id), projectId, now: new Date(at), dryRun: false });
 
 describe('the card price question is the same OFFER_AND_PRICE link path research asks (field-price)', () => {
-  it('declares price as the revenueRange sibling', () => {
+  it('declares price as the revenueRange sibling, and asks the card its own price question while it is open and unpriced', () => {
     expect(linkFields('revenueRange')).toEqual(['revenueRange', 'price']);
     expect(linkFields('payer')).toEqual(['payer']);
+    expect(linkOfField('price')).toBe('OFFER_AND_PRICE');
+    expect(askedField('revenueRange', { priceCents: null, priceQuestionOpen: true })).toBe('price');
+    expect(askedField('revenueRange', { priceCents: null, priceQuestionOpen: false })).toBe('revenueRange');
+    expect(askedField('revenueRange', { priceCents: 1_000, priceQuestionOpen: true })).toBe('revenueRange');
+    expect(askedField('payer', { priceCents: null, priceQuestionOpen: true })).toBe('payer');
   });
 
-  it('reproduces the failure: an ended card price question advances the method instead of being asked the same way again', async () => {
+  it('reproduces the failure and releases the card: an ended card price question is re-asked by the next method, and its answer settles the price', async () => {
     const id = await opening('Commercial mechanical service contracts');
     const priceNeed = await cardPriceQuestion(id);
     await endedAt(priceNeed, t0);
@@ -88,17 +135,48 @@ describe('the card price question is the same OFFER_AND_PRICE link path research
     const raised = await pass(t0 + 2 * DAY, id);
     expect(raised).toHaveLength(1);
     const asked = (await priceLinkNeeds(id)).find((n) => n.id === raised[0])!;
-    expect(asked.blockerKey).toBe('FIELD:revenueRange');
+    // The card's own question, under its own key: only its answer writes price_cents and settles the card.
+    expect(asked.blockerKey).toBe('FIELD:price');
+    expect(asked.requestKey).toBe(questionKey(id, 'price'));
     // Before the fix this was a fresh DIRECT ask: the ended price question was not an attempt on this link.
     expect(asked.nextStep).toMatch(/Do not repeat that approach/);
     const events = (await cashEventsOfKind(id, RESEARCH_ATTEMPT_EVENT)).map((e) => e.detail as Record<string, unknown>);
-    expect(events.at(-1)).toMatchObject({ needId: asked.id, field: 'revenueRange', link: 'OFFER_AND_PRICE', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
-    // The card's own question is left to the card: its answer settles it, nothing here withdraws it.
-    expect((await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!.state).toBe('OPEN');
+    expect(events.at(-1)).toMatchObject({ needId: asked.id, field: 'price', link: 'OFFER_AND_PRICE', method: 'OTHER_SOURCES', tried: ['DIRECT'] });
+    // The stale question is withdrawn, never resolved: nothing was established by it.
+    expect((await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!.state).toBe('WITHDRAWN');
+    // No parallel revenueRange question that could never settle the card.
+    expect((await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN').map((n) => n.id)).toEqual([asked.id]);
 
     // A second pass on unchanged evidence raises nothing new.
     expect(await pass(t0 + 2 * DAY + 60_000, id)).toEqual([]);
-    expect((await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN')).toHaveLength(2);
+
+    // The research lands as production lands it: the card's price is written and the question is settled.
+    expect((await getOpportunity(id))!.priceCents).toBeNull();
+    await researched(asked.id, ['Commercial building owners in the region pay $4,500 for an annual mechanical service contract.']);
+    await applyResearchAnswers(projectId);
+    expect((await getOpportunity(id))!.priceCents).toBe(450_000);
+    expect((await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN')).toHaveLength(0);
+    expect((await priceLinkNeeds(id)).find((n) => n.id === asked.id)!.state).toBe('RESOLVED');
+    // And nothing asks the link again once the card holds the price.
+    expect(await pass(t0 + 3 * DAY, id)).toEqual([]);
+  });
+
+  it('a revenueRange answer on the card does not stand in for the price the card question waits on', async () => {
+    const id = await opening('Shared services back-office work');
+    const priceNeed = await cardPriceQuestion(id);
+    await recordCardFact({ projectId, opportunityId: id, field: 'revenueRange', kind: 'EVIDENCE', value: 'Buyers publish $2,000 to $6,000 a month', claimId: `clm_range_${id}`, decidedBy: 'BRAIN' });
+    // Unstarted, the card question is the one this link is asked by: it waits for its own research, and no second
+    // question is raised beside it.
+    expect(await pass(t0, id)).toEqual([]);
+    expect((await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN').map((n) => n.requestKey)).toEqual([questionKey(id, 'price')]);
+    // Ended, it is re-asked: the range on the card is not the price, so the link is not "already established".
+    // Before the fix the range read as established and the card's price question sat OPEN for ever.
+    await endedAt(priceNeed, t0);
+    const raised = await pass(t0 + 2 * DAY, id);
+    expect(raised).toHaveLength(1);
+    const asked = (await priceLinkNeeds(id)).find((n) => n.id === raised[0])!;
+    expect(asked.requestKey).toBe(questionKey(id, 'price'));
+    expect(asked.blockerKey).toBe('FIELD:price');
   });
 
   it('does not duplicate a card price question whose research is under way', async () => {
@@ -109,11 +187,11 @@ describe('the card price question is the same OFFER_AND_PRICE link path research
     expect(await pass(t0, id)).toEqual([]);
   });
 
-  it('a card price question nobody started does not hold the link', async () => {
+  it('without a card price question the link is still asked as revenueRange', async () => {
     const id = await opening('Puzzle submissions');
-    await cardPriceQuestion(id);
     const raised = await pass(t0, id);
     expect(raised).toHaveLength(1);
+    expect((await priceLinkNeeds(id)).find((n) => n.id === raised[0])!.blockerKey).toBe('FIELD:revenueRange');
   });
 
   it('asks nothing when the card already holds a sourced price', async () => {

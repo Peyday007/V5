@@ -117,8 +117,8 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
 /**
  * Card fields that answer the same link as a research field, asked under their own keys by another path. The card's
  * own `price` question (operate.ts, FIELD:price, "Quote one price, read from what comparable work is published at") is
- * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` holds the link satisfied by either, and
- * a figure a revenueRange answer cites is what `answers.ts` proposes as the price. Read separately, an ended FIELD:price
+ * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` holds the link satisfied by either, but
+ * only a `price` answer writes `price_cents` and settles the card (see `askedField`). Read separately, an ended FIELD:price
  * question was invisible here: never counted as an attempt, its method never advanced, and a recorded price never
  * stopped a second ask (ORIGINATED:UNMET_NEED:field-price, 82 openings).
  */
@@ -127,6 +127,20 @@ export const SIBLING_FIELDS: Readonly<Record<string, readonly string[]>> = { rev
 /** The field and every card field that answers the same link (pure). */
 export function linkFields(field: string): string[] {
   return [field, ...(SIBLING_FIELDS[field] ?? [])];
+}
+
+/**
+ * The field this pass asks a link's question under on one opening (pure). The OFFER_AND_PRICE link is asked as
+ * `revenueRange` — unless the card itself holds an open `price` question and no price. Then that question is the one
+ * asked: only an answer to `price` writes `price_cents` (answers.ts COLUMN, the low end of a stated figure), and the
+ * card's FIELD:price question is settled by nothing else (operate.ts filled-gap pass reads `priceCents`). A
+ * `revenueRange` answer lands on its own card fact and fills `price` only on a route opening (validation.ts), so asking
+ * the range beside an open price question left every non-route card blocked on its price for ever
+ * (ORIGINATED:UNMET_NEED:field-price, 82 openings). Asked under the card's own key, the stale question is withdrawn
+ * and re-asked by the next method like any path question of this pass.
+ */
+export function askedField(field: string, card: { priceCents: number | null; priceQuestionOpen: boolean }): string {
+  return field === 'revenueRange' && card.priceCents === null && card.priceQuestionOpen ? 'price' : field;
 }
 
 /** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
@@ -271,7 +285,7 @@ const FIELDS_FOR: Partial<Record<ChainLink, { field: string; ask: string }[]>> =
 
 /** The chain link a research field's answer establishes, or null for a field no link asks (pure). */
 export function linkOfField(field: string): ChainLink | null {
-  for (const [link, asks] of Object.entries(FIELDS_FOR)) if ((asks ?? []).some((a) => a.field === field)) return link as ChainLink;
+  for (const [link, asks] of Object.entries(FIELDS_FOR)) if ((asks ?? []).some((a) => a.field === field || (SIBLING_FIELDS[a.field] ?? []).includes(field))) return link as ChainLink;
   return null;
 }
 const ASK_BY_FIELD = new Map(Object.values(FIELDS_FOR).flatMap((asks) => asks ?? []).map((a) => [a.field, a] as const));
@@ -514,9 +528,11 @@ export async function researchGoalPaths(input: {
     // spending the budget on openings where nothing could be asked left the
     // next ones unresearched.
     let actedHere = false;
-    for (const { field, ask } of asks) {
+    const card = { priceCents: opportunity.priceCents, priceQuestionOpen: open.some((n) => n.requestKey === questionKey(opportunity.id, 'price')) };
+    for (const { field: linkField, ask } of asks) {
       if (openHere >= questionCap && !sold) break;
-      const measured = priority.get(`${one.opportunityId}:${field}`);
+      const field = askedField(linkField, card);
+      const measured = priority.get(`${one.opportunityId}:${linkField}`);
       // A sale's demand, price and market size are researched beside it whatever the run ranked them.
       if (measured && measured.decision !== 'RESEARCH_FIRST' && !sold) {
         note(`${one.title.slice(0, 60)} ${field}: not asked — ${measured.decision.toLowerCase().replace(/_/g, ' ')}: ${measured.reason}`);
