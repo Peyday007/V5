@@ -227,6 +227,35 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     expect(calls).toEqual(['objective', 'targeted', 'objective', 'targeted']);
   });
 
+  it('gives free-form planning a first turn before the normal targeted pass can hold it', async () => {
+    const calls: string[] = [];
+    let releaseTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    const run = createGoalPlanningPass(
+      async (_now, options) => {
+        expect(options?.maxReads).toBeUndefined();
+        calls.push('targeted');
+        await targetedGate;
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        calls.push('objective');
+        return { read: 1, goalId: 'wst_due', verdict: null, skipped: null };
+      },
+    );
+
+    const first = run({});
+    try {
+      await Promise.resolve();
+      expect([...calls]).toEqual(['objective', 'targeted']);
+    } finally {
+      releaseTargeted();
+      await first;
+    }
+    await run({});
+    expect(calls).toEqual(['objective', 'targeted', 'targeted', 'objective']);
+  });
+
   it('runs goal-plans unthrottled when the database is answering', async () => {
     const calls: { maxReads?: number }[] = [];
     const report = { passFailures: [] as { pass: string; error: string }[], deferred: [] as string[] };
