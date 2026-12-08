@@ -179,8 +179,13 @@ describe('interpretation', () => {
       ' Each slot is one hour. Each slot is 30 minutes.',
       ' Each slot is one hour and the final slot is 30 minutes.',
     ]) {
-      const unknown = interpretObjective({ title, intent: request + extra, outcome: null, dueAt: null }, now);
+      const reading = interpretObjective({ title, intent: request + extra, outcome: null, dueAt: null }, now);
+      // Only the explicitly tested ordinal constraint is new. Keep checking that no other deadline was inferred.
+      const unknown = { constraints: reading.constraints.filter((constraint) => constraint.id !== 'deadline_ordinal_slots') };
       expect(unknown.constraints).not.toContainEqual(expect.objectContaining({ kind: 'DEADLINE' }));
+      expect(reading.constraints.filter((constraint) => constraint.id === 'deadline_ordinal_slots')).toEqual([
+        expect.objectContaining({ kind: 'DEADLINE', unit: 'slots', value: 6 }),
+      ]);
     }
   });
 });
