@@ -3320,7 +3320,14 @@ export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|ti
 export const SETTLE_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 /** How a lease was handed back after a failed item. */
-export type SettleOutcome = 'SETTLED' | 'LEASE_GONE' | 'UNSETTLED_BRAIN_UNAVAILABLE' | 'REFUSED';
+/**
+ * `LEASE_GONE` is a refusal of the lease on the first ask: the queue took it back (expiry, takeover) before this
+ * worker settled it. `LEASE_GONE_AFTER_UNKNOWN` is the same refusal after an earlier ask ended on Brain being
+ * unavailable — a timeout is an unknown outcome, never evidence the effect did not happen (invariant 26), so that
+ * earlier ask may itself have committed and the refusal be the fence turning away its repeat (§20). The two are
+ * kept apart so the rows never count "settled by an earlier attempt" as "the lease was taken back".
+ */
+export type SettleOutcome = 'SETTLED' | 'LEASE_GONE' | 'LEASE_GONE_AFTER_UNKNOWN' | 'UNSETTLED_BRAIN_UNAVAILABLE' | 'REFUSED';
 export interface SettleResult {
   outcome: SettleOutcome;
   attempts: number;
@@ -3332,8 +3339,9 @@ export interface SettleResult {
  *
  * Only Brain's own unavailability is asked again: release and fail are the queue's guarded UPDATE on this exact
  * lease generation (§19, §24), so a repeat after one that did commit is refused as a lost lease and cannot apply
- * twice (§20). A refusal of the lease itself (`leaseRefused`) ends it at once as LEASE_GONE — the queue already
- * has the item. Any other error is not retried (REFUSED). Past the backoff it is UNSETTLED_BRAIN_UNAVAILABLE,
+ * twice (§20). A refusal of the lease itself (`leaseRefused`) ends it at once — as LEASE_GONE when it answers the
+ * first ask (the queue already has the item), as LEASE_GONE_AFTER_UNKNOWN when an earlier ask went unanswered and
+ * may itself have been the settle that landed. Any other error is not retried (REFUSED). Past the backoff it is UNSETTLED_BRAIN_UNAVAILABLE,
  * never a silent "lease already gone": the queue's expiry returns that item, and the row says why.
  */
 export async function settleLease(
@@ -3347,7 +3355,8 @@ export async function settleLease(
       return { outcome: 'SETTLED', attempts: attempt + 1 };
     } catch (error) {
       const message = redactSecrets(String((error as Error)?.message ?? error)).slice(0, 200);
-      if (leaseRefused(error)) return { outcome: 'LEASE_GONE', attempts: attempt + 1, error: message };
+      // After an unanswered ask the refusal is ambiguous: that ask may have committed (invariant 26).
+      if (leaseRefused(error)) return { outcome: attempt > 0 ? 'LEASE_GONE_AFTER_UNKNOWN' : 'LEASE_GONE', attempts: attempt + 1, error: message };
       if (!BRAIN_UNAVAILABLE.test(message)) return { outcome: 'REFUSED', attempts: attempt + 1, error: message };
       const wait = backoff[attempt];
       if (wait === undefined) return { outcome: 'UNSETTLED_BRAIN_UNAVAILABLE', attempts: attempt + 1, error: message };
@@ -4069,7 +4078,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot, heartbe
   // The item itself failed on Brain's database, or its settle never reached it: new claims wait a moment.
   if ((brainUnavailable && !/^model call failed/.test(ctx.why)) || settled?.outcome === 'UNSETTLED_BRAIN_UNAVAILABLE') noteBrainUnavailable();
   if (settled && settled.outcome !== 'SETTLED') {
-    console.warn(`[free-lane] ${one.workType} ${one.workItemId} lease not settled (${settled.outcome} after ${settled.attempts} attempt(s)):`, settled.error ?? '');
+    console.warn(`[free-lane] ${one.workType} ${one.workItemId} lease not confirmed settled (${settled.outcome} after ${settled.attempts} attempt(s)):`, settled.error ?? '');
   }
   const ms = Date.now() - started;
   const used = itemMeters.close(meterKey) ?? usage;
