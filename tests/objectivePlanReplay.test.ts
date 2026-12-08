@@ -70,6 +70,51 @@ function firstCritique(r: Recorded, key: string) {
 }
 const criticalOf = (f: CritiqueFinding[]) => f.filter((one) => one.severity === 'CRITICAL');
 
+describe('fixed-slot timing critique', () => {
+  // Verbatim S4 finding in production 48050208372, reading gor_7c95c0e981634f838d4a.
+  // That record exposes no chosen strategy. The step and total figures below
+  // independently reproduce the arithmetic the recorded finding names.
+  const arithmetic: CritiqueFinding = { strategy: 'S4', by: 'MODEL', kind: 'INCONSISTENT_CALCULATION', severity: 'CRITICAL', constraint: null, detail: 'The strategy defines steps as 0.0416666667 days (1 hour) but lists the total time as 0.25 days, which is only 6 hours total, failing to account for the 6-slot requirement correctly.' };
+  const intent = 'Produce an executable plan to move the exhibition through validation by the end of slot 6. Each slot is one hour.';
+  const interp = interpretObjective({ title: 'Time-bounded operation', intent, outcome: null, dueAt: null }, now);
+  const base = strategyOf(DF34.originals[0]!, 'S4');
+  const strategy = { ...base, timeDays: { low: 0.25, high: 0.25 }, steps: Array.from({ length: 6 }, (_, i) => ({ id: `${i + 1}`, action: 'Perform one required operation', dependsOn: i ? [`${i}`] : [], days: 0.0416666667 })) };
+
+  it('refutes the observed conversion error with the stated slots and reported durations', () => {
+    const result = verifyModelFindings(strategy, interp, [arithmetic], codeFindings(strategy, interp));
+    expect(result.kept).toEqual([]);
+    expect(result.refuted[0]).toMatchObject({ finding: arithmetic, reason: expect.stringContaining('6 slots') });
+  });
+
+  it('verifies the same quantities in a different order and with a different slot duration', () => {
+    const otherIntent = 'Prepare a plan to transfer the displays by the end of slot 3. Each slot lasts 30 minutes.';
+    const interpreted = interpretObjective({ title: 'Transfer', intent: otherIntent, outcome: null, dueAt: null }, now);
+    const fixture = { ...strategy, timeDays: { low: 0.0625, high: 0.0625 }, steps: strategy.steps.slice(0, 3).map((step) => ({ ...step, days: 30 / 1440 })) };
+    const finding = { ...arithmetic, detail: 'For 3 slots the reported total of 90 minutes (0.0625 days) is wrong. Each step takes 30 minutes, or 0.0208333333 days.' };
+    expect(verifyModelFindings(fixture, interpreted, [finding], codeFindings(fixture, interpreted)).refuted[0]?.finding).toEqual(finding);
+  });
+
+  it('keeps identical quantities that the critic attached to different propositions', () => {
+    const reversed = { ...arithmetic, detail: 'Each step takes 0.25 days (6 hours), but the total takes 0.0416666667 days (1 hour) for 6 slots.' };
+    const mismatched = { ...arithmetic, detail: 'Each step takes 0.0416666667 days (6 hours), but the total is 0.25 days (1 hour) for 6 slots.' };
+    expect(verifyModelFindings(strategy, interp, [reversed, mismatched], codeFindings(strategy, interp))).toEqual({ kept: [reversed, mismatched], refuted: [] });
+  });
+
+  it('keeps a timing objection when the duration does not reconcile or the finding alleges a resource conflict', () => {
+    const late = { ...strategy, steps: [...strategy.steps.slice(0, -1), { ...strategy.steps.at(-1)!, days: 0.06 }] };
+    const overlap: CritiqueFinding = { ...arithmetic, kind: 'INFEASIBLE_TIMING', detail: 'The same technician is scheduled for simultaneous export and validation in slot 4.' };
+    const mixed = { ...arithmetic, detail: `${arithmetic.detail} The same technician is scheduled for simultaneous export and validation in slot 4.` };
+    const sequence: CritiqueFinding = { ...overlap, detail: 'The strategy requires 6 slots to complete, but the validation step must occur after both exports are finished, and the packaging step must occur after validation, leaving no margin for error if any step is delayed or if the sequence is strictly interpreted as requiring completion before the end of slot 6.' };
+    expect(verifyModelFindings(late, interp, [arithmetic], codeFindings(late, interp)).kept).toEqual([arithmetic]);
+    expect(verifyModelFindings(strategy, interp, [overlap, mixed, sequence], codeFindings(strategy, interp)).kept).toEqual([overlap, mixed, sequence]);
+
+    const wrongUnit = { ...strategy, timeDays: { low: 6, high: 6 } };
+    const code = codeFindings(wrongUnit, interp);
+    expect(code).toContainEqual(expect.objectContaining({ kind: 'INFEASIBLE_TIMING', constraint: 'deadline_slots', severity: 'CRITICAL' }));
+    expect(verifyModelFindings(wrongUnit, interp, [arithmetic], code).kept).toEqual([arithmetic]);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The replayed lane
 // ---------------------------------------------------------------------------

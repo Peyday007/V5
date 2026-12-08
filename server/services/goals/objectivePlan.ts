@@ -1118,6 +1118,48 @@ function cheapTest(s: ObjectiveStrategy, interp: ObjectiveInterpretation): boole
   return (limit === null || spend.high <= limit) && (price === null || spend.high <= price);
 }
 
+// Do not refute a mixed finding: every word outside the quantities must belong to the unit-conversion claim.
+const SLOT_ARITHMETIC_WORDS = new Set('a account accounting accounts adds alleged amount and are as assumes but calculation calls claimed claims compute computed conversion converts correctly defines duration durations each equal equals equivalent error exactly fails failing figure for gives has in inaccurate inconsistent is it lists makes mathematically miscalculated number of only or per reported reports required requirement says short should states step steps strategy sum takes than that the therefore time to too total totals uses when which with wrong yet'.split(' '));
+
+/** Recompute a pure slot conversion claim. Claims about sequencing or resources need their own evidence. */
+function slotArithmeticAnswer(s: ObjectiveStrategy, interp: ObjectiveInterpretation, finding: CritiqueFinding, code: readonly CritiqueFinding[]): string | null {
+  if (interp.commercial || finding.kind !== 'INCONSISTENT_CALCULATION') return null;
+  if (code.some((f) => f.severity === 'CRITICAL' && (f.kind === 'INFEASIBLE_TIMING' || f.kind === 'MISSING_DEPENDENCY'))) return null;
+  const cutoff = interp.constraints.find((c) => c.id === 'deadline_slots' && c.kind === 'DEADLINE');
+  const days = cutoff?.value;
+  const slots = Number(/^done by the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
+  if (!days || slots !== s.steps.length || slots === 0) return null;
+  // Allow decimal representations of a fraction of a day, to within one millisecond.
+  const equal = (a: number, b: number) => Math.abs(a - b) <= 1 / 86_400_000;
+  const slotDays = days / slots;
+  if (!equal(s.timeDays.low, days) || !equal(s.timeDays.high, days) ||
+      !s.steps.every((step) => step.days !== null && equal(step.days, slotDays))) return null;
+
+  const text = finding.detail.toLowerCase();
+  const pair = /\b(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b(?:\s*\(\s*|\s*,\s*(?:which is (?:only )?|or )|\s+(?:or|equals?|is equivalent to)\s+)(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b/g;
+  const durations = new Set<string>();
+  const toDays = (value: string, unit: string) => Number(value) / (unit === 'day' ? 1 : unit === 'hour' ? 24 : 1440);
+  let after = 0;
+  for (const match of text.matchAll(pair)) {
+    // A pair has a role in the clause that introduces it. Its amounts cannot be swapped with another pair.
+    const clause = text.slice(after, match.index);
+    const each = /\b(?:each step|per[- ]step|steps? (?:as|is|are|takes?|lasts?))\b/.test(clause);
+    const total = /\b(?:total|overall (?:time|duration))\b/.test(clause);
+    if (each === total || (match[2] === 'day') === (match[4] === 'day')) return null;
+    const role = each ? 'step' : 'total';
+    const expected = each ? slotDays : days;
+    if (durations.has(role) || !equal(toDays(match[1]!, match[2]!), expected) || !equal(toDays(match[3]!, match[4]!), expected)) return null;
+    durations.add(role);
+    after = match.index + match[0].length;
+  }
+  const slotCount = /\b(\d+)\s*[- ]?\s*slots?\b/g;
+  const reportedSlots = [...text.matchAll(slotCount)];
+  const remaining = text.replace(pair, ' ').replace(slotCount, ' ');
+  if (durations.size !== 2 || reportedSlots.length !== 1 || Number(reportedSlots[0]![1]) !== slots ||
+      remaining.match(/[\p{L}\p{N}]+/gu)?.some((word) => !SLOT_ARITHMETIC_WORDS.has(word))) return null;
+  return `on the owner's fixed slot length, ${slots} slots of ${slotDays * 24} hour(s) total ${days} days, exactly the reported duration and stated cutoff`;
+}
+
 /**
  * Pure. The model's findings for one strategy, re-checked against its own fields and code's findings on it: the ones
  * that stand (some changed, each saying how) and the ones refuted, with why.
@@ -1152,6 +1194,11 @@ export function verifyModelFindings(
     }
     if (f.severity === 'CRITICAL') {
       // Arithmetic: code recomputes the same figures.
+      const slots = slotArithmeticAnswer(s, interp, f, code);
+      if (slots) {
+        refuted.push({ finding: raw, reason: slots });
+        continue;
+      }
       const arithmetic = f.kind === 'LOSS_MAKING' || f.kind === 'INCONSISTENT_CALCULATION' || (f.kind === 'INCOMPLETE_ECONOMICS' && ARITHMETIC_CLAIM.test(f.detail));
       if (arithmetic && computable && !codeFailsArithmetic) {
         const margin = { low: price!.low - unit!.high, high: price!.high - unit!.low };
