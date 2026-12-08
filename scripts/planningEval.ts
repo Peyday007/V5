@@ -19,7 +19,8 @@
  *   read --run R [--case C] --objective-only
  *   read --run R [--case C] --goal objective-only  (existing workflow input)
  *       Reads stored objective plans and same-input retry status for the named
- *       evaluation only. Does not recompute current input keys or research queues.
+ *       evaluation only, with a capped sample of raw scheduler order. Does not
+ *       recompute current input keys or research queues.
  *   stall --run R
  *       Where each goal's research stops between a launched mission and an
  *       EVIDENCE fact: missions, packets, fragments, work items, claims, and the
@@ -39,6 +40,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
+import { BRAIN_REVISION } from '../server/env.ts';
 import type { SqlParam } from '../server/db/driver.ts';
 import { createProject, listProjects } from '../server/repos/projects.ts';
 import { parseJson } from '../server/repos/util.ts';
@@ -173,8 +175,34 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
     [only ? projectName(run, only) : `${prefix.replaceAll('_', '!_')}%`],
   );
   const { latestObjectiveReading } = await import('../server/repos/objectiveReadings.ts');
-  const { OBJECTIVE_DEGRADED_RETRY_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
+  const { OBJECTIVE_DEGRADED_RETRY_MS, OBJECTIVE_REFRESH_MS, repairDue } = await import('../server/services/goals/objectivePlan.ts');
   const now = new Date();
+  const orderLimit = 100;
+  const revision = BRAIN_REVISION?.slice(0, 12) ?? null;
+  const keyWindow = Math.floor(now.getTime() / OBJECTIVE_REFRESH_MS);
+  const windowPattern = `%:${keyWindow}`;
+  const keyPattern = revision && /^[a-f0-9]{12}$/.test(revision) ? `${windowPattern}:${revision}` : null;
+  // Match the planner's active predicate and order. No plan details, claimed
+  // evidence, or live input computation are needed for this capped sample.
+  const rawOrder = await getDb().all<{ id: string; last_at: string | null; has_current_window: boolean | number; has_current_revision_window: boolean | number | null }>(
+    `WITH candidates AS (
+       SELECT w.id, (SELECT MAX(r.created_at) FROM goal_objective_readings r WHERE r.workstream_id = w.id) AS last_at
+         FROM workstreams w
+        WHERE w.target_metric IS NULL AND w.archived_at IS NULL AND w.cancelled_at IS NULL AND w.paused_at IS NULL
+          AND TRIM(w.intent) <> ''
+     ), ordered AS (
+       SELECT id, last_at FROM candidates ORDER BY COALESCE(last_at, ''), id LIMIT ?
+     )
+     SELECT o.*, EXISTS (
+       SELECT 1 FROM goal_objective_readings r
+        WHERE r.workstream_id = o.id AND (r.reading_key LIKE ? OR r.reading_key LIKE ? OR r.reading_key LIKE ?)
+     ) AS has_current_window, CASE WHEN CAST(? AS TEXT) IS NULL THEN NULL ELSE EXISTS (
+       SELECT 1 FROM goal_objective_readings r
+        WHERE r.workstream_id = o.id AND (r.reading_key LIKE ? OR r.reading_key LIKE ?)
+     ) END AS has_current_revision_window FROM ordered o
+     ORDER BY COALESCE(o.last_at, ''), o.id`,
+    [orderLimit + 1, windowPattern, `${windowPattern}:%`, `${windowPattern}~%`, keyPattern, keyPattern, keyPattern && `${keyPattern}~%`],
+  ).catch((error: unknown) => ({ error: String((error as Error)?.message ?? error).slice(0, 160) }));
   const counts = { noReading: 0, retryDue: 0, retryWaiting: 0, held: 0, inactive: 0, noObjective: 0 };
   for (const project of projects) {
     const kase = project.name.slice(prefix.length);
@@ -224,6 +252,29 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
       modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
     })}`);
+    if (status !== 'INACTIVE') {
+      if ('error' in rawOrder) {
+        console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify({ goal: goal.id, error: rawOrder.error })}`);
+      } else {
+        const sampled = rawOrder.find((row) => row.id === goal.id);
+        const lastAt = (sampled ? sampled.last_at : reading?.createdAt) ?? '';
+        const ahead = rawOrder.filter((row) => row.id !== goal.id && ((row.last_at ?? '').localeCompare(lastAt) < 0 ||
+          ((row.last_at ?? '') === lastAt && row.id.localeCompare(goal.id) < 0)));
+        const sampledAhead = ahead.slice(0, orderLimit);
+        const priorReadAhead = sampledAhead.filter((row) => row.last_at !== null);
+        // Without this revision/window stamp, no input digest can match the
+        // current key. A matching stamp leaves the digest and retry checks open.
+        const staleRevisionWindow = keyPattern ? priorReadAhead.filter((row) => !row.has_current_revision_window) : null;
+        console.log(`EVAL_OBJECTIVE_ORDER ${kase} ${JSON.stringify({
+          goal: goal.id, sampledAt: now.toISOString(), basis: 'RAW_ORDER_BEFORE_CURRENT_KEY_CHECK',
+          neverReadAhead: sampledAhead.length - priorReadAhead.length, priorReadAhead: priorReadAhead.length,
+          more: ahead.length > orderLimit, cap: orderLimit,
+          oldestPriorReadAt: priorReadAhead.at(0)?.last_at ?? null, newestPriorReadAt: priorReadAhead.at(-1)?.last_at ?? null,
+          keyWindow, revision, priorReadWithoutCurrentRevisionWindow: staleRevisionWindow?.length ?? null,
+          priorReadWithWindowButWithoutServingRevision: staleRevisionWindow?.filter((row) => row.has_current_window).length ?? null,
+        })}`);
+      }
+    }
     if (reading) {
       console.log(`EVAL_OBJECTIVE_DETAIL ${kase} ${JSON.stringify({
         objective: goal.intent, interpretation: reading.interpretation, critique: reading.critique,
