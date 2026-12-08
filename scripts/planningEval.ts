@@ -225,6 +225,7 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
       retryAt: status === 'SAME_INPUT_RETRY_WAITING' && retryAt !== null ? new Date(retryAt).toISOString() : null,
       id: reading?.id ?? null, verdict: reading?.verdict, chosenStrategy: reading?.chosenStrategy,
       createdAt: reading?.createdAt, elapsedMs: reading?.decision.elapsedMs, failedRound: reading?.decision.failedRound,
+      schedulerTurn: reading?.decision.schedulerTurn,
       modelAttempts: reading?.calls.attempts, error: reading?.error, chosen,
     })}`);
     if (status !== 'INACTIVE') {
