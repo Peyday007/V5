@@ -28,6 +28,7 @@ import {
   SETTLE_BACKOFF_MS,
   brainPauseRemaining,
   ensureFreeWorkers,
+  connectionMeasures,
   freeLaneSkips,
   keepLeaseAlive,
   noteBrainUnavailable,
@@ -390,9 +391,42 @@ describe('takeOne settles a failed item through a Brain database outage', () => 
         [id],
       );
       expect(row?.outcome).toBe(path.outcome);
-      expect(JSON.parse(row!.measures).settle).toEqual({ outcome: 'SETTLED', attempts: 3 });
+      const measures = JSON.parse(row!.measures);
+      expect(measures.settle).toEqual({ outcome: 'SETTLED', by: path.settleTool === 'brain_fail_work' ? 'FAIL' : 'RELEASE', attempts: 3 });
+      // The row carries the lane's view of Brain's database too: the settle landed, so no claim pause is running.
+      expect(measures.brain).toEqual({ pausedMs: 0, available: true });
       // The settle landed: the lane does not pause new claims.
       expect(brainPauseRemaining()).toBe(0);
     });
   }
+});
+
+describe('every FREE_LANE_ITEM row carries the connection state, not only a failed one', () => {
+  // Reviewer finding F2: `measures.settle` was set only in the release and fail branches, so a row for a
+  // submitted item carried no connection-state field and the rows could not show Brain's database answering.
+  it('a submitted item says its lease was settled by the submission, with Brain available', () => {
+    expect(connectionMeasures({ ok: true, refund: false, settled: null, pausedMs: 0 })).toEqual({
+      settle: { outcome: 'SETTLED', by: 'SUBMIT' },
+      brain: { pausedMs: 0, available: true },
+    });
+  });
+
+  it('a submitted item during a claim pause still says Brain recently failed to answer', () => {
+    expect(connectionMeasures({ ok: true, refund: false, settled: null, pausedMs: 42_000 }).brain).toEqual({ pausedMs: 42_000, available: false });
+  });
+
+  it('a released or failed item keeps the measured settle outcome and attempts, and says which call settled it', () => {
+    expect(connectionMeasures({ ok: false, refund: true, settled: { outcome: 'SETTLED', attempts: 3 }, pausedMs: 0 }).settle).toEqual({
+      outcome: 'SETTLED',
+      by: 'RELEASE',
+      attempts: 3,
+    });
+    expect(
+      connectionMeasures({ ok: false, refund: false, settled: { outcome: 'UNSETTLED_BRAIN_UNAVAILABLE', attempts: 7, error: POOL_FULL }, pausedMs: BRAIN_PAUSE_MS }),
+    ).toEqual({ settle: { outcome: 'UNSETTLED_BRAIN_UNAVAILABLE', by: 'FAIL', attempts: 7 }, brain: { pausedMs: BRAIN_PAUSE_MS, available: false } });
+  });
+
+  it('a failed item with no settle is recorded as null, never as an invented outcome', () => {
+    expect(connectionMeasures({ ok: false, refund: false, settled: null, pausedMs: 0 }).settle).toBeNull();
+  });
 });
