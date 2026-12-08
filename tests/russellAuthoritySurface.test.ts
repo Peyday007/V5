@@ -22,8 +22,8 @@ import { createUser, createWorker, grantMembership } from '../server/repos/ident
 import { russellRouter } from '../server/routes/russell.ts';
 import { attachContext, newRequestId } from '../server/services/identity/context.ts';
 import { authorityFor, AUTHORITY_LIMITS, suggestedExpiry } from '../server/services/russell/authority.ts';
-import { createGoal, listGoals, reserve } from '../server/repos/russellAuthority.ts';
-import { listEvents } from '../server/repos/events.ts';
+import { createGoal, listGoals, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
+import { listEvents, recordEvent } from '../server/repos/events.ts';
 import { mayRunStandingIndustry, runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
@@ -263,6 +263,38 @@ describe('a person grants it inside Russell', () => {
     expect(granted).toBeTruthy();
     expect(granted!.payload['grantedByUserId']).toBe(userId);
     expect(granted!.payload['surface']).toBe('RUSSELL');
+  });
+
+  it('enforces audited standing scope through grant replacement on a neutral project', async () => {
+    const project = await createProject({ name: 'Neutral standing scope enforcement' });
+    const scopeName = 'Standing commercial discovery';
+    const grant = (name: string) => createGoal({
+      projectId: project.id, ownerUserId: userId, createdByUserId: userId,
+      name, allowedWork: ['RESEARCH'], maxConcurrent: 1,
+      maxMissions: 0, maxFragments: 0, maxProbes: 0,
+    });
+    const scoped = await grant(scopeName);
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+
+    // Test the enforcement contract in isolation. The Authority route does
+    // not yet issue this explicit event, so existing grants cannot opt in.
+    await recordEvent({
+      projectId: project.id, entityType: 'RUSSELL_GOAL', entityId: scoped.id,
+      eventType: 'RUSSELL_AUTHORITY_GRANTED',
+      payload: {
+        surface: 'RUSSELL', name: scopeName, grantedByUserId: userId,
+        standingCommercialDiscovery: true, neutralCommercialProject: true,
+      },
+    });
+    const pass = await runIndustryKernel(project.id);
+    expect(pass.opened.map(({ purpose }) => purpose)).toEqual(['BOOTSTRAP']);
+    expect(await mayRunStandingIndustry(project.id, true, scoped)).toBe(true);
+    await seedSubject({ projectId: project.id, name: 'Commercial laundry services', actorRef: userId });
+    expect(await revokeGoal({ goalId: scoped.id, actorUserId: userId, reason: 'Stop standing scope' })).toBe(true);
+    const generic = await grant('General research');
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(project.id, false, generic)).toBe(false);
+    expect(await mayRunStandingIndustry(project.id, false, scoped)).toBe(false);
   });
 
   it('admits neutral commercial bootstrap only after explicit project administrator authority', async () => {
