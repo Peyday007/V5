@@ -199,20 +199,23 @@ function statedSlotDeadline(result: string | null, clauses: string[]): Objective
   const end = /\b(?:by|before)\s+(?:the\s+)?end\s+of\s+slot\s+([1-9]\d*)$/i.exec(result ?? '');
   const slots = Number(end?.[1]);
   if (!Number.isSafeInteger(slots)) return null;
+  const ordinal: ObjectiveConstraint = {
+    id: 'deadline_ordinal_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots}`, value: slots, unit: 'slots',
+  };
   const lengths = new Set<number>();
   for (const clause of clauses) {
     const length = /^each slot (?:is|lasts) (\d+(?:\.\d+)?|[a-z]+) (hour|minute)s?(?:\s+and\s+((?:neither|either|both|each|the|no|all)\b.+))?$/i.exec(clause);
     if (!length) continue;
-    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return null;
+    if (/\b(?:slots?|hours?|minutes?)\b/i.test(length[3] ?? '')) return ordinal;
     const amount = count(length[1]!);
-    if (amount === null || amount <= 0) return null;
+    if (amount === null || amount <= 0) return ordinal;
     lengths.add(amount / (length[2]!.toLowerCase() === 'hour' ? 24 : 1440));
   }
-  if (lengths.size !== 1) return null;
+  if (lengths.size !== 1) return ordinal;
   const value = slots * [...lengths][0]!;
   return Number.isFinite(value) && value > 0
     ? { id: 'deadline_slots', kind: 'DEADLINE', statement: `done by the end of slot ${slots} (${value} days of stated slots)`, value, unit: 'days' }
-    : null;
+    : ordinal;
 }
 
 const negated = (text: string, index: number): boolean => {
@@ -701,8 +704,13 @@ export function codeFindings(s: ObjectiveStrategy, interp: ObjectiveInterpretati
           by: 'CODE',
         });
     }
-    if (c.kind === 'DEADLINE' && c.value !== null && s.timeDays.low > c.value)
-      out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+    if (c.kind === 'DEADLINE' && c.value !== null) {
+      if (c.unit === 'slots') {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: 'it does not provide a schedule in the stated ordinal slots', constraint: null, unknown: true, by: 'CODE' });
+      } else if (s.timeDays.low > c.value) {
+        out.push({ strategy: s.key, kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', detail: `its fastest time, ${s.timeDays.low} days, exceeds the stated deadline (${c.statement})`, constraint: c.id, by: 'CODE' });
+      }
+    }
     if (c.kind === 'EXCLUSION' && c.excludes) {
       // A mention the strategy itself negates ("never bid on Upwork") is honouring the exclusion, not breaking it.
       const text = [s.name, s.mechanism, s.summary, ...s.steps.map((one) => one.action), ...s.resources].join('. ');
@@ -1103,6 +1111,8 @@ function stepAnswering(s: ObjectiveStrategy, detail: string): { step: StrategySt
 
 /** Whether a finding's content breaches the constraint it was tagged with, and why not when it does not. */
 function breaches(c: ObjectiveConstraint, f: CritiqueFinding, code: CritiqueFinding[]): string | null {
+  if (c.unit === 'slots' && code.some((one) => one.kind === 'INFEASIBLE_TIMING' && one.unknown))
+    return 'the strategy supplies no comparable ordinal schedule for code to verify';
   if (c.kind === 'BUDGET' || c.kind === 'SPEND_BEFORE_PAYMENT' || c.kind === 'DEADLINE' || c.kind === 'EXCLUSION')
     return code.some((one) => one.constraint === c.id) ? null : `code's own check of "${c.statement}" finds this strategy within it`;
   if (c.id === 'rule_no_physical_work')
