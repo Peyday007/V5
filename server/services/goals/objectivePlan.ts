@@ -503,12 +503,13 @@ export function parseStrategy(raw: unknown, sources: StrategySources, key: strin
   const assumptions: StrategyAssumption[] = [];
   for (const a of (r['assumptions'] as unknown[]).slice(0, 12)) {
     const x = a as Record<string, unknown> | null;
-    const statement = str(x?.['statement'], 300);
+    const claimedStatement = x?.['statement'];
+    const statement = str(claimedStatement, 300);
     if (!statement) continue;
     const source = str(x?.['source'], 200);
     // The owner's own words state what is wanted, not that a strategy works: citing them is not evidence (review F8).
     const record = 'get' in sources ? sources.get(source) : undefined;
-    const given = x?.['basis'] === 'GIVEN' && record?.given === true && statement === record.text;
+    const given = x?.['basis'] === 'GIVEN' && record?.given === true && typeof claimedStatement === 'string' && claimedStatement.trim() === record.text;
     const cited = x?.['basis'] === 'EVIDENCE' && sources.has(source) && !/^goal:[^:]+:(?:intent|outcome|premise:\d+)$/.test(source);
     assumptions.push({ statement, basis: given ? 'GIVEN' : cited ? 'EVIDENCE' : 'ASSUMPTION', source: given || cited ? source : null });
   }

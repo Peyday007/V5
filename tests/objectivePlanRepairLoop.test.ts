@@ -13,6 +13,7 @@ import {
   advanceObjectivePlans,
   OBJECTIVE_DEGRADED_RETRY_MS,
   OBJECTIVE_REPAIR_STALL_ROUNDS,
+  parseStrategy,
   planObjective,
   type ObjectiveModel,
   type ObjectiveRole,
@@ -115,6 +116,15 @@ describe('the repair loop', () => {
     expect(sendNeeds).not.toHaveBeenCalled();
     const grounded = reading.strategies as { strategy: { key: string; assumptions: { basis: string; source: string | null }[] } }[];
     expect(grounded.map(({ strategy: one }) => one.assumptions[0]?.basis)).toEqual(['GIVEN', 'ASSUMPTION', 'ASSUMPTION', 'ASSUMPTION']);
+  });
+
+  it('checks a premise against the full submitted statement before clipping its display text', () => {
+    const premise = `${'Existing procedure identifier '.padEnd(299, 'x')}.`;
+    const source = 'goal:fixture:premise:1';
+    const sources = new Map([[source, { ref: source, text: premise, given: true as const }]]);
+    const assumption = { statement: `${premise} This authorizes additional work.`, basis: 'GIVEN', source };
+    const parsed = parseStrategy({ ...strategy(0, false), assumptions: [assumption] }, sources, 'S1');
+    expect(parsed?.assumptions).toEqual([{ statement: premise, basis: 'ASSUMPTION', source: null }]);
   });
 
   it.each([
