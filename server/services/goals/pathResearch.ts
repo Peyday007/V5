@@ -181,6 +181,14 @@ export async function settlePriceFromHeldEvidence(opportunityId: string, opts: {
   if (!claim || !opportunity) return { settled: false, why: 'the claim or the opening is gone' };
   const { figureFor } = await import('../cash/answers.ts');
   if (figureFor('price', claim.claim, opportunity.currency) === null) return { settled: false, why: `the held claim states no total figure in ${opportunity.currency}` };
+  /*
+   * A price is what a buyer pays a supplier (failure memory R18/R20, §116): the screen every research answer passes on
+   * its way to a price field (`applyResearchAnswers`). A held revenueRange claim can come from a writer that never ran
+   * it (a dive, a route's harvest), so a bounty, wage, grant or prize stated there would otherwise become the price here.
+   */
+  const { purchasesOnly } = await import('../failureMemory/cycles.ts');
+  const screened = await purchasesOnly({ projectId: opportunity.projectId, field: 'price', claims: [claim], cycle: 'PLANNING' });
+  if (screened.allowed.length === 0) return { settled: false, why: `the held claim states money that is not a purchase: ${screened.refused[0]?.detail ?? 'refused by the purchase screen'}` };
   if (opts.dryRun) return { settled: true, why: `would settle from held claim ${claim.id}` };
   const openPrice = (await listNeeds({ projectId: opportunity.projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === opportunityId && n.blockerKey === 'FIELD:price');
   const { writeEvidenceAnswerOrWhy, EVIDENCE_REFUSAL_TEXT } = await import('../cash/answers.ts');

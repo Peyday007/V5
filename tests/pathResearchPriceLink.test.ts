@@ -25,11 +25,11 @@ import { activate } from '../server/services/cash/lifecycle.ts';
 import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
 import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
-import { recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { cardFact, recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
 import { CORE_LINK_FIELDS } from '../server/domain/openingReadiness.ts';
-import { RESEARCH_ATTEMPT_EVENT, SIBLING_FIELDS, askedField, linkFields, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { PRICE_FROM_HELD_EVIDENCE_EVENT, RESEARCH_ATTEMPT_EVENT, SIBLING_FIELDS, askedField, linkFields, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -221,5 +221,72 @@ describe('the card price question is the same OFFER_AND_PRICE link path research
     await recordCardFact({ projectId, opportunityId: id, field: 'price', kind: 'EVIDENCE', value: '$10 per poem', claimId: `clm_price_${id}`, decidedBy: 'BRAIN' });
     expect(await pass(t0, id)).toEqual([]);
     expect(await priceLinkNeeds(id)).toHaveLength(0);
+  });
+
+  /*
+   * The class itself (ORIGINATED:UNMET_NEED:field-price): an opening held by the card's own open FIELD:price question
+   * while the link already holds a published price as a sourced revenueRange. openingReadiness reads the link satisfied,
+   * so nothing asks it again, and the question sat OPEN for ever with price_cents blank. The same question must be
+   * answered — RESOLVED, not withdrawn and re-raised — and the opening released, through the evidence writer and the
+   * purchase screen every research answer passes, without lowering any bar.
+   */
+  async function heldRange(id: string, claimId: string, text: string): Promise<void> {
+    const run = await createRun({ projectId, layerId: layer.id, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'range' });
+    const orchestration = await createOrchestration({ projectId, layerId: layer.id, runId: run.id, title: 'range', assignment: 'range', provider: 'WORKER', autoApprove: false });
+    await getDb().run(
+      `INSERT INTO research_claims (id, orchestration_id, pass_key, claim, source_url, confidence, contradiction_state, validation_state, sourced, derived, derived_from, accepted, content_hash, created_at)
+       VALUES (?, ?, 'RESEARCH', ?, 'https://example.test/rates', 0.9, 'UNCHALLENGED', 'VALID', 1, 0, '[]', 1, ?, ?)`,
+      [claimId, orchestration.id, text, `h_${claimId}`, new Date(t0).toISOString()],
+    );
+    await recordCardFact({ projectId, opportunityId: id, field: 'revenueRange', kind: 'EVIDENCE', value: text, claimId, decidedBy: 'BRAIN' });
+  }
+
+  it('answers the card’s own price question from a published price already held on the link, and releases the opening', async () => {
+    const id = await opening('Commercial mechanical construction and service (DC, MD, VA)');
+    const priceNeed = await cardPriceQuestion(id);
+    await heldRange(id, 'clm_held_mech', 'Commercial building owners in the region pay $4,500 to $9,000 for an annual mechanical service contract.');
+    expect((await getOpportunity(id))!.priceCents).toBeNull();
+
+    expect(await pass(t0, id)).toEqual([]);
+
+    const settled = (await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!;
+    expect(settled.state).toBe('RESOLVED');
+    expect(settled.resolution).toMatch(/clm_held_mech/);
+    expect((await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN')).toEqual([]);
+    // The lowest published figure, through the one money writer.
+    expect((await getOpportunity(id))!.priceCents).toBe(450_000);
+    expect(await cardFact(id, 'price')).toMatchObject({ kind: 'EVIDENCE', claimId: 'clm_held_mech', needId: priceNeed });
+    expect((await cashEventsOfKind(id, PRICE_FROM_HELD_EVIDENCE_EVENT)).map((e) => e.detail)).toEqual([expect.objectContaining({ claimId: 'clm_held_mech', closedNeeds: [priceNeed] })]);
+    // No research was raised for it, and a later pass changes nothing.
+    expect(await pass(t0 + DAY, id)).toEqual([]);
+    expect(await cashEventsOfKind(id, PRICE_FROM_HELD_EVIDENCE_EVENT)).toHaveLength(1);
+  });
+
+  it('never makes a bounty the price: the held claim must state a purchase', async () => {
+    const id = await opening('GitHub bug bounty submissions');
+    const priceNeed = await cardPriceQuestion(id);
+    await heldRange(id, 'clm_held_bounty', 'GitHub pays security researchers a bounty of $617 to $30,000 for each valid vulnerability report.');
+    await pass(t0, id);
+    expect((await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!.state).toBe('OPEN');
+    expect((await getOpportunity(id))!.priceCents).toBeNull();
+    expect(await cardFact(id, 'price')).toBeNull();
+    expect(await cashEventsOfKind(id, PRICE_FROM_HELD_EVIDENCE_EVENT)).toHaveLength(0);
+  });
+
+  it('never settles the price from a held claim that was invalidated or states no figure', async () => {
+    const stale = await opening('Shared services assessment');
+    const staleNeed = await cardPriceQuestion(stale);
+    await heldRange(stale, 'clm_held_stale', 'Mid-size firms pay $12,000 for a shared-services assessment.');
+    await getDb().run(`UPDATE research_claims SET invalidation_met_at = ? WHERE id = 'clm_held_stale'`, [new Date(t0).toISOString()]);
+    const vague = await opening('Puzzle submissions, rate negotiated');
+    const vagueNeed = await cardPriceQuestion(vague);
+    await heldRange(vague, 'clm_held_vague', 'Puzzle editors say rates are negotiated per piece and vary widely.');
+    await pass(t0, stale);
+    await pass(t0, vague);
+    for (const [id, needId] of [[stale, staleNeed], [vague, vagueNeed]] as const) {
+      expect((await priceLinkNeeds(id)).find((n) => n.id === needId)!.state).toBe('OPEN');
+      expect((await getOpportunity(id))!.priceCents).toBeNull();
+      expect(await cardFact(id, 'price')).toBeNull();
+    }
   });
 });
