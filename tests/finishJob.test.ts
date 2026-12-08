@@ -123,6 +123,8 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     }));
     fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
       word: 'REJECT', findings: [
+        { requirementId: 'R1', status: 'NOT_MATERIAL', why: 'Historical context only.' },
+        { requirementId: 'R2', status: 'CANNOT_DETERMINE', why: 'Session attribution is missing.' },
         { requirementId: 'X1', status: 'NOT_MET', why: 'Missing transaction outcome.', text: 'Start the first transactions the plan names.' },
         { requirementId: 'X2', status: 'NOT_MET', why: 'Another finding.', text: 'Unbound text must not be quoted.' },
       ],
@@ -130,6 +132,8 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     const reply = assign('Resume the existing work.');
     const returned = JSON.parse(reply.out).hookSpecificOutput.additionalContext;
     expect(returned).toContain('Omitted owner text: "Start the first transactions the plan names."');
+    expect(returned).toContain('Session attribution is missing.');
+    expect(returned).not.toContain('Historical context only.');
     expect(returned).not.toContain('Unbound text must not be quoted.');
     expect(ledger().status).toBe('ACTIVE');
   });
