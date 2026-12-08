@@ -122,6 +122,13 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
       id, claimedAt, owner: [{ at: claimedAt, text: TEN_K }, { at: claimedAt, text: 'Unbound text must not be quoted.' }],
     }));
     fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
+      claimId: 'other-claim', word: 'REJECT', firstDivergence: 'Wrong claim correction.',
+    }));
+    expect(assign('Resume the existing work.').out).not.toContain('Wrong claim correction.');
+    const pending = ledger();
+    delete pending.trial.returnPolledAt;
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(pending));
+    fs.writeFileSync(path.join(record, 'verdict.json'), JSON.stringify({
       word: 'REJECT', findings: [
         { requirementId: 'R1', status: 'NOT_MATERIAL', why: 'Historical context only.' },
         { requirementId: 'R2', status: 'CANNOT_DETERMINE', why: 'Session attribution is missing.' },
