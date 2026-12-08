@@ -1517,7 +1517,7 @@ export function pullReturned(l, { force = false } = {}) {
   if (!newest) return null;
   const v = rec.readRec(`claims/${newest.id}/verdict.json`);
   // Not judged yet: the claim awaits its independent verdict, and an older rejection is superseded by it.
-  if (!v || typeof v.word !== 'string') return null;
+  if (!v || typeof v.word !== 'string' || (v.claimId !== undefined && v.claimId !== newest.id)) return null;
   if (ACCEPTED_WORDS.has(v.word)) {
     if (l.trial.returned) (l.trial.returnsClosed ??= []).push({ claimId: l.trial.returned.claimId, by: newest.id, word: v.word });
     l.trial.returned = null;
