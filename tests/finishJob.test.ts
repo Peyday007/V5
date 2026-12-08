@@ -91,6 +91,20 @@ beforeEach(() => {
 });
 
 describe('the $10K failure: a status check, a scheduled check-in, a stop', () => {
+  it('reports every owner row when the last check omitted a row', () => {
+    assign(TEN_K);
+    const checked = ledger();
+    checked.lastCheck = { rows: [{ id: 'R1', status: 'done', detail: 'local test passed' }] };
+    checked.requirements[1].block = { code: 'MISSING_AUTHORITY', detail: 'claimed unavailable' };
+    fs.writeFileSync(path.join(work, `.claude/finish-job/${SID}.json`), JSON.stringify(checked));
+    const report = JSON.parse(cli('status', '--json').out);
+    expect(report.requirements).toMatchObject([
+      { id: 'R1', status: 'locally_checked', returnedFinding: null },
+      { id: 'R2', status: 'blocker_claimed', claimedBlocker: { detail: 'claimed unavailable' } },
+      { id: 'R3', status: 'no_work_recorded', text: '3. Start the first transactions the plan names.' },
+    ]);
+  });
+
   it('returns the exact owner quote for an omitted requirement and excludes unbound text', () => {
     assign(TEN_K);
     const l = ledger();
@@ -118,6 +132,18 @@ describe('the $10K failure: a status check, a scheduled check-in, a stop', () =>
     expect(returned).toContain('Omitted owner text: "Start the first transactions the plan names."');
     expect(returned).not.toContain('Unbound text must not be quoted.');
     expect(ledger().status).toBe('ACTIVE');
+  });
+
+  it('reports the revision actually checked, even after the checkout advances', () => {
+    assign(TEN_K);
+    const checkedRevision = sh('git rev-parse HEAD');
+    expect(cli('check').out).toMatch(/^FINISH-JOB CONTINUE/);
+    expect(ledger().lastCheck.revision).toBe(checkedRevision);
+    sh('git commit --allow-empty -qm after-check');
+    expect(sh('git rev-parse HEAD')).not.toBe(checkedRevision);
+    const report = JSON.parse(cli('status', '--json').out);
+    expect(report.checkedRevision).toBe(checkedRevision);
+    expect(report.requirements.map((row: { id: string }) => row.id)).toEqual(['R1', 'R2', 'R3']);
   });
 
   it('keeps the objective owned: the stop is refused, then WAITING (not DONE), and the next act after the wake re-arms it', () => {

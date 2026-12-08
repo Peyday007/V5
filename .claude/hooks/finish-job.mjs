@@ -1341,7 +1341,7 @@ export function check(l, { fetch = true } = {}) {
   if (word === 'DELIVER') arm(l, deliverPrompt(l));
   else if (word === 'CONTINUE') arm(l, continuePrompt(l, verdict, shift), { renew: progressed });
   else disarm(l);
-  l.lastCheck = { at: new Date().toISOString(), word, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
+  l.lastCheck = { at: new Date().toISOString(), word, revision: g.ok ? g.head : null, rows: rows.map(({ id, status, detail }) => ({ id, status, detail })) };
   saveLedger(l);
   // After the save: a Bash timeout during the capture can then lose only the capture, never the check's own result.
   if (word === 'DONE' || word === 'BLOCKED') {
@@ -2047,6 +2047,39 @@ export function ledgerFromTranscript(jsonl) {
   }
 }
 
+export function unfinishedReport(l) {
+  const rows = new Map((l.lastCheck?.rows ?? []).map((row) => [row.id, row]));
+  const returned = l.trial?.returned;
+  const findings = new Map((returned?.findings ?? []).map((finding) => [finding.requirementId, finding]));
+  return {
+    sessionId: l.sessionId,
+    origin: l.continuation?.origin ?? l.sessionId,
+    ownerDigests: l.ownerDigests ?? [],
+    localStatus: l.status,
+    checkedAt: l.lastCheck?.at ?? null,
+    checkedRevision: l.lastCheck?.revision ?? null,
+    requirements: l.requirements.map((requirement) => {
+      const row = rows.get(requirement.id);
+      const finding = findings.get(requirement.id);
+      const evidence = requirement.evidence ?? [];
+      const status = finding ? 'returned_for_correction'
+        : requirement.block ? 'blocker_claimed'
+        : row?.status === 'done' ? 'locally_checked'
+        : evidence.length || requirement.wait ? 'in_progress'
+        : !row || row.status === 'open' ? 'no_work_recorded' : 'cannot_determine';
+      return {
+        id: requirement.id, text: requirement.text, source: requirement.source, status,
+        localCheck: row ?? null, evidence, claimedBlocker: requirement.block ?? null,
+        wait: requirement.wait ?? null,
+        returnedFinding: finding ? { claimId: returned.claimId, ...finding } : null,
+        nextAction: finding?.why || (requirement.block ? 'Verify the claimed prerequisite independently.'
+          : row?.status === 'done' ? 'Obtain independent evidence for this requirement.'
+          : row?.detail || 'Identify and implement the missing outcome.'),
+      };
+    }),
+  };
+}
+
 function brief(l) {
   const rows = l.lastCheck?.rows ?? l.requirements.map((r) => ({ id: r.id, status: 'open', detail: 'not yet checked' }));
   const text = Object.fromEntries(l.requirements.map((r) => [r.id, r.text]));
@@ -2383,7 +2416,7 @@ export function cli(argv) {
     return { code: 0, out: brief(l) };
   }
   if (!l) return fail('no ledger for this session. `npm run finish -- init` builds one from the owner\'s messages.');
-  if (cmd === 'status' || !cmd) return { code: 0, out: brief(l) };
+  if (cmd === 'status' || !cmd) return { code: 0, out: flags.json ? JSON.stringify(unfinishedReport(l), null, 2) : brief(l) };
   if (cmd === 'deadline') {
     if (!isOpen(l) && pos[1] !== 'status') return fail(`the assignment is ${l.status}; its deadline is closed.`);
     return deadlineCli(l, pos[1], pos[2], flags, clock());
