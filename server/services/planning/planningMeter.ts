@@ -31,14 +31,26 @@ const KIND_TYPES: Record<string, string[]> = {
 };
 export const PLANNING_FORECAST_EVENT = 'PLANNING_FORECAST';
 
+export type TargetedPlanningPhase =
+  | 'LOAD_TARGETS' | 'SWEEP_JUDGES' | 'LOAD_STARTERS' | 'CONTINUE_STARTER'
+  | 'CONTINUE_TARGET' | 'CHECK_OUTCOME' | 'CHECK_READ_DUE' | 'READ_PLAN'
+  | 'PUBLISH_PLAN' | 'WIDEN_SEARCH' | 'REFRESH_INPUTS';
+
+interface TargetedPlanningProgress {
+  phase: TargetedPlanningPhase;
+  startedAt: string;
+  goalId: string | null;
+}
+
 /** Latest process-local planner activity, carried by the existing liveness record. */
 export const goalPlanningRuntime: {
   checkpoint: { at: string; decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED' } | null;
   pass: {
     startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
     guardEndedWithWorkInFlight: boolean | null;
+    objectiveRelief?: { startedAt: string; settledAt: string | null };
   } | null;
-  lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string } | null;
+  lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
   lastObjective: {
     at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
     verdict: string | null; skipped: string | null;
