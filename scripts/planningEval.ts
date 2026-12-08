@@ -239,6 +239,8 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
   }
   const cycle = await getDb().get<Record<string, unknown>>('SELECT * FROM russell_cycle LIMIT 1');
   console.log(`EVAL_CYCLE ${JSON.stringify(cycle ?? null)}`);
+  const { readGoalPlanningRuntime } = await import('../server/services/infra/incidents.ts');
+  console.log(`EVAL_OBJECTIVE_RUNTIME ${JSON.stringify(await readGoalPlanningRuntime(process.env['BRAIN_REVISION']))}`);
   console.log(`EVAL_OBJECTIVE_STATUS ${JSON.stringify({ run, case: only ?? null, sampledAt: now.toISOString(), ...counts })}`);
   console.log(`EVAL_READ ${run} ${projects.length} case(s)`);
 }

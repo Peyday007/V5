@@ -198,6 +198,7 @@ import { advanceGoals, type GoalTickReport } from '../goals/tick.ts';
 import { activateGoalSprints } from './goalSprint.ts';
 import { advanceGoalPlans, GoalReadsFailedError } from '../goals/plan.ts';
 import { advanceObjectivePlans } from '../goals/objectivePlan.ts';
+import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
 import { watchIdleOnTick } from '../engineering/watchdog.ts';
@@ -1738,7 +1739,10 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * The cadence is read from rows, so nothing is lost by starting a few minutes late.
      */
     if (Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) startGoalPlans(report);
-    else (report.deferred ??= []).push('goal-plans (boot grace)');
+    else {
+      goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
+      (report.deferred ??= []).push('goal-plans (boot grace)');
+    }
 
     /*
      * Rule 9 of the engineering policy: executable work beside idle capacity is
@@ -4191,30 +4195,55 @@ export function afterBootGrace(name: string, work: () => void, staggerMs = 0): v
   setTimeout(work, wait).unref?.();
 }
 
+async function goalPlanningLane<T>(name: 'OBJECTIVE' | 'TARGETED', run: () => Promise<T>): Promise<T> {
+  const lane = { name, startedAt: new Date().toISOString() };
+  goalPlanningRuntime.lane = lane;
+  try {
+    return await run();
+  } finally {
+    if (goalPlanningRuntime.lane === lane) goalPlanningRuntime.lane = null;
+  }
+}
+
 export function createGoalPlanningPass(
   targeted: typeof advanceGoalPlans = (now, options) => advanceGoalPlans(now, options),
   objective = advanceObjectivePlans,
 ): (options: { maxReads?: number }) => Promise<void> {
   let objectiveTurn = true;
+  const readObjective = () => goalPlanningLane('OBJECTIVE', async () => {
+    try {
+      const result = await objective();
+      goalPlanningRuntime.lastObjective = {
+        at: new Date().toISOString(), outcome: 'RETURNED', read: result.read, goalId: result.goalId,
+        verdict: result.verdict, skipped: result.skipped,
+      };
+      return result;
+    } catch (error) {
+      goalPlanningRuntime.lastObjective = {
+        at: new Date().toISOString(), outcome: 'THREW', read: null, goalId: null, verdict: null, skipped: null,
+      };
+      throw error;
+    }
+  });
   return async (options) => {
     // A full targeted pass may outlast a deploy or the pass bound. Give each
     // lane the first turn in alternation, starting with the objective lane.
     const tryObjective = objectiveTurn;
     objectiveTurn = !objectiveTurn;
     if (tryObjective) {
-      const result = await objective();
+      const result = await readObjective();
       if (options.maxReads !== undefined && result.goalId !== null) return;
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
-    const failure = await targeted(new Date(), options).then(
+    const failure = await goalPlanningLane('TARGETED', () => targeted(new Date(), options)).then(
       () => null,
       (error: unknown) => {
         if (error instanceof GoalReadsFailedError) return error;
         throw error;
       },
     );
-    if (!tryObjective && options.maxReads === undefined) await objective();
+    if (!tryObjective && options.maxReads === undefined) await readObjective();
     if (failure) throw failure;
   };
 }
@@ -4229,7 +4258,11 @@ export function startGoalPlans(
     report.passFailures.push({ pass: 'goal-plans', error: goalPlansFailure });
     goalPlansFailure = null;
   }
-  if (goalPlansInFlight) return;
+  const at = new Date().toISOString();
+  if (goalPlansInFlight) {
+    goalPlanningRuntime.checkpoint = { at, decision: 'BUSY' };
+    return;
+  }
   /*
    * Under SHEDDING the planning pass is throttled rather than shed (§63): one
    * goal per pass, at most once per throttle interval, never back to back
@@ -4239,20 +4272,34 @@ export function startGoalPlans(
    */
   const decision = throttleUnderPressure('goal-plans');
   if (decision === 'DEFERRED') {
+    goalPlanningRuntime.checkpoint = { at, decision: 'THROTTLED' };
     (report.deferred ??= []).push('goal-plans (throttled)');
     return;
   }
   const options = decision === 'THROTTLED' ? { maxReads: 1 } : {};
   const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+  const pass: NonNullable<typeof goalPlanningRuntime.pass> = {
+    startedAt: at, workSettledAt: null, guardEndedAt: null, guardEndedWithWorkInFlight: null,
+  };
   goalPlansInFlight = runPass(
     own,
     'goal-plans',
     async () => {
-      await run(options);
+      goalPlanningRuntime.checkpoint = { at, decision: 'STARTED' };
+      goalPlanningRuntime.pass = pass;
+      try {
+        await run(options);
+      } finally {
+        pass.workSettledAt = new Date().toISOString();
+      }
     },
     Math.max(passLimitMs(), GOAL_PLANS_PASS_LIMIT_MS),
   )
     .then(() => {
+      if (goalPlanningRuntime.pass === pass) {
+        pass.guardEndedAt = new Date().toISOString();
+        pass.guardEndedWithWorkInFlight = pass.workSettledAt === null;
+      } else goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
       const failure = own.passFailures[0];
       if (failure) goalPlansFailure = failure.error;
     })
