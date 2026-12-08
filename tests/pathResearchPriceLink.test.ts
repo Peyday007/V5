@@ -11,12 +11,15 @@ import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { activate } from '../server/services/cash/lifecycle.ts';
 import { cashEventsOfKind, getCashMode } from '../server/repos/cashMode.ts';
-import { createOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
+import { createOpportunity, getOpportunity, listNeeds, setNeedCandidate } from '../server/repos/cashPortfolio.ts';
 import { createCandidate } from '../server/repos/russellCandidates.ts';
-import { recordCardFact } from '../server/repos/cashCardFacts.ts';
-import { raiseNeed } from '../server/services/cash/needs.ts';
+import { cardFact, recordCardFact } from '../server/repos/cashCardFacts.ts';
+import { closeNeed, raiseNeed } from '../server/services/cash/needs.ts';
+import { writeEvidenceAnswer } from '../server/services/cash/answers.ts';
+import { createOrchestration, getClaim } from '../server/repos/research.ts';
+import { createRun } from '../server/repos/runs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { RESEARCH_ATTEMPT_EVENT, linkFields, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { RESEARCH_ATTEMPT_EVENT, linkFields, researchGoalPaths, settleSiblingQuestions, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -121,5 +124,74 @@ describe('the card price question is the same OFFER_AND_PRICE link path research
     await recordCardFact({ projectId, opportunityId: id, field: 'price', kind: 'EVIDENCE', value: '$10 per poem', claimId: `clm_price_${id}`, decidedBy: 'BRAIN' });
     expect(await pass(t0, id)).toEqual([]);
     expect(await priceLinkNeeds(id)).toHaveLength(0);
+  });
+
+  /*
+   * The failure class itself: the opening is held by its card price question until that question is answered. Path
+   * research asks the link as revenueRange and its answer lands on revenueRange alone (`applyResearchAnswers` resolves
+   * the need it was asked by); before the fix the card's FIELD:price question stayed OPEN beside the answered link with
+   * price_cents blank, so the opening never left EXECUTING's blockers.
+   */
+  async function answerRevenueRange(id: string, needId: string, claimId: string, text: string, at: number): Promise<void> {
+    const layerId = (await getDb().get<{ id: string }>('SELECT id FROM layers WHERE project_id = ? LIMIT 1', [projectId]))!.id;
+    const run = await createRun({ projectId, layerId, runType: 'FOUNDATION', status: 'PLANNED', provider: 'WORKER', prompt: 'price' });
+    const research = await createOrchestration({ projectId, layerId, runId: run.id, title: 'price', assignment: 'price', provider: 'WORKER', autoApprove: false });
+    await getDb().run(
+      `INSERT INTO research_claims (id, orchestration_id, pass_key, claim, source_url, confidence, contradiction_state, validation_state, sourced, derived, derived_from, accepted, content_hash, created_at)
+       VALUES (?, ?, 'RESEARCH', ?, 'https://example.test/rates', 0.9, 'UNCHALLENGED', 'VALID', 1, 0, '[]', 1, ?, ?)`,
+      [claimId, research.id, text, `h_${claimId}`, new Date(at).toISOString()],
+    );
+    // Exactly what `applyOne` does with a gated answer to the revenueRange question.
+    const opportunity = (await getOpportunity(id))!;
+    expect(await writeEvidenceAnswer({ opportunity, field: 'revenueRange', claim: (await getClaim(claimId))!, needId })).toBe(true);
+    expect((await closeNeed({ needId, to: 'RESOLVED', resolution: 'Established by research.', actorUserId: 'BRAIN', verifiedBy: 'BRAIN_READ_THE_ROW' })).ok).toBe(true);
+  }
+
+  it('reproduces the class: the revenueRange answer answers the card price question and releases the opening', async () => {
+    const id = await opening('Commercial mechanical service contracts (DC, MD, VA)');
+    const priceNeed = await cardPriceQuestion(id);
+    await endedAt(priceNeed, t0);
+    const [asked] = await pass(t0 + 2 * DAY, id);
+    expect(asked).toBeDefined();
+
+    await answerRevenueRange(id, asked!, 'clm_mech_rate', 'Commercial building owners in the region pay $4,500 to $9,000 for an annual mechanical service contract.', t0 + 3 * DAY);
+    // Before the fix: the link was answered and the card's price question still held the opening, price unknown.
+    expect(await pass(t0 + 4 * DAY, id)).toEqual([]);
+
+    const held = (await priceLinkNeeds(id)).filter((n) => n.state === 'OPEN');
+    expect(held).toEqual([]);
+    const settled = (await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!;
+    expect(settled.state).toBe('RESOLVED');
+    expect(settled.resolution).toMatch(/revenueRange research/);
+    // The low end of the published range, through the same money writer every research answer uses.
+    expect((await getOpportunity(id))!.priceCents).toBe(450_000);
+    expect(await cardFact(id, 'price')).toMatchObject({ kind: 'EVIDENCE', claimId: 'clm_mech_rate', needId: priceNeed });
+    // Settled once: a later pass finds nothing to settle and asks nothing.
+    expect(await settleSiblingQuestions(projectId, id)).toEqual([]);
+    expect(await pass(t0 + 5 * DAY, id)).toEqual([]);
+  });
+
+  it('keeps the price question open when the answer states no purchase figure — no bar is lowered', async () => {
+    const id = await opening('Puzzle submissions without a stated rate');
+    const priceNeed = await cardPriceQuestion(id);
+    await endedAt(priceNeed, t0);
+    const [asked] = await pass(t0 + 2 * DAY, id);
+    await answerRevenueRange(id, asked!, 'clm_no_figure', 'Puzzle editors say rates are negotiated per piece and vary widely.', t0 + 3 * DAY);
+    await pass(t0 + 4 * DAY, id);
+    expect((await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!.state).toBe('OPEN');
+    expect((await getOpportunity(id))!.priceCents).toBeNull();
+    expect(await cardFact(id, 'price')).toBeNull();
+  });
+
+  it('never settles the price from an invalidated answer', async () => {
+    const id = await opening('Shared services consolidation');
+    const priceNeed = await cardPriceQuestion(id);
+    await endedAt(priceNeed, t0);
+    const [asked] = await pass(t0 + 2 * DAY, id);
+    await answerRevenueRange(id, asked!, 'clm_stale', 'Mid-size firms pay $12,000 for a shared-services assessment.', t0 + 3 * DAY);
+    await getDb().run(`UPDATE research_claims SET invalidation_met_at = ? WHERE id = 'clm_stale'`, [new Date(t0 + 3 * DAY).toISOString()]);
+    expect(await settleSiblingQuestions(projectId, id)).toEqual([]);
+    expect((await priceLinkNeeds(id)).find((n) => n.id === priceNeed)!.state).toBe('OPEN');
+    expect((await getOpportunity(id))!.priceCents).toBeNull();
   });
 });

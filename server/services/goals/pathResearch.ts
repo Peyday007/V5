@@ -129,6 +129,55 @@ export function linkFields(field: string): string[] {
   return [field, ...(SIBLING_FIELDS[field] ?? [])];
 }
 
+const SIBLING_KEYS = new Set(Object.values(SIBLING_FIELDS).flatMap((siblings) => siblings.map((f) => `FIELD:${f}`)));
+
+/**
+ * Answer an opening's open sibling questions from the link's research answer (ORIGINATED:UNMET_NEED:field-price). This
+ * pass asks OFFER_AND_PRICE as `revenueRange`, and its answer lands as that card fact and resolves only its own question
+ * (`applyResearchAnswers` maps a need to one field by its key). The card's own `price` question (operate.ts, FIELD:price)
+ * stayed OPEN beside the answered link, with `price_cents` blank, so the opening was held by a question whose answer
+ * Brain already had — and asking it again could never close it either. Here the accepted, live claim that established
+ * `revenueRange` is offered to `price` through the same writer and the same screen every research answer uses
+ * (`purchasesOnly`: a bounty, wage or grant is not a price; `writeEvidenceAnswerOrWhy`: a money field takes only a
+ * stated figure in the opening's currency, the low end of a range, and never outranks a person or earlier evidence).
+ * When the writer takes it, the sibling question is RESOLVED with that claim; when it refuses, the question stays open
+ * and the reason is returned. Nothing is inferred and no bar is lowered.
+ */
+export async function settleSiblingQuestions(projectId: string, opportunityId: string): Promise<Array<{ needId: string; field: string; from: string; claimId: string }>> {
+  const settled: Array<{ needId: string; field: string; from: string; claimId: string }> = [];
+  const open = (await listNeeds({ projectId, states: ['OPEN'] })).filter((n) => n.opportunityId === opportunityId);
+  for (const [field, siblings] of Object.entries(SIBLING_FIELDS)) {
+    const asked = open.filter((n) => siblings.some((s) => n.blockerKey === `FIELD:${s}`));
+    if (asked.length === 0) continue;
+    const answer = await cardFact(opportunityId, field);
+    if (!answer || answer.kind !== 'EVIDENCE' || !answer.claimId) continue;
+    const { getDb } = await import('../../db/database.ts');
+    const live = await getDb().get<{ id: string }>(`SELECT id FROM research_claims WHERE id = ? AND accepted = 1 AND invalidation_met_at IS NULL`, [answer.claimId]);
+    if (!live) continue;
+    const { getClaim } = await import('../../repos/research.ts');
+    const claim = await getClaim(answer.claimId);
+    if (!claim) continue;
+    for (const need of asked) {
+      const sibling = siblings.find((s) => need.blockerKey === `FIELD:${s}`)!;
+      const { purchasesOnly } = await import('../failureMemory/cycles.ts');
+      if ((await purchasesOnly({ projectId, field: sibling, claims: [claim] })).allowed.length === 0) continue;
+      const opportunity = await getOpportunity(opportunityId);
+      if (!opportunity) return settled;
+      const { writeEvidenceAnswerOrWhy } = await import('../cash/answers.ts');
+      if ((await writeEvidenceAnswerOrWhy({ opportunity, field: sibling, claim, needId: need.id })) !== true) continue;
+      const closed = await closeNeed({
+        needId: need.id,
+        to: 'RESOLVED',
+        resolution: `Established by the ${field} research on the same link: ${claim.claim.replace(/\s+/g, ' ').slice(0, 200)}`,
+        actorUserId: 'BRAIN',
+        verifiedBy: 'BRAIN_READ_THE_ROW',
+      });
+      if (closed.ok) settled.push({ needId: need.id, field: sibling, from: field, claimId: claim.id });
+    }
+  }
+  return settled;
+}
+
 /** The method a question was asked by, read from its recorded attempt or, for one asked before they were, its words. */
 function methodOfWords(nextStep: string | null): ResearchMethod {
   if (/comparable published cases/.test(nextStep ?? '')) return 'COMPARABLES';
@@ -438,6 +487,16 @@ export async function researchGoalPaths(input: {
   if (squeeze) order.sort((a, b) => Number(selling.has(b.opportunityId)) - Number(selling.has(a.opportunityId)));
   // The revision's own openings first: an answer there changes the plan that is being reviewed now.
   if (planned.size) order.sort((a, b) => Number(planned.has(b.opportunityId)) - Number(planned.has(a.opportunityId)));
+  /*
+   * The card's own price question is answered by this pass's revenueRange answer (field-price): every opening holding an
+   * open sibling question is settled first, outside the caps, because releasing it asks nothing new.
+   */
+  if (!input.dryRun) {
+    const holding = new Set(open.filter((n) => n.opportunityId && ids.has(n.opportunityId) && SIBLING_KEYS.has(n.blockerKey ?? '')).map((n) => n.opportunityId!));
+    for (const id of holding) {
+      for (const settled of await settleSiblingQuestions(input.projectId, id)) note(`${id} ${settled.field}: settled from the ${settled.from} answer (${settled.needId})`);
+    }
+  }
   for (const one of order) {
     const beingSold = (squeeze && selling.has(one.opportunityId)) || planned.has(one.opportunityId);
     if ((openings >= openingCap || openHere >= questionCap) && !beingSold) break;
