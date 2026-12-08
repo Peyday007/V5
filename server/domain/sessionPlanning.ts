@@ -220,6 +220,19 @@ export function contractDigest(c: Pick<GoalContract, 'goalId' | 'words' | 'terms
 }
 
 /**
+ * The prefix Brain's own contract-drift correction writes on a term it restored from the stored goal
+ * (`correctContractDrift`, which declares the same literal as RESTORED_FROM_GOAL). Brain restoring a term is not a person
+ * explaining a difference, so it never excuses a later mismatch on that term.
+ */
+export const BRAIN_RESTORATION_PREFIX = 'restored from the stored goal (correctContractDrift)';
+
+/** A person's explanation for a term: present, non-empty, and not Brain's own restoration note. */
+export function personExplained(explanations: GoalContract['explanations'], key: keyof ContractTerms): boolean {
+  const why = (explanations[key] ?? '').trim();
+  return !!why && !why.startsWith(BRAIN_RESTORATION_PREFIX);
+}
+
+/**
  * Differences between the session's reading and the goal record that nobody explained. The
  * record is Brain's own reading of the owner's words; a disagreement is either explained (the
  * owner said something the record cannot hold, e.g. "$2,000 total spending" next to a $300
@@ -253,11 +266,12 @@ export function contractMismatches(terms: ContractTerms, stored: StoredGoalTerms
   if (terms.totalSpendCapCents !== null && terms.preProofSpendCapCents !== null && terms.preProofSpendCapCents > terms.totalSpendCapCents) {
     out.push('the pre-proof cap exceeds the total-spend cap; the pre-proof allowance is part of the total');
   }
-  // The owner's exclusions and physical-work limit are kept, never dropped by a restatement.
+  // The owner's exclusions and physical-work limit are kept, never dropped by a restatement. Only a person's explanation
+  // excuses a drop: Brain's own restoration note does not, or a term the goal gains later would go undetected.
   for (const x of stored.exclusions ?? []) {
-    if (!terms.exclusions.includes(x) && !(explanations.exclusions ?? '').trim()) out.push(`exclusions: the stored goal excludes ${x}; the contract must keep it`);
+    if (!terms.exclusions.includes(x) && !personExplained(explanations, 'exclusions')) out.push(`exclusions: the stored goal excludes ${x}; the contract must keep it`);
   }
-  if (stored.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== 'FORBIDDEN' && !(explanations.ownerPhysicalWork ?? '').trim()) out.push(`ownerPhysicalWork: the stored goal forbids owner physical work; the contract says ${terms.ownerPhysicalWork}`);
+  if (stored.ownerPhysicalWork === 'FORBIDDEN' && terms.ownerPhysicalWork !== 'FORBIDDEN' && !personExplained(explanations, 'ownerPhysicalWork')) out.push(`ownerPhysicalWork: the stored goal forbids owner physical work; the contract says ${terms.ownerPhysicalWork}`);
   // A requirement is raised, never lowered: the higher configured probability stands.
   const req = terms.requiredProbability;
   if (req !== undefined && req !== null && (!Number.isFinite(req) || req < 0 || req > 1)) out.push('requiredProbability: must be between 0 and 1, or null');
