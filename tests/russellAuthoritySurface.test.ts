@@ -24,7 +24,7 @@ import { attachContext, newRequestId } from '../server/services/identity/context
 import { authorityFor, AUTHORITY_LIMITS, suggestedExpiry } from '../server/services/russell/authority.ts';
 import { createGoal, listGoals, reserve } from '../server/repos/russellAuthority.ts';
 import { listEvents } from '../server/repos/events.ts';
-import { runIndustryKernel } from '../server/services/industry/kernel.ts';
+import { mayRunStandingIndustry, runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
@@ -339,6 +339,7 @@ describe('a person grants it inside Russell', () => {
       expect((await call('POST', authorityPath, APPROVED)).status).toBe(200);
     });
     expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await mayRunStandingIndustry(project.id, false, grants[0])).toBe(false);
     expect(await compileMission(input)).toMatchObject({ ok: false });
     expect(await launch(launchInput)).toMatchObject({
       ok: false,

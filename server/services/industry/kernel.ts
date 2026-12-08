@@ -148,16 +148,16 @@ const EMPTY: KernelPass = {
  */
 export function standingWorldGrant(goals: readonly RussellGoal[], now: string): RussellGoal | null {
   return (
-    goals.find(
-      (goal) =>
-        (goal.purpose ?? 'STANDING') === 'STANDING' &&
-        goal.state === 'ACTIVE' &&
-        goal.startsAt <= now &&
-        (!goal.expiresAt || goal.expiresAt > now) &&
-        goal.allowedWork.includes(RESEARCH_WORK_CLASS) &&
-        goal.name !== CASH_DISCOVERY_AUTHORITY_NAME,
-    ) ?? null
+    goals.find((goal) => liveStandingResearchGrant(goal, now) && goal.name !== CASH_DISCOVERY_AUTHORITY_NAME) ?? null
   );
+}
+
+function liveStandingResearchGrant(goal: RussellGoal, now: string): boolean {
+  return (goal.purpose ?? 'STANDING') === 'STANDING' &&
+    goal.state === 'ACTIVE' &&
+    goal.startsAt <= now &&
+    (!goal.expiresAt || goal.expiresAt > now) &&
+    goal.allowedWork.includes(RESEARCH_WORK_CLASS);
 }
 
 /** Whether a goal is live: not archived, cancelled or paused. */
@@ -497,9 +497,14 @@ export async function mayRunStandingIndustry(
   resolvedGrant?: RussellGoal,
 ): Promise<boolean> {
   const history = await listGoals(projectId);
-  const grant = standingWorldGrant(history, new Date().toISOString());
+  const now = new Date().toISOString();
+  const standing = standingWorldGrant(history, now);
+  if (!standing) return false;
+  const grant = resolvedGrant
+    ? history.find((one) => one.id === resolvedGrant.id && liveStandingResearchGrant(one, now))
+    : standing;
   if (!grant) return false;
-  const scope = await standingCommercialScope(projectId, history, resolvedGrant ?? grant);
+  const scope = await standingCommercialScope(projectId, history, grant);
   return scope.authorized || (!scope.required && (!rootQuestion || await hasEconomicContext(projectId)));
 }
 
