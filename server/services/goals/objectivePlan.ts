@@ -1118,25 +1118,34 @@ function slotArithmeticAnswer(s: ObjectiveStrategy, interp: ObjectiveInterpretat
   const days = cutoff?.value;
   const slots = Number(/^done by the end of slot (\d+) \(/.exec(cutoff?.statement ?? '')?.[1]);
   if (!days || slots !== s.steps.length || slots === 0) return null;
-  const reportedDays: number[] = [];
-  const convertedDays: number[] = [];
-  const reportedSlots: number[] = [];
-  const remaining = finding.detail.toLowerCase().replace(/\b(\d+(?:\.\d+)?)\s*[- ]?\s*(day|hour|minute|slot)s?\b/g, (_amount, input: string, unit: string) => {
-    const number = Number(input);
-    if (unit === 'slot') reportedSlots.push(number);
-    else if (unit === 'day') reportedDays.push(number);
-    else convertedDays.push(number / (unit === 'hour' ? 24 : 1440));
-    return ' ';
-  });
-  if (remaining.match(/[\p{L}\p{N}]+/gu)?.some((word) => !SLOT_ARITHMETIC_WORDS.has(word))) return null;
-  if (reportedDays.length !== 2 || convertedDays.length !== 2 || reportedSlots.length !== 1 || reportedSlots[0] !== slots) return null;
   // Allow decimal representations of a fraction of a day, to within one millisecond.
   const equal = (a: number, b: number) => Math.abs(a - b) <= 1 / 86_400_000;
   const slotDays = days / slots;
-  const covers = (figures: number[]) => equal(Math.min(...figures), slotDays) && equal(Math.max(...figures), days);
-  if (!covers(reportedDays) || !covers(convertedDays) ||
-      !equal(s.timeDays.low, days) || !equal(s.timeDays.high, days) ||
+  if (!equal(s.timeDays.low, days) || !equal(s.timeDays.high, days) ||
       !s.steps.every((step) => step.days !== null && equal(step.days, slotDays))) return null;
+
+  const text = finding.detail.toLowerCase();
+  const pair = /\b(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b(?:\s*\(\s*|\s*,\s*(?:which is (?:only )?|or )|\s+(?:or|equals?|is equivalent to)\s+)(\d+(?:\.\d+)?)\s+(day|hour|minute)s?\b/g;
+  const durations = new Set<string>();
+  const toDays = (value: string, unit: string) => Number(value) / (unit === 'day' ? 1 : unit === 'hour' ? 24 : 1440);
+  let after = 0;
+  for (const match of text.matchAll(pair)) {
+    // A pair has a role in the clause that introduces it. Its amounts cannot be swapped with another pair.
+    const clause = text.slice(after, match.index);
+    const each = /\b(?:each step|per[- ]step|steps? (?:as|is|are|takes?|lasts?))\b/.test(clause);
+    const total = /\b(?:total|overall (?:time|duration))\b/.test(clause);
+    if (each === total || (match[2] === 'day') === (match[4] === 'day')) return null;
+    const role = each ? 'step' : 'total';
+    const expected = each ? slotDays : days;
+    if (durations.has(role) || !equal(toDays(match[1]!, match[2]!), expected) || !equal(toDays(match[3]!, match[4]!), expected)) return null;
+    durations.add(role);
+    after = match.index + match[0].length;
+  }
+  const slotCount = /\b(\d+)\s*[- ]?\s*slots?\b/g;
+  const reportedSlots = [...text.matchAll(slotCount)];
+  const remaining = text.replace(pair, ' ').replace(slotCount, ' ');
+  if (durations.size !== 2 || reportedSlots.length !== 1 || Number(reportedSlots[0]![1]) !== slots ||
+      remaining.match(/[\p{L}\p{N}]+/gu)?.some((word) => !SLOT_ARITHMETIC_WORDS.has(word))) return null;
   return `on the owner's fixed slot length, ${slots} slots of ${slotDays * 24} hour(s) total ${days} days, exactly the reported duration and stated cutoff`;
 }
 

@@ -94,6 +94,12 @@ describe('fixed-slot timing critique', () => {
     expect(verifyModelFindings(fixture, interpreted, [finding], codeFindings(fixture, interpreted)).refuted[0]?.finding).toEqual(finding);
   });
 
+  it('keeps identical quantities that the critic attached to different propositions', () => {
+    const reversed = { ...arithmetic, detail: 'Each step takes 0.25 days (6 hours), but the total takes 0.0416666667 days (1 hour) for 6 slots.' };
+    const mismatched = { ...arithmetic, detail: 'Each step takes 0.0416666667 days (6 hours), but the total is 0.25 days (1 hour) for 6 slots.' };
+    expect(verifyModelFindings(strategy, interp, [reversed, mismatched], codeFindings(strategy, interp))).toEqual({ kept: [reversed, mismatched], refuted: [] });
+  });
+
   it('keeps a timing objection when the duration does not reconcile or the finding alleges a resource conflict', () => {
     const late = { ...strategy, steps: [...strategy.steps.slice(0, -1), { ...strategy.steps.at(-1)!, days: 0.06 }] };
     const overlap: CritiqueFinding = { ...arithmetic, kind: 'INFEASIBLE_TIMING', detail: 'The same technician is scheduled for simultaneous export and validation in slot 4.' };
