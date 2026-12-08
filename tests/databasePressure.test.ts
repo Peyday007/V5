@@ -340,6 +340,101 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     }
   });
 
+  it.each([true, false])('admits one healthy objective turn beside timed-out targeted work (relief settles first: %s)', async (reliefFirst) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    let releaseTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    let releaseObjective!: () => void;
+    const objectiveGate = new Promise<void>((resolve) => { releaseObjective = resolve; });
+    let targets = 0;
+    let objectives = 0;
+    const run = createGoalPlanningPass(
+      async (_now, options) => {
+        targets += 1;
+        if (targets === 2) {
+          options?.onPhase?.('READ_PLAN', 'wst_hung');
+          await targetedGate;
+        }
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        objectives += 1;
+        if (objectives === 2) await objectiveGate;
+        return { read: 1, goalId: 'wst_due', verdict: null, skipped: null };
+      },
+    );
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    let original: Promise<void> | undefined;
+    try {
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      startGoalPlans(report, (options) => (original = run(options)));
+      startGoalPlans(report, run);
+      expect([targets, objectives]).toEqual([2, 1]);
+
+      await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS);
+      await settleGoalPlans();
+      expect(goalPlanningRuntime.pass?.guardEndedWithWorkInFlight).toBe(true);
+      for (let i = 0; i < ENTER_FAILURES; i++) countDatabaseFailure('STATEMENT_TIMEOUT');
+      expect(databasePressure().state).toBe('SHEDDING');
+      startGoalPlans(report, run);
+      expect([targets, objectives]).toEqual([2, 1]);
+      expect(goalPlanningRuntime.pass?.objectiveRelief).toBeUndefined();
+
+      resetInfraCounters();
+      resetPressure();
+      startGoalPlans(report, run);
+      expect([targets, objectives]).toEqual([2, 2]);
+      expect(processReadings()['goalPlanning']).toMatchObject({
+        lane: { name: 'TARGETED', targeted: { phase: 'READ_PLAN', goalId: 'wst_hung' } },
+        pass: { guardEndedWithWorkInFlight: true, objectiveRelief: { settledAt: null } },
+      });
+      await vi.advanceTimersByTimeAsync(SHEDDING_THROTTLE_INTERVAL_MS);
+      startGoalPlans(report, run);
+      expect([targets, objectives]).toEqual([2, 2]);
+
+      if (reliefFirst) {
+        releaseObjective();
+        await settleGoalPlans();
+        startGoalPlans(report, run);
+        expect([targets, objectives]).toEqual([2, 2]);
+        await vi.advanceTimersByTimeAsync(SHEDDING_THROTTLE_INTERVAL_MS - 1);
+        startGoalPlans(report, run);
+        expect([targets, objectives]).toEqual([2, 2]);
+        await vi.advanceTimersByTimeAsync(1);
+        for (let i = 0; i < ENTER_FAILURES; i++) countDatabaseFailure('STATEMENT_TIMEOUT');
+        expect(databasePressure().state).toBe('SHEDDING');
+        startGoalPlans(report, run);
+        expect([targets, objectives]).toEqual([2, 2]);
+        resetInfraCounters();
+        resetPressure();
+        startGoalPlans(report, run);
+        expect([targets, objectives]).toEqual([2, 3]);
+        await settleGoalPlans();
+        releaseTargeted();
+        await original;
+      } else {
+        releaseTargeted();
+        await original;
+        startGoalPlans(report, run);
+        expect([targets, objectives]).toEqual([2, 2]);
+        releaseObjective();
+        await settleGoalPlans();
+      }
+      expect([targets, objectives]).toEqual([2, reliefFirst ? 3 : 2]);
+      await vi.advanceTimersByTimeAsync(0); // Let the original timed-out guard observe actual settlement.
+      startGoalPlans(report, run);
+      await settleGoalPlans();
+      expect([targets, objectives]).toEqual([3, reliefFirst ? 4 : 3]);
+    } finally {
+      releaseTargeted();
+      releaseObjective();
+      await original;
+      await settleGoalPlans();
+      vi.useRealTimers();
+    }
+  });
+
   it('still sheds the genuinely optional passes under SHEDDING', async () => {
     for (let i = 0; i < ENTER_FAILURES; i++) countDatabaseFailure('STATEMENT_TIMEOUT');
     expect(databasePressure().state).toBe('SHEDDING');

@@ -48,6 +48,7 @@ export const goalPlanningRuntime: {
   pass: {
     startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
     guardEndedWithWorkInFlight: boolean | null;
+    objectiveRelief?: { startedAt: string; settledAt: string | null };
   } | null;
   lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string; targeted?: TargetedPlanningProgress } | null;
   lastObjective: {

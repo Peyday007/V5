@@ -202,7 +202,7 @@ import { goalPlanningRuntime } from '../planning/planningMeter.ts';
 import { advanceResearchGoals, type GoalContinuationReport } from '../research/goalContinuation.ts';
 import { scanIfStale } from '../selfmodel/refresh.ts';
 import { watchIdleOnTick } from '../engineering/watchdog.ts';
-import { databasePressure, throttleUnderPressure } from '../../db/pressure.ts';
+import { databasePressure, SHEDDING_THROTTLE_INTERVAL_MS, throttleUnderPressure } from '../../db/pressure.ts';
 import { withArchiveMemo } from '../reconcile/coverage.ts';
 import { runMemoryPass, type MemoryPassReport } from '../memory/pipeline.ts';
 
@@ -4126,6 +4126,8 @@ async function parkResearchedIdea(candidateId: string, refusal: string): Promise
  */
 let goalPlansInFlight: Promise<void> | null = null;
 let goalPlansFailure: string | null = null;
+let objectiveReliefFailure: string | null = null;
+let objectiveReliefGuard: Promise<void> | null = null;
 
 /**
  * The goal-plan pass's own bound. It runs beside the tick and holds nothing the
@@ -4205,12 +4207,14 @@ async function goalPlanningLane<T>(name: 'OBJECTIVE' | 'TARGETED', run: () => Pr
   }
 }
 
+type GoalPlanningOptions = { maxReads?: number; objectiveRelief?: true };
+
 export function createGoalPlanningPass(
   targeted: typeof advanceGoalPlans = (now, options) => advanceGoalPlans(now, options),
   objective = advanceObjectivePlans,
-): (options: { maxReads?: number }) => Promise<void> {
+): (options: GoalPlanningOptions) => Promise<void> {
   let objectiveTurn = true;
-  const readObjective = () => goalPlanningLane('OBJECTIVE', async () => {
+  const readObjective = async () => {
     try {
       const result = await objective();
       goalPlanningRuntime.lastObjective = {
@@ -4224,14 +4228,20 @@ export function createGoalPlanningPass(
       };
       throw error;
     }
-  });
+  };
   return async (options) => {
+    if (options.objectiveRelief) {
+      // Keep the original TARGETED lane visible until it actually settles.
+      await readObjective();
+      return;
+    }
+    const pass = goalPlanningRuntime.pass;
     // A full targeted pass may outlast a deploy or the pass bound. Give each
     // lane the first turn in alternation, starting with the objective lane.
     const tryObjective = objectiveTurn;
     objectiveTurn = !objectiveTurn;
     if (tryObjective) {
-      const result = await readObjective();
+      const result = await goalPlanningLane('OBJECTIVE', readObjective);
       if (options.maxReads !== undefined && result.goalId !== null) return;
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
@@ -4251,7 +4261,9 @@ export function createGoalPlanningPass(
         throw error;
       },
     );
-    if (!tryObjective && options.maxReads === undefined) await readObjective();
+    if (!tryObjective && options.maxReads === undefined && !pass?.objectiveRelief) {
+      await goalPlanningLane('OBJECTIVE', readObjective);
+    }
     if (failure) throw failure;
   };
 }
@@ -4260,15 +4272,45 @@ const runGoalPlanningPass = createGoalPlanningPass();
 
 export function startGoalPlans(
   report: Pick<TickReport, 'passFailures' | 'deferred'>,
-  run: (options: { maxReads?: number }) => Promise<unknown> = runGoalPlanningPass,
+  run: (options: GoalPlanningOptions) => Promise<unknown> = runGoalPlanningPass,
 ): void {
   if (goalPlansFailure) {
     report.passFailures.push({ pass: 'goal-plans', error: goalPlansFailure });
     goalPlansFailure = null;
   }
-  const at = new Date().toISOString();
-  if (goalPlansInFlight) {
+  if (objectiveReliefFailure) {
+    report.passFailures.push({ pass: 'goal-plans-objective-relief', error: objectiveReliefFailure });
+    objectiveReliefFailure = null;
+  }
+  const now = new Date();
+  const at = now.toISOString();
+  const { pass: previous, lane } = goalPlanningRuntime;
+  if (goalPlansInFlight || (previous?.objectiveRelief && !previous.objectiveRelief.settledAt)) {
     goalPlanningRuntime.checkpoint = { at, decision: 'BUSY' };
+    return;
+  }
+  if (previous?.guardEndedWithWorkInFlight && !previous.workSettledAt && lane?.name === 'TARGETED') {
+    const settledAt = previous.objectiveRelief?.settledAt;
+    const coolingDown = settledAt && now.getTime() - Date.parse(settledAt) < SHEDDING_THROTTLE_INTERVAL_MS;
+    if (coolingDown || databasePressure(now.getTime()).state !== 'NORMAL') {
+      goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
+      return;
+    }
+    // The timeout still fences the targeted work. A healthy tick can admit one
+    // ordinary objective turn after the last one settles and the cooldown passes.
+    // The first relief also retires the original deferred objective turn.
+    const relief: NonNullable<typeof previous.objectiveRelief> = { startedAt: at, settledAt: null };
+    const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
+    objectiveReliefGuard = runPass(own, 'goal-plans-objective-relief', async () => {
+      previous.objectiveRelief = relief;
+      try {
+        await run({ objectiveRelief: true });
+      } finally {
+        relief.settledAt = new Date().toISOString();
+      }
+    }, Math.max(passLimitMs(), GOAL_PLANS_PASS_LIMIT_MS)).then(() => {
+      objectiveReliefFailure = own.passFailures[0]?.error ?? null;
+    }).finally(() => { objectiveReliefGuard = null; });
     return;
   }
   /*
@@ -4319,7 +4361,7 @@ export function startGoalPlans(
 
 /** Tests, and a clean stop: the goal-plan pass this process started, settled. */
 export async function settleGoalPlans(): Promise<void> {
-  await goalPlansInFlight;
+  await Promise.all([goalPlansInFlight, objectiveReliefGuard]);
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
