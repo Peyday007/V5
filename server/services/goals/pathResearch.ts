@@ -117,8 +117,10 @@ export function nextApproach(attempts: readonly PriorAttempt[], evidence: readon
 /**
  * Card fields that answer the same link as a research field, asked under their own keys by another path. The card's
  * own `price` question (operate.ts, FIELD:price, "Quote one price, read from what comparable work is published at") is
- * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` holds the link satisfied by either, but
- * only a `price` answer writes `price_cents` and settles the card (see `askedField`). Read separately, an ended FIELD:price
+ * the OFFER_AND_PRICE link this pass asks as `revenueRange` — `openingReadiness` (`CORE_LINK_FIELDS`) holds the link's
+ * price group satisfied by either, but only a `price` answer writes `price_cents` and settles the card (see `askedField`).
+ * `answers.ts` proposes a price from the card's `economics` evidence and a buyer's own signal, never from a
+ * `revenueRange` answer: the sibling relation is about the link, not where a price comes from. Read separately, an ended FIELD:price
  * question was invisible here: never counted as an attempt, its method never advanced, and a recorded price never
  * stopped a second ask (ORIGINATED:UNMET_NEED:field-price, 82 openings).
  */

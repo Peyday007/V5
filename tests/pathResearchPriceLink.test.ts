@@ -10,6 +10,7 @@
  * open price question unblocked nothing. While the card holds an open price question and no price, path research asks
  * that question itself, under its own key: its answer writes `price_cents` (answers.ts) and the card is released.
  */
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
@@ -27,7 +28,8 @@ import { createCandidate } from '../server/repos/russellCandidates.ts';
 import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { raiseNeed } from '../server/services/cash/needs.ts';
 import { parseBlockerKey } from '../server/domain/types.ts';
-import { RESEARCH_ATTEMPT_EVENT, askedField, linkFields, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
+import { CORE_LINK_FIELDS } from '../server/domain/openingReadiness.ts';
+import { RESEARCH_ATTEMPT_EVENT, SIBLING_FIELDS, askedField, linkFields, linkOfField, researchGoalPaths, type PathResearchReading } from '../server/services/goals/pathResearch.ts';
 import type { ConsideredOpening } from '../server/services/goals/plan.ts';
 
 let projectId = '';
@@ -125,6 +127,26 @@ describe('the card price question is the same OFFER_AND_PRICE link path research
     expect(askedField('revenueRange', { priceCents: null, priceQuestionOpen: false })).toBe('revenueRange');
     expect(askedField('revenueRange', { priceCents: 1_000, priceQuestionOpen: true })).toBe('revenueRange');
     expect(askedField('payer', { priceCents: null, priceQuestionOpen: true })).toBe('payer');
+  });
+
+  it('a sibling is declared only where openingReadiness reads both fields as one price group', () => {
+    for (const [field, siblings] of Object.entries(SIBLING_FIELDS)) {
+      for (const sibling of siblings) {
+        const shared = Object.values(CORE_LINK_FIELDS).some((groups) => groups.some((g) => g.fields.includes(field) && g.fields.includes(sibling)));
+        expect(shared, `${field} ↔ ${sibling}`).toBe(true);
+      }
+    }
+  });
+
+  it('the SIBLING_FIELDS comment does not claim answers.ts proposes a price from a revenueRange answer (F4)', () => {
+    const source = readFileSync(new URL('../server/services/goals/pathResearch.ts', import.meta.url), 'utf8');
+    const at = source.indexOf('export const SIBLING_FIELDS');
+    const doc = source.slice(source.lastIndexOf('/**', at), at).replace(/\s*\n\s*\*\s?/g, ' ');
+    expect(doc).not.toMatch(/revenueRange answer cites is what `answers\.ts` proposes/);
+    // The price proposal reads `economics` and the buyer's signal; revenueRange is not one of its sources.
+    const answers = readFileSync(new URL('../server/services/cash/answers.ts', import.meta.url), 'utf8');
+    expect(answers).toContain("fact('economics')");
+    expect(answers).not.toMatch(/fact\(['"]revenueRange['"]\)/);
   });
 
   it('reproduces the failure and releases the card: an ended card price question is re-asked by the next method, and its answer settles the price', async () => {
