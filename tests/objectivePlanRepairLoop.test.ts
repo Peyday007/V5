@@ -13,6 +13,7 @@ import {
   advanceObjectivePlans,
   OBJECTIVE_DEGRADED_RETRY_MS,
   OBJECTIVE_REPAIR_STALL_ROUNDS,
+  parseStrategy,
   planObjective,
   type ObjectiveModel,
   type ObjectiveRole,
@@ -86,6 +87,76 @@ const iterationsOf = (reading: { decision: unknown }) => (reading.decision as { 
 const s1 = (reading: { strategies: unknown[] }) => (reading.strategies as { strategy: { key: string }; status: string; rejectedBecause: string[] }[]).find((j) => j.strategy.key === 'S1')!;
 
 describe('the repair loop', () => {
+  it('keeps explicitly supplied operating premises distinct from proof of a strategy', async () => {
+    const capacity = 'The team has two staff members available.';
+    const falseCapacity = 'The team has three staff members available.';
+    const candidate = 'The candidate uses a third staff member.';
+    const id = await goal(
+      `Write the offline handbook. All case facts follow and are authoritative. ${capacity} ${candidate}`,
+      'The handbook is written and approved.',
+    );
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') return '{"findings":[]}';
+      const cards = [...prompt.matchAll(/^- (goal:[^:]+:premise:\d+) \| (.*)$/gm)];
+      expect(cards.map((card) => card[2])).toEqual([capacity]);
+      const source = cards[0]?.[1] ?? `goal:${id}:premise:1`;
+      return JSON.stringify({
+        strategies: [
+          { ...strategy(0, false), assumptions: [{ statement: capacity, basis: 'GIVEN', source }] },
+          { ...strategy(1, false), assumptions: [{ statement: falseCapacity, basis: 'GIVEN', source }] },
+          { ...strategy(2, false), assumptions: [{ statement: capacity, basis: 'EVIDENCE', source }] },
+          { ...strategy(3, false), assumptions: [{ statement: candidate, basis: 'GIVEN', source: `goal:${id}:premise:2` }] },
+        ],
+      });
+    };
+    const sendNeeds = vi.fn(async () => []);
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds }))!.reading;
+    expect(reading.verdict).toBe('PLAN_READY');
+    expect(reading.chosenStrategy).toBe('S1');
+    expect(sendNeeds).not.toHaveBeenCalled();
+    const grounded = reading.strategies as { strategy: { key: string; assumptions: { basis: string; source: string | null }[] } }[];
+    expect(grounded.map(({ strategy: one }) => one.assumptions[0]?.basis)).toEqual(['GIVEN', 'ASSUMPTION', 'ASSUMPTION', 'ASSUMPTION']);
+  });
+
+  it('checks a premise against the full submitted statement before clipping its display text', () => {
+    const premise = `${'Existing procedure identifier '.padEnd(299, 'x')}.`;
+    const source = 'goal:fixture:premise:1';
+    const sources = new Map([[source, { ref: source, text: premise, given: true as const }]]);
+    const assumption = { statement: `${premise} This authorizes additional work.`, basis: 'GIVEN', source };
+    const parsed = parseStrategy({ ...strategy(0, false), assumptions: [assumption] }, sources, 'S1');
+    expect(parsed?.assumptions).toEqual([{ statement: premise, basis: 'ASSUMPTION', source: null }]);
+  });
+
+  it.each([
+    ['No outside research or actions are permitted.', false],
+    ['No external research is permitted.', false],
+    ['No outside research is required.', true],
+    ['If the handbook is complete, no outside research is permitted.', true],
+  ])('preserves an unresolved assumption and respects the literal source rule %s', async (rule, maySend) => {
+    const id = await goal(`Write an offline operations handbook within 60 days. ${rule}`, 'An approved handbook used by the team');
+    const sendNeeds = vi.fn(async () => []);
+    const available = lane({ revise: () => 'fixed' });
+    const reading = (await planObjective(id, { now, model: available.model, construction: false, sendNeeds }))!.reading;
+    expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+    expect(reading.decision.questions).toContain('Is it true that team leads give an hour each?');
+    expect(sendNeeds).toHaveBeenCalledTimes(maySend ? 1 : 0);
+  });
+
+  it('does not treat an asserted commercial premise as evidence of customer payment', async () => {
+    const payment = 'Local retailers will pay $500 for this service.';
+    const id = await goal(`Earn $10,000 in revenue by selling bookkeeping services within 90 days. All case facts follow and are authoritative. ${payment}`, 'Customers pay $10,000');
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      if (role === 'CRITIC') return '{"findings":[]}';
+      expect(prompt).not.toContain('Given premises for this case only');
+      const assumption = { statement: payment, basis: 'GIVEN', source: `goal:${id}:premise:1` };
+      return JSON.stringify({ strategies: MECHANISMS.map((_, i) => ({ ...strategy(i, false, `S${i + 1}`), assumptions: [assumption] })) });
+    };
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: async () => [] }))!.reading;
+    expect(reading.interpretation.commercial).toBe(true);
+    expect(reading.verdict).not.toBe('PLAN_READY');
+    expect(reading.strategies).toContainEqual(expect.objectContaining({ strategy: expect.objectContaining({ assumptions: [{ statement: payment, basis: 'ASSUMPTION', source: null }] }) }));
+  });
+
   it('repairs a strategy in round 3 and accepts it, recording found, fixed and introduced for each round', async () => {
     const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
     // Round 2: the dependency is fixed, but the critic finds a new defect; round 3: that one is fixed too.
