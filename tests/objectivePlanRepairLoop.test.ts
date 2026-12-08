@@ -123,6 +123,24 @@ describe('the repair loop', () => {
     expect(s1(reading).rejectedBecause.join(' ')).toMatch(/MISSING_DEPENDENCY.*\(code, critique round 3\)/);
   });
 
+  it('distinguishes code checks from critic findings in revision without clearing unresolved criticals', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const { model, calls } = lane({
+      revise: () => 'fixed',
+      critic: (_round, keys) => keys.includes('S1')
+        ? [{ strategy: 'S1', kind: 'OTHER', severity: 'CRITICAL', detail: 'no reviewer signs off the chapters', constraint: '' }]
+        : [],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const prompt = calls.find((c) => c.role === 'REVISER')!.prompt;
+    expect(prompt).toContain('[CODE CRITICAL MISSING_DEPENDENCY]');
+    expect(prompt).toContain('[MODEL CRITICAL OTHER] no reviewer signs off the chapters');
+    expect(prompt).toContain('check its claim against the exact stated premise and the affected step');
+    expect(prompt).not.toContain('each confirmed by code');
+    expect(s1(reading).status).toBe('REJECTED');
+    expect(s1(reading).rejectedBecause.join(' ')).toMatch(/no reviewer signs off the chapters \(critic, critique round \d+\)/);
+  });
+
   it('a revision that does not parse is asked for again, never a rejection', async () => {
     const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
     const { model } = lane({ revise: (round) => (round === 2 ? 'garbage' : 'fixed') });
