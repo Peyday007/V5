@@ -358,8 +358,8 @@ export interface StrategyStep {
 
 export interface StrategyAssumption {
   statement: string;
-  basis: 'EVIDENCE' | 'ASSUMPTION';
-  /** A ref Brain gave the model; an EVIDENCE claim without one is relabelled ASSUMPTION. */
+  basis: 'EVIDENCE' | 'GIVEN' | 'ASSUMPTION';
+  /** A ref Brain supplied for evidence or an exact premise of a closed case. */
   source: string | null;
 }
 
@@ -479,8 +479,10 @@ function range(v: unknown): { low: number; high: number } | null {
   return { low, high };
 }
 
-/** One strategy, or null when it is off-shape. `sources` are the refs an EVIDENCE label may cite. */
-export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: string): ObjectiveStrategy | null {
+type StrategySources = ReadonlySet<string> | ReadonlyMap<string, ObjectiveEvidence>;
+
+/** One strategy, or null when it is off-shape. `sources` are the refs a grounding label may cite. */
+export function parseStrategy(raw: unknown, sources: StrategySources, key: string): ObjectiveStrategy | null {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') return null;
   const name = str(r['name'], 120);
@@ -505,8 +507,10 @@ export function parseStrategy(raw: unknown, sources: ReadonlySet<string>, key: s
     if (!statement) continue;
     const source = str(x?.['source'], 200);
     // The owner's own words state what is wanted, not that a strategy works: citing them is not evidence (review F8).
-    const cited = x?.['basis'] === 'EVIDENCE' && sources.has(source) && !/^goal:[^:]+:(?:intent|outcome)$/.test(source);
-    assumptions.push({ statement, basis: cited ? 'EVIDENCE' : 'ASSUMPTION', source: cited ? source : null });
+    const record = 'get' in sources ? sources.get(source) : undefined;
+    const given = x?.['basis'] === 'GIVEN' && record?.given === true && statement === record.text;
+    const cited = x?.['basis'] === 'EVIDENCE' && sources.has(source) && !/^goal:[^:]+:(?:intent|outcome|premise:\d+)$/.test(source);
+    assumptions.push({ statement, basis: given ? 'GIVEN' : cited ? 'EVIDENCE' : 'ASSUMPTION', source: given || cited ? source : null });
   }
   if (steps.length === 0 || assumptions.length === 0) return null;
   // The chain is optional in shape: a missing link is a finding (`codeFindings`), never a refused answer.
@@ -589,7 +593,7 @@ export function sameMechanism(a: string, b: string): boolean {
 }
 
 /** The strategies in an answer, numbered after `held`, distinct in mechanism from them and each other. */
-export function parseStrategies(text: string, sources: ReadonlySet<string>, held: ObjectiveStrategy[]): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
+export function parseStrategies(text: string, sources: StrategySources, held: ObjectiveStrategy[]): { strategies: ObjectiveStrategy[]; proposed: number; refused: number; duplicate: number } {
   const body = jsonBody(text);
   const list = body?.['strategies'];
   if (!Array.isArray(list)) return { strategies: [], proposed: 0, refused: 1, duplicate: 0 };
@@ -1396,8 +1400,8 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
 const STRATEGIST =
   'You are a strategist inside a planning engine. Given an objective, its stated constraints and the evidence Brain holds, ' +
   'you propose SUBSTANTIALLY DIFFERENT strategies — different mechanisms (who does the work, how it is acquired, what is bought or built, what order), ' +
-  'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on one of the given source refs, ' +
-  'otherwise ASSUMPTION. Answer ONLY with a JSON object.';
+  'never the same plan with different numbers. Be concrete and honest: label each assumption EVIDENCE only when it rests on an evidence ref. ' +
+  'Label an exact quotation of a listed case premise GIVEN, using its own ref. Label anything else ASSUMPTION. Answer ONLY with a JSON object.';
 
 /*
  * The critic checks the owner's own list of critical structural defects (INT-PLANNER-READINESS), named one by one:
@@ -1428,7 +1432,7 @@ const STRATEGY_SHAPE =
   '{"name":"short name","mechanism":"one sentence: HOW this achieves the objective","summary":"two sentences",' +
   '"steps":[{"id":"1","action":"...","dependsOn":["<earlier step id>"],"days":<number>}],"resources":["..."],' +
   '"timeDays":{"low":<n>,"high":<n>},"costUsd":{"low":<n>,"high":<n>},"risks":["..."],' +
-  '"assumptions":[{"statement":"...","basis":"EVIDENCE|ASSUMPTION","source":"<one of the source refs, only for EVIDENCE>"}],' +
+  '"assumptions":[{"statement":"...","basis":"EVIDENCE|GIVEN|ASSUMPTION","source":"<the EVIDENCE or GIVEN ref>"}],' +
   '"wouldChange":["the evidence that would change this strategy"],"killCriteria":["the observation on which to stop it"],' +
   '"economics":{"buyer":"who pays (a named kind of buyer)","priceUsd":{"low":<n>,"high":<n>},"volume":{"low":<n>,"high":<n>,"unit":"sales within the deadline"},' +
   '"settlement":"how and when the payment reaches the owner","performer":"who does the work","spendBeforePaymentUsd":{"low":<n>,"high":<n>},' +
@@ -1438,9 +1442,21 @@ const STRATEGY_SHAPE =
 export interface ObjectiveEvidence {
   ref: string;
   text: string;
+  /** A premise is authoritative only within its explicitly self-contained objective. */
+  given?: true;
+}
+
+function casePremises(goalId: string, intent: string): ObjectiveEvidence[] {
+  const facts = /(?:^|[.!?]\s+)(?:all case facts follow and are authoritative|the supplied facts are the complete authoritative operating record)\.\s+(.+)/i.exec(intent)?.[1];
+  if (!facts) return [];
+  const block = facts.split(/(?<=[.!?])\s+(?:the candidate\b|initial candidate\b|work out\b|give a\b)/i, 1)[0] ?? '';
+  return block.split(/(?<=[.!?])\s+/).filter((line) => line.length <= 300).slice(0, 16)
+    .map((line, i) => ({ ref: `goal:${goalId}:premise:${i + 1}`, text: line, given: true }));
 }
 
 function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string[] {
+  const sourced = evidence.filter((one) => !one.given);
+  const premises = evidence.filter((one) => one.given);
   return [
     `Objective: ${interp.objective}`,
     `Stated constraints: ${interp.constraints.length ? interp.constraints.map((c) => `[${c.id}] ${c.statement}`).join('; ') : 'none stated'}.`,
@@ -1449,7 +1465,8 @@ function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
     `Resources stated: ${interp.resources.length ? interp.resources.join(', ') : 'none stated'}.`,
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
     'Evidence Brain holds (source ref | what it says):',
-    ...(evidence.length ? evidence.map((e) => `- ${e.ref} | ${e.text.slice(0, 400)}`) : ['- none']),
+    ...(sourced.length ? sourced.map((e) => `- ${e.ref} | ${e.text.slice(0, 400)}`) : ['- none']),
+    ...(premises.length ? ['Given premises for this case only (quote exactly with the GIVEN basis):', ...premises.map((e) => `- ${e.ref} | ${e.text}`)] : []),
   ].filter(Boolean);
 }
 
@@ -1542,9 +1559,13 @@ export const OBJECTIVE_ASKS_PER_READ = 3;
 /** At most this many answers are given to a reading as evidence. */
 const OBJECTIVE_ANSWERS_MAX = 20;
 
+const NO_EXTERNAL_RESEARCH = /^(?:no (?:outside|external) research(?: or actions)?(?: (?:is|are) permitted)?|(?:do not|must not|never) (?:conduct|use) (?:outside|external) research)$/i;
+
 /** The research needs a reading's decision leaves: the leading strategy's unsupported assumptions, or — with none leading — the critical unsupported findings. Pure. */
-export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>): Need[] {
+export function objectiveNeeds(interp: ObjectiveInterpretation, judged: JudgedStrategy[], decision: Pick<ObjectiveDecision, 'verdict' | 'chosen'>, ownerIntent = interp.objective): Need[] {
   if (decision.verdict !== 'NEEDS_EVIDENCE') return [];
+  // Read whole owner sentences. A conditional clause or a limit on the initial draft is no blanket prohibition.
+  if (ownerIntent.replace(/\s+/g, ' ').split(/[.!?]+(?=\s|$)/).some((sentence) => NO_EXTERNAL_RESEARCH.test(sentence.trim()))) return [];
   const lead = judged.find((j) => j.strategy.key === decision.chosen);
   const unknowns = lead
     ? lead.strategy.assumptions.filter((a) => a.basis === 'ASSUMPTION').map((a) => a.statement)
@@ -1602,6 +1623,7 @@ async function readInputs(
   const links = await listLinks(goal.id);
   const evidence: ObjectiveEvidence[] = [{ ref: `goal:${goal.id}:intent`, text: `the owner's stated intent: ${goal.intent}` }];
   if (goal.outcome) evidence.push({ ref: `goal:${goal.id}:outcome`, text: `the owner's stated outcome: ${goal.outcome}` });
+  if (!interp.commercial) evidence.push(...casePremises(goal.id, goal.intent));
   for (const l of links.slice(0, 20)) evidence.push({ ref: `link:${l.kind}:${l.ref}`, text: `${l.relation.toLowerCase()} ${l.kind.toLowerCase()}: ${l.label}` });
   const answers = await objectiveAnswers(goal, read);
   evidence.push(...answers);
@@ -1798,7 +1820,7 @@ async function restructureRound(
   deadline: number,
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
-  sources: ReadonlySet<string>,
+  sources: StrategySources,
   judged: JudgedStrategy[],
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
 ): Promise<{ asked: true; proposed: number; judged: string[]; survived: string[]; unavailable: string | null } | null> {
@@ -1896,7 +1918,7 @@ async function repairLoop(
   deadline: number,
   interp: ObjectiveInterpretation,
   evidence: ObjectiveEvidence[],
-  sources: ReadonlySet<string>,
+  sources: StrategySources,
   judged: JudgedStrategy[],
   rounds: { round: number; findings: CritiqueFinding[]; refuted: RefutedFinding[] }[],
   previously: ReadonlyMap<string, string[]>,
@@ -2014,7 +2036,7 @@ interface Seed {
 }
 
 /** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-async function seedFromPrevious(goalId: string, sources: ReadonlySet<string>): Promise<Seed> {
+async function seedFromPrevious(goalId: string, sources: StrategySources): Promise<Seed> {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
   const prev = await latestObjectiveReading(goalId);
   if (!prev || prev.verdict === 'DEGRADED') return seed;
@@ -2082,7 +2104,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const { interp, evidence: given } = inputs;
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
   const evidence = [...given, ...construction.evidence];
-  const sources = new Set(evidence.map((e) => e.ref));
+  const sources = new Map(evidence.map((e) => [e.ref, e]));
   const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [] };
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
   const deadline = Date.now() + (options.budgetMs ?? OBJECTIVE_READING_BUDGET_MS);
@@ -2153,7 +2175,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 6. Send what the decision does not know to research; its answers are the next reading's evidence.
   const research = { asked: 0, opened: 0, answers: evidence.filter((e) => e.ref.startsWith('claim:')).length, refused: [] as string[] };
-  const needs = objectiveNeeds(interp, judged, decision);
+  const needs = objectiveNeeds(interp, judged, decision, goal.intent);
   if (needs.length && goal.projectId) {
     try {
       const delivered = await (options.sendNeeds ?? sendNeeds)({ projectId: goal.projectId, actorRef: 'BRAIN', graphScope: objectiveScope(goal.id), needs });
