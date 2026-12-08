@@ -611,11 +611,22 @@ export function parseStrategies(text: string, sources: ReadonlySet<string>, held
   return { strategies: out, proposed: list.length, refused, duplicate };
 }
 
+type CritiqueRefusal = 'EMPTY_ANSWER' | 'INVALID_JSON_OBJECT' | 'NO_FINDINGS_ARRAY';
+
 /** The critic's findings, or null when the answer is off-shape. A finding about an unknown strategy is refused. */
-export function parseCritique(text: string, keys: ReadonlySet<string>, constraints: ReadonlySet<string>): { findings: CritiqueFinding[]; refused: number } | null {
+export function parseCritique(
+  text: string,
+  keys: ReadonlySet<string>,
+  constraints: ReadonlySet<string>,
+  onRefused?: (category: CritiqueRefusal) => void,
+): { findings: CritiqueFinding[]; refused: number } | null {
   const body = jsonBody(text);
   const list = body?.['findings'];
-  if (!Array.isArray(list)) return null;
+  if (!Array.isArray(list)) {
+    const empty = typeof text === 'string' && !text.trim();
+    onRefused?.(body ? 'NO_FINDINGS_ARRAY' : empty ? 'EMPTY_ANSWER' : 'INVALID_JSON_OBJECT');
+    return null;
+  }
   const findings: CritiqueFinding[] = [];
   let refused = 0;
   for (const raw of list.slice(0, 80)) {
@@ -1329,7 +1340,7 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
     options?.onRequested?.(model);
     return Promise.race([
-      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000, onServed: options?.onServed }),
+      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000, json: role === 'CRITIC', onServed: options?.onServed }),
       new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
   };
@@ -1596,7 +1607,7 @@ interface CallLog {
   /** Within this reading, which critic route last recovered a timeout. */
   preferAlternateCritic?: boolean;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; refusalCategory?: CritiqueRefusal }[];
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1620,7 +1631,7 @@ async function ask<T>(
   role: ObjectiveRole,
   system: string,
   prompt: string,
-  accept: (answer: string) => T | null,
+  accept: (answer: string, onRefused: (category: CritiqueRefusal) => void) => T | null,
 ): Promise<{ ok: true; value: T } | { ok: false; unavailable: ModelUnavailable }> {
   let reason = 'the reading spent its budget before the call';
   let attempts = 0;
@@ -1637,8 +1648,10 @@ async function ask<T>(
     const started = Date.now();
     let requestedModel: string | undefined;
     let servedModel: string | undefined;
-    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED') =>
-      (log.attempts ??= []).push({ role, ms: Date.now() - started, outcome, requestedModel, servedModel });
+    const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: CritiqueRefusal) =>
+      (log.attempts ??= []).push({
+        role, ms: Date.now() - started, outcome, requestedModel, servedModel, ...(refusalCategory ? { refusalCategory } : {}),
+      });
     let answer: string;
     try {
       answer = await model(role, system, prompt, {
@@ -1657,7 +1670,8 @@ async function ask<T>(
       log.errors.push(`${role}: ${reason}`);
       continue;
     }
-    const value = accept(answer);
+    let refusalCategory: CritiqueRefusal | undefined;
+    const value = accept(answer, (category) => { refusalCategory = category; });
     if (value !== null) {
       record('ANSWERED');
       if (timedOutCritic && requestedModel && requestedModel !== timedOutCritic && servedModel === requestedModel) {
@@ -1665,7 +1679,7 @@ async function ask<T>(
       }
       return { ok: true, value };
     }
-    record('REFUSED');
+    record('REFUSED', refusalCategory);
     reason = 'answer refused (off-shape)';
     log.errors.push(`${role}: ${reason}`);
   }
@@ -1686,7 +1700,8 @@ async function critique(
 ): Promise<{ ok: true; findings: Map<string, CritiqueFinding[]>; refuted: Map<string, RefutedFinding[]> } | { ok: false; unavailable: ModelUnavailable }> {
   const keys = new Set(strategies.map((s) => s.key));
   const ids = new Set(interp.constraints.map((c) => c.id));
-  const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, critiquePrompt(interp, evidence, strategies), (text) => parseCritique(text, keys, ids));
+  const answer = await ask(model, log, deadline, 'CRITIC', CRITIC, critiquePrompt(interp, evidence, strategies),
+    (text, onRefused) => parseCritique(text, keys, ids, onRefused));
   if (!answer.ok) return answer;
   log.refused += answer.value.refused;
   const out = new Map<string, CritiqueFinding[]>();
