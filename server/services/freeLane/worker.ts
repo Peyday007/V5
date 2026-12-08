@@ -2907,6 +2907,7 @@ export function resetFreeLaneFitness(): void {
   resetRouteHealth();
   resetProvenance();
   failedBy.clear();
+  resetBrainPause();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
   if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
