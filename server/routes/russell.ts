@@ -143,6 +143,7 @@ import {
   siteStatus,
 } from '../services/connect/sites.ts';
 import { recordEvent } from '../repos/events.ts';
+import { hasEconomicContext, STANDING_COMMERCIAL_DISCOVERY } from '../services/industry/standingScope.ts';
 import {
   badRequest,
   bodyOf,
@@ -1677,6 +1678,10 @@ russellRouter.post(
     if (name.length > 200) {
       throw badRequest('Keep the description of what this authorizes under 200 characters.');
     }
+    const commercialDiscovery = name === STANDING_COMMERCIAL_DISCOVERY;
+    if (commercialDiscovery && !decideProjectAccess(principal, project.id, 'ADMIN').allowed) {
+      throw notFound('No project with that id.');
+    }
 
     /*
      * A live grant is not replaced silently.
@@ -1710,6 +1715,7 @@ russellRouter.post(
       if (parsed <= Date.now()) throw badRequest('An expiry in the past would grant nothing.');
     }
 
+    const neutralCommercialProject = commercialDiscovery && !(await hasEconomicContext(project.id));
     const goal = await createGoal({
       projectId: project.id,
       // From the principal. Never a field — not here, and not in createGoal.
@@ -1751,6 +1757,7 @@ russellRouter.post(
         expiresAt: goal.expiresAt,
         grantedByUserId: principal.id,
         surface: 'RUSSELL',
+        ...(commercialDiscovery ? { standingCommercialDiscovery: true, neutralCommercialProject } : {}),
       },
     });
 
