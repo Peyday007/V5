@@ -4236,7 +4236,15 @@ export function createGoalPlanningPass(
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
-    const failure = await goalPlanningLane('TARGETED', () => targeted(new Date(), options)).then(
+    const failure = await goalPlanningLane('TARGETED', () => {
+      const lane = goalPlanningRuntime.lane;
+      return targeted(new Date(), {
+        ...options,
+        onPhase: (phase, goalId) => {
+          if (lane) lane.targeted = { phase, startedAt: new Date().toISOString(), goalId: goalId ?? null };
+        },
+      });
+    }).then(
       () => null,
       (error: unknown) => {
         if (error instanceof GoalReadsFailedError) return error;

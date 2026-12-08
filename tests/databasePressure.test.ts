@@ -284,7 +284,8 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     let enterTargeted!: () => void;
     const targetedStarted = new Promise<void>((resolve) => { enterTargeted = resolve; });
     const run = createGoalPlanningPass(
-      async () => {
+      async (_now, options) => {
+        options?.onPhase?.('READ_PLAN', 'wst_target');
         enterTargeted();
         await targetedGate;
         return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
@@ -320,6 +321,9 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
       expect(processReadings()['goalPlanning']).toMatchObject({
         lane: { name: 'TARGETED' },
         lastObjective: { outcome: 'RETURNED', read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE' },
+      });
+      expect(processReadings()['goalPlanning']).toMatchObject({
+        lane: { targeted: { phase: 'READ_PLAN', goalId: 'wst_target', startedAt: expect.any(String) } },
       });
       releaseTargeted();
       await work;
