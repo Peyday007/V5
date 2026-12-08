@@ -1416,6 +1416,7 @@ const CRITIC =
   '(6) broken handoffs — a step that needs an output no earlier step produces; ' +
   '(7) inconsistent calculations; ' +
   '(8) unhandled obligations — licences, disclosures, safety, refunds, warranties or regulations the offer creates; ' +
+  '(9) whole-plan consistency — compare what the mechanism and summary promise with what the ordered steps actually do, including concurrent work and the resources available at each step. ' +
   'code separately recomputes each strategy\'s payout from its own figures, checks its chain for a buyer, a producer, an acquisition step and a collection step, ' +
   'and checks its regulated duties; your findings never cancel one of those; ' +
   'code also re-checks each of your findings against the strategy\'s own figures and steps, and drops one they refute; ' +
@@ -1470,7 +1471,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     ...briefLines(interp, evidence),
     '',
     'Strategies to attack (key | JSON):',
-    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
+    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
     '',
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     'Reply exactly: {"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}',
@@ -1481,10 +1482,11 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
   return [
     ...briefLines(interp, evidence),
     '',
-    'Revise each strategy below to address its critical findings while keeping its mechanism. ' +
+    'Revise each strategy below to address its critical findings while preserving its workable approach. ' +
       'CODE marks a defect found by a deterministic check. MODEL marks a finding raised by the critic. ' +
       'For a MODEL finding, check its claim against the exact stated premise and the affected step or figure before changing the plan. ' +
-      'Repair actual breaches and preserve work that already complies. If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
+      'Repair actual breaches and preserve work that already complies. Update any mechanism, summary, resources or assumptions affected by the revised steps. ' +
+      'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Each revision will be checked and critiqued again.',
     ...items.map(
       (i) =>

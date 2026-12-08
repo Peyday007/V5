@@ -11,6 +11,7 @@ import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
   codeFindings,
+  critiquePrompt,
   decideObjective,
   generatePrompt,
   interpretObjective,
@@ -140,6 +141,22 @@ describe('interpretation', () => {
     const interpretation = interpretObjective({ title: intent.slice(0, 60), intent, outcome: null, dueAt: null }, now);
     expect(interpretation.successMeasure).toBeNull();
     expect(interpretation.questions).toHaveLength(1);
+  });
+
+  it('gives the independent critic the summary that conflicts with the repaired steps', () => {
+    const intent = 'Move and reconcile the collection within five slots. Both staff are needed for each transfer.';
+    const reading = interpretObjective({ title: 'Move the collection', intent, outcome: null, dueAt: null }, now);
+    const summary = 'The surface checks and transfers run simultaneously.';
+    const candidate = parseStrategy({
+      ...strategy({ name: 'Parallel check and transfer', mechanism: 'Check and transfer all canisters' }, ''),
+      summary,
+      steps: [
+        { id: '1', action: 'Both staff check the canisters', dependsOn: [], days: 1 },
+        { id: '2', action: 'Both staff transfer the canisters', dependsOn: ['1'], days: 1 },
+      ],
+    }, new Set(), 'S1')!;
+    expect(critiquePrompt(reading, [], [candidate])).toContain(`"summary":${JSON.stringify(summary)}`);
+    expect(revisePrompt(reading, [], [{ strategy: candidate, findings: [] }])).toContain('Update any mechanism, summary, resources or assumptions affected by the revised steps.');
   });
 
   it('checks the decoder reading’s actual day fields against its stated one-hour slots', () => {
