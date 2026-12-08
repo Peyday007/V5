@@ -4197,12 +4197,13 @@ export function createGoalPlanningPass(
 ): (options: { maxReads?: number }) => Promise<void> {
   let objectiveTurn = true;
   return async (options) => {
-    if (options.maxReads !== undefined) {
-      // Each throttled pass can still read only one goal. Alternate the first
-      // chance so sustained pressure cannot indefinitely exclude either path.
-      const tryObjective = objectiveTurn;
-      objectiveTurn = !objectiveTurn;
-      if (tryObjective && (await objective()).goalId !== null) return;
+    // A full targeted pass may outlast a deploy or the pass bound. Give each
+    // lane the first turn in alternation, starting with the objective lane.
+    const tryObjective = objectiveTurn;
+    objectiveTurn = !objectiveTurn;
+    if (tryObjective) {
+      const result = await objective();
+      if (options.maxReads !== undefined && result.goalId !== null) return;
     }
     // Some goals' failed reads are theirs (GoalReadsFailedError): the planning beside them still runs, and the
     // failure is still the pass's on the cycle row. Anything else ends the pass as before.
@@ -4213,7 +4214,7 @@ export function createGoalPlanningPass(
         throw error;
       },
     );
-    if (options.maxReads === undefined) await objective();
+    if (!tryObjective && options.maxReads === undefined) await objective();
     if (failure) throw failure;
   };
 }
