@@ -129,6 +129,42 @@ describe('settling a free-lane lease through a Brain database outage', () => {
     expect(calls).toBe(1);
   });
 
+  it('does not record a refusal after an unanswered ask as the lease being taken back: that ask may have committed', async () => {
+    // The recorded ambiguity: the first release commits, but its answer is lost to a timeout ("Brain is temporarily
+    // busy (its database did not answer in time)" — an unknown outcome, invariant 26). The repeat meets the fence.
+    let committed = false;
+    let calls = 0;
+    const settled = await settleLease(
+      async () => {
+        calls += 1;
+        if (committed) throw Object.assign(new Error('This lease is no longer current'), { category: 'FENCE_LOST' });
+        committed = true;
+        throw new Error(BUSY);
+      },
+      [1, 1, 1],
+      async () => {},
+    );
+    expect(committed).toBe(true);
+    expect(calls).toBe(2);
+    // Not LEASE_GONE: the rows must not say the queue took back a lease this worker may have settled.
+    expect(settled.outcome).toBe('LEASE_GONE_AFTER_UNKNOWN');
+    expect(settled.outcome).not.toBe('LEASE_GONE');
+    expect(settled.attempts).toBe(2);
+
+    // A full pool on the earlier ask is the same unknown.
+    calls = 0;
+    const afterPool = await settleLease(
+      async () => {
+        calls += 1;
+        if (calls === 1) throw new Error(POOL_FULL);
+        throw Object.assign(new Error('This lease is no longer current'), { category: 'FENCE_LOST' });
+      },
+      [1, 1, 1],
+      async () => {},
+    );
+    expect(afterPool).toMatchObject({ outcome: 'LEASE_GONE_AFTER_UNKNOWN', attempts: 2 });
+  });
+
   it('says UNSETTLED_BRAIN_UNAVAILABLE past its bound instead of claiming the lease was gone', async () => {
     const waits: number[] = [];
     const settled = await settleLease(
