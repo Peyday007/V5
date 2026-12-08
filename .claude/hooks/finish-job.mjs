@@ -1527,7 +1527,7 @@ export function pullReturned(l, { force = false } = {}) {
   const ownerDigests = new Set(l.ownerDigests ?? []);
   const knownTurns = (Array.isArray(newest.owner) ? newest.owner : [])
     .filter((m) => typeof m?.text === 'string' && ownerDigests.has(createHash('sha256').update(m.text.trim()).digest('hex')));
-  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET')
+  const findings = (Array.isArray(v.findings) ? v.findings : []).filter((f) => f && f.status !== 'MET' && f.status !== 'NOT_MATERIAL')
     .map((f) => {
       const requirementId = String(f.requirementId);
       const quote = typeof f.text === 'string' ? f.text.trim() : '';
