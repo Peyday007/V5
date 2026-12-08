@@ -3374,6 +3374,27 @@ export function noteBrainUnavailable(now = Date.now()): void {
 export function brainPauseRemaining(now = Date.now()): number {
   return Math.max(0, brainPausedUntil - now);
 }
+/**
+ * The connection-state fields every FREE_LANE_ITEM row carries, whichever way the item ended. Exported for tests.
+ *
+ * Before, only a failed item said how its lease was handed back (`settle` was set in the release and fail
+ * branches alone), so a row for a successful item carried no connection state at all and a reading of the
+ * lane's rows could not tell "Brain's database answered" from "nobody recorded it". A submitted item's lease
+ * was closed by the submission Brain accepted (`ok` is Brain's acceptance), so it is SETTLED by SUBMIT; a failed
+ * one keeps its measured outcome and attempts from `settleLease`, by RELEASE or FAIL. `brain.pausedMs` is the
+ * claim pause still running when the row is written: non-zero means Brain's database failed to answer this
+ * lane within the last `BRAIN_PAUSE_MS`.
+ */
+export function connectionMeasures(input: { ok: boolean; refund: boolean; settled: SettleResult | null; pausedMs: number }): {
+  settle: { outcome: SettleOutcome; by: 'SUBMIT' | 'RELEASE' | 'FAIL'; attempts?: number } | null;
+  brain: { pausedMs: number; available: boolean };
+} {
+  const brain = { pausedMs: input.pausedMs, available: input.pausedMs === 0 };
+  if (input.ok) return { settle: { outcome: 'SETTLED', by: 'SUBMIT' }, brain };
+  // A failed item always reaches a settle in `takeOneWith`; null here is recorded as null, never invented.
+  if (!input.settled) return { settle: null, brain };
+  return { settle: { outcome: input.settled.outcome, by: input.refund ? 'RELEASE' : 'FAIL', attempts: input.settled.attempts }, brain };
+}
 /** Tests: end the claim pause. */
 export function resetBrainPause(): void {
   brainPausedUntil = 0;
@@ -4090,8 +4111,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot, heartbe
       usage: used,
       ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
       ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
-      // How the lease was handed back, so a row says whether Brain's database answered the settle (connection state).
-      ...(settled ? { settle: { outcome: settled.outcome, attempts: settled.attempts } } : {}),
+      // How the lease was handed back and the lane's view of Brain's database, on every row (connection state).
+      ...connectionMeasures({ ok, refund, settled, pausedMs: brainPauseRemaining() }),
     },
   });
   return { claimed: one, ok, ms };
