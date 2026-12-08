@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
+import { readGoalPlanningRuntime } from '../server/services/infra/incidents.ts';
 import { TELEMETRY_WINDOWS, rollingTelemetry, telemetryMeasureKeys, type TelemetryFigure } from '../server/services/cash/screenMetrics.ts';
 import { judgeTelemetryReading } from '../server/services/cash/telemetryProbe.ts';
 
@@ -51,6 +52,21 @@ beforeEach(async () => {
   await freshProject();
   await getDb().run('DELETE FROM runtime_liveness', []);
   await getDb().run('DELETE FROM storage_readings', []);
+});
+
+it('only observes fresh planner activity on the evaluator serving revision', async () => {
+  const revision = 'exact-serving-revision';
+  const activity = { checkpoint: { at: ago(MINUTE), decision: 'BUSY' }, lane: { name: 'OBJECTIVE', startedAt: ago(MINUTE) } };
+  const read = (serving = revision) => readGoalPlanningRuntime(serving, NOW.getTime());
+
+  expect(await read()).toMatchObject({ status: 'UNOBSERVED', latestSampleAt: null });
+  await liveness('stale', ago(3 * MINUTE), { revision, goalPlanning: activity });
+  expect(await read()).toMatchObject({ status: 'UNOBSERVED', latestSampleAt: ago(3 * MINUTE) });
+  await liveness('fresh', ago(MINUTE), { revision, goalPlanning: activity });
+  expect(await read()).toMatchObject({ status: 'OBSERVED', revision, sampledAt: ago(MINUTE), activity });
+  expect(await read('other-revision')).toMatchObject({ status: 'UNOBSERVED', latestSampleAt: ago(MINUTE) });
+  await liveness('legacy', ago(0), { revision });
+  expect(await read()).toMatchObject({ status: 'UNOBSERVED', latestSampleAt: ago(0) });
 });
 
 describe('resource limits are reported beside cost (TEL-07-1, S-0082)', () => {

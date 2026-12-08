@@ -31,6 +31,20 @@ const KIND_TYPES: Record<string, string[]> = {
 };
 export const PLANNING_FORECAST_EVENT = 'PLANNING_FORECAST';
 
+/** Latest process-local planner activity, carried by the existing liveness record. */
+export const goalPlanningRuntime: {
+  checkpoint: { at: string; decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED' } | null;
+  pass: {
+    startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
+    guardEndedWithWorkInFlight: boolean | null;
+  } | null;
+  lane: { name: 'OBJECTIVE' | 'TARGETED'; startedAt: string } | null;
+  lastObjective: {
+    at: string; outcome: 'RETURNED' | 'THREW'; read: number | null; goalId: string | null;
+    verdict: string | null; skipped: string | null;
+  } | null;
+} = { checkpoint: null, pass: null, lane: null, lastObjective: null };
+
 const n = (x: unknown) => Number(x ?? 0) || 0;
 const parse = (p: unknown): Record<string, unknown> => (typeof p === 'string' ? (JSON.parse(p || '{}') as Record<string, unknown>) : ((p ?? {}) as Record<string, unknown>));
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   advance,
   databasePressure,
@@ -15,7 +15,9 @@ import {
   throttleUnderPressure,
 } from '../server/db/pressure.ts';
 import { countDatabaseFailure, noteStall, noteStatement, resetInfraCounters, resetStallLog } from '../server/db/infra.ts';
-import { createGoalPlanningPass, DEFERRABLE_UNDER_PRESSURE, researchFunnelPass, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
+import { createGoalPlanningPass, DEFERRABLE_UNDER_PRESSURE, GOAL_PLANS_PASS_LIMIT_MS, researchFunnelPass, runPass, settleGoalPlans, startGoalPlans } from '../server/services/russell/loop.ts';
+import { processReadings } from '../server/services/infra/incidents.ts';
+import { goalPlanningRuntime } from '../server/services/planning/planningMeter.ts';
 
 const fast = (n = MIN_SAMPLES) => Array.from({ length: n }, () => 40);
 const slow = (n = MIN_SAMPLES) => Array.from({ length: n }, () => ENTER_P90_MS + 1);
@@ -209,10 +211,13 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
   it('gives free-form planning a turn under sustained pressure without spending a second read', async () => {
     const calls: string[] = [];
     let due = true;
+    let enterTargeted!: () => void;
+    const targetedStarted = new Promise<void>((resolve) => { enterTargeted = resolve; });
     const run = createGoalPlanningPass(
       async (_now, options) => {
         expect(options?.maxReads).toBe(1);
         calls.push('targeted');
+        enterTargeted();
         return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
       },
       async () => {
@@ -231,10 +236,13 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     const calls: string[] = [];
     let releaseTargeted!: () => void;
     const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    let enterTargeted!: () => void;
+    const targetedStarted = new Promise<void>((resolve) => { enterTargeted = resolve; });
     const run = createGoalPlanningPass(
       async (_now, options) => {
         expect(options?.maxReads).toBeUndefined();
         calls.push('targeted');
+        enterTargeted();
         await targetedGate;
         return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
       },
@@ -246,7 +254,7 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
 
     const first = run({});
     try {
-      await Promise.resolve();
+      await Promise.race([targetedStarted, first]);
       expect([...calls]).toEqual(['objective', 'targeted']);
     } finally {
       releaseTargeted();
@@ -265,6 +273,67 @@ describe('planning a live goal under pressure is throttled, not shed', () => {
     await settleGoalPlans();
     expect(calls).toEqual([{}]);
     expect(report.deferred).toEqual([]);
+  });
+
+  it('keeps the active goal-planning lane visible after the guard ends until the work settles', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let releaseObjective!: () => void;
+    const objectiveGate = new Promise<void>((resolve) => { releaseObjective = resolve; });
+    let releaseTargeted!: () => void;
+    const targetedGate = new Promise<void>((resolve) => { releaseTargeted = resolve; });
+    let enterTargeted!: () => void;
+    const targetedStarted = new Promise<void>((resolve) => { enterTargeted = resolve; });
+    const run = createGoalPlanningPass(
+      async () => {
+        enterTargeted();
+        await targetedGate;
+        return { read: 1, outcomes: 0, asked: 0, constructed: 0, researched: 0, busy: false, onEvidence: 0, resumed: 0 };
+      },
+      async () => {
+        await objectiveGate;
+        return { read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE', skipped: null };
+      },
+    );
+    let work: Promise<void> | undefined;
+    const report = { passFailures: [] as { pass: string; error: string }[] };
+    try {
+      startGoalPlans(report, (options) => (work = run(options)));
+      expect(processReadings()['goalPlanning']).toMatchObject({
+        checkpoint: { decision: 'STARTED' }, lane: { name: 'OBJECTIVE' },
+        pass: { workSettledAt: null, guardEndedAt: null, guardEndedWithWorkInFlight: null },
+      });
+      startGoalPlans(report, () => { throw new Error('a second pass must not start'); });
+      expect(goalPlanningRuntime.checkpoint?.decision).toBe('BUSY');
+
+      await vi.advanceTimersByTimeAsync(GOAL_PLANS_PASS_LIMIT_MS);
+      await settleGoalPlans();
+      expect(processReadings()['goalPlanning']).toMatchObject({
+        lane: { name: 'OBJECTIVE' },
+        pass: { workSettledAt: null, guardEndedAt: expect.any(String), guardEndedWithWorkInFlight: true },
+      });
+      startGoalPlans(report, () => { throw new Error('the timed-out pass remains in flight'); });
+      await settleGoalPlans();
+      expect(goalPlanningRuntime.checkpoint?.decision).toBe('BLOCKED');
+
+      releaseObjective();
+      await targetedStarted;
+      expect(processReadings()['goalPlanning']).toMatchObject({
+        lane: { name: 'TARGETED' },
+        lastObjective: { outcome: 'RETURNED', read: 1, goalId: 'wst_due', verdict: 'NEEDS_EVIDENCE' },
+      });
+      releaseTargeted();
+      await work;
+      await Promise.resolve();
+      expect(goalPlanningRuntime).toMatchObject({
+        lane: null,
+        pass: { workSettledAt: expect.any(String), guardEndedWithWorkInFlight: true },
+      });
+    } finally {
+      releaseObjective();
+      releaseTargeted();
+      await work;
+      vi.useRealTimers();
+    }
   });
 
   it('still sheds the genuinely optional passes under SHEDDING', async () => {
