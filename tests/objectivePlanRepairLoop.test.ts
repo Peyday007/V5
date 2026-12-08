@@ -4,10 +4,11 @@
  * nothing. Now revise → re-critique repeats while rounds fix something, a bad revision is asked for again, each round
  * records what it found, fixed and introduced, and a later reading starts from what the last one rejected.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
-import { freshProject } from './helpers.ts';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { freshProject, restartDatabase } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createWorkstream } from '../server/repos/register.ts';
+import { latestObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import {
   advanceObjectivePlans,
   OBJECTIVE_DEGRADED_RETRY_MS,
@@ -185,4 +186,82 @@ describe('the repair loop', () => {
     // A reading with nothing left critical is held.
     expect(await advanceObjectivePlans(new Date(later.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), { model: healthy.model, construction: false })).toMatchObject({ read: 0, skipped: 'no goal due' });
   });
+
+  it.each(['confirmed critical', 'failed re-critique'])('gives %s a bounded turn before ordinary refresh and resumes regular order after restart', async (unfinished) => {
+    const older = lane({ revise: () => 'fixed' });
+    const olderRevision = 'aaaaaaaaaaaa';
+    const currentRevision = 'bbbbbbbbbbbb';
+    const modelOptions = { construction: false, sendNeeds: (async () => []) as never };
+    const ordinary = [];
+    const broken = lane({ revise: () => 'broken' });
+    for (let index = 0; index < 5; index++) {
+      const id = await goal(`Write handbook volume ${index + 1} within 60 days`, 'A handbook the team uses');
+      ordinary.push(id);
+      await planObjective(id, { ...modelOptions, model: index === 1 ? broken.model : older.model, revision: olderRevision, now: new Date(now.getTime() + index) });
+    }
+    const changed = (await latestObjectiveReading(ordinary[1]!))!;
+    expect(s1(changed).status).toBe('REJECTED');
+    await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A handbook with current operating procedures', ordinary[1]!]);
+    const repair = await goal('Write the shift handoff handbook within 60 days', 'A handbook the team uses');
+    const repairAt = new Date(now.getTime() + 5 * 60_000);
+    let critiques = 0;
+    const failedCritic: ObjectiveModel = async (...args) => {
+      if (args[0] === 'CRITIC' && ++critiques > 1) return 'Reply without the required findings';
+      return broken.model(...args);
+    };
+    const model = unfinished === 'failed re-critique' ? failedCritic : broken.model;
+    const first = (await planObjective(repair, { ...modelOptions, model, now: repairAt, revision: currentRevision }))!.reading;
+    if (unfinished === 'failed re-critique') expect(first).toMatchObject({ verdict: 'DEGRADED', decision: { failedRound: { stage: 're-critique' } } });
+    else expect(s1(first).status).toBe('REJECTED');
+    const nextRepair = await goal('Write the quality control handbook within 60 days', 'A handbook used for batch audits');
+    const nextRepairFirst = (await planObjective(nextRepair, { ...modelOptions, model: lane({ revise: () => 'broken' }).model, now: new Date(repairAt.getTime() + 1), revision: currentRevision }))!.reading;
+
+    const fresh = await goal('Write a first checklist within 60 days', 'A checklist used during shift changes');
+    const dueAt = new Date(repairAt.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+    const options = { ...modelOptions, model: older.model, revision: currentRevision };
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() - 1), options)).toMatchObject({ read: 1, goalId: fresh });
+    expect((await latestObjectiveReading(repair))?.id).toBe(first.id);
+
+    const query = vi.spyOn(getDb(), 'all');
+    let startModel!: () => void;
+    let releaseModel!: () => void;
+    const started = new Promise<void>((resolve) => { startModel = resolve; });
+    const released = new Promise<void>((resolve) => { releaseModel = resolve; });
+    const preference = advanceObjectivePlans(dueAt, { ...options, model: async (...args) => {
+      startModel();
+      await released;
+      return older.model(...args);
+    } });
+    try {
+      await started;
+      expect(await advanceObjectivePlans(dueAt, options)).toMatchObject({ read: 0, skipped: 'a reading is in flight' });
+      releaseModel();
+      expect(await preference).toMatchObject({ read: 1, goalId: repair });
+      const batch = query.mock.calls.filter(([sql]) => sql.includes('JOIN goal_objective_readings r ON r.id'));
+      expect(batch).toHaveLength(1);
+      expect(batch[0]?.[1]?.length).toBeLessThanOrEqual(9);
+    } finally {
+      releaseModel();
+      await preference;
+      query.mockRestore();
+    }
+    expect(await latestObjectiveReading(repair)).toMatchObject({
+      readingKey: `${first.readingKey}~1`, decision: { schedulerTurn: 'PREFERRED_REPAIR' },
+    });
+    await restartDatabase();
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 1), options)).toMatchObject({ read: 1, goalId: ordinary[0] });
+    expect(await latestObjectiveReading(ordinary[0]!)).toMatchObject({ decision: { schedulerTurn: 'REGULAR' } });
+    expect((await latestObjectiveReading(nextRepair))?.id).toBe(nextRepairFirst.id);
+    const database = getDb();
+    const originalAll = database.all.bind(database);
+    const failMetadata = vi.spyOn(database, 'all').mockImplementationOnce(originalAll).mockRejectedValueOnce(new Error('optional metadata unavailable'));
+    try {
+      expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 2), options)).toMatchObject({ read: 1, goalId: ordinary[1] });
+      expect((await latestObjectiveReading(ordinary[1]!))?.inputsDigest).not.toBe(changed.inputsDigest);
+    } finally {
+      failMetadata.mockRestore();
+    }
+    expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 3), options)).toMatchObject({ read: 1, goalId: nextRepair });
+  }, 45_000);
+
 });

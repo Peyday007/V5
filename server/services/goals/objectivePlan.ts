@@ -40,7 +40,7 @@ import { httpCompleter, laneConfig, type Completer, type LaneConfig } from '../c
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
-import { insertObjectiveReading, latestObjectiveReading, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
+import { insertObjectiveReading, latestObjectiveReading, latestObjectiveTurnReadings, objectiveReadingsForKey, type ObjectiveReadingRecord, type ObjectiveTurnReading, type ObjectiveVerdict } from '../../repos/objectiveReadings.ts';
 import { interpretIntent, readGeography, readObjective } from '../industry/construction/intent.ts';
 import { EXCLUSION_CLASSES, exclusionsIn, type ExclusionClass } from '../cash/exclusions.ts';
 import { clauseBefore, NEGATORS } from '../russell/negation.ts';
@@ -2063,6 +2063,11 @@ export interface ObjectivePlanResult {
  * makes no model call.
  */
 export async function planObjective(goalId: string, options: ObjectivePlanOptions = {}): Promise<ObjectivePlanResult | null> {
+  return readObjectivePlan(goalId, options);
+}
+
+async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, schedulerTurn?: 'REGULAR' | 'PREFERRED_REPAIR'): Promise<ObjectivePlanResult | null> {
+  const scheduled = schedulerTurn ? { schedulerTurn } : {};
   const readingStarted = performance.now();
   const now = options.now ?? new Date();
   const goal = await getWorkstream(goalId);
@@ -2086,7 +2091,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
       chosen: null,
       strategies,
       critique: critiqueRounds,
-      decision: { constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
+      decision: { ...scheduled, constructionNote: construction.note, elapsedMs: Math.round(performance.now() - readingStarted), ...(unavailable ? { unavailable } : {}), ...(stored.count ? { reReadOf: stored.latest?.id ?? null } : {}), ...extra },
       log,
       error,
     });
@@ -2165,7 +2170,7 @@ export async function planObjective(goalId: string, options: ObjectivePlanOption
     chosen: decision.chosen,
     strategies: judged,
     critique: rounds,
-    decision: { ...decision, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
+    decision: { ...decision, ...scheduled, elapsedMs: Math.round(performance.now() - readingStarted), constructionNote: construction.note, research, iterations, ...(acrossReadings ? { acrossReadings } : {}), ...(restructure ? { restructure } : {}) },
     log,
     error: log.errors.length ? log.errors.join(' | ').slice(0, 600) : null,
   });
@@ -2212,11 +2217,22 @@ async function persist(
 
 let inFlight = false;
 
+// Live delayed repair ranks were 5–7 rows deep. Stay near the head of the
+// existing queue and fall back to its normal scan at once if nothing qualifies.
+const REPAIR_LOOKAHEAD = 8;
+
+function overdueRepair(reading: ObjectiveTurnReading, now: Date): boolean {
+  if (repairDue(reading, now)) return true;
+  if (reading.verdict !== 'DEGRADED' || now.getTime() - Date.parse(reading.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS) return false;
+  const phase = (reading.decision.failedRound as { stage?: unknown } | undefined)?.stage;
+  return phase === 'initial-critique' || phase === 're-critique' || phase === 'revision';
+}
+
 /**
  * Plan at most one live, unpaused, untargeted goal per call: the one whose
- * last reading is oldest (never read first) and whose inputs or refresh window
- * have moved since. Safe on restart: the reading is keyed, and a goal whose
- * key is already stored is skipped without a model call.
+ * key is due. Preserve never-read order. Between normal oldest-first turns,
+ * prefer a bounded overdue repair on unchanged inputs. The scheduler receipt
+ * lives on the reading, so a restart does not erase the previous preferred turn.
  */
 export async function advanceObjectivePlans(now: Date = new Date(), options: Omit<ObjectivePlanOptions, 'now'> = {}): Promise<{ read: number; goalId: string | null; verdict: ObjectiveVerdict | null; skipped: string | null }> {
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
@@ -2231,15 +2247,29 @@ export async function advanceObjectivePlans(now: Date = new Date(), options: Omi
           AND TRIM(w.intent) <> ''`,
     );
     rows.sort((a, b) => (a.last ?? '').localeCompare(b.last ?? '') || a.id.localeCompare(b.id));
-    for (const row of rows) {
+    const newest = rows.at(-1);
+    const nearHead = rows[0]?.last ? rows.slice(0, REPAIR_LOOKAHEAD).filter((row) => row.last && now.getTime() - Date.parse(row.last) >= OBJECTIVE_DEGRADED_RETRY_MS) : [];
+    const turnIds = nearHead.length && newest ? [...new Set([...nearHead.map((row) => row.id), newest.id])] : [];
+    const turns = await latestObjectiveTurnReadings(turnIds).catch(() => new Map<string, ObjectiveTurnReading>());
+    const preferred = newest && turns.get(newest.id)?.decision.schedulerTurn !== 'PREFERRED_REPAIR'
+      ? nearHead.flatMap((row) => {
+        const previous = turns.get(row.id);
+        return previous && overdueRepair(previous, now) ? [{ id: row.id, digest: previous.inputsDigest }] : [];
+      }) : [];
+    const checked = new Set<string>();
+    for (const row of [...preferred, ...rows]) {
+      if (checked.has(row.id)) continue;
       const goal = await getWorkstream(row.id);
-      if (!goal || goal.target) continue;
+      if (!goal || goal.target || goal.archivedAt || goal.cancelledAt || goal.pausedAt) continue;
       const inputs = await readInputs(goal, now, options.claimsAnsweringScope, options.revision === undefined ? BRAIN_REVISION : options.revision);
+      const repair = 'digest' in row;
+      if (repair && row.digest !== inputs.digest) continue;
+      checked.add(row.id);
       // A plan on these inputs is held; a DEGRADED reading is due again on the next pass once its retry interval passed.
       const stored = await objectiveReadingsForKey(goal.id, inputs.readingKey);
       // So is a reading that ended with confirmed critical findings: Brain re-enters the repair loop itself (`repairDue`).
       if (stored.latest && ((stored.latest.verdict !== 'DEGRADED' && !repairDue(stored.latest, now)) || now.getTime() - Date.parse(stored.latest.createdAt) < OBJECTIVE_DEGRADED_RETRY_MS)) continue;
-      const planned = await planObjective(goal.id, { ...options, model, now });
+      const planned = await readObjectivePlan(goal.id, { ...options, model, now }, repair ? 'PREFERRED_REPAIR' : 'REGULAR');
       if (!planned) continue;
       return { read: planned.created ? 1 : 0, goalId: goal.id, verdict: planned.reading.verdict, skipped: null };
     }
