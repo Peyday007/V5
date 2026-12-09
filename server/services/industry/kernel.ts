@@ -131,6 +131,7 @@ export interface KernelAuthority {
  * a sprint already holds.
  */
 export const STANDING_PURPOSES: readonly IndustryRoundPurpose[] = Object.freeze(['BOOTSTRAP', 'MAP', 'SCAN']);
+const SYSTEM_PROJECT_CASH_MODE = 'The dedicated commercial discovery project requires a goal-free project without Cash Mode.';
 
 const NOTHING_ABSORBED: Absorbed = { nodes: [], constraints: [], capital: [], settled: [], refused: [] };
 
@@ -200,7 +201,7 @@ export async function kernelAuthority(
       objective: null,
       grantCap: null,
       purposes: undefined,
-      reason: 'The dedicated commercial discovery project requires a goal-free project without Cash Mode.',
+      reason: SYSTEM_PROJECT_CASH_MODE,
     };
   }
   if (mode?.state === 'ACTIVE') {
@@ -269,7 +270,7 @@ export function resetBackfillIdle(): void {
  * no map, no round still to absorb, and no grant for a neutral bootstrap.
  */
 export async function kernelSkips(projectId: string, mode: CashMode | null): Promise<string | null> {
-  if (mode) return null;
+  if (mode) return await isSystemCommercialDiscoveryProject(projectId) ? SYSTEM_PROJECT_CASH_MODE : null;
   const { grant, scope } = await readKernelStandingScope(projectId, new Date().toISOString());
   const nothingToAbsorb = async () => (await openIndustryRoundsByCandidate(projectId)).size === 0;
   if (scope.required && !scope.authorized) {
