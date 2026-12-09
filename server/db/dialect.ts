@@ -29,8 +29,15 @@ export interface TranslatedSql {
   placeholders: number;
 }
 
-const IDENTIFIER_START = /[A-Za-z_]/;
-const IDENTIFIER_PART = /[A-Za-z0-9_$]/;
+// Match the existing ASCII identifier grammar without one RegExp call per character.
+function identifierStart(code: number): boolean {
+  const letter = code | 32;
+  return (letter >= 97 && letter <= 122) || code === 95; // underscore
+}
+
+function identifierPart(code: number): boolean {
+  return identifierStart(code) || (code >= 48 && code <= 57) || code === 36; // dollar
+}
 
 /**
  * Rewrite one SQLite statement for Postgres.
@@ -97,9 +104,9 @@ export function toPostgresSql(sql: string): TranslatedSql {
     }
 
     // ---- an identifier, which may be `rowid` ----------------------------
-    if (IDENTIFIER_START.test(char)) {
+    if (identifierStart(sql.charCodeAt(index))) {
       let end = index + 1;
-      while (end < sql.length && IDENTIFIER_PART.test(sql[end]!)) end += 1;
+      while (end < sql.length && identifierPart(sql.charCodeAt(end))) end += 1;
       const word = sql.slice(index, end);
       // Only the whole word, and only when it is not part of a qualified name
       // that already ends in something else (`x.rowid` still means the row
