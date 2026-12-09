@@ -77,6 +77,37 @@ describe('higher-yield subjects are asked first', () => {
     expect(plan.asks.map((one) => one.nodeId)).toEqual([de.id]);
   });
 
+  it('ranks standing follow-up by distinct useful openings per settled standing scan', () => {
+    const history = [
+      ...rounds,
+      ...Array.from({ length: 4 }, (_, i) =>
+        round({ purpose: 'SCAN', nodeId: tx.id, bucketId: bucket, round: i + 2, state: 'ABANDONED' }),
+      ),
+      round({ purpose: 'SCAN', nodeId: de.id, bucketId: bucket, cashModeId: 'cash_other' }),
+    ];
+    const signals = {
+      goalsReaching: new Map<string, number>(),
+      goalReachedAt: new Map<string, string>(),
+      unpriced: new Map<string, number>(),
+      deepen,
+      yields: new Map([
+        [de.id, { openings: 1, useful: 1, exploit: true }],
+        [tx.id, { openings: 4, useful: 2, exploit: true }],
+      ]),
+    };
+    const inputs = {
+      snapshot: snapshotOf([tx, de], history),
+      slots: 1,
+      capitalDecomposed: new Set<string>(),
+      signals,
+      purposes: ['SCAN'] as const,
+    };
+    const standingPlan = allocate({ ...inputs, standing: true });
+    expect(standingPlan.asks[0]?.nodeId).toBe(de.id);
+    expect(standingPlan.asks[0]?.why).toContain('useful openings 1, distinct openings 1, settled scans 1');
+    expect(allocate(inputs).asks[0]?.nodeId).toBe(tx.id);
+  });
+
   it('orders by exploit, then useful openings, then openings; non-deepening subjects keep the caller order', () => {
     const a = { deepens: true, exploit: false, yield: { openings: 9, useful: 0 } };
     const b = { deepens: true, exploit: true, yield: { openings: 1, useful: 1 } };
