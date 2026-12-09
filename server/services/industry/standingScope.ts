@@ -13,11 +13,12 @@ export async function standingCommercialScope(
   projectId: string,
   history: readonly GrantRef[],
   current: GrantRef | null,
-): Promise<{ authorized: boolean; required: boolean }> {
+): Promise<{ authorized: boolean; required: boolean; neutralAuthorized: boolean }> {
   // The form writes the opt-in only after checking the human's project admin
   // entitlement. A historic or programmatically named grant cannot opt in.
   let required = false;
   let authorized = false;
+  let neutralAuthorized = false;
   for (const grant of history) {
     if (grant.name !== STANDING_COMMERCIAL_DISCOVERY) continue;
     const events = await listEventsByEntity('RUSSELL_GOAL', grant.id);
@@ -31,10 +32,13 @@ export async function standingCommercialScope(
     );
     if (!optIn) continue;
     if (optIn.payload['neutralCommercialProject'] === true) required = true;
-    if (current?.id === grant.id) authorized = true;
+    if (current?.id === grant.id) {
+      authorized = true;
+      neutralAuthorized = optIn.payload['neutralCommercialProject'] === true;
+    }
     if (required && authorized) break;
   }
-  return { authorized, required };
+  return { authorized, required, neutralAuthorized };
 }
 
 /** An existing economic context where the original standing grant remains sufficient. */

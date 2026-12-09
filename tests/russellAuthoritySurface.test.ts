@@ -29,7 +29,7 @@ import { seedSubject } from '../server/services/industry/seed.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createProject } from '../server/repos/projects.ts';
-import { createLayer } from '../server/repos/layers.ts';
+import { createLayer, listLayers } from '../server/repos/layers.ts';
 import { transitionMission } from '../server/repos/russellMissions.ts';
 import { decideClaim, insertClaims, listFragments, updateFragment } from '../server/repos/research.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
@@ -299,13 +299,14 @@ describe('a person grants it inside Russell', () => {
 
   it('admits neutral commercial bootstrap only after explicit project administrator authority', async () => {
     const project = await createProject({ name: 'Standing discovery test project' });
-    await createLayer({ projectId: project.id, name: 'Commercial knowledge', orderIndex: 0 });
+    expect(await listLayers(project.id)).toHaveLength(0);
     const authorityPath = `/projects/${project.id}/authority`;
     const optIn = { ...APPROVED, name: 'Standing commercial discovery', maxConcurrent: 6 };
     await withRoutes(personPrincipal(userId, project.id), async (call) => {
       expect((await call('POST', authorityPath, optIn)).status).toBe(404);
     });
     expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toHaveLength(0);
 
     const admin = { ...personPrincipal(userId, project.id), isBrainAdmin: true };
     await withRoutes(admin, async (call) => {
@@ -314,10 +315,19 @@ describe('a person grants it inside Russell', () => {
     const grants = await listGoals(project.id);
     expect(grants).toHaveLength(1);
     expect(grants[0]).toMatchObject({ maxExternalSpend: 0, allowedWork: ['RESEARCH'] });
-    const pass = await runIndustryKernel(project.id);
+    expect(await listLayers(project.id)).toHaveLength(0);
+    const passes = await Promise.all([runIndustryKernel(project.id), runIndustryKernel(project.id)]);
+    expect(passes.flatMap(({ opened }) => opened)).toHaveLength(1);
+    const pass = passes.find(({ opened }) => opened.length > 0)!;
     expect(pass).toMatchObject({ basis: 'STANDING', nodes: 0 });
     expect(pass.opened).toHaveLength(1);
     expect(pass.opened[0]).toMatchObject({ purpose: 'BOOTSTRAP', nodeId: null });
+    const filingLayers = await listLayers(project.id);
+    expect(filingLayers).toMatchObject([{ name: 'Commercial knowledge', orderIndex: 0 }]);
+    expect(await createLayer(
+      { projectId: project.id, name: 'Commercial knowledge', orderIndex: 1 },
+      { reuseSameSlug: true },
+    )).toEqual(filingLayers[0]);
     expect((await listIndustryRounds(project.id))[0]).toMatchObject({ cashModeId: null });
     expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
 
@@ -384,6 +394,68 @@ describe('a person grants it inside Russell', () => {
       mission: null,
       reason: expect.stringContaining('standing commercial discovery authority'),
     });
+  });
+
+  it('leaves the filing layer absent when a neutral grant is withdrawn before the first kernel tick', async () => {
+    const project = await createProject({ name: 'Withdrawn neutral discovery authority' });
+    const path = `/projects/${project.id}/authority`;
+    await withRoutes({ ...personPrincipal(userId, project.id), isBrainAdmin: true }, async (call) => {
+      const scoped = await call('POST', path, { ...APPROVED, name: 'Standing commercial discovery' });
+      expect(scoped.status).toBe(200);
+      expect((await call('POST', `${path}/${scoped.body.grant.id}/revoke`, { reason: 'No longer needed' })).status).toBe(200);
+      expect((await call('POST', path, APPROVED)).status).toBe(200);
+    });
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toHaveLength(0);
+  });
+
+  it.each([false, true])('checks recovery of an exact neutral BOOTSTRAP filing-layer park with replacement grant %s', async (replaceGrant) => {
+    const project = await createProject({ name: 'Existing neutral bootstrap without layer' });
+    const path = `/projects/${project.id}/authority`;
+    const admin = { ...personPrincipal(userId, project.id), isBrainAdmin: true };
+    const neutral = { ...APPROVED, name: 'Standing commercial discovery' };
+    await withRoutes(admin, async (call) => {
+      expect((await call('POST', path, neutral)).status).toBe(200);
+    });
+    const [originalGrant] = await listGoals(project.id);
+    const { graphSnapshot } = await import('../server/services/industry/graph.ts');
+    const { openAsks } = await import('../server/services/industry/expand.ts');
+    const { planFrom, STANDING_PURPOSES } = await import('../server/services/industry/kernel.ts');
+    const { resumeParkedAcrossProjects } = await import('../server/services/russell/resumeParked.ts');
+    const snapshot = await graphSnapshot(project.id);
+    const plan = await planFrom(snapshot, { cap: 1, purposes: STANDING_PURPOSES });
+    // The old scheduler path opened the real round and candidate before the layer existed.
+    const [opened] = await openAsks({ projectId: project.id, snapshot, asks: plan.asks, cap: 1,
+      filing: { cashModeId: null, objective: null } });
+    expect(opened).toMatchObject({ purpose: 'BOOTSTRAP', nodeId: null });
+    const candidateId = opened!.candidateId;
+    expect(await judgeCandidate(candidateId)).toMatchObject({ priority: 'PARKED', launchable: false });
+    const old = await getCandidate(candidateId);
+    expect(old).toMatchObject({ state: 'PARKED', judgment: { blockedBy: 'this project having a layer to file the work under' } });
+    expect(await resumeParkedAcrossProjects()).toEqual([]);
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toMatchObject([{ name: 'Commercial knowledge' }]);
+    if (replaceGrant) {
+      await withRoutes(admin, async (call) => {
+        expect((await call('POST', `${path}/${originalGrant!.id}/revoke`, { reason: 'Replace the historical grant' })).status).toBe(200);
+        expect((await call('POST', path, neutral)).status).toBe(200);
+      });
+      expect(await resumeParkedAcrossProjects()).toEqual([]);
+      expect(await getCandidate(candidateId)).toMatchObject({ state: 'PARKED', judgment: old?.judgment });
+      return;
+    }
+    const recovered = await Promise.all([resumeParkedAcrossProjects(), resumeParkedAcrossProjects()]);
+    expect(recovered.flat()).toEqual([{ candidateId, projectId: project.id, previousReason: old?.reason }]);
+    expect(await getCandidate(candidateId)).toMatchObject({ state: 'CAPTURED', priority: null, judgment: old?.judgment });
+    const { listCashEvents } = await import('../server/repos/cashMode.ts');
+    expect((await listCashEvents(project.id)).filter((event) => event.kind === 'RUSSELL_AUTHORITY_PARK_RESUMED')).toMatchObject([
+      { detail: { candidateId, previousReason: old?.reason, roundId: opened!.roundId, goalId: originalGrant!.id } },
+    ]);
+    expect(await judgeCandidate(candidateId)).toMatchObject({ ok: true, launchable: true });
+    const queued = await getCandidate(candidateId);
+    const spec = queued!.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+    expect(await launch({ ...spec, candidateId })).toMatchObject({ ok: true, mission: { state: 'RUNNING' } });
+    expect(await listIndustryRounds(project.id)).toMatchObject([{ candidateId, cashModeId: null }]);
   });
 
   it('does not infer commercial scope from an existing grant name', async () => {

@@ -72,7 +72,9 @@
  * than a quiet one. A dedicated `project_events` entry for this is worth adding
  * in a later change that can touch the type union.
  */
-import { checkAuthority } from '../../repos/russellAuthority.ts';
+import { checkAuthority, listGoals } from '../../repos/russellAuthority.ts';
+import { listLayers } from '../../repos/layers.ts';
+import { standingCommercialScope } from '../industry/standingScope.ts';
 import { RESEARCH_WORK_CLASS } from './launch.ts';
 import { getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { getDb } from '../../db/database.ts';
@@ -121,8 +123,52 @@ export function blockedOnStandingAuthority(judgment: string): boolean {
   );
 }
 
+type NeutralFilingPark = ParkedCandidateRow & { round_id: string; opened_at: string };
+const MISSING_FILING_LAYER = 'this project having a layer to file the work under';
+
+async function resumeNeutralFilingPark(row: NeutralFilingPark): Promise<ResumedAuthorityCandidate | null> {
+  const judgment = parseJson<{ decidedBy?: string; blockedBy?: string; envelopeId?: string }>(row.judgment, {});
+  if (judgment.decidedBy !== 'COMPILER' || judgment.blockedBy !== MISSING_FILING_LAYER ||
+      judgment.envelopeId !== 'RUSSELL_INDUSTRY_MAP_V1') return null;
+  if (!(await listLayers(row.project_id)).length) return null;
+
+  return getDb().transaction(async () => {
+    const authority = await checkAuthority({ projectId: row.project_id, workClass: RESEARCH_WORK_CLASS });
+    const grant = authority.goal;
+    // Historical rounds did not store a grant ID. Never assume a later grant
+    // also authorized the original opening.
+    if (!authority.ok || !grant || grant.createdAt > row.opened_at || grant.startsAt > row.opened_at) return null;
+    const scope = await standingCommercialScope(row.project_id, await listGoals(row.project_id), grant);
+    if (!scope.neutralAuthorized) return null;
+
+    const at = nowIso();
+    const moved = await getDb().run(
+      `UPDATE russell_candidates
+          SET state = 'CAPTURED', priority = NULL, ordinal = NULL, reason = NULL, updated_at = ?
+        WHERE id = ? AND state = 'PARKED' AND priority = 'PARKED'
+          AND judgment = ? AND override_user_id IS NULL
+          AND EXISTS (SELECT 1 FROM industry_rounds r WHERE r.id = ? AND r.candidate_id = russell_candidates.id AND r.state = 'OPEN')
+          AND NOT EXISTS (SELECT 1 FROM russell_missions m WHERE m.candidate_id = russell_candidates.id)
+          AND NOT EXISTS (SELECT 1 FROM cash_modes cm WHERE cm.project_id = russell_candidates.project_id)
+          AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = russell_candidates.project_id)
+          AND EXISTS (SELECT 1 FROM russell_goals g WHERE g.id = ? AND g.project_id = russell_candidates.project_id
+                        AND g.state = 'ACTIVE' AND g.starts_at <= ? AND (g.expires_at IS NULL OR g.expires_at > ?))`,
+      [at, row.id, row.judgment, row.round_id, grant.id, at, at],
+    );
+    if (moved.changes !== 1) return null;
+    await recordCashEvent({
+      projectId: row.project_id,
+      kind: 'RUSSELL_AUTHORITY_PARK_RESUMED',
+      actorRef: 'BRAIN',
+      summary: 'The neutral commercial bootstrap can now be judged with a filing layer.',
+      detail: { candidateId: row.id, previousReason: row.reason, roundId: row.round_id, goalId: grant.id },
+    });
+    return { candidateId: row.id, projectId: row.project_id, previousReason: row.reason };
+  });
+}
+
 /**
- * The guarded transition, shared by every caller in this module.
+ * The guarded transition for ordinary authority and objective parks.
  *
  * One `UPDATE` naming the exact state it moves from, so two callers racing on
  * the same row produce exactly one change — the loser's `changes` reads 0 and
@@ -211,12 +257,27 @@ export async function resumeParkedForProject(input: {
 export async function resumeParkedAcrossProjects(
   limit?: number,
 ): Promise<ResumedAuthorityCandidate[]> {
+  const batchLimit = Math.max(1, limit ?? 25);
+  const neutralRows = await getDb().all<NeutralFilingPark>(
+    `SELECT c.id, c.project_id, c.reason, c.judgment, r.id AS round_id, r.opened_at
+       FROM industry_rounds r JOIN russell_candidates c ON c.id = r.candidate_id AND c.project_id = r.project_id
+      WHERE r.state = 'OPEN' AND r.purpose = 'BOOTSTRAP' AND r.round = 1
+        AND r.cash_mode_id IS NULL AND r.node_id IS NULL
+        AND c.state = 'PARKED' AND c.priority = 'PARKED' AND c.override_user_id IS NULL
+        AND c.judgment LIKE ?
+        AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = c.project_id)
+        AND NOT EXISTS (SELECT 1 FROM cash_modes cm WHERE cm.project_id = c.project_id)
+        AND NOT EXISTS (SELECT 1 FROM russell_missions m WHERE m.candidate_id = c.id)
+      ORDER BY r.opened_at, c.id
+      LIMIT ?`,
+    [`%${MISSING_FILING_LAYER}%`, batchLimit],
+  );
   const rows = await getDb().all<ParkedCandidateRow>(
     `SELECT id, project_id, reason, judgment FROM russell_candidates
       WHERE state = 'PARKED' AND priority = 'PARKED' AND project_id IS NOT NULL
       ORDER BY created_at, rowid
       LIMIT ?`,
-    [Math.max(1, limit ?? 25)],
+    [batchLimit],
   );
 
   // Older GB1 evidence questions were refused before they reached the ordinary
@@ -243,7 +304,12 @@ export async function resumeParkedAcrossProjects(
   const runningCashMode = new Map<string, boolean>();
   const out: ResumedAuthorityCandidate[] = [];
 
+  for (const row of neutralRows) {
+    const resumed = await resumeNeutralFilingPark(row);
+    if (resumed) out.push(resumed);
+  }
   for (const row of rows) {
+    if (out.length >= batchLimit) break;
     if (!blockedOnStandingAuthority(row.judgment)) continue;
 
     let cashMode = runningCashMode.get(row.project_id);
@@ -279,7 +345,7 @@ export async function resumeParkedAcrossProjects(
   }
 
   for (const row of objectiveRows) {
-    if (out.length >= Math.max(1, limit ?? 25)) break;
+    if (out.length >= batchLimit) break;
     const judgment = parseJson<{ decidedBy?: string; refusal?: string }>(row.judgment, {});
     if (judgment.decidedBy !== 'COMPILER' || row.reason !== `Brain could not specify this: ${judgment.refusal}`) continue;
     const project = await getProject(row.project_id);

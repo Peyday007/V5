@@ -51,6 +51,7 @@
  */
 import { getCashMode } from '../../repos/cashMode.ts';
 import { listCapitalForProject, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
+import { createLayer, listLayers } from '../../repos/layers.ts';
 import { listGoals, liveGoalNamed } from '../../repos/russellAuthority.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import { databasePressure } from '../../db/pressure.ts';
@@ -117,6 +118,8 @@ export interface KernelAuthority {
   purposes: readonly IndustryRoundPurpose[] | undefined;
   /** Whether the live grant explicitly covers starting an empty economy map. */
   commercialBootstrap?: boolean;
+  /** The current authenticated grant was issued for a neutral project. */
+  neutralBootstrapGrantId?: string;
   /** In words, always naming what would change the answer. */
   reason: string;
 }
@@ -224,6 +227,7 @@ export async function kernelAuthority(
     grantCap: grant.maxConcurrent,
     purposes: STANDING_PURPOSES,
     commercialBootstrap: scope.authorized,
+    neutralBootstrapGrantId: scope.neutralAuthorized ? grant.id : undefined,
     reason: `The standing research grant "${grant.name}" (${grant.id}) authorizes growing the map with no sprint.`,
   };
 }
@@ -402,6 +406,22 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
         harvested,
       };
     }
+  }
+
+  // A new neutral project may have been provisioned without any document layers.
+  // Only the current authenticated neutral grant permits provisioning the empty
+  // filing layer. The kernel also recovers a grant recorded before this build.
+  const { neutralBootstrapGrantId } = authority;
+  if (!mode && neutralBootstrapGrantId && counts.nodes === 0 && (await listLayers(projectId)).length === 0) {
+    onPhase?.('standing filing layer');
+    // Do not use a grant snapshot taken before the filing-layer read. If the
+    // grant changed, defer to the next tick instead of opening work under it.
+    const currentMode = await getCashMode(projectId);
+    const current = await kernelAuthority(projectId, { mode: currentMode });
+    if (currentMode || current.neutralBootstrapGrantId !== neutralBootstrapGrantId) {
+      return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored, harvested };
+    }
+    await createLayer({ projectId, name: 'Commercial knowledge', orderIndex: 0 }, { reuseSameSlug: true });
   }
 
   onPhase?.('allocation');
