@@ -1201,13 +1201,25 @@ export async function tick(owner: string): Promise<TickReport> {
   return withArchiveMemo(() => tickOnce(owner));
 }
 
+let firstStartupTickAt: string | null = null;
+let russellTimerStartedAt: string | null = null;
+
 async function tickOnce(owner: string): Promise<TickReport> {
+  const tickEnteredAt = goalPlanningRuntime.startupAdmission ? null : new Date().toISOString();
+  if (tickEnteredAt) firstStartupTickAt ??= tickEnteredAt;
   const claim = await claimCycle({ owner });
   if (!claim.ok || claim.generation === null) {
     return { ...EMPTY, skipped: claim.reason };
   }
 
   const cycle = claim.cycle!;
+  const startupClaim = tickEnteredAt && {
+    generation: claim.generation,
+    tickEnteredAt,
+    claimRecordedAt: cycle.generation === claim.generation && cycle.leaseOwner === owner ? cycle.updatedAt : null,
+    claimReturnedAt: new Date().toISOString(),
+    previousCompletedTickAt: cycle.lastRanAt,
+  };
   const report: TickReport = {
     ...EMPTY,
     ran: true,
@@ -1689,9 +1701,13 @@ async function tickOnce(owner: string): Promise<TickReport> {
       await activateGoalSprints();
     });
 
-    await runPass(report, 'goals', async () => {
+    const goalsCheckedAt = startupClaim ? new Date().toISOString() : null;
+    const goalsCompleted = await runPass(report, 'goals', async () => {
       report.goals = await advanceGoals();
     });
+    const startupGoals = goalsCheckedAt
+      ? { checkedAt: goalsCheckedAt, guardReturnedAt: new Date().toISOString(), completedWithinGuard: goalsCompleted }
+      : null;
 
     /*
      * Continuous research allocation (research-system §6, §10): each live goal's discoveries through the funnel at
@@ -1746,8 +1762,25 @@ async function tickOnce(owner: string): Promise<TickReport> {
     if (earlyObjectiveRelief) {
       recordGoalPlanningFailures(report);
     } else {
-      if (Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) startGoalPlans(report);
-      else {
+      const gateCheckedAt = Date.now();
+      if (gateCheckedAt - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) {
+        const priorPass = goalPlanningRuntime.pass;
+        const previousPlannerCheck = goalPlanningRuntime.checkpoint;
+        startGoalPlans(report);
+        const admitted = goalPlanningRuntime.pass;
+        if (startupClaim && firstStartupTickAt && !goalPlanningRuntime.startupAdmission && admitted && admitted !== priorPass) {
+          goalPlanningRuntime.startupAdmission = {
+            ...startupClaim,
+            timerStartedAt: russellTimerStartedAt,
+            bootGraceEndsAt: new Date(PROCESS_STARTED_MS + GOAL_PLANS_BOOT_GRACE_MS).toISOString(),
+            firstTickEnteredAt: firstStartupTickAt,
+            previousPlannerCheck,
+            goals: startupGoals,
+            gateCheckedAt: new Date(gateCheckedAt).toISOString(),
+            admittedAt: admitted.startedAt,
+          };
+        }
+      } else {
         goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
         (report.deferred ??= []).push('goal-plans (boot grace)');
       }
@@ -4394,6 +4427,7 @@ let running = false;
  */
 export function startRussell(owner: string, intervalMs = RUSSELL_TICK_MS): void {
   if (timer) return;
+  russellTimerStartedAt ??= new Date().toISOString();
   timer = setInterval(() => {
     /*
      * One tick at a time, as the dispatcher, the factory loop and the connect
