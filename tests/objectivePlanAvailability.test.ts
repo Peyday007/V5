@@ -356,6 +356,112 @@ it.each([null, 'alternate-coding'])(
   },
 );
 
+it.each([
+  {
+    title: 'same model in both fields',
+    bodyModel: 'openai/gpt-oss-20b',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b'],
+    retry: true,
+  },
+  {
+    title: 'same model with a route echo',
+    bodyModel: 'auto/best-coding',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b'],
+    retry: false,
+  },
+  {
+    title: 'distinct model',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: null,
+    reported: ['google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'writer model appears in conflicting metadata',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: 'openai/gpt-oss-20b',
+    reported: ['openai/gpt-oss-20b', 'google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'neither conflicting report names the writer',
+    bodyModel: 'google/gemini-3.1-flash-lite',
+    headerModel: 'openai/gpt-oss-120b',
+    reported: ['openai/gpt-oss-120b', 'google/gemini-3.1-flash-lite'],
+    retry: true,
+  },
+  {
+    title: 'unknown model',
+    bodyModel: 'auto/best-coding',
+    headerModel: null,
+    reported: [],
+    retry: true,
+  },
+])(
+  'distinguishes reported model overlap from the critic route ($title)',
+  async ({ bodyModel, headerModel, reported, retry }) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const writer = 'runpod/openai/gpt-oss-20b';
+    const primary = 'auto/best-coding';
+    const alternate = 'alternate-coding';
+    const writerModel = 'openai/gpt-oss-20b';
+    const alternateModel = 'openai/gpt-oss-120b';
+    const { resetRunpod } = await import('../server/services/cheap/runpod.ts');
+    resetRunpod();
+    vi.stubGlobal('fetch', async (url: string, request: RequestInit) => {
+      const body = JSON.parse(String(request.body));
+      const gpu = url.startsWith('https://pod.test/');
+      const reported = gpu ? writerModel : body.model === primary ? bodyModel : alternateModel;
+      const header = body.model === primary ? headerModel : reported;
+      const prompt = String(body.messages[1].content);
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      const content = gpu
+        ? JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) })
+        : '{"findings":[]}';
+      return Response.json({ model: reported, choices: [{ message: { content } }] }, {
+        headers: gpu || !header ? {} : { 'x-omniroute-model': header, 'x-omniroute-provider': 'groq' },
+      });
+    });
+    try {
+      const model = laneObjectiveModel({ config: {
+        url: 'http://router.test/v1', key: null, models: [writer, primary],
+        dailyBudget: 10, timeoutMs: 1000, fallbackModel: primary, alternateModel: retry ? alternate : null,
+        runpod: { url: 'https://pod.test/v1', key: null, model: writerModel, label: writer },
+      } })!;
+      const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+      const attempts = Array.isArray(reading.calls.attempts) ? reading.calls.attempts : [];
+      const critic = attempts.find((attempt) => attempt.role === 'CRITIC');
+      const overlap = reported.includes(writerModel);
+      expect(critic).toMatchObject({
+        requestedModel: primary, servedModel: primary, outcome: overlap ? 'FAILED' : 'ANSWERED',
+      });
+      expect(critic?.reportedModels).toEqual(reported.length ? reported : undefined);
+      expect(attempts.find((attempt) => attempt.role === 'STRATEGIST')).toMatchObject({
+        requestedModel: writer, servedModel: writer, reportedModels: [writerModel], outcome: 'ANSWERED',
+      });
+      if (overlap && retry) {
+        expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            role: 'CRITIC', requestedModel: alternate, servedModel: alternate, reportedModels: [alternateModel], outcome: 'ANSWERED',
+          }),
+        ]));
+      }
+      if (overlap && !retry) {
+        expect(reading.verdict).toBe('DEGRADED');
+        expect(reading.chosenStrategy).toBeNull();
+        expect(reading.critique).toHaveLength(0);
+      } else {
+        expect(reading.verdict).not.toBe('DEGRADED');
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      resetRunpod();
+    }
+  },
+);
+
 it.each(['writer', undefined])(
   'refuses an adapter answer whose served route changed to the writer or was absent (%s)',
   async (firstServed) => {

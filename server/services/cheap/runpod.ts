@@ -17,6 +17,7 @@
  * the RunPod API key); Brain sends it as a Bearer token. The connect workflow
  * refuses an endpoint that answers without one.
  */
+import { concreteReportedModel } from './reportedModel.ts';
 import type { LaneConfig } from './lane.ts';
 
 export interface RunpodConfig {
@@ -257,7 +258,7 @@ export async function runpodChat(
   runpod: RunpodConfig,
   system: string,
   prompt: string,
-  options: { maxTokens: number; timeoutMs: number; fetchImpl?: Fetch },
+  options: { maxTokens: number; timeoutMs: number; fetchImpl?: Fetch; onReportedModels?: (models: string[]) => void },
 ): Promise<string> {
   const response = await (options.fetchImpl ?? fetch)(`${runpod.url}/chat/completions`, {
     method: 'POST',
@@ -286,9 +287,13 @@ export async function runpodChat(
     const detail = (await response.text().catch(() => '')).slice(0, 160);
     throw new Error(`runpod HTTP ${response.status}${detail ? ` ${detail}` : ''}`);
   }
-  const body = (await response.json()) as { choices?: { message?: { content?: string | null } }[] };
+  const body = (await response.json()) as { model?: unknown; choices?: { message?: { content?: string | null } }[] };
   const text = stripThinking(body.choices?.[0]?.message?.content ?? '');
   if (!text) throw new Error('runpod returned an empty answer');
+  if (options.onReportedModels) {
+    const identity = concreteReportedModel(body.model);
+    if (identity) options.onReportedModels([identity]);
+  }
   return text;
 }
 
@@ -301,7 +306,7 @@ export async function routeRunpod(
   config: LaneConfig,
   system: string,
   prompt: string,
-  options: { maxTokens: number; onServed?: (model: string) => void },
+  options: { maxTokens: number; onServed?: (model: string) => void; onReportedModels?: (models: string[]) => void },
   fallback: (model: string) => Promise<string>,
   deps: { fetchImpl?: Fetch; now?: () => number } = {},
 ): Promise<string> {
@@ -332,6 +337,7 @@ export async function routeRunpod(
     const text = await runpodChat(runpod, system, prompt, {
       maxTokens: options.maxTokens,
       timeoutMs: config.timeoutMs,
+      onReportedModels: options.onReportedModels,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
     });
     recordSuccess();

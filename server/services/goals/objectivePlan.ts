@@ -35,6 +35,7 @@
  * assumption that cites a source Brain did not give it is relabelled an
  * assumption.
  */
+import { concreteReportedModel } from '../cheap/reportedModel.ts';
 import { createHash } from 'node:crypto';
 import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { getDb } from '../../db/database.ts';
@@ -1414,8 +1415,8 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
 
-/** Adapter-reported routes are used to exclude overlap, not as referee identity. */
-type WriterRoutes = { labels: string[]; incomplete: boolean };
+/** Served route labels and concrete model IDs are separate evidence for excluding overlap. */
+type WriterRoutes = { labels: string[]; incomplete: boolean; reportedModels?: string[] };
 
 /** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
 export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: {
@@ -1425,6 +1426,7 @@ export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: strin
   writerRoutes?: WriterRoutes;
   onRequested?: (model: string) => void;
   onServed?: (model: string) => void;
+  onReportedModels?: (models: string[]) => void;
 }) => Promise<string>;
 
 /** The free lane (`cheap/lane.ts`), never a paid API: the critic is the lane's other model when it has two. */
@@ -1452,16 +1454,24 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
       throw new Error('independent critique unavailable: the current critic route served the writer');
     }
     let served: string | undefined;
+    let reportedModels: string[] = [];
     const reply = await Promise.race([
       complete({ ...config, timeoutMs }, model, system, prompt, {
         maxTokens: 4000,
         json: role === 'CRITIC',
         onServed: (label) => { served = label; options?.onServed?.(label); },
+        onReportedModels: (names) => {
+          reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined);
+          if (reportedModels.length) options?.onReportedModels?.(reportedModels);
+        },
       }),
       new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
     if (writers && (!served || writers.labels.includes(served))) {
       throw new Error('independent critique unavailable: the served critic route overlaps the writer or was not reported');
+    }
+    if (reportedModels.some((name) => writers?.reportedModels?.includes(name))) {
+      throw new Error('independent critique unavailable: a reported critic model matches a reported writer model');
     }
     return reply;
   };
@@ -1787,20 +1797,29 @@ interface CallLog {
   preferAlternateCritic?: boolean;
   carriedWriterRoutes?: WriterRoutes;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
-  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; refusalCategory?: AnswerRefusal }[];
+  attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; reportedModels?: string[]; refusalCategory?: AnswerRefusal }[];
 }
 
 /** Whole-reading exclusion, including the writer routes behind carried candidates. */
 function writerRoutesFrom(attempts: unknown, carried: unknown): WriterRoutes {
   const inherited = (carried ?? {}) as Partial<WriterRoutes>;
   const labels = new Set(Array.isArray(inherited.labels) ? inherited.labels.filter((label) => typeof label === 'string' && !!label.trim()) : []);
+  const reportedModels = new Set(Array.isArray(inherited.reportedModels)
+    ? inherited.reportedModels.map(concreteReportedModel).filter((name) => name !== undefined) : []);
   let incomplete = inherited.incomplete === true;
   for (const attempt of Array.isArray(attempts) ? attempts : []) {
     if ((attempt?.role !== 'STRATEGIST' && attempt?.role !== 'REVISER') || attempt?.outcome !== 'ANSWERED') continue;
     if (typeof attempt.servedModel === 'string' && attempt.servedModel.trim()) labels.add(attempt.servedModel);
     else incomplete = true;
+    for (const name of Array.isArray(attempt.reportedModels) ? attempt.reportedModels : []) {
+      const model = concreteReportedModel(name);
+      if (model) reportedModels.add(model);
+    }
   }
-  return { labels: [...labels], incomplete: incomplete || labels.size === 0 };
+  return {
+    labels: [...labels], incomplete: incomplete || labels.size === 0,
+    ...(reportedModels.size ? { reportedModels: [...reportedModels] } : {}),
+  };
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1843,9 +1862,11 @@ async function ask<T>(
     const started = Date.now();
     let requestedModel: string | undefined;
     let servedModel: string | undefined;
+    let reportedModels: string[] = [];
     const record = (outcome: 'ANSWERED' | 'REFUSED' | 'FAILED', refusalCategory?: AnswerRefusal) =>
       (log.attempts ??= []).push({
-        role, ms: Date.now() - started, outcome, requestedModel, servedModel, ...(refusalCategory ? { refusalCategory } : {}),
+        role, ms: Date.now() - started, outcome, requestedModel, servedModel,
+        ...(reportedModels.length ? { reportedModels } : {}), ...(refusalCategory ? { refusalCategory } : {}),
       });
     let answer: string;
     try {
@@ -1856,6 +1877,7 @@ async function ask<T>(
         ...(role === 'CRITIC' ? { writerRoutes: writerRoutesFrom(log.attempts, log.carriedWriterRoutes) } : {}),
         onRequested: (name) => { requestedModel = name; },
         onServed: (name) => { servedModel = name; },
+        onReportedModels: (names) => { reportedModels = names.map(concreteReportedModel).filter((name) => name !== undefined); },
       });
     } catch (error) {
       record('FAILED');
