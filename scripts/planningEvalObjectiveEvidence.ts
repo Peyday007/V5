@@ -3,6 +3,19 @@ import { workstreamEventsOfKind } from '../server/repos/register.ts';
 
 const RECEIPT_LIMIT = 20;
 
+/** The parser keeps aggregate counts only. Mixed or missing attempt records cannot isolate generation. */
+export function objectiveGenerationLosses(calls: ObjectiveReadingRecord['calls']) {
+  const { attempts, errors, refused, duplicate } = calls;
+  if (!Array.isArray(attempts) || attempts.length === 0 || attempts.length !== calls.strategist ||
+      !attempts.every((attempt) => attempt?.role === 'STRATEGIST' && attempt.outcome === 'ANSWERED') ||
+      calls.critic !== 0 || calls.reviser !== 0 || !Array.isArray(errors) ||
+      typeof refused !== 'number' || !Number.isSafeInteger(refused) ||
+      typeof duplicate !== 'number' || !Number.isSafeInteger(duplicate) || duplicate < 0) return null;
+  const rejectedEnvelopes = errors.filter((error) => error === 'STRATEGIST: answer refused (off-shape)').length;
+  if (rejectedEnvelopes > attempts.length || rejectedEnvelopes > refused) return null;
+  return { rejectedEnvelopes, rejectedCandidateRows: refused - rejectedEnvelopes, duplicateMechanisms: duplicate };
+}
+
 export async function objectiveEvidenceReceipt(reading: ObjectiveReadingRecord) {
   const events = await workstreamEventsOfKind(reading.goalId, 'OBJECTIVE_PLAN_READ', reading.createdAt, RECEIPT_LIMIT + 1);
   const completion = events.slice(0, RECEIPT_LIMIT).find((event) =>
@@ -17,6 +30,7 @@ export async function objectiveEvidenceReceipt(reading: ObjectiveReadingRecord) 
     completionRecordedAt: completion?.createdAt ?? null,
     receiptSampleTruncated: events.length > RECEIPT_LIMIT,
     originalProvenance: reading.decision.provenance ?? null,
+    generationLosses: objectiveGenerationLosses(reading.calls),
   };
 }
 

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { objectiveDefectsBeforeAfter, objectiveEvidenceReceipt } from '../scripts/planningEvalObjectiveEvidence.ts';
+import { objectiveDefectsBeforeAfter, objectiveEvidenceReceipt, objectiveGenerationLosses } from '../scripts/planningEvalObjectiveEvidence.ts';
 import { insertObjectiveReading } from '../server/repos/objectiveReadings.ts';
 import { createWorkstream, recordWorkstreamEvent } from '../server/repos/register.ts';
 import { freshProject } from './helpers.ts';
@@ -34,4 +34,16 @@ it('keeps unobserved defect counts distinct from a completed round with no remai
   expect(objectiveDefectsBeforeAfter(undefined, { found: [{}] })).toEqual({ before: null, after: 1 });
   expect(objectiveDefectsBeforeAfter({ found: [{}] }, { found: [] })).toEqual({ before: 1, after: 0 });
   expect(objectiveDefectsBeforeAfter({ found: [] }, {})).toEqual({ before: 0, after: null });
+});
+
+it('recovers only isolated aggregate strategist losses from fully answered attempts', () => {
+  const answered = { role: 'STRATEGIST', outcome: 'ANSWERED' };
+  const calls = {
+    attempts: [answered, answered], strategist: 2, critic: 0, reviser: 0,
+    errors: ['STRATEGIST: answer refused (off-shape)'], refused: 3, duplicate: 1,
+  };
+  expect(objectiveGenerationLosses(calls)).toEqual({ rejectedEnvelopes: 1, rejectedCandidateRows: 2, duplicateMechanisms: 1 });
+  expect(objectiveGenerationLosses({ ...calls, refused: 0 })).toBeNull();
+  expect(objectiveGenerationLosses({ ...calls, critic: 1 })).toBeNull();
+  expect(objectiveGenerationLosses({ ...calls, attempts: [...calls.attempts.slice(0, 1), { ...answered, outcome: 'REFUSED' }] })).toBeNull();
 });
