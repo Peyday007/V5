@@ -3,7 +3,6 @@ import { getCashMode } from '../../repos/cashMode.ts';
 import { countLiveNodes } from '../../repos/industry.ts';
 import { listWorkstreams } from '../../repos/register.ts';
 import type { CashMode } from '../../domain/types.ts';
-import { isSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from './systemCommercialAuthority.ts';
 
 /** The explicit opt-in on the existing project Authority grant form. */
 export const STANDING_COMMERCIAL_DISCOVERY = 'Standing commercial discovery';
@@ -15,12 +14,6 @@ export async function standingCommercialScope(
   history: readonly GrantRef[],
   current: GrantRef | null,
 ): Promise<{ authorized: boolean; required: boolean }> {
-  if (await isSystemCommercialDiscoveryProject(projectId)) {
-    return {
-      authorized: current !== null && await isSystemCommercialDiscoveryGrant(projectId, current.id),
-      required: true,
-    };
-  }
   // The form writes the opt-in only after checking the human's project admin
   // entitlement. A historic or programmatically named grant cannot opt in.
   let required = false;

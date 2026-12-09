@@ -70,7 +70,7 @@ import {
 import { absorb, backfillClaimFacts, mapPricedPayers, openAsks, type Absorbed, type OpenedRound } from './expand.ts';
 import { graphSnapshot, type GraphSnapshot } from './graph.ts';
 import { hasEconomicContext, standingCommercialScope } from './standingScope.ts';
-import { isSystemCommercialDiscoveryProject } from './systemCommercialAuthority.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from './systemCommercialAuthority.ts';
 import type { CashMode, IndustryRoundPurpose, RussellGoal } from '../../domain/types.ts';
 import type { Workstream } from '../../domain/register.ts';
 
@@ -161,6 +161,21 @@ function liveStandingResearchGrant(goal: RussellGoal, now: string): boolean {
     goal.allowedWork.includes(RESEARCH_WORK_CLASS);
 }
 
+async function readKernelStandingScope(projectId: string, now: string, resolvedGrant?: RussellGoal) {
+  if (await isSystemCommercialDiscoveryProject(projectId)) {
+    const system = await getActiveSystemCommercialDiscoveryGrant(projectId);
+    const grant = system && liveStandingResearchGrant(system, now) &&
+      (!resolvedGrant || resolvedGrant.id === system.id) ? system : null;
+    return { grant, scope: { authorized: grant !== null, required: true } };
+  }
+  const history = await listGoals(projectId);
+  const standing = standingWorldGrant(history, now);
+  const grant = standing && resolvedGrant
+    ? history.find((goal) => goal.id === resolvedGrant.id && liveStandingResearchGrant(goal, now)) ?? null
+    : standing;
+  return { grant, scope: await standingCommercialScope(projectId, history, grant) };
+}
+
 /** Whether a goal is live: not archived, cancelled or paused. */
 function liveGoal(goal: Workstream): boolean {
   return !goal.archivedAt && !goal.cancelledAt && !goal.pausedAt;
@@ -200,9 +215,7 @@ export async function kernelAuthority(
       reason: 'Cash Mode is active.',
     };
   }
-  const history = await listGoals(projectId);
-  const grant = standingWorldGrant(history, now);
-  const scope = await standingCommercialScope(projectId, history, grant);
+  const { grant, scope } = await readKernelStandingScope(projectId, now);
   if (scope.required && !scope.authorized) {
     return {
       allowed: false,
@@ -257,9 +270,7 @@ export function resetBackfillIdle(): void {
  */
 export async function kernelSkips(projectId: string, mode: CashMode | null): Promise<string | null> {
   if (mode) return null;
-  const history = await listGoals(projectId);
-  const grant = standingWorldGrant(history, new Date().toISOString());
-  const scope = await standingCommercialScope(projectId, history, grant);
+  const { grant, scope } = await readKernelStandingScope(projectId, new Date().toISOString());
   const nothingToAbsorb = async () => (await openIndustryRoundsByCandidate(projectId)).size === 0;
   if (scope.required && !scope.authorized) {
     return (await nothingToAbsorb())
@@ -513,15 +524,8 @@ export async function mayRunStandingIndustry(
   rootQuestion: boolean,
   resolvedGrant?: RussellGoal,
 ): Promise<boolean> {
-  const history = await listGoals(projectId);
-  const now = new Date().toISOString();
-  const standing = standingWorldGrant(history, now);
-  if (!standing) return false;
-  const grant = resolvedGrant
-    ? history.find((one) => one.id === resolvedGrant.id && liveStandingResearchGrant(one, now))
-    : standing;
+  const { grant, scope } = await readKernelStandingScope(projectId, new Date().toISOString(), resolvedGrant);
   if (!grant) return false;
-  const scope = await standingCommercialScope(projectId, history, grant);
   return scope.authorized || (!scope.required && (!rootQuestion || await hasEconomicContext(projectId)));
 }
 
