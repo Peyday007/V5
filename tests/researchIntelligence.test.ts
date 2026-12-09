@@ -614,6 +614,41 @@ describe('the uncertainty graph', () => {
 // The decisions
 // ---------------------------------------------------------------------------
 
+it('preserves both source claims when a worker calls matching figures a contradiction', async () => {
+  const orchestration = await makeOrchestration('Comparable figures', 'How many active holders did the registers record?');
+  const fragment = await makeFragment(orchestration, { fragmentKey: 'count' });
+  const claimed = await claimFor(orchestration, 'RESEARCH_FRAGMENT', fragment);
+  await call('brain_submit_claims', {
+    ...proof(claimed),
+    claims: [
+      SOURCED,
+      {
+        ...SOURCED,
+        claim: 'The second register records 412 active holders as at March 2026.',
+        source_url: 'https://example.org/second/count',
+        source_publisher: 'Another publisher',
+      },
+    ],
+  });
+  const [first, second] = await listClaimsForFragment(fragment.id);
+  for (const state of ['CONTESTED', 'REFUTED']) {
+    const result = await call('brain_report_contradiction', {
+      ...proof(claimed),
+      claim_id: first!.id,
+      conflicting_claim_id: second!.id,
+      state,
+      idempotency_key: `matching-figures-${state}`,
+      note: 'Worker read the wording as a disagreement.',
+    });
+    expect(result.classification).toMatchObject({ kind: 'RESOLVED_BY_CONTEXT', material: false });
+    expect(result.state).toBe('UNCHALLENGED');
+    expect((await listClaimsForFragment(fragment.id)).map((claim) => claim.contradictionState)).toEqual([
+      'UNCHALLENGED',
+      'UNCHALLENGED',
+    ]);
+  }
+});
+
 describe.each(DOMAINS)('the director, on $name', (domain) => {
   /**
    * Required scenario 1, and the ordering lesson behind it.

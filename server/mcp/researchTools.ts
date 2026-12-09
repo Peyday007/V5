@@ -156,6 +156,7 @@ import {
 import { CLAIM_TYPES } from '../domain/types.ts';
 import {
   createFragments,
+  getClaim,
   FragmentBudgetRefused,
   getFragment,
   getOrchestration,
@@ -2495,14 +2496,21 @@ const reportContradictionTool: McpTool = {
         // from both claims' own recorded scopes.
         const classification = other ? classifyContradiction(claim, other) : null;
 
-        await markContradiction(claim.id, state, note);
+        const nonmaterialChallenge =
+          classification?.material === false && (state === 'CONTESTED' || state === 'REFUTED');
+        const stored = nonmaterialChallenge
+          ? await getClaim(claim.id)
+          : await markContradiction(claim.id, state, note);
+        if (!stored) throw notFoundError();
 
         return {
           resultRef: claim.id,
-          resultSummary: `${claim.id} marked ${state}`,
+          resultSummary: nonmaterialChallenge
+            ? `${claim.id} remains ${stored.contradictionState} (${classification.kind})`
+            : `${claim.id} marked ${stored.contradictionState}`,
           value: {
             claimId: claim.id,
-            state,
+            state: stored.contradictionState,
             classification: classification
               ? {
                   kind: classification.kind,
