@@ -23,17 +23,18 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser } from '../server/repos/identity.ts';
 import { getProject } from '../server/repos/projects.ts';
+import type { LaunchInput } from '../server/services/russell/launch.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
-import { listIndustryRounds, openIndustryRound } from '../server/repos/industry.ts';
+import { listIndustryRounds } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, currentFragments, getOrchestration, insertClaims } from '../server/repos/research.ts';
 import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
-import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
+import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel, STANDING_PURPOSES } from '../server/services/industry/kernel.ts';
 import { scanQuestion, STANDING_SCAN_LINE } from '../server/services/industry/questions.ts';
@@ -82,6 +83,37 @@ const SUBJECTS = [
   { name: 'Cold-chain logistics in Kenya', market: 'KE' },
 ] as const;
 
+type FixtureOpening = { claim: string; url: string; population: string };
+
+async function recordAcceptedOpenings(orchestrationId: string, fragmentId: string, openings: FixtureOpening[]): Promise<void> {
+  await insertClaims(
+    openings.map((one, index) => ({
+      orchestrationId,
+      fragmentId,
+      passId: null,
+      passKey: 'TARGETED',
+      claim: one.claim,
+      sourceUrl: one.url,
+      sourceTitle: 'A buyer page',
+      sourcePublisher: 'A publisher',
+      sourceDate: new Date().toISOString().slice(0, 10),
+      evidenceExcerpt: one.claim,
+      evidenceLocator: 'the page',
+      evidenceLane: 'demand_pattern',
+      retrievedAt: new Date().toISOString(),
+      confidence: 0.9,
+      validationState: 'SOURCED',
+      validationDetail: null,
+      sourced: true,
+      accepted: true,
+      claimType: 'SOURCED_FACT',
+      opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
+      population: one.population,
+      contentHash: `${seq}-${index}`.padStart(64, 'g'),
+    })) as never,
+  );
+}
+
 /**
  * Answer a round's idea as research would: a mission DONE on a packet, with
  * signalled, accepted claims and, optionally, mandatory requirements nothing
@@ -89,7 +121,7 @@ const SUBJECTS = [
  */
 async function answer(
   candidateId: string,
-  input: { openings?: { claim: string; url: string; population: string }[]; unresolved?: string[] } = {},
+  input: { openings?: FixtureOpening[]; unresolved?: string[] } = {},
 ): Promise<string> {
   seq += 1;
   const layer = (await listLayers(projectId))[0]!;
@@ -112,34 +144,7 @@ async function answer(
       minIndependentSources: 1,
     } as never,
   ]);
-  if (input.openings?.length) {
-    await insertClaims(
-      input.openings.map((one, index) => ({
-        orchestrationId: orchestration.id,
-        fragmentId: fragment!.id,
-        passId: null,
-        passKey: 'TARGETED',
-        claim: one.claim,
-        sourceUrl: one.url,
-        sourceTitle: 'A buyer page',
-        sourcePublisher: 'A publisher',
-        sourceDate: new Date().toISOString().slice(0, 10),
-        evidenceExcerpt: one.claim,
-        evidenceLocator: 'the page',
-        evidenceLane: 'demand_pattern',
-        retrievedAt: new Date().toISOString(),
-        confidence: 0.9,
-        validationState: 'SOURCED',
-        validationDetail: null,
-        sourced: true,
-        accepted: true,
-        claimType: 'SOURCED_FACT',
-        opportunitySignal: 'RECURRING_OUTSOURCED_WORK',
-        population: one.population,
-        contentHash: `${seq}-${index}`.padStart(64, 'g'),
-      })) as never,
-    );
-  }
+  if (input.openings?.length) await recordAcceptedOpenings(orchestration.id, fragment!.id, input.openings);
   if (input.unresolved?.length) {
     await createRequirements(
       input.unresolved.map((statement, index) => ({
@@ -337,6 +342,7 @@ describe('standing discovery with sprint history', () => {
 describe('dedicated system harvest provenance', () => {
   it('files only a standing scan mission recorded against the audited system grant', async () => {
     vi.stubEnv('BRAIN_GB2_TEST_ENABLE', '1');
+    vi.stubEnv('BRAIN_GB2_STOP', '0');
     try {
       const { provisionSystemCommercialDiscoveryAuthority } = await import('../server/services/industry/systemCommercialAuthority.ts');
       const { harvest } = await import('../server/services/cash/discovery.ts');
@@ -344,23 +350,45 @@ describe('dedicated system harvest provenance', () => {
       expect(scope).not.toBeNull();
       projectId = scope!.projectId;
       const subject = await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
-      const candidate = await createCandidate({ projectId, title: 'Laundry contracts', statement: 'Who buys outsourced laundry?' });
-      await openIndustryRound({
-        projectId, cashModeId: null, nodeId: subject.node.id, purpose: 'SCAN',
-        bucketId: SEARCH_BUCKETS[0]!.id, round: 1, candidateId: candidate.id,
-      });
-      const orchestrationId = await answer(candidate.id, {
-        openings: [{
-          claim: 'Hotels buy outsourced laundry every week at 900 EUR a month.',
-          url: 'https://buyer.example.test/laundry',
-          population: subject.node.name,
+      const { graphSnapshot } = await import('../server/services/industry/graph.ts');
+      const { openAsks } = await import('../server/services/industry/expand.ts');
+      const { judgeCandidate } = await import('../server/services/russell/planning.ts');
+      const { launch } = await import('../server/services/russell/launch.ts');
+      const [scan] = await openAsks({
+        projectId,
+        snapshot: await graphSnapshot(projectId),
+        filing: { cashModeId: null, objective: null },
+        asks: [{
+          purpose: 'SCAN', nodeId: subject.node.id, bucketId: SEARCH_BUCKETS[0]!.id,
+          opportunityId: null, round: 1, rank: 0, subject: subject.node.name,
+          since: new Date().toISOString(), why: 'Review accepted scan provenance.',
         }],
       });
-      expect(await harvest({ projectId })).toEqual([]);
+      const candidateId = scan!.candidateId;
+      expect(await judgeCandidate(candidateId)).toMatchObject({ ok: true, launchable: true });
+      const spec = (await getCandidate(candidateId))!.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+      const launched = await launch({ ...spec, candidateId });
+      expect(launched).toMatchObject({ ok: true, mission: { goalId: scope!.grantId, state: 'RUNNING' } });
+      const mission = launched.mission!;
+      const orchestrationId = mission.orchestrationId!;
+      expect(await getOrchestration(orchestrationId)).toMatchObject({ provider: 'WORKER', approvalEnvelopeId: 'RUSSELL_CASH_DISCOVERY_V1' });
+      const [fragment] = await currentFragments(orchestrationId);
+      expect(fragment).toBeDefined();
+      seq += 1;
+      await recordAcceptedOpenings(orchestrationId, fragment!.id, [{
+        claim: 'Hotels buy outsourced laundry every week at 900 EUR a month.',
+        url: 'https://buyer.example.test/laundry',
+        population: subject.node.name,
+      }]);
+      await getDb().run("UPDATE research_fragments SET status = 'ACCEPTED' WHERE id = ?", [fragment!.id]);
 
-      // The ordinary launch attaches the grant to the mission. This fixture
-      // changes just that provenance while keeping the same accepted claim.
-      await getDb().run('UPDATE russell_missions SET goal_id = ? WHERE orchestration_id = ?', [scope!.grantId, orchestrationId]);
+      // Hold the same accepted claim fixed while exercising the mission provenance guard.
+      const unrelatedGrant = await standingGrant();
+      for (const grantId of [null, unrelatedGrant]) {
+        await getDb().run('UPDATE russell_missions SET goal_id = ? WHERE id = ?', [grantId, mission.id]);
+        expect(await harvest({ projectId })).toEqual([]);
+      }
+      await getDb().run('UPDATE russell_missions SET goal_id = ? WHERE id = ?', [scope!.grantId, mission.id]);
       expect(await harvest({ projectId })).toMatchObject([{
         opportunity: { cashModeId: null, industryNodeId: subject.node.id, orchestrationId },
       }]);
