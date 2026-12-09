@@ -86,6 +86,8 @@ goal-independent measures, read through the repositories), `brain_operator_knowl
 `brain_operator_capacity`. Plan adoption, cash-goal acceptance and any GB1 verdict are **not** inputs; a plan may be
 cited only to show an opening reached a consumer.
 
+For the standing project's hourly production reading, submit `gh workflow run goals.yml --ref production -f command=inventory -f goal=throughput -f project=prj_… -f other=24`. The report uses a fixed lookback, counts starts, terminal outcomes and first sourced harvests when each happened, and shows unsettled work separately. Accepted claim counts use the claim's creation time and its acceptance at the time of the read. Free-lane telemetry lists item attempts, worker time and responding models. Use `brain_operator_capacity` for the shared provider and fleet utilization denominators.
+
 | code | defect | how it is read |
 |---|---|---|
 | X1 | not autonomous | no round or opening created in the window without a goal or sprint behind it |

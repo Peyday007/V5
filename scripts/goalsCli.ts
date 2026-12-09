@@ -30,6 +30,7 @@
  *   npm run goals -- check [wst_…]           (release check: each plan's integrity, reads only; GOALS: OK or GOALS: INTEGRITY FAILED)
  *   npm run goals -- industry [wst_…] [--reason "the operator's ambition"]   (§92: reads and prints; writes nothing)
  *   npm run goals -- inventory [days]        (GB2: Brain-wide, goal-independent discovery measures X1–X10; reads only)
+ *   npm run goals -- inventory throughput [hours] --project prj_…  (GB2: standing research throughput; reads only)
  *
  * A target spec is METRIC-AMOUNT_CENTS-CURRENCY[-CAPITAL_CENTS[-HOURS]], dashes
  * only, so it passes the workflow's id check: the figure, how much, in which
@@ -1416,10 +1417,13 @@ function dollars(text: string): number | null {
 }
 
 async function inventory(): Promise<void> {
-  const [, scope] = words();
+  const [, scope, window] = words();
   if (scope === 'standing') {
     const { standingDiscoveryAuthorityLines } = await import('./knowledge-census.ts');
     for (const line of await standingDiscoveryAuthorityLines()) console.log(line);
+  } else if (scope === 'throughput') {
+    const { standingThroughputLines } = await import('./standing-throughput.ts');
+    for (const line of await standingThroughputLines(flag('project') ?? '', Number(window ?? 24))) console.log(line);
   } else {
     const days = Number(flag('days') ?? scope ?? 7);
     for (const line of await inventoryLines({ days: Number.isFinite(days) && days > 0 ? days : 7 })) console.log(line);
