@@ -42,9 +42,31 @@ interface TargetedPlanningProgress {
   goalId: string | null;
 }
 
+interface PlanningCheckpoint {
+  at: string;
+  decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED';
+}
+
+/** The first ordinary planning admission in this process, measured at its scheduler boundaries. */
+interface ObjectiveStartupAdmission {
+  timerStartedAt: string | null;
+  bootGraceEndsAt: string;
+  firstTickEnteredAt: string;
+  tickEnteredAt: string;
+  generation: number;
+  claimRecordedAt: string | null;
+  claimReturnedAt: string;
+  previousCompletedTickAt: string | null;
+  previousPlannerCheck: PlanningCheckpoint | null;
+  goals: { checkedAt: string; guardReturnedAt: string; completedWithinGuard: boolean } | null;
+  gateCheckedAt: string;
+  admittedAt: string;
+}
+
 /** Latest process-local planner activity, carried by the existing liveness record. */
 export const goalPlanningRuntime: {
-  checkpoint: { at: string; decision: 'BOOT_GRACE' | 'THROTTLED' | 'BUSY' | 'BLOCKED' | 'STARTED' } | null;
+  checkpoint: PlanningCheckpoint | null;
+  startupAdmission?: ObjectiveStartupAdmission;
   pass: {
     startedAt: string; workSettledAt: string | null; guardEndedAt: string | null;
     guardEndedWithWorkInFlight: boolean | null;
