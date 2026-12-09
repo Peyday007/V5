@@ -23,7 +23,8 @@ import { createWorkstream, listWorkstreams } from '../server/repos/register.ts';
 import { listConstructedArrangements } from '../server/repos/monetization.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
 import { runIndustryKernel } from '../server/services/industry/kernel.ts';
-import { transferOfBucket } from '../server/services/industry/transfer.ts';
+import { graphSnapshot } from '../server/services/industry/graph.ts';
+import { precedentsIn, transferAsks, transferOfBucket } from '../server/services/industry/transfer.ts';
 import { assembleEvidence, evidenceFromMap, goalConstruction, subtreeFor } from '../server/services/industry/construction/service.ts';
 import { roleLensSeedsFor } from '../server/services/cash/discovery.ts';
 import { designToPosition, positionToDesign } from '../server/services/industry/construction/designs.ts';
@@ -109,6 +110,8 @@ describe('W-8: one adapter between a design and a position', () => {
     expect(opened.question).toContain('Dental practices outsource');
     for (const difference of TRANSFER_MATERIAL) expect(opened.question).toContain(difference);
     expect(opened.question).toContain('PRIME/NETWORK');
+    expect(opened.question).toContain('mark the transfer unresolved and name the missing evidence');
+    expect(opened.question).toContain('cite the source and explain which condition it rules out');
     // Never a fact: nothing was filed about these buyers.
     expect((await getDb().get<{ n: number }>('SELECT COUNT(*) AS n FROM construction_facts'))!.n).toBe(factsBefore);
     const round = (await listIndustryRounds(projectId)).find((one) => one.id === opened.roundId)!;
@@ -117,6 +120,38 @@ describe('W-8: one adapter between a design and a position', () => {
     // Asked once: the next pass does not ask the same transfer of the same population again.
     const again = await runIndustryKernel(projectId);
     expect((again.transfers ?? []).some((one) => one.bucketId === opened.bucketId && one.nodeId === opened.nodeId)).toBe(false);
+  });
+
+  it('looks beyond a same-industry precedent while keeping one candidate per target and design', async () => {
+    await activate({ projectId, ownerUserId: userId, actorUserId: userId, objective: 'Maximize additional usable cash.' });
+    const mode = (await getCashMode(projectId))!;
+    const kitchens = (await seedSubject({ projectId, name: 'Commercial kitchens', actorRef: userId })).node;
+    const restaurants = (await seedSubject({ projectId, name: 'Independent restaurants', kind: 'BUYER_TYPE', parentId: kitchens.id, actorRef: userId })).node;
+    const dentistry = (await seedSubject({ projectId, name: 'Dentistry', actorRef: userId })).node;
+    const dentalPractices = (await seedSubject({ projectId, name: 'Dental practices', kind: 'BUYER_TYPE', parentId: dentistry.id, actorRef: userId })).node;
+
+    const precedent = async (industryNodeId: string, title: string) => {
+      const opening = await createOpportunity({
+        projectId, cashModeId: mode.id, ownerUserId: userId, currency: 'USD', requiredCapabilities: [],
+        title, mechanism: 'SUBCONTRACTED_FULFILMENT', source: 'A publisher', industryNodeId,
+      });
+      for (const field of ['payer', 'revenueRange']) {
+        await recordCardFact({ projectId, opportunityId: opening.id, field, kind: 'EVIDENCE', value: title, claimId: `${opening.id}_${field}`, decidedBy: 'BRAIN' });
+      }
+      return opening;
+    };
+    const kitchenPrecedent = await precedent(kitchens.id, 'Hotel kitchens purchase independent safety audits');
+    const dentalPrecedent = await precedent(dentistry.id, 'Dental labs contract for sterilisation audits');
+    const olderDentalPrecedent = await precedent(dentistry.id, 'Orthodontists subcontract equipment inspections');
+    const snapshot = {
+      ...(await graphSnapshot(projectId)),
+      opportunities: [kitchenPrecedent, dentalPrecedent, olderDentalPrecedent],
+    };
+    const asks = transferAsks({ snapshot, precedents: await precedentsIn(snapshot), limit: 10 });
+    expect(asks).toHaveLength(2);
+    const byTarget = new Map(asks.map((one) => [one.nodeId, transferOfBucket(one.bucketId)?.precedentId]));
+    expect(byTarget.get(restaurants.id)).toBe(dentalPrecedent.id);
+    expect(byTarget.get(dentalPractices.id)).toBe(kitchenPrecedent.id);
   });
 });
 
