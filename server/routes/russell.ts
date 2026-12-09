@@ -1282,6 +1282,9 @@ russellRouter.post(
   handler(async (req) => {
     const principal = requirePerson();
     const candidate = await requireCandidate(pathId(req, 'candidateId'));
+    if (candidate.projectId && await isSystemCommercialDiscoveryProject(candidate.projectId)) {
+      throw badRequest('Brain judges standing commercial discovery candidates automatically.');
+    }
     const body = bodyOf(req);
 
     const priority = requiredString(body['priority'], 'priority');

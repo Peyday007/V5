@@ -20,14 +20,16 @@ import { freshProject } from './helpers.ts';
 import { getDb } from '../server/db/database.ts';
 import { createUser, createWorker, grantMembership } from '../server/repos/identity.ts';
 import { russellRouter } from '../server/routes/russell.ts';
+import { cashRouter } from '../server/routes/cash.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../server/domain/systemCommercialScope.ts';
 import { attachContext, newRequestId } from '../server/services/identity/context.ts';
 import { authorityFor, AUTHORITY_LIMITS, suggestedExpiry } from '../server/services/russell/authority.ts';
 import { createGoal, listGoals, reserve, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { listEvents, recordEvent } from '../server/repos/events.ts';
 import { mayRunStandingIndustry, runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { seedSubject } from '../server/services/industry/seed.ts';
-import { listIndustryRounds } from '../server/repos/industry.ts';
-import { getCandidate } from '../server/repos/russellCandidates.ts';
+import { listIndustryRounds, listNodes } from '../server/repos/industry.ts';
+import { createCandidate, getCandidate } from '../server/repos/russellCandidates.ts';
 import { createProject } from '../server/repos/projects.ts';
 import { createLayer } from '../server/repos/layers.ts';
 import { transitionMission } from '../server/repos/russellMissions.ts';
@@ -136,6 +138,7 @@ async function withRoutes<T>(
   fn: (
     call: (method: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>,
   ) => Promise<T>,
+  router = russellRouter,
 ): Promise<T> {
   const app = express();
   app.use(express.json());
@@ -150,7 +153,7 @@ async function withRoutes<T>(
     });
     next();
   });
-  app.use('/api/russell', russellRouter);
+  app.use('/api/russell', router);
   app.use((error: any, _req: any, res: any, _next: any) => {
     res.status(typeof error?.status === 'number' ? error.status : 500).json({
       error: String(error?.message ?? error),
@@ -179,6 +182,27 @@ async function withRoutes<T>(
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
+
+it('keeps reserved subject seeding and candidate overrides away from normal project writes', async () => {
+  const reserved = await createProject({ name: 'GB2', slug: SYSTEM_COMMERCIAL_PROJECT_SLUG }, SYSTEM_COMMERCIAL_PROJECT_ID);
+  const admin = { ...personPrincipal(userId, projectId), isBrainAdmin: true };
+  await withRoutes(admin, async (call) => {
+    const subject = { name: 'Commercial laundry services' };
+    expect((await call('POST', `/projects/${reserved.id}/cash/industries`, subject)).status).toBe(400);
+    expect((await call('POST', `/projects/${projectId}/cash/industries`, subject)).status).toBe(200);
+  }, cashRouter);
+  expect(await listNodes(reserved.id)).toHaveLength(0);
+
+  const candidate = (id: string) => createCandidate({ projectId: id, title: 'Discovery candidate', statement: 'Research the published sources.', visibility: 'SHARED' });
+  const [standing, ordinary] = await Promise.all([candidate(reserved.id), candidate(projectId)]);
+  await withRoutes(admin, async (call) => {
+    const override = { state: 'PARKED', priority: 'PARKED', reason: 'Reviewed by the administrator.' };
+    expect((await call('GET', `/candidates/${standing.id}`)).status).toBe(200);
+    expect((await call('POST', `/candidates/${standing.id}/judgment`, override)).status).toBe(400);
+    expect((await call('POST', `/candidates/${ordinary.id}/judgment`, override)).status).toBe(200);
+  });
+  expect(await getCandidate(standing.id)).toMatchObject({ state: 'CAPTURED', overrideUserId: null });
+});
 
 /*
  * What the card sends now: a name, the one real limit, and a date.
