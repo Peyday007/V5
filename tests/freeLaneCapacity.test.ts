@@ -16,6 +16,8 @@ import {
   controlStep,
   databaseSaturation,
   decideTarget,
+  overloadFailures,
+  readPressure,
   lastControlReading,
   SATURATION_WAIT_MS,
   slotShare,
@@ -27,6 +29,7 @@ import {
   freeLaneSpareSurfaces,
 } from '../server/services/freeLane/capacity.ts';
 import { recordBinEvent } from '../server/repos/bins.ts';
+import { noteInfraFailure, resetInfraCounters, type InfraFailureKind } from '../server/db/infra.ts';
 import type { Completer, LaneConfig } from '../server/services/cheap/lane.ts';
 import type { SourceFetch } from '../server/services/sources/fetchForWorker.ts';
 
@@ -66,6 +69,50 @@ describe('databaseSaturation: a queue is saturation only when it cost a caller a
 
   it('no queue and no wait is neither saturated nor contended', () => {
     expect(databaseSaturation(quiet)).toEqual({ db: false, dbContended: false });
+  });
+});
+
+describe('overloadFailures / readPressure: only an overload kind reads as a saturated database', () => {
+  // OPERATOR:RECURRING_OPERATIONAL_FAILURE:09c81ed684bccc93 — a pooler idle-close (CONNECTION_LOST) or
+  // a late connector answer (SLOW_ANSWER) in the last minute set pressure.db, and the lane halved on
+  // "Brain database saturated" with 6,275 items waiting.
+  const overload: InfraFailureKind[] = ['POOL_CHECKOUT_TIMEOUT', 'POOLER_CHECKOUT_TIMEOUT', 'POOLER_REFUSED', 'STATEMENT_TIMEOUT', 'DATABASE_UNAVAILABLE'];
+  const benign: InfraFailureKind[] = ['CONNECTION_LOST', 'SLOW_ANSWER'];
+
+  beforeEach(() => {
+    resetInfraCounters();
+    readPressure(); // settle the step's private baselines (checkout window, CPU sample)
+  });
+  afterEach(() => resetInfraCounters());
+
+  it('counts the overload kinds and ignores the rest, over a mixed list', () => {
+    expect(overloadFailures(benign.map((kind) => ({ kind })))).toBe(0);
+    for (const kind of overload) expect(overloadFailures([{ kind }])).toBe(1);
+    const mixed = [...benign, ...overload, ...benign].map((kind) => ({ kind }));
+    expect(overloadFailures(mixed)).toBe(overload.length);
+    expect(overloadFailures([])).toBe(0);
+  });
+
+  it('nothing felt leaves pressure.db false', () => {
+    expect(readPressure().db).toBe(false);
+  });
+
+  it('CONNECTION_LOST and SLOW_ANSWER inside the minute leave pressure.db false', () => {
+    noteInfraFailure('CONNECTION_LOST', 'pool');
+    noteInfraFailure('CONNECTION_LOST', 'pool');
+    noteInfraFailure('SLOW_ANSWER', 'mcp');
+    expect(readPressure().db).toBe(false);
+  });
+
+  it.each(overload)('one %s inside the minute still sets pressure.db', (kind) => {
+    noteInfraFailure('CONNECTION_LOST', 'pool');
+    noteInfraFailure(kind, 'pool');
+    expect(readPressure().db).toBe(true);
+  });
+
+  it('an overload failure older than the minute no longer counts', () => {
+    noteInfraFailure('POOL_CHECKOUT_TIMEOUT', 'pool', new Date(Date.now() - 61_000));
+    expect(readPressure().db).toBe(false);
   });
 });
 
