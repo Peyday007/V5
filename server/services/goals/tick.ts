@@ -698,13 +698,20 @@ async function recordFloorEvent(kind: string, detail: Record<string, unknown>): 
   await recordImprovementEvent({ candidateId: null, kind, detail });
 }
 
+interface FloorReservation {
+  from: number;
+  to: number;
+  purposes: string[];
+  reservationEventId: string;
+}
+
 /** Raises not yet undone, by item: the priority it had before and the one it was raised to, and the purposes it served. */
-async function outstandingFloorReservations(): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingFloorReservations(): Promise<Map<string, FloorReservation>> {
   return outstandingRaises('items', 'workItemId');
 }
 
 /** Floor raises of bins no goal pursues not yet undone, by bin, read from the same event rows. */
-async function outstandingBinRaises(): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingBinRaises(): Promise<Map<string, FloorReservation>> {
   return outstandingRaises('bins', 'binId');
 }
 
@@ -713,21 +720,41 @@ async function outstandingBinRaises(): Promise<Map<string, { from: number; to: n
  * `bins` (bins no goal pursues) lists. Oldest first, so a raise, its undoing
  * and a later raise of the same row read in the order they happened.
  */
-async function outstandingRaises(field: 'items' | 'bins', idKey: 'workItemId' | 'binId'): Promise<Map<string, { from: number; to: number; purposes: string[] }>> {
+async function outstandingRaises(field: 'items' | 'bins', idKey: 'workItemId' | 'binId'): Promise<Map<string, FloorReservation>> {
   const { listImprovementEvents } = await import('../../repos/improvement.ts');
   const since = new Date(Date.now() - FLOOR_RESERVATION_LOOKBACK_MS).toISOString();
   const events = await listImprovementEvents({ kinds: [FLOOR_RESERVED_EVENT, FLOOR_RESTORED_EVENT], since, limit: 5000 });
-  const out = new Map<string, { from: number; to: number; purposes: string[] }>();
-  for (const e of [...events].reverse()) {
-    const list = (e.detail as Record<string, unknown>)[field];
-    const rows = Array.isArray(list) ? (list as unknown[]) : [];
-    for (const raw of rows) {
-      const one = raw as Record<string, unknown>;
-      const id = one[idKey];
+  const rowsOf = (detail: Record<string, unknown>): Record<string, unknown>[] =>
+    Array.isArray(detail[field]) ? detail[field] as Record<string, unknown>[] : [];
+  // A linked restore closes exactly one entity in one reservation, regardless
+  // of how equal wall timestamps and random IDs sort. Legacy restores still
+  // replay in their original order.
+  const closed = new Map<string, Set<string>>();
+  for (const event of events) {
+    if (event.kind !== FLOOR_RESTORED_EVENT) continue;
+    for (const row of rowsOf(event.detail)) {
+      const id = row[idKey];
+      const reservation = row.reservationEventId;
+      if (typeof reservation !== 'string' || typeof id !== 'string') continue;
+      const ids = closed.get(reservation) ?? new Set<string>();
+      ids.add(id);
+      closed.set(reservation, ids);
+    }
+  }
+
+  const out = new Map<string, FloorReservation>();
+  for (const event of [...events].reverse()) {
+    for (const row of rowsOf(event.detail)) {
+      const id = row[idKey];
       if (typeof id !== 'string') continue;
-      if (e.kind === FLOOR_RESTORED_EVENT) out.delete(id);
-      else if (Number.isFinite(Number(one.from)) && Number.isFinite(Number(one.to)))
-        out.set(id, { from: Number(one.from), to: Number(one.to), purposes: Array.isArray(one.purposes) ? one.purposes.map(String) : [] });
+      if (event.kind === FLOOR_RESTORED_EVENT) {
+        if (typeof row.reservationEventId !== 'string') out.delete(id);
+      } else if (!closed.get(event.id)?.has(id) && Number.isFinite(Number(row.from)) && Number.isFinite(Number(row.to))) {
+        out.set(id, {
+          from: Number(row.from), to: Number(row.to), purposes: Array.isArray(row.purposes) ? row.purposes.map(String) : [],
+          reservationEventId: event.id,
+        });
+      }
     }
   }
   return out;
@@ -810,7 +837,9 @@ async function restoreOrphanBinRaises(belowFloor: readonly string[], owned: Read
     );
     out.push({ binId: id, from: r.to, to: r.from, restored: Number(changed.changes) > 0 });
   }
-  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, { bins: out });
+  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, {
+    bins: out.map((entry) => ({ ...entry, reservationEventId: outstanding.get(entry.binId)!.reservationEventId })),
+  });
   return out;
 }
 
@@ -830,7 +859,9 @@ async function restoreFloorReservations(belowFloor: readonly string[]): Promise<
     const changed = await getDb().run(`UPDATE work_items SET priority = ? WHERE id = ? AND state = 'QUEUED' AND priority = ?`, [r.from, id, r.to]);
     out.push({ workItemId: id, from: r.to, to: r.from, restored: Number(changed.changes) > 0 });
   }
-  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, { items: out });
+  if (out.length > 0) await recordFloorEvent(FLOOR_RESTORED_EVENT, {
+    items: out.map((entry) => ({ ...entry, reservationEventId: outstanding.get(entry.workItemId)!.reservationEventId })),
+  });
   return out;
 }
 

@@ -153,6 +153,70 @@ describe('advanceGoals bounds, records and undoes a floor raise', () => {
     expect(await events(FLOOR_RESTORED_EVENT)).toHaveLength(1);
   });
 
+  it('closes an exact reservation even when its restore sorts earlier on the same timestamp, then permits a later raise', async () => {
+    const [id] = await improvementItems(1, 3);
+    await decide(below());
+    await advanceGoals({ floorOpeners: quietOpeners });
+    const [reserved] = await events(FLOOR_RESERVED_EVENT);
+    const reservedId = 'ime_zz_equal_time_reservation';
+    await getDb().run('UPDATE improvement_events SET id = ? WHERE id = ?', [reservedId, reserved!.id]);
+    await decide(recovered());
+    const first = await advanceGoals({ floorOpeners: quietOpeners });
+    expect(first.researchApplied?.floorRestored).toEqual([{ workItemId: id, from: 8, to: 3, restored: true }]);
+    const [restored] = await events(FLOOR_RESTORED_EVENT);
+    await getDb().run('UPDATE improvement_events SET at = ? WHERE id = ?', [reserved!.at, restored!.id]);
+
+    const sameFloor = await advanceGoals({ floorOpeners: quietOpeners });
+    expect(sameFloor.researchApplied?.floorRestored).toEqual([]);
+    expect(restored!.detail).toMatchObject({ items: [{ workItemId: id, reservationEventId: reservedId }] });
+
+    await decide(below());
+    await advanceGoals({ floorOpeners: quietOpeners });
+    expect(await priorityOf(id!)).toBe(8);
+    await decide(recovered());
+    const laterRestore = await advanceGoals({ floorOpeners: quietOpeners });
+    expect(laterRestore.researchApplied?.floorRestored).toEqual([{ workItemId: id, from: 8, to: 3, restored: true }]);
+    const laterEvents = await events(FLOOR_RESTORED_EVENT);
+    expect(laterEvents).toHaveLength(2);
+    expect(laterEvents.some((e) => (e.detail.items as { reservationEventId: string }[])[0]?.reservationEventId !== reservedId)).toBe(true);
+  });
+
+  it('a linked restore consumes only its own item in a batched reservation', async () => {
+    await improvementItems(20, 3);
+    await decide(below());
+    await advanceGoals({ floorOpeners: quietOpeners });
+    const [reserved] = await events(FLOOR_RESERVED_EVENT);
+    const [first, second] = (reserved!.detail as { items: { workItemId: string }[] }).items;
+    expect(first?.workItemId).not.toBe(second?.workItemId);
+    const reservedId = 'ime_zz_equal_time_batch_reservation';
+    await getDb().run('UPDATE improvement_events SET id = ? WHERE id = ?', [reservedId, reserved!.id]);
+    await getDb().run('UPDATE work_items SET priority = ? WHERE id = ?', [3, first!.workItemId]);
+    await recordImprovementEvent({
+      candidateId: null, kind: FLOOR_RESTORED_EVENT, at: reserved!.at,
+      detail: { items: [{ workItemId: first!.workItemId, from: 8, to: 3, restored: true, reservationEventId: reservedId }] },
+    });
+    await decide(recovered());
+    const recovery = await advanceGoals({ floorOpeners: quietOpeners });
+    expect(recovery.researchApplied?.floorRestored).toEqual([{ workItemId: second!.workItemId, from: 8, to: 3, restored: true }]);
+    expect(await priorityOf(second!.workItemId)).toBe(3);
+  });
+
+  it('keeps replaying unlinked legacy restores by their original order', async () => {
+    const [id] = await improvementItems(1, 3);
+    await decide(below());
+    await advanceGoals({ floorOpeners: quietOpeners });
+    const [reserved] = await events(FLOOR_RESERVED_EVENT);
+    await getDb().run('UPDATE work_items SET priority = ? WHERE id = ?', [3, id!]);
+    await recordImprovementEvent({
+      candidateId: null, kind: FLOOR_RESTORED_EVENT,
+      at: new Date(Date.parse(reserved!.at) + 1).toISOString(),
+      detail: { items: [{ workItemId: id, from: 8, to: 3, restored: true }] },
+    });
+    await decide(recovered());
+    expect((await advanceGoals({ floorOpeners: quietOpeners })).researchApplied?.floorRestored).toEqual([]);
+    expect(await events(FLOOR_RESTORED_EVENT)).toHaveLength(1);
+  });
+
   it('leaves an item its owner moved since the raise where the owner put it', async () => {
     const [id] = await improvementItems(1, 3);
     await decide(below());
