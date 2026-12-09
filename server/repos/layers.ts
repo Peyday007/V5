@@ -1,4 +1,5 @@
 import { getDb } from '../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID, SYSTEM_COMMERCIAL_PROJECT_SLUG } from '../domain/systemCommercialScope.ts';
 import type { Layer, LayerRow, LayerStatus, StatusSource } from '../domain/types.ts';
 import { buildUpdate, fromBool, newId, nowIso, parseJson, slugify, toBool, toJson } from './util.ts';
 
@@ -50,6 +51,38 @@ export async function createLayer(input: CreateLayerInput): Promise<Layer> {
       input.parkedNote ?? null, input.notes ?? null, ts, ts],
   );
   return (await getLayer(id))!;
+}
+
+/**
+ * A project created through the normal UI can have no place for Russell to
+ * file a mission. The system authority provisions this layer before making
+ * the dedicated commercial grant eligible. Existing layers are kept.
+ */
+export async function provisionSystemCommercialFilingLayer(projectId: string): Promise<void> {
+  if (projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) {
+    throw new Error('The commercial filing layer belongs to the dedicated system project.');
+  }
+  const db = getDb();
+  const ts = nowIso();
+  const projectScope = "p.id = ? AND p.slug = ? AND p.purpose = 'PROJECT' AND p.status = 'ACTIVE'";
+  const projectIdentity = [projectId, SYSTEM_COMMERCIAL_PROJECT_SLUG];
+  const { changes } = await db.run(
+    `INSERT INTO layers (id, project_id, slug, name, order_index, created_at, updated_at)
+     SELECT ?, p.id, 'commercial-knowledge', 'Commercial knowledge', 0, ?, ?
+       FROM projects p
+      WHERE ${projectScope}
+        AND NOT EXISTS (SELECT 1 FROM layers l WHERE l.project_id = p.id)
+     ON CONFLICT (project_id, slug) DO NOTHING`,
+    [newId('lyr'), ts, ts, ...projectIdentity],
+  );
+  if (changes > 0) return;
+
+  const ready = await db.get<{ id: string }>(
+    `SELECT p.id FROM projects p WHERE ${projectScope}
+      AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = p.id)`,
+    projectIdentity,
+  );
+  if (!ready) throw new Error('The active dedicated system project has no commercial filing layer.');
 }
 
 export async function listLayers(projectId: string): Promise<Layer[]> {
