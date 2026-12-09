@@ -36,7 +36,7 @@
  * assumption.
  */
 import { createHash } from 'node:crypto';
-import { httpCompleter, laneConfig, type Completer, type LaneConfig } from '../cheap/lane.ts';
+import { httpCompleter, laneConfig, servedRoute, type Completer, type LaneConfig } from '../cheap/lane.ts';
 import { getDb } from '../../db/database.ts';
 import { getWorkstream, listLinks, recordWorkstreamEvent } from '../../repos/register.ts';
 import { recordEvent } from '../../repos/events.ts';
@@ -1413,11 +1413,16 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
 // ---------------------------------------------------------------------------
 
 export type ObjectiveRole = 'STRATEGIST' | 'CRITIC' | 'REVISER';
+
+/** Adapter-reported routes are used to exclude overlap, not as referee identity. */
+type WriterRoutes = { labels: string[]; incomplete: boolean };
+
 /** One call to Brain's free-lane models, within `timeoutMs` when given (a retry gets what is left). Injected in tests. */
 export type ObjectiveModel = (role: ObjectiveRole, system: string, prompt: string, options?: {
   timeoutMs?: number;
   retry?: boolean;
   preferAlternateCritic?: boolean;
+  writerRoutes?: WriterRoutes;
   onRequested?: (model: string) => void;
   onServed?: (model: string) => void;
 }) => Promise<string>;
@@ -1429,7 +1434,7 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
   const config = options.config === undefined ? laneConfig(env) : options.config;
   if (!config || config.models.length === 0) return null;
   const complete = options.completer ?? httpCompleter;
-  return (role, system, prompt, options) => {
+  return async (role, system, prompt, options) => {
     const writer = config.models[0]!;
     const critic = config.models[1 % config.models.length]!;
     const alternate = config.alternateModel;
@@ -1439,10 +1444,26 @@ export function laneObjectiveModel(options: { env?: NodeJS.ProcessEnv; config?: 
     const model = role === 'CRITIC' ? (useAlternate ? alternateCritic : critic) : writer;
     const timeoutMs = Math.max(1, Math.min(OBJECTIVE_CALL_TIMEOUT_MS, options?.timeoutMs ?? OBJECTIVE_CALL_TIMEOUT_MS));
     options?.onRequested?.(model);
-    return Promise.race([
-      complete({ ...config, timeoutMs }, model, system, prompt, { maxTokens: 4000, json: role === 'CRITIC', onServed: options?.onServed }),
+    const writers = role === 'CRITIC' ? options?.writerRoutes : undefined;
+    if (writers && (writers.incomplete || writers.labels.length === 0)) {
+      throw new Error('independent critique unavailable: the writer route was not fully reported');
+    }
+    if (writers?.labels.includes(servedRoute(config, model).model)) {
+      throw new Error('independent critique unavailable: the current critic route served the writer');
+    }
+    let served: string | undefined;
+    const reply = await Promise.race([
+      complete({ ...config, timeoutMs }, model, system, prompt, {
+        maxTokens: 4000,
+        json: role === 'CRITIC',
+        onServed: (label) => { served = label; options?.onServed?.(label); },
+      }),
       new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timed out')), timeoutMs + 2_000).unref()),
     ]);
+    if (writers && (!served || writers.labels.includes(served))) {
+      throw new Error('independent critique unavailable: the served critic route overlaps the writer or was not reported');
+    }
+    return reply;
   };
 }
 
@@ -1752,8 +1773,22 @@ interface CallLog {
   retries?: number;
   /** Within this reading, which critic route last recovered a timeout. */
   preferAlternateCritic?: boolean;
+  carriedWriterRoutes?: WriterRoutes;
   /** Each attempt, how long it took and how it ended: the record the call ceiling is set from. */
   attempts?: { role: ObjectiveRole; ms: number; outcome: 'ANSWERED' | 'REFUSED' | 'FAILED'; requestedModel?: string; servedModel?: string; refusalCategory?: AnswerRefusal }[];
+}
+
+/** Whole-reading exclusion, including the writer routes behind carried candidates. */
+function writerRoutesFrom(attempts: unknown, carried: unknown): WriterRoutes {
+  const inherited = (carried ?? {}) as Partial<WriterRoutes>;
+  const labels = new Set(Array.isArray(inherited.labels) ? inherited.labels.filter((label) => typeof label === 'string' && !!label.trim()) : []);
+  let incomplete = inherited.incomplete === true;
+  for (const attempt of Array.isArray(attempts) ? attempts : []) {
+    if ((attempt?.role !== 'STRATEGIST' && attempt?.role !== 'REVISER') || attempt?.outcome !== 'ANSWERED') continue;
+    if (typeof attempt.servedModel === 'string' && attempt.servedModel.trim()) labels.add(attempt.servedModel);
+    else incomplete = true;
+  }
+  return { labels: [...labels], incomplete: incomplete || labels.size === 0 };
 }
 
 /** A model call that could not be had: who failed, how many times it was asked, and the last reason. */
@@ -1806,6 +1841,7 @@ async function ask<T>(
         timeoutMs: Math.min(OBJECTIVE_CALL_TIMEOUT_MS, left),
         retry: attempt > 0,
         preferAlternateCritic,
+        ...(role === 'CRITIC' ? { writerRoutes: writerRoutesFrom(log.attempts, log.carriedWriterRoutes) } : {}),
         onRequested: (name) => { requestedModel = name; },
         onServed: (name) => { servedModel = name; },
       });
@@ -2134,6 +2170,7 @@ async function repairLoop(
 interface Seed {
   previous: { id: string; readingKey: string; verdict: ObjectiveVerdict } | null;
   strategies: ObjectiveStrategy[];
+  writerRoutes?: WriterRoutes;
   /** By the new key: why the previous reading rejected it. */
   previously: Map<string, string[]>;
   /** By the new key: its key and confirmed defects in the previous reading. */
@@ -2155,7 +2192,10 @@ async function seedFromPrevious(goalId: string, sources: StrategySources, allowO
     seed.previously.set(key, (row.rejectedBecause ?? []).slice(0, 8));
     seed.from.set(key, { key: row.strategy.key, defects: critical(row.findings ?? []).map((f) => defectRef(f, key)) });
   }
-  if (seed.strategies.length) seed.previous = { id: prev.id, readingKey: prev.readingKey, verdict: prev.verdict };
+  if (seed.strategies.length) {
+    seed.previous = { id: prev.id, readingKey: prev.readingKey, verdict: prev.verdict };
+    seed.writerRoutes = writerRoutesFrom(prev.calls['attempts'], prev.calls['carriedWriterRoutes']);
+  }
   return seed;
 }
 
@@ -2239,6 +2279,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
 
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
   const seed = await seedFromPrevious(goal.id, sources, ordinalSchedule(interp));
+  if (seed.writerRoutes) log.carriedWriterRoutes = seed.writerRoutes;
 
   // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
   let strategies: ObjectiveStrategy[] = seed.strategies;
