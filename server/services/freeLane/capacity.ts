@@ -25,6 +25,7 @@
 import { availableParallelism } from 'node:os';
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { getDb } from '../../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { recordBinEvent } from '../../repos/bins.ts';
 import { databasePoolReadings } from '../../db/database.ts';
 import { longestCheckoutSince, recentInfraFailures } from '../../db/infra.ts';
@@ -45,6 +46,7 @@ import {
   takeOne,
   discoverCandidates,
   freeLaneSkips,
+  runpodEligibleFreeLaneLeases,
   type FreeWorker,
 } from './worker.ts';
 
@@ -555,23 +557,29 @@ async function windowFor(model: string, now = Date.now()): Promise<Window> {
 
 /** Free-lane jobs queued and claimable now. */
 export async function waitingNow(options: { includeImprovement?: boolean } = {}): Promise<number> {
-  const row = await getDb().get<{ n: number | string }>(
-    `SELECT COUNT(*) AS n FROM work_items w
+  return (await freeLaneDemand(options)).total;
+}
+
+/** The paid pod may respond only to demand eligible for that provider. */
+export async function freeLaneDemand(options: { includeImprovement?: boolean } = {}): Promise<{ total: number; runpod: number }> {
+  const row = await getDb().get<{ n: number | string; runpod: number | string | null }>(
+    `SELECT COUNT(*) AS n, SUM(CASE WHEN w.project_id <> ? THEN 1 ELSE 0 END) AS runpod FROM work_items w
       WHERE w.state = 'QUEUED' AND w.available_at <= ? AND w.attempt_count < w.max_attempts
         AND w.work_type IN ('RESEARCH_PLAN', 'RESEARCH_FRAGMENT', 'RESEARCH_VERIFY', 'RESEARCH_SYNTHESIZE', 'RESEARCH_AUDIT')
         AND EXISTS (SELECT 1 FROM bins b
                      WHERE (b.id = w.bin_id OR (b.orchestration_id IS NOT NULL AND b.orchestration_id = w.orchestration_id))
                        AND b.purpose IN ('PLAY_RESEARCH', 'GRUNT'))`,
-    [new Date().toISOString()],
+    [SYSTEM_COMMERCIAL_PROJECT_ID, new Date().toISOString()],
   );
-  const commercial = Number(row?.n ?? 0);
+  const commercial = { total: Number(row?.n ?? 0), runpod: Number(row?.runpod ?? 0) };
   if (options.includeImprovement === false) return commercial;
   // §87: Brain research the free lane may take while its activation is ACTIVE, up to the lease cap.
   const { improvementResearchActive, improvementResearchWaiting } = await import('../improvement/activation.ts');
   if (!(await improvementResearchActive())) return commercial;
   const { IMPROVEMENT_RESEARCH_SLOT_CAP } = await import('../../domain/improvement.ts');
   const ours = { n: await improvementResearchWaiting() };
-  return commercial + Math.min(IMPROVEMENT_RESEARCH_SLOT_CAP, Number(ours?.n ?? 0));
+  const improvement = Math.min(IMPROVEMENT_RESEARCH_SLOT_CAP, Number(ours?.n ?? 0));
+  return { total: commercial.total + improvement, runpod: commercial.runpod + improvement };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -803,7 +811,8 @@ export async function controlStep(): Promise<ControlReading | null> {
       pools.set(worker.model, { worker, index, target, stableHigh: saved?.stableHigh ?? 1, running: 0, busy: 0, peakBusy: 0, since: Date.now() });
     }
   }
-  const waiting = await waitingNow();
+  const demand = await freeLaneDemand();
+  const waiting = demand.total;
   const pressure = poolOptions.pressure ? poolOptions.pressure() : readPressure();
   const reading: ControlReading = { waiting, pressure, models: [] };
   // One read of the recorded measurement per step, shared by every model's growth gate.
@@ -905,11 +914,11 @@ export async function controlStep(): Promise<ControlReading | null> {
       reason: decision.reason,
     });
   }
-  // The pod's power follows the same reading: stopped when nothing is left, started when work arrives.
+  // The dedicated project cannot start, restart, replace or keep the paid pod running.
   if (config.runpod) {
-    const inFlight = [...pools.values()].reduce((sum, p) => sum + p.busy, 0);
+    const inFlight = runpodEligibleFreeLaneLeases();
     // An item every model is waiting out keeps nothing busy: the pod is not kept on for it.
-    const takeable = Math.max(0, waiting - coolingForEveryModel([...pools.values()].map((p) => p.worker.model)));
+    const takeable = Math.max(0, demand.runpod - coolingForEveryModel([...pools.values()].map((p) => p.worker.model)));
     void superviseRunpodPod({ waiting: takeable, inFlight }).catch(() => undefined);
   }
   // Work waits and no slot holds any: say why the lane declined what it was offered (rule 9).

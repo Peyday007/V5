@@ -1567,6 +1567,11 @@ export function heldFreeLaneLeases(): { workItemId: string; leaseGeneration: num
   }));
 }
 
+/** Only actual held ordinary work may keep the shared paid pod running. */
+export function runpodEligibleFreeLaneLeases(): number {
+  return [...heldLeases.values()].filter(({ ctx }) => ctx.claimed.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID).length;
+}
+
 /**
  * Whether a lease may be handed back at shutdown: only one whose work so far
  * changed nothing (invariant 26 — a submission whose outcome is unknown is
