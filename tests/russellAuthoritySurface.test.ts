@@ -409,6 +409,55 @@ describe('a person grants it inside Russell', () => {
     expect(await listLayers(project.id)).toHaveLength(0);
   });
 
+  it.each([false, true])('checks recovery of an exact neutral BOOTSTRAP filing-layer park with replacement grant %s', async (replaceGrant) => {
+    const project = await createProject({ name: 'Existing neutral bootstrap without layer' });
+    const path = `/projects/${project.id}/authority`;
+    const admin = { ...personPrincipal(userId, project.id), isBrainAdmin: true };
+    const neutral = { ...APPROVED, name: 'Standing commercial discovery' };
+    await withRoutes(admin, async (call) => {
+      expect((await call('POST', path, neutral)).status).toBe(200);
+    });
+    const [originalGrant] = await listGoals(project.id);
+    const { graphSnapshot } = await import('../server/services/industry/graph.ts');
+    const { openAsks } = await import('../server/services/industry/expand.ts');
+    const { planFrom, STANDING_PURPOSES } = await import('../server/services/industry/kernel.ts');
+    const { resumeParkedAcrossProjects } = await import('../server/services/russell/resumeParked.ts');
+    const snapshot = await graphSnapshot(project.id);
+    const plan = await planFrom(snapshot, { cap: 1, purposes: STANDING_PURPOSES });
+    // The old scheduler path opened the real round and candidate before the layer existed.
+    const [opened] = await openAsks({ projectId: project.id, snapshot, asks: plan.asks, cap: 1,
+      filing: { cashModeId: null, objective: null } });
+    expect(opened).toMatchObject({ purpose: 'BOOTSTRAP', nodeId: null });
+    const candidateId = opened!.candidateId;
+    expect(await judgeCandidate(candidateId)).toMatchObject({ priority: 'PARKED', launchable: false });
+    const old = await getCandidate(candidateId);
+    expect(old).toMatchObject({ state: 'PARKED', judgment: { blockedBy: 'this project having a layer to file the work under' } });
+    expect(await resumeParkedAcrossProjects()).toEqual([]);
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toMatchObject([{ name: 'Commercial knowledge' }]);
+    if (replaceGrant) {
+      await withRoutes(admin, async (call) => {
+        expect((await call('POST', `${path}/${originalGrant!.id}/revoke`, { reason: 'Replace the historical grant' })).status).toBe(200);
+        expect((await call('POST', path, neutral)).status).toBe(200);
+      });
+      expect(await resumeParkedAcrossProjects()).toEqual([]);
+      expect(await getCandidate(candidateId)).toMatchObject({ state: 'PARKED', judgment: old?.judgment });
+      return;
+    }
+    const recovered = await Promise.all([resumeParkedAcrossProjects(), resumeParkedAcrossProjects()]);
+    expect(recovered.flat()).toEqual([{ candidateId, projectId: project.id, previousReason: old?.reason }]);
+    expect(await getCandidate(candidateId)).toMatchObject({ state: 'CAPTURED', priority: null, judgment: old?.judgment });
+    const { listCashEvents } = await import('../server/repos/cashMode.ts');
+    expect((await listCashEvents(project.id)).filter((event) => event.kind === 'RUSSELL_AUTHORITY_PARK_RESUMED')).toMatchObject([
+      { detail: { candidateId, previousReason: old?.reason, roundId: opened!.roundId, goalId: originalGrant!.id } },
+    ]);
+    expect(await judgeCandidate(candidateId)).toMatchObject({ ok: true, launchable: true });
+    const queued = await getCandidate(candidateId);
+    const spec = queued!.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
+    expect(await launch({ ...spec, candidateId })).toMatchObject({ ok: true, mission: { state: 'RUNNING' } });
+    expect(await listIndustryRounds(project.id)).toMatchObject([{ candidateId, cashModeId: null }]);
+  });
+
   it('does not infer commercial scope from an existing grant name', async () => {
     await createGoal({
       projectId,
