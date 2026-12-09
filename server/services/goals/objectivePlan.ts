@@ -1559,8 +1559,14 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     'Check that the returned strategy contains each deliverable the owner explicitly requested, even if the steps are otherwise consistent. ' +
       'Quote the request and identify the missing output or unverified condition in the strategy. ' +
       'When totals or condition checks are requested, look for the stated totals and the supporting steps or figures. Do not add requirements or change the severity rule.',
+    ...(!interp.commercial ? [
+      'When the owner asks how to avoid or detect a failure: Identify the concrete safeguard and what would show that it worked. ' +
+        'A step that only names a check does not explain how it works. Check the stated steps, obligations and stop criteria before reporting an omission.',
+    ] : []),
     'Strategies to attack (key | JSON):',
-    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
+    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null,
+      ...(!interp.commercial ? { obligations: s.obligations ?? [], killCriteria: s.killCriteria } : {}),
+    })}`),
     '',
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     'Reply exactly: {"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}',
