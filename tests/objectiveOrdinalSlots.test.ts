@@ -57,6 +57,11 @@ describe('ordinal slot schedules', () => {
     const feasible = ordinal(6);
     expect(generatePrompt(objective, [], [], 4)).toContain('"startSlot":<integer>,"endSlot":<integer>');
     expect(revisePrompt(objective, [], [{ strategy: feasible, findings: [] }])).toContain('"timeDays":null');
+    const revision = revisePrompt(objective, [], [{ strategy: feasible, findings: [] }], ['S1']);
+    expect(revision).toContain('{"strategies":[{"key":"<the same key>","name":');
+    expect(revision).toContain('"startSlot":<integer>,"endSlot":<integer>');
+    expect(revision).toContain('No parseable revision for key S1 in the preceding round');
+    expect(revision).not.toContain('Use fractional days for each step');
     expect(codeFindings(feasible, objective)).toEqual([]);
     expect(codeFindings(ordinal(7), objective)).toContainEqual(expect.objectContaining({
       kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', constraint: 'deadline_slots',
