@@ -35,6 +35,65 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
+  it.each(['unattested', 'wrong-strategy', 'incomplete', 'completed-by-repair', 'replacement-unattested', 'complete'] as const)(
+    'requires a completeness review of the exact leading plan even when its premises are already cited (%s)',
+    async (outcome) => {
+
+      const { project } = await freshProject();
+      const goal = await createWorkstream({
+        projectId: project.id, title: 'Observatory plate packets', intent: objective, purpose: 'CAPABILITY', createdByUserId: null,
+      });
+      const obligations = [
+        'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).',
+        'A–D are scanned and checked once, with one scanner batch per slot and checks by different operators. Both checks precede sealing all four packets at the end of slot 5, before the end-of-slot-6 cutoff.',
+      ];
+      const calls: ObjectiveRole[] = [];
+      let grounded: Omit<typeof leading, 'assumptions'> & {
+        assumptions: { statement: string; source: string | null; basis: string }[];
+      } = leading;
+      const missing = 'The requested operator and scanner totals are missing.';
+      const model: ObjectiveModel = async (role, _system, prompt) => {
+        calls.push(role);
+        if (role === 'STRATEGIST') {
+          const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8).map((match) => ({
+            statement: match[2]!, source: match[1]!, basis: 'GIVEN',
+          }));
+          grounded = { ...leading, assumptions, ...(outcome === 'complete' ? { obligations } : {}) };
+          const premature = leading.steps.map((step) => step.id === '5' ? { ...step, startSlot: 4, endSlot: 4 } : step);
+          return JSON.stringify({ strategies: [
+            outcome === 'replacement-unattested' ? { ...grounded, steps: premature } : grounded,
+            { ...leading, name: 'Alternative B', mechanism: 'A distinct fallback preparation method' },
+            { ...leading, name: 'Alternative C', mechanism: 'A separate batch-confirmation method' },
+            { ...leading, name: 'Alternative D', mechanism: 'An alternate operator assignment method' },
+          ] });
+        }
+        if (role === 'REVISER') {
+          if (outcome !== 'replacement-unattested') expect(prompt).toContain(missing);
+          return JSON.stringify({ strategies: [{ ...grounded, key: 'S1', ...(outcome === 'completed-by-repair' ? { obligations } : {}) }] });
+        }
+        const detail = 'Operators work 9 hours each (18 total); the scanner works two three-hour slots (6 hours).';
+        if (outcome === 'completed-by-repair' && calls.includes('REVISER')) {
+          return JSON.stringify({ findings: [], deliverableReview: { verdict: 'COMPLETE', detail } });
+        }
+        if (outcome === 'complete' || (outcome === 'replacement-unattested' && !calls.includes('REVISER'))) {
+          return JSON.stringify({ findings: [], deliverableReviews: { S1: { verdict: 'COMPLETE', detail } } });
+        }
+        if (outcome === 'wrong-strategy') return JSON.stringify({ findings: [], deliverableReviews: { S2: { verdict: 'COMPLETE', detail } } });
+        if (outcome === 'incomplete' || outcome === 'completed-by-repair') return JSON.stringify({
+          findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: missing } },
+        });
+        return JSON.stringify({ findings: [] });
+      };
+      const reading = (await planObjective(goal.id, { model, construction: false }))!.reading;
+      const expectedCalls = ['STRATEGIST', 'CRITIC'];
+      if (outcome === 'incomplete' || outcome === 'completed-by-repair' || outcome === 'replacement-unattested') expectedCalls.push('REVISER');
+      if (outcome === 'completed-by-repair' || outcome === 'replacement-unattested') expectedCalls.push('CRITIC');
+      expect(calls).toEqual(expectedCalls);
+      expect(reading.verdict).toBe(outcome === 'complete' || outcome === 'completed-by-repair' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
+      if (outcome === 'completed-by-repair') expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: 'ACCEPTED', round: 2 });
+    },
+  );
+
   it.each(['complete', 'missing', 'unavailable', 'unverified', 'bad-citation', 'changed-schedule', 'critical', 'contradictory-major'] as const)('independently reviews a bounded grounding pass (%s)', async (outcome) => {
     const { project } = await freshProject();
     const goal = await createWorkstream({
