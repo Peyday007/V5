@@ -2907,6 +2907,7 @@ export function resetFreeLaneFitness(): void {
   resetRouteHealth();
   resetProvenance();
   failedBy.clear();
+  resetBrainPause();
 }
 export async function unfitNow(models: readonly string[], now = Date.now(), fallbackModel: string | null = null): Promise<Set<string>> {
   if (fitness && now - fitness.at < 5 * 60_000) return fitness.unfit;
@@ -3312,6 +3313,103 @@ export const BRAIN_UNAVAILABLE = /database pool had no free connection|Connectio
 export const PROVIDER_BUSY = /\b(?:HTTP (?:408|409|425|429|5\d\d)|timed? ?out|timeout|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|overloaded|rate.?limit)/i;
 
 /**
+ * Waits between attempts to settle a lease (release or fail) while Brain's database is unavailable, on top of
+ * `call`'s own short backoff for each attempt. Bounded well inside `LEASE_MS`, and the heartbeat keeps renewing
+ * the lease meanwhile, so a saturation window of minutes no longer turns a settle into an expiry. Exported for tests.
+ */
+export const SETTLE_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
+
+/** How a lease was handed back after a failed item. */
+/**
+ * `LEASE_GONE` is a refusal of the lease on the first ask: the queue took it back (expiry, takeover) before this
+ * worker settled it. `LEASE_GONE_AFTER_UNKNOWN` is the same refusal after an earlier ask ended on Brain being
+ * unavailable — a timeout is an unknown outcome, never evidence the effect did not happen (invariant 26), so that
+ * earlier ask may itself have committed and the refusal be the fence turning away its repeat (§20). The two are
+ * kept apart so the rows never count "settled by an earlier attempt" as "the lease was taken back".
+ */
+export type SettleOutcome = 'SETTLED' | 'LEASE_GONE' | 'LEASE_GONE_AFTER_UNKNOWN' | 'UNSETTLED_BRAIN_UNAVAILABLE' | 'REFUSED';
+export interface SettleResult {
+  outcome: SettleOutcome;
+  attempts: number;
+  error?: string;
+}
+
+/**
+ * Settle a lease, asking again while Brain's database is unavailable. Exported for tests.
+ *
+ * Only Brain's own unavailability is asked again: release and fail are the queue's guarded UPDATE on this exact
+ * lease generation (§19, §24), so a repeat after one that did commit is refused as a lost lease and cannot apply
+ * twice (§20). A refusal of the lease itself (`leaseRefused`) ends it at once — as LEASE_GONE when it answers the
+ * first ask (the queue already has the item), as LEASE_GONE_AFTER_UNKNOWN when an earlier ask went unanswered and
+ * may itself have been the settle that landed. Any other error is not retried (REFUSED). Past the backoff it is UNSETTLED_BRAIN_UNAVAILABLE,
+ * never a silent "lease already gone": the queue's expiry returns that item, and the row says why.
+ */
+export async function settleLease(
+  settle: () => Promise<unknown>,
+  backoff: readonly number[] = SETTLE_BACKOFF_MS,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<SettleResult> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await settle();
+      return { outcome: 'SETTLED', attempts: attempt + 1 };
+    } catch (error) {
+      const message = redactSecrets(String((error as Error)?.message ?? error)).slice(0, 200);
+      // After an unanswered ask the refusal is ambiguous: that ask may have committed (invariant 26).
+      if (leaseRefused(error)) return { outcome: attempt > 0 ? 'LEASE_GONE_AFTER_UNKNOWN' : 'LEASE_GONE', attempts: attempt + 1, error: message };
+      if (!BRAIN_UNAVAILABLE.test(message)) return { outcome: 'REFUSED', attempts: attempt + 1, error: message };
+      const wait = backoff[attempt];
+      if (wait === undefined) return { outcome: 'UNSETTLED_BRAIN_UNAVAILABLE', attempts: attempt + 1, error: message };
+      await sleep(wait);
+    }
+  }
+}
+
+/**
+ * How long the lane claims nothing new after Brain's database failed to answer it: the same minute an item
+ * failed on Brain's database is cooled for. A full pool is made worse by every new lease and its first calls,
+ * so while it is full the lane finishes what it holds and takes nothing more. Exported for tests.
+ */
+export const BRAIN_PAUSE_MS = 60_000;
+/** The reason `freeLaneSkips` counts a claim the pause declined under. */
+export const BRAIN_PAUSE_REASON = "Brain's database unavailable; new claims paused while held work settles";
+let brainPausedUntil = 0;
+
+/** Brain's database did not answer a settle, a heartbeat or an item: pause new claims. Exported for tests. */
+export function noteBrainUnavailable(now = Date.now()): void {
+  brainPausedUntil = Math.max(brainPausedUntil, now + BRAIN_PAUSE_MS);
+}
+/** Milliseconds left in the claim pause, 0 when claims are open. Exported for tests. */
+export function brainPauseRemaining(now = Date.now()): number {
+  return Math.max(0, brainPausedUntil - now);
+}
+/**
+ * The connection-state fields every FREE_LANE_ITEM row carries, whichever way the item ended. Exported for tests.
+ *
+ * Before, only a failed item said how its lease was handed back (`settle` was set in the release and fail
+ * branches alone), so a row for a successful item carried no connection state at all and a reading of the
+ * lane's rows could not tell "Brain's database answered" from "nobody recorded it". A submitted item's lease
+ * was closed by the submission Brain accepted (`ok` is Brain's acceptance), so it is SETTLED by SUBMIT; a failed
+ * one keeps its measured outcome and attempts from `settleLease`, by RELEASE or FAIL. `brain.pausedMs` is the
+ * claim pause still running when the row is written: non-zero means Brain's database failed to answer this
+ * lane within the last `BRAIN_PAUSE_MS`.
+ */
+export function connectionMeasures(input: { ok: boolean; refund: boolean; settled: SettleResult | null; pausedMs: number }): {
+  settle: { outcome: SettleOutcome; by: 'SUBMIT' | 'RELEASE' | 'FAIL'; attempts?: number } | null;
+  brain: { pausedMs: number; available: boolean };
+} {
+  const brain = { pausedMs: input.pausedMs, available: input.pausedMs === 0 };
+  if (input.ok) return { settle: { outcome: 'SETTLED', by: 'SUBMIT' }, brain };
+  // A failed item always reaches a settle in `takeOneWith`; null here is recorded as null, never invented.
+  if (!input.settled) return { settle: null, brain };
+  return { settle: { outcome: input.settled.outcome, by: input.refund ? 'RELEASE' : 'FAIL', attempts: input.settled.attempts }, brain };
+}
+/** Tests: end the claim pause. */
+export function resetBrainPause(): void {
+  brainPausedUntil = 0;
+}
+
+/**
  * Why the lane declined work it was offered, since the process started: reason → count.
  * A lane that claims nothing while work waits must say why (2026-11-04: three silent hours).
  */
@@ -3634,17 +3732,30 @@ function releaseFragmentSlot(slot: FragmentSlot): void {
 
 export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const slot: FragmentSlot = { held: false };
+  const heartbeat: Heartbeat = { stop: () => {} };
   try {
-    return await takeOneWith(input, slot);
+    return await takeOneWith(input, slot, heartbeat);
   } finally {
+    heartbeat.stop();
     releaseFragmentSlot(slot);
   }
 }
 
-async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
+/** The running lease heartbeat of one claim, stopped by `takeOne` however `takeOneWith` ends. */
+interface Heartbeat {
+  stop: () => void;
+}
+
+async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot, heartbeat: Heartbeat): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
   if (draining) return { claimed: null, ok: false, ms: 0 };
+  // Brain's database just failed to answer a settle, a heartbeat or an item: claim nothing new into it
+  // for a moment (`noteBrainUnavailable`). Held work is untouched; only new leases wait.
+  if (brainPauseRemaining() > 0) {
+    skipTally.set(BRAIN_PAUSE_REASON, (skipTally.get(BRAIN_PAUSE_REASON) ?? 0) + 1);
+    return { claimed: null, ok: false, ms: 0 };
+  }
   const projectIds = await projectsFor(worker);
   if (projectIds.length === 0) return { claimed: null, ok: false, ms: 0 };
   let session = '';
@@ -3852,8 +3963,20 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   let ok = false;
   // The lease is renewed for as long as the item is worked, not sized to a guess
   // at how long a model takes (see `keepLeaseAlive`).
-  const stopHeartbeat = keepLeaseAlive(
-    () => call(ctx, 'brain_heartbeat_work', { ...proof(ctx), lease_ms: LEASE_MS }),
+  /*
+   * The heartbeat runs until the lease is SETTLED, not until the model stops. It used to stop here, before the
+   * release or fail below; when that call met Brain's database still saturated after `call`'s ~13 s backoff its
+   * error was swallowed as "lease already gone" — but the lease was live and nothing renewed it, so the queue's
+   * expiry charged the attempt (LEASE_EXPIRED, then ATTEMPTS_EXHAUSTED): a failure `refundsFailure` had just
+   * refunded as Brain's own outage became a charged one (FREE_LANE_FAILURE_RETRY, 1,292 in seven days). `takeOne`
+   * stops it in its `finally` whatever path this function leaves by.
+   */
+  heartbeat.stop = keepLeaseAlive(
+    () =>
+      call(ctx, 'brain_heartbeat_work', { ...proof(ctx), lease_ms: LEASE_MS }).catch((error: unknown) => {
+        if (!leaseRefused(error) && BRAIN_UNAVAILABLE.test(String((error as Error)?.message ?? error))) noteBrainUnavailable();
+        throw error;
+      }),
     input.heartbeatMs ?? HEARTBEAT_MS,
   );
   try {
@@ -3864,7 +3987,6 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     ctx.why = thrownReason(error);
     console.warn(`[free-lane] ${one.workType} ${one.workItemId}`, ctx.why);
   } finally {
-    stopHeartbeat();
     // From here the item's own path settles its lease; the shutdown no longer may.
     heldLeases.delete(meterKey);
   }
@@ -3874,6 +3996,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
    * would match no lease, and the model did not fail: the process stopped.
    */
   if (held.state === 'returned' || held.state === 'returning') {
+    heartbeat.stop();
     itemMeters.close(meterKey);
     return { claimed: one, ok: false, ms: Date.now() - started };
   }
@@ -3935,6 +4058,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // mostly failed is its re-probe, and does not reopen it to every cooled item (CAP-16-3).
   // A check voided because a producer answered it says nothing about the route's health.
   const routeOpen = INDEPENDENCE_LOST.test(ctx.why) ? routeHold(route) === null : recordRouteOutcome(route, { ok, why: ctx.why });
+  let settled: SettleResult | null = null;
   if (ok) {
     transientStrikes.delete(one.workItemId);
     if (routeOpen) clearRouteCooldowns(route);
@@ -3955,26 +4079,27 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // A route outage, not the item's own answer: ended by the route's next success.
     if (providerFailure) routeCooled.add(key);
     else routeCooled.delete(key);
-    try {
-      await call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) });
-    } catch {
-      // Lease already gone: the queue's expiry returns it.
-    }
+    settled = await settleLease(() => call(ctx, 'brain_release_work', { ...proof(ctx), detail: `free lane: ${ctx.why}`.slice(0, 300) }));
   } else {
     transientStrikes.delete(one.workItemId);
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
     if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, worker.model);
-    try {
-      await call(ctx, 'brain_fail_work', {
+    settled = await settleLease(() =>
+      call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
         // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
         detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
-      });
-    } catch {
-      // Lease already gone: the queue's expiry returns it.
-    }
+      }),
+    );
+  }
+  // Settled (or the queue has it back): nothing is left to renew.
+  heartbeat.stop();
+  // The item itself failed on Brain's database, or its settle never reached it: new claims wait a moment.
+  if ((brainUnavailable && !/^model call failed/.test(ctx.why)) || settled?.outcome === 'UNSETTLED_BRAIN_UNAVAILABLE') noteBrainUnavailable();
+  if (settled && settled.outcome !== 'SETTLED') {
+    console.warn(`[free-lane] ${one.workType} ${one.workItemId} lease not confirmed settled (${settled.outcome} after ${settled.attempts} attempt(s)):`, settled.error ?? '');
   }
   const ms = Date.now() - started;
   const used = itemMeters.close(meterKey) ?? usage;
@@ -3991,7 +4116,13 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     reason: ok ? `model ${route}` : `model ${route}: ${ctx.why}`.slice(0, 480),
     durationMs: ms,
     evidenceClass: 'MEASURED',
-    measures: { usage: used, ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}), ...(ctx.discovery ? { discovery: ctx.discovery } : {}) },
+    measures: {
+      usage: used,
+      ...(servedBy.size > 0 ? { servedBy: [...servedBy] } : {}),
+      ...(ctx.discovery ? { discovery: ctx.discovery } : {}),
+      // How the lease was handed back and the lane's view of Brain's database, on every row (connection state).
+      ...connectionMeasures({ ok, refund, settled, pausedMs: brainPauseRemaining() }),
+    },
   });
   return { claimed: one, ok, ms };
 }
