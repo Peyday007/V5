@@ -331,6 +331,25 @@ export async function dispatchTick(
     try {
       const { enforceBrainOnly } = await import('../bins/brainOnly.ts');
       await enforceBrainOnly();
+      /*
+       * Planning judge work (PLAN_VERIFY, PLAN_REVIEW) that lands under a free-lane bin is counted as displaced by
+       * the watch below, whose replacement is a free-lane tick — and the free lane answers only RESEARCH_* kinds, so
+       * that tick can never drain it (EXECUTION:dispatch_idle_with_executable_work#2): a verification whose bin went
+       * terminal, or whose research was already judged, waited under an IDLE_WITH_EXECUTABLE_WORK record nothing
+       * could clear. Its owner is the planning judge sweep (cancel the moot, move the stranded to a fresh review bin
+       * with the same independence, at most MAX_JUDGE_REISSUES times); the goal tick runs it, and the dispatch tick
+       * now runs it too, before the watch measures, so the drain does not depend on the goal tick being alive. It is
+       * self-throttled to once per JUDGE_SWEEP_MS across both callers and removes work rather than adding it.
+       */
+      try {
+        const { sweepPlanningJudges } = await import('../planning/sessionPlanning.ts');
+        const swept = await sweepPlanningJudges();
+        if (swept.cancelled.length || swept.reissued.length) {
+          console.log(`[dispatch] planning judges: ${swept.cancelled.length} moot cancelled, ${swept.reissued.length} stranded moved`);
+        }
+      } catch (error) {
+        console.warn('[dispatch] planning judge sweep failed:', (error as Error).message);
+      }
       // §85: displaced research must be progressing on its replacement.
       const { watchDisplacedWork } = await import('../freeLane/coverage.ts');
       await watchDisplacedWork();
