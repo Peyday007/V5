@@ -23,6 +23,7 @@
  */
 import { closeDatabase, getDb, initDatabase } from '../server/db/database.ts';
 import { describePoolerRefusal } from '../server/db/adapters/postgres.ts';
+import { glassBallOfWork } from '../server/domain/coordinator.ts';
 
 function flag(name: string): string | null {
   const argv = process.argv.slice(2);
@@ -543,6 +544,17 @@ async function telemetry(): Promise<void> {
     if (unstated.length > 0) throw new Error(`telemetry ${window.key}: ${unstated.map((f) => f.measure).join(', ')} state no denominator`);
   }
   for (const line of formatTelemetry(reading)) console.log(`  ${line}`);
+  const queue = reading.queue;
+  console.log(`  WORK QUEUE NOW at ${reading.at} (system-wide, by work type)`);
+  if (!queue) console.log('    unknown');
+  else if (queue.length === 0) console.log('    no queued or leased work items');
+  else {
+    for (const row of queue) {
+      const oldestReadyMs = row.oldestReadyAt === null ? NaN : Date.parse(reading.at) - Date.parse(row.oldestReadyAt);
+      const age = Number.isFinite(oldestReadyMs) && oldestReadyMs >= 0 ? `${Math.floor(oldestReadyMs / 1000)}s` : row.ready > 0 ? 'unknown' : '—';
+      console.log(`    ${glassBallOfWork(row.key)} ${row.key} ready=${row.ready} delayed=${row.delayed} queued-exhausted=${row.queuedExhausted} oldest-ready=${age} leased-unexpired=${row.leasedUnexpired} leased-expired=${row.leasedExpired}`);
+    }
+  }
   console.log('  DENOMINATORS');
   for (const f of reading.windows['1h']) console.log(`    ${f.measure.padEnd(22)} over ${f.denominatorIs}${f.note ? `  (${f.note})` : ''}`);
   const unknown = TELEMETRY_WINDOWS.flatMap((w) => reading.windows[w.key].filter((f) => f.basis === 'UNKNOWN').map((f) => `${w.key} ${f.measure}`));

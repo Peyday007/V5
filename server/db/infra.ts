@@ -319,8 +319,8 @@ export function resetInfraCounters(): void {
   databaseCounts.clear();
   recent.length = 0;
   recentDatabaseFailures.length = 0;
-  recentStatements.length = 0;
-  timedCheckouts.length = 0;
+  recentStatements.clear();
+  timedCheckouts.clear();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -441,6 +441,38 @@ function tally(map: Map<string, CostTally>, key: string, ms: number, waitMs: num
   map.set(key, { count: 1, totalMs: ms, maxMs: ms, waitTotalMs: waitMs, waitMaxMs: waitMs });
 }
 
+/** Append frequent observations without shifting a full window on every write. */
+class SampleWindow<T> {
+  private readonly samples: T[] = [];
+  private next = 0;
+
+  constructor(private readonly capacity: number) {}
+
+  record(sample: T): void {
+    this.samples[this.next] = sample;
+    this.next = (this.next + 1) % this.capacity;
+  }
+
+  clear(): void {
+    this.samples.length = 0;
+    this.next = 0;
+  }
+
+  get size(): number {
+    return this.samples.length;
+  }
+
+  newest(offset: number): T {
+    const index = (this.next + this.capacity - 1 - offset) % this.capacity;
+    return this.samples[index]!;
+  }
+
+  /** A copy for summaries that sort their observations by value. */
+  snapshot(): T[] {
+    return this.samples.slice();
+  }
+}
+
 /**
  * One statement, keyed by its parameterised text: how long it waited for a
  * pooled client (`waitMs`, zero inside a transaction) and how long the answer
@@ -448,17 +480,19 @@ function tally(map: Map<string, CostTally>, key: string, ms: number, waitMs: num
  */
 export function noteStatement(sql: string, responseMs: number, waitMs = 0): void {
   tally(statements, sql.replace(/\s+/g, ' ').trim().slice(0, STATEMENT_TEXT), responseMs, waitMs);
-  recentStatements.push({ at: Date.now(), ms: responseMs + waitMs });
-  if (recentStatements.length > RECENT_STATEMENTS) recentStatements.splice(0, recentStatements.length - RECENT_STATEMENTS);
+  recentStatements.record({ at: Date.now(), ms: responseMs + waitMs });
 }
 
-/** Every statement's total time (wait plus response) with when it finished, newest last. */
-const recentStatements: { at: number; ms: number }[] = [];
-const RECENT_STATEMENTS = 2000;
+/** Every statement's total time (wait plus response) with when it finished. */
+const recentStatements = new SampleWindow<{ at: number; ms: number }>(2000);
 
 export function statementTimesSince(sinceMs: number): number[] {
   const out: number[] = [];
-  for (let i = recentStatements.length - 1; i >= 0 && recentStatements[i]!.at >= sinceMs; i--) out.push(recentStatements[i]!.ms);
+  for (let offset = 0; offset < recentStatements.size; offset++) {
+    const sample = recentStatements.newest(offset);
+    if (!(sample.at >= sinceMs)) break;
+    out.push(sample.ms);
+  }
   return out;
 }
 
@@ -503,20 +537,20 @@ export function connectionHolds(n = 15): CostReading[] {
  * is a connection being dialled through the pooler; a long wait at the
  * ceiling is Brain's callers queued behind each other.
  */
-const checkouts = new Map<string, number[]>();
+const checkouts = new Map<string, SampleWindow<number>>();
 
 export function noteCheckout(pool: WorkloadClass, ms: number): void {
-  const samples = checkouts.get(pool) ?? [];
-  samples.push(ms);
-  if (samples.length > LATENCY_SAMPLES) samples.splice(0, samples.length - LATENCY_SAMPLES);
-  checkouts.set(pool, samples);
-  timedCheckouts.push({ at: Date.now(), pool, ms });
-  if (timedCheckouts.length > TIMED_CHECKOUTS) timedCheckouts.splice(0, timedCheckouts.length - TIMED_CHECKOUTS);
+  let samples = checkouts.get(pool);
+  if (!samples) {
+    samples = new SampleWindow<number>(LATENCY_SAMPLES);
+    checkouts.set(pool, samples);
+  }
+  samples.record(ms);
+  timedCheckouts.record({ at: Date.now(), pool, ms });
 }
 
 /** The same waits with when they ended, so a controller can read one window rather than the last 500. */
-const timedCheckouts: { at: number; pool: WorkloadClass; ms: number }[] = [];
-const TIMED_CHECKOUTS = 5000;
+const timedCheckouts = new SampleWindow<{ at: number; pool: WorkloadClass; ms: number }>(5000);
 
 /**
  * The longest wait for a pooled client per pool since a moment (ms), 0 for a
@@ -525,15 +559,16 @@ const TIMED_CHECKOUTS = 5000;
  */
 export function longestCheckoutSince(sinceMs: number): Partial<Record<WorkloadClass, number>> {
   const out: Partial<Record<WorkloadClass, number>> = {};
-  for (let i = timedCheckouts.length - 1; i >= 0 && timedCheckouts[i]!.at >= sinceMs; i--) {
-    const one = timedCheckouts[i]!;
+  for (let offset = 0; offset < timedCheckouts.size; offset++) {
+    const one = timedCheckouts.newest(offset);
+    if (!(one.at >= sinceMs)) break;
     out[one.pool] = Math.max(out[one.pool] ?? 0, one.ms);
   }
   return out;
 }
 
-function summarise(samples: number[]): LatencySummary {
-  const sorted = [...samples].sort((a, b) => a - b);
+function summarise(samples: SampleWindow<number>): LatencySummary {
+  const sorted = samples.snapshot().sort((a, b) => a - b);
   const at = (q: number): number => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
   return { count: sorted.length, p50: Math.round(at(0.5)), p95: Math.round(at(0.95)), max: Math.round(sorted.at(-1) ?? 0) };
 }

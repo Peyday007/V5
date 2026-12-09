@@ -160,6 +160,7 @@ describe('a live goal’s linked research', () => {
       const late = await packet('late');
       await link(goal, 'PACKET', late);
       expect((await liveGoalWorkItemClause()).params).not.toContain(late);
+      expect(await liveGoalWorkItemClause()).toBe(first);
       forgetLiveGoalPackets();
       expect((await liveGoalWorkItemClause()).params).toEqual(expect.arrayContaining([early, late]));
       // The bound clause selects exactly what the sub-select does.

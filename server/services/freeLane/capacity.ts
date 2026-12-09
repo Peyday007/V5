@@ -790,14 +790,16 @@ export async function controlStep(): Promise<ControlReading | null> {
   if (!config) return null;
   const gen = generation;
   if (workersCache.length === 0) workersCache = await ensureFreeWorkers(config);
-  const persisted = new Map((await readCapacity()).map((r) => [r.model, r]));
+  const persisted = workersCache.some(({ model }) => !pools.has(model))
+    ? new Map((await readCapacity()).map((r) => [r.model, r]))
+    : undefined;
   // A step still awaiting the database when the lane stopped (a deploy's shutdown, a restart) would otherwise
   // re-create the pools `stopAdaptivePool` cleared, from the previous run's saved row, and the next start — which
   // returns early only on its timer — would inherit them (Postgres suite on ecc464e read a target of 3, not 8).
   if (gen !== generation) return null;
   for (const [index, worker] of workersCache.entries()) {
     if (!pools.has(worker.model)) {
-      const saved = persisted.get(worker.model);
+      const saved = persisted?.get(worker.model);
       // After a restart, resume at half of what was learned: fast to regain, gentle on a cold machine.
       const target = saved ? Math.max(START_TARGET, Math.floor(saved.target / 2)) : START_TARGET;
       pools.set(worker.model, { worker, index, target, stableHigh: saved?.stableHigh ?? 1, running: 0, busy: 0, peakBusy: 0, since: Date.now() });
@@ -812,13 +814,13 @@ export async function controlStep(): Promise<ControlReading | null> {
   const grants = poolOptions.grants ? await poolOptions.grants() : await pendingGrants();
   for (const pool of pools.values()) {
     const gpu = config.runpod && isRunpodSlot(pool.worker.model);
-    const window = gpu ? gpuWindow(await windowFor(pool.worker.model)) : await windowFor(pool.worker.model);
+    const itemWindow = await windowFor(pool.worker.model);
+    const window = gpu ? gpuWindow(itemWindow) : itemWindow;
     const peak = Math.max(pool.peakBusy, pool.busy);
     let gpuInput: { current: GpuReading | null; readings: GpuReading[]; floor: number } | null = null;
     if (gpu) {
       // Throughput is what the GPU slot is judged on: items it had accepted in the window, at a target held through it.
-      const accepted = (await windowFor(pool.worker.model)).ok;
-      const step = gpuStep({ readings: gpuReadings.get(pool.worker.model) ?? [], target: pool.target, settledSince: pool.since, meanMs: runpodLatency(WINDOW_MS), accepted, now: Date.now() });
+      const step = gpuStep({ readings: gpuReadings.get(pool.worker.model) ?? [], target: pool.target, settledSince: pool.since, meanMs: runpodLatency(WINDOW_MS), accepted: itemWindow.ok, now: Date.now() });
       gpuReadings.set(pool.worker.model, step.readings);
       gpuInput = { ...step, floor: gpuFloor(servedSequences(pool.worker.model)) };
     }
