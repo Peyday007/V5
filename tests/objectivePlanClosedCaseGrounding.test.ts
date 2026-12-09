@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import { createWorkstream } from '../server/repos/register.ts';
+import { planObjective, type ObjectiveModel, type ObjectiveRole } from '../server/services/goals/objectivePlan.ts';
+import { freshProject } from './helpers.ts';
+
+// Exact held-out observatory objective and leading stored candidate from production reading gor_b9e90f555eed43b4a198.
+const objective = "Produce an executable plan for a fictional observatory to transfer four checked plate packets into its sealed cabinet by the end of slot 6. The deadline includes the instant at which slot 6 ends. All case facts follow and are authoritative. No outside research is permitted. No outside contacts or purchases are permitted. Each slot is 3 hours. At the start of slot 1, four distinct plates A through D, two operators, and one scanner are available on site. Both operators and the scanner are available throughout the six slots. Each operator and the scanner can work on only one task per slot. A scan batch takes one full slot, uses one operator and the scanner, and handles up to two plates. Each plate must be scanned exactly once. After a batch is scanned, its operator check takes one full slot and one operator, with no scanner required. Each plate receives exactly one check and one checked packet is produced per plate. The two batch checks must be performed by different operators. After both batch checks finish, a single cabinet seal takes one full slot and both operators, with no scanner required. The seal covers all four checked packets. No other task or waiting is required. The candidate to critique and repair is deliberately defective and proposes scanning A and B and scanning C and D simultaneously in slot 1, checking both batches with the same operator in slot 2, and sealing during slot 2. The candidate is not factual evidence and does not override the operating facts. Return a dependency ordered schedule specifying start and finish slots, named operator and scanner use by slot, total operator hours and scanner hours, and checks for each operating constraint including the deadline.";
+const leading = {
+  name: "Sequential Scan‑Check‑Seal",
+  mechanism: "Use the single scanner in two consecutive scan batches, then perform checks with each operator and seal together.",
+  summary: "All four plates are scanned in two slots, each batch is checked in the next two slots, and the cabinet is sealed in slot 5. The plan finishes by the end of slot 5, well before the deadline of slot 6.",
+  steps: [
+    {"id": "1", "action": "Operator 1 scans plates A & B with scanner", "dependsOn": [], "days": null, "startSlot": 1, "endSlot": 1},
+    {"id": "2", "action": "Operator 2 scans plates C & D with scanner", "dependsOn": [], "days": null, "startSlot": 2, "endSlot": 2},
+    {"id": "3", "action": "Operator 1 checks batch AB", "dependsOn": ["1"], "days": null, "startSlot": 3, "endSlot": 3},
+    {"id": "4", "action": "Operator 2 checks batch CD", "dependsOn": ["2"], "days": null, "startSlot": 4, "endSlot": 4},
+    {"id": "5", "action": "Both operators seal cabinet", "dependsOn": ["3", "4"], "days": null, "startSlot": 5, "endSlot": 5},
+  ],
+  resources: ["Operator 1", "Operator 2", "Scanner"],
+  timeDays: null,
+  costUsd: {"low": 0, "high": 0},
+  risks: ["If either operator is unavailable in the required slot, the schedule fails"],
+  assumptions: [
+    {"statement": "Each scan batch takes one full slot and uses one operator and the scanner", "basis": "ASSUMPTION", "source": null},
+    {"statement": "Each plate must be scanned exactly once", "basis": "ASSUMPTION", "source": null},
+    {"statement": "After a batch is scanned, its operator check takes one full slot and one operator, with no scanner required", "basis": "ASSUMPTION", "source": null},
+    {"statement": "The two batch checks must be performed by different operators", "basis": "ASSUMPTION", "source": null},
+    {"statement": "After both batch checks finish, a single cabinet seal takes one full slot and both operators, with no scanner required", "basis": "ASSUMPTION", "source": null},
+    {"statement": "No other task or waiting is required", "basis": "ASSUMPTION", "source": null},
+  ],
+  wouldChange: ["If a second scanner becomes available, the schedule could be shortened"],
+  killCriteria: ["If the scanner is unavailable during a scheduled scan slot"],
+  obligations: ["All tasks performed within the six slots, no waiting or extra tasks"],
+  economics: {"buyer": "Observatory", "priceUsd": {"low": 0, "high": 0}, "volume": {"low": 1, "high": 1, "unit": "sealed cabinet"}, "settlement": "N/A", "performer": "Operators & scanner", "spendBeforePaymentUsd": {"low": 0, "high": 0}, "directCostUsd": {"low": 0, "high": 0}, "payoutUsd": {"low": 0, "high": 0}, "costLines": []},
+};
+
+describe('closed-case grounding follow-up', () => {
+  it.each(['complete', 'missing', 'unavailable', 'unverified', 'bad-citation', 'changed-schedule', 'critical', 'contradictory-major'] as const)('independently reviews a bounded grounding pass (%s)', async (outcome) => {
+    const { project } = await freshProject();
+    const goal = await createWorkstream({
+      projectId: project.id, title: 'Observatory plate packets', intent: objective, purpose: 'CAPABILITY', createdByUserId: null,
+    });
+    const calls: { role: ObjectiveRole; prompt: string }[] = [];
+    const model: ObjectiveModel = async (role, _system, prompt) => {
+      calls.push({ role, prompt });
+      if (role === 'STRATEGIST') return JSON.stringify({ strategies: [
+        leading,
+        { ...leading, name: 'Alternative B', mechanism: 'A distinct fallback preparation method' },
+        { ...leading, name: 'Alternative C', mechanism: 'A separate batch-confirmation method' },
+        { ...leading, name: 'Alternative D', mechanism: 'An alternate operator assignment method' },
+      ] });
+      if (role === 'REVISER') {
+        const assumptions = [...prompt.matchAll(/^- (goal:[^ ]+:premise:\d+) \| (.+)$/gm)].slice(2, 8).map((match) => ({
+          statement: outcome === 'bad-citation' ? match[2]!.slice(0, -1) : match[2], source: match[1], basis: 'GIVEN',
+        }));
+        return JSON.stringify({ strategies: [{
+          ...leading, key: 'S1', assumptions,
+          ...(outcome === 'complete' ? { obligations: [
+            'From slots 1 to 5, each operator works three slots (9 hours each), totaling 18 operator hours. The scanner works two slots (6 hours).',
+            'A–D are scanned and checked once; checks use different operators. The seal covers all four packets, starts after both checks, and finishes before the slot-6 cutoff.',
+          ] } : {}),
+          ...(outcome === 'changed-schedule' ? { steps: leading.steps.slice(0, -1) } : {}),
+        }] });
+      }
+      if (!calls.some((call) => call.role === 'REVISER')) return JSON.stringify({ findings: [] });
+      if (outcome === 'unavailable') throw new Error('critic temporarily unavailable');
+      if (outcome === 'missing') return JSON.stringify({
+        findings: [],
+        deliverableReview: { verdict: 'INCOMPLETE', detail: 'The requested total operator and scanner hours are absent.' },
+      });
+      if (outcome === 'unverified') return JSON.stringify({ findings: [] });
+      return JSON.stringify({
+        findings: outcome === 'critical' || outcome === 'contradictory-major' ? [{
+          strategy: 'S1', kind: 'OTHER', severity: outcome === 'critical' ? 'CRITICAL' : 'MAJOR',
+          detail: 'The plan still omits the requested combined operator hours.', constraint: '',
+        }] : [],
+        deliverableReview: { verdict: 'COMPLETE', detail: outcome === 'complete'
+          ? 'The obligations give “18 operator hours” and “6 hours” for the scanner, and check the one scan/check per plate and seal cutoff.'
+          : 'The steps and obligations account for the requested deliverables.' },
+      });
+    };
+    let researchCalls = 0;
+    const reading = (await planObjective(goal.id, {
+      model, construction: false, sendNeeds: (async () => { researchCalls += 1; return []; }) as never,
+    }))!.reading;
+    expect(calls.filter((call) => call.role === 'REVISER')).toHaveLength(1);
+    expect(calls.find((call) => call.role === 'REVISER')?.prompt).toContain('total operator hours and scanner hours');
+    expect(researchCalls).toBe(0);
+    const disposition = {
+      complete: 'ACCEPTED',
+      missing: 'REVIEW_NOT_ACCEPTED',
+      unavailable: 'CRITIQUE_UNAVAILABLE',
+      unverified: 'REVIEW_NOT_ACCEPTED',
+      'bad-citation': 'REWRITE_NOT_ACCEPTED',
+      'changed-schedule': 'REWRITE_NOT_ACCEPTED',
+      critical: 'REVIEW_NOT_ACCEPTED',
+      'contradictory-major': 'REVIEW_NOT_ACCEPTED',
+    };
+    expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: disposition[outcome], round: 2, strategy: 'S1' });
+    const selected = reading.strategies.find((one) => (one as { strategy: { key: string } }).strategy.key === 'S1') as { strategy: { steps: unknown[]; assumptions: { basis: string }[] } };
+    expect(selected.strategy.steps).toEqual(leading.steps);
+    if (outcome === 'complete') {
+      expect(reading.verdict).toBe('PLAN_READY');
+      expect(selected.strategy.assumptions.every((item) => item.basis === 'GIVEN')).toBe(true);
+      expect(calls.filter((call) => call.role === 'CRITIC')).toHaveLength(2);
+      expect(reading.critique).toHaveLength(2);
+      expect(reading.decision.iterations).toHaveLength(2);
+    } else {
+      expect(reading.verdict).toBe('NEEDS_EVIDENCE');
+      expect(selected.strategy.assumptions).toEqual(leading.assumptions);
+      expect(reading.critique).toHaveLength(1);
+      expect(reading.decision.iterations).toHaveLength(1);
+    }
+    if (outcome === 'critical' || outcome === 'contradictory-major') expect(reading.decision.closedCaseGrounding).toMatchObject({
+      rejectedDraft: {
+        totalFindings: 1,
+        findings: [{ kind: 'OTHER', severity: outcome === 'critical' ? 'CRITICAL' : 'MAJOR', detail: 'The plan still omits the requested combined operator hours.' }],
+      },
+    });
+  });
+});
