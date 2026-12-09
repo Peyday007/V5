@@ -225,6 +225,22 @@ describe('the repair loop', () => {
     expect(JSON.stringify(reading.strategies)).not.toMatch(/no valid revision/);
   });
 
+  it('uses the complete keyed revision shape and identifies the unusable prior reply on retry', async () => {
+    const id = await goal('Write the operations handbook for our team within 120 days', 'A handbook the team uses');
+    const { model, calls } = lane({ revise: (round) => (round === 2 ? 'garbage' : 'fixed') });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions).toHaveLength(2);
+    expect(revisions[0]!.prompt).toContain('{"strategies":[{"key":"<the same key>","name":');
+    expect(revisions[0]!.prompt).not.toContain('No parseable revision for key');
+    expect(revisions[1]!.prompt).toContain('No parseable revision for key S1 in the preceding round');
+    expect(revisions[1]!.prompt).toContain('Keep its key and include every required field at the top level of the strategy.');
+    expect(iterationsOf(reading)[1]).toMatchObject({ revised: [], unparsed: ['S1'] });
+    expect(iterationsOf(reading)[2]).toMatchObject({ revised: ['S1'], unparsed: [] });
+    expect(reading.critique).toHaveLength(2);
+    expect(s1(reading).status).toBe('SURVIVED');
+  });
+
   it('a reading left with confirmed critical findings is due again after the retry interval, and the next one repairs what it rejected', async () => {
     const id = await goal('Write the operations handbook for our team within 45 days', 'A handbook the team uses');
     const stuck = lane({ revise: () => 'broken' });

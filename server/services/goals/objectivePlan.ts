@@ -1555,7 +1555,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[]): string {
+export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = []): string {
   return [
     ...briefLines(interp, evidence),
     '',
@@ -1566,13 +1566,14 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'Put the missing deliverable in the returned strategy when the owner explicitly requested it. Show the steps or figures that support any requested totals or condition checks. ' +
       'Do not infer a different deadline or claim a check passed without support. ' +
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
-      'Each revision will be checked and critiqued again.',
+      'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
     ...items.map(
       (i) =>
         `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
-        (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : ''),
+        (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
+        (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : ''),
     ),
-    `Reply exactly: {"strategies":[{"key":"<the same key>", ...${strategyShape(interp).slice(1)}]}`,
+    `Reply exactly: {"strategies":[{"key":"<the same key>",${strategyShape(interp).slice(1)}]}`,
   ].join('\n');
 }
 
@@ -2024,7 +2025,12 @@ async function repairLoop(
       deadline,
       'REVISER',
       STRATEGIST,
-      revisePrompt(interp, evidence, toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) }))),
+      revisePrompt(
+        interp,
+        evidence,
+        toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
+        iterations[iterations.length - 1]!.unparsed,
+      ),
       (text) => {
         const body = jsonBody(text);
         return Array.isArray(body?.['strategies']) ? (body!['strategies'] as unknown[]) : null;
