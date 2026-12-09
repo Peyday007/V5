@@ -1421,13 +1421,11 @@ export function citationFailure(claim: Record<string, unknown>, numbered: { url:
  * remembered, and remembered deep links were the largest cause of "no
  * readable source" (most 404s on official sites had never existed).
  */
-export async function discoverCandidates(query: string): Promise<string[]> {
-  const [web, wiki] = await Promise.all([webSearch(query), wikipediaCandidates(query)]);
-  return [...web.slice(0, 6), ...wiki];
-}
-
-async function discoverKeylessCandidates(query: string): Promise<string[]> {
-  const [web, wiki] = await Promise.all([webSearch(query, { env: {} }), wikipediaCandidates(query)]);
+export async function discoverCandidates(query: string, options: { keyless?: boolean } = {}): Promise<string[]> {
+  const [web, wiki] = await Promise.all([
+    webSearch(query, options.keyless ? { env: {} } : {}),
+    wikipediaCandidates(query),
+  ]);
   return [...web.slice(0, 6), ...wiki];
 }
 
@@ -2226,7 +2224,8 @@ async function fragment(ctx: Ctx, assignment: Record<string, unknown>): Promise<
   else if (/: 0 claim\(s\) offered/.test(ctx.why)) {
     // The model read these pages and listed nothing: the next attempt at this question opens others (§15).
     rememberReadWithoutAnswer(question, readable.flatMap((one) => [one.asked, one.url]));
-    ctx.searchStarved = webSearchRefusing() && !readable.some((one) => fromSearch.has(one.asked) && !isEncyclopediaPage(one.asked));
+    ctx.searchStarved = webSearchRefusing(ctx.claimed.projectId === SYSTEM_COMMERCIAL_PROJECT_ID ? {} : undefined) &&
+      !readable.some((one) => fromSearch.has(one.asked) && !isEncyclopediaPage(one.asked));
   }
   return ok;
 }
@@ -3662,7 +3661,8 @@ export function systemCommercialFreeLaneRoute(config: LaneConfig, model: string)
 async function systemCommercialWorkGrant(orchestrationId: string | null): Promise<string | null> {
   if (!orchestrationId) return null;
   const mission = await getMissionByOrchestration(orchestrationId);
-  if (!mission || mission.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
+  if (!mission?.goalId || mission.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
+  if (mission.state === 'DONE' || mission.state === 'FAILED' || mission.state === 'CANCELLED') return null;
   return await isSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID, mission.goalId) ? mission.goalId : null;
 }
 
@@ -3683,7 +3683,9 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const routes = new Map<string, string>();
   const systemCommercialGrants = new Map<string, string>();
   const producersOf = new Map<string, ReadonlySet<string>>();
-  const unfit = await unfitNow(workers.map((w) => w.model), Date.now(), config.fallbackModel ?? null);
+  const workerModels = workers.map((w) => w.model);
+  const freeModels = [...new Set(workerModels.flatMap((model) => systemCommercialFreeLaneRoute(config, model) ?? []))];
+  const unfit = await unfitNow([...new Set([...workerModels, ...freeModels])], Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
   const admit = async (item: WorkItemRow) => {
     if (!input.spillover && workerFor(workers, item) !== index) {
@@ -3702,13 +3704,14 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
     const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
     if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
+    const eligibleModels = systemCommercial ? freeModels : workerModels;
     if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
       if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
       fragmentSlot.held = true;
       fragmentsInFlight += 1;
     }
-    if ((cooldown.get(cooldownKey(worker.model, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
-    const held = routeHold(worker.model);
+    if ((cooldown.get(cooldownKey(defaultRoute, item.id)) ?? 0) > Date.now()) return { ok: false, reason: 'cooling down after a provider failure' };
+    const held = routeHold(defaultRoute);
     if (held) return { ok: false, reason: held };
     /*
      * Another model takes this item only if it could take it now: its route not
@@ -3719,8 +3722,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      */
     const otherHold = (model: string): string | null =>
       routeHold(model) ?? ((cooldown.get(cooldownKey(model, item.id)) ?? 0) > Date.now() ? 'cooling down after a provider failure' : null);
-    const pairProbe = heldBackFor(worker.model, item.work_type, workers.map((w) => w.model), unfit, otherHold);
-    if (pairProbe && !pairProbeDue(worker.model, item.work_type)) {
+    const pairProbe = heldBackFor(defaultRoute, item.work_type, eligibleModels, unfit, otherHold);
+    if (pairProbe && !pairProbeDue(defaultRoute, item.work_type)) {
       return { ok: false, reason: 'this model’s answers for this kind of work are rejected; another model takes it' };
     }
     /*
@@ -3731,8 +3734,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * attempts, while gpt-oss had submitted no plan in 24 hours and the other
      * model was free. A retry on the model that just failed is not a repair (§15).
      */
-    if (await failedHereBefore(item.id, worker.model)) {
-      const other = workers.some((w) => w.model !== worker.model && otherHold(w.model) === null);
+    if (await failedHereBefore(item.id, defaultRoute)) {
+      const other = eligibleModels.some((model) => model !== defaultRoute && otherHold(model) === null);
       if (other) return { ok: false, reason: 'this model already failed this item; another model takes the next attempt' };
     }
     /*
@@ -3743,17 +3746,17 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * routine serving the packet's bin is the other surface, or this one
      * takes it rather than nobody.
      */
-    if (item.work_type === 'RESEARCH_SYNTHESIZE' && workers.some((w) => w.model !== worker.model)) {
+    if (item.work_type === 'RESEARCH_SYNTHESIZE' && eligibleModels.some((model) => model !== defaultRoute)) {
       const { synthesisSurfacesToAvoid } = await import('../research/synthesisRecovery.ts');
       const avoid = await synthesisSurfacesToAvoid(item);
-      if (avoid.has(worker.model) && workers.some((w) => !avoid.has(w.model))) {
+      if (avoid.has(defaultRoute) && eligibleModels.some((model) => !avoid.has(model))) {
         return { ok: false, reason: 'this model already failed this packet’s synthesis; another surface takes the reissue' };
       }
     }
     if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
     let route = defaultRoute;
     // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
-    if (config.models.length >= 2 && checkingRole(item)) {
+    if ((systemCommercial || config.models.length >= 2) && checkingRole(item)) {
       const producers = await producerModels(item, config);
       /*
        * With no configured alternate, the lane's other model is one when it did not produce what this checks.
@@ -3793,8 +3796,8 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     }
     // Only an item that passed every filter spends a held route's re-probe slot.
     if (admitted.ok) {
-      takeRouteProbe(worker.model);
-      if (pairProbe) takePairProbe(worker.model, item.work_type);
+      takeRouteProbe(defaultRoute);
+      if (pairProbe) takePairProbe(defaultRoute, item.work_type);
     }
     return admitted;
   };
@@ -3862,11 +3865,13 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const usage = itemMeters.open(meterKey);
   const route = routes.get(one.workItemId) ?? worker.model;
   const producers = producersOf.get(one.workItemId) ?? null;
-  const systemCommercial = one.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
+  const projectId = one.projectId;
+  const systemCommercial = projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
+  const failureModel = systemCommercial ? route : worker.model;
   const systemGrant = systemCommercialGrants.get(one.workItemId);
   let systemStopped = false;
   const checkSystemGrant = async () => {
-    if (!systemGrant || !(await isSystemCommercialDiscoveryGrant(one!.projectId, systemGrant))) {
+    if (!systemGrant || !(await isSystemCommercialDiscoveryGrant(projectId, systemGrant))) {
       systemStopped = true;
       throw new Error(SYSTEM_COMMERCIAL_WORK_STOPPED);
     }
@@ -3875,7 +3880,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     fetchSource: (url: string) => readSourceSaved(url, {
       caller: 'free-lane-system-commercial', deps: { browser: null, firecrawl: null, search: null, discover: null },
     }),
-    search: discoverKeylessCandidates,
+    search: (query: string) => discoverCandidates(query, { keyless: true }),
   };
   const providerIo = systemCommercial ? {
     completer: (async (_config, model, system, prompt, options) => {
@@ -3974,7 +3979,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     searchStarved: ctx.searchStarved === true,
   });
   if (answeredWithoutJson) {
-    const key = cooldownKey(worker.model, one.workItemId);
+    const key = cooldownKey(failureModel, one.workItemId);
     cooldown.set(key, Date.now() + 60 * 60_000);
     // The item's own answer, not a route outage: a later success on the route does not end it.
     routeCooled.delete(key);
@@ -4026,7 +4031,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     // Brain's own database being full clears in seconds, not the hour a provider
     // outage can last: the item is offered again after a minute.
     const coolMs = brainUnavailable && !/^model call failed/.test(ctx.why) ? 60_000 : Math.min(60, 5 * strikes) * 60_000;
-    const key = cooldownKey(worker.model, one.workItemId);
+    const key = cooldownKey(failureModel, one.workItemId);
     cooldown.set(key, Date.now() + coolMs);
     // A route outage, not the item's own answer: ended by the route's next success.
     if (providerFailure) routeCooled.add(key);
@@ -4039,14 +4044,14 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   } else {
     transientStrikes.delete(one.workItemId);
     // The model answered and its answer was refused, not its provider: the next attempt goes elsewhere.
-    if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, worker.model);
+    if (!transient && !/^model call failed/.test(ctx.why)) noteFailedBy(one.workItemId, failureModel);
     try {
       await call(ctx, 'brain_fail_work', {
         ...proof(ctx),
         category: 'WORKER_ERROR',
         retryable: true,
         // The reason, not one sentence for every cause: the rows must say which failure exhausts an item.
-        detail: chargedFailureDetail(worker.model, one.workType, ctx.why),
+        detail: chargedFailureDetail(failureModel, one.workType, ctx.why),
       });
     } catch {
       // Lease already gone: the queue's expiry returns it.

@@ -524,7 +524,7 @@ export async function claimWork(input: ClaimInput): Promise<ClaimedWork[]> {
   const limit = Math.min(MAX_CLAIM_BATCH, Math.max(1, input.limit ?? 1));
   const leaseMs = clampLeaseMs(input.leaseMs);
   const projectIds = input.scopes.map((scope) => scope.projectId).filter((projectId) =>
-    projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || input.systemCommercialFreeLane === true,
+    projectId !== SYSTEM_COMMERCIAL_PROJECT_ID || (input.systemCommercialFreeLane === true && !input.credentialId),
   );
   if (projectIds.length === 0) return [];
 
