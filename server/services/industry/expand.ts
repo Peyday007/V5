@@ -444,7 +444,7 @@ async function compose(input: {
 }): Promise<{ title: string; question: string } | null> {
   const { ask, mode } = input;
   if (ask.purpose === 'BOOTSTRAP') {
-    return { title: BOOTSTRAP_TITLE, question: bootstrapQuestion(mode.objective, ask.round) };
+    return { title: BOOTSTRAP_TITLE, question: bootstrapQuestion(mode.objective, ask.round, ask.retriesBootstrap) };
   }
 
   if (ask.purpose === 'CAPITAL') {

@@ -83,7 +83,7 @@ export const BOOTSTRAP_QUESTION =
   'declares it, and reporting where two systems divide the same activity differently rather ' +
   'than reconciling them?';
 
-export function bootstrapQuestion(objective: string | null, round: number): string {
+export function bootstrapQuestion(objective: string | null, round: number, retry = false): string {
   const parts = [
     BOOTSTRAP_QUESTION,
     contextLine(objective, 'This is the starting map for'),
@@ -91,7 +91,7 @@ export function bootstrapQuestion(objective: string | null, round: number): stri
       "structural_subject set to that sector's own name. A sector described in prose and not " +
       'declared does not reach the map.',
   ];
-  if (round > 1) {
+  if (round > 1 && !retry) {
     parts.push(
       `This is asking ${round - 1 === 1 ? 'again' : `round ${round}`} — report what the ` +
         'classification systems have revised, added or retired since, and say so plainly ' +

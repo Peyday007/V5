@@ -36,7 +36,7 @@ import { BARREN_WATCH_MS, standingOf } from '../server/services/industry/verdict
 import { bootstrapQuestion, mapQuestion, STANDING_CONTEXT_LINE } from '../server/services/industry/questions.ts';
 import { coverageOf, type GraphSnapshot } from '../server/services/industry/graph.ts';
 import { roleIdOfBucket } from '../server/services/industry/expand.ts';
-import { SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
+import { ROUND_COOL_OFF_MS, SEARCH_BUCKETS } from '../server/services/cash/discovery.ts';
 import type { IndustryNode, IndustryNodeKind, IndustryRound } from '../server/domain/types.ts';
 
 let projectId = '';
@@ -384,6 +384,19 @@ function firstUnaskedBucket(snapshot: GraphSnapshot): string {
 }
 
 describe('cool-off re-admission (W-3)', () => {
+  it.each(['ABANDONED', 'HARVESTED'] as const)('retries an empty %s bootstrap after the discovery cooldown', (state) => {
+    const rounds = [round({ purpose: 'BOOTSTRAP', state, found: 0 })];
+    const plan = (elapsed: number, standing = true) => allocate({
+      snapshot: snapshotOf([], rounds, at(elapsed)), slots: 1, capitalDecomposed: new Set(), purposes: STANDING_PURPOSES, standing,
+    });
+
+    expect(plan(ROUND_COOL_OFF_MS - 1).asks).toHaveLength(0);
+    expect(plan(ROUND_COOL_OFF_MS, false).asks).toHaveLength(0);
+    const asks = plan(ROUND_COOL_OFF_MS).asks;
+    expect(asks).toMatchObject([{ purpose: 'BOOTSTRAP', round: 2, retriesBootstrap: true }]);
+    expect(bootstrapQuestion(null, asks[0]!.round, asks[0]!.retriesBootstrap)).toBe(bootstrapQuestion(null, 1));
+  });
+
   it('asks the whole-economy question again only past its refresh', () => {
     const rounds = [round({ purpose: 'BOOTSTRAP', found: 5 })];
     const early = allocate({ snapshot: snapshotOf([], rounds, at(10 * DAY)), slots: 4, capitalDecomposed: new Set() });
