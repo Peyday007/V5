@@ -16,8 +16,10 @@ import { countDatabaseFailure } from '../server/db/infra.ts';
 import { databasePressure, ENTER_FAILURES, resetPressure, throttledDeferrals } from '../server/db/pressure.ts';
 import {
   DISPATCH_MAINTENANCE_PASS,
+  DISPATCH_TICK_ABANDON_MS,
   dispatchBackoffMs,
   dispatchTick,
+  dispatchTickIfIdle,
   isTransientTickFailure,
   startDispatcher,
   stopDispatcher,
@@ -155,4 +157,56 @@ describe("the dispatch tick's maintenance under database pressure", () => {
     await dispatchTick();
     expect(brainOnly.calls).toBe(2);
   }, 60_000);
+});
+
+describe('an abandoned tick that throws on an exhausted pool after the loop moved on', () => {
+  it('is still recorded, but holds no later tick off: only the tick holding the loop sets the backoff', async () => {
+    await freshProject();
+    const db = getDb();
+    const original = db.run.bind(db);
+    let supersedes = 0;
+    let rejectHung: ((error: Error) => void) | null = null;
+    // The first tick's core statement never answers until the test refuses it; every later tick's answers at once.
+    vi.spyOn(db, 'run').mockImplementation(((sql: string, params?: unknown[]) => {
+      if (SUPERSEDE.test(sql)) {
+        supersedes += 1;
+        if (supersedes === 1) return new Promise((_resolve, reject) => (rejectHung = reject));
+      }
+      return original(sql, params as never);
+    }) as typeof db.run);
+    const failedEvents = async () =>
+      Number((await db.all<{ n: number | string }>("SELECT COUNT(*) AS n FROM bin_events WHERE event_type = 'DISPATCH_TICK_FAILED'", []))[0]?.n ?? 0);
+    const waitFor = async (done: () => boolean | Promise<boolean>) => {
+      const deadline = performance.now() + 30_000;
+      while (!(await done()) && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    };
+
+    // The loop's clock moves only when the test moves it, so no timer wake can land between the steps below.
+    const interval = 5_000;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    startDispatcher(interval);
+    await vi.advanceTimersByTimeAsync(interval);
+    await waitFor(() => rejectHung !== null);
+    expect(supersedes).toBe(1);
+
+    // Past the hung bound the first tick is abandoned and the loop moves on to a later tick.
+    await vi.advanceTimersByTimeAsync(DISPATCH_TICK_ABANDON_MS + interval);
+    await waitFor(() => supersedes >= 2);
+    expect(supersedes).toBeGreaterThanOrEqual(2);
+    // Wait until the loop is idle again: the guarded pass runs only when no tick holds the loop, and then settles cleanly.
+    let ranIdle = false;
+    await waitFor(async () => (ranIdle = await dispatchTickIfIdle({})));
+    expect(ranIdle).toBe(true);
+
+    // Now the abandoned tick's statement is refused by an exhausted pool. Its failure is recorded as before.
+    rejectHung!(new Error(EXHAUSTED));
+    await waitFor(async () => (await failedEvents()) >= 1);
+    expect(await failedEvents()).toBe(1);
+
+    // And the loop's very next wake starts a tick, well inside the first backoff step: the late failure held nothing off.
+    const before = supersedes;
+    await vi.advanceTimersByTimeAsync(interval);
+    await waitFor(() => supersedes > before);
+    expect(supersedes).toBeGreaterThan(before);
+  }, 120_000);
 });

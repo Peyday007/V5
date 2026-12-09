@@ -1355,7 +1355,9 @@ export function startDispatcher(intervalMs = DISPATCH_TICK_MS): void {
         failed = true;
         const reason = error instanceof Error ? error.message : String(error);
         let backoffMs = 0;
-        if (isTransientTickFailure(reason)) {
+        // Only the tick holding the loop speaks for it, in failure as in success: an abandoned tick that throws late
+        // describes a pool the loop has since asked again, so it is recorded but holds no later tick off.
+        if (tick === current && isTransientTickFailure(reason)) {
           transientFailures += 1;
           backoffMs = dispatchBackoffMs(transientFailures);
           resumeAfter = Date.now() + backoffMs;
