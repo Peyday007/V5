@@ -1493,6 +1493,7 @@ export async function recordClaimInvalidationMet(id: string, note: string, at: s
     [at, note, id],
   );
   if (result.changes === 0) return null;
+  await touchSharedFindingForClaim(id);
   return getClaim(id);
 }
 
