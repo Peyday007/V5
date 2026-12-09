@@ -67,6 +67,7 @@ import {
 import type { SeparationTier } from '../research/independence.ts';
 import { getDb } from '../../db/database.ts';
 import type { RussellCandidate, RussellGoal, RussellMission, RussellVisibility } from '../../domain/types.ts';
+import { isDeepStrictEqual } from 'node:util';
 import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
 import { SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL, systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
@@ -240,7 +241,9 @@ async function systemCommercialLaunchAllowed(
       input.visibility !== 'SHARED' || input.conversationId || input.probeId) return false;
   const round = await industryRoundForCandidate(candidate.id);
   const envelope = systemCommercialRoundEnvelope(candidate, round);
-  return !!envelope && input.envelopeId === envelope && await isSystemCommercialDiscoveryGrant(input.projectId, grant.id);
+  const { candidateId: _candidateId, ...spec } = input;
+  return !!envelope && input.envelopeId === envelope && isDeepStrictEqual(spec, candidate.judgment['missionSpec']) &&
+    await isSystemCommercialDiscoveryGrant(input.projectId, grant.id);
 }
 
 /** A short, stable id for one specification, for use inside an idempotency key. */

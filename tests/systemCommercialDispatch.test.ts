@@ -10,6 +10,7 @@ import { runIndustryKernel } from '../server/services/industry/kernel.ts';
 import { provisionSystemCommercialDiscoveryAuthority } from '../server/services/industry/systemCommercialAuthority.ts';
 import { runOrchestration, startResearch } from '../server/services/research/orchestrator.ts';
 import { startPacket } from '../server/services/research/startPacket.ts';
+import { applyReviewDecisions } from '../server/services/research/review.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { launch, researchMissionSlots, type LaunchInput } from '../server/services/russell/launch.ts';
 import { judgeCandidate } from '../server/services/russell/planning.ts';
@@ -53,6 +54,8 @@ it('launches only owned standing work under the exact system grant and pauses wi
   const spec = candidate.judgment['missionSpec'] as Omit<LaunchInput, 'candidateId'>;
   expect(await launch({ ...spec, candidateId: unrelated.id })).toMatchObject({ ok: false });
   expect(await launch({ ...spec, candidateId, envelopeId: 'RUSSELL_CASH_DISCOVERY_V1' })).toMatchObject({ ok: false });
+  expect(await launch({ ...spec, candidateId, assignment: 'An altered assignment.' })).toMatchObject({ ok: false });
+  expect(await researchMissionSlots(projectId)).toMatchObject({ live: 0 });
   vi.stubEnv('BRAIN_GB2_STOP', '1');
   expect(await launch({ ...spec, candidateId })).toMatchObject({ ok: false });
   vi.stubEnv('BRAIN_GB2_STOP', undefined);
@@ -60,6 +63,8 @@ it('launches only owned standing work under the exact system grant and pauses wi
   expect(result).toMatchObject({ ok: true, mission: { state: 'RUNNING', goalId: provisioned.grantId } });
   const orchestrationId = result.mission!.orchestrationId!;
   expect(await getOrchestration(orchestrationId)).toMatchObject({ approvalEnvelopeId: spec.envelopeId, provider: 'WORKER' });
+  await expect(applyReviewDecisions(orchestrationId, { approve: true, autoApprove: true })).rejects.toThrow('Unknown research run');
+  expect(await getOrchestration(orchestrationId)).toMatchObject({ autoApprove: false });
   await expect(runOrchestration(orchestrationId)).rejects.toThrow('Unknown research run');
 });
 

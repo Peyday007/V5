@@ -327,7 +327,9 @@ researchRouter.get(
 researchRouter.post(
   '/research/:orchestrationId/review',
   handler(async (req) => {
-    const orchestrationId = (await requireOrchestration(pathId(req, 'orchestrationId'))).id;
+    const orchestration = await requireOrchestration(pathId(req, 'orchestrationId'));
+    if (orchestration.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw notFound(`No research run with id ${orchestration.id}.`);
+    const orchestrationId = orchestration.id;
     const body = bodyOf(req);
 
     const outcome = await applyReviewDecisions(orchestrationId, {
@@ -399,6 +401,7 @@ researchRouter.post(
   '/research/:orchestrationId/resume',
   handler(async (req) => {
     const orchestration = await requireOrchestration(pathId(req, 'orchestrationId'));
+    if (orchestration.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw notFound(`No research run with id ${orchestration.id}.`);
     const orchestrationId = orchestration.id;
     const refusal = resumeRefusal(orchestration);
     if (refusal) throw conflict(refusal);
