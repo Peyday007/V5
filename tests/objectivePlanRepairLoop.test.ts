@@ -13,6 +13,7 @@ import { insertIntent, listIntents } from '../server/repos/intents.ts';
 import { headerOf, nextIntentVersion } from '../server/domain/instructionFidelity.ts';
 import {
   advanceObjectivePlans,
+  laneObjectiveModel,
   OBJECTIVE_DEGRADED_RETRY_MS,
   OBJECTIVE_REPAIR_STALL_ROUNDS,
   parseStrategy,
@@ -508,4 +509,180 @@ describe('the repair loop', () => {
     expect(await advanceObjectivePlans(new Date(dueAt.getTime() + 3), options)).toMatchObject({ read: 1, goalId: nextRepair });
   }, 45_000);
 
+});
+
+describe('objective generation breadth across readings', () => {
+  const opts = { construction: false, sendNeeds: (async () => []) as never };
+  const next = new Date(now.getTime() + OBJECTIVE_DEGRADED_RETRY_MS);
+  const closedIntent = 'Produce a complete internal handbook within 120 days. All case facts follow and are authoritative. The team has two staff members available. The internal notes are already available.';
+
+  function generate(indices: number[], critiqueReply = '{"findings":[]}') {
+    const roles: ObjectiveRole[] = [];
+    const model: ObjectiveModel = async (role) => {
+      roles.push(role);
+      return role === 'STRATEGIST'
+        ? JSON.stringify({ strategies: indices.map((i) => {
+            const proposal = strategy(i, false);
+            if (i === 0) (proposal.steps as { days?: number }[])[0]!.days = undefined;
+            return proposal;
+          }) })
+        : critiqueReply;
+    };
+    return { model, roles };
+  }
+
+  it.each([true, false])('only carries unjudged generation candidates on the same inputs (%s)', async (sameInputs) => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1]);
+    const short = (await planObjective(id, { ...opts, now, model: first.model }))!.reading;
+    expect(short.verdict).toBe('DEGRADED');
+    expect(short.strategies).toHaveLength(2);
+    expect(short.critique).toEqual([]);
+    expect(first.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+    if (!sameInputs) await getDb().run('UPDATE workstreams SET outcome = ? WHERE id = ?', ['A handbook with a coverage appendix', id]);
+
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    if (sameInputs) {
+      expect(second.roles).toEqual(['STRATEGIST', 'CRITIC']);
+      expect(retry.decision.generationCarry).toEqual({ readingId: short.id, candidates: 2 });
+      expect(retry.decision.acrossReadings).toBeUndefined();
+      expect(retry.critique).toHaveLength(1);
+      expect(retry.strategies.map((j) => (j as { strategy: { mechanism: string } }).strategy.mechanism)).toEqual(MECHANISMS);
+      expect(retry.strategies[0]).toMatchObject({ strategy: { steps: [expect.objectContaining({ days: null }), expect.anything()] } });
+    } else {
+      expect(retry.verdict).toBe('DEGRADED');
+      expect(retry.decision.generationCarry).toBeUndefined();
+      expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+      expect(retry.critique).toEqual([]);
+    }
+  });
+
+  it('does not carry candidates when a linked source changes under the same ref', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const { linkWorkstream, supersedeLink } = await import('../server/repos/register.ts');
+    const source = { workstreamId: id, kind: 'PASSAGE', ref: 'psg_handbook_notes', relation: 'EVIDENCE', recordedBy: 'BRAIN' } as const;
+    const link = await linkWorkstream({ ...source, label: 'The operations notes contain an inventory' });
+    const short = (await planObjective(id, { ...opts, now, model: generate([0, 1]).model }))!.reading;
+    expect(short.verdict).toBe('DEGRADED');
+    expect(await supersedeLink(link.id, 'Corrected source label')).toBe(true);
+    await linkWorkstream({ ...source, label: 'The operations notes omit the inventory' });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+  });
+
+  it('does not carry candidates when the owner supplied no authoritative premise block', async () => {
+    const id = await goal('Produce a complete internal handbook within 120 days', 'An independently checked handbook');
+    await planObjective(id, { ...opts, now, model: generate([0, 1]).model });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+  });
+
+  it.each([true, false])('passes carried writer identities to the critic (source route reported: %s)', async (reported) => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1]);
+    const short = (await planObjective(id, { ...opts, now, model: (role, system, prompt, options) => {
+      options?.onRequested?.('configured-alias');
+      if (reported) options?.onServed?.('prior-writer');
+      return first.model(role, system, prompt, options);
+    } }))!.reading;
+    const second = generate([2, 3]);
+    const suppliedRoutes: unknown[] = [];
+    const retry = (await planObjective(id, { ...opts, now: next, model: (role, system, prompt, options) => {
+      if (role === 'STRATEGIST') options?.onServed?.('current-writer');
+      if (role === 'CRITIC') suppliedRoutes.push(options?.writerRoutes);
+      return second.model(role, system, prompt, options);
+    } }))!.reading;
+    expect(retry.decision.generationCarry).toMatchObject({ readingId: short.id, candidates: 2 });
+    const inherited = { labels: reported ? ['prior-writer'] : [], incomplete: !reported };
+    expect(retry.calls.carriedWriterRoutes).toEqual(inherited);
+    expect(suppliedRoutes).toEqual([{ labels: [...inherited.labels, 'current-writer'], incomplete: inherited.incomplete }]);
+  });
+
+  it('keeps carried model observations through a second shortfall and rejects an overlapping re-critique', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const writerModels = ['prior-model', 'conflicting-prior-model'];
+    let calls = 0;
+    const first = generate([0, 1, 2, 3]);
+    const short = (await planObjective(id, { ...opts, now, model: async (role, system, prompt, options) => {
+      options?.onServed?.('prior-writer');
+      if (++calls === 1) options?.onReportedModels?.(writerModels);
+      const reply = JSON.parse(await first.model(role, system, prompt, options));
+      reply.strategies[2].steps = [];
+      reply.strategies[3].steps = [];
+      return JSON.stringify(reply);
+    } }))!.reading;
+    expect(short.strategies).toHaveLength(2);
+    expect(first.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+
+    const second = generate([2, 2]);
+    const stillShort = (await planObjective(id, { ...opts, now: next, model: (role, system, prompt, options) => {
+      options?.onServed?.('second-writer');
+      return second.model(role, system, prompt, options);
+    } }))!.reading;
+    expect(stillShort.decision.generationCarry).toMatchObject({ readingId: short.id, candidates: 2 });
+    expect(stillShort.calls.carriedWriterRoutes).toEqual({ labels: ['prior-writer'], incomplete: false, reportedModels: writerModels });
+    expect(stillShort.strategies).toHaveLength(3);
+    expect(stillShort.critique).toEqual([]);
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+
+    let critiques = 0;
+    const model = laneObjectiveModel({
+      config: {
+        url: 'http://router.test/v1', key: null, models: ['current-writer', 'critic-alias'],
+        dailyBudget: 10, timeoutMs: 1000, alternateModel: 'alternate-critic',
+      },
+      completer: async (_config, route, _system, prompt, options) => {
+        options?.onServed?.(route);
+        if (options?.json) {
+          if (++critiques === 1) {
+            options.onReportedModels?.(['independent-model']);
+            return '{"findings":[{"strategy":"S1","kind":"OTHER","severity":"CRITICAL","detail":"no reviewer signs off the chapters","constraint":""}]}';
+          }
+          options.onReportedModels?.([route === 'critic-alias' ? writerModels[1]! : 'alternate-model']);
+          return '{"findings":[]}';
+        }
+        options?.onReportedModels?.(['current-model']);
+        const revising = /^- S1 \|/m.test(prompt);
+        return JSON.stringify({ strategies: revising ? [strategy(0, false, 'S1')] : [strategy(3, false)] });
+      },
+    })!;
+    const complete = (await planObjective(id, {
+      ...opts, now: new Date(next.getTime() + OBJECTIVE_DEGRADED_RETRY_MS), model,
+    }))!.reading;
+    expect(complete.decision.generationCarry).toMatchObject({ readingId: stillShort.id, candidates: 3 });
+    expect(complete.calls.carriedWriterRoutes).toEqual({
+      labels: ['prior-writer', 'second-writer'], incomplete: false, reportedModels: writerModels,
+    });
+    expect(complete.strategies.map((row) => (row as { strategy: { mechanism: string } }).strategy.mechanism)).toEqual(MECHANISMS);
+    const attempts = Array.isArray(complete.calls.attempts) ? complete.calls.attempts : [];
+    expect(attempts.map(({ role, requestedModel, outcome }) => ({ role, requestedModel, outcome }))).toEqual([
+      { role: 'STRATEGIST', requestedModel: 'current-writer', outcome: 'ANSWERED' },
+      { role: 'CRITIC', requestedModel: 'critic-alias', outcome: 'ANSWERED' },
+      { role: 'REVISER', requestedModel: 'current-writer', outcome: 'ANSWERED' },
+      { role: 'CRITIC', requestedModel: 'critic-alias', outcome: 'FAILED' },
+      { role: 'CRITIC', requestedModel: 'alternate-critic', outcome: 'ANSWERED' },
+    ]);
+    expect(attempts[3]).toMatchObject({ reportedModels: [writerModels[1]] });
+    expect(complete.critique).toHaveLength(2);
+    expect(s1(complete).status).toBe('SURVIVED');
+  });
+
+  it('does not carry proposals from a failed initial critique as a generation shortfall', async () => {
+    const id = await goal(closedIntent, 'An independently checked handbook');
+    const first = generate([0, 1, 2, 3], '');
+    const unjudged = (await planObjective(id, { ...opts, now, model: first.model }))!.reading;
+    expect(unjudged.decision.failedRound).toMatchObject({ stage: 'initial-critique' });
+    const second = generate([2, 3]);
+    const retry = (await planObjective(id, { ...opts, now: next, model: second.model }))!.reading;
+    expect(retry.verdict).toBe('DEGRADED');
+    expect(retry.decision.generationCarry).toBeUndefined();
+    expect(second.roles).toEqual(['STRATEGIST', 'STRATEGIST']);
+  });
 });
