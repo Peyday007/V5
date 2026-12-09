@@ -59,6 +59,8 @@ import { getDb } from '../../db/database.ts';
 import { nowIso } from '../../repos/util.ts';
 import { RESEARCH_WORK_CLASS } from './launch.ts';
 import type { ExistingClaim, RussellCandidate } from '../../domain/types.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
+import { SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL } from '../industry/standingDispatch.ts';
 
 
 export interface PlanObservations {
@@ -281,7 +283,7 @@ export async function askArchive(
  * and `QUEUED` forever behind a launch that can never happen, which is the
  * "waiting for something nobody can resolve" defect §22 recorded three times.
  */
-async function standingAuthority(projectId: string): Promise<{
+async function standingAuthority(projectId: string, systemProject: boolean): Promise<{
   ok: boolean;
   /** Names what is missing, in words a person can act on. Null when fine. */
   blockedBy: string | null;
@@ -292,6 +294,12 @@ async function standingAuthority(projectId: string): Promise<{
   const layerId = layers[0]?.id ?? null;
   if (!layerId) {
     return { ok: false, blockedBy: 'this project having a layer to file the work under', layerId: null, authorizedBy: null };
+  }
+  if (systemProject) {
+    const grant = await getActiveSystemCommercialDiscoveryGrant(projectId);
+    return grant
+      ? { ok: true, blockedBy: null, layerId, authorizedBy: grant.createdByUserId }
+      : { ok: false, blockedBy: SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL, layerId, authorizedBy: null };
   }
   const decision = await checkAuthority({ projectId, workClass: RESEARCH_WORK_CLASS });
   if (!decision.ok || !decision.goal) {
@@ -500,6 +508,7 @@ export async function judgeCandidate(
 
   const project = await getProject(candidate.projectId);
   if (!project) return outcome(false, 'the project this idea belongs to is gone');
+  const systemProject = await isSystemCommercialDiscoveryProject(project.id);
 
   const compiled = await compileMission({
     candidate,
@@ -507,6 +516,7 @@ export async function judgeCandidate(
     archive: { claimsConsidered: archive.claimsConsidered, contradicting: archive.contradicting },
   });
   if (!compiled.ok) {
+    if (systemProject && compiled.reason === SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL) return outcome(false, compiled.reason);
     /*
      * Refused, and recorded as refused rather than thrown away.
      *
@@ -540,7 +550,8 @@ export async function judgeCandidate(
     };
   }
 
-  const authority = await standingAuthority(candidate.projectId);
+  const authority = await standingAuthority(candidate.projectId, systemProject);
+  if (systemProject && authority.blockedBy === SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL) return outcome(false, authority.blockedBy);
 
   /*
    * Three inputs, and each supplies only what it can actually know.
@@ -582,13 +593,14 @@ export async function judgeCandidate(
    * would send the idea back for another look for ever. `loop.ts` has always
    * said Brain forces it false on that pass; until now it was false anyway.
    */
-  const cheapToReduce = !options.afterProbe && archive.unverified.length > 0;
+  const cheapToReduce = !systemProject && !options.afterProbe && archive.unverified.length > 0;
 
   const inputs: JudgmentInputs = {
     alreadyAnswered: false,
     supporting: archive.supporting,
     contradicting: archive.contradicting,
     cheapToReduce,
+    ...(systemProject ? { probeAllowed: false } : {}),
     blockedBy: authority.blockedBy ?? null,
   };
   const verdict = judge(inputs);
@@ -603,7 +615,8 @@ export async function judgeCandidate(
    * recompute and useful to read.
    */
   const launchable = verdict.state === 'QUEUED';
-  const spec = await missionSpecFor(candidate, compiled.mission);
+  const spec = await missionSpecFor(candidate, compiled.mission, systemProject);
+  if (systemProject && launchable && !spec) return outcome(false, SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
   const recorded = await recordJudgment({
     candidateId: candidate.id,
     state: verdict.state,
@@ -703,7 +716,7 @@ export async function specifyOverriddenCandidate(candidateId: string): Promise<b
     archive: { claimsConsidered: archive.claimsConsidered, contradicting: archive.contradicting },
   });
   if (!compiled.ok) return false;
-  const spec = await missionSpecFor(candidate, compiled.mission);
+  const spec = await missionSpecFor(candidate, compiled.mission, await isSystemCommercialDiscoveryProject(project.id));
   if (!spec) return false;
   return attachMissionSpec({ candidateId: candidate.id, spec });
 }
@@ -736,9 +749,10 @@ function outcome(ok: boolean, reason: string): JudgeOutcome {
 async function missionSpecFor(
   candidate: RussellCandidate,
   compiled: CompiledMission,
+  systemProject: boolean,
 ): Promise<Record<string, unknown> | null> {
   if (!candidate.projectId) return null;
-  const authority = await standingAuthority(candidate.projectId);
+  const authority = await standingAuthority(candidate.projectId, systemProject);
   if (!authority.ok || !authority.layerId) return null;
 
   const conversation = candidate.conversationId

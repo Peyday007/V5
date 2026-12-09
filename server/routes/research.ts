@@ -52,6 +52,7 @@ import { applyReviewDecisions, buildReview } from '../services/research/review.t
 import { progressSnapshot } from '../services/research/progress.ts';
 import { getConnection, listJobs } from '../repos/jobs.ts';
 import { ocrStatus } from '../services/documents/ocr.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import {
   badRequest,
   bodyOf,
@@ -229,6 +230,7 @@ researchRouter.post(
   '/layers/:layerId/research',
   handler(async (req) => {
     const layer = await requireLayer(pathId(req, 'layerId'));
+    if (layer.projectId === SYSTEM_COMMERCIAL_PROJECT_ID) throw notFound('No such layer.');
     const body = bodyOf(req);
     const assignment = requiredString(body['assignment'], 'assignment');
     const title = optionalString(body['title'], 'title');
