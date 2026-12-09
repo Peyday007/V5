@@ -2663,7 +2663,13 @@ async function tickOnce(owner: string): Promise<TickReport> {
     await runPass(report, 'industry-kernels', async () => {
       // Retry startup provisioning if storage was temporarily unavailable.
       industryPhase('GB2 initialization');
-      const gb2 = await provisionSystemCommercialDiscoveryAuthority();
+      const gb2 = await provisionSystemCommercialDiscoveryAuthority().catch((error: unknown) => {
+        report.passFailures.push({
+          pass: 'GB2 initialization',
+          error: (error instanceof Error ? error.message : String(error)).slice(0, 300),
+        });
+        return null;
+      });
       industryPhase('project list');
       // Leave time for the last in-flight project to settle before the hard guard.
       const yieldAt = performance.now() + industryLimit - Math.min(60_000, industryLimit / 2);
