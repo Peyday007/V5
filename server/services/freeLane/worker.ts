@@ -34,8 +34,10 @@ import { getDb } from '../../db/database.ts';
 import { CONNECTOR_SCOPES, type ClaimedWork, type Principal, type WorkItemRow } from '../../domain/types.ts';
 import { findingTakesQualifier, isStructuralFinding } from '../../domain/industry.ts';
 import { isBrainProject } from '../../domain/binPurpose.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
 import { createWorker, getWorkerByName, grantMembership, listMembershipsForPrincipal } from '../../repos/identity.ts';
 import { CLAIMABLE_SQL, claimWork, queueNow } from '../../repos/workQueue.ts';
+import { getMissionByOrchestration } from '../../repos/russellMissions.ts';
 import { completeUnleasedBin, getBin, recordBinEvent } from '../../repos/bins.ts';
 import { itemMeters, utf8Bytes, type ItemUsage } from './itemMeter.ts';
 import { evaluateContract } from '../bins/contracts.ts';
@@ -51,6 +53,7 @@ import { answeredBy, isRunpodSlot, runpodBreakerOpen, runpodCallWindow, runpodPa
 import type { SourceFetch } from '../sources/fetchForWorker.ts';
 import { readSourceSaved } from '../sources/snapshots.ts';
 import { redactCredentials } from '../effects/failureDetail.ts';
+import { isSystemCommercialDiscoveryGrant } from '../industry/systemCommercialAuthority.ts';
 
 /** The research work types the free lane answers, and the tool that answers each. */
 export const FREE_LANE_WORK_TYPES = [
@@ -1420,6 +1423,11 @@ export function citationFailure(claim: Record<string, unknown>, numbered: { url:
  */
 export async function discoverCandidates(query: string): Promise<string[]> {
   const [web, wiki] = await Promise.all([webSearch(query), wikipediaCandidates(query)]);
+  return [...web.slice(0, 6), ...wiki];
+}
+
+async function discoverKeylessCandidates(query: string): Promise<string[]> {
+  const [web, wiki] = await Promise.all([webSearch(query, { env: {} }), wikipediaCandidates(query)]);
   return [...web.slice(0, 6), ...wiki];
 }
 
@@ -3222,6 +3230,8 @@ export interface TakeInput {
   spillover?: boolean;
   /** How often the held lease is renewed while the item is worked. Tests shorten it. */
   heartbeatMs?: number;
+  /** Source-reader seams, for testing the system discovery lane without going on the network. */
+  systemCommercialIo?: Pick<TakeInput, 'fetchSource' | 'search'>;
 }
 
 /**
@@ -3641,6 +3651,23 @@ export async function takeOne(input: TakeInput): Promise<{ claimed: ClaimedWork 
   }
 }
 
+/** Use the existing free switchboard, including its separate checker when configured. */
+export function systemCommercialFreeLaneRoute(config: LaneConfig, model: string): string | null {
+  if (config.runpod && config.url === config.runpod.url) return null;
+  const route = isRunpodSlot(model) ? config.alternateModel ?? config.fallbackModel : model;
+  if (!route || isRunpodSlot(route)) return null;
+  return config.models.includes(route) || route === config.alternateModel || route === config.fallbackModel ? route : null;
+}
+
+async function systemCommercialWorkGrant(orchestrationId: string | null): Promise<string | null> {
+  if (!orchestrationId) return null;
+  const mission = await getMissionByOrchestration(orchestrationId);
+  if (!mission || mission.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return null;
+  return await isSystemCommercialDiscoveryGrant(SYSTEM_COMMERCIAL_PROJECT_ID, mission.goalId) ? mission.goalId : null;
+}
+
+const SYSTEM_COMMERCIAL_WORK_STOPPED = 'System commercial discovery authority ended before the next provider action.';
+
 async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promise<{ claimed: ClaimedWork | null; ok: boolean; ms: number }> {
   const { workers, worker, index, config } = input;
   // Shutting down: a lease taken now would only be stranded (`returnInFlightLeases`).
@@ -3654,6 +3681,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   // Per admitted item: what produced it (fragment, packet), where a check is asked, and its producers' models.
   const lineage = new Map<string, { fragmentId: string | null; orchestrationId: string | null }>();
   const routes = new Map<string, string>();
+  const systemCommercialGrants = new Map<string, string>();
   const producersOf = new Map<string, ReadonlySet<string>>();
   const unfit = await unfitNow(workers.map((w) => w.model), Date.now(), config.fallbackModel ?? null);
   const scopes = projectIds.map((projectId) => ({ projectId, scopes: [...CONNECTOR_SCOPES] }));
@@ -3671,8 +3699,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
      * again by the next free slot. The place is reserved here, before any
      * await, so concurrent claims cannot all pass one reading.
      */
+    const systemCommercial = item.project_id === SYSTEM_COMMERCIAL_PROJECT_ID;
+    const defaultRoute = systemCommercial ? systemCommercialFreeLaneRoute(config, worker.model) : worker.model;
+    if (!defaultRoute) return { ok: false, reason: 'no authorized free model route for system commercial discovery' };
     if (item.work_type === 'RESEARCH_FRAGMENT' && !fragmentSlot.held) {
-      if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom())) return { ok: false, reason: SEARCH_CANNOT_FEED };
+      if (!fragmentAdmissible(fragmentsInFlight, fragmentSearchRoom(systemCommercial ? {} : undefined))) return { ok: false, reason: SEARCH_CANNOT_FEED };
       fragmentSlot.held = true;
       fragmentsInFlight += 1;
     }
@@ -3720,6 +3751,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
       }
     }
     if (!(await freeLaneAdmits(item))) return { ok: false, reason: 'not free-lane work' };
+    let route = defaultRoute;
     // A check is answered by a model that did not produce what it checks — the model that answers, not the slot's label.
     if (config.models.length >= 2 && checkingRole(item)) {
       const producers = await producerModels(item, config);
@@ -3730,27 +3762,35 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
        * own model is the producer. Routing that check to the GPU, when the GPU itself answers, keeps both the
        * principal and the model different from the producer's; without it the check waited for a routine.
        */
-      const alternate =
-        config.alternateModel ??
-        config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
-        null;
+      const alternate = systemCommercial
+        ? [config.alternateModel, ...config.models.map((model) => systemCommercialFreeLaneRoute(config, model))]
+          .find((model): model is string => Boolean(model && !isRunpodSlot(model) && model !== defaultRoute && !producers?.has(model))) ?? null
+        : config.alternateModel ??
+          config.models.find((m) => m !== worker.model && !!producers && !producers.has(servedRoute(config, m).model)) ??
+          null;
       const decided = checkingRoute({
-        slot: worker.model,
-        served: servedRoute(config, worker.model).model,
+        slot: defaultRoute,
+        served: systemCommercial ? defaultRoute : servedRoute(config, worker.model).model,
         producers,
         alternate,
         alternateHeld: alternate !== null && routeHold(alternate) !== null,
       });
       if ('held' in decided) return { ok: false, reason: decided.held };
-      if (decided.route !== worker.model) routes.set(item.id, decided.route);
-      else routes.delete(item.id);
+      route = decided.route;
       if (producers) producersOf.set(item.id, producers);
     }
+    if (route !== worker.model) routes.set(item.id, route);
+    else routes.delete(item.id);
     lineage.set(item.id, { fragmentId: item.fragment_id ?? null, orchestrationId: item.orchestration_id ?? null });
     const owner = await owningBin(item);
     if (owner) owners.set(item.id, owner.binId);
     session = sessionFor(worker, item);
     const admitted = await auditAdmission({ workerId: worker.workerId, routineId: null, accountId: null, sessionRef: session })(item);
+    if (admitted.ok && systemCommercial) {
+      const grantId = await systemCommercialWorkGrant(item.orchestration_id);
+      if (!grantId) return { ok: false, reason: SYSTEM_COMMERCIAL_WORK_STOPPED };
+      systemCommercialGrants.set(item.id, grantId);
+    }
     // Only an item that passed every filter spends a held route's re-probe slot.
     if (admitted.ok) {
       takeRouteProbe(worker.model);
@@ -3762,6 +3802,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     let declined = 0;
     const claimed = await claimWork({
       workerId: worker.workerId,
+      systemCommercialFreeLane: true,
       scopes,
       workTypes: [...types],
       orchestrationId,
@@ -3821,9 +3862,39 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
   const usage = itemMeters.open(meterKey);
   const route = routes.get(one.workItemId) ?? worker.model;
   const producers = producersOf.get(one.workItemId) ?? null;
+  const systemCommercial = one.projectId === SYSTEM_COMMERCIAL_PROJECT_ID;
+  const systemGrant = systemCommercialGrants.get(one.workItemId);
+  let systemStopped = false;
+  const checkSystemGrant = async () => {
+    if (!systemGrant || !(await isSystemCommercialDiscoveryGrant(one!.projectId, systemGrant))) {
+      systemStopped = true;
+      throw new Error(SYSTEM_COMMERCIAL_WORK_STOPPED);
+    }
+  };
+  const sourceIo = input.systemCommercialIo ?? {
+    fetchSource: (url: string) => readSourceSaved(url, {
+      caller: 'free-lane-system-commercial', deps: { browser: null, firecrawl: null, search: null, discover: null },
+    }),
+    search: discoverKeylessCandidates,
+  };
+  const providerIo = systemCommercial ? {
+    completer: (async (_config, model, system, prompt, options) => {
+      await checkSystemGrant();
+      if (systemCommercialFreeLaneRoute(config, model) !== model) throw new Error('System commercial discovery requires a free model route.');
+      return input.completer({ ...config, runpod: null, fallbackModel: null }, model, system, prompt, options);
+    }) as Completer,
+    fetchSource: async (url: string) => {
+      await checkSystemGrant();
+      return sourceIo.fetchSource(url);
+    },
+    search: async (query: string) => {
+      await checkSystemGrant();
+      return sourceIo.search(query);
+    },
+  } : { completer: input.completer, fetchSource: input.fetchSource, search: input.search };
   // Who actually answered each call, for the item's row; a producer answering a check voids that answer.
   const servedBy = new Set<string>();
-  const io = meteredIo(usage, { completer: input.completer, fetchSource: input.fetchSource, search: input.search }, (model) => {
+  const io = meteredIo(usage, providerIo, (model) => {
     servedBy.add(model);
     if (producers?.has(model)) throw new Error(`independence lost: answered by ${model}, a model that produced what this checks`);
   });
@@ -3877,6 +3948,11 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     itemMeters.close(meterKey);
     return { claimed: one, ok: false, ms: Date.now() - started };
   }
+  if (systemStopped && !held.touched) {
+    await handBack(held, SYSTEM_COMMERCIAL_WORK_STOPPED);
+    itemMeters.close(meterKey);
+    return { claimed: one, ok: false, ms: Date.now() - started };
+  }
   ctx.held = undefined;
   /*
    * A verification the model answered in words, and answered again in words when
@@ -3894,7 +3970,7 @@ async function takeOneWith(input: TakeInput, fragmentSlot: FragmentSlot): Promis
     why: ctx.why,
     workType: one.workType,
     touched: held.touched,
-    webSearchRefusing: webSearchRefusing(),
+    webSearchRefusing: webSearchRefusing(systemCommercial ? {} : undefined),
     searchStarved: ctx.searchStarved === true,
   });
   if (answeredWithoutJson) {
