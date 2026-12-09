@@ -1290,6 +1290,11 @@ async function tickOnce(owner: string): Promise<TickReport> {
   };
 
   try {
+    // Only already-eligible relief beside a fenced TARGETED pass can use the
+    // fresh cycle claim here. The ordinary admission stays after goal work.
+    const earlyObjectiveRelief = Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS
+      && startGoalPlans(report, undefined, 'RELIEF_ONLY');
+
     /*
      * 0. Make what the Brain has validated available to the rest of the Brain.
      *
@@ -1738,10 +1743,14 @@ async function tickOnce(owner: string): Promise<TickReport> {
      * and the release's after-restart verification answered too slowly to finish.
      * The cadence is read from rows, so nothing is lost by starting a few minutes late.
      */
-    if (Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) startGoalPlans(report);
-    else {
-      goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
-      (report.deferred ??= []).push('goal-plans (boot grace)');
+    if (earlyObjectiveRelief) {
+      recordGoalPlanningFailures(report);
+    } else {
+      if (Date.now() - PROCESS_STARTED_MS >= GOAL_PLANS_BOOT_GRACE_MS) startGoalPlans(report);
+      else {
+        goalPlanningRuntime.checkpoint = { at: new Date().toISOString(), decision: 'BOOT_GRACE' };
+        (report.deferred ??= []).push('goal-plans (boot grace)');
+      }
     }
 
     /*
@@ -4270,10 +4279,7 @@ export function createGoalPlanningPass(
 
 const runGoalPlanningPass = createGoalPlanningPass();
 
-export function startGoalPlans(
-  report: Pick<TickReport, 'passFailures' | 'deferred'>,
-  run: (options: GoalPlanningOptions) => Promise<unknown> = runGoalPlanningPass,
-): void {
+function recordGoalPlanningFailures(report: Pick<TickReport, 'passFailures'>): void {
   if (goalPlansFailure) {
     report.passFailures.push({ pass: 'goal-plans', error: goalPlansFailure });
     goalPlansFailure = null;
@@ -4282,36 +4288,47 @@ export function startGoalPlans(
     report.passFailures.push({ pass: 'goal-plans-objective-relief', error: objectiveReliefFailure });
     objectiveReliefFailure = null;
   }
+}
+
+export function startGoalPlans(
+  report: Pick<TickReport, 'passFailures' | 'deferred'>,
+  run: (options: GoalPlanningOptions) => Promise<unknown> = runGoalPlanningPass,
+  mode?: 'RELIEF_ONLY',
+): boolean {
   const now = new Date();
   const at = now.toISOString();
   const { pass: previous, lane } = goalPlanningRuntime;
-  if (goalPlansInFlight || (previous?.objectiveRelief && !previous.objectiveRelief.settledAt)) {
+  const busy = goalPlansInFlight || (previous?.objectiveRelief && !previous.objectiveRelief.settledAt);
+  const relief = previous?.guardEndedWithWorkInFlight && !previous.workSettledAt && lane?.name === 'TARGETED' ? previous : null;
+  if (mode === 'RELIEF_ONLY' && (busy || !relief)) return false;
+  if (mode !== 'RELIEF_ONLY') recordGoalPlanningFailures(report);
+  if (busy) {
     goalPlanningRuntime.checkpoint = { at, decision: 'BUSY' };
-    return;
+    return false;
   }
-  if (previous?.guardEndedWithWorkInFlight && !previous.workSettledAt && lane?.name === 'TARGETED') {
-    const settledAt = previous.objectiveRelief?.settledAt;
+  if (relief) {
+    const settledAt = relief.objectiveRelief?.settledAt;
     const coolingDown = settledAt && now.getTime() - Date.parse(settledAt) < SHEDDING_THROTTLE_INTERVAL_MS;
     if (coolingDown || databasePressure(now.getTime()).state !== 'NORMAL') {
-      goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
-      return;
+      if (mode !== 'RELIEF_ONLY') goalPlanningRuntime.checkpoint = { at, decision: 'BLOCKED' };
+      return false;
     }
     // The timeout still fences the targeted work. A healthy tick can admit one
     // ordinary objective turn after the last one settles and the cooldown passes.
     // The first relief also retires the original deferred objective turn.
-    const relief: NonNullable<typeof previous.objectiveRelief> = { startedAt: at, settledAt: null };
+    const turn: NonNullable<typeof relief.objectiveRelief> = { startedAt: at, settledAt: null };
     const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
     objectiveReliefGuard = runPass(own, 'goal-plans-objective-relief', async () => {
-      previous.objectiveRelief = relief;
+      relief.objectiveRelief = turn;
       try {
         await run({ objectiveRelief: true });
       } finally {
-        relief.settledAt = new Date().toISOString();
+        turn.settledAt = new Date().toISOString();
       }
     }, Math.max(passLimitMs(), GOAL_PLANS_PASS_LIMIT_MS)).then(() => {
       objectiveReliefFailure = own.passFailures[0]?.error ?? null;
     }).finally(() => { objectiveReliefGuard = null; });
-    return;
+    return relief.objectiveRelief === turn;
   }
   /*
    * Under SHEDDING the planning pass is throttled rather than shed (§63): one
@@ -4324,7 +4341,7 @@ export function startGoalPlans(
   if (decision === 'DEFERRED') {
     goalPlanningRuntime.checkpoint = { at, decision: 'THROTTLED' };
     (report.deferred ??= []).push('goal-plans (throttled)');
-    return;
+    return false;
   }
   const options = decision === 'THROTTLED' ? { maxReads: 1 } : {};
   const own: Pick<TickReport, 'passFailures' | 'deferred'> = { passFailures: [], deferred: [] };
@@ -4357,6 +4374,7 @@ export function startGoalPlans(
     .finally(() => {
       goalPlansInFlight = null;
     });
+  return false;
 }
 
 /** Tests, and a clean stop: the goal-plan pass this process started, settled. */
