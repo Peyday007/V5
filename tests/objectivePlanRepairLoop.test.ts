@@ -314,6 +314,29 @@ describe('the repair loop', () => {
     expect(s1(reading).status).toBe('SURVIVED');
   });
 
+  it('retains the last checked repair for each candidate when the next revision does not parse', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const { model, calls } = lane({
+      revise: (round) => round === 2 ? 'late' : round === 3 ? 'garbage' : 'fixed',
+      critic: (round) => round === 1 ? [{
+        strategy: 'S2',
+        kind: 'OTHER',
+        severity: 'CRITICAL',
+        detail: 'no reviewer signs off the chapters',
+      }] : [],
+    });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions).toHaveLength(3);
+    expect(iterationsOf(reading)[2]).toMatchObject({ revised: [], unparsed: ['S1', 'S2'], fixed: [], introduced: [] });
+    const [, first, second] = revisions[2]!.prompt.split(/^- S\d+ \| /m);
+    expect(first).toContain('No parseable revision for key S1 in the preceding round');
+    expect(first).toMatch(/Prior repair changed deterministic checks: no longer failed \[MISSING_DEPENDENCY\].*newly failed \[INFEASIBLE_TIMING\]/);
+    expect(second).toContain('No parseable revision for key S2 in the preceding round');
+    expect(second).not.toContain('Prior repair changed deterministic checks');
+    expect(s1(reading).status).toBe('SURVIVED');
+  });
+
   it('stops after two rounds that fix nothing, and rejects on the confirmed defect', async () => {
     const id = await goal('Write the operations handbook for our team within 90 days', 'A handbook the team uses');
     const { model, calls } = lane({ revise: () => 'broken' });
