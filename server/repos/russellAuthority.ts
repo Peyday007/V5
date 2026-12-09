@@ -141,8 +141,8 @@ export async function createGoal(input: {
   workPolicy?: WorkPolicy;
   startsAt?: string;
   expiresAt?: string | null;
-}): Promise<RussellGoal> {
-  const id = newId('rgl');
+}, fixedId?: string): Promise<RussellGoal> {
+  const id = fixedId ?? newId('rgl');
   const at = authorityNow();
   const prohibitions = [...new Set([...ALWAYS_PROHIBITED, ...(input.prohibitions ?? [])])];
   await getDb().run(
