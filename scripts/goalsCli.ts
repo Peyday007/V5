@@ -59,7 +59,7 @@ import { listProjects } from '../server/repos/projects.ts';
 import { WORKSTREAM_PURPOSES, type LinkKind, type WorkstreamPurpose } from '../server/domain/register.ts';
 import { GOAL_COMMITMENTS, type GoalCommitment } from '../server/domain/goals.ts';
 import { epistemicStatusOf } from '../server/domain/researchIntegrity.ts';
-import type { ResearchClaim } from '../server/domain/types.ts';
+import type { IndustryRound, ResearchClaim } from '../server/domain/types.ts';
 import { assembleGoals, type GoalView } from '../server/services/goals/model.ts';
 import { briefFrom } from '../server/services/goals/briefing.ts';
 import { unfiledWork } from '../server/services/register/unfiled.ts';
@@ -1220,7 +1220,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   const { cashEventsOfKindInProject, listCashEventsFor } = await import('../server/repos/cashMode.ts');
   const { listGoals } = await import('../server/repos/russellAuthority.ts');
   const { missionsForRounds } = await import('../server/services/russell/roundMissions.ts');
-  const { roundGaps } = await import('../server/services/research/goalContinuation.ts');
+  const { ROUND_GAPS_READ_LIMIT, roundGaps } = await import('../server/services/research/goalContinuation.ts');
   const { standingWorldGrant } = await import('../server/services/industry/kernel.ts');
   const { openingSourceKey } = await import('../server/services/cash/duplicates.ts');
   const { marketCodeIn } = await import('../server/domain/commercialKnowledge.ts');
@@ -1242,7 +1242,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     mechanisms: new Map<string, number>(),
   };
   const subjects = { asked: 0, deepened: 0 };
-  const gapSubjects: { candidateId: string; nextCandidateId: string | null }[] = [];
+  const gapSubjects: { candidateId: string; nextCandidateId: string | null; harvestedAt: string }[] = [];
   let openings = 0;
   let verified = 0;
   const verifiedFields = new Map<string, number>();
@@ -1290,27 +1290,32 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
     }
 
     // X3: subjects asked in the window, and how many reached a second round of one question.
-    const questions = new Map<string, { rounds: { round: number; candidateId: string; state: string; at: string; harvestedAt: string | null }[]; asked: boolean }>();
-    const subjectKey = new Map<string, string>();
-    const note = (subject: string, question: string, round: { round: number; candidateId: string; state: string; openedAt: string; harvestedAt: string | null }) => {
-      const entry = questions.get(question) ?? { rounds: [], asked: false };
-      entry.rounds.push({ round: round.round, candidateId: round.candidateId, state: round.state, at: round.openedAt, harvestedAt: round.harvestedAt });
-      if (inWindow(round.openedAt)) entry.asked = true;
+    type DiscoveryRound = Pick<IndustryRound, 'round' | 'candidateId' | 'state' | 'openedAt' | 'harvestedAt'>;
+    const questions = new Map<string, { subject: string; rounds: DiscoveryRound[] }>();
+    const note = (subject: string, question: string, round: DiscoveryRound) => {
+      const entry = questions.get(question) ?? { subject, rounds: [] };
+      entry.rounds.push(round);
       questions.set(question, entry);
-      subjectKey.set(question, subject);
     };
-    for (const round of kernelRounds) if (round.purpose === 'SCAN' && round.nodeId && round.bucketId) note(`n:${round.nodeId}`, `n:${round.nodeId}|${round.bucketId}`, round);
+    for (const round of kernelRounds) {
+      if (round.purpose !== 'SCAN' || !round.nodeId || !round.bucketId) continue;
+      note(`n:${round.nodeId}`, JSON.stringify([round.purpose, round.nodeId, round.bucketId, round.opportunityId]), round);
+    }
     for (const round of lensRounds) note(`b:${round.bucketId}`, `b:${round.bucketId}`, round);
     const askedSubjects = new Map<string, boolean>();
-    for (const [question, entry] of questions) {
-      if (!entry.asked) continue;
-      const subject = subjectKey.get(question)!;
-      askedSubjects.set(subject, (askedSubjects.get(subject) ?? false) || entry.rounds.some((one) => one.round >= 2));
-      // A gap round settled in the window, and the next asking of the same question, if any.
-      for (const one of entry.rounds) {
-        if (one.state !== 'HARVESTED' || !inWindow(one.harvestedAt)) continue;
-        const next = entry.rounds.find((other) => other.round === one.round + 1);
-        gapSubjects.push({ candidateId: one.candidateId, nextCandidateId: next?.candidateId ?? null });
+    for (const { subject, rounds } of questions.values()) {
+      const opened = rounds.filter((one) => inWindow(one.openedAt));
+      if (opened.length > 0) {
+        askedSubjects.set(subject, (askedSubjects.get(subject) ?? false) || opened.some((one) => one.round >= 2));
+      }
+      // Gap coverage follows settlement time, including rounds asked before the window.
+      const byRound = new Map(rounds.map((one) => [one.round, one]));
+      for (const one of rounds) {
+        const harvestedAt = one.harvestedAt;
+        if (one.state !== 'HARVESTED' || !harvestedAt || !inWindow(harvestedAt)) continue;
+        const next = byRound.get(one.round + 1);
+        const nextCandidateId = next && next.openedAt >= harvestedAt && next.openedAt <= readAt ? next.candidateId : null;
+        gapSubjects.push({ candidateId: one.candidateId, nextCandidateId, harvestedAt });
       }
     }
     subjects.asked += askedSubjects.size;
@@ -1424,7 +1429,13 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
   }
 
   // X3's carried share: the gap rounds, and whether the next asking's question carried them.
-  const gaps = await roundGaps(gapSubjects.map((one) => one.candidateId));
+  gapSubjects.sort((a, b) => b.harvestedAt.localeCompare(a.harvestedAt) || a.candidateId.localeCompare(b.candidateId));
+  const eligibleGapCandidates = [...new Set(gapSubjects.map((one) => one.candidateId))];
+  const gapCandidates = eligibleGapCandidates.slice(0, ROUND_GAPS_READ_LIMIT);
+  const gaps = await roundGaps(gapCandidates);
+  const gapSample = gapCandidates.length < eligibleGapCandidates.length
+    ? `; gap evidence checked for ${gapCandidates.length} of ${eligibleGapCandidates.length} candidates, newest settlements first`
+    : '';
   let gapRounds = 0;
   let carried = 0;
   for (const one of gapSubjects) {
@@ -1457,7 +1468,7 @@ export async function inventoryLines(input: { days?: number; now?: Date } = {}):
       `${observedBreadth(standingBreadth.roots, standing.sourcedScanOpenings, 'mapped subject root')}; ` +
       `${observedBreadth(standingBreadth.markets, standing.sourcedScanOpenings, 'named market')}; ` +
       observedBreadth(standingBreadth.mechanisms, standing.sourcedScanOpenings, 'mechanism type'),
-    `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})`,
+    `X3 deepening: ${subjects.deepened} of ${subjects.asked} subject(s) asked had a round 2 or later opened (${pct(subjects.deepened, subjects.asked)}); ${standing.followupsHarvested} standing follow-up scan(s) harvested in the window, ${standing.followupsWithOpenings} yielding an opening; ${carried} of ${gapRounds} gap round(s) had their gaps carried (${pct(carried, gapRounds)})${gapSample}`,
     `X4 verification: ${verified} of ${openings} opening(s) have current direct sourced evidence for payer, price and fulfiller (${pct(verified, openings)}); evidence by field [${VERIFIED_FIELDS.map((field) => `${field} ${verifiedFields.get(field) ?? 0}/${openings}`).join(', ')}]; contradictions opened ${opened}, resolved ${resolved}`,
     `X5 duplicates: ${dup.created} created, ${dup.caught} caught (${pct(dup.caught, dup.created)}); ${dup.marked} marked as duplicates in the window`,
     `X6 pricing: ${priced.totals} opening(s) priced from a total or census figure; ${priced.costOverPrice} with cost at or above price`,
