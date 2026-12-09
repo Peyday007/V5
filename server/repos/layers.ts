@@ -37,7 +37,10 @@ export interface CreateLayerInput {
   parkedNote?: string | null;
 }
 
-export async function createLayer(input: CreateLayerInput, options?: { reuseSameSlug?: boolean }): Promise<Layer> {
+export async function createLayer(
+  input: CreateLayerInput,
+  { reuseSameSlug = false }: { reuseSameSlug?: boolean } = {},
+): Promise<Layer> {
   const db = getDb();
   const ts = nowIso();
   const id = newId('lyr');
@@ -46,12 +49,12 @@ export async function createLayer(input: CreateLayerInput, options?: { reuseSame
     `INSERT INTO layers (id, project_id, slug, name, order_index, status, status_source,
        current_wave, expected_versions, parked, parked_note, notes, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, 'NOT_STARTED', 'DERIVED', ?, ?, ?, ?, ?, ?, ?)
-     ${options?.reuseSameSlug ? 'ON CONFLICT (project_id, slug) DO NOTHING' : ''}`,
+     ${reuseSameSlug ? 'ON CONFLICT (project_id, slug) DO NOTHING' : ''}`,
     [id, input.projectId, slug, input.name, input.orderIndex,
       input.currentWave ?? 1, toJson(input.expectedVersions ?? []), fromBool(input.parked),
       input.parkedNote ?? null, input.notes ?? null, ts, ts],
   );
-  if (options?.reuseSameSlug && inserted.changes === 0) {
+  if (reuseSameSlug && inserted.changes === 0) {
     const existing = await getLayerBySlug(input.projectId, slug);
     if (existing) return existing;
     throw new Error('The existing layer disappeared during creation.');

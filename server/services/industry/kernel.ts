@@ -407,13 +407,14 @@ export async function runIndustryKernel(projectId: string, onPhase?: (phase: str
   // A new neutral project may have been provisioned without any document layers.
   // Only the current authenticated neutral grant permits provisioning the empty
   // filing layer. The kernel also recovers a grant recorded before this build.
-  if (!mode && authority.neutralBootstrapGrantId && counts.nodes === 0 && (await listLayers(projectId)).length === 0) {
+  const { neutralBootstrapGrantId } = authority;
+  if (!mode && neutralBootstrapGrantId && counts.nodes === 0 && (await listLayers(projectId)).length === 0) {
     onPhase?.('standing filing layer');
     // Do not use a grant snapshot taken before the filing-layer read. If the
     // grant changed, defer to the next tick instead of opening work under it.
     const currentMode = await getCashMode(projectId);
     const current = await kernelAuthority(projectId, { mode: currentMode });
-    if (currentMode || current.neutralBootstrapGrantId !== authority.neutralBootstrapGrantId) {
+    if (currentMode || current.neutralBootstrapGrantId !== neutralBootstrapGrantId) {
       return { ...EMPTY, absorbed, ...counts, failures, backfilled, payersMapped, libraryStored, harvested };
     }
     await createLayer({ projectId, name: 'Commercial knowledge', orderIndex: 0 }, { reuseSameSlug: true });

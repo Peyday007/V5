@@ -141,8 +141,21 @@ async function resumeNeutralFilingPark(row: NeutralFilingPark): Promise<ResumedA
     const scope = await standingCommercialScope(row.project_id, await listGoals(row.project_id), grant);
     if (!scope.neutralAuthorized) return null;
 
-    const resumed = await resumeRow(row, { roundId: row.round_id, grantId: grant.id });
-    if (!resumed) return null;
+    const at = nowIso();
+    const moved = await getDb().run(
+      `UPDATE russell_candidates
+          SET state = 'CAPTURED', priority = NULL, ordinal = NULL, reason = NULL, updated_at = ?
+        WHERE id = ? AND state = 'PARKED' AND priority = 'PARKED'
+          AND judgment = ? AND override_user_id IS NULL
+          AND EXISTS (SELECT 1 FROM industry_rounds r WHERE r.id = ? AND r.candidate_id = russell_candidates.id AND r.state = 'OPEN')
+          AND NOT EXISTS (SELECT 1 FROM russell_missions m WHERE m.candidate_id = russell_candidates.id)
+          AND NOT EXISTS (SELECT 1 FROM cash_modes cm WHERE cm.project_id = russell_candidates.project_id)
+          AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = russell_candidates.project_id)
+          AND EXISTS (SELECT 1 FROM russell_goals g WHERE g.id = ? AND g.project_id = russell_candidates.project_id
+                        AND g.state = 'ACTIVE' AND g.starts_at <= ? AND (g.expires_at IS NULL OR g.expires_at > ?))`,
+      [at, row.id, row.judgment, row.round_id, grant.id, at, at],
+    );
+    if (moved.changes !== 1) return null;
     await recordCashEvent({
       projectId: row.project_id,
       kind: 'RUSSELL_AUTHORITY_PARK_RESUMED',
@@ -150,31 +163,24 @@ async function resumeNeutralFilingPark(row: NeutralFilingPark): Promise<ResumedA
       summary: 'The neutral commercial bootstrap can now be judged with a filing layer.',
       detail: { candidateId: row.id, previousReason: row.reason, roundId: row.round_id, goalId: grant.id },
     });
-    return resumed;
+    return { candidateId: row.id, projectId: row.project_id, previousReason: row.reason };
   });
 }
 
 /**
- * The guarded transition, shared by every caller in this module.
+ * The guarded transition for ordinary authority and objective parks.
  *
  * One `UPDATE` naming the exact state it moves from, so two callers racing on
  * the same row produce exactly one change — the loser's `changes` reads 0 and
  * it is an ordinary outcome, not an error.
  */
-async function resumeRow(row: ParkedCandidateRow, neutral?: { roundId: string; grantId: string }): Promise<ResumedAuthorityCandidate | null> {
+async function resumeRow(row: ParkedCandidateRow): Promise<ResumedAuthorityCandidate | null> {
   const at = nowIso();
   const moved = await getDb().run(
     `UPDATE russell_candidates
         SET state = 'CAPTURED', priority = NULL, ordinal = NULL, reason = NULL, updated_at = ?
-      WHERE id = ? AND state = 'PARKED' AND priority = 'PARKED'
-        ${neutral ? `AND judgment = ? AND override_user_id IS NULL
-          AND EXISTS (SELECT 1 FROM industry_rounds r WHERE r.id = ? AND r.candidate_id = russell_candidates.id AND r.state = 'OPEN')
-          AND NOT EXISTS (SELECT 1 FROM russell_missions m WHERE m.candidate_id = russell_candidates.id)
-          AND NOT EXISTS (SELECT 1 FROM cash_modes cm WHERE cm.project_id = russell_candidates.project_id)
-          AND EXISTS (SELECT 1 FROM layers l WHERE l.project_id = russell_candidates.project_id)
-          AND EXISTS (SELECT 1 FROM russell_goals g WHERE g.id = ? AND g.project_id = russell_candidates.project_id
-                        AND g.state = 'ACTIVE' AND g.starts_at <= ? AND (g.expires_at IS NULL OR g.expires_at > ?))` : ''}`,
-    neutral ? [at, row.id, row.judgment, neutral.roundId, neutral.grantId, at, at] : [at, row.id],
+      WHERE id = ? AND state = 'PARKED' AND priority = 'PARKED'`,
+    [at, row.id],
   );
   if (moved.changes !== 1) return null;
   return { candidateId: row.id, projectId: row.project_id, previousReason: row.reason };
