@@ -502,7 +502,7 @@ export interface ArchiveRead {
   marker: string;
 }
 
-const archiveScope = new AsyncLocalStorage<Map<string, Promise<ArchiveRead>>>();
+const archiveScope = new AsyncLocalStorage<{ readings: Map<string, Promise<ArchiveRead>> | null }>();
 let archiveReads = 0;
 
 /** How many times the archive was actually read (not served from a memo). */
@@ -521,12 +521,21 @@ export function resetArchiveReadCount(): void {
  *
  * The durable Russell tick is the scope. A check outside any scope reads the
  * archive afresh, which is the old behaviour and never less safe. Inside a
- * scope a write that lands mid-tick is seen on the next tick — the memo is a
- * tick long, and a tick is seconds.
+ * scope a write that lands mid-tick is seen on the next tick. Detached work
+ * can inherit the scope even after the tick settles, so close it explicitly.
  */
 export function withArchiveMemo<T>(fn: () => Promise<T>): Promise<T> {
-  if (archiveScope.getStore()) return fn();
-  return archiveScope.run(new Map(), fn);
+  if (archiveScope.getStore()?.readings) return fn();
+  const readings = new Map<string, Promise<ArchiveRead>>();
+  const scope: { readings: typeof readings | null } = { readings };
+  return archiveScope.run(scope, async () => {
+    try {
+      return await fn();
+    } finally {
+      readings.clear();
+      scope.readings = null;
+    }
+  });
 }
 
 /** The marker a set of claims is judged under. Order-free, and moves with state. */
@@ -539,7 +548,7 @@ export function archiveMarkerFor(claims: ExistingClaim[]): string {
 
 /** The project's archive as a coverage check reads it, memoized inside `withArchiveMemo`. */
 export async function readArchive(projectId: string): Promise<ArchiveRead> {
-  const memo = archiveScope.getStore();
+  const memo = archiveScope.getStore()?.readings;
   const held = memo?.get(projectId);
   if (held) return held;
   const reading = (async (): Promise<ArchiveRead> => {

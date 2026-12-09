@@ -203,6 +203,39 @@ describe('the archive is read once per tick, under a marker', () => {
     expect(archiveReadCount()).toBe(2);
   });
 
+  it.each([false, true])('releases a settled tick archive from detached work (tick rejected: %s)', async (rejectTick) => {
+    const { orchestrationId, fragmentId } = await packet();
+    await block(fragmentId);
+    let resumeDetached!: () => void;
+    const gate = new Promise<void>((resolve) => { resumeDetached = resolve; });
+    let detached!: Promise<string[]>;
+    const tickError = new Error('tick failed after starting detached work');
+    const tick = withArchiveMemo(async () => {
+      const before = await currentArchiveMarker(projectId);
+      expect(await withArchiveMemo(() => currentArchiveMarker(projectId))).toBe(before);
+      detached = gate.then(async () => {
+        const first = await currentArchiveMarker(projectId);
+        const second = await currentArchiveMarker(projectId);
+        const nested = await withArchiveMemo(async () => {
+          expect(await currentArchiveMarker(projectId)).toBe(first);
+          return currentArchiveMarker(projectId);
+        });
+        return [first, second, nested];
+      });
+      if (rejectTick) throw tickError;
+    });
+    if (rejectTick) await expect(tick).rejects.toBe(tickError);
+    else await tick;
+    expect(archiveReadCount()).toBe(1);
+
+    await acceptedClaim({ orchestrationId, fragmentId, host: 'census.gov', suffix: 'after-tick' });
+    const fresh = await currentArchiveMarker(projectId);
+    resumeDetached();
+    expect(await detached).toEqual([fresh, fresh, fresh]);
+    // Two detached reads are independent. An explicit new scope still deduplicates.
+    expect(archiveReadCount()).toBe(5);
+  });
+
   it('marks an identical search on an unchanged archive as a repeat, and lets it run once facts move', async () => {
     const marker = await currentArchiveMarker(projectId);
     const { orchestrationId, fragmentId } = await packet();
