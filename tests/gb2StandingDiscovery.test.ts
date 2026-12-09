@@ -26,11 +26,12 @@ import { getProject } from '../server/repos/projects.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
 import { createGoal, revokeGoal } from '../server/repos/russellAuthority.ts';
 import { getCashMode, recordCashEvent } from '../server/repos/cashMode.ts';
+import { recordCardFact } from '../server/repos/cashCardFacts.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { createOpportunity, listOpportunities } from '../server/repos/cashPortfolio.ts';
 import { launchMission, linkMission } from '../server/repos/russellMissions.ts';
 import { createRun } from '../server/repos/runs.ts';
-import { createFragments, createOrchestration, insertClaims } from '../server/repos/research.ts';
+import { createFragments, createOrchestration, insertClaims, listClaims } from '../server/repos/research.ts';
 import { createRequirements } from '../server/repos/reconciliation.ts';
 import { listLayers } from '../server/repos/layers.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
@@ -489,6 +490,40 @@ describe('goals inventory', () => {
     expect(text).toContain(seed.market);
     expect(text).toMatch(/X10 actors: 1 opening\(s\) created by a non-BRAIN actor, 1 by BRAIN/);
     expect(text).toMatch(/X8 unlaunched: 0 of \d+ round\(s\)/);
+  });
+
+  it('counts only current direct observations behind payer, price and fulfilment evidence labels', async () => {
+    await standingGrant();
+    await seedSubject({ projectId, name: SUBJECTS[0].name, actorRef: userId });
+    const pass = await runIndustryKernel(projectId);
+    const scan = pass.opened.find((one) => one.purpose === 'SCAN')!;
+    const statements = [
+      'Commercial laundry operators pay for a route scheduling service.',
+      'The service costs $150 per route per month.',
+      'The operator delivers the service with in-house route coordinators.',
+    ];
+    const orchestrationId = await answer(scan.candidateId, {
+      openings: statements.map((claim, index) => ({
+        claim, url: `https://buyers.example.test/evidence/${index}`, population: SUBJECTS[0].name,
+      })),
+    });
+    const claims = await listClaims(orchestrationId);
+    const cardClaims = statements.map((statement) => claims.find((item) => item.claim === statement)!);
+    const [payer, price, fulfillment] = cardClaims;
+    const opening = await createOpportunity({ projectId, cashModeId: null, ownerUserId: userId, title: 'Test opening', mechanism: 'PRODUCTIZED_SERVICE', currency: 'USD' });
+    for (const [index, field] of ['payer', 'price', 'fulfillment'].entries()) {
+      const claim = cardClaims[index]!;
+      await recordCardFact({ projectId, opportunityId: opening.id, field, kind: 'EVIDENCE', value: claim.claim, claimId: claim.id, decidedBy: 'BRAIN' });
+    }
+    const x4 = async () => (await inventoryLines()).find((line) => line.startsWith('X4 '));
+    expect(await x4()).toContain('X4 verification: 1 of 1 opening(s)');
+    await getDb().run("UPDATE research_claims SET contradiction_state = 'CONTESTED' WHERE id = ?", [payer!.id]);
+    const contested = await x4();
+    expect(contested).toContain('X4 verification: 0 of 1 opening(s)');
+    expect(contested).toContain('payer 0/1, price 1/1, fulfillment 1/1');
+    await getDb().run("UPDATE research_claims SET valid_until = '2020-01-01' WHERE id = ?", [price!.id]);
+    await getDb().run("UPDATE research_claims SET claim_type = 'INFERENCE' WHERE id = ?", [fulfillment!.id]);
+    expect(await x4()).toContain('payer 0/1, price 0/1, fulfillment 0/1');
   });
 
   it('measures rank correlation exactly', () => {
