@@ -212,7 +212,8 @@ export function liveGoalWorkItemSql(): string {
  * fallback still holds, and says so once a window.
  */
 const LIVE_PACKETS_MAX_BOUND = 20_000;
-let livePackets: { at: number; ids: string[] | null } | null = null;
+type LivePacketClause = Readonly<{ sql: string; params: readonly string[] }>;
+let livePackets: { at: number; clause: LivePacketClause } | null = null;
 const livePacketsTtlMs = () => {
   const configured = Number(process.env.BRAIN_LIVE_GOAL_PACKETS_TTL_MS);
   return Number.isFinite(configured) && configured >= 0 ? configured : process.env.VITEST ? 0 : 15_000;
@@ -223,19 +224,24 @@ export function forgetLiveGoalPackets(): void {
   livePackets = null;
 }
 
-/** `liveGoalWorkItemSql`, bound: the packet ids as parameters when the list is short enough, else the sub-select. */
-export async function liveGoalWorkItemClause(): Promise<{ sql: string; params: string[] }> {
+/** Cache the bound SQL and its packet IDs together, so every claim in the window can reuse both. */
+export async function liveGoalWorkItemClause(): Promise<LivePacketClause> {
   const ttl = livePacketsTtlMs();
   if (!livePackets || Date.now() - livePackets.at >= ttl) {
     const rows = await getDb().all<{ ref: string }>(`SELECT ref FROM (${liveGoalPacketIdsSql()}) live_packets LIMIT ${LIVE_PACKETS_MAX_BOUND + 1}`);
     const ids = rows.map((r) => r.ref).filter((x): x is string => typeof x === 'string');
-    livePackets = { at: Date.now(), ids: ids.length > LIVE_PACKETS_MAX_BOUND ? null : ids };
-    if (livePackets.ids === null) console.warn(`[goal-work] live goals reach more than ${LIVE_PACKETS_MAX_BOUND} packets; the claim tier falls back to its sub-select`);
+    const at = Date.now();
+    if (ids.length > LIVE_PACKETS_MAX_BOUND) {
+      livePackets = { at, clause: Object.freeze({ sql: liveGoalWorkItemSql(), params: Object.freeze([]) }) };
+      console.warn(`[goal-work] live goals reach more than ${LIVE_PACKETS_MAX_BOUND} packets; the claim tier falls back to its sub-select`);
+    } else {
+      const sql = ids.length === 0
+        ? '(1 = 0)'
+        : `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`;
+      livePackets = { at, clause: Object.freeze({ sql, params: Object.freeze(ids) }) };
+    }
   }
-  const ids = livePackets.ids;
-  if (ids === null) return { sql: liveGoalWorkItemSql(), params: [] };
-  if (ids.length === 0) return { sql: '(1 = 0)', params: [] };
-  return { sql: `(orchestration_id IS NOT NULL AND orchestration_id IN (${ids.map(() => '?').join(', ')}))`, params: ids };
+  return livePackets.clause;
 }
 
 /**
