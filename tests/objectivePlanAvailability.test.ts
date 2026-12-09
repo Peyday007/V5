@@ -307,6 +307,85 @@ it('asks both critic routes for JSON through the existing HTTP adapter', async (
   ]);
 });
 
+it.each([null, 'alternate-coding'])(
+  'never accepts a critique from the same route that actually wrote a plan (alternate=%s)',
+  async (alternateModel) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const writer = 'runpod/openai/gpt-oss-20b';
+    const fallback = 'auto/best-coding';
+    const calls: { model: string; critic: boolean }[] = [];
+    const { resetRunpod, setRunpodPaused } = await import('../server/services/cheap/runpod.ts');
+    resetRunpod();
+    setRunpodPaused('the pod is intentionally paused');
+    vi.stubGlobal('fetch', async (_url: string, request: RequestInit) => {
+      const body = JSON.parse(String(request.body));
+      const critic = Boolean(body.response_format);
+      calls.push({ model: body.model, critic });
+      const prompt = String(body.messages[1].content);
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      const content = critic ? '{"findings":[]}' : JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+      return Response.json({ choices: [{ message: { content } }] });
+    });
+    try {
+      const model = laneObjectiveModel({ config: {
+        url: 'http://router.test/v1', key: null, models: [writer, fallback],
+        dailyBudget: 10, timeoutMs: 1000, fallbackModel: fallback, alternateModel,
+        runpod: { url: 'https://pod.test/v1', key: null, model: 'openai/gpt-oss-20b', label: writer },
+      } })!;
+      const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+      expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: 'STRATEGIST', requestedModel: writer, servedModel: fallback, outcome: 'ANSWERED' }),
+      ]));
+      expect(calls).not.toContainEqual({ model: fallback, critic: true });
+      if (!alternateModel) {
+        expect(reading.verdict).toBe('DEGRADED');
+        expect(reading.chosenStrategy).toBeNull();
+        expect(reading.critique).toHaveLength(0);
+        expect(reading.error).toContain('independent');
+      } else {
+        expect(calls).toContainEqual({ model: alternateModel, critic: true });
+        expect(reading.verdict).not.toBe('DEGRADED');
+        expect(reading.calls.attempts).toEqual(expect.arrayContaining([
+          expect.objectContaining({ role: 'CRITIC', requestedModel: alternateModel, servedModel: alternateModel, outcome: 'ANSWERED' }),
+        ]));
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      resetRunpod();
+    }
+  },
+);
+
+it.each(['writer', undefined])(
+  'refuses an adapter answer whose served route changed to the writer or was absent (%s)',
+  async (firstServed) => {
+    const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
+    const config = {
+      url: 'http://unused', key: null, models: ['writer', 'critic'], dailyBudget: 1,
+      timeoutMs: 100, alternateModel: 'alternate-critic',
+    };
+    const completer: Completer = async (_config, route, _system, prompt, options) => {
+      if (route === 'critic') {
+        if (firstServed) options?.onServed?.(firstServed);
+        return '{"findings":[]}';
+      }
+      options?.onServed?.(route);
+      if (route === 'alternate-critic') return '{"findings":[]}';
+      const ref = /(goal:[a-z0-9_]+:intent)/i.exec(prompt)?.[1] ?? 'none';
+      return JSON.stringify({ strategies: LICENSING.map((spec) => strategy(spec, ref)) });
+    };
+    const model = laneObjectiveModel({ config, completer })!;
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    expect(reading.verdict).not.toBe('DEGRADED');
+    const attempts = (reading.calls.attempts as { role: string; servedModel?: string }[]).filter(({ role }) => role === 'CRITIC');
+    expect(attempts).toEqual([
+      expect.objectContaining({ requestedModel: 'critic', outcome: 'FAILED' }),
+      expect.objectContaining({ requestedModel: 'alternate-critic', servedModel: 'alternate-critic', outcome: 'ANSWERED' }),
+    ]);
+    expect(attempts[0]?.servedModel).toBe(firstServed);
+  },
+);
+
 it('records why a critique was refused without storing the reply or approving unjudged strategies', async () => {
   const id = await goal('License our translation memory to German engineering firms', 'Two signed annual licences');
   const marker = 'unpersisted critic content';
