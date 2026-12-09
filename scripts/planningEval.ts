@@ -238,9 +238,9 @@ async function readObjectives(run: string, only: string | undefined): Promise<vo
     }
     if (Array.isArray(reading?.decision.iterations)) {
       for (const iteration of reading.decision.iterations) {
-        const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped } = iteration;
+        const { round, elapsedMs, revisionMs, critiqueMs, found, fixed, introduced, stopped, revised, unparsed } = iteration;
         console.log(`EVAL_ITERATION ${kase} ${JSON.stringify({ round, elapsedMs, revisionMs, critiqueMs, found: found?.length, fixed: fixed?.length, introduced: introduced?.length, stopped })}`);
-        console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced })}`);
+        console.log(`EVAL_ITERATION_DETAIL ${kase} ${JSON.stringify({ round, found, fixed, introduced, revised, unparsed })}`);
       }
     }
   }

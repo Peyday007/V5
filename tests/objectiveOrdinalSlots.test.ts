@@ -40,6 +40,56 @@ describe('ordinal slot schedules', () => {
     expect(parseStrategy({ ...raw, steps: [{ ...at('a', 1, 1), days: 1 }] }, sources, 'S1', true)).toBeNull();
   });
 
+  it('checks the observatory timing in numbered slots and still checks older day-shaped schedules', () => {
+    const objective = interpretObjective({
+      title: 'Transfer observatory plate packets',
+      intent: 'Produce an executable plan for a fictional observatory to transfer four checked plate packets into its sealed cabinet by the end of slot 6. ' +
+        'The deadline includes the instant at which slot 6 ends. Each slot is 3 hours.',
+      outcome: null,
+      dueAt: null,
+    }, new Date('2026-12-09T00:42:35Z'));
+    expect(objective.constraints).toContainEqual(expect.objectContaining({
+      id: 'deadline_slots', unit: 'days', value: 0.75, slotCount: 6,
+    }));
+    const ordinal = (finish: number) => parseStrategy({
+      ...base, timeDays: null, steps: [at('a', 1, 2), at('b', 3, finish, ['a'])],
+    }, sources, 'S1', true)!;
+    const feasible = ordinal(6);
+    expect(generatePrompt(objective, [], [], 4)).toContain('"startSlot":<integer>,"endSlot":<integer>');
+    expect(revisePrompt(objective, [], [{ strategy: feasible, findings: [] }])).toContain('"timeDays":null');
+    const revision = revisePrompt(objective, [], [{ strategy: feasible, findings: [] }], ['S1']);
+    expect(revision).toContain('{"strategies":[{"key":"<the same key>","name":');
+    expect(revision).toContain('"startSlot":<integer>,"endSlot":<integer>');
+    expect(revision).toContain('No parseable revision for key S1 in the preceding round');
+    expect(revision).not.toContain('Use fractional days for each step');
+    expect(codeFindings(feasible, objective)).toEqual([]);
+    expect(codeFindings(ordinal(7), objective)).toContainEqual(expect.objectContaining({
+      kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', constraint: 'deadline_slots',
+    }));
+
+    // Production 48201482527 recorded the actual rejected values as 3 or 5 days, not 3 or 5 slots.
+    const calendar = (days: number) => parseStrategy({
+      ...base, timeDays: { low: days, high: days }, steps: [{ id: 'a', action: 'Work', dependsOn: [], days }],
+    }, sources, 'S1')!;
+    for (const days of [3, 5]) {
+      expect(codeFindings(calendar(days), objective)).toContainEqual(expect.objectContaining({
+        kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', constraint: 'deadline_slots',
+        detail: `its fastest time, ${days} days, exceeds the stated deadline (done by the end of slot 6 (0.75 days of stated slots))`,
+      }));
+    }
+    expect(codeFindings(calendar(0.75), objective)).toEqual([]);
+    const calendarGoal = interpretObjective({
+      title: 'Move the collection',
+      intent: 'Produce a plan to relocate the collection within 6 days.',
+      outcome: null,
+      dueAt: null,
+    }, new Date('2026-12-09T00:42:35Z'));
+    expect(generatePrompt(calendarGoal, [], [], 4)).not.toContain('"startSlot":<integer>');
+    expect(codeFindings(feasible, calendarGoal)).toContainEqual(expect.objectContaining({
+      kind: 'INFEASIBLE_TIMING', severity: 'CRITICAL', unknown: true, constraint: null,
+    }));
+  });
+
   it('reads a historical day strategy without certifying it against an ordinal cutoff', () => {
     const legacy = parseStrategy({
       ...base, timeDays: { low: 5, high: 5 },
