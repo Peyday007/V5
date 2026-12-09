@@ -76,7 +76,7 @@ import { cardFact } from '../../repos/cashCardFacts.ts';
 import { getClaim } from '../../repos/research.ts';
 import { getCashMode } from '../../repos/cashMode.ts';
 import { DEFAULT_CASH_ENVELOPE, isSelectableCashEnvelope, liveStandingGrant } from '../cash/lifecycle.ts';
-import { goalMechanismProfile, goalPriceProfile, profileFor, validationScreenProfile, type CompilerProfile } from './compilerProfiles.ts';
+import { ROUTE_FULFILLER_LANE, goalMechanismProfile, goalPriceProfile, profileFor, validationScreenProfile, type CompilerProfile } from './compilerProfiles.ts';
 import { GOAL_PRICE_KEY_PREFIX, isLiveObjectiveQuestion } from '../goals/goalWork.ts';
 import { getDb } from '../../db/database.ts';
 
@@ -198,6 +198,7 @@ const PUZZLE_TERM_PURPOSES: ReadonlySet<PuzzleRoundPurpose> = new Set<PuzzleRoun
 async function envelopeIdFor(
   project: Project,
   candidate: RussellCandidate,
+  readIndustryRound: () => ReturnType<typeof industryRoundForCandidate>,
 ): Promise<string | null> {
   /*
    * A labor question is judged against the labor envelope, whatever project it
@@ -320,7 +321,7 @@ async function envelopeIdFor(
     return 'RUSSELL_MONETIZATION_ATTRIBUTE_V1';
   }
 
-  const kernel = await industryRoundForCandidate(candidate.id);
+  const kernel = await readIndustryRound();
   // Standing rounds already record their scope independently of any cash sprint.
   if (kernel?.projectId === project.id && kernel.cashModeId === null) {
     if (kernel.state !== 'OPEN') return null;
@@ -629,7 +630,9 @@ export async function compileMission(input: {
 }): Promise<CompileResult> {
   const { candidate, project } = input;
 
-  const envelopeId = await envelopeIdFor(project, candidate);
+  let industryRound: ReturnType<typeof industryRoundForCandidate> | undefined;
+  const readIndustryRound = () => (industryRound ??= industryRoundForCandidate(candidate.id));
+  const envelopeId = await envelopeIdFor(project, candidate, readIndustryRound);
   if (!envelopeId) {
     return refuse(
       `no standing research authorization is defined for the project "${project.slug}", so ` +
@@ -683,14 +686,21 @@ export async function compileMission(input: {
    * the round row the idea was opened for, so one idea compiles one way.
    */
   if (profile?.id === 'MARKET_DISCOVERY') {
-    const { roundForCandidate } = await import('../../repos/cashDiscovery.ts');
-    const { GOAL_BUCKET_PREFIX } = await import('../cash/discovery.ts');
-    const round = await roundForCandidate(candidate.id);
-    if (round && round.bucketId.startsWith(GOAL_BUCKET_PREFIX)) {
-      profile = goalMechanismProfile(envelopeId) ?? profile;
-    } else if (await answersGoalPrice(candidate.id)) {
-      // A goal's price question is answered by a price, not by an open request (§14).
-      profile = goalPriceProfile(envelopeId) ?? profile;
+    const scan = await readIndustryRound();
+    if (scan?.projectId === project.id && scan.cashModeId === null && scan.purpose === 'SCAN') {
+      // Keep the existing standing scan envelope and give sourced suppliers a
+      // field the harvest already understands.
+      profile = { ...profile, lanes: [...profile.lanes, ROUTE_FULFILLER_LANE] };
+    } else {
+      const { roundForCandidate } = await import('../../repos/cashDiscovery.ts');
+      const { GOAL_BUCKET_PREFIX } = await import('../cash/discovery.ts');
+      const round = await roundForCandidate(candidate.id);
+      if (round && round.bucketId.startsWith(GOAL_BUCKET_PREFIX)) {
+        profile = goalMechanismProfile(envelopeId) ?? profile;
+      } else if (await answersGoalPrice(candidate.id)) {
+        // A goal's price question is answered by a price, not by an open request (§14).
+        profile = goalPriceProfile(envelopeId) ?? profile;
+      }
     }
   }
   if (!profile) {
