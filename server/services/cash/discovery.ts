@@ -98,7 +98,7 @@ import {
   openRound,
   openRoundsByCandidate,
 } from '../../repos/cashDiscovery.ts';
-import { listConstraintsForProject, listNodes, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
+import { industryRoundForCandidate, listConstraintsForProject, listNodes, openIndustryRoundsByCandidate } from '../../repos/industry.ts';
 import { OPPORTUNITY_ORIGINS, opportunityField, rankSubjectMarkets, seedsFromFirstPrinciples, type GoalRow, type OpportunityOrigin, type OpportunitySeed } from '../industry/construction/origins.ts';
 import { getWorkstream } from '../../repos/register.ts';
 import { listGoals } from '../../repos/russellAuthority.ts';
@@ -132,6 +132,7 @@ import type {
   CashMechanism,
   CashOpportunity,
   IndustryNode,
+  IndustryRound,
   OpportunityConstraint,
   RussellCandidate,
   RussellMission,
@@ -2126,7 +2127,7 @@ export function safeExclusion(text: string): boolean {
 export const STANDING_OPENING_CURRENCY = 'USD';
 
 /**
- * Who an opening is filed under in a project with no sprint row: the live
+ * Who a standing opening is filed under: the live
  * standing research grant (the authority the industry kernel searches under),
  * its owner as attribution, and no sprint. Null when no such grant is live.
  */
@@ -2205,17 +2206,11 @@ export async function harvest(input: {
   limit?: number;
   now?: Date;
 }): Promise<Harvested[]> {
-  /*
-   * Under whose name an opening is filed. A sprint row's, as always; with none,
-   * the live standing research grant's (GB2, 2026-12-05): the industry kernel
-   * searches for openings under that grant with no sprint, and what it finds
-   * belongs to the Brain's shared frontier (§34), filed with no sprint
-   * (`cash_mode_id` NULL, migration 171) and attributed to the grant's owner.
-   * With neither there is nothing authorized to file under, as before.
-   */
   const mode = await getCashMode(input.projectId);
-  const filing = mode ? { cashModeId: mode.id as string | null, ownerUserId: mode.ownerUserId, currency: mode.currency } : await standingFiling(input.projectId);
-  if (!filing) return [];
+  const sprintFiling = mode && { cashModeId: mode.id, ownerUserId: mode.ownerUserId, currency: mode.currency };
+  let standingAttribution: ReturnType<typeof standingFiling> | undefined;
+  const standing = () => (standingAttribution ??= standingFiling(input.projectId));
+  if (!sprintFiling && !(await standing())) return [];
 
   const limit = Math.max(1, input.limit ?? 20);
   const now = input.now ?? new Date();
@@ -2257,25 +2252,35 @@ export async function harvest(input: {
     string,
     { round: CashDiscoveryRound; bucket: SearchBucket }
   >();
-  const nodeByOrchestration = new Map<string, string>();
+  const scanByOrchestration = new Map<string, IndustryRound | null>();
   for (const [candidateId, entry] of live) {
     for (const orchestrationId of roundMissions.get(candidateId)?.orchestrationIds ?? []) {
       roundByOrchestration.set(orchestrationId, entry);
     }
   }
   for (const [candidateId, kernel] of kernelByCandidate) {
-    if (kernel.purpose !== 'SCAN' || !kernel.nodeId) continue;
+    if (kernel.purpose !== 'SCAN') continue;
     for (const orchestrationId of roundMissions.get(candidateId)?.orchestrationIds ?? []) {
-      nodeByOrchestration.set(orchestrationId, kernel.nodeId);
+      scanByOrchestration.set(orchestrationId, kernel);
     }
   }
-  /** The mission behind an orchestration, by key, for the event's provenance. */
-  const missionIdOf = new Map<string, string | null>();
-  const missionFor = async (orchestrationId: string): Promise<string | null> => {
-    if (!missionIdOf.has(orchestrationId)) {
-      missionIdOf.set(orchestrationId, (await getMissionByOrchestration(orchestrationId))?.id ?? null);
+  /** The mission behind an orchestration, for ownership and event provenance. */
+  const missionByOrchestration = new Map<string, ReturnType<typeof getMissionByOrchestration>>();
+  const missionFor = (orchestrationId: string) => {
+    const known = missionByOrchestration.get(orchestrationId);
+    if (known) return known;
+    const mission = getMissionByOrchestration(orchestrationId);
+    missionByOrchestration.set(orchestrationId, mission);
+    return mission;
+  };
+
+  const scanFor = async (orchestrationId: string) => {
+    if (!scanByOrchestration.has(orchestrationId)) {
+      const mission = await missionFor(orchestrationId);
+      const round = mission?.candidateId ? await industryRoundForCandidate(mission.candidateId) : null;
+      scanByOrchestration.set(orchestrationId, round?.purpose === 'SCAN' && round.projectId === input.projectId ? round : null);
     }
-    return missionIdOf.get(orchestrationId) ?? null;
+    return scanByOrchestration.get(orchestrationId);
   };
 
   /*
@@ -2293,7 +2298,7 @@ export async function harvest(input: {
   const settledByOrchestration = new Map<string, { round: CashDiscoveryRound; bucket: SearchBucket } | null>();
   const settledRoundFor = async (orchestrationId: string) => {
     if (!settledByOrchestration.has(orchestrationId)) {
-      const mission = await getMissionByOrchestration(orchestrationId);
+      const mission = await missionFor(orchestrationId);
       const round = mission?.candidateId ? await roundForCandidate(mission.candidateId) : null;
       const bucket = round && round.projectId === input.projectId && round.state !== 'OPEN' ? bucketForRound(round) : undefined;
       settledByOrchestration.set(orchestrationId, round && bucket ? { round, bucket } : null);
@@ -2308,8 +2313,8 @@ export async function harvest(input: {
   });
 
   const out: Harvested[] = [];
-  /** What Brain has proved it produces here (`executionFrame`), read once, for the route join. */
-  let delivers: readonly string[] | undefined;
+  /** What Brain has proved it produces here (`executionFrame`), read once per filing currency. */
+  const deliverablesByCurrency = new Map<string, readonly string[]>();
 
   for (const entry of signalled) {
     if (out.length >= limit) break;
@@ -2362,6 +2367,12 @@ export async function harvest(input: {
      * rather than two.
      */
     if (await opportunityForClaim(input.projectId, claim.id)) continue;
+
+    // A standing SCAN still belongs to the grant when the project has a
+    // sprint row. The producing round distinguishes it from past sprint work.
+    const scan = context ? null : await scanFor(entry.orchestrationId);
+    const filing = scan?.cashModeId === null ? await standing() : sprintFiling ?? (await standing());
+    if (!filing) continue;
 
     // A second claim about an opening already in the portfolio is filed as a
     // linked record of it, so the evidence keeps its row and nothing dives the
@@ -2416,7 +2427,7 @@ export async function harvest(input: {
       // The subject whose scan found it, where a kernel scan did. Null where
       // the question was not about one — an un-scoped bucket, or a packet an
       // administrator started — which is honest rather than a gap.
-      industryNodeId: nodeByOrchestration.get(entry.orchestrationId) ?? null,
+      industryNodeId: scan?.nodeId ?? null,
       sourceClaimId: claim.id,
       // The rest of the chain, written here and never inferred later: which
       // packet established this, under which fragment's question, in which
@@ -2461,13 +2472,17 @@ export async function harvest(input: {
      * ten separate missions to establish again. A twin is a linked record of an
      * opening that already has its own card, so it is not joined.
      */
-    delivers ??= (await executionFrame(input.projectId, filing.currency).catch(() => null))?.delivers ?? [];
+    let delivers = deliverablesByCurrency.get(filing.currency);
+    if (!delivers) {
+      delivers = (await executionFrame(input.projectId, filing.currency).catch(() => null))?.delivers ?? [];
+      deliverablesByCurrency.set(filing.currency, delivers);
+    }
     const joined = twin ? { written: [] } : await joinRouteEvidence({ opportunity: withSignal ?? created, claim, orchestrationId: entry.orchestrationId, fragmentId: entry.fragmentId, delivers }).catch((error) => {
       console.warn(`route evidence join failed for ${created.id}: ${String((error as Error)?.message ?? error)}`);
       return { written: [] };
     });
 
-    const missionId = await missionFor(entry.orchestrationId);
+    const missionId = (await missionFor(entry.orchestrationId))?.id ?? null;
     await recordCashEvent({
       projectId: input.projectId,
       opportunityId: created.id,
