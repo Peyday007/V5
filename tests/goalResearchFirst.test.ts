@@ -159,13 +159,12 @@ describe('a live goal’s linked research', () => {
       // A packet linked inside the window keeps the order it had until the window ends: an order, never eligibility.
       const late = await packet('late');
       await link(goal, 'PACKET', late);
-      const reused = await liveGoalWorkItemClause();
-      expect(reused).toBe(first);
-      expect(reused.params).not.toContain(late);
+      expect((await liveGoalWorkItemClause()).params).not.toContain(late);
+      expect(await liveGoalWorkItemClause()).toBe(first);
       forgetLiveGoalPackets();
+      expect((await liveGoalWorkItemClause()).params).toEqual(expect.arrayContaining([early, late]));
       // The bound clause selects exactly what the sub-select does.
       const bound = await liveGoalWorkItemClause();
-      expect(bound.params).toEqual(expect.arrayContaining([early, late]));
       const backlogItem = await enqueueWork({ projectId: t.project.id, workType: 'RESEARCH_FRAGMENT', payload: {}, requiredScopes: ['queue:claim'], orchestrationId: await packet('backlog'), priority: 6, createdByType: 'SYSTEM' });
       const goalItem = await enqueueWork({ projectId: t.project.id, workType: 'RESEARCH_FRAGMENT', payload: {}, requiredScopes: ['queue:claim'], orchestrationId: late, priority: 6, createdByType: 'SYSTEM' });
       const live = async (id: string) => Number((await getDb().get<{ k: number }>(`SELECT CASE WHEN ${bound.sql} THEN 1 ELSE 0 END AS k FROM work_items WHERE id = ?`, [...bound.params, id]))!.k);
