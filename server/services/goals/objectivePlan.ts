@@ -518,7 +518,7 @@ export function parseStrategy(raw: unknown, sources: StrategySources, key: strin
       steps.push({ id, action, dependsOn, days: null, startSlot, endSlot });
     } else {
       if (allowOrdinal && (startSlot !== undefined || endSlot !== undefined)) return null;
-      const calendarDays = Number(days);
+      const calendarDays = days == null ? NaN : Number(days);
       steps.push({ id, action, dependsOn, days: Number.isFinite(calendarDays) && calendarDays >= 0 ? calendarDays : null });
     }
   }
@@ -620,6 +620,10 @@ export function parseStrategies(text: string, sources: StrategySources, held: Ob
   const body = jsonBody(text);
   const list = body?.['strategies'];
   if (!Array.isArray(list)) return { strategies: [], proposed: 0, refused: 1, duplicate: 0 };
+  return parseStrategyList(list, sources, held, allowOrdinal);
+}
+
+function parseStrategyList(list: unknown[], sources: StrategySources, held: ObjectiveStrategy[], allowOrdinal: boolean) {
   const out: ObjectiveStrategy[] = [];
   let refused = 0;
   let duplicate = 0;
@@ -2316,9 +2320,8 @@ interface Seed {
 }
 
 /** The previous reading's rejected strategies, renumbered and re-validated, with why each was rejected. A DEGRADED reading seeds nothing. */
-async function seedFromPrevious(goalId: string, sources: StrategySources, allowOrdinal: boolean): Promise<Seed> {
+function seedFromPrevious(prev: ObjectiveReadingRecord | null, sources: StrategySources, allowOrdinal: boolean): Seed {
   const seed: Seed = { previous: null, strategies: [], previously: new Map(), from: new Map() };
-  const prev = await latestObjectiveReading(goalId);
   if (!prev || prev.verdict === 'DEGRADED') return seed;
   const rows = (Array.isArray(prev.strategies) ? prev.strategies : []) as Partial<JudgedStrategy>[];
   for (const row of rows) {
@@ -2335,6 +2338,23 @@ async function seedFromPrevious(goalId: string, sources: StrategySources, allowO
     seed.writerRoutes = writerRoutesFrom(prev.calls['attempts'], prev.calls['carriedWriterRoutes']);
   }
   return seed;
+}
+
+/** Recover revalidated drafts from a generation shortfall on the owner's same supplied facts. */
+function generationCarryFromPrevious(prev: ObjectiveReadingRecord | null, inputs: Inputs, sources: StrategySources, allowOrdinal: boolean) {
+  if (!prev || inputs.interp.commercial || inputs.interp.industry || prev.inputsDigest !== inputs.digest ||
+      prev.verdict !== 'DEGRADED' || prev.chosenStrategy !== null || prev.decision.failedRound || prev.critique.length ||
+      typeof prev.calls.strategist !== 'number' || prev.calls.strategist < 1 || prev.calls.critic !== 0 || prev.calls.reviser !== 0 ||
+      !prev.strategies.length || prev.strategies.length >= OBJECTIVE_MIN_STRATEGIES) return null;
+  // Owner wording and premises are covered by inputs.digest. A linked source can change text under the same ref.
+  const ownerRef = `goal:${inputs.goal.id}`;
+  if (!inputs.evidence.some((entry) => entry.given) ||
+      inputs.evidence.some((entry) => !entry.given && entry.ref !== `${ownerRef}:intent` && entry.ref !== `${ownerRef}:outcome`)) return null;
+
+  const { strategies } = parseStrategyList(prev.strategies, sources, [], allowOrdinal);
+  if (!strategies.length) return null;
+  const writerRoutes = writerRoutesFrom(prev.calls.attempts, prev.calls.carriedWriterRoutes);
+  return { readingId: prev.id, strategies, writerRoutes };
 }
 
 /** What the first critique of this reading found on the seeded strategies against what the previous reading left on them. */
@@ -2390,10 +2410,6 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
     .then((gate) => gate.storedIntents(gate.PLANNING_SYSTEM_INTENT))
     .then(({ intents }) => currentVersion(intents))
     .catch(() => null);
-  const readingContext = {
-    provenance: { governingIntent: governing ? headerOf(governing) : null, codeRevision: revision && /^[0-9a-f]{40}$/i.test(revision) ? revision : null },
-    ...(schedulerTurn ? { schedulerTurn } : {}),
-  };
   const { interp, evidence: given } = inputs;
   const construction = options.construction === false ? { evidence: [], questions: [], note: null } : await constructionFor(goal.id, interp, now);
   const evidence = [...given, ...construction.evidence];
@@ -2401,6 +2417,15 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   const log: CallLog = { strategist: 0, critic: 0, reviser: 0, refused: 0, duplicate: 0, errors: [], retries: 0, attempts: [] };
   const model = options.model === undefined ? laneObjectiveModel() : options.model;
   const deadline = Date.now() + (options.budgetMs ?? OBJECTIVE_READING_BUDGET_MS);
+
+  const previous = model ? await latestObjectiveReading(goal.id) : null;
+  const allowOrdinal = ordinalSchedule(interp);
+  const carried = generationCarryFromPrevious(previous, inputs, sources, allowOrdinal);
+  const readingContext = {
+    provenance: { governingIntent: governing ? headerOf(governing) : null, codeRevision: revision && /^[0-9a-f]{40}$/i.test(revision) ? revision : null },
+    ...(schedulerTurn ? { schedulerTurn } : {}),
+    ...(carried ? { generationCarry: { readingId: carried.readingId, candidates: carried.strategies.length } } : {}),
+  };
 
   const degraded = (error: string, strategies: unknown[] = [], critiqueRounds: unknown[] = [], unavailable: ModelUnavailable | null = null, extra: Record<string, unknown> = {}) =>
     persist(inputs, now, {
@@ -2416,11 +2441,12 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
   if (!model) return degraded('no model lane configured');
 
   // 1b. A goal read before starts from what the last reading rejected, with why, so it is repaired rather than regenerated.
-  const seed = await seedFromPrevious(goal.id, sources, ordinalSchedule(interp));
-  if (seed.writerRoutes) log.carriedWriterRoutes = seed.writerRoutes;
+  const seed = seedFromPrevious(previous, sources, allowOrdinal);
+  const carriedWriterRoutes = carried?.writerRoutes ?? seed.writerRoutes;
+  if (carriedWriterRoutes) log.carriedWriterRoutes = carriedWriterRoutes;
 
   // 2. Generate: up to two calls, the second asked for mechanisms the first did not give.
-  let strategies: ObjectiveStrategy[] = seed.strategies;
+  let strategies: ObjectiveStrategy[] = carried?.strategies ?? seed.strategies;
   let generationUnavailable: ModelUnavailable | null = null;
   for (let round = 0; round < 2 && strategies.length < OBJECTIVE_MIN_STRATEGIES; round++) {
     const answer = await ask(model, log, deadline, 'STRATEGIST', STRATEGIST, generatePrompt(interp, evidence, strategies, OBJECTIVE_MIN_STRATEGIES - strategies.length), (text) => (text.trim() ? text : null));
@@ -2428,7 +2454,7 @@ async function readObjectivePlan(goalId: string, options: ObjectivePlanOptions, 
       generationUnavailable = answer.unavailable;
       continue;
     }
-    const parsed = parseStrategies(answer.value, sources, strategies, ordinalSchedule(interp));
+    const parsed = parseStrategies(answer.value, sources, strategies, allowOrdinal);
     log.refused += parsed.refused;
     log.duplicate += parsed.duplicate;
     if (parsed.proposed === 0 && parsed.refused > 0) log.errors.push('STRATEGIST: answer refused (off-shape)');
