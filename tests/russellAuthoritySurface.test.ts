@@ -29,7 +29,7 @@ import { seedSubject } from '../server/services/industry/seed.ts';
 import { listIndustryRounds } from '../server/repos/industry.ts';
 import { getCandidate } from '../server/repos/russellCandidates.ts';
 import { createProject } from '../server/repos/projects.ts';
-import { createLayer } from '../server/repos/layers.ts';
+import { createLayer, listLayers } from '../server/repos/layers.ts';
 import { transitionMission } from '../server/repos/russellMissions.ts';
 import { decideClaim, insertClaims, listFragments, updateFragment } from '../server/repos/research.ts';
 import { compileMission } from '../server/services/russell/compiler.ts';
@@ -299,13 +299,14 @@ describe('a person grants it inside Russell', () => {
 
   it('admits neutral commercial bootstrap only after explicit project administrator authority', async () => {
     const project = await createProject({ name: 'Standing discovery test project' });
-    await createLayer({ projectId: project.id, name: 'Commercial knowledge', orderIndex: 0 });
+    expect(await listLayers(project.id)).toHaveLength(0);
     const authorityPath = `/projects/${project.id}/authority`;
     const optIn = { ...APPROVED, name: 'Standing commercial discovery', maxConcurrent: 6 };
     await withRoutes(personPrincipal(userId, project.id), async (call) => {
       expect((await call('POST', authorityPath, optIn)).status).toBe(404);
     });
     expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toHaveLength(0);
 
     const admin = { ...personPrincipal(userId, project.id), isBrainAdmin: true };
     await withRoutes(admin, async (call) => {
@@ -314,10 +315,19 @@ describe('a person grants it inside Russell', () => {
     const grants = await listGoals(project.id);
     expect(grants).toHaveLength(1);
     expect(grants[0]).toMatchObject({ maxExternalSpend: 0, allowedWork: ['RESEARCH'] });
-    const pass = await runIndustryKernel(project.id);
+    expect(await listLayers(project.id)).toHaveLength(0);
+    const passes = await Promise.all([runIndustryKernel(project.id), runIndustryKernel(project.id)]);
+    expect(passes.flatMap(({ opened }) => opened)).toHaveLength(1);
+    const pass = passes.find(({ opened }) => opened.length > 0)!;
     expect(pass).toMatchObject({ basis: 'STANDING', nodes: 0 });
     expect(pass.opened).toHaveLength(1);
     expect(pass.opened[0]).toMatchObject({ purpose: 'BOOTSTRAP', nodeId: null });
+    const filingLayers = await listLayers(project.id);
+    expect(filingLayers).toMatchObject([{ name: 'Commercial knowledge', orderIndex: 0 }]);
+    expect(await createLayer(
+      { projectId: project.id, name: 'Commercial knowledge', orderIndex: 1 },
+      { reuseSameSlug: true },
+    )).toEqual(filingLayers[0]);
     expect((await listIndustryRounds(project.id))[0]).toMatchObject({ cashModeId: null });
     expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
 
@@ -384,6 +394,19 @@ describe('a person grants it inside Russell', () => {
       mission: null,
       reason: expect.stringContaining('standing commercial discovery authority'),
     });
+  });
+
+  it('leaves the filing layer absent when a neutral grant is withdrawn before the first kernel tick', async () => {
+    const project = await createProject({ name: 'Withdrawn neutral discovery authority' });
+    const path = `/projects/${project.id}/authority`;
+    await withRoutes({ ...personPrincipal(userId, project.id), isBrainAdmin: true }, async (call) => {
+      const scoped = await call('POST', path, { ...APPROVED, name: 'Standing commercial discovery' });
+      expect(scoped.status).toBe(200);
+      expect((await call('POST', `${path}/${scoped.body.grant.id}/revoke`, { reason: 'No longer needed' })).status).toBe(200);
+      expect((await call('POST', path, APPROVED)).status).toBe(200);
+    });
+    expect((await runIndustryKernel(project.id)).opened).toHaveLength(0);
+    expect(await listLayers(project.id)).toHaveLength(0);
   });
 
   it('does not infer commercial scope from an existing grant name', async () => {
