@@ -1516,7 +1516,7 @@ function strategyShape(interp: ObjectiveInterpretation): string {
   return ordinalSchedule(interp) ? ORDINAL_STRATEGY_SHAPE : STRATEGY_SHAPE;
 }
 
-function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[]): string[] {
+function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], forWriter = false): string[] {
   const sourced = evidence.filter((one) => !one.given);
   const premises = evidence.filter((one) => one.given);
   return [
@@ -1529,13 +1529,17 @@ function briefLines(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence
     interp.industry ? `Industry: ${interp.industry}${interp.geography ? `, in ${interp.geography}` : ''}.` : '',
     'Evidence Brain holds (source ref | what it says):',
     ...(sourced.length ? sourced.map((e) => `- ${e.ref} | ${e.text.slice(0, 400)}`) : ['- none']),
+    ...(forWriter && premises.length ? [
+      'In each returned strategy, review its assumptions against the listed case premises. Replace restatements of a given premise with its exact quote and ref.',
+      'When several premises support a step, cite each exact premise as GIVEN. Show combinations or calculations separately, and keep any extra condition as an ASSUMPTION.',
+    ] : []),
     ...(premises.length ? ['Given premises for this case only (quote exactly with the GIVEN basis):', ...premises.map((e) => `- ${e.ref} | ${e.text}`)] : []),
   ].filter(Boolean);
 }
 
 export function generatePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], held: ObjectiveStrategy[], want: number): string {
   return [
-    ...briefLines(interp, evidence),
+    ...briefLines(interp, evidence, true),
     '',
     held.length ? `Mechanisms already held — propose OTHER ones: ${held.map((s) => s.mechanism).join(' | ')}` : '',
     `Give ${want} to ${want + 2} strategies, each a different mechanism. Each step's dependsOn names only earlier step ids of the same strategy.`,
@@ -1563,7 +1567,7 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
 
 export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = []): string {
   return [
-    ...briefLines(interp, evidence),
+    ...briefLines(interp, evidence, true),
     '',
     'Revise each strategy below to address its critical findings while preserving its workable approach. ' +
       'CODE marks a defect found by a deterministic check. MODEL marks a finding raised by the critic. ' +
