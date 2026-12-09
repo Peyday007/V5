@@ -54,6 +54,8 @@ import { listMembershipsForProject } from '../../repos/identity.ts';
 import { workType } from '../queue/workTypes.ts';
 import { advancePacket, refusedByBudget, type AdvanceResult } from './packetRunner.ts';
 import { getApprovalEnvelope } from './approvalEnvelope.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../../domain/systemCommercialScope.ts';
+import { admitsSystemCommercialPacket } from '../industry/standingDispatch.ts';
 
 /**
  * How much research this goal is authorized to consume.
@@ -267,6 +269,8 @@ export interface StartPacketInput {
   assignment: string;
   /** How this packet came to be authorized. */
   approval: ApprovalPolicy;
+  /** Only Russell sets this from the durable mission written after reserving a slot. */
+  systemCommercialMissionId?: string;
   /**
    * The principal that started it, for the caller's own audit row.
    *
@@ -400,6 +404,20 @@ export async function startPacket(input: StartPacketInput): Promise<StartPacketR
   const layer = (await listLayers(project.id)).find((candidate) => candidate.id === input.layerId);
   if (!layer) throw new NoSuchTarget();
 
+  let systemCommercial: { missionId: string; envelopeId: string; authorizedBy: string } | undefined;
+  if (project.id === SYSTEM_COMMERCIAL_PROJECT_ID) {
+    if (input.approval.mode !== 'AUTO_WITHIN_ENVELOPE' || !input.systemCommercialMissionId ||
+        input.startedBy?.kind !== 'BRAIN' || !input.plan?.length || input.unresolvedGap) throw new NoSuchTarget();
+    systemCommercial = {
+      missionId: input.systemCommercialMissionId,
+      envelopeId: input.approval.envelopeId,
+      authorizedBy: input.approval.authorizedBy,
+    };
+    if (!(await admitsSystemCommercialPacket({ projectId: project.id, layerId: layer.id, title, assignment, ...systemCommercial }))) {
+      throw new NoSuchTarget();
+    }
+  }
+
   if (goalBinding) {
     // A retry with the same key is the same packet: return it unchanged, with
     // no second run, orchestration or charge.
@@ -482,6 +500,7 @@ export async function startPacket(input: StartPacketInput): Promise<StartPacketR
     // runner approves mechanically within the goal's ceilings and deadline.
     autoApprove: false,
     ...(goalBinding ? { goal: goalBinding } : {}),
+    ...(systemCommercial ? { systemCommercial } : {}),
     });
   } catch (error) {
     // Two callers with one key both passed the replay check; the loser's bind
@@ -493,7 +512,7 @@ export async function startPacket(input: StartPacketInput): Promise<StartPacketR
     throw error;
   }
 
-  if (input.approval.mode === 'AUTO_WITHIN_ENVELOPE') {
+  if (!systemCommercial && input.approval.mode === 'AUTO_WITHIN_ENVELOPE') {
     await updateOrchestration(orchestration.id, {
       approvalEnvelopeId: input.approval.envelopeId,
       approvalEnvelopeAuthorizedBy: input.approval.authorizedBy,

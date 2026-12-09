@@ -94,6 +94,8 @@ import { dealRoundForCandidate } from '../../repos/dealflow.ts';
 import { puzzleRoundForCandidate } from '../../repos/puzzle.ts';
 import type { DealRoundPurpose, PuzzleRoundPurpose } from '../../domain/types.ts';
 import { industryRoundForCandidate } from '../../repos/industry.ts';
+import { getActiveSystemCommercialDiscoveryGrant, isSystemCommercialDiscoveryProject } from '../industry/systemCommercialAuthority.ts';
+import { SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL, systemCommercialRoundEnvelope } from '../industry/standingDispatch.ts';
 import { commissionForCandidate } from '../../repos/monetization.ts';
 import { laborRoundForCandidate } from '../../repos/labor.ts';
 import { describeSource, subjectContextFor, type SubjectContext } from './subject.ts';
@@ -632,7 +634,16 @@ export async function compileMission(input: {
 
   let industryRound: ReturnType<typeof industryRoundForCandidate> | undefined;
   const readIndustryRound = () => (industryRound ??= industryRoundForCandidate(candidate.id));
-  const envelopeId = await envelopeIdFor(project, candidate, readIndustryRound);
+  let envelopeId: string | null;
+  if (await isSystemCommercialDiscoveryProject(project.id)) {
+    envelopeId = candidate.projectId === project.id ? systemCommercialRoundEnvelope(candidate, await readIndustryRound()) : null;
+    if (!envelopeId) return refuse('The dedicated commercial discovery project only compiles its standing industry rounds.');
+    if (!(await getActiveSystemCommercialDiscoveryGrant(project.id))) {
+      return refuse(SYSTEM_COMMERCIAL_AUTHORITY_REFUSAL);
+    }
+  } else {
+    envelopeId = await envelopeIdFor(project, candidate, readIndustryRound);
+  }
   if (!envelopeId) {
     return refuse(
       `no standing research authorization is defined for the project "${project.slug}", so ` +
