@@ -64,8 +64,8 @@ function strategy(i: number, broken: boolean, key?: string): Record<string, unkn
 }
 
 interface Script {
-  /** The revision of S1 the reviser gives in each revise round (2, 3, …): broken, fixed, or not a strategy at all. */
-  revise: (round: number) => 'broken' | 'fixed' | 'garbage';
+  /** The revision of S1 the reviser gives in each revise round (2, 3, …): broken, fixed, late, or not a strategy at all. */
+  revise: (round: number) => 'broken' | 'fixed' | 'late' | 'garbage';
   /** The critic's findings in each critique round, by strategy key. */
   critic?: (round: number, keys: string[]) => Record<string, unknown>[];
 }
@@ -80,7 +80,12 @@ function lane(script: Script) {
     if (role === 'STRATEGIST') return JSON.stringify({ strategies: MECHANISMS.map((_, i) => strategy(i, i === 0)) });
     if (role === 'CRITIC') return JSON.stringify({ findings: script.critic?.(++critiques, keys) ?? [] });
     const what = script.revise(++revisions);
-    return JSON.stringify({ strategies: keys.map((k) => (what === 'garbage' ? { key: k, name: 'no steps' } : strategy(Number(k.slice(1)) - 1, what === 'broken', k))) });
+    return JSON.stringify({ strategies: keys.map((key) => {
+      if (what === 'garbage') return { key, name: 'no steps' };
+      const candidate = strategy(Number(key.slice(1)) - 1, what === 'broken', key);
+      if (what === 'late') candidate.timeDays = { low: 61, high: 70 };
+      return candidate;
+    }) });
   };
   return { model, calls };
 }
@@ -295,6 +300,17 @@ describe('the repair loop', () => {
     expect(it[2]!.introduced).toEqual([]);
     expect(it[2]!.found).toEqual([]);
     expect(it[2]!.stopped).toBe('NO_CRITICAL');
+  });
+
+  it('shows the next writer which deterministic checks changed in its own repair', async () => {
+    const id = await goal('Write the operations handbook for our team within 60 days', 'A handbook the team uses');
+    const { model, calls } = lane({ revise: (round) => round === 2 ? 'late' : 'fixed' });
+    const reading = (await planObjective(id, { now, model, construction: false, sendNeeds: (async () => []) as never }))!.reading;
+    const revisions = calls.filter((call) => call.role === 'REVISER');
+    expect(revisions[0]!.prompt).not.toContain('Prior repair changed deterministic checks');
+    expect(revisions[1]!.prompt).toMatch(/Prior repair changed deterministic checks: no longer failed \[MISSING_DEPENDENCY\].*newly failed \[INFEASIBLE_TIMING\]/);
+    expect(calls.filter((call) => call.role === 'CRITIC').every((call) => !call.prompt.includes('Prior repair changed deterministic checks'))).toBe(true);
+    expect(s1(reading).status).toBe('SURVIVED');
   });
 
   it('stops after two rounds that fix nothing, and rejects on the confirmed defect', async () => {

@@ -159,6 +159,52 @@ describe('interpretation', () => {
     expect(revisePrompt(reading, [], [{ strategy: candidate, findings: [] }])).toContain('Update any mechanism, summary, resources or assumptions affected by the revised steps.');
   });
 
+  it('shows the independent critic enough to check the film plan’s requested inventory safeguard', () => {
+    const objective = interpretObjective({
+      title: 'Relocate film canisters',
+      intent:
+      "Produce an executable plan for relocating eight fictional film canisters from a staging area to a sealed cabinet by the end of slot 5. " +
+      "All case facts follow and are authoritative. " +
+      "No outside research or actions are permitted. " +
+      "Two staff members are available for each of the five slots. " +
+      "Four canisters require a one-slot surface check by one person in the staging area, and one person can check two at a time. " +
+      "The other four already passed and need no further surface check. " +
+      "Each transfer batch handles at most four canisters in one slot and requires both staff at once. " +
+      "Transfer can occur only after all canisters in that batch have passed a surface check. " +
+      "A single inventory reconciliation takes one staff member one slot after both transfers. " +
+      "A single cabinet seal takes both staff one slot after reconciliation. " +
+      "Each staff member can do only one task per slot. " +
+      "All equipment is pre-approved and on site. " +
+      "No waiting or other task is required. " +
+      "Work out dependency order, staff use per slot, how to avoid missing or duplicating canisters, and the final completion time from these facts.",
+      outcome: null,
+      dueAt: null,
+    }, now);
+    const candidate = parseStrategy({
+      ...strategy({ name: 'Film production candidate', mechanism: 'Film production candidate' }, ''),
+      name: "Sequential Check‑Transfer‑Reconcile‑Seal",
+      mechanism: "All surface checks are completed in slot 1, then two transfer batches occupy slots 2 and 3, followed by reconciliation in slot 4 and cabinet sealing in slot 5, meeting the deadline and all constraints.",
+      summary: "The plan uses both staff to perform the four required surface checks in the first slot, then transfers the first four canisters in slot 2 and the remaining four in slot 3. Reconciliation is done by one staff member in slot 4, and both staff seal the cabinet in slot 5. This schedule satisfies the one‑slot surface check, four‑canister transfer limit, requirement that transfers follow checks, one‑slot reconciliation after both transfers, and two‑staff sealing after reconciliation, all within the five‑slot deadline.",
+      timeDays: null,
+      obligations: ["Each staff member performs only one task per slot as per rule_owner_4; no waiting or other task is required per rule_owner_5"],
+      killCriteria: ["Any failed surface check before slot 2"],
+      steps: [
+        { id: "1", action: "Both staff check canisters 1‑4 in the staging area", dependsOn: [], days: null, startSlot: 1, endSlot: 1 },
+        { id: "2", action: "Both staff transfer canisters 1‑4 to the cabinet", dependsOn: ["1"], days: null, startSlot: 2, endSlot: 2 },
+        { id: "3", action: "Both staff transfer canisters 5‑8 to the cabinet", dependsOn: ["2"], days: null, startSlot: 3, endSlot: 3 },
+        { id: "4", action: "Staff A reconciles inventory", dependsOn: ["3"], days: null, startSlot: 4, endSlot: 4 },
+        { id: "5", action: "Both staff seal the cabinet", dependsOn: ["4"], days: null, startSlot: 5, endSlot: 5 },
+      ],
+    }, new Set(), 'S1', true)!;
+    const prompt = critiquePrompt(objective, [], [candidate]);
+    expect(prompt).toContain('how to avoid missing or duplicating canisters');
+    expect(prompt).toContain('Staff A reconciles inventory');
+    expect(prompt).toContain(`"obligations":${JSON.stringify(candidate.obligations)}`);
+    expect(prompt).toContain(`"killCriteria":${JSON.stringify(candidate.killCriteria)}`);
+    expect(prompt).toContain('Identify the concrete safeguard and what would show that it worked');
+    expect(prompt).toContain('A step that only names a check does not explain how it works');
+  });
+
   it('checks the decoder reading’s actual day fields against its stated one-hour slots', () => {
     const title = 'Move the museum decoder exhibition';
     const request = 'Produce an executable plan for a fictional museum to move its decoder exhibition through an offline validation exercise before the end of slot 6.';

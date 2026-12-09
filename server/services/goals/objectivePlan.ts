@@ -1580,15 +1580,25 @@ export function critiquePrompt(interp: ObjectiveInterpretation, evidence: Object
     'Check that the returned strategy contains each deliverable the owner explicitly requested, even if the steps are otherwise consistent. ' +
       'Quote the request and identify the missing output or unverified condition in the strategy. ' +
       'When totals or condition checks are requested, look for the stated totals and the supporting steps or figures. Do not add requirements or change the severity rule.',
+    ...(!interp.commercial ? [
+      'When the owner asks how to avoid or detect a failure: Identify the concrete safeguard and what would show that it worked. ' +
+        'A step that only names a check does not explain how it works. Check the stated steps, obligations and stop criteria before reporting an omission.',
+    ] : []),
     'Strategies to attack (key | JSON):',
-    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null })}`),
+    ...strategies.map((s) => `- ${s.key} | ${JSON.stringify({ name: s.name, mechanism: s.mechanism, summary: s.summary, steps: s.steps, timeDays: s.timeDays, costUsd: s.costUsd, assumptions: s.assumptions, resources: s.resources, economics: s.economics ?? null,
+      ...(!interp.commercial ? { obligations: s.obligations ?? [], killCriteria: s.killCriteria } : {}),
+    })}`),
     '',
     `kind: ${FINDING_KINDS.join(', ')}. severity: CRITICAL, MAJOR, MINOR. constraint: the [id] of the stated constraint the finding is about, or "".`,
     'Reply exactly: {"findings":[{"strategy":"<key>","kind":"...","severity":"...","detail":"one sentence","constraint":""}]}',
   ].join('\n');
 }
 
-export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = []): string {
+export function revisePrompt(interp: ObjectiveInterpretation, evidence: ObjectiveEvidence[], items: { strategy: ObjectiveStrategy; findings: CritiqueFinding[]; previously?: string[] }[], previouslyUnparsed: readonly string[] = [], priorRepair?: Pick<RepairIteration, 'fixed' | 'introduced'>): string {
+  const codeChanges = (key: string, defects: readonly DefectRef[] = []) => defects
+    .filter((defect) => defect.strategy === key && defect.by === 'CODE')
+    .map(({ kind, detail }) => `[${kind}] ${detail}`)
+    .join(' / ');
   return [
     ...briefLines(interp, evidence, true),
     '',
@@ -1600,12 +1610,14 @@ export function revisePrompt(interp: ObjectiveInterpretation, evidence: Objectiv
       'Do not infer a different deadline or claim a check passed without support. ' +
       'If any finding remains unresolved or disputed, explain why in risks, citing the relevant premise and step or figure. ' +
       'Return one complete strategy object per requested key. Keep the strategy fields alongside the key, and retain the original key exactly. Each revision will be checked and critiqued again.',
-    ...items.map(
-      (i) =>
-        `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
+    ...items.map((i) => {
+      const fixed = codeChanges(i.strategy.key, priorRepair?.fixed);
+      const introduced = codeChanges(i.strategy.key, priorRepair?.introduced);
+      return `- ${i.strategy.key} | ${JSON.stringify(i.strategy)}\n  findings: ${i.findings.map((f) => `[${f.by} ${f.severity} ${f.kind}${f.constraint ? ` ${f.constraint}` : ''}] ${f.detail}`).join(' / ')}` +
+        (fixed && introduced ? `\n  Prior repair changed deterministic checks: no longer failed ${fixed}; newly failed ${introduced}. Preserve the correction while resolving the new failure.` : '') +
         (i.previously?.length ? `\n  a previous reading rejected it because: ${i.previously.join(' / ')}` : '') +
-        (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : ''),
-    ),
+        (previouslyUnparsed.includes(i.strategy.key) ? `\n  No parseable revision for key ${i.strategy.key} in the preceding round. Keep its key and include every required field at the top level of the strategy.` : '');
+    }),
     `Reply exactly: {"strategies":[{"key":"<the same key>",${strategyShape(interp).slice(1)}]}`,
   ].join('\n');
 }
@@ -2081,6 +2093,7 @@ async function repairLoop(
     // Earlier replies can still be repaired in another round. Reserve the
     // remaining attempt for a reply that would otherwise end this reading.
     const lastRepairChance = round === OBJECTIVE_MAX_REPAIR_ROUNDS || stalled + 1 >= OBJECTIVE_REPAIR_STALL_ROUNDS;
+    const priorRepair = iterations[iterations.length - 1]!;
     const answer = await ask(
       model,
       log,
@@ -2091,7 +2104,8 @@ async function repairLoop(
         interp,
         evidence,
         toRevise.map((j) => ({ strategy: j.strategy, findings: critical(j.findings), previously: previously.get(j.strategy.key) })),
-        iterations[iterations.length - 1]!.unparsed,
+        priorRepair.unparsed,
+        priorRepair,
       ),
       (text) => {
         const body = jsonBody(text);
