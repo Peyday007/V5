@@ -1331,12 +1331,19 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   const survivors = judged.filter((j) => j.status === 'SURVIVED');
   const checkable = interp.constraints.filter((c) => ((c.kind === 'BUDGET' || c.kind === 'DEADLINE') && c.value !== null) || (c.kind === 'EXCLUSION' && !!c.excludes)).length;
   const ranked = survivors
-    .map((j) => ({
-      j,
-      majors: j.findings.filter((f) => f.severity === 'MAJOR').length,
-      share: assumptionShare(j.strategy),
-    }))
-    .sort((a, b) => a.majors - b.majors || a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
+    .map((j) => {
+      const majors = j.findings.filter((f) => f.severity === 'MAJOR').length;
+      const share = assumptionShare(j.strategy);
+      const unknowns = structuralUnknowns(j.findings);
+      const tests = j.findings.filter((f) => f.test);
+      const unknownPayout = !!interp.target && unknowns.some((f) => f.check === 'ARITHMETIC');
+      // Prefer a usable closed-case alternative to an incomplete one. Keep the existing order among usable plans.
+      const verified = j.deliverableReview?.verdict === 'COMPLETE' && share <= MAX_UNSUPPORTED_SHARE &&
+        !!interp.successMeasure && !unknownPayout && !tests.length;
+      return { j, majors, share, unknowns, tests, unknownPayout, verified };
+    })
+    .sort((a, b) => Number(b.verified) - Number(a.verified) || a.majors - b.majors ||
+      a.share - b.share || a.j.strategy.costUsd.low - b.j.strategy.costUsd.low || a.j.strategy.key.localeCompare(b.j.strategy.key));
   const ranking = ranked.map((r) => ({ key: r.j.strategy.key, name: r.j.strategy.name, majors: r.majors, assumptionShare: Math.round(r.share * 100) / 100, constraintsChecked: checkable }));
   const dedupe = (list: string[]) => [...new Set(list.map((q) => q.trim()).filter(Boolean))].slice(0, 12);
   if (ranked.length === 0) {
@@ -1373,13 +1380,12 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
   if (gaps.length) reasons.push(`The leading strategy's commercial chain names no ${gaps.join(', ')}; each is a question before it can be executed.`);
   const chainQuestions = gaps.map((link) => linkQuestion(best.j.strategy, link));
   // What code's structural checks could not compute is a question, never a pass (invariant 39).
-  const unknowns = structuralUnknowns(best.j.findings);
+  const { unknowns, tests } = best;
   if (unknowns.length) {
     reasons.push(`The leading strategy's structural checks leave ${unknowns.length} figure(s) UNKNOWN: ${unknowns.map((f) => f.detail).join('; ')}.`);
     chainQuestions.push(...unknowns.map((f) => `${best.j.strategy.name}: state what decides this — ${f.detail}?`));
   }
   // An unknown its kill test decides is the plan's first step, and still an unknown: never ready on it (invariant 39).
-  const tests = best.j.findings.filter((f) => f.test);
   if (tests.length) {
     reasons.push(`The leading strategy rests on ${tests.length} unknown(s) its own kill test decides before more is spent: ${[...new Set(tests.map((f) => f.test!))].join('; ')}.`);
     chainQuestions.push(...tests.map((f) => `${best.j.strategy.name}: run the kill test "${f.test}" — it decides: ${f.detail}`));
@@ -1406,7 +1412,7 @@ export function decideObjective(interp: ObjectiveInterpretation, judged: JudgedS
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...interp.questions, ...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }
   // An objective measured in money is not met by a plan whose payout code could not compute.
-  if (interp.target && unknowns.some((f) => f.check === 'ARITHMETIC')) {
+  if (interp.target && best.unknownPayout) {
     reasons.push(`The objective is measured in money (${dollars(interp.target.amountUsd)}), and the leading strategy's payout is UNKNOWN, so the plan is not ready (invariant 39).`);
     return { verdict: 'NEEDS_EVIDENCE', chosen: best.j.strategy.key, ranking, reasons, questions: dedupe([...chainQuestions, ...extraQuestions]), failedConstraint: null };
   }

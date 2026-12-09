@@ -35,7 +35,7 @@ const leading = {
 };
 
 describe('closed-case grounding follow-up', () => {
-  it.each(['unattested', 'wrong-strategy', 'incomplete', 'completed-by-repair', 'replacement-unattested', 'complete'] as const)(
+  it.each(['unattested', 'wrong-strategy', 'incomplete', 'completed-by-repair', 'replacement-unattested', 'complete-alternative', 'complete'] as const)(
     'requires a completeness review of the exact leading plan even when its premises are already cited (%s)',
     async (outcome) => {
 
@@ -62,8 +62,14 @@ describe('closed-case grounding follow-up', () => {
           const premature = leading.steps.map((step) => step.id === '5' ? { ...step, startSlot: 4, endSlot: 4 } : step);
           return JSON.stringify({ strategies: [
             outcome === 'replacement-unattested' ? { ...grounded, steps: premature } : grounded,
-            { ...leading, name: 'Alternative B', mechanism: 'A distinct fallback preparation method' },
-            { ...leading, name: 'Alternative C', mechanism: 'A separate batch-confirmation method' },
+            {
+              ...leading, name: 'Alternative B', mechanism: 'A distinct fallback preparation method',
+              ...(outcome === 'complete-alternative' ? { assumptions, obligations, costUsd: { low: 1, high: 1 } } : {}),
+            },
+            {
+              ...leading, name: 'Alternative C', mechanism: 'A separate batch-confirmation method',
+              ...(outcome === 'complete-alternative' ? { assumptions, obligations, costUsd: { low: 2, high: 2 } } : {}),
+            },
             { ...leading, name: 'Alternative D', mechanism: 'An alternate operator assignment method' },
           ] });
         }
@@ -78,6 +84,14 @@ describe('closed-case grounding follow-up', () => {
         if (outcome === 'complete' || (outcome === 'replacement-unattested' && !calls.includes('REVISER'))) {
           return JSON.stringify({ findings: [], deliverableReviews: { S1: { verdict: 'COMPLETE', detail } } });
         }
+        if (outcome === 'complete-alternative') return JSON.stringify({
+          findings: [],
+          deliverableReviews: {
+            S1: { verdict: 'INCOMPLETE', detail: missing },
+            S2: { verdict: 'COMPLETE', detail },
+            S3: { verdict: 'COMPLETE', detail },
+          },
+        });
         if (outcome === 'wrong-strategy') return JSON.stringify({ findings: [], deliverableReviews: { S2: { verdict: 'COMPLETE', detail } } });
         if (outcome === 'incomplete' || outcome === 'completed-by-repair') return JSON.stringify({
           findings: [], deliverableReviews: { S1: { verdict: 'INCOMPLETE', detail: missing } },
@@ -88,6 +102,12 @@ describe('closed-case grounding follow-up', () => {
       const expectedCalls = ['STRATEGIST', 'CRITIC'];
       if (outcome === 'incomplete' || outcome === 'completed-by-repair' || outcome === 'replacement-unattested') expectedCalls.push('REVISER');
       if (outcome === 'completed-by-repair' || outcome === 'replacement-unattested') expectedCalls.push('CRITIC');
+      if (outcome === 'complete-alternative') {
+        expect(reading).toMatchObject({ verdict: 'PLAN_READY', chosenStrategy: 'S2' });
+        expect((reading.decision.ranking as { key: string }[]).map(({ key }) => key)).toEqual(['S2', 'S3', 'S1', 'S4']);
+        expect(calls).toEqual(expectedCalls);
+        return;
+      }
       expect(calls).toEqual(expectedCalls);
       expect(reading.verdict).toBe(outcome === 'complete' || outcome === 'completed-by-repair' ? 'PLAN_READY' : 'NEEDS_EVIDENCE');
       if (outcome === 'completed-by-repair') expect(reading.decision.closedCaseGrounding).toMatchObject({ outcome: 'ACCEPTED', round: 2 });
