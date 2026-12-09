@@ -161,6 +161,7 @@ import { cashNow, getCashMode, recordCashEvent } from '../../repos/cashMode.ts';
 import { launchableUnderCashMode } from '../cash/lifecycle.ts';
 import { runDiscovery } from '../cash/discovery.ts';
 import { runIndustryKernel as runProjectIndustryKernel } from '../industry/kernel.ts';
+import { provisionSystemCommercialDiscoveryAuthority } from '../industry/systemCommercialAuthority.ts';
 import { runLaborKernel } from '../labor/kernel.ts';
 import { runManufacturingKernel } from '../manufacturing/kernel.ts';
 import { runDealflowKernel } from '../dealflow/kernel.ts';
@@ -2660,12 +2661,18 @@ async function tickOnce(owner: string): Promise<TickReport> {
     const runIndustryKernel = (projectId: string) => runProjectIndustryKernel(projectId, industryPhase);
     const industryLimit = passLimitMs();
     await runPass(report, 'industry-kernels', async () => {
+      // Retry startup provisioning if storage was temporarily unavailable.
+      industryPhase('GB2 initialization');
+      const gb2 = await provisionSystemCommercialDiscoveryAuthority();
+      industryPhase('project list');
       // Leave time for the last in-flight project to settle before the hard guard.
       const yieldAt = performance.now() + industryLimit - Math.min(60_000, industryLimit / 2);
       // Preserve the ordinary sprint discovery entrance before the industry scan.
       // A timed-out project pass still returns here, and later ticks skip its
       // outstanding run without skipping standing discovery.
       const projects = goalProjectsFirst(await listProjects(), await liveGoalProjectIds().catch(() => new Set<string>()));
+      const gb2Index = gb2 ? projects.findIndex((project) => project.id === gb2.projectId) : -1;
+      if (gb2Index > 0) projects.unshift(...projects.splice(gb2Index, 1));
       industryProgress.total = projects.length;
       const remaining = await runIndustryProjectSlice(projects, industrySweepVisited, () => performance.now() >= yieldAt, async (project) => {
         industryProgress.projectId = project.id;
