@@ -20,6 +20,7 @@ import type { DealFinding, PuzzleFinding, PuzzleProductClass } from '../domain/t
 import type { OpportunitySignal } from '../domain/types.ts';
 import type { EvidenceLane } from '../domain/types.ts';
 import { getDb } from '../db/database.ts';
+import { SYSTEM_COMMERCIAL_PROJECT_ID } from '../domain/systemCommercialScope.ts';
 import { touchSharedFindingForClaim, touchSharedFindingsForFragment } from './sharedFindings.ts';
 import { bindPacketToGoal, chargeFragments, reserveGoalPacket, settleReservation } from './russellAuthority.ts';
 import {
@@ -313,6 +314,8 @@ export interface CreateOrchestrationInput {
    * packet and not a second charge).
    */
   goal?: { goalId: string; packetKey: string };
+  /** Durable mission authorized to create the dedicated project's new worker packet. */
+  systemCommercial?: { missionId: string; envelopeId: string; authorizedBy: string };
 }
 
 export class PacketBudgetRefused extends Error {
@@ -323,6 +326,32 @@ export class PacketBudgetRefused extends Error {
 }
 
 export async function createOrchestration(input: CreateOrchestrationInput): Promise<ResearchOrchestration> {
+  if (input.projectId !== SYSTEM_COMMERCIAL_PROJECT_ID) return createOrchestrationRow(input);
+
+  return getDb().transaction(async () => {
+    const lineage = input.systemCommercial;
+    const { admitsSystemCommercialPacket } = await import('../services/industry/standingDispatch.ts');
+    if (!lineage || input.provider !== 'WORKER' || input.autoApprove !== false || input.fixture || input.goal ||
+        input.parentOrchestrationId || !(await admitsSystemCommercialPacket({ ...input, ...lineage }))) {
+      throw new PacketBudgetRefused('Dedicated commercial discovery requires an authorized standing mission.');
+    }
+    const orchestration = await createOrchestrationRow(input);
+    await updateOrchestration(orchestration.id, {
+      approvalEnvelopeId: lineage.envelopeId,
+      approvalEnvelopeAuthorizedBy: lineage.authorizedBy,
+      approvalEnvelopeAuthorizedAt: nowIso(),
+    });
+    const linked = await getDb().run(
+      `UPDATE russell_missions SET orchestration_id = ?, updated_at = ?
+        WHERE id = ? AND project_id = ? AND layer_id = ? AND orchestration_id IS NULL AND state IN ('PLANNED', 'LAUNCHING')`,
+      [orchestration.id, nowIso(), lineage.missionId, input.projectId, input.layerId],
+    );
+    if (linked.changes !== 1) throw new PacketBudgetRefused('The standing mission already has a research packet.');
+    return (await getOrchestration(orchestration.id))!;
+  });
+}
+
+async function createOrchestrationRow(input: CreateOrchestrationInput): Promise<ResearchOrchestration> {
   /*
    * A goal's packet ceiling is spent before the packet exists and settled only
    * once it does (`bindPacketToGoal`): a crash in between leaves a HELD
